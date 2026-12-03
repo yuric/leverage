@@ -160,8 +160,11 @@ action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
 local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
 service and records a signed receipt; the task page's Live app card shows
-the app, Share and Remove app. Everything is tested against stand-ins;
-nothing has run on AWS ([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)).
+the app, Share and Remove app. Everything is tested against stand-ins,
+and the hosting service has not run on AWS
+([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)). The spike ran in the
+apps member account
+([its status](docs/IMPLEMENTATION.md#hosted-apps-what-waits-for-the-owner)).
 The twelve gates set before the first Hosted apps deploy are closed, except
 what only the spike can prove
 ([docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)).
@@ -308,8 +311,9 @@ research, and the following code and checks.
   `eval_rule.sh` (both suites, scored by `eval_score.py`),
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
-  migrations-from-zero check, the import check, the home folder check, the
-  reply-file check, the capture self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
+  migrations-from-zero check, the import check, the home folder check, the image secret
+  check, the reply-file check, the capture self-test, the complete-run check of each
+  Swift test step and its self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
   `e2e_handoff.sh`, `e2e_rule_checks.sh`, `e2e_questions_approvals.sh`, `e2e_credentials.sh`,
   `e2e_tokens.sh`)
   and the restore drill, on Linux the made-up provider check, and the
@@ -317,7 +321,7 @@ research, and the following code and checks.
   scripts), the marketing page and deployment tests, and the subscription
   preview's mock model tests, on every pull request;
   `.github/workflows/docs.yml`: the Markdown, link, PRD, rules, changelog
-  fragment and title checks, the provider and harness ID check, and the comparison of the PRD's
+  fragment and title checks, the provider and harness ID and provider host checks, and the comparison of the PRD's
   tables with the contract;
 - `.github/workflows/deploy-marketing.yml`: publishes the checked marketing
   page from `main`, as described in [Deployment](docs/DEPLOY.md#marketing-page).
@@ -460,6 +464,10 @@ python3 scripts/check_registry.py                    # PRD lists vs the registry
 python3 scripts/test_check_registry.py               # self-test of that check
 python3 -I scripts/check_provider_ids.py             # provider IDs in the contract, provider names in code
 python3 -I scripts/test_check_provider_ids.py        # self-test of that check
+python3 -I scripts/check_provider_hosts.py           # no provider host outside the descriptors, their copies, tests and docs
+python3 -I scripts/test_check_provider_hosts.py      # self-test of that check
+python3 -I scripts/check_image_secrets.py            # secret shapes in tracked images' bytes and metadata (pixels are not read)
+python3 -I scripts/test_check_image_secrets.py       # self-test of that check
 python3 scripts/check_contract_tables.py             # PRD tables vs the contract
 python3 scripts/test_check_contract_tables.py        # self-test of that check
 python3 -I scripts/generate_swift_contract.py --check  # Swift copy of the contract is current
@@ -474,6 +482,9 @@ python3 -I scripts/test_make_env.py                  # the .env generator, and t
 python3 -I scripts/check_reply_fixtures.py           # reply files hold no account detail
 python3 -I scripts/test_capture_reader_reply.py      # capture guard and scrub self-test
 python3 -I scripts/test_check_reply_fixtures.py      # self-test of that check
+python3 -I scripts/check_migration_versions.py --base origin/main  # unique versions; the branch adds only above main and keeps its files
+python3 -I scripts/test_check_migration_versions.py  # self-test of that check
+python3 -I scripts/test_swift_test_complete.py      # self-test of the check that a swift test run ran every test
 python3 -I scripts/check_home_paths.py               # no tracked file names a home folder
 python3 -I scripts/test_check_home_paths.py          # self-test of that check
 python3 -I scripts/test_e2e_core_loop.py             # the end-to-end script's plumbing, CI's steps
@@ -492,6 +503,8 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 node --test infra/hosted-apps/test_viewer_function.mjs  # the CloudFront viewer function, from service.yaml
+python3 -I scripts/test_hosted_apps_cost_model.py     # the Hosted apps cost model, its bars and its document
+node --test accounts/test/javascript/admin_confirm_email_test.mjs  # the admin Delete confirmation's typed-email guard
 python3 -I infra/hosted-apps/test_templates.py       # what CloudFormation refuses in the Hosted apps templates
 python3 -I infra/hosted-apps/test_check_guardrails.py  # check-guardrails.sh against a stand-in aws
 python3 -I infra/accounts/test_templates.py          # the account service's alarms and HTTP redirect
@@ -501,6 +514,7 @@ python3 -I scripts/test_mac_release_channel.py       # the release channel and t
 python3 -I scripts/test_source_revision.py           # mainline source revision and legacy builds
 python3 -I scripts/test_sparkle_appcast.py           # appcast contract and atomic signing
 python3 -I scripts/test_deploy_mac_beta.py           # signing, retry and promotion against stand-ins
+python3 -I scripts/test_make_sbom.py                 # the release SBOM, byte for byte, and the beta release's SBOM steps
 node --test scripts/test_beta_download.mjs           # the website's Download buttons follow those catalogs
 ```
 
@@ -613,6 +627,18 @@ LEVERAGE_TEST_PATIENCE=4 swift test --no-parallel
 happen, the ceilings a stand-in or a fake has to answer within, and the
 suites' time limits; a limit whose shortness a test checks is never
 multiplied. Unset, it is 1.
+
+A test process can leave with status 0 before the run ends, with no
+failure and no summary, so the Swift job in CI runs each of its
+`swift test` steps through `scripts/swift_test_complete.py`. It fails the
+run unless Swift Testing's event stream ends the run and ends every test
+it planned to run. Run a lane
+through it the same way, from the repository root, with
+`--package-path mac` and the arguments `swift test` would take:
+
+```bash
+LEVERAGE_ONLY=app LEVERAGE_TEST_PATIENCE=4 python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel
+```
 
 The whole product, from the repository root (Docker and Swift, nothing
 else):

@@ -6,9 +6,38 @@ module Hosting
     # The key-value adapter of Hosting::Store on DynamoDB, with the store's
     # condition language turned into condition expressions.
     class Dynamo
-      def initialize(client:, tables:)
+      # A timed client's timeouts are whole hundredths of a second, rounded
+      # down, never up; with less than one left no request is started.
+      TIMEOUT_STEPS = 100
+      SHORTEST_TIMEOUT = 1.0 / TIMEOUT_STEPS
+
+      # Clients for reads with a deadline: connect, TLS and read timeouts of
+      # the time left, rounded down to a hundredth of a second, and one
+      # attempt. One client per timeout, kept.
+      def self.timed_clients(**options)
+        clients = Hash.new do |hash, seconds|
+          hash[seconds] = ::Aws::DynamoDB::Client.new(
+            **options, http_open_timeout: seconds, http_read_timeout: seconds, ssl_timeout: seconds,
+                       retry_mode: "legacy", retry_limit: 0, max_attempts: 1
+          )
+        end
+        lambda do |seconds|
+          steps = (seconds * TIMEOUT_STEPS).floor
+          raise ArgumentError, "less than #{SHORTEST_TIMEOUT} s left" if steps < 1
+
+          clients[steps / TIMEOUT_STEPS.to_f]
+        end
+      end
+
+      # timed_client: seconds -> a client whose timeouts are those seconds
+      # and which makes one attempt, for a read with a deadline (count).
+      # clock: monotonic seconds.
+      def initialize(client:, tables:, timed_client: ->(_seconds) { client },
+                     clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
         @client = client
         @tables = tables
+        @timed_client = timed_client
+        @clock = clock
       end
 
       def get(table, key)
@@ -62,12 +91,41 @@ module Hosting
         raise ConditionFailed
       end
 
-      def query(table, index:, key:)
+      # consistent: a strongly consistent read, which only the table
+      # itself gives, not an index.
+      def query(table, index:, key:, consistent: false)
         attr, value = key.first
         params = { table_name: @tables.fetch(table), key_condition_expression: "#k = :v",
                    expression_attribute_names: { "#k" => attr }, expression_attribute_values: { ":v" => value } }
         params[:index_name] = index if index
+        params[:consistent_read] = true if consistent
         @client.query(params).each_page.flat_map { |page| page.items.map { |item| normalize(item) } }
+      end
+
+      # The number of items of the index's key whose attributes equal the
+      # given ones: a Query that returns only the count, page by page, each
+      # request on a timed client with the time left. nil when less than
+      # SHORTEST_TIMEOUT was left before the last page. A missing or empty
+      # last key ends the count.
+      def count(table, index:, key:, equals:, timeout:)
+        deadline = @clock.call + timeout
+        key_attr, key_value = key.first
+        attr, value = equals.first
+        params = { table_name: @tables.fetch(table), index_name: index, select: "COUNT",
+                   key_condition_expression: "#k = :k", filter_expression: "#f = :f",
+                   expression_attribute_names: { "#k" => key_attr, "#f" => attr },
+                   expression_attribute_values: { ":k" => key_value, ":f" => value } }
+        total = 0
+        loop do
+          left = deadline - @clock.call
+          return nil unless left >= SHORTEST_TIMEOUT
+
+          page = @timed_client.call(left).query(params)
+          total += page.count
+          return total if page.last_evaluated_key.nil? || page.last_evaluated_key.empty?
+
+          params = params.merge(exclusive_start_key: page.last_evaluated_key)
+        end
       end
 
       def scan(table)

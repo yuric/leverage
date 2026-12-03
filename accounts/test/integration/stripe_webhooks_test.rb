@@ -51,7 +51,7 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
 
   test "a repeated event id is answered and does nothing" do
     retrieve = stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
-    payload = event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription" }, id: "evt_test_once")
+    payload = event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription", customer: "cus_test_1" }, id: "evt_test_once")
     deliver payload
     assert_response :ok
     deliver payload
@@ -119,7 +119,7 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     first_failure = Time.utc(2027, 1, 15, 9, 0, 0)
     subscription_event(status: "past_due")
     invoice_event("invoice.payment_failed", created: first_failure)
-    expected = { "status" => "payment_due", "payment_due" => { "plan" => "plus", "amount_cents" => 2000,
+    expected = { "status" => "payment_due", "payment_due" => { "plan" => "plus", "amount_cents" => 2000, "currency" => "usd",
       "declined_on" => "2027-01-15T09:00:00Z", "pay_by" => "2027-01-29T09:00:00Z",
       "period_ends_on" => "2027-01-15T00:00:00Z" } }
     assert_equal expected, state.except("payment_method")
@@ -168,6 +168,30 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     assert_equal "active", state.fetch("status")
   end
 
+  test "an older update delivered after a newer one leaves Stripe's current state" do
+    subscription_event("customer.subscription.created")
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(cancel_at_period_end: true))
+    deliver event_payload("customer.subscription.updated", { id: "sub_test_1", object: "subscription", cancel_at_period_end: true },
+      created: 1.minute.ago)
+    assert_response :ok
+    # The earlier update, which still carries the subscription as it was,
+    # arrives last: the service reads Stripe instead of the payload.
+    deliver event_payload("customer.subscription.updated", { id: "sub_test_1", object: "subscription", cancel_at_period_end: false },
+      created: 2.minutes.ago)
+    assert_response :ok
+    assert_equal "cancelled", state.fetch("status")
+    assert Subscription.sole.cancel_at_period_end
+  end
+
+  test "a failed payment in a zero-decimal currency keeps its amount and names its currency" do
+    subscription_event("customer.subscription.created")
+    stub_stripe(:get, "/invoices/in_test_1", invoice_object(amount_due: 1500).merge(currency: "jpy"))
+    deliver event_payload("invoice.payment_failed", { id: "in_test_1", object: "invoice" }, created: Time.utc(2027, 1, 15, 9))
+    assert_response :ok
+    assert_equal({ "plan" => "plus", "amount_cents" => 1500, "currency" => "jpy", "declined_on" => "2027-01-15T09:00:00Z",
+      "pay_by" => "2027-01-29T09:00:00Z", "period_ends_on" => "2027-01-15T00:00:00Z" }, state.fetch("payment_due"))
+  end
+
   test "a change of the default payment method refreshes the summary" do
     subscription_event("customer.subscription.created")
     stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(payment_method: card_method(wallet: "apple_pay")))
@@ -187,5 +211,27 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     ENV.delete("STRIPE_WEBHOOK_SECRET")
     deliver event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription" })
     assert_response :service_unavailable
+  end
+
+  # With EnableBilling=false the web task has neither secret, and Stripe
+  # keeps the event to deliver again.
+  test "with neither Stripe secret the webhook answers 503 before reading the event, and records and changes nothing" do
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(cancel_at_period_end: true))
+    payload = event_payload("customer.subscription.updated", { id: "sub_test_1", object: "subscription", customer: "cus_test_1" })
+    signature = signature_for(payload)
+    StripeStub.environment.each_key { |name| ENV.delete(name) }
+
+    deliver payload, signature: signature
+    assert_response :service_unavailable
+    post "/stripe/webhook", params: "{}", headers: { "Content-Type" => "application/json" }
+    assert_response :service_unavailable
+    assert_equal [0, 0], [StripeEvent.count, Subscription.count]
+    assert_not_requested :any, /stripe\.com/
+
+    # Stripe delivers the same event again once billing is back on.
+    ENV.update(StripeStub.environment)
+    deliver payload, signature: signature
+    assert_response :ok
+    assert Subscription.sole.cancel_at_period_end
   end
 end

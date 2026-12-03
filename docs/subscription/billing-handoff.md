@@ -127,8 +127,8 @@ and turning it on is in [Billing](../../infra/accounts/README.md#billing).
   fills from Secrets Manager.
 - [x] Tables of its own: the Customer binding per account and environment,
   the subscription snapshot with the payment-due deadline (first failed
-  attempt plus 14 days), Checkout attempts and handled event ids. No card
-  number or security code.
+  attempt plus 14 days), Checkout requests and attempts, and handled
+  event ids. No card number or security code.
 - [x] Checkout per plan in subscription mode with Stripe Tax, one open
   attempt per owner, reopening for the same plan and expiry for another or
   on Cancel; the customer portal, with optional flows for the payment

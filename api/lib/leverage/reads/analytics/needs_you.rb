@@ -34,7 +34,7 @@ module Leverage
 
         def questions(query)
           rows = query.rows(<<~SQL)
-            WITH #{query.tasks_cte}, #{query.task_events_cte(%w[question.asked])},
+            WITH #{query.task_events_cte(%w[question.asked])},
             answered AS (
               SELECT DISTINCT ON (subject_id) subject_id, effective_at, payload->>'basis' AS basis
               FROM events WHERE workspace_id = :w AND type = 'question.answered' ORDER BY subject_id, seq

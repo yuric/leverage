@@ -1,6 +1,7 @@
 require "test_helper"
 require_relative "../support/admin_browser"
 require_relative "../support/hosting_stub"
+require_relative "../support/gate_sign_in"
 
 # The account service's part of the gate (FR-182, HA-14; hosting-api.md,
 # "The gate"): a signed-in owner or admin is sent back to the app's host
@@ -8,6 +9,7 @@ require_relative "../support/hosting_stub"
 class HostingGateTest < ActionDispatch::IntegrationTest
   include AdminBrowser
   include HostingStub
+  include GateSignIn
 
   HOST = "pocket-to-do-7k2q.apps.example".freeze
 
@@ -31,9 +33,8 @@ class HostingGateTest < ActionDispatch::IntegrationTest
 
   test "a visitor signs in and returns to the app's host with a code for the owner" do
     stub_host(@owner.id)
-    get "/hosting/gate", params: { host: HOST, return: "/lists?page=2" }
-    assert_redirected_to new_session_path
-    sign_in_and_follow
+    form = visit_gate_and_capture_form(HOST, "/lists?page=2")
+    sign_in_and_follow(form)
     query = gate_redirect
     assert_equal "/lists?page=2", query["return"]
     assert_match(/\A[A-Za-z0-9_-]{43}\z/, query["code"])
@@ -95,12 +96,126 @@ class HostingGateTest < ActionDispatch::IntegrationTest
     assert_empty GateCode.all
   end
 
+  # The owner's account can be deleted between the confirmation's GET and
+  # its POST while the hosting service still has the app: the open is
+  # recorded with the owner ID the hosting service gives for the app, not
+  # with an account looked up again.
+  test "an open confirmed after the owner's account is deleted still names the owner" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(@owner.id)
+    sign_in(admin)
+    get "/hosting/gate", params: { host: HOST, return: "/" }
+    assert_response :success
+    owner_id = @owner.id
+    @owner.delete
+    confirm_open
+    gate_redirect
+    assert_equal [[admin.id, owner_id, "open_app"]], AdminChange.pluck(:actor_id, :target_id, :field)
+  end
+
+  test "an app whose owner ID is not an account ID is not opened as admin, and nothing is recorded" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host("not-an-account-id")
+    sign_in(admin)
+    get "/hosting/gate", params: { host: HOST, return: "/" }
+    assert_response :success
+    confirm_open
+    assert_response :forbidden
+    assert_empty AdminChange.all
+    assert_empty GateCode.all
+  end
+
+  # The confirmation's form posts here and is redirected to the app's host.
+  # A browser that applies form-action to the redirect would block it after
+  # the open was recorded, so the confirmation page's own policy names that
+  # one host, and nothing else beyond this service.
+  test "the confirmation page's policy lets its form go on to the app's host" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(@owner.id)
+    sign_in(admin)
+    get "/hosting/gate", params: { host: HOST, return: "/" }
+    assert_response :success
+    policy = response.headers["Content-Security-Policy"].split("; ")
+    assert_equal ["default-src 'none'", "style-src 'self'", "form-action 'self' https://#{HOST}", "frame-ancestors 'none'",
+                  "base-uri 'none'"], policy
+    confirm_open
+    location = URI(response.location)
+    allowed = policy.find { |part| part.start_with?("form-action ") }.split(" ").drop(1)
+    assert_includes allowed, "#{location.scheme}://#{location.host}"
+  end
+
+  # Every other gate page keeps the service's policy.
+  test "pages other than the confirmation keep the service's form-action" do
+    stub_host(@owner.id)
+    sign_in(account("visitor@example.test"))
+    get "/hosting/gate", params: { host: HOST, return: "/" }
+    assert_response :forbidden
+    assert_includes response.headers["Content-Security-Policy"].split("; "), "form-action 'self'"
+  end
+
+  # Open on the admin page carries a signed mark (FR-093, FR-103): with it,
+  # an admin opening their own app confirms and is recorded as both actor
+  # and owner; the same app's ordinary visit stays the owner's.
+  test "an admin opening their own app from the admin page confirms and is recorded" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(admin.id)
+    sign_in(admin)
+    get "/hosting/gate", params: { host: HOST, return: "/", admin: Hosting::AdminOpen.token(HOST) }
+    assert_response :success
+    assert_select "p", text: "This is your app. Opening it from the admin page is recorded."
+    assert_empty AdminChange.all
+    confirm_open
+    gate_redirect
+    assert_equal "admin", GateCode.sole.role
+    assert_equal [[admin.id, admin.id, "open_app"]], AdminChange.pluck(:actor_id, :target_id, :field)
+  end
+
+  test "a mark for another host, or a forged one, is not the admin page's" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(admin.id)
+    sign_in(admin)
+    [Hosting::AdminOpen.token("other-app.#{HostingStub::APPS_DOMAIN}"), "forged--mark", ""].each do |mark|
+      get "/hosting/gate", params: { host: HOST, return: "/", admin: mark }
+      gate_redirect
+    end
+    assert_equal ["owner"] * 3, GateCode.pluck(:role)
+    assert_empty AdminChange.all
+  end
+
+  # A reserved name has no live app: the router would answer 404 before
+  # redeeming a code, so nothing is recorded and no code is issued.
+  test "an app that has not gone live is not opened, and nothing is recorded" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(@owner.id, state: "reserved")
+    sign_in(admin)
+    get "/hosting/gate", params: { host: HOST, return: "/" }
+    assert_response :not_found
+    sign_in(@owner)
+    get "/hosting/gate", params: { host: HOST, return: "/" }
+    assert_response :not_found
+    assert_empty AdminChange.all
+    assert_empty GateCode.all
+  end
+
+  # The state is read again at the confirmation's POST.
+  test "an app no longer live when the admin confirms is not opened, and nothing is recorded" do
+    admin = account("operator@example.test", role: "admin")
+    stub_host(@owner.id)
+    sign_in(admin)
+    get "/hosting/gate", params: { host: HOST, return: "/" }
+    assert_response :success
+    stub_host(@owner.id, state: "reserved")
+    confirm_open
+    assert_response :not_found
+    assert_empty AdminChange.all
+    assert_empty GateCode.all
+  end
+
   test "a visit to a private app is remembered across sign-in for 5 minutes only" do
     stub_host(@owner.id)
-    get "/hosting/gate", params: { host: HOST, return: "/lists" }
-    assert_redirected_to new_session_path
+    form = visit_gate_and_capture_form(HOST, "/lists")
     travel 6.minutes do
-      submit_form "/session/new", "/session", session: { email_address: @owner.email_address, password: AdminBrowser::PASSWORD }
+      submit_captured_form(form, @owner.email_address, AdminBrowser::PASSWORD)
       assert_redirected_to account_path
     end
     assert_empty GateCode.all
@@ -170,9 +285,8 @@ class HostingGateTest < ActionDispatch::IntegrationTest
     post "/hosting/gate", params: form.css("input[name]").to_h { |input| [ input["name"], input["value"] ] }
   end
 
-  def sign_in_and_follow
-    submit_form "/session/new", "/session", session: { email_address: @owner.email_address, password: AdminBrowser::PASSWORD }
-    assert_redirected_to %r{/hosting/gate\?}
-    follow_redirect!
+  def sign_in_and_follow(form)
+    submit_captured_form(form, @owner.email_address, AdminBrowser::PASSWORD)
+    continue_to_gate
   end
 end

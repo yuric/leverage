@@ -35,15 +35,21 @@ the owner something to show other people, which brings new owners in.
 
 ## Decisions taken in the session
 
-Two decisions were changed after the session, as marked.
+Three decisions were changed after the session, as marked.
 
 - **Scope.** Tasks from Imaginarium prompts that declare a deployable stack
   come first. Any task follows in a later version.
 - **Access.** An app is private behind its owner's Leverage sign-in until
   the owner turns on Share, which makes a public link.
-- **Limit and cost.** Every verified account, free or paid, may have a
-  number of live apps set on the admin page, 1 by default. Apps sleep when
-  nobody uses them.
+- **Limit and cost.** Every verified account, free or paid, may have the
+  number of live apps that its plan's Hosted apps count sets in the Plan
+  features grid on the admin Settings page (changed on 2 December 2026
+  from one number set on the admin page for every account; that number's
+  value is not carried into the grid, and an operator who wants another
+  count sets it there, where each change is logged). The
+  [defaults](../subscription/plan-features.md#defaults) are 1 for No
+  subscription, Starter and Plus, and 10 for Pro. Apps sleep when nobody
+  uses them.
 - **Where it runs.** A new AWS Organization for Leverage. Every owner's
   apps run in one shared, new member account, not one per owner. The
   Organization is created in the account service's AWS account, which
@@ -74,7 +80,6 @@ Two decisions were changed after the session, as marked.
 - Stacks other than the two below, websockets and background work.
 - Custom domains, and apps that call services outside AWS.
 - Copies of a shared app for other people ("Try your own copy").
-- A different number of apps per plan.
 - Logs of an app's own output: apps write no logs in version 1 (answer 1).
 
 ## Requirements
@@ -177,6 +182,17 @@ Decided in the design review on 1 December 2026, for HA-16.
    cannot be reached has no app, database or image left once it can
    (HA-23, HA-24).
 10. Each guard of HA-25 refuses an attempt to break it.
+
+None of the ten has been shown on AWS with the hosting service: the
+service has never run there. Item 2 relies on the edge's cache behaviour
+and propagation (checklist item 15) and on the signed-out visit and the
+second account's attempt, which only a deployed service can show; item 6
+on the same edge (item 15); item 3 on a measured wake after 24 hours and
+on the cluster pausing with the database guard running; item 7 on the
+measured sample of answer 10; and item 9 on a lock and a teardown after an
+outage run end to end. The WAF rule (checklist item 16) belongs to the
+cost gate, not to item 2 or 6. A box ticked in the spike's checklist does
+not meet one of these on its own.
 
 ## Build order
 

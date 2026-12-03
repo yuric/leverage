@@ -1,74 +1,299 @@
 module Billing
   # Opens and cancels Stripe Checkout for a plan (FR-009 to FR-011, ADR
-  # 0023). Each call locks the owner's account row, so choosing twice reopens
-  # the one open session for the plan instead of creating another.
+  # 0023). The states and their writers are in the service guide
+  # (accounts/README.md, "Checkout and subscription state").
+  #
+  # A call runs as steps. Each step is one transaction under the owner's
+  # account row lock, so two calls for one owner never act on the same
+  # state, and what a step wrote is committed before the next one begins.
+  # A CheckoutRequest is committed in a step of its own before Stripe is
+  # asked for its session: a lost answer, or a worker that exits before it
+  # can record the answer, leaves the request, and the next call sends it
+  # again with its key.
   module Checkout
     Opened = Data.define(:url, :plan, :expires_at)
+    # What a step may answer besides a result. Mine is what the step left
+    # for the call's next step: the request it committed or claimed, to
+    # be sent (placed says which), or the attempt it recorded from a
+    # request of an earlier call, or neither once it has cleared such a
+    # request away. Refused is Stripe's refusal of the request this call
+    # made, raised once the step has committed the request's removal.
+    Mine = Data.define(:request, :attempt, :placed)
+    Refused = Data.define(:error)
+
+    # The steps one call may take. Opening a plan while a request of an
+    # earlier call for another plan is pending takes four.
+    STEPS = 8
+
+    # Longer than Stripe can still be working on a create after the step
+    # that made or claimed its request committed: the client gives up
+    # within its timeouts and two retries (config/initializers/stripe.rb),
+    # under a minute and a half.
+    IN_FLIGHT = 5.minutes
+
+    # Another Checkout call of the same owner changed the state between
+    # this call's steps, or under each of the STEPS steps. The later
+    # choice stands: this call undoes nothing of it. Everything written is
+    # committed and true, and the app's next call goes on from it.
+    class Busy < StandardError; end
 
     class << self
       # Returns an Opened, or :subscribed when the owner already has a
       # subscription that has not ended.
       def open(user, plan)
-        user.with_lock do
-          next :subscribed if Subscription.for(user)&.ongoing?
-
-          attempt = CheckoutAttempt.open_for(user)
-          if attempt
-            session = settle(attempt)
-            next :subscribed if attempt.status == "complete"
-            next opened(attempt, session) if attempt.status == "open" && attempt.plan == plan
-            next :subscribed if attempt.status == "open" && expire(attempt) == :complete
+        mine = nil
+        STEPS.times do
+          case outcome = user.with_lock { open_step(user, plan, mine) }
+          when Mine then mine = outcome
+          when Refused then raise outcome.error
+          when :contended then raise Busy, "another Checkout call changed the owner's Checkout"
+          else return outcome
           end
-          create(user, plan)
         end
+        raise Busy, "Checkout state changed under #{STEPS} steps"
       end
 
-      # Cancel while checkout is open: expires the session. A completion that
-      # wins the race is kept, and the next read shows it.
+      # Cancel while checkout is open: expires the session it finds, and
+      # the session of the request it finds. A completion that wins the
+      # race is kept, and the next read shows it. The second step acts on
+      # that request alone: a Checkout another call opened in between is
+      # the owner's later choice and stays open.
       def cancel(user)
-        user.with_lock do
-          attempt = CheckoutAttempt.open_for(user)
-          next unless attempt
-
-          settle(attempt)
-          expire(attempt) if attempt.status == "open"
-        end
+        claimed = user.with_lock { cancel_open(user) }
+        user.with_lock { cancel_request(user, claimed) } if claimed
       end
 
       # Expires the owner's open session for account deletion, holding no
-      # lock while Stripe answers. The deletion then checks, under its
-      # locks, that no session is open and no subscription would be billed.
-      # A completion that wins the race is recorded, subscription first.
+      # lock while Stripe answers; each write takes the account's row lock
+      # for itself. It asks Stripe for no new session: a request is closed
+      # from Stripe's list (close_request). The deletion then checks, under
+      # its locks, that nothing is unsettled and no subscription would be
+      # billed. A completion that wins the race is recorded, subscription
+      # first.
       def close(user)
         attempt = CheckoutAttempt.open_for(user)
-        return unless attempt
+        if attempt
+          settle(attempt)
+          expire(attempt) if attempt.status == "open"
+        end
 
-        settle(attempt)
-        expire(attempt) if attempt.status == "open"
+        request = CheckoutRequest.pending_for(user)
+        close_request(request) if request
+      end
+
+      # Closes every request of the service's Stripe environment as an
+      # account deletion would, with its owner's open session, and returns
+      # how many requests are left. Run while no web task runs, before a
+      # release that reads no request is started (infra/accounts/README.md,
+      # "Releases that change billing writes").
+      def close_requests
+        User.where(id: CheckoutRequest.current_environment.select(:user_id)).find_each { |user| close(user) }
+        CheckoutRequest.current_environment.count
+      end
+
+      # Whether Stripe holds, or may hold, a session of the owner's that
+      # could still be paid. A live one counts whatever environment the
+      # service runs in, as a live subscription does: without its Stripe key
+      # the service reads as the sandbox and could not expire it.
+      def unsettled?(user)
+        environments = [true, Billing.livemode?].uniq
+        [CheckoutAttempt.where(status: "open"), CheckoutRequest].any? { |rows| rows.exists?(user_id: user.id, livemode: environments) }
       end
 
       private
 
-      def create(user, plan)
-        customer = StripeCustomer.ensure!(user)
-        attempt = CheckoutAttempt.create!(user: user, livemode: Billing.livemode?, plan: plan)
-        session = Billing.client.v1.checkout.sessions.create(
-          {
-            mode: "subscription",
-            customer: customer.customer_id,
-            customer_update: { address: "auto" },
-            client_reference_id: user.id,
-            line_items: [{ price: Billing.price_for(plan), quantity: 1 }],
-            automatic_tax: { enabled: true },
-            metadata: { leverage_account_id: user.id, plan: plan },
-            subscription_data: { metadata: { leverage_account_id: user.id, plan: plan } },
-            success_url: Billing.return_url,
-            cancel_url: Billing.return_url
-          },
-          { idempotency_key: attempt.idempotency_key }
-        )
-        attempt.update!(stripe_session_id: session.id, expires_at: Time.zone.at(session.expires_at))
-        opened(attempt, session)
+      # The open attempt comes before a request. They exist together only
+      # after the previous release, which never reads requests, ran in
+      # between. The call's first step (mine is nil) replaces what it
+      # finds, as the owner's newest choice. A later step replaces only
+      # what the step before left it: any other open session or request is
+      # a later choice of the owner's, and the step answers :contended
+      # instead of undoing it.
+      def open_step(user, plan, mine)
+        return :subscribed if Subscription.for(user)&.ongoing?
+
+        attempt = CheckoutAttempt.open_for(user)
+        if attempt
+          session = settle(attempt)
+          return :subscribed if attempt.status == "complete"
+
+          if attempt.status == "open"
+            return opened(attempt, session) if attempt.plan == plan && price_of(attempt) == Billing.price_for(plan)
+            return :contended if mine && mine.attempt != attempt.id
+            return :subscribed if expire(attempt) == :complete
+          end
+        end
+
+        request = CheckoutRequest.pending_for(user)
+        return :contended if mine && request&.id != mine.request
+
+        if request
+          return withdraw(request) if superseded?(request)
+          return claim(request) unless mine
+
+          attempt, answer = send_request(request)
+          return :contended unless attempt || answer.is_a?(Stripe::StripeError)
+          # Stripe answers a request sent before with what it answered
+          # then, so the next step reads the session as it is now.
+          return Mine.new(request: nil, attempt: attempt.id, placed: false) if attempt && !mine.placed
+          return opened(attempt, answer) if attempt
+          return Refused.new(answer) if mine.placed
+        end
+
+        Mine.new(request: CheckoutRequest.place!(user, plan, StripeCustomer.ensure!(user)).id, attempt: nil, placed: true)
+      end
+
+      # Marks a request of an earlier call as about to be sent, in a step
+      # that commits before the send: the request's updated_at is then
+      # never older than the start of any create Stripe may be working on.
+      def claim(request)
+        request.touch
+        Mine.new(request: request.id, attempt: nil, placed: false)
+      end
+
+      # The Price the attempt's session was opened at. A row the previous
+      # release wrote has none: Stripe says it, and the row keeps it.
+      def price_of(attempt)
+        return attempt.stripe_price_id if attempt.stripe_price_id
+
+        item = Billing.client.v1.checkout.sessions.line_items.list(attempt.stripe_session_id, { limit: 1 }).data.first
+        price = item&.price&.id
+        locked(attempt) { attempt.update!(stripe_price_id: price) } if price
+        price
+      end
+
+      # Whether the request's plan has moved to another Price since.
+      # Stripe's page is where the owner sees the price, and it is kept at
+      # the plan's Price now, so such a request is never sent to open a
+      # session.
+      def superseded?(request)
+        request.params.dig("line_items", 0, "price") != Billing.price_for(request.plan)
+      end
+
+      # Takes a superseded request out of the way without asking Stripe to
+      # create anything at its Price: a session Stripe lists for it is
+      # recorded and expired, and with none listed the request is removed.
+      # The next step goes on from there.
+      def withdraw(request)
+        session = session_of(request)
+        if session
+          attempt = adopt(request, session)
+          return :subscribed if attempt&.status == "open" && expire(attempt) == :complete
+        else
+          remove(request)
+        end
+        Mine.new(request: nil, attempt: nil, placed: false)
+      end
+
+      # Cancel's first step: expires the open attempt and claims the
+      # request, whose id it returns.
+      def cancel_open(user)
+        attempt = CheckoutAttempt.open_for(user)
+        if attempt
+          settle(attempt)
+          expire(attempt) if attempt.status == "open"
+        end
+        request = CheckoutRequest.pending_for(user)
+        claim(request).request if request
+      end
+
+      # Cancel's second step: learns the session of the request the first
+      # step claimed, by sending it, and expires that session. A request
+      # another call has dealt with since is left to that call.
+      def cancel_request(user, id)
+        request = CheckoutRequest.pending_for(user)
+        return unless request&.id == id
+
+        attempt, = send_request(request)
+        expire(attempt) if attempt&.status == "open"
+      end
+
+      # Closes a request for an account deletion without asking Stripe to
+      # create anything. A session Stripe lists for it is recorded as the
+      # open attempt, which is committed before the session is expired, so
+      # a failure or a worker that exits in between leaves the row for the
+      # next deletion. With none listed, the request is removed once no
+      # create of it can still be running (IN_FLIGHT), and is left until
+      # then: the deletion answers billing_unavailable meanwhile.
+      def close_request(request)
+        session = session_of(request)
+        if session
+          attempt = adopt(request, session)
+          expire(attempt) if attempt&.status == "open"
+        elsif request.updated_at <= IN_FLIGHT.ago
+          locked(request) { CheckoutRequest.where(id: request.id, updated_at: request.updated_at).delete_all }
+        end
+      rescue ActiveRecord::RecordNotUnique
+        # Another call opened a session for the owner meanwhile; the
+        # request stays, and the deletion closes again.
+        nil
+      end
+
+      # Asks Stripe for the request's session, with the request's own
+      # parameters and key, and records it as the owner's open attempt.
+      # Returns the attempt and the session. When Stripe
+      # answers anything else, or nothing, its list of the Customer's
+      # sessions decides: a session of this request is recorded all the
+      # same, since Stripe may go on giving a key the failure it first
+      # answered. With none listed, the request is retired once Stripe has
+      # answered its key with a refusal or a failure (retired?): it is
+      # removed, and nil and the error are returned. Any other failure is
+      # raised with the request kept, since Stripe may yet create its
+      # session.
+      def send_request(request)
+        session = Billing.client.v1.checkout.sessions.create(request.params, { idempotency_key: request.idempotency_key })
+        [adopt(request, session), session]
+      rescue Stripe::StripeError => error
+        session = session_of(request)
+        return [adopt(request, session), session] if session
+        raise error unless retired?(error)
+
+        remove(request)
+        [nil, error]
+      end
+
+      # Whether Stripe's answer ends the request's key: a refusal (400 or
+      # 404), which Stripe did not run, or a failure of its own (500 and
+      # above), which Stripe keeps and answers the key with from then on.
+      # No answer at all, a key still in use (409), a rate limit and a
+      # rejected API key say nothing about the request, and keep it. A
+      # session Stripe held for a retired request without listing it has a
+      # page nobody was answered, so it cannot be paid.
+      def retired?(error)
+        status = error.http_status
+        !status.nil? && ([400, 404].include?(status) || status >= 500)
+      end
+
+      def remove(request)
+        locked(request) { CheckoutRequest.where(id: request.id).delete_all }
+      end
+
+      # The session Stripe holds for the request, or nil: the Customer's
+      # sessions since the request was made, found by the request's id.
+      def session_of(request)
+        sessions = Billing.client.v1.checkout.sessions.list({ customer: request.params.fetch("customer"),
+          created: { gte: request.created_at.to_i - 300 }, limit: 100 })
+        sessions.auto_paging_each.find { |session| session.metadata && session.metadata[:leverage_checkout_request] == request.id }
+      end
+
+      # The request becomes the attempt in one transaction. A caller without
+      # the lock (close) may find that another call recorded the session
+      # first. It may also find the request gone with no attempt of the
+      # session: nothing is recorded then, and nil is returned.
+      def adopt(request, session)
+        locked(request) do
+          pending = CheckoutRequest.where(id: request.id).delete_all == 1
+          recorded = CheckoutAttempt.find_by(stripe_session_id: session.id)
+          next recorded if recorded || !pending
+
+          CheckoutAttempt.create!(user_id: request.user_id, livemode: request.livemode, plan: request.plan,
+            stripe_session_id: session.id, stripe_price_id: request.params.dig("line_items", 0, "price"),
+            expires_at: Time.zone.at(session.expires_at))
+        end
+      end
+
+      def locked(record, &)
+        record.user.with_lock(&)
       end
 
       def opened(attempt, session)
@@ -83,10 +308,13 @@ module Billing
         session = Billing.client.v1.checkout.sessions.retrieve(attempt.stripe_session_id)
         case session.status
         when "complete"
-          Billing::Sync.subscription!(session.subscription.is_a?(String) ? session.subscription : session.subscription.id) if session.subscription
-          attempt.update!(status: "complete")
+          if session.subscription
+            Billing::Sync.subscription!(session.subscription.is_a?(String) ? session.subscription : session.subscription.id,
+              customer: session.customer)
+          end
+          locked(attempt) { attempt.update!(status: "complete") }
         when "expired"
-          attempt.update!(status: "expired")
+          locked(attempt) { attempt.update!(status: "expired") }
         end
         session
       end
@@ -94,7 +322,7 @@ module Billing
       # Returns :complete when the session completed before it could expire.
       def expire(attempt)
         Billing.client.v1.checkout.sessions.expire(attempt.stripe_session_id, {}, { idempotency_key: attempt.idempotency_key("expire") })
-        attempt.update!(status: "expired")
+        locked(attempt) { attempt.update!(status: "expired") }
         :expired
       rescue Stripe::InvalidRequestError
         settle(attempt)

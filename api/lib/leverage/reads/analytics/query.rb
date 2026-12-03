@@ -90,10 +90,12 @@ module Leverage
         # promoted, -infinity for a task added straight to Backlog; and
         # start_at, where its time to Done starts (task.promoted, or
         # task.created for a task added to Backlog), null for an idea never
-        # promoted.
+        # promoted. The task page's Timing section splits its steps at the
+        # same instant (TaskTimeline.ideas_end), from the same states.
         def tasks_cte
+          ideas_states = TaskTimeline::IDEAS_STATES.map { |state| "'#{state}'" }.join(", ")
           <<~SQL
-            ftasks AS (
+            ftasks AS MATERIALIZED (
               SELECT t.id AS task_id, t.project_id, t.state,
                 CASE WHEN COALESCE(c.in_ideas, FALSE) THEN COALESCE(p.promoted_at, 'infinity'::timestamptz)
                   ELSE '-infinity'::timestamptz END AS ideas_end,
@@ -101,7 +103,7 @@ module Leverage
                 COALESCE(c.in_ideas, FALSE) AS in_ideas, c.created_at, p.promoted_at
               FROM tasks t
               LEFT JOIN (
-                SELECT task_id, bool_or(payload->>'state' IN ('ideas', 'imaginarium')) AS in_ideas,
+                SELECT task_id, bool_or(payload->>'state' IN (#{ideas_states})) AS in_ideas,
                   min(effective_at) AS created_at
                 FROM events WHERE workspace_id = :w AND type = 'task.created' GROUP BY task_id
               ) c ON c.task_id = t.id
@@ -144,12 +146,17 @@ module Leverage
         # are stored in microseconds); far cheaper than numeric arithmetic.
         def self.micros(from, to) = "CAST(round(date_part('epoch', (#{to}) - (#{from})) * 1000000) AS bigint)"
 
-        # Events of the types, about ftasks, in the period: pev.
+        # Events of the types, about the tasks under the project filter (the
+        # tasks of ftasks), in the period: pev. It reads tasks itself rather
+        # than ftasks, whose Time in Ideas columns cost a pass over every
+        # task.created, so a statement that needs no such column leaves
+        # ftasks out.
         def task_events_cte(types, name: "pev")
           <<~SQL
             #{name} AS (
-              SELECT e.* FROM events e JOIN ftasks f ON f.task_id = e.task_id
+              SELECT e.* FROM events e JOIN tasks ft ON ft.id = e.task_id
               WHERE e.workspace_id = :w AND e.type IN (#{quote_list(types)}) AND e.effective_at >= #{ps}
+                AND ft.workspace_id = :w AND #{project_condition("ft.project_id")}
             )
           SQL
         end

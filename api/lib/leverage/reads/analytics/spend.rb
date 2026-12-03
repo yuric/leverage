@@ -40,17 +40,24 @@ module Leverage
         # reports: the cost.reported events of the period under the filter,
         # each with its tokens, spend, work and the credential recorded for
         # it (cred: an id as text, or 'none').
+        #
+        # A report outside the period or the filter records nothing, so it
+        # is left out before the work streams are sorted; and a recording
+        # event carries only what the sort needs, its report columns null.
         def reports_cte(query)
           types = query.quote_list(CREDENTIAL_EVENTS + %w[cost.reported])
+          report = "e.type = 'cost.reported'"
+          only_report = ->(column) { "CASE WHEN #{report} THEN #{column} END" }
           <<~SQL
             work_events AS (
-              SELECT e.id, e.seq, e.type, e.task_id, e.project_id, e.subject_kind, e.subject_id, e.actor_kind, e.actor_id,
-                e.effective_at,
-                CASE WHEN e.type = 'cost.reported' THEN COALESCE((e.payload->>'tokens')::numeric, 0) END AS tokens,
-                CASE WHEN e.type = 'cost.reported' THEN COALESCE((e.payload->>'spend')::numeric, 0) END AS spend,
+              SELECT e.seq, e.type,
+                #{%w[id task_id project_id subject_kind subject_id actor_kind actor_id effective_at]
+                  .map { |column| "#{only_report.call("e.#{column}")} AS #{column}" }.join(", ")},
+                #{only_report.call("COALESCE((e.payload->>'tokens')::numeric, 0)")} AS tokens,
+                #{only_report.call("COALESCE((e.payload->>'spend')::numeric, 0)")} AS spend,
                 w.work_kind, w.work_id, w.work_seat,
                 CASE
-                  WHEN e.type = 'cost.reported' THEN NULL
+                  WHEN #{report} THEN NULL
                   WHEN e.type = 'credential.switched' THEN COALESCE(e.subject_id::text, 'none')
                   ELSE COALESCE(e.payload->>'credential_id', 'none')
                 END AS marker
@@ -86,6 +93,7 @@ module Leverage
                   END AS work_seat
               ) w
               WHERE e.workspace_id = :w AND e.type IN (#{types})
+                AND (NOT #{report} OR (e.effective_at >= #{query.ps} AND #{query.project_condition("e.project_id")}))
             ),
             carried AS (
               SELECT w.*, max(CASE WHEN marker IS NOT NULL THEN seq END)
@@ -100,7 +108,7 @@ module Leverage
               FROM carried c
               LEFT JOIN work_events r ON r.seq = c.recorded_seq
               LEFT JOIN jobs j ON c.subject_kind = 'job' AND j.id = c.subject_id
-              WHERE c.type = 'cost.reported' AND c.effective_at >= #{query.ps} AND #{query.project_condition("c.project_id")}
+              WHERE c.type = 'cost.reported'
             )
           SQL
         end

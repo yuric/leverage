@@ -39,7 +39,8 @@ wise: it is the best way to find out whether the change fits the project's
 3. Update the documentation the change affects, and if it is user-visible,
    add a changelog entry as a file of its own in `changelog.d/`, as
    [changelog.d/README.md](changelog.d/README.md) describes, rather than
-   editing [CHANGELOG.md](CHANGELOG.md).
+   editing [CHANGELOG.md](CHANGELOG.md). Fragments are folded into
+   `CHANGELOG.md` at release, not in your pull request.
 4. Give the pull request a title that follows
    [Conventional Commits](https://www.conventionalcommits.org/), for example
    `docs: clarify the acceptance criteria`. The title is checked
@@ -123,6 +124,12 @@ the one exception below.
   and ticks the second box, and they are listed in docs/IMPLEMENTATION.md as
   waiting until then. The maintainer remains responsible for everything
   merged.
+- **Clean up, and do not stack early.** An agent removes the Docker
+  resources of its own run when it ends (`docker compose down -v` with its
+  own `COMPOSE_PROJECT_NAME`), so that finished runs do not exhaust Docker's
+  networks. A pull request is built on another's branch only after that base
+  has merged; otherwise it says "Stacked on #N" at the top of its
+  description and is merged after the base.
 - **Security reports have their own rule.** A model-generated vulnerability
   report that you have not reproduced yourself is not a security report. See
   [SECURITY.md](SECURITY.md#ai-assisted-reports).

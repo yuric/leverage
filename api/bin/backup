@@ -6,9 +6,11 @@
 # and keeps the newest BACKUP_KEEP (14), until it is stopped (TERM or INT).
 # While the database holds no workspace (a new one, as after the volume was
 # lost) it makes no dump, says so once, and looks again every 30 seconds.
-# With --once it makes one backup, prints its file name and exits non-zero
-# if it fails. It runs as the owner role (bin/docker-entrypoint switches
-# roles only for the server and the sweep).
+# With --once it makes one backup, named with -once before the extension,
+# that is never pruned, counts toward no BACKUP_KEEP and does not postpone
+# the daily backup, prints its file name and exits non-zero if it fails. It
+# runs as the owner role (bin/docker-entrypoint switches roles only for the
+# server and the sweep).
 require_relative "../config/environment"
 
 folder = ENV.fetch("BACKUP_DIR", Leverage::Backup::FOLDER)
@@ -18,7 +20,7 @@ $stdout.sync = true
 
 if ARGV.include?("--once")
   begin
-    run = Leverage::Backup.run!(folder: folder, keep: keep)
+    run = Leverage::Backup.run!(folder: folder, keep: keep, once: true)
     puts "Backed up to #{File.join(folder, run.file_name)} (#{run.bytes} bytes)."
   rescue StandardError => error
     warn "The backup into #{folder} failed: #{error.message}"

@@ -4,7 +4,7 @@ import Foundation
 struct SetupGuideNote: Equatable, Sendable {
     /// Which side of the lit control the note sits on.
     enum Side: Equatable, Sendable {
-        case right, below, left
+        case right, below, left, above
     }
 
     let target: SpotlightTarget
