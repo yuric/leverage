@@ -35,7 +35,7 @@ class AdminHandlerTest < Minitest::Test
       stub_responses: true,
       sts: { stub_responses: { get_caller_identity: lambda { |context|
         sts_calls << context.operation_name
-        { account: "111111111111" }
+        { account: World::WEB_ROLE[/\d{12}/] }
       } } },
       dynamodb: { stub_responses: { query: lambda { |context|
         queries << context.params[:expression_attribute_values][":k"]
