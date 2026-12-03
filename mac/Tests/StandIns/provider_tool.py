@@ -1011,7 +1011,10 @@ def runner(argv):
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    child = subprocess.Popen(["/bin/sleep", "600"], stdin=subprocess.DEVNULL)
+    # The child runs /bin/sleep under a name inside this copy's folder, so
+    # ps shows where it came from and a test's check can tell it is its own.
+    child = subprocess.Popen([os.path.join(ROOT, "sleep"), "600"], executable="/bin/sleep",
+                             stdin=subprocess.DEVNULL)
     held["child"] = child
     try:
         if held["stopped"]:  # the stop came while the child was starting

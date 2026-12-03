@@ -283,6 +283,13 @@ jobs:
         env:
           LEVERAGE_ONLY: e2e
         run: swift build --build-tests
+      # On Linux only, a child made while a file is written can hold it
+      # open and stop a copied stand-in from running (ETXTBSY).
+      - name: The stand-ins' copy leaves no copied file to a child
+        working-directory: mac
+        env:
+          LEVERAGE_ONLY: e2e
+        run: swift test --skip-build --filter StandInsCopyTests
       - name: Self-test of the stand-in tools
         run: python3 -I mac/Tests/StandIns/test_provider_tool.py
       - name: Self-test of the secret scan
