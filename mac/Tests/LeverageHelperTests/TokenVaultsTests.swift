@@ -47,7 +47,44 @@ struct TokenVaultsTests {
         item[kSecAttrGeneric as String] = Data(Provider.codex.rawValue.utf8)
         #expect(throws: TokenVaultFailure.unboundProvider) { try KeychainTokenVault.token(in: item) }
     }
+
+    // Pure functions over attributes only: no test opens the Keychain.
+    @Test("a Keychain item's workspace mark is its comment, exactly a workspace ID")
+    func keychainWorkspaceMark() throws {
+        let credential = UUID(), workspace = UUID()
+        var item: [String: Any] = [kSecAttrAccount as String: credential.contractString]
+        #expect(KeychainTokenVault.item(in: item) == TokenVaultItem(credentialID: credential, workspaceID: nil))
+        item.merge(KeychainTokenVault.mark(workspace)) { _, mark in mark }
+        #expect(KeychainTokenVault.item(in: item) == TokenVaultItem(credentialID: credential, workspaceID: workspace))
+        for comment in [workspace.uuidString, " \(workspace.contractString)", "workspace", ""] {
+            item[kSecAttrComment as String] = comment
+            #expect(KeychainTokenVault.item(in: item)?.workspaceID == nil, "\(comment)")
+        }
+        for account in [credential.uuidString, "not an id", ""] {
+            #expect(KeychainTokenVault.item(in: [kSecAttrAccount as String: account]) == nil, "\(account)")
+        }
+        #expect(KeychainTokenVault.item(in: [:]) == nil)
+    }
     #endif
+
+    @Test("memory vault lists, marks and deletes only a token marked with the workspace")
+    func memoryVaultMarks() throws {
+        let vault = MemoryTokenVault()
+        let id = UUID(), workspace = UUID(), other = UUID()
+        try vault.store(ProviderToken(provider: .openrouter, value: "LVRG-TOKEN-000000000804"), credentialID: id)
+        #expect(try vault.savedItems() == [TokenVaultItem(credentialID: id, workspaceID: nil)])
+
+        try vault.delete(credentialID: id, markedWith: workspace)
+        #expect(try vault.read(credentialID: id) != nil, "an unmarked token is not deleted by mark")
+        try vault.mark(credentialID: id, workspaceID: other)
+        try vault.delete(credentialID: id, markedWith: workspace)
+        #expect(try vault.read(credentialID: id) != nil, "another workspace's token is not deleted")
+        try vault.mark(credentialID: id, workspaceID: workspace)
+        #expect(try vault.savedItems() == [TokenVaultItem(credentialID: id, workspaceID: workspace)])
+        try vault.delete(credentialID: id, markedWith: workspace)
+        #expect(try vault.read(credentialID: id) == nil)
+        #expect(try vault.savedItems().isEmpty)
+    }
 
     @Test("memory vault stores, replaces and deletes by credential ID")
     func memoryVault() throws {
@@ -78,4 +115,7 @@ struct LockedTestVault: TokenVault {
     func store(_ token: ProviderToken, credentialID: UUID) throws { throw CocoaError(.fileWriteNoPermission) }
     func read(credentialID: UUID) throws -> ProviderToken? { throw CocoaError(.fileReadNoPermission) }
     func delete(credentialID: UUID) throws { throw CocoaError(.fileWriteNoPermission) }
+    func savedItems() throws -> [TokenVaultItem] { throw CocoaError(.fileReadNoPermission) }
+    func mark(credentialID: UUID, workspaceID: UUID) throws { throw CocoaError(.fileWriteNoPermission) }
+    func delete(credentialID: UUID, markedWith workspaceID: UUID) throws { throw CocoaError(.fileWriteNoPermission) }
 }

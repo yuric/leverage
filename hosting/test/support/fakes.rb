@@ -199,10 +199,18 @@ module Fakes
 
     def invoke(name, qualifier, payload, timeout:)
       @journal << [:invoke, name, qualifier, timeout]
-      handler = @handlers.fetch(name) { ->(*) { JSON.generate({ "statusCode" => 200, "headers" => {}, "body" => "ok" }) } }
+      handler = @handlers.fetch(name) { method(:healthy_app) }
       { payload: handler.call(payload, qualifier, timeout), function_error: nil }
     rescue FunctionError => e
       { payload: e.message, function_error: "Unhandled" }
+    end
+
+    # A web app on the generated events front: a pass-through event gets
+    # the front's body alone, as the Lambda Web Adapter hands it over, and
+    # an HTTP event a 200.
+    def healthy_app(payload, _qualifier, _timeout)
+      return JSON.generate(Hosting::AppEvents::MIGRATED) if payload == Hosting::AppEvents::MIGRATE
+      JSON.generate({ "statusCode" => 200, "headers" => {}, "body" => "ok" })
     end
 
     def invoke_async(name, payload, qualifier: nil)
@@ -238,6 +246,11 @@ module Fakes
       @fail_on = nil
     end
 
+    # Refuses what Aurora PostgreSQL 17 refuses its administrator, a member
+    # of rds_superuser that is not a superuser (spike item 4): a database
+    # owned by a login it may not SET ROLE to, dropping a database whose
+    # owner's rights it does not inherit, and NOSUPERUSER or NOREPLICATION
+    # in ALTER ROLE.
     def execute(sql)
       @journal << [:sql, sql]
       @statements << sql
@@ -245,10 +258,30 @@ module Fakes
       case sql
       when /\ASELECT 1 FROM pg_roles WHERE rolname = '(\w+)'\z/ then @roles.key?(Regexp.last_match(1)) ? [[1]] : []
       when /\ASELECT 1 FROM pg_database WHERE datname = '(\w+)'\z/ then @databases.key?(Regexp.last_match(1)) ? [[1]] : []
-      when /\ACREATE ROLE (\w+) / then @roles[Regexp.last_match(1)] = true && []
-      when /\ACREATE DATABASE (\w+) / then @databases[Regexp.last_match(1)] = true && []
-      when /\ADROP DATABASE IF EXISTS (\w+)/ then @databases.delete(Regexp.last_match(1)) && []
-      when /\ADROP ROLE IF EXISTS (\w+)/ then @roles.delete(Regexp.last_match(1)) && []
+      # A role's value is the administrator's membership in it.
+      when /\ACREATE ROLE (\w+) /
+        @roles[Regexp.last_match(1)] = {}
+        []
+      when /\AALTER ROLE \w+ WITH .*\b(NOSUPERUSER|NOREPLICATION)\b/ then raise "permission denied to alter role"
+      when /\AGRANT (\w+) TO CURRENT_USER WITH INHERIT (TRUE|FALSE), SET (TRUE|FALSE)\z/
+        login, inherit, set = Regexp.last_match.captures
+        raise "role \"#{login}\" does not exist" unless @roles.key?(login)
+        @roles[login] = { inherit: inherit == "TRUE", set: set == "TRUE" }
+        []
+      when /\ACREATE DATABASE (\w+) OWNER (\w+)\z/
+        raise "must be able to SET ROLE \"#{Regexp.last_match(2)}\"" unless @roles.dig(Regexp.last_match(2), :set)
+        @databases[Regexp.last_match(1)] = true
+        []
+      # Each app database is owned by the login of the same name.
+      when /\ADROP DATABASE IF EXISTS (\w+)/
+        name = Regexp.last_match(1)
+        raise "must be owner of database #{name}" if @databases.key?(name) && !@roles.dig(name, :inherit)
+        @databases.delete(name)
+        []
+      when /\ADROP ROLE IF EXISTS (\w+)/
+        raise "role \"#{Regexp.last_match(1)}\" cannot be dropped" if @databases.key?(Regexp.last_match(1))
+        @roles.delete(Regexp.last_match(1))
+        []
       when /pg_database_size/ then @sizes.map { |name, bytes| [name, bytes] }
       else []
       end || []

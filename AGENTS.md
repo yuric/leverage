@@ -69,7 +69,10 @@ row, where the ceiling can be changed, and is offered by Connect, Change
 and Handoff like a login; the app's call to set the ceiling waits for the
 server's operation. Needs you shows Token stopped working, with Verify
 and Remove. Confirmed local credential cleanup resumes when the
-helper starts. The Handoff tab supports reordering. Codex CLI 0.169.0 is
+helper starts. Then, before its first request, the helper deletes a
+saved token or settings folder it marked with its workspace that
+`GET /v1/helper/credentials` does not list, and deletes nothing when
+that list is empty or unread. The Handoff tab supports reordering. Codex CLI 0.169.0 is
 the only registered login usage reader. The five API token readers have
 stand-in coverage. The runner drives opencode 2 for an API token, with
 the prompt on standard input, the key in opencode's environment only,
@@ -131,8 +134,9 @@ copy a prompt, send it to Ready or save it to Ideas in that project
 ([docs/imaginarium/PRD.md](docs/imaginarium/PRD.md)). A gallery task
 records its catalog entry and version (`task.created` version 3) and shows
 an Imaginarium badge on the board. A task sent to Ready builds in
-`~/Leverage/Imaginarium/<task id>`, which the app makes. A gallery task
-can carry a deploy
+`~/Leverage/Imaginarium/<task id>`, which the app makes. "Every task needs
+specific details" does not judge a gallery task whose prompt the owner has
+not edited. A gallery task can carry a deploy
 action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
 local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
@@ -211,7 +215,8 @@ research, and the following code and checks.
   has never run on AWS;
 - `infra/hosted-apps/`: the CloudFormation templates, operator checks and
   the spike's checklist for [Hosted apps](infra/hosted-apps/README.md),
-  checked with cfn-lint and not yet deployed.
+  checked with cfn-lint and, in CI, by `test_templates.py` and
+  `test_check_guardrails.py`, and not yet deployed.
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,
   Needs you, the provider and harness descriptors, the interface schema and
@@ -453,6 +458,8 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 node --test infra/hosted-apps/test_viewer_function.mjs  # the CloudFront viewer function, from service.yaml
+python3 -I infra/hosted-apps/test_templates.py       # what CloudFormation refuses in the Hosted apps templates
+python3 -I infra/hosted-apps/test_check_guardrails.py  # check-guardrails.sh against a stand-in aws
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
 bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
 python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs

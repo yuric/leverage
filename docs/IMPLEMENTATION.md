@@ -363,6 +363,23 @@ owner's delegated judge, ruled on each on 2026-12-02, open to override,
 and the texts below say what the pull request now does. The places cited
 are those of that pull request.
 
+The spike found defects that the pull request from
+`fix/hosted-apps-spike-defects` fixes, each with a test: the organization
+stack's rule used `Fn::Join`, which a `Rules` section refuses; the network
+stack's `FirewallConfig` set the default and rolled the stack back; the
+grant script failed on Aurora PostgreSQL 17 until the administrator grants
+itself each login and leaves `NOSUPERUSER` and `NOREPLICATION` out of
+`ALTER ROLE`; a migration with no readable answer counted as done; the
+database URL's `sslmode=require` failed every node-postgres connection, so
+it is now `sslmode=no-verify` (question 33); app names now skip HA-26's
+reserved names; and `check-guardrails.sh` now checks the budget against the
+alarms stack's `MonthlyBudget`. Still to do before a web app with a
+database can deploy: the events front that the Mac generates
+(`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`) answers a
+migrate event with an empty body, which now fails the deploy; it must
+answer `{"leverage": "migrate", "status": 200}` when the migrations are
+done ([the hosting API](hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+
 1. **Cost has no ceiling.** Closed as built, with the egress worst case
    stated, not bounded. The owner's decision of 2026-12-03, "Stop new apps
    only", replaces the stop described here: live apps will keep serving
@@ -538,16 +555,15 @@ Hard-to-reverse choices are recorded as ADRs in [adr/](adr/). Smaller choices
 an agent made without the owner are listed here until the owner has seen
 them.
 
-- **Imaginarium gallery defaults (2026-11-24).** Gallery tasks sent to
-  Ready build in `~/Leverage/Imaginarium/<task id>`, the owner's answer of
-  question 28. Every Send to Ready runs the usual
-  rule checks. Picture prompts ask the owner to use an agent with an
-  image tool. The gallery creates tasks in its recorded project, whose
-  content can no longer be deleted
+- **Imaginarium gallery defaults (2026-11-24).** The build answered the
+  gallery's open questions for itself. Gallery tasks sent to Ready build
+  in `~/Leverage/Imaginarium/<task id>`, the owner's answer of question
+  28. The gallery creates tasks in its
+  recorded project, whose content can no longer be deleted
   ([DB-55](../api/contract/decisions.md#data-db), question 22). See the
   [gallery's decided questions](imaginarium/PRD.md#decided-questions); the
-  owner answered them on 2026-12-03 (question 28), and the code changes
-  follow.
+  owner answered them on 2026-12-03, and question 28's table says which of
+  his answers are built.
 - **The owner's answers of 2026-12-03.** Each replaces a row that waited
   for the owner. Where an answer needs a code change, a separate pull
   request makes it.
@@ -557,7 +573,10 @@ them.
   - Local secrets the server does not list: "Yes, with guards". The helper
     deletes a Keychain item or accounts folder the server does not list at
     start-up only when the database is the same workspace and holds at
-    least one credential.
+    least one credential. Done: the helper reads `list_helper_credentials`
+    before its first request and deletes only a token or folder it
+    marked with the workspace that read answered for; an unmarked one,
+    saved before marks, is marked when listed and kept otherwise.
   - Eval results and the prompt frame: "Yes, bind them (Recommended)".
     Eval results are bound to the rendered check and approval prompt
     frame.
@@ -2040,7 +2059,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | Other folders holding secrets | `~/.ssh` and providers' own folders under home not refused; DEPLOY.md says so. | Refuse them, or accept an agent-written work reference only for owner-chosen folders (PRD change). |
     | Three give-backs in a row end the runner | Whatever the work, code 4; one task whose work reference is a link stops each app-run builder meeting it. | Count only repeats of the same task or review (alternating stuck work could spin). |
     | Released work offered back to the releasing seat | Runner-only fix; server still offers it (see [Waiting for the owner](#waiting-for-the-owner)). | Eligibility stops offering it (PRD change). |
-    | Rolling back an Add whose result may have reached the server | Helper removes what the Add saved; if the server took it, the credential is listed without its secret and Verify shows it. | Keep the secret; start-up reconcile deletes local secrets the server does not list. |
+    | Rolling back an Add whose result may have reached the server | Helper removes what the Add saved; if the server took it, the credential is listed without its secret and Verify shows it. The start-up sweep the owner chose on 2026-12-03 also deletes what a rollback left. | Keep the secret; start-up reconcile deletes local secrets the server does not list. |
     | Usage figure that cannot be believed (negative, fractional, not finite, above 9e15) | Reads as 0 tokens: answer kept, run cost under-reported. | Treat as a failed tool run. |
     | Two new start-up screens | "Leverage could not use its folder" and "Leverage's database needs its password back"; server-failed sentence names `logs/app.log`; PRD names no copy. | Write the copy into a PRD first, or reuse the server-failed screen. |
     | Names for another support folder | `leverage-app-<8 hex>`, `owner-session-<8 hex>` from an FNV-1a hash of the path; `LEVERAGE_COMPOSE_PROJECT` still wins. | Refuse to start with `LEVERAGE_SUPPORT_DIR` set and no `LEVERAGE_COMPOSE_PROJECT`. |
@@ -2153,7 +2172,16 @@ skeleton's pull request description, as rule AR-004 asks.
     | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Built: Send to Ready makes `~/Leverage/Imaginarium/<task id>` and sends it as the work reference (FR-038). |
     | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Send to Ready not refused; tile and sheet say it needs an agent with an image tool. |
     | Renaming or deleting the project | "Keep today's (Recommended)". | Server refuses to delete its content; gallery says unavailable if deleted; Done and Cancelled task content can be deleted. |
-    | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Every Send to Ready runs the usual rule checks, at a model-check cost. |
+    | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Built: the rule records not applicable while a gallery task's contract is its entry's, with any fill-ins (FR-038). |
+
+    Building "Skip unedited", Claude chose what counts as unedited: the
+    entry's title, its prompt with each Make it yours fill-in given text
+    that is not blank, and its Done when checks in order followed by the
+    review. Changing a fill-in is not an edit; Edit prompt, a changed title
+    or check, or a blank fill-in is. The server decides it from the task's
+    catalog entry and version, so a later Edit contract back to the
+    entry's own text skips the check again. Alternative: only the
+    defaults count as unedited, or the app says whether the owner edited.
 
     Building "Where agents build", Claude chose the folder's name and when
     it is made: `<task>` is the task id, and the app makes the folder on
@@ -2397,7 +2425,6 @@ skeleton's pull request description, as rule AR-004 asks.
       Separate test commits (C5 carry-forward 10) were not made for
       `12aa29b3`. History is not rewritten, and the failing-before
       evidence is in the C5 report.
-
 32. **Plan features (FR-189 to FR-197).** On 2026-12-02 the owner asked
     for every plan, and No subscription, to turn each feature on or off
     and give it a count, editable live on the admin page and shown in the
@@ -2423,6 +2450,16 @@ skeleton's pull request description, as rule AR-004 asks.
     - Chat and delegation locks the Chat tab only. Setting a task's
       delegate on the task page or from the command menu, and mentions in
       a task's Comments, stay available when it is off.
+33. **The TLS check of an app's database connection.** The spike found
+    that node-postgres, the usual driver of the npm web apps, fails every
+    connection with `sslmode=require`, because it then checks the
+    certificate against Node's store, which lacks the RDS authority.
+    Chosen, the smallest change: the hosting service now hands apps
+    `sslmode=no-verify`, TLS without a certificate check, which is what
+    libpq's `require` already meant in the design. The alternative, a
+    full check, needs the RDS certificate bundle in the generated
+    Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
+    change the spike did not test. Keep it, or ask for the full check.
 
 ## Waiting for the owner
 

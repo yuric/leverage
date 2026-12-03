@@ -6,6 +6,8 @@ struct TokenChecks: Sendable {
     let vault: any TokenVault
     let http: ProviderHTTP
     let timeout: Duration
+    /// Marks a saved token with the workspace (`CredentialCleanup.tokenSaved`).
+    var cleanup: CredentialCleanup? = nil
 
     func run(_ provider: Provider, credentialID: UUID, adding: Bool, check: inout CheckRun) async -> HelperRequestResult {
         await check.report(HelperCheckProgress(check: .tokenWorks, state: .waiting))
@@ -57,6 +59,7 @@ struct TokenChecks: Sendable {
                 } catch {
                     return await check.fail(.tokenWorks, TokenVaultFailure.checkFailure(for: error))
                 }
+                cleanup?.tokenSaved(credentialID)
             }
             await check.pass(.tokenWorks)
             return check.result(.finished)

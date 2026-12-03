@@ -48,4 +48,22 @@ class AgentTasksTest < ActiveSupport::TestCase
     assert_equal "resolved", item.reload.state
     assert_completed(add)
   end
+
+  test "a job claim does not cost a seat its Create tasks permission" do
+    orchestrator = scenario.orchestrator(credential: scenario.credential(provider: "codex", model: nil))
+    child = assert_completed(add).result.fetch("task_id")
+    scenario.rule_check(Task.find(child), rule: model_rule(hook: "task.before_done"))
+    job = Job.find(assert_completed(claim_job(orchestrator)).result.fetch("job_id"))
+    assert_completed(submit_result(orchestrator, job, { "result" => "passed", "reason" => "Sample reason." }))
+    assert_completed(add(orchestrator))
+  end
+
+  test "a released task claim still limits the seat by that task's origin" do
+    scenario.task(state: "working", builder: @seat)
+    child = assert_completed(add).result.fetch("task_id")
+    second = scenario.seat
+    assert_equal child, assert_completed(seat_command(second, "claim")).result.dig("task", "id")
+    assert_completed(seat_command(second, "release", { "id" => child, "reason" => "stopping" }))
+    assert_refused("add_task_limit", add(second))
+  end
 end

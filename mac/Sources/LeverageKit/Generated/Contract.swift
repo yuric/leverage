@@ -1235,6 +1235,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case reorderCredentials = "reorder_credentials"
     case installTool = "install_tool"
     case getHelperNext = "get_helper_next"
+    case listHelperCredentials = "list_helper_credentials"
     case reportRequestProgress = "report_request_progress"
     case reportRequestResult = "report_request_result"
     case issueSeatToken = "issue_seat_token"
@@ -1407,6 +1408,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .reorderCredentials: return (.post, "/v1/owner/credentials/order", .owner, .owner)
         case .installTool: return (.post, "/v1/owner/tools/{provider}/install", .owner, .owner)
         case .getHelperNext: return (.get, "/v1/helper/next", .helper, .helper)
+        case .listHelperCredentials: return (.get, "/v1/helper/credentials", .helper, .helper)
         case .reportRequestProgress: return (.post, "/v1/helper/requests/{id}/progress", .helper, .helper)
         case .reportRequestResult: return (.post, "/v1/helper/requests/{id}/result", .helper, .helper)
         case .issueSeatToken: return (.post, "/v1/helper/requests/{id}/seat-token", .helper, .helper)
