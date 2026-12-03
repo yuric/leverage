@@ -328,20 +328,31 @@ module Hosting
       Views.app(app, @deps.config, held: @store.admin_hold?(app["account_id"]))
     end
 
+    # A Waive chooses between the whole app and the deploy's own from the
+    # app as read; when the app changed before its mark (a newer deploy
+    # went live), it chooses again from the app as it now is.
     def remove(app, grant_id)
       remover = Remover.new(@deps)
-      if grant_id
-        grant = @store.grant(grant_id)
-        raise Error.new(404, "not_found") unless grant && grant["app_id"] == app["app_id"]
+      return removal_response(remover.start(app), "app") unless grant_id
+
+      grant = @store.grant(grant_id)
+      raise Error.new(404, "not_found") unless grant && grant["app_id"] == app["app_id"]
+      WAIVE_TRIES.times do
         outcome = remover.remove_deploy(app, grant)
         return removal_response(outcome[:app], "deploy", outcome[:done]) if outcome[:scope] == "deploy"
         # The whole app goes: its first deploy never went live, or this is it.
+        begin
+          return removal_response(remover.start(app, as_read: app), "app")
+        rescue Remover::Changed
+          app = @store.app(app["app_id"])
+        end
       end
-      app = remover.start(app)
-      removal_response(app, "app", app["state"] == "removed")
+      raise Error.new(503, "unavailable", "the app is changing", headers: { "retry-after" => BUSY_RETRY })
     end
 
-    def removal_response(app, scope, done)
+    WAIVE_TRIES = 3
+
+    def removal_response(app, scope, done = app["state"] == "removed")
       Http.json(done ? 200 : 202, {
                   "removal" => { "state" => done ? "done" : "running", "scope" => scope },
                   "app" => view(app)

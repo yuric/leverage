@@ -26,20 +26,27 @@ module Hosting
 
     module_function
 
-    # Returns true when the image was deleted, false when it was kept.
+    # Returns :deleted, :kept (something may still bring it live: the live
+    # deploy, the version a Waive of it would put back, or the newest
+    # grant), or :busy (another deletion holds the mark; it is not known to
+    # have landed, so the caller tries again later).
     def delete_unused(deps, app_id, digest)
       store = deps.store
       app = store.app(app_id)
-      return false if app.nil? || app["live_digest"] == digest
+      return :kept if app.nil? || app["live_digest"] == digest
+      live = app["live_deploy_id"] && store.deploy(app["live_deploy_id"])
+      return :kept if live && !live["previous_retired"] && live["previous_digest"] == digest
       latest = app["latest_grant_id"] && store.grant(app["latest_grant_id"])
-      return false if latest && may_go_live?(deps, latest, digest)
+      return :kept if latest && may_go_live?(deps, latest, digest)
       owner = deps.random.bytes(8).unpack1("H*")
-      store.begin_image_delete(app_id, digest, app["latest_grant_id"], owner)
+      begin
+        store.begin_image_delete(app_id, digest, app["latest_grant_id"], owner, live_deploy_id: app["live_deploy_id"])
+      rescue ConditionFailed
+        return store.image_delete_busy?(app_id, digest) ? :busy : :kept
+      end
       deps.registry.delete_image(app_id, digest)
       store.end_image_delete(app_id, digest, owner)
-      true
-    rescue ConditionFailed
-      false
+      :deleted
     end
 
     # A revoked grant (a Waive) can no longer switch (Store#switch!).

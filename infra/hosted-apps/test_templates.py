@@ -1438,5 +1438,106 @@ class MarksOutliveTheirFunctionsTest(unittest.TestCase):
         self.assertLess(use, self.constant("remover.rb", "UNPACK_PATIENCE"))
 
 
+
+class DynamoPermissionsTest(unittest.TestCase):
+    """Each function's role allows every DynamoDB operation the Store
+    methods its code calls can issue (hosting/lib/hosting/store.rb). A
+    transaction needs the action of each item it holds: PutItem,
+    UpdateItem, DeleteItem or ConditionCheckItem. The control function's
+    paths are read from control_api.rb and the Remover methods it calls."""
+
+    LIB = HERE.parent.parent / "hosting" / "lib" / "hosting"
+    # The key-value adapter's calls, as DynamoDB actions (aws/dynamo.rb).
+    KV = {
+        "get": {"dynamodb:GetItem"}, "query": {"dynamodb:Query"}, "count": {"dynamodb:Query"},
+        "scan": {"dynamodb:Scan"}, "put": {"dynamodb:PutItem"}, "update": {"dynamodb:UpdateItem"},
+        "update_checked": {"dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"},
+        "delete": {"dynamodb:DeleteItem"},
+    }
+    WRITE_ALL = {"put:": "dynamodb:PutItem", "update:": "dynamodb:UpdateItem", "check:": "dynamodb:ConditionCheckItem"}
+    # The Remover methods the control API calls (control_api.rb, remove),
+    # and theirs.
+    CONTROL_REMOVER = ["start", "restart_due?", "remove_deploy", "revoke!", "start_deploy_removal"]
+
+    # Readers of the store that make no call.
+    READERS = {"kv", "edge"}
+
+    @staticmethod
+    def methods(text):
+        """Each method's code, without its comment lines."""
+        text = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
+        starts = list(re.finditer(r"^\s*def (?:self\.)?([a-z_]+[!?]?)", text, re.MULTILINE))
+        return {m.group(1): text[m.start():(starts[i + 1].start() if i + 1 < len(starts) else len(text))]
+                for i, m in enumerate(starts)}
+
+    def store_operations(self):
+        bodies = self.methods((self.LIB / "store.rb").read_text())
+        direct = {}
+        for name, body in bodies.items():
+            ops = set()
+            for call in re.findall(r"@kv\.(\w+)", body):
+                if call == "write_all":
+                    ops |= {action for key, action in self.WRITE_ALL.items() if "{ " + key in body}
+                else:
+                    self.assertIn(call, self.KV, f"store.rb, {name}: an adapter call this test does not know")
+                    ops |= self.KV[call]
+            direct[name] = ops
+        calls = {name: {other for other in bodies if other != name and
+                        re.search(rf"(?<![\w.\"]){re.escape(other)}(?![\w\"])", body.split("\n", 1)[1])}
+                 for name, body in bodies.items()}
+        result = {}
+        for name in bodies:
+            seen, todo, ops = set(), [name], set()
+            while todo:
+                current = todo.pop()
+                if current in seen:
+                    continue
+                seen.add(current)
+                ops |= direct[current]
+                todo.extend(calls[current])
+            result[name] = ops
+        return result
+
+    def used(self, texts):
+        ops = self.store_operations()
+        found = set()
+        for text in texts:
+            for name in re.findall(r"\bstore\.([a-z_]+[!?]?)", text):
+                if name in self.READERS:
+                    continue
+                if name not in ops:
+                    self.fail(f"store.{name} is not a Store method")
+                found |= ops[name]
+        return found
+
+    def role_actions(self, role):
+        block = resource_block((HERE / "roles.yaml").read_text(), role)
+        return set(re.findall(r"dynamodb:\w+", "\n".join(block)))
+
+    def test_the_control_function_may_do_what_its_calls_do(self):
+        remover = self.methods((self.LIB / "remover.rb").read_text())
+        texts = [(self.LIB / "control_api.rb").read_text()] + [remover[name] for name in self.CONTROL_REMOVER]
+        used = self.used(texts)
+        self.assertIn("dynamodb:ConditionCheckItem", used)
+        self.assertEqual(set(), used - self.role_actions("HostingRole"))
+
+    def test_the_deploy_and_teardown_functions_may_do_what_their_calls_do(self):
+        files = ["deployer.rb", "remover.rb", "images.rb", "edge_sites.rb", "site_unpacker.rb"]
+        used = self.used([(self.LIB / file).read_text() for file in files])
+        self.assertEqual(set(), used - self.role_actions("DeployRole"))
+
+    def test_the_jobs_and_admin_functions_may_do_what_their_calls_do(self):
+        used = self.used([path.read_text() for path in self.LIB.glob("*.rb") if path.name != "store.rb"])
+        self.assertEqual(set(), used - self.role_actions("JobsRole"))
+
+    def test_the_router_may_do_what_its_calls_do(self):
+        used = self.used([(self.LIB / "router.rb").read_text()])
+        self.assertEqual(set(), used - self.role_actions("RouterRole"))
+
+    def test_a_delete_in_a_control_path_would_be_found(self):
+        remover = self.methods((self.LIB / "remover.rb").read_text())
+        self.assertIn("dynamodb:DeleteItem", self.used([remover["clear_site"]]))
+
+
 if __name__ == "__main__":
     unittest.main()

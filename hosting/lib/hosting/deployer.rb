@@ -307,39 +307,43 @@ module Hosting
     # passed; a failure before this leaves the live version answering. The
     # route, the app's live fields and the deploy's switched mark are one
     # transaction (Store#switch!), refused once the app is being removed,
-    # a newer grant came, or a Waive revoked this one.
+    # a newer grant came, or a Waive revoked this one. What it replaces is
+    # recorded in the same transaction, from the app as last read, and only
+    # while the app is still live on that deploy: a Waive's restore
+    # meanwhile is read again and recorded instead.
     def step_switch
       static = @manifest["stack"] == "static_site"
       target = static ? @deploy["site_prefix"] : @deploy["version"]
-      record_previous!
-      @deploy = @store.switch!(@deploy, @app["name"],
-                               route: { "state" => "live", "kind" => static ? "static" : "function", "target" => target },
-                               app_set: {
-                                 "state" => "live", "live_version" => static ? nil : target,
-                                 "live_site_prefix" => static ? target : nil, "live_digest" => digest,
-                                 "live_deploy_id" => @deploy["deploy_id"], "deployed_at" => Time3339.format(@deps.now),
-                                 "manifest" => @manifest
-                               })
-    rescue ConditionFailed
-      fence!
-      raise DeployFailure, "app_removed"
+      SWITCH_TRIES.times do
+        begin
+          @deploy = @store.switch!(@deploy, @app["name"],
+                                   route: { "state" => "live", "kind" => static ? "static" : "function", "target" => target },
+                                   app_set: {
+                                     "state" => "live", "live_version" => static ? nil : target,
+                                     "live_site_prefix" => static ? target : nil, "live_digest" => digest,
+                                     "live_deploy_id" => @deploy["deploy_id"], "deployed_at" => Time3339.format(@deps.now),
+                                     "manifest" => @manifest
+                                   }, replaced: replaced(@app), live_deploy_id: @app["live_deploy_id"])
+          return
+        rescue ConditionFailed
+          read = @app["live_deploy_id"]
+          fence! # reads the app again
+          raise DeployFailure, "app_removed" if @app["live_deploy_id"] == read
+        end
+      end
+      raise DeployFailure, "superseded"
     end
 
-    # What the switch replaces, recorded once, before it: a retry of the
-    # switch that finds the app already live on this deploy keeps what the
-    # first try recorded, so a Waive can put the earlier version back
-    # (Remover#restore_previous!) and a cleanup deletes only what it
-    # replaced.
-    def record_previous!
-      return if @deploy["previous_recorded"]
-      @deploy = @store.update_deploy(@deploy["deploy_id"], set: {
-                                       "previous_version" => @app["live_version"], "previous_digest" => @app["live_digest"],
-                                       "previous_site_prefix" => @app["live_site_prefix"],
-                                       "previous_deploy_id" => @app["live_deploy_id"], "previous_deployed_at" => @app["deployed_at"],
-                                       "previous_manifest" => @app["manifest"], "previous_recorded" => true
-                                     }, condition: { not_in: { "previous_recorded" => [true] } })
-    rescue ConditionFailed
-      @deploy = @store.deploy(@deploy["deploy_id"])
+    SWITCH_TRIES = 3
+
+    # What the switch replaces, as a Waive puts it back
+    # (Remover#restore_previous!) and a later cleanup deletes it.
+    def replaced(app)
+      {
+        "previous_version" => app["live_version"], "previous_digest" => app["live_digest"],
+        "previous_site_prefix" => app["live_site_prefix"], "previous_deploy_id" => app["live_deploy_id"],
+        "previous_deployed_at" => app["deployed_at"], "previous_manifest" => app["manifest"]
+      }
     end
 
     # After the receipt, so a failure here never fails a deploy that is
@@ -376,7 +380,10 @@ module Hosting
       if old_prefix && ![@deploy["site_prefix"], before["site_prefix"], app["live_site_prefix"]].include?(old_prefix)
         files_gone = EdgeSites.delete_retired(@deps, app["name"], old_prefix)
       end
-      Images.delete_unused(@deps, app_id, old_digest) if old_digest && ![digest, before["image_digest"]].include?(old_digest)
+      if old_digest && ![digest, before["image_digest"]].include?(old_digest) &&
+         Images.delete_unused(@deps, app_id, old_digest) == :busy
+        files_gone = false
+      end
       if files_gone
         @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "cleaned_up" => true })
       else

@@ -25,8 +25,16 @@ module Hosting
     # that is still running.
     RESTART_AFTER = 900
 
+    # A whole-app removal chosen from an app record that has changed since
+    # (Remover#start with as_read): the caller chooses again.
+    class Changed < StandardError; end
+
     # Marks the app removing and hands the work to the teardown worker.
-    def start(app)
+    # as_read: the app as read when a Waive chose to remove the whole app
+    # (remove_deploy); the mark is written only while the app's state and
+    # live deploy are still those, and Changed is raised otherwise, so a
+    # deploy that went live meanwhile is never taken with it.
+    def start(app, as_read: nil)
       return app if app["state"] == "removed"
       if app["state"] == "removing"
         return app unless restart_due?(app["removal_started_at"])
@@ -36,13 +44,17 @@ module Hosting
                                                                       "removal_started_at" => app["removal_started_at"] } })
         @deps.log.call({ "event" => "removal_restarted", "app_id" => app["app_id"] })
       else
+        condition = { not_in: { "state" => %w[removed removing] } }
+        condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"] } if as_read
         app = @store.update_app(app["app_id"], set: { "state" => "removing", "removal_started_at" => Time3339.format(@deps.now) },
-                                               condition: { not_in: { "state" => %w[removed removing] } })
+                                               condition: condition)
       end
       @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_app" => app["app_id"] })
       app
     rescue ConditionFailed
-      @store.app(app["app_id"])
+      fresh = @store.app(app["app_id"])
+      raise Changed if as_read && !%w[removing removed].include?(fresh["state"])
+      fresh
     end
 
     # The teardown worker's part: every step, in order. Two runs at once
@@ -106,7 +118,7 @@ module Hosting
     # site's files: no grant begins making it once the app is marked
     # (Store#begin_repository_use).
     def clear_repository(app_id)
-      recorded = @store.repository_uses(app_id)
+      recorded = @store.repository_uses(app_id).select { |use| Time.iso8601(use["until"]) > @deps.now }
       @deps.registry.delete_repository(app_id)
       return if recorded.empty?
       wait_until_ended(-> { @store.repository_uses(app_id) }, "a push grant of #{app_id} may still make its repository")
@@ -239,12 +251,19 @@ module Hosting
           if prefix && prefix != app["live_site_prefix"] && !EdgeSites.delete_retired(@deps, app["name"], prefix)
             raise RemovalUnfinished, "the edge may still serve #{prefix}"
           end
-          Images.delete_unused(@deps, app["app_id"], grant["image_digest"])
+          delete_image!(app, grant)
         end
       else
-        Images.delete_unused(@deps, app["app_id"], grant["image_digest"])
+        delete_image!(app, grant)
       end
       @store.update_grant(grant_id, set: { "removal" => "done" })
+    end
+
+    # Another deletion of the image holds its mark: it is not known to have
+    # landed, so the removal stays running for a later try.
+    def delete_image!(app, grant)
+      return unless Images.delete_unused(@deps, app["app_id"], grant["image_digest"]) == :busy
+      raise RemovalUnfinished, "another deletion of #{grant["image_digest"]} may still be under way"
     end
 
     # A Waive of the deploy that answers, when the app was live before it

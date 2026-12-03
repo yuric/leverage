@@ -177,23 +177,27 @@ module Hosting
     # removed and its newest grant is the deploy's, that grant is not
     # revoked (a Waive, Remover#remove_deploy) and the deploy has not
     # ended. Either all of it is written or none: no failure leaves the
-    # route on a version the app's record does not name. The edge is synced
-    # afterwards. Returns the deploy as switched; ConditionFailed otherwise.
-    def switch!(deploy, app_name, route:, app_set:)
+    # route on a version the app's record does not name. replaced: the
+    # deploy's previous_* fields, from the app as read; the switch holds
+    # only while the app is still live on the deploy read (live_deploy_id),
+    # so what the deploy records as replaced is what it replaced. The edge
+    # is synced afterwards. Returns the deploy as switched; ConditionFailed
+    # otherwise.
+    def switch!(deploy, app_name, route:, app_set:, replaced: {}, live_deploy_id: nil)
       app_id = deploy["app_id"]
       old = name(app_name)
       @kv.write_all([
                      { update: :names, key: { "name" => app_name }, set: route,
                        condition: { equals: { "app_id" => app_id }, not_in: { "state" => %w[removed] } } },
                      { update: :records, key: app_key(app_id), set: app_set,
-                       condition: { exists: true, equals: { "latest_grant_id" => deploy["grant_id"] },
+                       condition: { exists: true, equals: { "latest_grant_id" => deploy["grant_id"], "live_deploy_id" => live_deploy_id },
                                     not_in: { "state" => %w[removing removed] } } },
-                     { update: :records, key: deploy_key(deploy["deploy_id"]), set: { "switched" => true },
+                     { update: :records, key: deploy_key(deploy["deploy_id"]), set: replaced.merge("switched" => true),
                        condition: { exists: true, not_in: { "state" => %w[succeeded failed] } } },
                      { check: :records, key: grant_key(deploy["grant_id"]), condition: { exists: true, not_in: { "revoked" => [true] } } }
                    ])
       sync_written(app_name, old)
-      deploy.merge("switched" => true)
+      deploy.merge(replaced, "switched" => true)
     end
 
     # A Waive of the deploy that answers (Remover#restore_previous!): the
@@ -315,15 +319,22 @@ module Hosting
 
     # Marks the app's digest as being deleted by owner, only while no
     # other deletion holds the mark, the app's newest grant is
-    # latest_grant_id and the app is not live on the digest, in one
+    # latest_grant_id, its live deploy is live_deploy_id (whose rollback
+    # the caller read) and the app is not live on the digest, in one
     # transaction; ConditionFailed otherwise.
-    def begin_image_delete(app_id, digest, latest_grant_id, owner)
+    def begin_image_delete(app_id, digest, latest_grant_id, owner, live_deploy_id: nil)
       now = @clock.call.to_i
       @kv.update_checked(:records, image_key(app_id, digest),
                          set: { "deleting_until" => now + IMAGE_DELETE_SECONDS, "owner" => owner },
                          condition: { below: { "deleting_until" => now } },
-                         checks: [[:records, app_key(app_id), { exists: true, equals: { "latest_grant_id" => latest_grant_id },
+                         checks: [[:records, app_key(app_id), { exists: true, equals: { "latest_grant_id" => latest_grant_id,
+                                                                                         "live_deploy_id" => live_deploy_id },
                                                                 not_in: { "live_digest" => [digest] } }]])
+    end
+
+    # Whether another deletion of the digest holds its mark now.
+    def image_delete_busy?(app_id, digest)
+      @kv.get(:records, image_key(app_id, digest)).to_h["deleting_until"].to_i > @clock.call.to_i
     end
 
     # Ends owner's mark once its deletion has been answered; another
@@ -462,8 +473,15 @@ module Hosting
                                                                             { exists: true, not_in: { "state" => %w[removing removed] } }]])
     end
 
+    # Ends a use with an update, not a delete: the control function's role
+    # may not delete items (roles.yaml). An ended use has ended now, and
+    # the table's TTL removes it a day later.
     def end_repository_use(app_id, use_id)
-      @kv.delete(:records, repository_key(app_id, use_id))
+      now = @clock.call
+      @kv.update(:records, repository_key(app_id, use_id), set: { "until" => Time3339.format(now), "ttl" => now.to_i + 86_400 },
+                                                           condition: { exists: true })
+    rescue ConditionFailed
+      nil
     end
 
     # Strongly consistent, as unpacks.

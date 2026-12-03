@@ -369,7 +369,7 @@ reports to the server at least every 30 seconds.
   | `function` | Makes or updates the function and publishes a new version beside the live one (`web_app`), or unpacks the site's files (`static_site`) | Start the database |
   | `migrate` | Sends the new version the migrate event (`web_app` with a database only) | Check it answers |
   | `health_check` | Calls the new version's health check path until it answers 2xx, for at most 120 seconds | Check it answers |
-  | `switch` | Points the app's route at the new version: the route, the app's live version and the deploy's switch are one write, made only while the app is not being removed, the grant is its newest and no Waive revoked it. A deploy tried again after its switch goes straight to `receipt`, with no second migration or health check | Check it answers |
+  | `switch` | Points the app's route at the new version: the route, the app's live version, the deploy's switch and what it replaced are one write, made only while the app is not being removed, the grant is its newest, no Waive revoked it and the app is still live on the deploy read; when a Waive put another version back meanwhile, the switch reads the app again. A deploy tried again after its switch goes straight to `receipt`, with no second migration or health check | Check it answers |
   | `receipt` | Signs the receipt, and stores it with `succeeded` only while the app is still live on this deploy, its account is not locked or deleted and no Waive revoked its grant; otherwise the deploy fails with the code of what came first | Check it answers |
   | `cleanup` | Not reported: once the deploy has `succeeded`, about 95 seconds after the receipt, the worker deletes what the deploy before it replaced, two versions back: the version, then its image if no newer grant can still bring it live, or a static site's files once two looks at the edge store, 60 seconds apart, found it naming other files. The version this deploy replaced stays, so a Waive after the Mac refused the receipt can put it back. A failure here, or files the edge store still names, leaves the deploy `succeeded`; the hourly sweep has a teardown worker finish the cleanup | none |
 
@@ -576,12 +576,17 @@ Request:
   refused: the version it replaced is kept until the next deploy's
   cleanup. The route and the app's live version go back in one write.
   When it is what is live and the app was not live before it, the whole
-  app goes. When it is what is live and the version before it cannot be
+  app goes, only while the app is still as read: when a newer deploy
+  went live meanwhile, the choice is made again and only the waived
+  deploy's own goes. When it is what is live and the version before it cannot be
   put back (a later cleanup deleted it, or the deploy's record does not
   name it), nothing goes and the answer is `200 done` with the app
   `live`. A Waive first revokes the grant and fails a deploy that has not
   ended, so a deploy still queued or running never switches or gets a
-  receipt afterwards. A version that was ever routed to is deleted only
+  receipt afterwards. An image goes only if neither the live version nor
+  the version a Waive of it would put back uses it; while another
+  deletion of the same image may still land, the removal stays `running`
+  and the hourly sweep finishes it. A version that was ever routed to is deleted only
   after the 95 seconds a redeploy's cleanup waits for the routers, and a
   shared site's files only once two looks at the edge store, 60 seconds
   apart, found it naming other files.

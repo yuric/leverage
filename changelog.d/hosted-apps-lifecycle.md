@@ -8,6 +8,9 @@
 - Hosted apps: Waive stops a deploy that is still queued or running, so it
   never goes live afterwards, and a retried deploy that already went live
   does not run its migration and health check again.
+- Hosted apps: Waive of a first deploy no longer removes the whole app
+  when a newer deploy went live meanwhile, and an image the live version
+  would go back to on a Waive is kept.
 - Hosted apps: a deploy's switch moves the route and the app's live
   version together, so a failure never leaves visitors on a version that
   is being deleted.
