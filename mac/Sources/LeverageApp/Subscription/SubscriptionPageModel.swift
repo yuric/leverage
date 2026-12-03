@@ -133,11 +133,19 @@ final class SubscriptionPageModel {
     }
 
     let subscription: SubscriptionModel
-    private(set) var sheet: Sheet?
+    private(set) var sheet: Sheet? {
+        didSet { if case .waiting = sheet {} else { checkoutPaid = false } }
+    }
     /// A call to the service is under way; the buttons that make one wait.
     private(set) var isWorking = false
     private(set) var failure: SubscriptionCopy?
     private(set) var receipts: Receipts = .loading
+
+    /// The service confirmed the waiting sheet's Checkout paid while the
+    /// subscription read shows no plan yet, as with a slow webhook, or none
+    /// at all, as when it has already ended. The sheet keeps reading, and
+    /// the owner can close it with Done.
+    private(set) var checkoutPaid = false
 
     @ObservationIgnored private var failedCall: Call?
     /// The Checkout the waiting sheet waits for, as the service answered it;
@@ -196,10 +204,11 @@ final class SubscriptionPageModel {
     }
 
     /// Closes a sheet that has nothing open in the browser. Waiting for
-    /// Checkout closes only through Cancel, which expires the session; a
-    /// plan change or a cancel under way finishes first.
+    /// Checkout closes only through Cancel, which expires the session, or,
+    /// once the service confirmed the Checkout paid, through Done; a plan
+    /// change or a cancel under way finishes first.
     func dismiss() {
-        if case .waiting = sheet { return }
+        if case .waiting = sheet, !checkoutPaid { return }
         if isWorking, sheet == .changePlan || sheet == .confirmCancel { return }
         clearFailure()
         sheet = nil
@@ -224,11 +233,18 @@ final class SubscriptionPageModel {
         isWorking = true
         defer { isWorking = false }
         clearFailure()
+        let fromWaiting = if case .waiting = sheet { true } else { false }
         do {
             let checkout = try await service.openCheckout(for: plan)
             sheet = .waiting(plan)
+            if checkout != waitingCheckout { checkoutPaid = false }
             waitingCheckout = checkout
             if !openURL(checkout.url) { fail(.browserFailed, retry: .checkout(plan)) }
+        } catch SubscriptionServiceError.alreadySubscribed where fromWaiting {
+            // The Checkout the sheet waits on was paid: the sheet stays
+            // through the read and shows the plan, or waits for it.
+            await subscription.refresh()
+            noteSubscription()
         } catch SubscriptionServiceError.alreadySubscribed {
             sheet = nil
             failure = .alreadySubscribed
@@ -249,9 +265,16 @@ final class SubscriptionPageModel {
         isWorking = true
         defer { isWorking = false }
         clearFailure()
+        // A Checkout an older service named no attempt for cannot be ended
+        // from here without ending whichever is open, perhaps another Mac's:
+        // the Cancel is not confirmed, and the sheet ends when it expires.
+        guard let checkout = waitingCheckout, checkout.attempt != nil else {
+            fail(SubscriptionServiceError.invalidResponse, retry: .cancelCheckout)
+            return
+        }
         let outcome: SubscriptionCheckoutStatus
         do {
-            outcome = try await service.cancelCheckout(waitingCheckout)
+            outcome = try await service.cancelCheckout(checkout)
         } catch {
             // A payment shown meanwhile has moved the sheet on: nothing is
             // left for Try again to cancel.
@@ -266,6 +289,7 @@ final class SubscriptionPageModel {
             await subscription.refresh()
             if let plan = subscription.currentPlan { sheet = .subscribed(plan) }
         case .complete:
+            checkoutPaid = true
             await subscription.refresh()
             noteSubscription()
         case .open:
@@ -303,8 +327,12 @@ final class SubscriptionPageModel {
     /// | its Checkout has no attempt id and no expiry, so  | waits for the payment or Cancel          |
     /// |   cannot be named                                 |                                          |
     /// | Cancel confirms the expiry                        | closes, or "You're on [plan]"            |
-    /// | Cancel finds the Checkout paid                    | keeps waiting for the plan               |
-    /// | Cancel fails or cannot be confirmed               | keeps waiting, the failure and Try again |
+    /// | Cancel or a read finds the Checkout paid, and no  | keeps waiting for the plan, and Done     |
+    /// |   plan shows                                      |   closes it                              |
+    /// | Open checkout again answered already subscribed   | keeps waiting through the read for the   |
+    /// |                                                   |   plan                                   |
+    /// | Cancel fails or cannot be confirmed, or its       | keeps waiting, the failure and Try again |
+    /// |   Checkout has no attempt id                      |                                          |
     /// | a payment shows while a Cancel is under way       | "You're on [plan]"; the Cancel's answer, |
     /// |                                                   |   failure or not, is then dropped        |
     ///
@@ -330,7 +358,10 @@ final class SubscriptionPageModel {
         do {
             switch try await service.checkoutStatus(of: checkout) {
             case .expired: return true
-            case .open, .complete, nil: return false
+            case .complete:
+                if waitingCheckout == checkout { checkoutPaid = true }
+                return false
+            case .open, nil: return false
             }
         } catch {
             if !(error is CancellationError) { log.warning("the Checkout could not be read: \(error.localizedDescription)") }

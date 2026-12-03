@@ -1,7 +1,9 @@
 require "test_helper"
 
-# The Checkout attempt id (FR-010, FR-011): Checkout answers the id of the
-# attempt it opened or reopened, the status read takes it, and Cancel of
+# The Checkout attempt id (FR-010, FR-011): Checkout answers the public id
+# of the attempt it opened or reopened, an unguessable token that is also
+# the Checkout request's id in the Stripe session's metadata, never the
+# row's id; the status read takes it, and Cancel of
 # one attempt is a route of its own, DELETE /subscription/checkout/:attempt,
 # so a waiting sheet reads and ends only its own Checkout, and a server
 # without the route answers 404 instead of ending another. The unscoped
@@ -39,8 +41,10 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     response.parsed_body.fetch("checkout")
   end
 
-  def attempt(user: @user, plan: "plus", status: "open", expires_at: 1.hour.from_now.change(usec: 0), session: "cs_test_#{SecureRandom.hex(4)}")
-    CheckoutAttempt.create!(user: user, livemode: false, plan: plan, status: status, stripe_session_id: session, expires_at: expires_at)
+  def attempt(user: @user, plan: "plus", status: "open", expires_at: 1.hour.from_now.change(usec: 0), session: "cs_test_#{SecureRandom.hex(4)}",
+    public_id: SecureRandom.uuid, **rest)
+    CheckoutAttempt.create!(user: user, livemode: false, plan: plan, status: status, stripe_session_id: session, expires_at: expires_at,
+      public_id: public_id, **rest)
   end
 
   def rows = CheckoutAttempt.order(:id).pluck(:id, :status)
@@ -51,12 +55,16 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
 
     first = choose("plus")
     plus = CheckoutAttempt.sole
-    assert_equal plus.id.to_s, first.fetch("id")
+    assert_match(/\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/, first.fetch("id"))
+    assert_equal plus.public_id, first.fetch("id")
+    assert_not_equal plus.id.to_s, first.fetch("id")
+    assert_equal first.fetch("id"), stripe_sessions.created.fetch("cs_test_1").dig(:metadata, "leverage_checkout_request"),
+      "the id is the one the Stripe session carries"
 
     assert_equal first.fetch("id"), choose("plus").fetch("id")
 
     other = choose("pro")
-    assert_equal CheckoutAttempt.find_by!(plan: "pro").id.to_s, other.fetch("id")
+    assert_equal CheckoutAttempt.find_by!(plan: "pro").public_id, other.fetch("id")
     assert_not_equal first.fetch("id"), other.fetch("id")
   end
 
@@ -65,8 +73,8 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     older = attempt(status: "expired", expires_at: at)
     newer = attempt(status: "open", expires_at: at)
 
-    assert_equal({ "id" => older.id.to_s, "plan" => "plus", "expires_at" => at.utc.iso8601, "status" => "expired" }, read(older.id))
-    assert_equal "open", read(newer.id).fetch("status")
+    assert_equal({ "id" => older.public_id, "plan" => "plus", "expires_at" => at.utc.iso8601, "status" => "expired" }, read(older.public_id))
+    assert_equal "open", read(newer.public_id).fetch("status")
     assert_equal "no-store", response.headers["Cache-Control"]
     assert_not_requested :any, /api\.stripe\.com/
   end
@@ -88,7 +96,7 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     retrieve = stub_stripe(:get, "/checkout/sessions/cs_test_late", checkout_object("cs_test_late", status: "expired"))
     before = rows
 
-    assert_equal "expired", read(late.id).fetch("status")
+    assert_equal "expired", read(late.public_id).fetch("status")
     assert_requested retrieve, times: 1
     assert_not_requested :post, /api\.stripe\.com/
     assert_equal before, rows
@@ -98,7 +106,7 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     other = User.create!(email_address: "other@example.test", password: "example secure passphrase", verified_at: Time.current)
     theirs = attempt(user: other)
 
-    [theirs.id, theirs.id + 1000, "not-a-number", ""].each do |id|
+    [theirs.public_id, theirs.id.to_s, SecureRandom.uuid, "not-a-number", ""].each do |id|
       assert_nil read(id), id.inspect
     end
     assert_not_requested :any, /api\.stripe\.com/
@@ -167,7 +175,7 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     mine = attempt(plan: "pro", session: "cs_test_mine")
     before = rows
 
-    [theirs.id, mine.id + 1000, "not-a-number"].each do |id|
+    [theirs.public_id, mine.id.to_s, SecureRandom.uuid, "not-a-number"].each do |id|
       assert_nil cancel(id), id.inspect
       assert_equal({ "error" => "There is no such Checkout." }, response.parsed_body)
     end
@@ -193,8 +201,8 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     open = attempt(status: "open", expires_at: nil, session: "cs_test_noexpiry")
     retrieve = stub_stripe(:get, "/checkout/sessions/cs_test_noexpiry", checkout_object("cs_test_noexpiry", status: "open"))
 
-    assert_equal({ "id" => closed.id.to_s, "plan" => "plus", "expires_at" => nil, "status" => "expired" }, read(closed.id))
-    assert_equal "open", read(open.id).fetch("status")
+    assert_equal({ "id" => closed.public_id, "plan" => "plus", "expires_at" => nil, "status" => "expired" }, read(closed.public_id))
+    assert_equal "open", read(open.public_id).fetch("status")
     assert_requested retrieve, times: 1
   end
 
@@ -208,5 +216,49 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     assert_response :no_content
 
     assert_equal %w[expired expired], CheckoutAttempt.order(:id).pluck(:status)
+  end
+
+  test "after a restore reissues a row id, a Cancel by the earlier attempt's id answers 404 and leaves the new Checkout open" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions
+    held = choose("plus")
+    row = CheckoutAttempt.sole
+    # The restore loses the row; the owner's next Checkout gets the same row id.
+    CheckoutAttempt.delete_all
+    StripeCustomer.delete_all
+    newer = choose("pro")
+    CheckoutAttempt.sole.update_columns(id: row.id)
+    stripe_sessions.created.fetch("cs_test_1")[:status] = "expired"
+
+    assert_nil cancel(held.fetch("id"))
+    assert_equal "open", CheckoutAttempt.sole.status
+    assert_equal "open", stripe_sessions.created.fetch("cs_test_2").fetch(:status)
+    assert_not_requested :post, %r{/checkout/sessions/cs_test_2/expire}
+    assert_equal "open", read(newer.fetch("id")).fetch("status")
+  end
+
+  test "Cancel expires nothing when the Stripe session does not carry the attempt's id" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions
+    choose("plus")
+    row = CheckoutAttempt.sole
+    forged = SecureRandom.uuid
+    row.update_columns(public_id: forged)
+
+    assert_nil cancel(forged)
+    assert_equal "open", row.reload.status
+    assert_equal "open", stripe_sessions.created.fetch("cs_test_1").fetch(:status)
+  end
+
+  test "an open row the previous release wrote without an id gets the id its Stripe session carries when Checkout reopens it" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions
+    choose("plus")
+    row = CheckoutAttempt.sole
+    carried = row.public_id
+    row.update_columns(public_id: nil)
+
+    assert_equal carried, choose("plus").fetch("id")
+    assert_equal carried, row.reload.public_id
   end
 end

@@ -166,16 +166,18 @@ struct HostedSubscriptionClientTests {
         }
     }
 
-    @Test("cancelling Checkout sends DELETE and takes the empty answer")
-    func cancelCheckout() async throws {
-        let host = "cancel.subscription.test"
-        let client = client(host, answers: [.init(status: 204, json: "")])
-        #expect(try await client.cancelCheckout(nil) == .expired)
-        let sent = try #require(StubURLProtocol.requests(host: host).first)
-        #expect(sent.method == "DELETE")
-        #expect(sent.url?.path() == "/subscription/checkout")
-        #expect(sent.url?.query() == nil, "with no attempt to name, the service ends the open Checkout, as before")
-        #expect(sent.header("Authorization") == "Bearer \(Self.bearer)")
+    @Test("against an older service, which names no attempt, Cancel cannot be confirmed and sends nothing")
+    func cancelWithoutAttempt() async throws {
+        let host = "cancel-older-service.subscription.test"
+        let client = client(host, answers: [
+            Self.json(201, #"{"checkout":{"url":"https://checkout.stripe.com/c/pay/cs_test_plus","plan":"plus","expires_at":"2026-12-01T10:00:00Z"}}"#),
+            .init(status: 204, json: ""),
+        ])
+        let checkout = try await client.openCheckout(for: .plus)
+        #expect(checkout.attempt == nil)
+        await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.cancelCheckout(checkout) }
+        let sent = StubURLProtocol.requests(host: host)
+        #expect(sent.map(\.method) == ["POST"], "the DELETE that ends whichever Checkout is open is never sent")
     }
 
     @Test("Checkout keeps the attempt id the service answers, and a Checkout from a service that answers none has no id")
@@ -511,9 +513,12 @@ struct HostedSubscriptionClientTests {
     @Test("a network failure is an unreachable service")
     func network() async throws {
         let host = "offline.subscription.test"
-        let client = client(host, answers: [.failure(.notConnectedToInternet)])
+        let client = client(host, answers: [.failure(.notConnectedToInternet), .failure(.notConnectedToInternet)])
         await #expect(throws: SubscriptionServiceError.unreachable) { _ = try await client.subscription() }
-        await #expect(throws: SubscriptionServiceError.unreachable) { _ = try await client.cancelCheckout(nil) }
+        await #expect(throws: SubscriptionServiceError.unreachable) {
+            _ = try await client.cancelCheckout(SubscriptionCheckout(
+                url: URL(string: "https://checkout.stripe.com/c/pay/cs_test_plus")!, plan: .plus, attempt: "41"))
+        }
     }
 
     @Test("the subscription service is reached at the account host")

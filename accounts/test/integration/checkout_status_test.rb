@@ -18,7 +18,8 @@ class CheckoutStatusTest < ActionDispatch::IntegrationTest
   end
 
   def attempt(user: @user, plan: "plus", status: "open", expires_at: 1.hour.from_now.change(usec: 0), session: "cs_test_#{SecureRandom.hex(4)}")
-    CheckoutAttempt.create!(user: user, livemode: false, plan: plan, status: status, stripe_session_id: session, expires_at: expires_at)
+    CheckoutAttempt.create!(user: user, livemode: false, plan: plan, status: status, stripe_session_id: session, expires_at: expires_at,
+      public_id: SecureRandom.uuid)
   end
 
   def rows = CheckoutAttempt.order(:id).pluck(:id, :status, :expires_at)
@@ -29,7 +30,7 @@ class CheckoutStatusTest < ActionDispatch::IntegrationTest
     ask(plan: "plus", expires_at: open.expires_at)
 
     assert_response :ok
-    assert_equal({ "checkout" => { "id" => open.id.to_s, "plan" => "plus", "expires_at" => open.expires_at.utc.iso8601, "status" => "open" } }, response.parsed_body)
+    assert_equal({ "checkout" => { "id" => open.public_id, "plan" => "plus", "expires_at" => open.expires_at.utc.iso8601, "status" => "open" } }, response.parsed_body)
     assert_equal "no-store", response.headers["Cache-Control"]
     assert_not_requested :any, /api\.stripe\.com/
   end

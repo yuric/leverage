@@ -58,7 +58,7 @@ class SubscriptionsController < ActionController::API
     result = Billing::Checkout.open(@user, plan)
     return problem("You already have a subscription. Change the plan instead.", :conflict) if result == :subscribed
 
-    render json: { checkout: { id: result.attempt.to_s, url: result.url, plan: result.plan, expires_at: result.expires_at&.utc&.iso8601 } },
+    render json: { checkout: { id: result.attempt, url: result.url, plan: result.plan, expires_at: result.expires_at&.utc&.iso8601 } },
       status: :created
   end
 
@@ -103,7 +103,7 @@ class SubscriptionsController < ActionController::API
     attempt = named_attempt
     return problem("There is no such Checkout.", :not_found) unless attempt
 
-    attempt = Billing::Checkout.cancel_attempt(@user, attempt.id)
+    attempt = Billing::Checkout.cancel_attempt(@user, attempt.public_id)
     return problem("There is no such Checkout.", :not_found) unless attempt
 
     render json: { checkout: described(attempt, attempt.status) }
@@ -134,15 +134,15 @@ class SubscriptionsController < ActionController::API
   end
 
   def described(attempt, status)
-    { id: attempt.id.to_s, plan: attempt.plan, expires_at: attempt.expires_at&.utc&.iso8601, status: status }
+    { id: attempt.public_id, plan: attempt.plan, expires_at: attempt.expires_at&.utc&.iso8601, status: status }
   end
 
-  # The account's attempt the `attempt` parameter names, or nil.
+  # The account's attempt whose public id the `attempt` parameter is, or nil.
   def named_attempt
     id = params[:attempt]
-    return unless id.is_a?(String) && id.match?(/\A[1-9][0-9]{0,18}\z/)
+    return unless id.is_a?(String) && id.match?(/\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/)
 
-    CheckoutAttempt.current_environment.find_by(user: @user, id: id)
+    CheckoutAttempt.current_environment.find_by(user: @user, public_id: id)
   end
 
   def checkout_status(attempt)

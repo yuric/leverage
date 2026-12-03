@@ -580,6 +580,10 @@ struct SubscriptionSheet: View {
                 .buttonStyle(PrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.isWorking)
+            case .waiting where model.checkoutPaid:
+                Button(SubscriptionCopy.done.text) { model.dismiss() }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
             case .waiting:
                 Button(SubscriptionCopy.cancel.text) { Task { await model.cancelCheckout() } }
                     .keyboardShortcut(.cancelAction)

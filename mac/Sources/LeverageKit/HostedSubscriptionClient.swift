@@ -68,16 +68,14 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
     /// it answers 404 and ends nothing. That 404, and any answer that is not
     /// this attempt expired or paid, cannot confirm the Cancel and throws;
     /// it never falls back to the DELETE that ends whichever session is
-    /// open. Only a Checkout with no id, from a service that gives none,
-    /// uses that DELETE.
-    public func cancelCheckout(_ checkout: SubscriptionCheckout?) async throws -> SubscriptionCheckoutStatus {
-        guard let attempt = checkout?.attempt else {
-            _ = try await request("DELETE", path: "subscription/checkout", status: 204)
-            return .expired
-        }
+    /// open. A Checkout with no id, from a service that gives none, cannot
+    /// be cancelled from here: nothing is sent, and the Cancel is not
+    /// confirmed.
+    public func cancelCheckout(_ checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus {
+        guard let attempt = checkout.attempt else { throw SubscriptionServiceError.invalidResponse }
         let data = try await request("DELETE", path: "subscription/checkout/\(attempt)", status: 200)
         guard let answer = try decode(CheckoutAnswer.self, from: data).checkout, answer.id == attempt,
-              answer.plan == checkout?.plan, let status = SubscriptionCheckoutStatus(rawValue: answer.status), status != .open
+              answer.plan == checkout.plan, let status = SubscriptionCheckoutStatus(rawValue: answer.status), status != .open
         else { throw SubscriptionServiceError.invalidResponse }
         return status
     }
