@@ -2911,6 +2911,19 @@ skeleton's pull request description, as rule AR-004 asks.
       Claude API token complete the step, although no agent on either may
       review the other's work.
 
+<!-- markdownlint-disable-next-line MD029 -->
+50. **What the Subscription page says in a build with no subscription
+    service.** The PRD fixes no text; [the billing
+    handoff](subscription/billing-handoff.md#what-the-mac-does) says only
+    that such builds "say subscriptions are not available". The page no
+    longer shows the failure line "The plans could not be read" with Try
+    again, which reads as an error. It shows one sentence and no button:
+    "This build of Leverage has no subscriptions." A service that is
+    configured but cannot be reached keeps the failure line and Try again.
+    Two options:
+    - **Keep the sentence** (chosen, smallest to reverse).
+    - **Keep the failure message** for every build, as before this change.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged

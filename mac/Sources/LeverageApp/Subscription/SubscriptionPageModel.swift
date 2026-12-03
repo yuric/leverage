@@ -181,6 +181,11 @@ final class SubscriptionPageModel {
     /// failed and the Mac has no list kept from before.
     var plansUnreadable: Bool { subscription.plansRead && offeredPlans.isEmpty }
 
+    /// This build has no subscription service (every build but the public
+    /// one), which is not the service being unreachable: the page says so
+    /// and offers no Try again.
+    var hasNoService: Bool { !service.isAvailable }
+
     /// Reads the plans, each time the page opens and on Try again. A read
     /// that fails leaves the list the Mac had.
     func loadPlans() async { await subscription.refreshPlans() }
