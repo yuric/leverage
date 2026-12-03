@@ -12,7 +12,7 @@ enum ShellCopy: OwnerFacingCopy {
     case addTask, backToBoard, signOut
     case account, accountMenu, subscription, settings
     case updateApp, updateAppVersion, updateOpenFailed, updateNoLongerAvailable, updateBundleChanged, updateBusy
-    case updateFeedUnreachable, updateFeedUnreadable, updateDownloadFailed, updateVerificationFailed, updateInstallFailed
+    case updateFeedUnreachable, updateFeedUnreadable, updateDownloadFailed, updateExtractionFailed, updateVerificationFailed, updateInstallFailed
     case updateMacOSTooOld, updateFailedUnknown, updateOpenDownload, updateCancel
     case updateWhySourceBuild, updateWhyNotInApplications, updateWhyChangedSinceLaunch, updateWhyNeedsDownload
 
@@ -82,6 +82,8 @@ enum ShellCopy: OwnerFacingCopy {
             "The release feed could not be read or did not pass verification. Nothing was installed. Try again later, or open the verified download."
         case .updateDownloadFailed:
             "The update download failed or was interrupted. Nothing was installed. Try again."
+        case .updateExtractionFailed:
+            "The update downloaded but could not be unpacked. Nothing was installed. Try again, or open the verified download."
         case .updateVerificationFailed:
             "The downloaded update did not pass verification. Nothing was installed. Try again, or open the verified download."
         case .updateInstallFailed:
@@ -93,7 +95,7 @@ enum ShellCopy: OwnerFacingCopy {
         case .updateWhySourceBuild:
             "This copy of Leverage is a source build, so it cannot update itself. The verified download opened in your browser."
         case .updateWhyNotInApplications:
-            "Leverage updates itself only from the Applications folder or your own Applications folder. The verified download opened in your browser: install it there."
+            "Leverage updates itself only when it is /Applications/Leverage.app or Applications/Leverage.app in your home folder. The verified download opened in your browser."
         case .updateWhyChangedSinceLaunch:
             "The copy of Leverage on disk changed since it opened, so it cannot update itself. The verified download opened in your browser."
         case .updateWhyNeedsDownload:

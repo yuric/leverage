@@ -387,9 +387,9 @@ class FreshUpdateDriver: SPUStandardUserDriver {
         }
     }
 
-    /// Tells the owner which phase failed, with the verified download as a way forward
-    /// where it helps. Tests replace this to read the failure instead of showing an alert.
-    func presentFailure(_ failure: UpdateFailure, acknowledgement: @escaping () -> Void) {
+    /// Shows the failure and returns whether the owner chose Open Download. Tests replace this
+    /// and nothing else of the alert's flow.
+    var alertRunner: @MainActor (UpdateFailure) -> Bool = { failure in
         let alert = NSAlert()
         alert.messageText = ShellCopy.updateApp.text
         alert.informativeText = failure.message
@@ -398,9 +398,28 @@ class FreshUpdateDriver: SPUStandardUserDriver {
             alert.addButton(withTitle: ShellCopy.updateOpenDownload.text)
             alert.addButton(withTitle: ShellCopy.updateCancel.text)
         }
-        let first = alert.runModal() == .alertFirstButtonReturn
-        if failure.offersDownload, first { _ = openDownload(ReleaseGate.downloadURL) }
+        return alert.runModal() == .alertFirstButtonReturn && failure.offersDownload
+    }
+
+    /// Tells the owner which phase failed, with the verified download as a way forward
+    /// where it helps.
+    func presentFailure(_ failure: UpdateFailure, acknowledgement: @escaping () -> Void) {
+        let wantsDownload = alertRunner(failure)
         acknowledgement()
+        guard wantsDownload else { return }
+        Task { @MainActor in await openDownloadIfStillOffered() }
+    }
+
+    /// The alert may have stayed open while a release was withdrawn or switched, and the
+    /// download URL can serve other bytes meanwhile. Open it only if the offer that started
+    /// this update still stands, and say so when it does not or when the browser will not open.
+    private func openDownloadIfStillOffered() async {
+        guard !quitting else { return }
+        guard let authorize, await authorize() else {
+            if !quitting { _ = alertRunner(.noLongerAvailable) }
+            return
+        }
+        if !openDownload(ReleaseGate.downloadURL), !quitting { _ = alertRunner(.downloadNotOpened) }
     }
 
     func prepareToQuit(sessionInProgress: Bool) async {

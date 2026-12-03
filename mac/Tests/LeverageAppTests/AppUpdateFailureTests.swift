@@ -42,7 +42,13 @@ struct AppUpdateFailureTests {
               expected: .verificationFailed),
         Shape(source: "SPUInstallerDriver.m:109-115 with the validator's error directly below",
               build: { error(4005, under: error(3002)) }, phase: .download, expected: .verificationFailed),
+        // Extraction is its own stage, after the archive already passed validation:
+        // SPUArchiveExtractionFailed (SPUInstallerDriver.m:320-327) reports SUUnarchivingError.
         Shape(source: "SPUInstallerDriver.m:327", build: { error(3000, under: error(3000)) }, phase: .download,
+              expected: .extractionFailed),
+        // A validation error anywhere in the chain still wins.
+        Shape(source: "SPUInstallerDriver.m:109-115 over an extraction report",
+              build: { error(3000, under: error(4005, under: error(3002))) }, phase: .download,
               expected: .verificationFailed),
         // The installer cannot run or fails.
         Shape(source: "SPUInstallerDriver.m:205", build: { error(4005, under: error(4005)) }, phase: .download,
@@ -62,6 +68,19 @@ struct AppUpdateFailureTests {
     @Test("each error shaped as Sparkle builds it maps to the phase that failed", arguments: shapes)
     func mapsSparkleShapesToPhases(shape: Shape) {
         #expect(UpdateFailure(error: shape.build(), phase: shape.phase) == shape.expected, "\(shape.source)")
+    }
+
+    @Test func extractionHasItsOwnMessageAndDoesNotClaimAFailedVerification() {
+        let message = UpdateFailure.extractionFailed.message.lowercased()
+        #expect(message.contains("nothing was installed"))
+        #expect(!message.contains("verification"))
+        #expect(UpdateFailure.extractionFailed.offersDownload)
+    }
+
+    @Test func theLocationNoticeNamesBothAcceptedPaths() {
+        let text = AppUpdateInstaller.BrowserReason.notInApplications.notice.text
+        #expect(text.contains("/Applications/Leverage.app"))
+        #expect(text.contains("Applications/Leverage.app in your home folder"))
     }
 
     @Test func aFailedFeedSignatureNeverSaysToCheckTheConnection() {
@@ -102,10 +121,10 @@ struct AppUpdateFailureTests {
     @Test func verificationSaysNothingWasInstalledAndOnlyHelpfulCasesOfferTheDownload() {
         #expect(UpdateFailure.verificationFailed.message.lowercased().contains("nothing was installed"))
         #expect(UpdateFailure.noLongerAvailable.message == "This update is no longer available.")
-        let offers = [UpdateFailure.feedUnreachable, .feedUnreadable, .downloadFailed, .verificationFailed, .installFailed, .unknown("x")]
+        let offers = [UpdateFailure.feedUnreachable, .feedUnreadable, .downloadFailed, .extractionFailed, .verificationFailed, .installFailed, .unknown("x")]
         for failure in offers { #expect(failure.offersDownload, "\(failure)") }
-        for failure in [UpdateFailure.macOSTooOld, .noLongerAvailable] { #expect(!failure.offersDownload, "\(failure)") }
-        let phases: [UpdateFailure] = [.feedUnreachable, .feedUnreadable, .downloadFailed, .verificationFailed, .installFailed, .macOSTooOld]
+        for failure in [UpdateFailure.macOSTooOld, .noLongerAvailable, .downloadNotOpened] { #expect(!failure.offersDownload, "\(failure)") }
+        let phases: [UpdateFailure] = [.feedUnreachable, .feedUnreadable, .downloadFailed, .extractionFailed, .downloadNotOpened, .verificationFailed, .installFailed, .macOSTooOld]
         #expect(Set(phases.map(\.message)).count == phases.count)
     }
 }

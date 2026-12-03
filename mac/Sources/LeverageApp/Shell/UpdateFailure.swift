@@ -14,8 +14,10 @@ enum UpdatePhase: Equatable {
 /// SUInstallationCanceledError (4007) or SUInstallationAuthorizeLaterError
 /// (4008), which are dismissed silently.
 enum UpdateFailure: Equatable {
-    case feedUnreachable, feedUnreadable, downloadFailed, verificationFailed, installFailed, macOSTooOld
+    case feedUnreachable, feedUnreadable, downloadFailed, extractionFailed, verificationFailed, installFailed, macOSTooOld
     case noLongerAvailable
+    /// Not a Sparkle error: the browser would not open the verified download.
+    case downloadNotOpened
     case unknown(String)
 
     static let sparkleDomain = "SUSparkleErrorDomain"
@@ -46,8 +48,10 @@ enum UpdateFailure: Equatable {
         case 2001: return phase == .feed ? .feedUnreachable : .downloadFailed
         // The download's temporary folder (SPUDownloader.m:262 and :271).
         case 2000: return .downloadFailed
-        // The downloaded archive would not unarchive (SPUInstallerDriver.m:327).
-        case 3000: return .verificationFailed
+        // The archive had passed validation and would not unarchive: its own stage,
+        // SPUArchiveExtractionFailed (SPUInstallerDriver.m:320-327). A validation error in
+        // the chain was matched above.
+        case 3000: return .extractionFailed
         // The installer failed (SPUInstallerDriver.m:205, :268, :286, :432, :478) or could
         // not write to the app (SPUInstallerDriver.m:140).
         case 4005, 4012: return .installFailed
@@ -76,6 +80,8 @@ enum UpdateFailure: Equatable {
         case .feedUnreachable: .updateFeedUnreachable
         case .feedUnreadable: .updateFeedUnreadable
         case .downloadFailed: .updateDownloadFailed
+        case .extractionFailed: .updateExtractionFailed
+        case .downloadNotOpened: .updateOpenFailed
         case .verificationFailed: .updateVerificationFailed
         case .installFailed: .updateInstallFailed
         case .macOSTooOld: .updateMacOSTooOld
@@ -92,7 +98,7 @@ enum UpdateFailure: Equatable {
     /// Whether opening the verified download in the browser is a way forward.
     var offersDownload: Bool {
         switch self {
-        case .macOSTooOld, .noLongerAvailable: false
+        case .macOSTooOld, .noLongerAvailable, .downloadNotOpened: false
         default: true
         }
     }

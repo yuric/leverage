@@ -202,10 +202,14 @@ private final class PromptDriver: FreshUpdateDriver {
 
 @MainActor
 private final class FailureDriver: FreshUpdateDriver {
-    var failures: [UpdateFailure] = []
-    override func presentFailure(_ failure: UpdateFailure, acknowledgement: @escaping () -> Void) {
-        failures.append(failure)
-        acknowledgement()
+    var shown: [UpdateFailure] = []
+    var choices: [Bool] = []
+    /// Replaces only the modal alert: what follows the owner's choice is the real code.
+    func recordAlerts() {
+        alertRunner = { [unowned self] failure in
+            shown.append(failure)
+            return choices.isEmpty ? false : choices.removeFirst()
+        }
     }
 }
 
@@ -213,6 +217,7 @@ private final class FailureDriver: FreshUpdateDriver {
 extension AppUpdateInstallerTests {
     @Test func sparkleErrorsAreToldByPhaseAndAcknowledged() {
         let driver = FailureDriver(hostBundle: .main, delegate: nil)
+        driver.recordAlerts()
         let sparkle = UpdateFailure.sparkleDomain
         var acknowledged = 0
         // A bad archive signature, as Sparkle nests it (SUUpdateValidator.m:112).
@@ -227,9 +232,55 @@ extension AppUpdateInstallerTests {
         driver.showUpdaterError(transfer, acknowledgement: { acknowledged += 1 })
         driver.enterDownloadPhase()
         driver.showUpdaterError(transfer, acknowledgement: { acknowledged += 1 })
-        #expect(driver.failures == [.verificationFailed, .macOSTooOld, .noLongerAvailable, .feedUnreachable, .downloadFailed])
+        #expect(driver.shown == [.verificationFailed, .macOSTooOld, .noLongerAvailable, .feedUnreachable, .downloadFailed])
         #expect(SPUNoUpdateFoundReasonKey == UpdateFailure.noUpdateReasonKey)
         #expect(acknowledged == 5)
+    }
+
+    private func openDownloadDriver(authorized: @escaping () -> Bool, opens: Bool, opened: Locked<[URL]>)
+        async throws -> FailureDriver {
+        let driver = FailureDriver(hostBundle: .main, delegate: nil)
+        driver.recordAlerts()
+        driver.choices = [true]
+        driver.openDownload = { opened.value.append($0); return opens }
+        driver.configure(target: try #require(AppUpdateInstaller.Target(update)), authorize: { authorized() })
+        return driver
+    }
+
+    @Test func openDownloadFromAFailureAlertRechecksTheOfferFirst() async throws {
+        let offered = Locked<Bool>(true)
+        let opened = Locked<[URL]>([])
+        let driver = try await openDownloadDriver(authorized: { offered.value }, opens: true, opened: opened)
+        var acknowledged = false
+        // The offer changes while the alert is open.
+        driver.alertRunner = { [unowned driver] failure in
+            driver.shown.append(failure)
+            offered.value = false
+            return driver.shown.count == 1
+        }
+        driver.showUpdaterError(NSError(domain: UpdateFailure.sparkleDomain, code: 2001), acknowledgement: { acknowledged = true })
+        try #require(await ShellFixtures.eventually { driver.shown.count == 2 })
+        #expect(driver.shown == [.feedUnreachable, .noLongerAvailable])
+        #expect(opened.value.isEmpty)
+        #expect(acknowledged)
+    }
+
+    @Test func openDownloadFromAFailureAlertOpensTheDownloadWhileTheOfferStands() async throws {
+        let opened = Locked<[URL]>([])
+        let driver = try await openDownloadDriver(authorized: { true }, opens: true, opened: opened)
+        driver.showUpdaterError(NSError(domain: UpdateFailure.sparkleDomain, code: 2001), acknowledgement: {})
+        try #require(await ShellFixtures.eventually { !opened.value.isEmpty })
+        #expect(opened.value == [ReleaseGate.downloadURL])
+        #expect(driver.shown == [.feedUnreachable])
+    }
+
+    @Test func aBrowserThatWillNotOpenIsToldInsteadOfSwallowed() async throws {
+        let opened = Locked<[URL]>([])
+        let driver = try await openDownloadDriver(authorized: { true }, opens: false, opened: opened)
+        driver.showUpdaterError(NSError(domain: UpdateFailure.sparkleDomain, code: 2001), acknowledgement: {})
+        try #require(await ShellFixtures.eventually { driver.shown.count == 2 })
+        #expect(driver.shown == [.feedUnreachable, .downloadNotOpened])
+        #expect(UpdateFailure.downloadNotOpened.message == ShellCopy.updateOpenFailed.text)
     }
 
     @Test func frameworkParsesSignedFeedAndQuitCancelsUnansweredOrSuspendedReadyReply() async throws {
