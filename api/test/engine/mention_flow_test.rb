@@ -59,6 +59,35 @@ class MentionFlowTest < ActiveSupport::TestCase
     assert_refused "invalid_state", seat_command(@seat, "start_mention", { "id" => id })
   end
 
+  # FR-131, owner's decision of 2026-12-03: an app-run seat replies only on a
+  # harness with reply isolation (best-effort on Claude Code, Codex and
+  # opencode). Antigravity and Grok have none, so the server neither offers
+  # nor starts a mention for an app-run seat on them, even one that declared
+  # mention. A seat that connects on its own answers through its own client.
+  test "FR-131: an app-run seat on a harness without reply isolation is neither offered nor started a mention" do
+    gemini = scenario.seat(credential: scenario.credential(provider: "gemini"))
+    grok = scenario.seat(credential: scenario.credential(provider: "grok"))
+    claude = scenario.seat(credential: scenario.credential(provider: "claude", name: "Second"))
+    own = scenario.seat(provider: "gemini")
+    seats = [ gemini, grok, claude, own ]
+    seats.each { |seat| declare(seat) }
+    ids = post("Please check.", *seats).result.fetch("mention_ids")
+    [ gemini, grok ].zip(ids).each do |seat, id|
+      assert_not Leverage::Mentions.capable?(seat), seat.provider
+      assert_nil Leverage::Mentions.offer(seat), seat.provider
+      assert_refused "invalid_state", seat_command(seat, "start_mention", { "id" => id })
+    end
+    [ claude, own ].zip(ids.last(2)).each do |seat, id|
+      assert Leverage::Mentions.capable?(seat), seat.provider
+      assert_equal id, Leverage::Mentions.offer(seat)
+      start(seat, id)
+    end
+    mentions = Mention.where(id: ids).to_a
+    rows = Leverage::Reads::MentionStatuses.new(scenario.workspace_id, mentions).rows(mentions)
+    replies = rows.to_h { |row| [ row.fetch(:seat_id), row.fetch(:can_reply) ] }
+    assert_equal({ gemini.id => false, grok.id => false, claude.id => true, own.id => true }, replies)
+  end
+
   test "late usage charges the original project once, runs its budget policy and appears as replying in Analytics" do
     declare(@seat)
     project = scenario.project(budget: 1)

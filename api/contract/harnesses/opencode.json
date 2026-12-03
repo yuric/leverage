@@ -147,7 +147,7 @@
     "best_effort_isolation": {
       "source": "https://github.com/yuric/leverage/blob/5167fb39b55e9b3ac7385a3a8068e99a8adeeffe/docs/directing/PRD.md?plain=1#L274-L285",
       "evidence": "PRD",
-      "note": "The owner allowed best-effort isolation on 2026-12-03. A reply or recommendation runs the leverage-readonly agent, which denies every action but read, glob, grep and list in a new empty folder, with the run's own state folders and project configuration off. System configuration, managed settings, plugins and hooks still load. Isolation is not verified."
+      "note": "The owner allowed best-effort isolation on 2026-12-03. A reply or recommendation runs in a new empty folder with the same environment as a build, the API key and the run's own state and configuration folders included; the one difference is --agent leverage-readonly, whose permissions deny every action but read, glob, grep and list. System configuration, managed settings, plugins and hooks still load. That the agent holds opencode to those actions has never run, and isolation is not verified."
     }
   }
 }

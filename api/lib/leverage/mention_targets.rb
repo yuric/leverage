@@ -51,7 +51,8 @@ module Leverage
         role: Roles.roles_acting_as("orchestrator"),
         id: SeatCapability.where(workspace_id: @seat.workspace_id, capability: "mention").select(:seat_id))
         .where.not(id: @seat.id)
-        .order(Arel.sql("CASE WHEN role = 'orchestrator' THEN 0 ELSE 1 END, last_polled_at DESC NULLS LAST, id")).first
+        .order(Arel.sql("CASE WHEN role = 'orchestrator' THEN 0 ELSE 1 END, last_polled_at DESC NULLS LAST, id"))
+        .find { |seat| Providers.may_reply?(seat) }
     end
   end
 end

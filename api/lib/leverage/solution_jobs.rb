@@ -29,7 +29,7 @@ module Leverage
 
     def permitted?(seat)
       SeatCapability.exists?(workspace_id: seat.workspace_id, seat_id: seat.id, capability: DEFINITION.fetch("capability")) &&
-        (seat.credential_id.nil? || !Providers.reply_isolation(Providers.seat_review_provider(seat)).nil?)
+        Providers.may_reply?(seat)
     end
 
     def current_item(job)

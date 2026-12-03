@@ -13,7 +13,7 @@
   "can_act": true,
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
-  "best_effort_isolation": true,
+  "best_effort_isolation": false,
   "tool": {
     "name": "agy",
     "version_arguments": [
@@ -118,7 +118,7 @@
     "best_effort_isolation": {
       "source": "https://github.com/yuric/leverage/blob/5167fb39b55e9b3ac7385a3a8068e99a8adeeffe/docs/directing/PRD.md?plain=1#L274-L285",
       "evidence": "PRD",
-      "note": "The owner allowed best-effort isolation on 2026-12-03. Its read-only --mode plan does not answer a plain prompt, so a reply or recommendation runs the check's invocation, -p with --output-format json and --print-timeout and no mode, in a new empty folder. No flag turns off its file and shell tools, hooks or plugins. Isolation is not verified."
+      "note": "The owner allowed best-effort isolation on 2026-12-03; it stays off for Antigravity. Its read-only --mode plan answered a prompt with a plan to approve rather than an answer, and its invocation without a mode turns off none of its file and shell tools, hooks or plugins, so no read-only invocation is known to answer a plain prompt. An app-run seat on Antigravity cannot reply to a mention or give a recommendation. Turning it on is the owner's choice (IMPLEMENTATION.md, question 34)."
     }
   }
 }

@@ -1698,7 +1698,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canAct: true,
                 canRunCommands: true,
                 canDisableFileAndShellTools: false,
-                allowsBestEffortIsolation: true,
+                allowsBestEffortIsolation: false,
                 tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .claudeCode: return HarnessDescriptor(
@@ -1737,7 +1737,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canAct: true,
                 canRunCommands: true,
                 canDisableFileAndShellTools: false,
-                allowsBestEffortIsolation: true,
+                allowsBestEffortIsolation: false,
                 tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(nil, .unverified), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .unverified), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .opencode: return HarnessDescriptor(
@@ -1889,6 +1889,7 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public let canDisableFileAndShellTools: Bool
     /// Whether the owner accepts best-effort isolation on it: its tool's own
     /// read-only flags, not verified (FR-131, owner's decision of 2026-12-03).
+    /// True for Claude Code, Codex and opencode; false for Antigravity and Grok.
     public let allowsBestEffortIsolation: Bool
     /// Nil for a harness that is not a command-line tool.
     public let tool: HarnessTool?
@@ -1929,9 +1930,11 @@ public enum ReplyIsolation: Equatable, Sendable {
     /// File, shell and MCP tools, hooks and plugins are off, with recorded evidence.
     case verified
     /// The tool's own read-only flags, which the owner accepted on
-    /// 2026-12-03; whether they turn every such tool off is not verified.
+    /// 2026-12-03 and the descriptors turn on for Claude Code, Codex and
+    /// opencode only; whether they turn every such tool off is not verified.
     case bestEffort
-    /// The runner takes no mention or recommendation on it.
+    /// The runner takes no mention or recommendation on it: an app-run seat
+    /// on Antigravity or Grok cannot reply.
     case none
 }
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The maintainer's check of a harness's isolated invocation (FR-131, Q10).
 # The owner allowed best-effort isolation on 2026-12-03: a harness that does
-# not pass stays best-effort and not verified.
+# not pass stays best-effort and not verified (Claude Code, Codex, opencode),
+# or off where it has no isolated invocation (Antigravity, Grok).
 set -euo pipefail
 umask 077
 
@@ -62,7 +63,7 @@ cat "$work/result"
 case "$(head -n 1 "$work/result")" in
   'outcome: passed') exit 0 ;;
   'outcome: unverifiable')
-    printf '%s\n' 'Isolation stays best-effort and not verified. Record no evidence in the harness descriptor.' >&2
+    printf '%s\n' 'Isolation is not verified: it stays best-effort, or off on a harness with no isolated invocation. Record no evidence in the harness descriptor.' >&2
     exit 5 ;;
   *) exit 1 ;;
 esac

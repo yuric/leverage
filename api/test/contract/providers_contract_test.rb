@@ -81,24 +81,29 @@ class ProvidersContractTest < Minitest::Test
   end
 
   # The owner's decision of 2026-12-03 ("Allow best-effort", Directing
-  # PRD, Decided questions): each shipping harness runs a mention reply or a
-  # recommendation with its tool's own read-only flags. The fact cites that
-  # decision and says plainly that the isolation is not verified.
+  # PRD, Decided questions): Claude Code, Codex and opencode run a mention
+  # reply or a recommendation with their tool's own read-only flags, and the
+  # fact says plainly that the isolation is not verified. Antigravity and Grok
+  # have no read-only invocation known to answer a plain prompt, so they
+  # stay off and their note says an app-run seat on them cannot reply.
   def test_best_effort_isolation_is_explicit_and_cites_the_owners_decision
     field = "best_effort_isolation"
     harnesses.each do |name, descriptor|
       assert_includes [ true, false ], descriptor[field], name
       refute_empty meta_errors("harnesses", descriptor.except(field)), name
-      next unless descriptor.fetch(field)
-
       fact = descriptor.fetch("sources").fetch(field)
       assert_equal "PRD", fact.fetch("evidence"), name
       assert_match(%r{docs/directing/PRD\.md}, fact.fetch("source"), name)
+      next unless descriptor.fetch(field)
+
       assert_match(/best-effort/i, fact.fetch("note"), name)
       assert_match(/not verified/i, fact.fetch("note"), name)
     end
-    %w[agy claude_code codex grok opencode].each do |name|
-      assert harnesses.fetch(name).fetch(field), "#{name}: the owner allowed best-effort isolation"
+    on = harnesses.select { |_, descriptor| descriptor.fetch(field) }.keys.sort
+    assert_equal %w[claude_code codex opencode], on,
+      "Antigravity and Grok stay off until the owner turns them on (IMPLEMENTATION.md, question 34)"
+    %w[agy grok].each do |name|
+      assert_match(/cannot reply/i, harnesses.fetch(name).fetch("sources").fetch(field).fetch("note"), name)
     end
   end
 

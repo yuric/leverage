@@ -66,7 +66,7 @@ FAKE_SWIFT = """#!/bin/sh
 case "$1" in
   build) exit 0 ;;
   test)
-    names="CoreLoop BlockedClaim StoppedReviewer PromptJoin ReportModel CreateTask DeliverOffOffer DeliverOffRelease DelegatedClaim ChatHTTP ChatMCP"
+    names="CoreLoop BlockedClaim StoppedReviewer PromptJoin ReportModel CreateTask DeliverOffOffer DeliverOffRelease DelegatedClaim ChatHTTP ChatMCP AppRunMention"
     case "$*" in *"--filter LeverageEndToEnd.*PromptJoinEndToEndTests"*) names="PromptJoin" ;; esac
     case "$*" in *"--filter LeverageEndToEnd.*promptReportsModel"*) names="ReportModel" ;; esac
     case "$*" in *"--filter LeverageEndToEnd.*delegatedClaim"*) names="DelegatedClaim" ;; esac
@@ -78,7 +78,7 @@ case "$1" in
       mkdir -p "$folder"
       printf '%s\\n' "$FAKE_SECRET" >"$folder/secrets.txt"
       case "$name" in
-        CoreLoop|StoppedReviewer|PromptJoin|DelegatedClaim)
+        CoreLoop|StoppedReviewer|PromptJoin|DelegatedClaim|AppRunMention)
           mkdir -p "$folder/support/logs" "$folder/StandIns/state"
           echo "helper info: nothing to see" >"$folder/support/logs/helper.log"
           printf '{"tool": "claude", "env": {"MADE_UP": "%s"}}\\n' "$FAKE_CALL_VALUE" >"$folder/StandIns/state/calls.jsonl"
@@ -162,7 +162,7 @@ class EndToEndScriptTests(unittest.TestCase):
             with self.subTest(case=case):
                 code, output = self.run_.run(FAKE_OMIT_CASE=case)
                 self.assertEqual(code, 1, output)
-                self.assertIn("expected all 11 end-to-end tests to run", output)
+                self.assertIn("expected all 12 end-to-end tests to run", output)
 
     def test_the_prompt_join_case_can_run_on_its_own(self):
         code, output = self.run_.run(LEVERAGE_E2E_ONLY="PromptJoinEndToEndTests")

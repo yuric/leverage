@@ -116,6 +116,10 @@ closing, count as work prompts and have separate counts per stand-in copy.
   "action_touch_file": "<path>"  # one line per answer, with the answer count
   "review_gate_file": "<path>"   # takes precedence over the older gate_file
 
+A recommendation (`LEVERAGE SOLUTIONS`, FR-139) names the first offered
+choice; a mention (`LEVERAGE MENTION`, FR-131) answers one fixed text. Both
+run only with the tool's read-only flags (see ISOLATED_FLAGS).
+
 Relative gate and touch paths are read in state/.
 
 Signed out, every tool answers with its recorded or made reply file:
@@ -638,6 +642,41 @@ def option(argv, *names):
     return None
 
 
+# A mention reply or a recommendation runs only with its tool's read-only
+# flags (FR-131, best-effort since the owner's decision of 2026-12-03, on
+# Claude Code, Codex and opencode). Antigravity and Grok have no such
+# invocation, so their stand-ins refuse those frames outright.
+ISOLATED_FLAGS = {
+    "claude": lambda argv: option(argv, "--tools") == "" and option(argv, "--permission-mode") == "dontAsk",
+    "codex": lambda argv: option(argv, "--sandbox") == "read-only",
+    "opencode": lambda argv: option(argv, "--agent") == "leverage-readonly",
+}
+ISOLATED_FRAMES = ("solutions", "mention")
+
+
+def unisolated_reply(tool, argv, prompt):
+    """Why the stand-in refuses this run, or None: a mention or a
+    recommendation frame without the tool's isolated flags."""
+    frame = frame_of(prompt)
+    if not frame or frame[0] not in ISOLATED_FRAMES:
+        return None
+    flags = ISOLATED_FLAGS.get(tool)
+    if flags is None:
+        return f"{tool} has no isolated invocation for a {frame[0]} run"
+    if not flags(argv):
+        return f"a {frame[0]} run without {tool}'s read-only flags"
+    return None
+
+
+def refuse_unisolated(tool, argv, prompt):
+    """Exit status 2 with the reason on standard error, or None to go on."""
+    reason = unisolated_reply(tool, argv, prompt)
+    if reason is None:
+        return None
+    print(f"{tool} stand-in: {reason}", file=sys.stderr)
+    return 2
+
+
 def prompt_of(argv, *names):
     """The value after -p (claude, agy, grok) or the first word after exec."""
     return option(argv, *names)
@@ -668,6 +707,9 @@ def claude(argv):
             return play("claude", "run-signed-out.json")
         if directive:
             return play_directive(directive)
+        refused = refuse_unisolated("claude", argv, prompt)
+        if refused is not None:
+            return refused
         text = answer(prompt, os.getcwd())
         print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": text,
                           "usage": {"input_tokens": 120, "output_tokens": 30}}))
@@ -699,6 +741,9 @@ def codex(argv):
             return play("codex", "run-signed-out.json")
         if directive:
             return play_directive(directive)
+        refused = refuse_unisolated("codex", argv, prompt)
+        if refused is not None:
+            return refused
         print(json.dumps({"type": "thread.started", "thread_id": "standin-thread"}))
         print(json.dumps({"type": "turn.started"}))
         text = answer(prompt, folder)
@@ -725,6 +770,9 @@ def agy(argv):
             return play("agy", "run-signed-out.json")
         if directive:
             return play_directive(directive)
+        refused = refuse_unisolated("agy", argv, prompt)
+        if refused is not None:
+            return refused
         text = answer(prompt, os.getcwd())
         print(json.dumps({"conversation_id": "standin-conversation", "status": "SUCCESS",
                           "response": text + "\n", "num_turns": 1,
@@ -757,6 +805,9 @@ def grok(argv):
             return play("grok", "run-signed-out.json")
         if directive:
             return play_directive(directive)
+        refused = refuse_unisolated("grok", argv, prompt)
+        if refused is not None:
+            return refused
         text = answer(prompt, option(argv, "--cwd") or os.getcwd())
         print(text)
         return 0
@@ -864,6 +915,9 @@ def opencode(argv):
     directive = directive_for("opencode", prompt)
     if directive:
         return play_opencode_directive(directive)
+    refused = refuse_unisolated("opencode", argv, prompt)
+    if refused is not None:
+        return refused
     plan = scenario()
     for step in range(int(plan.get("opencode_tool_steps", 1))):
         opencode_step(f"msg_{step}", plan.get("opencode_step_tokens") or OPENCODE_STEP_TOKENS, "tool-calls")

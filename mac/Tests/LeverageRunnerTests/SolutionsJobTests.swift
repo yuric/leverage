@@ -158,18 +158,38 @@ struct SolutionsJobTests {
         #expect(reports.first?.id == job.input.solutionsInput?.taskID.contractString)
     }
 
-    @Test("every shipping harness declares both capabilities under best-effort isolation (owner, 2026-12-03)")
+    @Test("Claude Code, Codex and opencode declare both capabilities under best-effort isolation; the rest declare nothing")
     func shippingDescriptors() async throws {
-        for provider in Provider.allCases where ProviderTables.generated.harness(for: provider) != nil {
-            #expect(ProviderTables.generated.harness(for: provider)?.replyIsolation == .bestEffort)
+        let isolated: Set<LeverageKit.Harness> = [.claudeCode, .codex, .opencode]
+        for provider in Provider.allCases {
+            let descriptor = ProviderTables.generated.harness(for: provider)
+            let on = descriptor.map { isolated.contains($0.harness) } ?? false
+            #expect(descriptor?.replyIsolation == (on ? .bestEffort : descriptor.map { _ in ReplyIsolation.none }),
+                    "\(provider)")
             let harness = try Harness()
             let runner = harness.loop(.orchestrator, driver: IsolatedStandIn(),
                                       interruption: .init(provider: provider, hasCredential: false))
             harness.next([], then: runner)
             #expect(await runToEnd(runner) == 0)
-            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] ==
-                    .array([.string("mention"), .string("propose_solutions")]), "\(provider)")
+            // A provider with no harness, Antigravity's and Grok's declare
+            // nothing, even with a test driver that implements isolation.
+            let capabilities: [JSONValue] = on ? [.string("mention"), .string("propose_solutions")] : []
+            #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array(capabilities),
+                    "\(provider)")
         }
+        #expect([Provider.gemini, .grok].allSatisfy { ProviderTables.generated.harness(for: $0)?.replyIsolation == ReplyIsolation.none })
+    }
+
+    @Test("a provider that no harness accepts declares nothing, even with a test driver that implements isolation")
+    func providerWithNoHarness() async throws {
+        let harness = try Harness()
+        let runner = RunnerLoop(role: .orchestrator, api: harness.api, driver: IsolatedStandIn(), workRoot: harness.workRoot,
+            home: harness.folder.url.path, supportFolder: harness.folder.path("support").path, timing: .fast(),
+            providerTables: ProviderTables(providers: [Provider.claude.descriptor], harnesses: []),
+            log: Log(component: "solutions-test", write: { _ in }))
+        harness.next([], then: runner)
+        #expect(await runToEnd(runner) == 0)
+        #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array([]))
     }
 
     @Test("a harness with no reply isolation, absent isolated driver or planner cannot run a claimed recommendation")

@@ -164,6 +164,17 @@ class MentionTargetsTest < ActiveSupport::TestCase
     assert_nil none.fetch("outcomes").first.fetch("mention_id")
   end
 
+  # FR-131: the alias skips an app-run orchestrator whose harness has no reply
+  # isolation (Antigravity, Grok), even one that declared mention.
+  test "orchestrator routing skips an app-run seat that cannot reply" do
+    author = capable_seat
+    time = scenario.database_now
+    fallback = capable_seat(role: "orchestrator", last_polled_at: time - 10.seconds)
+    unisolated = scenario.seat(role: "orchestrator", credential: scenario.credential(provider: "gemini"), last_polled_at: time)
+    assert_completed seat_command(unisolated, "declare_capabilities", { "capabilities" => [ "mention" ] })
+    assert_equal fallback.id, route_to_orchestrator(author).seat_id
+  end
+
   test "an orchestrator cannot name itself by ID or receive its own alias" do
     time = scenario.database_now
     author = capable_seat(role: "orchestrator", last_polled_at: time)

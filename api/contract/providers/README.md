@@ -150,7 +150,10 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   those flags and what they leave on, and says the isolation is not
   verified. The harness's translation then conforms to
   `IsolatedHarnessTranslation`, whose `isolatedArguments` never uses a
-  build's flags.
+  build's flags. It is true for Claude Code, Codex and opencode. It is
+  false for Antigravity and Grok, whose notes say why: an app-run seat on
+  a harness with it false cannot reply in chat or give a recommendation,
+  and the server refuses both to it.
 - It carries `"schema_version": 1`. The generator refuses any version it
   does not read, so a new version changes the schema, the generator and
   this guide together.

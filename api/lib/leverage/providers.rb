@@ -137,6 +137,13 @@ module Leverage
         harness && reply_isolation_of(harness)
       end
 
+      # Whether a seat may run a mention reply or a recommendation (FR-131,
+      # FR-139): a seat that connects on its own answers through its own
+      # client; a seat the app runs only on a harness with reply isolation.
+      def may_reply?(seat)
+        seat.credential_id.nil? || !reply_isolation(seat_review_provider(seat)).nil?
+      end
+
       # Whether the provider has a tool to install: a command-line harness
       # accepts it.
       def installs_tool?(provider)

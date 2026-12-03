@@ -71,9 +71,11 @@ protocol HarnessTranslation: Detector {
 /// Its harness descriptor says how far it is isolated: verified, when the
 /// maintainer's check recorded that file, shell and MCP tools, hooks and
 /// plugins are off; or best-effort, the tool's own read-only flags, which
-/// the owner accepted on 2026-12-03 and which no check has verified.
-/// `ProcessToolDriver` keeps its environment to variables the harness's
-/// ordinary run would hold, without the seat token.
+/// the owner accepted on 2026-12-03 and which no check has verified. Claude
+/// Code, Codex and opencode conform; Antigravity and Grok do not, so an
+/// app-run seat on them cannot reply. `ProcessToolDriver` keeps the child's
+/// environment to variables the harness's ordinary run would hold, without
+/// the seat token; the runner process itself still holds that token.
 protocol IsolatedHarnessTranslation: HarnessTranslation {
     func isolatedArguments(_ input: TranslationInput) -> [String]
     func isolatedEnvironment(_ input: TranslationInput, tool: ToolSettings) -> [String: String]

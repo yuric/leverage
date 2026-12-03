@@ -1010,13 +1010,16 @@ check does not edit the descriptor.
 
 The check exits 0 after a passing audit, 1 on failure, 2 for an invalid
 invocation or any CI environment, and 5 when isolation is unverifiable.
-On 5 it also says that isolation stays best-effort and not verified.
-Every shipping harness runs replies and recommendations under best-effort
-isolation, which the owner accepted on 2026-12-03
+On 5 it also says that isolation is not verified and stays best-effort,
+or off on a harness with no isolated invocation.
+Claude Code, Codex and opencode run replies and recommendations under
+best-effort isolation, which the owner accepted on 2026-12-03
 ([ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)): the
 check runs that shipping invocation, so it starts the installed tool and
-may spend quota. No shipping harness has an audit of its tool-issued
-record, so a run whose canaries hold still returns 5. To verify a
+may spend quota. Antigravity and Grok have no isolated invocation, so an
+app-run seat on them cannot reply, and the check reports them
+unverifiable without starting a tool. No shipping harness has an audit of
+its tool-issued record, so a run whose canaries hold still returns 5. To verify a
 harness, add a harness-specific audit in the runner's test target. Keep
 `can_disable_file_and_shell_tools` false until the maintainer has
 recorded the passing evidence. CI runs the shell guard's self-test with a fake Swift command

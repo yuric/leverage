@@ -111,9 +111,6 @@ struct OutwardActionEndToEndTests {
             let reviewID = beforeRework.criteria.first { $0.kind == .review }?.id
             let criterion = try #require(buildID)
             let reviewCriterion = try #require(reviewID)
-            // The app-run orchestrator recommends a solution under best-effort
-            // isolation (FR-139, ADR 0032) before the owner chooses.
-            let proposal = try await recommendationFinished(after: opened, task: task, world: world)
             let reworkKey = IdempotencyKey()
             let rework = try await world.owner.returnForRework(
                 taskID: task, ReturnForReworkRequest(criterionIDs: [criterion]), key: reworkKey)
@@ -121,11 +118,15 @@ struct OutwardActionEndToEndTests {
             _ = try await world.waitForDone(task)
             let done = try await world.owner.task(id: task)
             let reworkEvents = done.events.filter { $0.commandID == reworkKey.value }
-            // The finished recommendation has nothing left to withdraw.
+            let proposal = try #require(done.events.first { $0.type == .jobQueued && $0.causeID == opened.id })
+            // The orchestrator here is app-run on Antigravity, which has no
+            // reply isolation (FR-139, ADR 0032): it never takes the
+            // recommendation, and the owner's choice withdraws it.
+            #expect(!done.events.contains { $0.type == .jobClaimed && $0.subjectID == proposal.subjectID })
+            let resolvedItem = try #require(reworkEvents.first { $0.type == .inboxResolved && $0.subjectID == item.id })
             #expect(reworkEvents.map(\.type) == [
-                .taskReturnedForRework, .criterionReopened, .criterionReopened, .actionWithdrawn, .holdClosed, .inboxResolved,
+                .taskReturnedForRework, .criterionReopened, .criterionReopened, .actionWithdrawn, .holdClosed, .inboxResolved, .jobWithdrawn,
             ])
-            #expect(!done.events.contains { $0.type == .jobWithdrawn && $0.subjectID == proposal })
             try questionsApprovalsOrder(reworkEvents, after: opened.seq, [
                 .type(.taskReturnedForRework) { $0.actorKind == .owner && $0.id("lease_seat_id") == builder },
                 .type(.criterionReopened) { $0.subjectID == criterion },
@@ -133,6 +134,7 @@ struct OutwardActionEndToEndTests {
                 .type(.actionWithdrawn) { $0.subjectID == action.id },
                 .type(.holdClosed) { $0.subjectID == item.holdID && $0.string("reason") == "action_stopped" },
                 .type(.inboxResolved) { $0.subjectID == item.id && $0.string("choice") == "return_for_rework" },
+                .type(.jobWithdrawn) { $0.subjectID == proposal.subjectID && $0.causeID == resolvedItem.id },
             ])
             let resolved = try #require(reworkEvents.last?.seq)
             let reviewer = world.reviewer
@@ -201,22 +203,26 @@ struct OutwardActionEndToEndTests {
             let otherClaimed = unconfirmed.events.contains { $0.type == .taskClaimed && $0.actorID == other }
             #expect(!otherClaimed)
 
-            let proposal = try await recommendationFinished(after: opened, task: task, world: world)
             let markKey = IdempotencyKey()
             let marked = try await world.owner.markActionDone(actionID: action, key: markKey)
             try #require(marked.outcome == .completed)
             _ = try await world.waitForDone(task)
             let done = try await world.owner.task(id: task)
             let ownerEvents = done.events.filter { $0.commandID == markKey.value }
+            let proposal = try #require(done.events.first { $0.type == .jobQueued && $0.causeID == opened.id })
+            // The orchestrator here is app-run on Antigravity, which has no
+            // reply isolation (FR-139, ADR 0032): it never takes the
+            // recommendation, and the owner's choice withdraws it.
+            #expect(!done.events.contains { $0.type == .jobClaimed && $0.subjectID == proposal.subjectID })
+            let resolvedItem = try #require(ownerEvents.first { $0.type == .inboxResolved && $0.subjectID == item.id })
             // Trace 22 settles the task when the last hold closes, before its item resolves.
-            // The finished recommendation has nothing left to withdraw.
-            #expect(ownerEvents.map(\.type) == [.actionMarkedDone, .holdClosed, .taskDone, .inboxResolved])
-            #expect(!done.events.contains { $0.type == .jobWithdrawn && $0.subjectID == proposal })
+            #expect(ownerEvents.map(\.type) == [.actionMarkedDone, .holdClosed, .taskDone, .inboxResolved, .jobWithdrawn])
             try questionsApprovalsOrder(ownerEvents, after: opened.seq, [
                 .type(.actionMarkedDone) { $0.actorKind == .owner && $0.subjectID == action },
                 .type(.holdClosed) { $0.subjectID == item.holdID && $0.string("reason") == "action_unconfirmed" },
                 .type(.taskDone),
                 .type(.inboxResolved) { $0.subjectID == item.id && $0.string("choice") == "mark_done" },
+                .type(.jobWithdrawn) { $0.subjectID == proposal.subjectID && $0.causeID == resolvedItem.id },
             ])
             #expect(done.task.state == .done && done.task.holderSeatID == nil)
             #expect(try publishAction(done).state == .done)
@@ -271,23 +277,6 @@ private func checkApproval(
         .type(.actionReportedDone) { $0.actorID == builder && $0.subjectID == action },
         .type(.taskDone),
     ])
-}
-
-/// The recommendation job queued when `opened` opened its item, once the
-/// app-run orchestrator has finished it (FR-139; best-effort isolation,
-/// ADR 0032). Returns the job's id.
-private func recommendationFinished(
-    after opened: EventRecord, task: UUID, world: QuestionsApprovalsWorld
-) async throws -> UUID {
-    let queued = try await world.waitFor("job.queued (propose_solutions)", task: task) {
-        $0.type == .jobQueued && $0.causeID == opened.id && $0.string("kind") == "propose_solutions"
-    }
-    let job = try #require(queued.subjectID)
-    let orchestrator = world.orchestrator
-    _ = try await world.waitFor("job.finished (propose_solutions)", task: task) {
-        $0.type == .jobFinished && $0.subjectID == job && $0.actorID == orchestrator
-    }
-    return job
 }
 
 private func inboxOpened(_ kind: NeedsYouItem, task: UUID, world: QuestionsApprovalsWorld) async throws -> EventRecord {

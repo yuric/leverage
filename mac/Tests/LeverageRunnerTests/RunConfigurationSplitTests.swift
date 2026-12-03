@@ -16,7 +16,7 @@ struct RunConfigurationSplitTests {
     private func processDriver(_ setup: DriverTests.Setup, _ test: DriverTests.Case,
                                model: String? = "model-x", effort: String? = "high") throws -> ProcessToolDriver {
         let run = try RunConfiguration(environment: setup.environment(test, model: model, effort: effort))
-        return try #require((try RunDrivers.driver(for: run) as? IsolatedProcessToolDriver)?.process)
+        return try #require(DriverTests.process(of: try RunDrivers.driver(for: run)))
     }
 
     /// Where Codex is told to write its answer; any absolute path.
