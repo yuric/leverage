@@ -953,7 +953,7 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
 - [x] With every candidate limited, the task is held with `credential_limit` and resumes after the earliest candidate reset, or returns to Ready when the seat's lease ends first.
 - [x] A login found signed out during a run hands off like a limit. With no candidate available, the task is held with `credential_signed_out` until a login is verified.
 - [x] Removing a credential that a seat uses or that open work records is refused.
-- [x] Refreshing usage spends no reset and changes no sign-in.
+- [ ] Refreshing usage spends no reset and changes no sign-in.
 - [x] The Handoff tab shows the fixed rules and the one order, and has no switch for any rule.
 
 The limit and sign-out lines are shown by replaying recorded provider replies with a near reset time. Recorded replies are scrubbed of account emails, account ids, tokens and the providers' plan identifiers before they are committed. A usage reply recorded from a real account is not committed: the repository holds made-up replies that follow its shape.
@@ -1701,7 +1701,7 @@ Version 1 is done when every line below is shown to hold.
 - [x] Repeating each agent call with the same key writes no second event.
 - [ ] No seat can read or change anything outside what the Roles table allows.
 - [x] A database restore from backup passes the replay test.
-- [x] The speed targets are met, or the measured numbers replace them in this PRD.
+- [ ] The speed targets are met, or the measured numbers replace them in this PRD.
 - [ ] Each shipped rule that a model judges passes its eval suite at the pass bar set for each supported model.
 - [x] The check that compares this PRD's fixed lists with the contract's registry passes.
 
