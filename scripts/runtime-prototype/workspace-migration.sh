@@ -72,7 +72,7 @@ source_available() {
   manifest=$(local_docker --context "$docker_context" inspect --format '{{.ImageManifestDescriptor.Digest}}' "$container")
   test "$manifest" = "$guest_digest"
   listener=$(source_compose port api 3000)
-  [[ "$listener" =~ ^127[.]0[.]0[.]1:[0-9]+$ ]]
+  [[ "$listener" =~ ^127[.]0[.]0[.]1:[0-9]+$ ]] || return 1
   printf '%s\n' "${listener##*:}" > "$run_dir/port"
   python3 -I "$run_dir/journey.py" "$run_dir"
 }
@@ -86,7 +86,7 @@ freeze_source() {
   local dump
   dump=$(source_compose run --rm --no-deps --pull never backup bin/backup --once |
     sed -n 's|^Backed up to /backups/\([^ ]*\.dump\) .*|\1|p')
-  [[ "$dump" =~ ^leverage-[0-9]{8}T[0-9]{9}Z\.dump$ ]]
+  [[ "$dump" =~ ^leverage-[0-9]{8}T[0-9]{9}Z\.dump$ ]] || return 1
   test "$(stat -f %Lp "$source_backups/$dump")" = 600
   cp "$source_backups/$dump" "$run_dir/$name.dump"
 }
@@ -156,7 +156,8 @@ rehearse_migration() {
   repo=$(cd "$script_dir/../.." && pwd)
   install -d -m 700 "$source_dir"
   install -d -m 1777 "$source_backups"
-  cp "$repo/compose.yaml" "$repo/compose.test.yaml" "$source_dir"
+  sed '/^name: /d' "$repo/compose.yaml" > "$source_dir/compose.yaml"
+  cp "$repo/compose.test.yaml" "$source_dir"
   python3 -I "$repo/scripts/make_env.py" --output "$source_dir/.env"
   # Prove the local Docker tag resolves to the platform manifest already
   # imported into the guest. Compose never builds or pulls during this test.

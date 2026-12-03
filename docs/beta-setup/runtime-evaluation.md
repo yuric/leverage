@@ -192,7 +192,7 @@ write also remain open.
 A later fresh guest could no longer install nftables
 `1.0.9-1ubuntu0.1` from Ubuntu's signed Noble package indexes. The
 rehearsal pin moved to `1.0.9-1ubuntu0.2` in `bf2b8584`. Both modes
-passed independently on this revision. The default mode retained both
+passed independently at that code revision. The default mode retained both
 tasks through a forced stop and audited 17 events. The migration target
 accepted the third task and audited 18 events with the source stopped.
 
@@ -292,11 +292,10 @@ push under that protocol and an actual app deployment remain untested.
 
 ## Next measurements
 
-First diagnose the forced-stop SSH failure on the disposable guest and
-measure the exact beta on the same idle comparison hardware. Save host
-and guest boot, network and SSH evidence before retrying or replacing
-the guest. Verify the durable marker and then test acknowledged database
-writes under a forced stop. Measure fresh and warm launch to the
+Measure the exact beta on the same idle comparison hardware. If the
+forced-stop SSH failure recurs, save host and guest boot, network and
+SSH evidence before retrying. The separate workspace rehearsal already
+retained acknowledged writes after a forced stop. Measure fresh and warm launch to the
 interactive board, peak and steady memory/CPU, download, installed
 size and disk growth with all host and guest processes included.
 

@@ -234,7 +234,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   restored a synthetic workspace with two saved tasks and verified a third
   task written through the target API. Rollback reopened the original
   volume before target writes. Public packaging, installed-beta cutover
-  and a live-app push under production scoped credentials remain open.
+  and a live-app push under production scoped credentials are among the
+  open gates in ADR 0032. The owner’s read of #177 and
+  [#181](https://github.com/yuric/leverage/pull/181) is pending.
 
 As GitHub showed on 2026-12-02:
 
