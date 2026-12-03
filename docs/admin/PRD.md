@@ -147,6 +147,9 @@ which own the app records and offer the account service an admin API
    changed field without secrets and revoke credentials";
    `accounts/test/integration/admin_email_retry_test.rb` "changing the admin's
    own email revokes the signed-in browser and native sessions";
+   `accounts/test/integration/admin_password_revocation_test.rb` "an admin's
+   change of another account's password alone signs it out on the web and on
+   the Mac";
    `accounts/test/integration/admin_profile_images_test.rb` "PNG and JPEG are
    saved from bytes and stream only to an admin browser" and "Use default
    purges the stored file and returns to the initials"; on the Mac,

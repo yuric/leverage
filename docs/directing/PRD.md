@@ -260,14 +260,19 @@ transition.
     followed by a lost-response retry creates one task for the request".)
 - **Solutions.**
   - A blocking question without `solutions` is accepted from an old client.
-    (Proven: trace `api/contract/traces/20-questions-and-access.json`, run by
-    `api/test/engine/golden_traces_test.rb`.)
+    (Proven: `api/test/integration/questions_approvals_test.rb` "a passed-on
+    blocking question holds the builder until the owner answers", which asks
+    it over HTTP; trace `api/contract/traces/20-questions-and-access.json`,
+    run by `api/test/engine/golden_traces_test.rb`.)
   - A list of one solution is refused.
     (Proven: `api/test/interfaces/access_responses_test.rb` "question and
     access solutions are optional and validated at the HTTP boundary".)
   - Picking solution 2 of a question passed on answers it with that text.
     (Proven: `mac/Tests/LeverageAppTests/NumberedSolutionTests.swift` "picking
-    solution 2 of a question passed on answers it with that solution's text".)
+    solution 2 of a question passed on answers it with that solution's text";
+    `api/test/integration/question_solution_pick_test.rb` "the owner's pick of
+    solution 2 answers the question with its text, closes the hold and
+    reaches the builder".)
   - A response that does not settle an access request leaves the hold open
     and reaches the asking agent as `answer`. One that settles it closes
     only its own request.
@@ -383,10 +388,7 @@ transition.
   with `Replay.diff`; `api/test/engine/directing_replay_test.rb` "directing
   replay follows attempts, capabilities, labels and each response
   independently" and "a delegation and a blocked release rebuild without
-  reading the mutable tag rows";
-  `api/test/engine/mention_interruption_test.rb` "the account at Start
-  survives a switch, Ask again, and late helper reports on the first
-  attempt".)
+  reading the mutable tag rows".)
 
 ## Build order
 

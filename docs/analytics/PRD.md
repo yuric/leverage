@@ -186,9 +186,11 @@ part, and a median with nothing to measure shows a dash.
     check jobs in Spend. Over a shorter period they can differ: Rule
     checks counts every report of a check in the period, whenever
     reported, and Spend counts a report by its own time.
-    (Proven: `api/test/queries/analytics_test.rb` "over All time a rule's
-    spend equals Spend's rule_check work; a shorter period can split a check
-    from its report".)
+    (Proven: `api/test/queries/analytics_rule_spend_privacy_test.rb` "over
+    All time each rule's spend is its own checks' reports, and together they
+    are Spend's rule_check work"; `api/test/queries/analytics_test.rb` "over
+    All time a rule's spend equals Spend's rule_check work; a shorter period
+    can split a check from its report".)
   - Medians: a set of 1, 2, 3 and 10 values gives the nearest-rank median
     and 90th percentile, and an empty set gives a dash.
     (Proven: `api/test/queries/analytics_test.rb` "nearest-rank median and
@@ -275,7 +277,10 @@ part, and a median with nothing to measure shows a dash.
     payload or credential account email; a scan of it in the test finds
     none.
     (Proven: `api/test/queries/analytics_test.rb` "the answer holds no secret,
-    prompt, reviewer note, payload, details or account email".)
+    prompt, reviewer note, payload, details or account email";
+    `api/test/queries/analytics_rule_spend_privacy_test.rb` "a model rule's
+    instruction and the workspace's secrets appear in no figure or drill-down
+    that shows the rule".)
 - **No side effects.** Opening the section and every read write no event,
   no command row and no step.
   (Proven: `api/test/interfaces/analytics_read_test.rb` "reading writes no
