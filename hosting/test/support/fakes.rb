@@ -46,7 +46,8 @@ module Fakes
       @tables[table].delete(key_of(table, key))
     end
 
-    def query(table, index:, key:)
+    def query(table, index:, key:, consistent: false)
+      raise ArgumentError, "an index has no consistent read" if consistent && index
       attr, value = key.first
       attr = INDEXES.fetch([table, index]) if index
       @tables[table].values.select { |item| item[attr] == value }.map { |item| Fakes.copy(item) }

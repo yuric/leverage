@@ -470,9 +470,9 @@ class DeployRemovalTest < Minitest::Test
 
     %w[removing removed].each do |state|
       @w.store.update_app(app_id, set: { "state" => state })
-      assert_raises(Hosting::ConditionFailed, state) { begin_unpack.call(app_id, deploy_id, "2026-12-01T10:20:40.000Z") }
+      assert_raises(Hosting::ConditionFailed, state) { begin_unpack.call(app_id, deploy_id, "2026-12-01T10:20:40.000Z", "0a") }
     end
-    assert_raises(Hosting::ConditionFailed) { begin_unpack.call("aaaaaaaaaaaa", deploy_id, "2026-12-01T10:20:40.000Z") }
+    assert_raises(Hosting::ConditionFailed) { begin_unpack.call("aaaaaaaaaaaa", deploy_id, "2026-12-01T10:20:40.000Z", "0a") }
     assert_empty @w.kv.scan(:records).select { |item| item["sk"].start_with?("UNPACK#") }
   end
 
@@ -493,13 +493,17 @@ class DeployRemovalTest < Minitest::Test
       world = @w
       invoke = @w.functions.method(:invoke)
       @w.functions.define_singleton_method(:invoke) do |*arguments, **options|
-        recorded = world.store.unpacks(app_id).map { |unpack| unpack.values_at("sk", "deploy_id", "until") }
+        recorded = world.store.unpacks(app_id).map { |unpack| unpack.values_at("sk", "unpack_id", "deploy_id", "until") }
         invoke.call(*arguments, **options)
       end
       Hosting::Deployer.new(@w.deps).run(deploy_id)
       assert_equal state, @w.store.deploy(deploy_id)["state"], label
       # Before the unpacker is asked: until the wait for it, its timeout and the margin have passed.
-      assert_equal [["UNPACK##{deploy_id}", deploy_id, "2026-12-01T10:20:40.000Z"]], recorded, label
+      # The record is this request's own: the deploy's ID and 16 hex digits.
+      assert_equal 1, recorded.length, label
+      request = recorded.first[1].delete_prefix("#{deploy_id}#")
+      assert_match(/\A\h{16}\z/, request, label)
+      assert_equal [["UNPACK##{deploy_id}##{request}", "#{deploy_id}##{request}", deploy_id, "2026-12-01T10:20:40.000Z"]], recorded, label
       assert_equal [kept_until].compact, @w.store.unpacks(app_id).map { |unpack| unpack["until"] }, label
     end
   end
@@ -511,7 +515,7 @@ class DeployRemovalTest < Minitest::Test
     deploy = @w.deploy!(manifest: STATIC)
     app_id, name = deploy["app"].values_at("app_id", "name")
     began_at = @w.time
-    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", Hosting::Time3339.format(began_at + 1000))
+    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", Hosting::Time3339.format(began_at + 1000), "0a")
     @w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
 
     error = assert_raises(Hosting::RemovalUnfinished) { @w.run_teardown_worker }
@@ -532,11 +536,240 @@ class DeployRemovalTest < Minitest::Test
     @w = World.new
     deploy = @w.deploy!(manifest: STATIC)
     app_id = deploy["app"]["app_id"]
-    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", Hosting::Time3339.format(@w.time))
+    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", Hosting::Time3339.format(@w.time), "0a")
     began_at = @w.time
     @w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
     @w.run_teardown_worker
     assert_equal ["removed", 0, []], [@w.store.app(app_id)["state"], @w.time - began_at, @w.store.unpacks(app_id)]
+  end
+
+  # --- A deploy delivered twice ----------------------------------------------
+
+  # The deploy worker can be given one deploy twice, and each run asks an
+  # unpacker of its own. The answer to one must not end the other's record:
+  # the second run's unpacker, whose answer never comes, is still writing
+  # when the first one answers, and a removal must go on waiting for it.
+  def test_two_unpackers_of_one_deploy_each_have_a_record
+    deploy_id, app_id, name = static_deploy
+    world = @w
+    began_at = @w.time
+    runs = 0
+    second = nil
+    during = nil
+    @w.functions.handlers[UNPACKER] = lambda do |payload, _qualifier, _timeout|
+      runs += 1
+      raise Hosting::InvokeTimeout, "connection lost" if runs == 2
+      # The second delivery, whose unpacker starts and never answers.
+      second = Hosting::Deployer.new(world.deps).run(deploy_id)
+      during = world.store.unpacks(app_id).map { |unpack| unpack["until"] }
+      JSON.generate(Hosting::SiteUnpacker.new(world.deps).run(payload))
+    end
+
+    first = Hosting::Deployer.new(@w.deps).run(deploy_id)
+
+    assert_equal 2, runs
+    assert_equal %w[failed function_failed], [second["state"], second.dig("failure", "code")]
+    # While both may be writing: the first one's whole bound, and the second's, shortened when its answer was given up.
+    assert_equal %w[2026-12-01T10:10:30.000Z 2026-12-01T10:20:40.000Z], during.sort
+    # The first run's unpacker answered, and its run went on to the end; its
+    # answer ended only its own record.
+    assert_equal "succeeded", first["state"]
+    left = @w.store.unpacks(app_id)
+    assert_equal [[deploy_id, "2026-12-01T10:10:30.000Z"]], left.map { |unpack| unpack.values_at("deploy_id", "until") }
+
+    @w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
+    @w.run_teardown_worker
+    assert_equal Hosting::Deployer::UNPACKER_TIMEOUT + Hosting::Deployer::UNPACK_MARGIN, @w.time - began_at,
+                 "the removal waited for the unpacker that never answered"
+    assert_equal [[], [], "removed", "removed"],
+                 [site_files(app_id), @w.store.unpacks(app_id), @w.store.app(app_id)["state"], @w.store.name(name)["state"]]
+  end
+
+  # --- The first end of a deploy stands --------------------------------------
+
+  # Once the receipt is stored the deploy has succeeded, whatever happens
+  # to the answer of that write or to a read after it: "failed" is never
+  # written over it. And a deploy that has failed (the same deploy,
+  # delivered twice) gets no receipt afterwards.
+  def test_a_stored_receipt_is_never_written_over_by_a_failure
+    cases = {
+      "the answer to the committed transaction is lost" => [:after, ["succeeded", nil, true], ["receipt"]],
+      "a read of the deploy fails right after the transaction" => [:read, ["succeeded", nil, true], []],
+      "the transaction is not committed and its answer is lost" => [:before, ["failed", "internal", false], ["receipt"]]
+    }
+    cases.each do |label, (moment, expected, errors)|
+      @w = World.new
+      armed = false
+      write = @w.kv.method(:update_checked)
+      @w.kv.define_singleton_method(:update_checked) do |table, key, **options|
+        raise "made-up lost connection" if key["sk"] == "DEPLOY" && moment == :before
+        result = write.call(table, key, **options)
+        raise "made-up lost connection" if key["sk"] == "DEPLOY" && moment == :after
+        armed = moment == :read if key["sk"] == "DEPLOY"
+        result
+      end
+      get = @w.kv.method(:get)
+      @w.kv.define_singleton_method(:get) do |table, key|
+        if armed && key["sk"] == "DEPLOY"
+          armed = false
+          raise "made-up read timeout"
+        end
+        get.call(table, key)
+      end
+      _, grant = @w.grant
+      app_id = grant["app"]["app_id"]
+      @w.registry.push(app_id, World::DIGEST)
+      _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+      result = Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+      armed = false
+
+      deploy = @w.store.deploy(started["deploy_id"])
+      assert_equal expected, [deploy["state"], deploy.dig("failure", "code"), !deploy["receipt"].nil?], label
+      assert_equal expected, [result["state"], result.dig("failure", "code"), !result["receipt"].nil?], "#{label}: what the run returns"
+      assert_equal errors, @w.lines.select { |line| line["event"] == "deploy_error" }.map { |line| line["step"] }, label
+      assert_equal "live", @w.store.app(app_id)["state"], label
+      _, view = @w.call("GET", "/v1/deploys/#{started["deploy_id"]}")
+      assert_equal expected.first, view["state"], label
+      assert Hosting::Receipt.valid?(view["receipt"], @w.public_keys), label if expected.last
+    end
+
+    # The other way round: a run that failed the deploy first.
+    @w = World.new
+    _, grant = @w.grant
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST)
+    _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+    world = @w
+    sign = @w.signer.method(:sign)
+    @w.signer.define_singleton_method(:sign) do |key_arn, bytes|
+      world.store.fail_deploy(started["deploy_id"], set: { "state" => "failed", "failure" => { "code" => "health_check_failed" } })
+      sign.call(key_arn, bytes)
+    end
+    result = Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    deploy = @w.store.deploy(started["deploy_id"])
+    assert_equal ["failed", "health_check_failed", nil], [deploy["state"], deploy.dig("failure", "code"), deploy["receipt"]]
+    assert_equal ["failed", "health_check_failed", nil], [result["state"], result.dig("failure", "code"), result["receipt"]]
+  end
+
+  # --- A removal and a deploy, step by step ----------------------------------
+
+  # The reviewer's ordering. The removal's run has passed its delete of the
+  # function when the deploy makes the function. The deploy then fails at
+  # its next fence and looks: the app is removing. Before it runs the
+  # removal's steps itself, the removal's own run ends and marks the app
+  # removed. The deploy's run must still delete the function it made: no
+  # other run will.
+  def test_a_removal_that_ends_between_the_deploy_workers_looks_leaves_no_function
+    _, grant = @w.grant
+    app_id, name = grant["app"].values_at("app_id", "name")
+    @w.registry.push(app_id, World::DIGEST)
+    _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+    deploy_id = started["deploy_id"]
+    world = @w
+    main = Thread.current
+    passed = Queue.new
+    gate = Queue.new
+    # The removal's run, in a thread of its own, stops at its first
+    # statement: after its delete of the function, before its drops.
+    removal_deps = @w.deps.dup
+    database = @w.database
+    stopped = false
+    removal_deps.database = Object.new
+    removal_deps.database.define_singleton_method(:execute) do |sql|
+      unless stopped
+        stopped = true
+        passed << world.journal.count { |entry| entry.first == :delete_function }
+        gate.pop
+      end
+      database.execute(sql)
+    end
+    removal = nil
+    publish = @w.functions.method(:publish)
+    @w.functions.define_singleton_method(:publish) do |config|
+      world.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
+      world.functions.async.clear
+      removal = Thread.new { Hosting::Remover.new(removal_deps).run(app_id)["state"] }
+      removal.report_on_exception = false
+      deleted = passed.pop(timeout: Unpacker::LIMIT) or raise "the removal did not reach its drops"
+      raise "the removal has not deleted the function" unless deleted == 1
+      publish.call(config)
+    end
+    # The deploy worker's look at the end of its run: the app, then its
+    # account. Between that and the removal's steps, the removal ends.
+    seen = nil
+    ended = nil
+    account = @w.store.method(:account)
+    @w.store.define_singleton_method(:account) do |account_id|
+      if Thread.current == main && removal && ended.nil? && world.store.deploy(deploy_id)["state"] == "failed"
+        seen = world.store.app(app_id)["state"]
+        gate << :go
+        raise "the removal did not end" unless removal.join(Unpacker::LIMIT)
+        ended = removal.value
+      end
+      account.call(account_id)
+    end
+
+    Hosting::Deployer.new(@w.deps).run(deploy_id)
+
+    assert_equal %w[removing removed], [seen, ended], "the deploy worker saw the removal running, and it ended before the worker's steps"
+    deploy = @w.store.deploy(deploy_id)
+    assert_equal %w[failed app_removed], [deploy["state"], deploy.dig("failure", "code")]
+    assert_equal gone("removed", "removed"), holdings(app_id, name)
+    assert_empty @w.functions.functions, "no function, and so no reserved concurrency"
+    order = @w.journal.map(&:first).select { |kind| %i[delete_function publish reserve_concurrency].include?(kind) }
+    assert_equal %i[delete_function publish reserve_concurrency delete_function], order
+    assert_equal 0, @w.store.account(World::ACCOUNT)["places"], "the place was given back once"
+  end
+
+  # A take-down or an account deletion that begins while a redeploy of a
+  # live app is in its database step: the app is still answering, on its
+  # route, until the removal retires it. The deploy stops, and drops
+  # nothing before the route is retired; the login and database go by the
+  # removal's steps at the end of the run, the route first.
+  def test_a_removal_during_a_live_redeploys_database_step_drops_nothing_before_the_route_is_retired
+    removals = {
+      "take down" => ->(w, app_id) { w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {}) },
+      "account teardown" => lambda do |w, _app_id|
+        w.admin_call("POST", "/admin/v1/accounts/#{World::ACCOUNT}/teardown", {}, role: World::WORKER_ROLE)
+      end
+    }
+    moments = ["SELECT 1 FROM pg_roles", "ALTER ROLE", "GRANT app_", "REVOKE ALL ON DATABASE"]
+    removals.each do |removal, begin_removal|
+      moments.each do |moment|
+        label = "#{removal} at #{moment}"
+        @w = World.new
+        _, app_id, name = live_app
+        _, grant = @w.grant(digest: World::OTHER_DIGEST)
+        assert_equal app_id, grant["app"]["app_id"], label
+        @w.registry.push(app_id, World::OTHER_DIGEST)
+        _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::OTHER_DIGEST })
+        routes = route_at_each_delete(name)
+        world = @w
+        begun = false
+        execute = @w.database.method(:execute)
+        @w.database.define_singleton_method(:execute) do |sql|
+          if !begun && sql.start_with?(moment)
+            begun = true
+            begin_removal.call(world, app_id)
+          end
+          execute.call(sql)
+        end
+        @w.journal.clear
+
+        Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+
+        assert begun, label
+        deploy = @w.store.deploy(started["deploy_id"])
+        code = removal == "take down" ? "app_removed" : "account_deleted"
+        assert_equal ["failed", code, "database"], [deploy["state"], deploy.dig("failure", "code"), deploy["step"]], label
+        refute_empty routes, label
+        assert_equal ["removed"], routes.uniq, "#{label}: the route was retired before every delete and drop"
+        retired = @w.journal.index { |entry| entry.first == :edge_delete } || 0
+        first_drop = @w.journal.index { |entry| entry.first == :sql && entry[1].start_with?("DROP") }
+        assert_operator retired, :<=, first_drop, label
+        assert_equal gone("removed", "removed"), holdings(app_id, name), label
+        assert_empty @w.journal.select { |entry| entry.first == :sql && entry[1].start_with?("CREATE") }, label
+      end
+    end
   end
 
   # --- Two runs of one removal ---------------------------------------------

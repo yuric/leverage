@@ -67,9 +67,10 @@ module Hosting
     #   reserved or live, account | makes its own; after its      | nothing                       | (none has begun)
     #     active or disabled      | switch, deletes the version,  |                               |
     #                             | files and image it replaced   |                               |
-    #   removing, or account      | nothing more: stopped by      | Remover#run: the route, then  | the route, then all
-    #     tearing down and the    | fence! and the conditional    | all the app holds, then       | the app holds, then
-    #     app not yet removed     | writes below                  | "removed"                     | "removed"
+    #   removing, or account      | nothing more, and no delete   | Remover#run: the route, then  | the route, then all
+    #     tearing down and the    | or drop: stopped by fence!,   | all the app holds, then       | the app holds, then
+    #     app not yet removed     | the database step's question  | "removed"; if the removal     | "removed"
+    #                             | and the conditional writes    | ended meanwhile, as below     |
     #   removed                   | nothing more, as above        | Remover#clear: what the app   | nothing: it has ended
     #                             |                               | still holds; its route went   |
     #                             |                               | before it was marked removed  |
@@ -82,9 +83,11 @@ module Hosting
     #   the app's live fields (switch)     | the app is not removing or removed
     #   a site unpack's record, before the | the app is not removing or removed (one transaction;
     #     unpacker is asked                |   a removal reads the records after its mark)
-    #   "succeeded" and the receipt        | the app is live on this deploy, and its account is
-    #                                      |   not disabled, tearing down or torn down (one
-    #                                      |   transaction)
+    #   "succeeded" and the receipt        | the deploy has not failed, the app is live on this
+    #                                      |   deploy, and its account is not disabled, tearing
+    #                                      |   down or torn down (one transaction)
+    #   "failed"                           | the deploy has not succeeded or failed: a stored
+    #                                      |   receipt is never left on a failed deploy
     #   "removing" (Remover)               | the app is not removed
     #   "removed" and the place given back | the app is removing; only the writer gives it back
     #
@@ -131,7 +134,10 @@ module Hosting
     # An app whose removal has not ended is removed by the removal's own
     # steps, the route first, so nothing answers while the rest is deleted
     # or if a delete fails. An app already removed has no route, and only
-    # what it still holds is cleared. Other apps of an account being torn
+    # what it still holds is cleared; that is also what happens when the
+    # removal's own run ends between this look and Remover#run's (its
+    # deletes may all have come before this deploy made the function), so
+    # Remover#run is asked to sweep. Other apps of an account being torn
     # down are the teardown worker's; this run only marks the account torn
     # down once none is left. The deploy worker runs with the teardown
     # worker's role, and every step is safe to repeat, also alongside the
@@ -139,14 +145,8 @@ module Hosting
     def finish_removal!
       app = @store.app(app_id)
       tearing_down = %w[tearing_down torn_down].include?(@store.account(app["account_id"])["state"])
-      remover = Remover.new(@deps)
-      if app["state"] == "removed"
-        remover.clear(app)
-      elsif app["state"] == "removing" || tearing_down
-        remover.run(app_id)
-      else
-        return
-      end
+      return unless %w[removing removed].include?(app["state"]) || tearing_down
+      Remover.new(@deps).run(app_id, sweep: true)
       Teardown.new(@deps).settle(app["account_id"]) if tearing_down
     rescue StandardError => e
       @deps.log.call({ "event" => "deploy_removal_unfinished", "deploy_id" => @deploy["deploy_id"], "error" => e.class.name })
@@ -218,7 +218,11 @@ module Hosting
 
     # A removal or teardown that begins during this step must not find the
     # login and database made again after its drop (HA-24): AppDatabase
-    # asks whether the app is still wanted, and drops what it made if not.
+    # asks whether the app is still wanted and makes nothing more if not.
+    # It drops nothing itself: the app may be live, with its route not yet
+    # retired, so what this step made, and the app's own database, go by
+    # the removal's steps at the end of the run, the route first
+    # (finish_removal!).
     def step_database
       @password = current_password || [@deps.random.bytes(32)].pack("m0").tr("+/", "-_").delete("=")
       AppDatabase.new(@deps.database, log: @deps.log)
@@ -309,7 +313,9 @@ module Hosting
     # deploy and its account may deploy (Store#succeed_deploy). A take-down,
     # teardown, lock or newer deploy that came first, even while the
     # receipt was being signed, fails the deploy instead, with the failure
-    # the fence gives for it.
+    # the fence gives for it. An answer that leaves it unknown whether the
+    # transaction was committed (a lost connection) is settled by
+    # fail_deploy, which never writes over "succeeded".
     def publish_receipt(receipt)
       tries = 0
       begin
@@ -381,21 +387,23 @@ module Hosting
     # only while the app is not being removed, and a removal ends only
     # after every such record (Remover#clear_site). An answer, of any
     # kind, means the unpacker has ended, and the record goes; with no
-    # answer it stays, until the unpacker's timeout from now.
+    # answer it stays, until the unpacker's timeout from now. The record is
+    # this request's own: a second delivery of the same deploy asks an
+    # unpacker of its own, and neither's answer ends the other's record.
     def unpack_site
       return if @deploy["site_prefix"]
       prefix = "sites/#{app_id}/#{@deploy["deploy_id"]}/"
-      ends_by = begin_unpack
+      unpack, ends_by = begin_unpack
       begin
         result = @deps.functions.invoke(@config.unpack_function_name, nil,
                                         { "app_id" => app_id, "image_digest" => digest, "prefix" => prefix }, timeout: UNPACK_WAIT)
       rescue InvokeTimeout
         # Never later than the record already says.
         ends_by = [ends_by, @deps.now + UNPACKER_TIMEOUT + UNPACK_MARGIN].min
-        @store.shorten_unpack(app_id, @deploy["deploy_id"], Time3339.format(ends_by))
+        @store.shorten_unpack(app_id, unpack, Time3339.format(ends_by))
         raise
       end
-      @store.end_unpack(app_id, @deploy["deploy_id"])
+      @store.end_unpack(app_id, unpack)
       raise DeployFailure, "function_failed" if result[:function_error]
       answer = JSON.parse(result[:payload].to_s)
       if (failure = answer["failure"])
@@ -407,12 +415,13 @@ module Hosting
       raise DeployFailure, "function_failed"
     end
 
-    # Returns the time by which the unpacker about to be asked has ended,
-    # whatever happens: the whole wait for it, its timeout and the margin.
+    # Returns the record's ID and the time by which the unpacker about to
+    # be asked has ended, whatever happens: the whole wait for it, its
+    # timeout and the margin.
     def begin_unpack
       ends_by = @deps.now + UNPACK_WAIT + UNPACKER_TIMEOUT + UNPACK_MARGIN
-      @store.begin_unpack(app_id, @deploy["deploy_id"], Time3339.format(ends_by))
-      ends_by
+      request = @deps.random.bytes(8).unpack1("H*")
+      [@store.begin_unpack(app_id, @deploy["deploy_id"], Time3339.format(ends_by), request), ends_by]
     rescue ConditionFailed
       fence!
       raise DeployFailure, "app_removed"
@@ -430,11 +439,15 @@ module Hosting
       !response.nil? && (200..299).cover?(response[:status])
     end
 
+    # A deploy whose receipt was stored is succeeded whatever went wrong
+    # afterwards, or in the answer to that very write, so "failed" is
+    # written only over a deploy that has not ended; one that has is read
+    # again and returned as it is.
     def fail_deploy(code, message)
-      @deploy = @store.update_deploy(@deploy["deploy_id"], set: {
-                                       "state" => "failed", "failure" => { "code" => code, "message" => message },
-                                       "finished_at" => Time3339.format(@deps.now)
-                                     })
+      @deploy = @store.fail_deploy(@deploy["deploy_id"], set: {
+                                     "state" => "failed", "failure" => { "code" => code, "message" => message },
+                                     "finished_at" => Time3339.format(@deps.now)
+                                   })
     end
   end
 end

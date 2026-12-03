@@ -32,14 +32,21 @@ module Hosting
     # (the teardown worker's and a deploy worker's, Deployer#finish_removal!)
     # are safe: a run never takes an app back from removed, and only the
     # one that marks it removed gives its place back.
-    def run(app_id)
+    #
+    # sweep: for a caller that made something of the app after the
+    # removal began (the deploy worker). If the removal has already ended
+    # when this run looks, by another run whose deletes may all have come
+    # before that was made, this run clears what the app still holds
+    # instead of returning with nothing done.
+    def run(app_id, sweep: false)
       app = @store.app(app_id)
-      return app if app.nil? || app["state"] == "removed"
+      return app if app.nil?
+      return swept(app, sweep) if app["state"] == "removed"
       unless app["state"] == "removing"
         begin
           app = @store.update_app(app_id, set: { "state" => "removing" }, condition: { not_in: { "state" => %w[removed] } })
         rescue ConditionFailed
-          return @store.app(app_id)
+          return swept(@store.app(app_id), sweep)
         end
       end
       @store.update_name(app["name"], set: { "state" => "removed", "shared" => false })
@@ -53,6 +60,12 @@ module Hosting
       rescue ConditionFailed
         app = @store.app(app_id)
       end
+      app
+    end
+
+    # A removed app, cleared once more if asked.
+    def swept(app, sweep)
+      clear(app) if sweep
       app
     end
 
@@ -86,7 +99,7 @@ module Hosting
       return if recorded.empty?
       wait_for_unpackers(app_id)
       @deps.sites.delete_prefix(prefix)
-      @store.unpacks(app_id).each { |unpack| @store.end_unpack(app_id, unpack["deploy_id"]) }
+      @store.unpacks(app_id).each { |unpack| @store.end_unpack(app_id, unpack["unpack_id"]) }
     end
 
     def wait_for_unpackers(app_id)

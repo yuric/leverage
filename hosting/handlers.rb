@@ -90,16 +90,18 @@ module Hosting
     end
 
     # A statement repeated for a resuming cluster is given only what is
-    # left of the wait: a client with that read timeout, never retried.
+    # left of the wait: a client with those connect and read timeouts,
+    # never retried.
     def data_api(resume_wait:)
       return nil unless ENV["CLUSTER_ARN"]
 
-      clients = Hash.new do |hash, seconds|
-        hash[seconds] = ::Aws::RDSDataService::Client.new(region: REGION, http_read_timeout: seconds, retry_limit: 0)
+      clients = Hash.new do |hash, (connect, read)|
+        hash[[connect, read]] = ::Aws::RDSDataService::Client.new(region: REGION, http_open_timeout: connect,
+                                                                  http_read_timeout: read, retry_limit: 0)
       end
       AwsAdapters::DataApi.new(
         client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: ENV["CLUSTER_ARN"], secret_arn: ENV["CLUSTER_SECRET_ARN"],
-        resume_wait: resume_wait, client_for_timeout: ->(seconds) { clients[seconds] }
+        resume_wait: resume_wait, client_for_timeout: ->(connect, read) { clients[[connect, read]] }
       )
     end
 
