@@ -283,7 +283,7 @@ step "events at migration $earlier: $fixture"
 step "7a. a dump at the earlier schema, then the database migrated forward in place"
 C run --rm --no-deps backup bin/backup --once
 old_dump=$(query "$DATABASE" "SELECT file_name FROM backup_runs ORDER BY ran_at DESC, id DESC LIMIT 1")
-[[ "$old_dump" =~ ^leverage-[0-9]{8}T[0-9]{9}Z\.dump$ ]] || fail "the newest row names an unexpected file: $old_dump"
+[[ "$old_dump" =~ ^leverage-[0-9]{8}T[0-9]{9}Z-once\.dump$ ]] || fail "the newest row names an unexpected file: $old_dump"
 [ "$old_dump" != "$dump" ] || fail "no new dump was made at migration $earlier"
 C run --rm --no-deps api bin/rails db:migrate || fail "db:migrate exited non-zero"
 [ "$(versions)" = "$migrations" ] ||
