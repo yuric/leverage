@@ -191,7 +191,7 @@ jobs:
       # start than the tests' ceilings, so the tests run one at a time and
       # wait longer for what must happen (see AGENTS.md). A test process can
       # leave with status 0 before the run ends, so each run is checked to
-      # have run every listed test it selects.
+      # have ended every test it planned to run.
       - name: Test
         working-directory: .
         env:

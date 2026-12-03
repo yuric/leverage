@@ -6,146 +6,108 @@ run: the test helper's main function is async, and on macOS Swift runs it
 on the main run loop and calls exit(0) when that loop returns, so a stray
 stop of the main run loop (CFRunLoopStop, as an AppKit tracking loop can
 leave behind) or a call to exit(0) ends the run with no failure and no
-summary. `swift test` then exits 0 too. This wrapper runs `swift test`
-with the arguments it is given, echoing its output, then lists the tests
-of the same build with `swift test list --skip-build`, and fails unless
-the run printed Swift Testing's final summary and that summary counts
-every listed test. With --filter or --skip the count is bounded instead:
-Swift Testing also matches those patterns against a test's source file,
-which the list does not show, so the run must count at least the listed
-tests whose names the filters select and the skips leave, and at most
-those the skips leave.
+summary. `swift test` then exits 0 too.
+
+This wrapper runs `swift test` with the arguments it is given, passing its
+console output through, and has Swift Testing write its event stream
+(JSON Lines, version 0) to a file of the wrapper's own. It judges the run
+from that stream, not from the console:
+
+- the stream holds a runEnded event, which Swift Testing writes only when
+  the run finishes, and it does not report a failure;
+- every test function Swift Testing planned to run (its "test" records,
+  which follow the run's own --filter and --skip) reached a testEnded or
+  testSkipped event, its own or its suite's.
+
+The console is used only to name what is missing. Tests of XCTest are not
+in the stream and are not checked.
 
 Usage, from the repository root:
     python3 -I scripts/swift_test_complete.py [swift test arguments]
 e.g. python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel
 
-Exit status: the run's own status when it failed; 1 when it ended without
-its summary, with a failing summary, or with fewer or more tests than were
-listed; 2 when the tests could not be listed; 0 otherwise.
+Exit status: the run's own status when it failed; 1 when its stream shows
+an incomplete or failed run; 0 otherwise.
 """
 
+import json
 import os
-import re
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
-SUMMARY = re.compile(r"Test run with (\d+) tests?\b.*\b(passed|failed)\b")
-XCTEST = re.compile(r"Executed (\d+) tests?, with ")
-STARTED = re.compile(r"^◇ Test (.*) started\.$")
-
-# Options of `swift test` that `swift test list` does not take. The ones
-# with a value name tests or workers; every other argument is passed to
-# both, so that both read the same build.
-TEST_ONLY_FLAGS = {"--parallel", "--no-parallel", "--skip-build"}
-TEST_ONLY_VALUES = {"--filter", "--skip", "--num-workers", "--xunit-output"}
+TERMINAL = {"testEnded", "testSkipped"}
+SHOWN = 5
 
 
-def split_arguments(arguments):
-    """Returns (arguments for `swift test list`, filters, skips)."""
-    shared, filters, skips = [], [], []
-    index = 0
-    while index < len(arguments):
-        argument = arguments[index]
-        name, equals, value = argument.partition("=")
-        if argument in TEST_ONLY_FLAGS:
-            index += 1
+def read_stream(text):
+    """The records of an event stream. A line that is not a JSON object,
+    such as the last line of a process that stopped while writing it, is
+    left out: it cannot be a runEnded event."""
+    records = []
+    for line in text.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
             continue
-        if name in TEST_ONLY_VALUES:
-            if not equals:
-                index += 1
-                value = arguments[index] if index < len(arguments) else ""
-            if name == "--filter":
-                filters.append(value)
-            elif name == "--skip":
-                skips.append(value)
-            index += 1
-            continue
-        shared.append(argument)
-        index += 1
-    return shared, filters, skips
+        if isinstance(record, dict) and isinstance(record.get("payload"), dict):
+            records.append(record)
+    return records
 
 
-def expected_range(listed, filters, skips):
-    """How many tests the run should count, as (least, most).
-
-    A test whose ID a skip matches never runs. A test whose ID a filter
-    matches runs unless a skip removes it, and a skip can remove one
-    through its source file's name alone, so with a skip the least is 0.
-    A test whose ID no filter matches can still run, through its file's
-    name, so the most counts every test no skip matches.
-    """
-    def matches(patterns, test):
-        return any(re.search(pattern, test) for pattern in patterns)
-    unskipped = [test for test in listed if not matches(skips, test)]
-    if skips:
-        return 0, len(unskipped)
-    return len([test for test in listed if not filters or matches(filters, test)]), len(listed)
-
-
-def judge(output, exit_code, expected):
-    """Returns (status, message) for a finished run.
-
-    output: what the run printed; exit_code: its status; expected: how
-    many tests it should have run, as (least, most).
-    """
-    least, most = expected
+def judge(stream, exit_code):
+    """Returns (status, message) for a finished run, from its event stream
+    text (None when the run wrote none) and its exit status."""
     if exit_code != 0:
         return exit_code, f"swift test failed with status {exit_code}."
-    lines = output.splitlines()
-    summaries = [match for match in map(SUMMARY.search, lines) if match]
-    started = [match.group(1) for match in map(STARTED.match, lines) if match]
-    if not summaries:
-        last = f" The last test that started: {started[-1]}." if started else ""
-        return 1, ("swift test exited 0 without Swift Testing's final summary: the test process "
-                   f"ended before the run finished, {describe(least, most)} listed for this run.{last}")
-    count, outcome = int(summaries[-1].group(1)), summaries[-1].group(2)
-    if outcome != "passed":
-        return 1, "swift test exited 0, but its summary says the run failed."
-    xctests = max((int(match.group(1)) for match in map(XCTEST.search, lines) if match), default=0)
-    ran = count + xctests
-    if not least <= ran <= most:
-        return 1, f"swift test ran {ran} tests, but {describe(least, most)} listed for this run."
-    return 0, f"swift test ran {ran} tests, {describe(least, most)} listed for this run."
+    if stream is None:
+        return 1, "swift test exited 0 but wrote no event stream."
+    records = read_stream(stream)
+    planned = [record["payload"].get("id") for record in records
+               if record.get("kind") == "test" and record["payload"].get("kind") == "function"]
+    events = [record["payload"] for record in records if record.get("kind") == "event"]
+    finished = {event.get("testID") for event in events if event.get("kind") in TERMINAL}
+    skipped = {event.get("testID") for event in events if event.get("kind") == "testSkipped"}
+
+    def reached_end(test):
+        return test in finished or any(test.startswith(f"{suite}/") for suite in skipped if suite)
+
+    missing = [test for test in planned if not reached_end(test)]
+    ended = [event for event in events if event.get("kind") == "runEnded"]
+    if not ended:
+        return 1, ("swift test exited 0, but the test process ended before the run finished "
+                   f"(no runEnded event): {len(planned) - len(missing)} of {len(planned)} planned tests "
+                   f"reached their end. {missing_names(missing)}")
+    if any(message.get("symbol") == "fail" for message in ended[-1].get("messages", [])):
+        return 1, "swift test exited 0, but its runEnded event reports a failed run."
+    if missing:
+        return 1, (f"swift test finished, but {len(missing)} of {len(planned)} planned tests never "
+                   f"ended. {missing_names(missing)}")
+    return 0, f"swift test ran all {len(planned)} planned tests to their end."
 
 
-def describe(least, most):
-    return f"{least} tests are" if least == most else f"from {least} to {most} tests are"
+def missing_names(missing):
+    if not missing:
+        return ""
+    shown = ", ".join(missing[:SHOWN])
+    more = f" and {len(missing) - SHOWN} more" if len(missing) > SHOWN else ""
+    return f"Not ended: {shown}{more}."
 
 
-def run_tests(swift, arguments):
-    """Runs `swift test`, echoing and keeping its output."""
-    process = subprocess.Popen([swift, "test", *arguments], stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, text=True, errors="replace")
-    kept = []
-    for line in process.stdout:
-        sys.stdout.write(line)
-        sys.stdout.flush()
-        kept.append(line)
-    return process.wait(), "".join(kept)
-
-
-def list_tests(swift, shared):
-    result = subprocess.run([swift, "test", "list", "--skip-build", *shared], capture_output=True,
-                            text=True, errors="replace", check=False)
-    if result.returncode != 0:
-        sys.stderr.write(result.stdout + result.stderr)
-        return None
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+def run_tests(swift, arguments, events):
+    command = [swift, "test", *arguments, "--event-stream-output-path", str(events),
+               "--event-stream-version", "0"]
+    return subprocess.run(command, check=False).returncode
 
 
 def main(arguments):
     swift = os.environ.get("SWIFT", "swift")
-    exit_code, output = run_tests(swift, arguments)
-    if exit_code != 0:
-        print(f"swift_test_complete: swift test failed with status {exit_code}.", file=sys.stderr)
-        return exit_code
-    shared, filters, skips = split_arguments(arguments)
-    listed = list_tests(swift, shared)
-    if listed is None:
-        print("swift_test_complete: the tests could not be listed.", file=sys.stderr)
-        return 2
-    status, message = judge(output, exit_code, expected_range(listed, filters, skips))
+    with tempfile.TemporaryDirectory() as folder:
+        events = Path(folder) / "events.jsonl"
+        exit_code = run_tests(swift, arguments, events)
+        stream = events.read_text(encoding="utf-8", errors="replace") if events.exists() else None
+    status, message = judge(stream, exit_code)
     print(f"swift_test_complete: {message}", file=sys.stderr)
     return status
 

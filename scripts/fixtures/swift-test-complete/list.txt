@@ -1,3 +1,0 @@
-MadeUpTests.ClockTests/ticks()
-MadeUpTests.ClockTests/rings(after:)
-MadeUpTests.QuitTests/quits()

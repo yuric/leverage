@@ -620,8 +620,8 @@ multiplied. Unset, it is 1.
 A test process can leave with status 0 before the run ends, with no
 failure and no summary, so the Swift job in CI runs each of its
 `swift test` steps through `scripts/swift_test_complete.py`. It fails the
-run unless Swift Testing printed its final summary with a count that
-agrees with `swift test list` for that build and filter. Run a lane
+run unless Swift Testing's event stream ends the run and ends every test
+it planned to run. Run a lane
 through it the same way, from the repository root, with
 `--package-path mac` and the arguments `swift test` would take:
 
