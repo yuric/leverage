@@ -212,9 +212,12 @@ for test in "${tests[@]}"; do
   # 2. The one test. LEVERAGE_REAL_PROVIDER is dropped, so the developer
   # check with a real tool never runs here.
   say "$n. $test: running the test"
-  (cd mac && env -u LEVERAGE_REAL_PROVIDER LEVERAGE_ONLY=e2e LEVERAGE_E2E=handoff LEVERAGE_E2E_DIR="$folder" \
+  # Through the wrapper, so that a run that exits 0 before every test ran
+  # fails here instead of counting as proof.
+  env -u LEVERAGE_REAL_PROVIDER LEVERAGE_ONLY=e2e LEVERAGE_E2E=handoff LEVERAGE_E2E_DIR="$folder" \
     LEVERAGE_E2E_HANDOFF_PROJECT="$project" \
-    swift test --skip-build --scratch-path "$scratch" --filter "$test")
+    python3 -I "$root/scripts/swift_test_complete.py" --package-path "$root/mac" \
+    --skip-build --scratch-path "$scratch" --filter "$test"
   ran=$(find "$folder" -mindepth 2 -maxdepth 2 -name secrets.txt | wc -l | tr -d ' ')
   if [ "$ran" -ne 1 ]; then
     say "$n. $test: expected the one test to run; $ran wrote their secrets"
