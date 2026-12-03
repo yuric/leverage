@@ -136,6 +136,13 @@ enum SubscriptionCopy: OwnerFacingCopy {
     /// "Over your plan's 3", beside the count (FR-194).
     static func over(_ limit: Int) -> String { overCount.filled(["count": String(limit)]) }
 
+    /// How many agents or API tokens there are, the number "Over your plan's
+    /// N" stands beside (FR-194): "1 agent", "5 API tokens".
+    static func held(_ feature: PlanFeature, count: Int) -> String {
+        let (one, many) = feature == .agents ? ("agent", "agents") : ("API token", "API tokens")
+        return "\(count) \(count == 1 ? one : many)"
+    }
+
     /// Why Connect or Add token refused one more (FR-193): the plan and its
     /// count, or No subscription's. Only agents and API tokens are counted here.
     static func countRefusal(_ feature: PlanFeature, limit: Int, planName: String?) -> String {
