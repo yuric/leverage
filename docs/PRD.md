@@ -743,6 +743,9 @@ The helper acts as the app. Its reports go through the transition function, and 
 
 ## Credentials
 
+The [beta setup requirements](beta-setup/PRD.md) cover first launch, hosted
+signup and recovery from interrupted provider installation and login setup.
+
 A credential is how a seat reaches its provider: a login used through the provider's own tool on the owner's Mac, or an API token. The Credentials screen has its own tab in the left pane. It lists them and shows what each provider reports about limits. The order in which one takes over from another is on the Handoff tab. The approved mock-up in the prototype is the design reference.
 
 A credential is not the seat's own token. The seat token signs a seat in to this app. The credential signs it in to its provider.
