@@ -6,4 +6,6 @@
 - The setup spotlight steps aside while any sheet, popover, confirmation
   or alert is open over the window, including those of the task board,
   the side pane, Rules, Imaginarium, Projects, Chat, Needs you, Analytics
-  and Subscription, and comes back once the last one closes (OB-34).
+  and Subscription, while the command menu is open, and while Export
+  Workspace shows its folder chooser or its result. It comes back once
+  the last one closes (OB-34).

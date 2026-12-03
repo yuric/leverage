@@ -212,9 +212,9 @@ struct SetupGuideTests {
         let setup = await Points.checklist([Points.claude])
         let navigator = Navigator()
         let sheet = UUID()
-        setup.sheet(sheet, isOpen: true)
+        setup.presenter(sheet, isOpen: true)
         #expect(SetupGuide.visibleNote(setup, navigator: navigator) == nil)
-        setup.sheet(sheet, isOpen: false)
+        setup.presenter(sheet, isOpen: false)
         #expect(SetupGuide.visibleNote(setup, navigator: navigator) != nil)
     }
 

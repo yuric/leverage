@@ -89,8 +89,8 @@ private struct SetupSheetReporter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onAppear { context?.setup.sheet(presenter, isOpen: isOpen) }
-            .onChange(of: isOpen) { _, open in context?.setup.sheet(presenter, isOpen: open) }
-            .onDisappear { context?.setup.sheet(presenter, isOpen: false) }
+            .onAppear { context?.setup.presenter(presenter, isOpen: isOpen) }
+            .onChange(of: isOpen) { _, open in context?.setup.presenter(presenter, isOpen: open) }
+            .onDisappear { context?.setup.presenter(presenter, isOpen: false) }
     }
 }

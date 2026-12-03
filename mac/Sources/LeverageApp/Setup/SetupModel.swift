@@ -168,9 +168,9 @@ final class SetupModel {
     var spotlightOn = true
     /// A sheet, popover, dialog or alert is open over the window, so the
     /// spotlight steps aside (OB-34). Each presenter reports itself through
-    /// `sheet(_:isOpen:)`; the spotlight returns once the last one closes.
+    /// `presenter(_:isOpen:)`; the spotlight returns once the last one closes.
     var isSheetOpen: Bool { !openSheets.isEmpty }
-    private var openSheets: Set<UUID> = []
+    private(set) var openSheets: Set<UUID> = []
 
     @ObservationIgnored private let api: any OwnerAPI
     @ObservationIgnored private let store: any SetupProgressStoring
@@ -363,7 +363,7 @@ final class SetupModel {
 
     /// A presenter's sheet opened or closed. Several can be open at once,
     /// such as a dialog inside a sheet.
-    func sheet(_ presenter: UUID, isOpen: Bool) {
+    func presenter(_ presenter: UUID, isOpen: Bool) {
         if isOpen {
             if !openSheets.contains(presenter) { openSheets.insert(presenter) }
         } else if openSheets.contains(presenter) {
