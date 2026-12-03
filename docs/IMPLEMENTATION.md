@@ -222,11 +222,13 @@ rule of a token provider, and every opencode reply file, is `invented`
 ### In flight
 
 - **Docker-free Mac runtime** is a separate milestone from beta onboarding.
-  Developers and CI may use Docker to prepare the release artifacts. The
-  [workspace guest rehearsal](../scripts/runtime-prototype/README.md) has
-  passed local Task board, restart, sweep and backup checks with development
-  sign-in. Public packaging, migration and live-app approval rehearsals
-  remain open. See the [runtime evaluation](https://github.com/yuric/leverage/pull/171).
+  The [beta setup brief](https://github.com/yuric/leverage/blob/2b4f52662162cbafef493a72d4a41bc78518ea29/docs/beta-setup/PRD.md#verification-and-delivery-order)
+  records the owner's decision that developers and CI may use Docker to
+  prepare release artifacts. [Draft #177](https://github.com/yuric/leverage/pull/177)
+  rehearses Task board persistence, sweep and backup with development
+  sign-in. A separate fresh guest restored its exported dump and audited
+  the original 16 events. Public packaging, migration and live-app
+  approval rehearsals remain open.
 
 As GitHub showed on 2026-12-02:
 

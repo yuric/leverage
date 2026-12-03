@@ -16,7 +16,10 @@ api_image=$6
 pg_image='docker.io/library/postgres@sha256:e6bb6bb75193a073127c65d9b002789653507ef3db1dff4242c5a9a17cf3ed40'
 base_checksum=3dc8370d923978d4b610fa7964d1b36ba040eefb43198809ca5bc8ac51777b18
 
-[[ "$(uname -s):$(uname -m)" == Darwin:arm64 ]]
+if [[ "$(uname -s):$(uname -m)" != Darwin:arm64 ]]; then
+  printf 'This rehearsal requires an Apple Silicon Mac.\n' >&2
+  exit 1
+fi
 if [[ "$(limactl --version)" != 'limactl version 2.3.0' ]]; then
   printf 'This rehearsal requires Lima 2.3.0.\n' >&2
   exit 1
@@ -30,7 +33,10 @@ check_archive() {
 check_archive "$base_image" "$base_checksum"
 check_archive "$pg_archive" "$pg_checksum"
 check_archive "$api_archive" "$api_checksum"
-[[ "$api_image" == docker.io/library/leverage-api:* ]]
+if [[ "$api_image" != docker.io/library/leverage-api:* ]]; then
+  printf 'Expected a tagged docker.io/library/leverage-api image.\n' >&2
+  exit 1
+fi
 
 run_dir=$(mktemp -d /tmp/lv-workspace-vz.XXXXXX)
 export LIMA_HOME="$run_dir/lima"
@@ -81,7 +87,7 @@ printf '%s  %s\n' "$1" "$HOME/postgres.tar" "$2" "$HOME/api.tar" | sha256sum --c
 sudo ctr -n workspace images import --base-name docker.io/library/postgres --digests --platform linux/arm64 "$HOME/postgres.tar"
 sudo ctr -n workspace images import --platform linux/arm64 "$HOME/api.tar"
 sudo ctr -n workspace images ls -q | grep -Fx "$3"
-sudo ctr -n workspace images ls -q | grep -Fx "$4"
+sudo ctr -n workspace images ls | awk -v ref="$4" '$1 == ref {print "API OCI manifest: " $3; found=1} END {exit !found}'
 rm -- "$HOME/postgres.tar" "$HOME/api.tar"
 GUEST
 
@@ -159,14 +165,14 @@ for i in $(seq 1 120); do
   sleep .25
 done
 timeout 1 bash -c 'true </dev/tcp/127.0.0.1/5432'
-unit api --env-file "$state/api.env" "$api" api
+unit api --env PGAPPNAME=leverage-probe-api --env-file "$state/api.env" "$api" api
 for i in $(seq 1 120); do
   if curl -fsS --max-time 1 http://127.0.0.1:3000/up >/dev/null 2>&1; then break; fi
   sleep .25
 done
 curl -fsS --max-time 2 http://127.0.0.1:3000/v1/health
 printf '\n'
-unit sweep --env-file "$state/api.env" "$api" sweep /rails/bin/docker-entrypoint bin/sweep
+unit sweep --env PGAPPNAME=leverage-probe-sweep --env-file "$state/api.env" "$api" sweep /rails/bin/docker-entrypoint bin/sweep
 unit backup --env-file "$state/backup.env" --mount "type=bind,src=$state/dumps,dst=/backups,options=rbind:rw" "$api" backup /rails/bin/docker-entrypoint bin/backup
 
 GUEST
@@ -196,8 +202,18 @@ def call(path, token=None, body=None):
     with direct.open(urllib.request.Request(url + path, value, headers), timeout=10) as response:
         return json.load(response)
 
-assert call("/v1/health")["status"] == "ok"
 receipt = root / "private-session.json"
+crash_task = root / "private-crash-task"
+crash_title = "Docker-free workspace acknowledged before forced stop"
+if sys.argv[2:] == ["acknowledge"]:
+    token = json.loads(receipt.read_text())["token"]
+    result = call("/v1/owner/tasks", token, body={"title": crash_title, "state": "ideas"})
+    assert result["outcome"] == "completed"
+    crash_task.write_text(result["result"]["task_id"])
+    print("The API acknowledged a new task immediately before the forced stop.")
+    sys.exit(0)
+
+assert call("/v1/health")["status"] == "ok"
 if not receipt.exists():
     password_file = root / "private-password"
     if not password_file.is_file():
@@ -212,11 +228,15 @@ else:
     saved = json.loads(receipt.read_text())
     token, task_id = saved["token"], saved["task_id"]
 assert call("/v1/owner/setup")["owner_exists"]
-board = call("/v1/owner/board", token)
-assert task_id in json.dumps(board), "task absent from board"
-page = call("/v1/owner/tasks/" + task_id, token)
-assert title in json.dumps(page), "task absent from task page"
-print("Local API healthy; owner, authenticated board, and task verified.")
+board = json.dumps(call("/v1/owner/board", token))
+tasks = [(task_id, title)]
+if crash_task.exists():
+    tasks.append((crash_task.read_text(), crash_title))
+for identifier, expected_title in tasks:
+    assert identifier in board, "task absent from board"
+    page = call("/v1/owner/tasks/" + identifier, token)
+    assert expected_title in json.dumps(page), "task absent from task page"
+print(f"Local API healthy; authenticated Task board and {len(tasks)} task(s) verified.")
 
 PY
 
@@ -229,51 +249,100 @@ start_services() {
     -O forward -L "127.0.0.1:$port:127.0.0.1:3000" "lima-$instance"
 }
 
-start_services
-python3 "$run_dir/journey.py" "$run_dir"
-guest sudo bash -se -- "$api_image" <<'GUEST'
+cat > "$run_dir/check-services.sh" <<'GUEST'
+#!/bin/bash
+set -euo pipefail
 state=/var/lib/leverage-workspace-probe
 api=$1
+phase=$2
+assert_units() {
+  # systemctl is-active with multiple units is true when any is active.
+  for service in db api sweep backup; do
+    systemctl is-active --quiet "leverage-probe-$service"
+  done
+}
 psql() {
   ctr -n workspace t exec --exec-id "probe-db-$$-$RANDOM" db \
+    env PGOPTIONS='-c default_transaction_read_only=on' \
     psql -XAt -v ON_ERROR_STOP=1 -U leverage -d leverage_production "$@" </dev/null
 }
-# Poll the stock loops. A healthy fresh backup loop may wait 30 seconds after signup.
+assert_units
+# Count sweeps from this PostgreSQL process lifetime only. A healthy fresh
+# backup loop may need 30 seconds after signup to publish the first dump.
 for attempt in $(seq 1 50); do
-  sweep_count=$(psql -c 'SELECT count(*) FROM sweep_runs')
+  assert_units
+  sweep_count=$(psql -c 'SELECT count(*) FROM sweep_runs WHERE ran_at >= pg_postmaster_start_time()')
   backup_count=$(psql -c 'SELECT count(*) FROM backup_runs')
   if (( sweep_count > 0 && backup_count > 0 )); then break; fi
   sleep 1
 done
-(( sweep_count > 0 && backup_count > 0 ))
-printf 'Timer sweep runs: %s; backup runs: %s\n' "$sweep_count" "$backup_count"
-role=$(ctr -n workspace t exec --exec-id "probe-role-$$" api sh -c \
-  'psql "$API_DATABASE_URL/leverage_production" -XAtc "SELECT current_user, has_table_privilege(current_user, '\''events'\'', '\''INSERT'\''), has_table_privilege(current_user, '\''events'\'', '\''DELETE'\'');"' </dev/null)
-test "$role" = 'leverage_api|t|f'
-ctr -n workspace run --rm --net-host --env-file "$state/backup.env" \
-  "$api" verify-log bin/rails leverage:verify_log </dev/null
-test "$(find "$state/dumps" -maxdepth 1 -type f -name '*.dump' -printf '%m\n')" = 600
+if (( sweep_count == 0 || backup_count == 0 )); then
+  printf 'Missing a sweep from this boot or the initial backup.\n' >&2
+  exit 1
+fi
+printf '%s boot: %s fresh sweep run(s), %s recorded backup(s); all four services active.\n' \
+  "$phase" "$sweep_count" "$backup_count"
+for service in api sweep; do
+  role=$(psql -c "
+    SELECT count(*) > 0 AND bool_and(usename = 'leverage_api')
+    FROM pg_stat_activity WHERE application_name = 'leverage-probe-$service'
+  ")
+  if [[ "$role" != t ]]; then
+    printf '%s has no serving session or is using the wrong database role.\n' "$service" >&2
+    exit 1
+  fi
+done
+role=$(psql -c "
+  SELECT has_table_privilege('leverage_api','events','INSERT'),
+    has_table_privilege('leverage_api','events','UPDATE'),
+    has_table_privilege('leverage_api','events','DELETE')
+")
+test "$role" = 't|f|f'
+printf 'API and sweep sessions use leverage_api; event INSERT allowed, UPDATE and DELETE denied.\n'
+if [[ "$phase" != graceful ]]; then
+  ctr -n workspace run --rm --net-host --env-file "$state/backup.env" \
+    "$api" verify-log bin/rails leverage:verify_log </dev/null
+fi
+assert_units
 GUEST
+
+verify_services() {
+  guest sudo bash -s -- "$api_image" "$1" < "$run_dir/check-services.sh"
+}
+
+start_services
+python3 "$run_dir/journey.py" "$run_dir"
+verify_services initial
 dump=$(guest sudo find /var/lib/leverage-workspace-probe/dumps -maxdepth 1 -type f -name '*.dump')
 test -n "$dump"
+test "$(guest sudo stat -c %a "$dump")" = 600
 guest sudo cat -- "$dump" > "$run_dir/workspace.dump"
 guest_sum=$(guest sudo sha256sum -- "$dump" | cut -d ' ' -f 1)
 check_archive "$run_dir/workspace.dump" "$guest_sum"
-printf 'External dump bytes: %s\n' "$(wc -c < "$run_dir/workspace.dump")"
+printf 'External dump bytes: %s, SHA-256: %s\n' "$(wc -c < "$run_dir/workspace.dump")" "$guest_sum"
 
 restart_and_verify() {
   /usr/bin/time -p limactl start --timeout=70s -y "$instance"
-  test "$boot_id" != "$(guest cat /proc/sys/kernel/random/boot_id)"
+  local new_boot_id
+  new_boot_id=$(guest cat /proc/sys/kernel/random/boot_id)
+  if [[ -z "$new_boot_id" || "$new_boot_id" == "$boot_id" ]]; then
+    printf 'Expected a new, non-empty guest boot ID.\n' >&2
+    exit 1
+  fi
   start_services
   python3 "$run_dir/journey.py" "$run_dir"
+  verify_services "$1"
 }
 
 boot_id=$(guest cat /proc/sys/kernel/random/boot_id)
+test -n "$boot_id"
 stop
-restart_and_verify
+restart_and_verify graceful
 boot_id=$(guest cat /proc/sys/kernel/random/boot_id)
+test -n "$boot_id"
+python3 "$run_dir/journey.py" "$run_dir" acknowledge
 limactl stop --force "$instance"
-restart_and_verify
+restart_and_verify forced
 du -sk "$LIMA_HOME/$instance/disk"
 guest free -m
 stop
