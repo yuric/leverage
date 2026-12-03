@@ -48,14 +48,17 @@ struct TaskPageStepTimesTests {
         let rows: [String]
         let openRows: [Bool]
         let beforeIdeas: String?
+        /// Each row in Ideas as "<kind> <time>", with " so far" when open.
+        let ideaRows: [String]
         let total: String
 
         init(
             _ name: String, addedTo: String = "backlog", promotedAt: Double? = nil, steps: [Step], lifetime: Double? = nil,
-            rows: [String], openRows: [Bool]? = nil, beforeIdeas: String? = nil, total: String
+            rows: [String], openRows: [Bool]? = nil, beforeIdeas: String? = nil, ideaRows: [String] = [],
+            total: String
         ) {
             (self.name, self.addedTo, self.promotedAt, self.steps, self.lifetime) = (name, addedTo, promotedAt, steps, lifetime)
-            (self.rows, self.beforeIdeas, self.total) = (rows, beforeIdeas, total)
+            (self.rows, self.beforeIdeas, self.ideaRows, self.total) = (rows, beforeIdeas, ideaRows, total)
             self.openRows = openRows ?? rows.map { _ in false }
         }
     }
@@ -77,7 +80,8 @@ struct TaskPageStepTimesTests {
                 Step(.build, 4 * hour, 5 * hour), Step(.build, 5 * hour, 6 * hour), Step(.waitReview, 6 * hour, 7 * hour),
                 Step(.review, 7 * hour, 8 * hour),
             ],
-            rows: ["1 hour", "1 hour", "1 hour", "1 hour", "1 hour"], beforeIdeas: "3 hours", total: "5 hours"),
+            rows: ["1 hour", "1 hour", "1 hour", "1 hour", "1 hour"], beforeIdeas: "3 hours",
+            ideaRows: ["idea 1 hour", "wait_owner 1 hour", "idea 1 hour"], total: "5 hours"),
         Case(
             "analytics open step: a task added to Backlog, its open step measured to the read",
             steps: [Step(.waitContract, 0, 36 * hour), Step(.build, 36 * hour, openFor: 143 * hour)],
@@ -85,11 +89,13 @@ struct TaskPageStepTimesTests {
         Case(
             "a hold open across the promotion is split at it", addedTo: "ideas", promotedAt: 2 * hour,
             steps: [Step(.idea, 0, hour, ideas: hour), Step(.waitOwner, hour, openFor: 3 * hour, ideas: hour)],
-            rows: ["2 hours"], openRows: [true], beforeIdeas: "2 hours", total: "2 hours"),
+            rows: ["2 hours"], openRows: [true], beforeIdeas: "2 hours", ideaRows: ["idea 1 hour", "wait_owner 1 hour"],
+            total: "2 hours"),
         Case(
             "an idea never promoted is all Time in Ideas, a hold included", addedTo: "ideas",
             steps: [Step(.idea, 0, hour, ideas: hour), Step(.waitOwner, hour, openFor: hour, ideas: hour)],
-            rows: [], beforeIdeas: "2 hours", total: "0 seconds"),
+            rows: [], beforeIdeas: "2 hours so far", ideaRows: ["idea 1 hour", "wait_owner 1 hour so far"],
+            total: "0 seconds"),
         Case(
             "a task added to Backlog has no Time in Ideas, its hold included",
             steps: [Step(.waitContract, 0, hour), Step(.waitOwner, hour, openFor: hour)],
@@ -118,7 +124,24 @@ struct TaskPageStepTimesTests {
             ],
             rows: ["1 minute 30 seconds", "45 seconds", "1 hour 1 minute 40 seconds", "2 minutes"],
             openRows: [false, false, false, true], total: "1 hour 5 minutes 55 seconds"),
+        Case(
+            "ten pairs of 0.5 s building and 0.5 s waiting: 5 s of each kind, as Analytics counts them",
+            steps: (0..<20).map { Step($0.isMultiple(of: 2) ? .build : .waitReady, Double($0) * 0.5, Double($0 + 1) * 0.5) },
+            rows: (0..<20).map { ($0 / 2).isMultiple(of: 2) ? "1 second" : "0 seconds" }, total: "10 seconds"),
     ]
+
+    /// "1 hour 1 minute 40 seconds" read back as seconds.
+    private static func seconds(_ text: String) -> Int {
+        let parts = text.split(separator: " ")
+        return stride(from: 0, to: parts.count - 1, by: 2).reduce(0) { total, at in
+            let count = Int(parts[at]) ?? 0
+            switch parts[at + 1].prefix(3) {
+            case "hou": return total + count * 3600
+            case "min": return total + count * 60
+            default: return total + count
+            }
+        }
+    }
 
     private func page(_ testCase: Case) -> TaskPage {
         let steps = testCase.steps.map { step in
@@ -157,8 +180,25 @@ struct TaskPageStepTimesTests {
             let timing = try await timing(page(testCase))
             #expect(timing.rows.map(\.durationText) == testCase.rows, "\(testCase.name)")
             #expect(timing.rows.map(\.isOpen) == testCase.openRows, "\(testCase.name)")
-            #expect(timing.beforeIdeas?.durationText == testCase.beforeIdeas, "\(testCase.name)")
+            let before = timing.beforeIdeas.map { $0.durationText + ($0.isOpen ? " so far" : "") }
+            #expect(before == testCase.beforeIdeas, "\(testCase.name)")
+            #expect(
+                timing.ideaRows.map { "\($0.kind.rawValue) \($0.durationText)\($0.isOpen ? " so far" : "")" }
+                    == testCase.ideaRows, "\(testCase.name)")
             #expect(timing.totalText == testCase.total, "\(testCase.name)")
+            // FR-169: each kind's rows, after Ideas and in Ideas, are within a
+            // second of that kind's time, as the server's split gives it.
+            for (shown, ideas) in [(timing.rows, false), (timing.ideaRows, true)] {
+                var actual: [StepKind: Double] = [:]
+                for step in testCase.steps {
+                    let length = step.length ?? (step.to! - step.from)
+                    actual[step.kind, default: 0] += ideas ? step.ideas : length - step.ideas
+                }
+                for (kind, seconds) in actual where seconds > 0 {
+                    let listed = shown.filter { $0.kind == kind }.reduce(0) { $0 + Self.seconds($1.durationText) }
+                    #expect(abs(Double(listed) - seconds) < 1, "\(testCase.name): \(kind) \(listed) against \(seconds)")
+                }
+            }
         }
     }
 

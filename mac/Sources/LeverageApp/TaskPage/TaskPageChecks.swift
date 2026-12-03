@@ -16,7 +16,12 @@ struct TimingRow: Identifiable, Equatable, Sendable {
 /// Ideas listed apart, and the total, which is the task's lifetime (RD-28).
 struct TimingContent: Equatable, Sendable {
     let rows: [TimingRow]
+    /// The sum of the Time in Ideas, open while a step in it is.
     let beforeIdeas: TimingRow?
+    /// The steps, or their parts, inside the Time in Ideas, in order, with
+    /// their names and open state: a hold while the task is in Ideas stays
+    /// in view. They add up to `beforeIdeas` and are outside the total.
+    let ideaRows: [TimingRow]
     let totalSeconds: Double
     let totalText: String
 }
@@ -50,54 +55,102 @@ extension TaskPageModel {
     /// its part before the task's effective promotion, split as the analytics
     /// read splits it, so a hold that spans the promotion is cut at it and an
     /// idea never promoted is all Time in Ideas. A server that sends no split
-    /// leaves idea steps as the time in Ideas. The page only adds the parts
-    /// up, in whole microseconds, so the rows always equal the total exactly.
+    /// leaves idea steps as the time in Ideas. Each step keeps its row: its
+    /// part in Ideas is listed under Before it left Ideas, the rest above the
+    /// total, so a step that spans the promotion has a row in each. The page
+    /// only adds the parts up, in whole microseconds (see `apportioned`).
     var timing: TimingContent? {
         guard let page, !page.steps.isEmpty else { return nil }
-        var rows: [(index: Int, kind: StepKind, micros: Int64, open: Bool)] = []
-        var ideaMicros: Int64 = 0
-        var ideaIndex: Int?
+        var rows: [Part] = []
+        var ideaRows: [Part] = []
         for (index, step) in page.steps.enumerated() {
             let whole = Self.micros(step.seconds)
             let fallback = step.kind == .idea ? step.seconds : 0
             let ideas = min(max(Self.micros(step.ideasSeconds ?? fallback), 0), whole)
+            let open = step.closedAt == nil
             let inIdeas = ideas > 0 || step.kind == .idea
-            if inIdeas {
-                ideaMicros += ideas
-                ideaIndex = ideaIndex ?? index
-                if ideas == whole { continue }
-            }
-            rows.append((index, step.kind, whole - ideas, step.closedAt == nil))
+            // The part in Ideas is open only while no part of the step is after it.
+            if inIdeas { ideaRows.append(Part(index: index, kind: step.kind, micros: ideas, open: open && ideas == whole)) }
+            if !inIdeas || ideas < whole { rows.append(Part(index: index, kind: step.kind, micros: whole - ideas, open: open)) }
         }
         let total = rows.reduce(Int64(0)) { $0 + $1.micros }
+        let ideaTotal = ideaRows.reduce(Int64(0)) { $0 + $1.micros }
+        let beforeIdeas = ideaRows.first.map { first in
+            TimingRow(
+                id: first.index, kind: .idea, name: TaskPageCopy.stepName(.idea).text, seconds: Self.seconds(ideaTotal),
+                durationText: Self.words(ideaTotal), isOpen: ideaRows.contains(where: \.open))
+        }
         return TimingContent(
-            rows: Self.addingUp(rows), beforeIdeas: ideaIndex.map { Self.timingRow($0, .idea, ideaMicros, open: false) },
+            rows: Self.timingRows(rows), beforeIdeas: beforeIdeas, ideaRows: Self.timingRows(ideaRows),
             totalSeconds: Self.seconds(total), totalText: Self.words(total))
     }
 
-    /// Rows whose whole seconds sum to the total's (Release acceptance: steps
-    /// sum to the lifetime within one second). The elapsed microseconds at the
-    /// end of each step are rounded to the second, and a row shows the
-    /// difference between its boundary and the one before. The last boundary
-    /// is the total, so the rows add up to it exactly, and a closed step's row
-    /// never changes on a refresh: only the open, last step's boundary moves.
-    private static func addingUp(_ rows: [(index: Int, kind: StepKind, micros: Int64, open: Bool)]) -> [TimingRow] {
-        var elapsed: Int64 = 0
-        var previous = 0
-        return rows.map { row in
-            elapsed += row.micros
-            let boundary = wholeSeconds(elapsed)
-            defer { previous = boundary }
-            return TimingRow(
-                id: row.index, kind: row.kind, name: TaskPageCopy.stepName(row.kind).text, seconds: seconds(row.micros),
-                durationText: DurationWords.text(seconds: boundary - previous, showingSeconds: true), isOpen: row.open)
+    /// One row's worth of a step: its whole microseconds in one group.
+    struct Part {
+        let index: Int
+        let kind: StepKind
+        let micros: Int64
+        let open: Bool
+    }
+
+    private static func timingRows(_ parts: [Part]) -> [TimingRow] {
+        zip(parts, apportioned(parts)).map { part, shown in
+            TimingRow(
+                id: part.index, kind: part.kind, name: TaskPageCopy.stepName(part.kind).text,
+                seconds: seconds(part.micros), durationText: DurationWords.text(seconds: shown, showingSeconds: true),
+                isOpen: part.open)
         }
     }
 
-    private static func timingRow(_ index: Int, _ kind: StepKind, _ micros: Int64, open: Bool) -> TimingRow {
-        TimingRow(
-            id: index, kind: kind, name: TaskPageCopy.stepName(kind).text, seconds: seconds(micros),
-            durationText: words(micros), isOpen: open)
+    /// The whole seconds each part shows, so that what the owner reads adds
+    /// up (Release acceptance: steps sum to the lifetime within one second;
+    /// FR-169: a task's time by kind agrees with Analytics). Guarantees:
+    ///
+    /// - the parts sum exactly to the group's total, its microseconds rounded
+    ///   half up to the second, which is the total the page shows;
+    /// - the parts of one step kind sum to that kind's time rounded down or
+    ///   up, so within one second of it: the total's whole seconds are shared
+    ///   among the kinds by largest remainder, ties to the kind seen first;
+    /// - within a kind, a part shows the difference between the kind's
+    ///   elapsed time rounded at its end and at the end of the kind's part
+    ///   before, so a closed part keeps its time while the open, last part
+    ///   grows. The one exception: when the sharing among kinds changes, the
+    ///   last part of a kind that was rounded the other way moves by one
+    ///   second.
+    static func apportioned(_ parts: [Part]) -> [Int] {
+        let unit: Int64 = 1_000_000
+        var kinds: [StepKind] = []
+        var kindMicros: [StepKind: Int64] = [:]
+        for part in parts {
+            if kindMicros[part.kind] == nil { kinds.append(part.kind) }
+            kindMicros[part.kind, default: 0] += part.micros
+        }
+        var target = kindMicros.mapValues { Int($0 / unit) }
+        let total = wholeSeconds(parts.reduce(Int64(0)) { $0 + $1.micros })
+        let ranked = kinds.enumerated().sorted { lhs, rhs in
+            let (left, right) = (kindMicros[lhs.element]! % unit, kindMicros[rhs.element]! % unit)
+            return left != right ? left > right : lhs.offset < rhs.offset
+        }
+        for (_, kind) in ranked.prefix(max(total - target.values.reduce(0, +), 0)) { target[kind]! += 1 }
+
+        var shown = [Int](repeating: 0, count: parts.count)
+        var elapsed: [StepKind: Int64] = [:]
+        var reached: [StepKind: Int] = [:]
+        for (offset, part) in parts.enumerated() {
+            elapsed[part.kind, default: 0] += part.micros
+            let boundary = wholeSeconds(elapsed[part.kind]!)
+            shown[offset] = boundary - reached[part.kind, default: 0]
+            reached[part.kind] = boundary
+        }
+        for kind in kinds {
+            var difference = target[kind]! - reached[kind]!
+            for offset in parts.indices.reversed() where parts[offset].kind == kind && difference != 0 {
+                let change = max(difference, -shown[offset])
+                shown[offset] += change
+                difference -= change
+            }
+        }
+        return shown
     }
 
     /// A step's seconds as whole microseconds, the server's own precision.

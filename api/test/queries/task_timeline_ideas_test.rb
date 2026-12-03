@@ -55,7 +55,7 @@ class TaskTimelineIdeasTest < ActiveSupport::TestCase
   test "a hold open across the promotion is split at the promotion's time, the open part measured to as_of" do
     # Added to Ideas at 0, held at 1, promoted at 2 while still held, read at 4.
     span = 4
-    task = world.task(at: at(0, span:), state: "blocked", ideas: true)
+    task = world.task(at: at(0, span:), state: "backlog", ideas: true)
     hold = world.hold(task, reason: "owner_hold", at: at(1, span:))
     world.step(task, "idea", at(0, span:), at(1, span:))
     world.step(task, "wait_owner", at(1, span:), nil, subject: [ "hold", hold.id ])
@@ -68,7 +68,7 @@ class TaskTimelineIdeasTest < ActiveSupport::TestCase
 
   test "an idea never promoted is all Time in Ideas, a hold included" do
     span = 2
-    task = world.task(at: at(0, span:), state: "blocked", ideas: true)
+    task = world.task(at: at(0, span:), state: "ideas", ideas: true)
     hold = world.hold(task, reason: "owner_hold", at: at(1, span:))
     world.step(task, "idea", at(0, span:), at(1, span:))
     world.step(task, "wait_owner", at(1, span:), nil, subject: [ "hold", hold.id ])
@@ -91,7 +91,7 @@ class TaskTimelineIdeasTest < ActiveSupport::TestCase
 
   test "a task added straight to Backlog has no Time in Ideas, its hold included" do
     span = 2
-    task = world.task(at: at(0, span:), state: "blocked")
+    task = world.task(at: at(0, span:), state: "backlog")
     hold = world.hold(task, reason: "owner_hold", at: at(1, span:))
     world.step(task, "wait_contract", at(0, span:), at(1, span:))
     world.step(task, "wait_owner", at(1, span:), nil, subject: [ "hold", hold.id ])
