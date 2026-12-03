@@ -83,6 +83,8 @@ module StripeStub
     attr_accessor :refuse_replays
     # Raised by the list of sessions while set, as a network that is down.
     attr_accessor :list_failure
+    # A callable run after Stripe read a list and before its answer leaves.
+    attr_accessor :after_list
     # While set, Stripe fails every create it has not answered before with
     # a 500, creates no session, and keeps that answer for the key. Keys
     # in `failed` are answered so whenever they arrive.
@@ -147,7 +149,9 @@ module StripeStub
 
       query = Rack::Utils.parse_nested_query(request.uri.query)
       data = @created.values.select { |session| session[:customer] == query["customer"] && session[:created] >= query.dig("created", "gte").to_i }
-      { object: "list", data: data, has_more: false, url: "/v1/checkout/sessions" }
+      answer = { object: "list", data: data.map(&:dup), has_more: false, url: "/v1/checkout/sessions" }
+      after_list&.call
+      answer
     end
 
     def line_items(id)

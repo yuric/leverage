@@ -217,8 +217,29 @@ class BillingReleaseTest(unittest.TestCase):
                 self.assertLess(steps.index("`DesiredCount=0`"), steps.index("`DesiredCount=1`"))
         self.assertLess(deploy.index("`DesiredCount=0`"), deploy.index("run-job.sh migrate"))
         self.assertLess(deploy.index("run-job.sh migrate"), deploy.index("candidate digest and"))
+        # The digest changes at zero, in an update of its own, and the
+        # scale-up changes nothing else: a failed start has no earlier
+        # revision to return to.
+        for name, steps, digest in (("deploy", deploy, "candidate digest and the count\n   still zero"),
+                                    ("rollback", rollback, "previous digest and the count still\n   zero")):
+            with self.subTest(steps=name):
+                self.assertLess(steps.index(digest), steps.index("`DesiredCount=1` and nothing else"))
+                self.assertEqual(1, steps.count("`DesiredCount=1`"))
+        self.assertIn("DeploymentCircuitBreaker: {Enable: true, Rollback: true}", self.text)
         # Turning billing off is no step: the previous release then reads as the sandbox.
         self.assertNotIn("EnableBilling=false`.", deploy + rollback)
+
+    def test_a_rollback_closes_every_checkout_request_before_the_previous_release_starts(self):
+        rollback = self.steps.split("To roll back")[1]
+        close = rollback.index("run-job.sh close-checkout-requests")
+        self.assertLess(rollback.index("`DesiredCount=0`"), close)
+        self.assertLess(close, rollback.index("previous digest"))
+        job = (HERE / "run-job.sh").read_text()
+        self.assertIn('close-checkout-requests)\n    task=WebTask', job)
+        self.assertIn('"command":["bin/rails","accounts:close_checkout_requests"]', job)
+        tasks = (HERE.parent.parent / "accounts" / "lib" / "tasks" / "admin.rake").read_text()
+        self.assertIn("task close_checkout_requests: :environment", tasks)
+        self.assertRegex(tasks, r"abort .* if left\.positive\?")
 
 
 class ParserTest(unittest.TestCase):

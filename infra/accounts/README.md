@@ -290,8 +290,9 @@ and for any later release whose notes say it changes how
 Two releases that both have `sync_version` and `checkout_requests`
 deploy as in step 9.
 
-This is a full outage of the account service, of a few minutes: two
-stack updates and the migration. The website, sign-in, account pages,
+This is a full outage of the account service, of several minutes: three
+stack updates and the migration, or on a rollback three updates and the
+step that closes Checkout requests. The website, sign-in, account pages,
 the admin page and every billing call answer 503 from the load balancer,
 and account mail waits for the worker. A Mac that is signed in keeps working
 within its offline lease, and it keeps the subscription it last read,
@@ -321,35 +322,55 @@ To deploy:
 2. Run `infra/accounts/run-job.sh migrate "$candidate_digest"` and then
    `infra/accounts/run-job.sh check "$candidate_digest"`. The migrations
    only add two columns and a table, which the previous release ignores.
-3. Update the service stack with the candidate digest and
-   `DesiredCount=1`. Wait for the update to complete. Run the check: both
-   services show `1 1`. Check `https://accounts.ageoflever.com/up`. If the
-   new task fails its health check, the stack returns to step 1's state,
-   stopped: repair the candidate and repeat this step, or start the
-   previous digest with `DesiredCount=1`.
-4. In the Stripe dashboard, open the webhook endpoint's deliveries. Each
+3. Update the service stack with the candidate digest and the count
+   still zero. Wait for the update to complete, and run the check: both
+   services show `1 0`. No task starts in this step. It makes the
+   candidate the only revision the services hold, so that nothing the
+   next step does can start the previous one.
+4. Update the service stack with `DesiredCount=1` and nothing else. Wait
+   for the update to complete. Run the check: both services show `1 1`.
+   Check `https://accounts.ageoflever.com/up`. If the new task fails its
+   health check, the update fails and the stack returns to step 3's
+   state, the candidate at zero: the ECS rollback the template enables
+   has only the candidate's deployment to return to, and CloudFormation
+   returns to the parameters of step 3. Run the check before anything
+   else: it must show `1 0`. Then repair the candidate and repeat from
+   step 2, or roll back with the steps below. Never go from here to the
+   previous digest in one update.
+5. In the Stripe dashboard, open the webhook endpoint's deliveries. Each
    event that got a 503 is one Stripe delivers again by itself; resend it
    now instead of waiting. Check that none is left failed.
 
 To roll back to a release from before `sync_version`:
 
-1. Update the service stack with `DesiredCount=0`. Wait, run the check
-   (`1 0` for both), and wait one minute.
-2. Update the service stack with the previous digest and
-   `DesiredCount=1`. Wait, and run the check (`1 1` for both). Run no
-   migration and no `db:rollback`: the columns and the table stay, and
-   the previous release ignores them.
-3. Resend the failed events as in step 4 above.
+1. Update the service stack with `DesiredCount=0`, the digest as it is.
+   Wait, run the check (`1 0` for both), and wait one minute.
+2. Run `infra/accounts/run-job.sh close-checkout-requests`. It runs
+   `bin/rails accounts:close_checkout_requests` in this release's web
+   task, which is the one the stack still names. For every Checkout
+   request it asks Stripe for the Customer's sessions, expires the
+   request's session if there is one, and removes the request; it asks
+   Stripe to create nothing. It fails while a request is left: one made
+   or sent in the last five minutes, of which Stripe lists no session
+   yet, is kept until no create of it can still be running. Run it
+   again after five minutes. Go on only once it has succeeded: the
+   previous release reads no request, and would delete an account whose
+   request still has an open session in Stripe. The step needs the
+   Stripe key, so leave `EnableBilling` as it is.
+3. Update the service stack with the previous digest and the count still
+   zero. Wait, and run the check (`1 0` for both). Run no migration and
+   no `db:rollback`: the columns and the table stay, and the previous
+   release ignores them.
+4. Update the service stack with `DesiredCount=1` and nothing else. Wait,
+   and run the check (`1 1` for both). A failed start returns the stack
+   to step 3's state.
+5. Resend the failed events as in step 5 above.
 
 A rollback leaves purchases in flight like this. A Checkout whose page
 the owner has is an open attempt, which the previous release reopens,
-records and expires as it always did. A Checkout request, one Stripe was
-asked for and never answered, is in `checkout_requests`, which the
-previous release never reads: the owner's next Checkout there opens a new
-session, and the earlier one, if Stripe created it, has a URL no one
-received and expires unpaid. The previous release deletes an account
-together with its request. After the next deploy of this release, a
-request still there is sent again and its session expired or reopened
+records and expires as it always did. No Checkout request is left: step
+2 closed each one, and its owner's open attempt with it, so that owner
+chooses the plan again
 ([Checkout and subscription state](../../accounts/README.md#checkout-and-subscription-state)).
 
 Deleting a hosted account is refused while Stripe would still bill the

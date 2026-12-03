@@ -432,21 +432,70 @@ class BillingRaceTest < ActiveSupport::TestCase
     CheckoutAttempt.reset_callbacks(:commit)
   end
 
-  test "a session Stripe creates for deletion's request after a Checkout call replaced that request is expired and recorded" do
+  test "a Cancel that claimed a pending request leaves the Checkout a later call opened in between" do
     StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    stripe_sessions
+    # A Checkout request of an earlier call whose answer was lost.
     CheckoutRequest.place!(@user, "plus", StripeCustomer.for(@user))
-    leaving = Queue.new
+    committed = Queue.new
+    release = Queue.new
+    cancel = nil
+    paused = false
+    # Cancel stops after the first step that commits something for the
+    # request: the later call runs whole in that gap.
+    wait = -> { take(release, "the test to let Cancel go on") }
+    pause = lambda do |_row|
+      next unless Thread.current == cancel && !paused
+
+      paused = true
+      committed << true
+      wait.call
+    end
+    CheckoutRequest.after_commit(pause, on: :update)
+    CheckoutAttempt.after_commit(pause, on: :create)
+
+    started = Queue.new
+    cancel = Thread.new do
+      take(started, "the test to start Cancel")
+      ActiveRecord::Base.connection_pool.with_connection { Billing::Checkout.cancel(User.find(@user.id)) }
+    end
+    started << true
+    begin
+      take(committed, "Cancel to commit its first step")
+      later = Billing::Checkout.open(User.find(@user.id), "pro")
+      assert_equal ["https://checkout.stripe.com/c/pay/cs_test_2", "pro"], [later.url, later.plan]
+    ensure
+      release << true
+    end
+    finish(cancel)
+
+    # The page the later call answered is still open.
+    assert_equal({ "cs_test_1" => %w[plus expired], "cs_test_2" => %w[pro open] },
+      stripe_sessions.created.transform_values { |session| [session.dig(:metadata, "plan"), session[:status]] })
+    assert_equal [%w[cs_test_1 expired], %w[cs_test_2 open]],
+      fresh { CheckoutAttempt.where(user: @user).order(:id).pluck(:stripe_session_id, :status) }
+  ensure
+    CheckoutRequest.reset_callbacks(:commit)
+    CheckoutAttempt.reset_callbacks(:commit)
+  end
+
+  test "deletion's close and a Checkout call that learn one request's session at once record it once" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    request = CheckoutRequest.place!(@user, "plus", StripeCustomer.for(@user))
+    # Stripe created the request's session, and the answer was lost.
+    stripe_sessions
+    Billing.client.v1.checkout.sessions.create(request.params, { idempotency_key: request.idempotency_key })
+    listed = Queue.new
     release = Queue.new
     close = nil
-    # The close's request is held on its way to Stripe, so Stripe lists no
-    # session of it yet.
-    stripe_sessions.before_arrival = lambda do
+    stripe_sessions.after_list = lambda do
       next unless Thread.current == close
 
-      leaving << true
-      take(release, "the test to let the close's request arrive")
+      listed << true
+      take(release, "the test to release the close's list")
     end
 
+    # The close holds no lock while Stripe answers it.
     started = Queue.new
     close = Thread.new do
       take(started, "the test to start the close")
@@ -454,44 +503,7 @@ class BillingRaceTest < ActiveSupport::TestCase
     end
     started << true
     begin
-      take(leaving, "the close's request to leave")
-      # The plan moves to another Price, and the owner opens Checkout: the
-      # request at the former Price is replaced.
-      Plan.find_by!(key: "plus").update!(stripe_price_id: "price_test_plus_2")
-      opened = Billing::Checkout.open(User.find(@user.id), "plus")
-      assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", opened.url
-    ensure
-      release << true
-    end
-    finish(close)
-
-    # Stripe created cs_test_2 for the close's request at the former Price.
-    # No session is left open, and each has its row.
-    assert_equal [%w[price_test_plus_2 expired], [StripeStub::PRICES["plus"], "expired"]],
-      stripe_sessions.created.values.map { |session| session.values_at(:price, :status) }
-    assert_equal [%w[cs_test_1 expired], %w[cs_test_2 expired]],
-      fresh { CheckoutAttempt.where(user: @user).order(:stripe_session_id).pluck(:stripe_session_id, :status) }
-    assert_not fresh { Billing::Checkout.unsettled?(User.find(@user.id)) }
-  end
-
-  test "deletion's close and a Checkout call that send one request at once record its one session once" do
-    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
-    request = CheckoutRequest.place!(@user, "plus", StripeCustomer.for(@user))
-    arrived = Queue.new
-    release = Queue.new
-    first = true
-    stripe_sessions.before_answer = lambda do
-      next unless first
-
-      first = false
-      arrived << true
-      take(release, "the test to release the close's answer")
-    end
-
-    # The close holds no lock while Stripe answers it.
-    close = concurrently { |user| Billing::Checkout.close(user) }
-    begin
-      take(arrived, "the close's request to reach Stripe")
+      take(listed, "the close's list to be read")
       opened = Billing::Checkout.open(User.find(@user.id), "plus")
       assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", opened.url
       assert_equal [%w[open cs_test_1]], fresh { CheckoutAttempt.where(user: @user).pluck(:status, :stripe_session_id) }

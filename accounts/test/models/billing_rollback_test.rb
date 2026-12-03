@@ -1,4 +1,5 @@
 require "test_helper"
+require "rake"
 require_relative "../support/previous_release"
 
 # What a rollback to the previous release, and a later return to this one,
@@ -101,5 +102,30 @@ class BillingRollbackTest < ActiveSupport::TestCase
     assert_equal({ "cs_test_1" => "expired", "cs_test_2" => "expired" }, statuses)
     assert_not User.exists?(@user.id)
     assert_equal [0, 0], [CheckoutAttempt.count, CheckoutRequest.count]
+  end
+
+  # The step an operator runs with this release before the previous one is
+  # started (infra/accounts/README.md, "Releases that change billing
+  # writes"): no request is left for a release that cannot read one.
+  test "closing every Checkout request before a rollback expires the sessions Stripe holds, and fails while a create may be on its way" do
+    unsent = User.create!(email_address: "unsent@example.test", password: "example secure passphrase", verified_at: Time.current)
+    young = CheckoutRequest.place!(unsent, "pro", StripeCustomer.create!(user: unsent, livemode: false, customer_id: "cus_test_2"))
+
+    Rails.application.load_tasks unless Rake::Task.task_defined?("accounts:close_checkout_requests")
+    error = assert_raises(SystemExit) { capture_io { Rake::Task["accounts:close_checkout_requests"].execute } }
+    assert_not error.success?
+    assert_equal({ "cs_test_1" => "expired" }, statuses)
+    assert_equal [%w[cs_test_1 expired]], CheckoutAttempt.pluck(:stripe_session_id, :status)
+    assert_equal [young.id], CheckoutRequest.pluck(:id)
+
+    young.update_columns(updated_at: (Billing::Checkout::IN_FLIGHT + 1.second).ago)
+    out, = capture_io { Rake::Task["accounts:close_checkout_requests"].execute }
+    assert_match(/No Checkout request is pending/, out)
+    assert_equal 0, CheckoutRequest.count
+    assert_equal 1, stripe_sessions.sent.map(&:first).uniq.size, "the step asked Stripe for a session"
+
+    # The previous release then deletes the account with nothing open.
+    PreviousRelease::Billing::Checkout.close(@user)
+    assert_equal({ "cs_test_1" => "expired" }, statuses)
   end
 end
