@@ -12,8 +12,20 @@ module Billing
         binding = binding_for(session.customer)
         return unless binding
         attempt = CheckoutAttempt.find_by(stripe_session_id: session.id, user: binding.user, livemode: binding.livemode)
-        attempt&.update!(status: session.status == "complete" ? "complete" : "expired") unless session.status == "open"
-        subscription!(id_of(session.subscription), event: event, signup: attempt, binding: binding) if session.status == "complete" && session.subscription
+        settle_checkout!(session, binding: binding, attempt: attempt, event: event)
+      end
+
+      def settle_checkout!(session, binding:, attempt:, event: nil)
+        return unless binding && id_of(session.customer) == binding.customer_id
+
+        binding.user.with_lock do
+          if session.status == "complete" && session.subscription
+            remote = subscription!(id_of(session.subscription), event: event, signup: attempt, binding: binding)
+            attempt&.update!(status: "complete") if remote
+          elsif session.status == "expired"
+            attempt&.update!(status: "expired")
+          end
+        end
       end
 
       def subscription!(subscription_id, event: nil, signup: nil, binding: nil)
@@ -22,7 +34,10 @@ module Billing
         if binding
           binding.user.with_lock do
             remote = Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
-            apply!(remote, event: event, signup: signup) if id_of(remote.customer) == binding.customer_id
+            next unless id_of(remote.customer) == binding.customer_id
+
+            apply!(remote, event: event, signup: signup)
+            remote
           end
         else
           remote = Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
@@ -37,6 +52,7 @@ module Billing
         return unless binding
 
         binding.user.with_lock do
+          RestoredSubscriptionPrice.remember!(binding, remote)
           row = Subscription.find_or_initialize_by(user: binding.user, livemode: binding.livemode)
           History.milestones!(binding.user, remote, event: event, signup: signup, actor: actor, actor_id: actor_id)
           historical = History.subscription_event!(binding.user, event, remote)
@@ -104,6 +120,7 @@ module Billing
         if row.stripe_subscription_id == remote.id
           return !row.ended? || ended?(remote)
         end
+        return true if row.ended? && Subscription::ONGOING.include?(remote.status)
         return false if !row.ended? && ended?(remote)
         created = at(remote.created)
         created > row.stripe_created_at || (created == row.stripe_created_at && signup && row.ended? && !ended?(remote))
@@ -116,11 +133,14 @@ module Billing
       def attributes_of(remote)
         item = remote.items.data.first
         price = item&.price
+        funded = ChangeReview.funded_price(remote) unless ended?(remote)
         {
           started_at: at(remote[:start_date] || remote.created),
           current_period_start: at(item&.[](:current_period_start)),
           cancellation_requested_at: at(remote[:canceled_at]),
           collection_paused: remote[:pause_collection].present?,
+          grant_funded_plan: Billing.plan_for_price(funded),
+          grant_ends_at: (at(remote.metadata[:leverage_grant_until].to_i) if funded),
           amount_cents: price&.[](:unit_amount), currency: price&.[](:currency),
           interval: price&.[](:recurring)&.[](:interval), interval_count: price&.[](:recurring)&.[](:interval_count),
           stripe_subscription_id: remote.id,

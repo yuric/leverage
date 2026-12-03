@@ -213,7 +213,11 @@ class PurchaseGateTest < ActionDispatch::IntegrationTest
     source = subscription_object
     source[:items][:data].first[:price].merge!(unit_amount: 2000, currency: "usd", recurring: { interval: "month", interval_count: 1 })
     stub_stripe(:get, "/subscriptions/sub_test_1", source)
-    stub_stripe(:post, "/invoices/create_preview", preview_object.merge(lines: { data: [], has_more: false }))
+    stub_stripe(:post, "/invoices/create_preview") do |request|
+      date = stripe_form(request).dig("subscription_details", "proration_date").to_i
+      preview_object.merge(lines: { has_more: false, data: [{ amount: 8000, currency: "usd", period: { start: date },
+        parent: { subscription_item_details: { proration: true, subscription_item: "si_test_1" } } }] })
+    end
     admin_post path, plan: "pro"
     assert_response :success
     approval = css_select("input[name=confirmation]").sole["value"]

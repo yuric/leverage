@@ -35,7 +35,7 @@ enum SubscriptionPageContent: Equatable {
                 ] + includes,
                 banner: nil, methodTitle: SubscriptionCopy.methodTitle(method),
                 methodDetail: SubscriptionCopy.methodDetail(method), methodDetailIsProblem: false,
-                updateIsPrimary: false, canChangePlan: true, canCancel: true, endsOn: renewsOn,
+                updateIsPrimary: false, canChangePlan: management?.grantFundedPlan == nil, canCancel: true, endsOn: renewsOn,
                 cancelNote: SubscriptionCopy.cancelNote(endsOn: renewsOn, clock: clock)))
         case .paymentDue(let due):
             let end = management?.endsOn.map {
@@ -55,7 +55,7 @@ enum SubscriptionPageContent: Equatable {
                 rows: [.init(label: .ends, value: SubscriptionCopy.endsLine(endsOn, clock: clock))] + includes,
                 banner: nil, methodTitle: SubscriptionCopy.methodTitle(method),
                 methodDetail: SubscriptionCopy.methodDetail(method), methodDetailIsProblem: false,
-                updateIsPrimary: false, canChangePlan: management?.condition == "ending", canCancel: false, endsOn: endsOn, cancelNote: nil))
+                updateIsPrimary: false, canChangePlan: management?.condition == "ending" && management?.grantFundedPlan == nil, canCancel: false, endsOn: endsOn, cancelNote: nil))
         }
     }
 }
@@ -502,7 +502,7 @@ final class SubscriptionPageModel {
 
     private func fail(_ copy: SubscriptionCopy, retry call: Call) {
         failure = copy
-        let retryable: Set<SubscriptionCopy> = [.stripeFailed, .unreachable, .invalidResponse, .browserFailed]
+        let retryable: Set<SubscriptionCopy> = [.checkoutSettling, .stripeFailed, .unreachable, .invalidResponse, .browserFailed]
         failedCall = retryable.contains(copy) ? call : nil
     }
 }

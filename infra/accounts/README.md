@@ -187,8 +187,11 @@ and never put a live key in a test.
    per plan: Starter $7, Plus $20 and Pro $100. Turn on Stripe Tax and set
    the origin address. In Checkout and the customer portal, turn on cards,
    Link and Apple Pay. In the portal configuration, allow updating the
-   payment method, switching between the three Prices with
-   `create_prorations` and cancelling at the end of the period. Under
+   payment method and cancelling at the end of the period. Use Leverage's
+   reviewed changes for prorated switching. Keep Stripe portal prorations
+   off for price/quantity changes and immediate cancellation to support
+   complimentary upgrades on classic billing, including sessions already
+   issued while a grant is in effect. Under
    revenue recovery, set Smart Retries to 2 weeks and "Cancel the
    subscription" when the retries fail.
 2. Create a restricted API key with write access to Customers, Checkout

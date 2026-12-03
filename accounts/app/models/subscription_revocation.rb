@@ -4,6 +4,7 @@ class SubscriptionRevocation < ApplicationRecord
   belongs_to :user, optional: true
 
   scope :environment, -> { where(livemode: Billing.livemode?) }
+  DELETED_DESTINATION = "Original funding sources".freeze
   TTL = 15.minutes
   class Stale < StandardError; end
 
@@ -83,13 +84,29 @@ class SubscriptionRevocation < ApplicationRecord
       begin
         settlement = Billing::RevocationSettlement.new(reload)
         settlement.run
-      rescue Stripe::PermissionError
+      rescue Stripe::AuthenticationError, Stripe::PermissionError
         update!(**(settlement&.evidence || {}), status: "needs_review", available_at: nil, problem: "Stripe permissions prevent reading or settling this operation. Check the restricted key and retry.")
+      rescue Stripe::InvalidRequestError
+        update!(**(settlement&.evidence || {}), status: "needs_review", available_at: nil,
+          problem: "Stripe rejected this settlement request. Check the invoice and provider records before retrying.")
       rescue Stripe::StripeError, Billing::NotConfigured => error
         Rails.logger.warn("Subscription revocation #{id} waiting for Stripe (#{error.class.name})")
         update!(**(settlement&.evidence || {}), available_at: 5.minutes.from_now, problem: "Stripe has not confirmed the operation. Its outcome will be checked again.")
       rescue Billing::RevocationQuote::Review => error
         update!(**(settlement&.evidence || {}), status: "needs_review", available_at: nil, problem: error.message)
+      rescue ActiveRecord::RecordNotFound
+        if self.class.exists?(id)
+          update!(**(settlement&.evidence || {}), status: "needs_review", available_at: nil,
+            problem: "A referenced record is missing. Review the settlement before retrying.")
+        end
+      rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+        # The claim already has a deadline. Let the worker retry on a
+        # healthy connection without changing the last confirmed outcome.
+        raise
+      rescue StandardError => error
+        Rails.logger.error("Subscription revocation #{id} needs review (#{error.class.name})")
+        update!(**(settlement&.evidence || {}), status: "needs_review", available_at: nil,
+          problem: "The settlement could not be verified. Review its Stripe records before retrying.")
       ensure
         db.execute("SELECT pg_advisory_unlock(#{lock_key})")
       end
@@ -107,17 +124,50 @@ class SubscriptionRevocation < ApplicationRecord
   def self.wake(event)
     object = event.data.object
     rows = environment
-    object_customer = object[:customer]
-    rows = if object_customer.is_a?(String)
-      rows.where(customer_id: object_customer)
-    elsif object[:charge].is_a?(String)
-      rows.where("quote ->> 'charge_id' = ?", object[:charge])
-    elsif event.type.start_with?("refund.")
-      rows.where(refund_id: object.id)
+    kind = event.type
+    # Narrow every signal to its invoice, subscription, charge or recorded
+    # refund. In particular a later goodwill refund cannot reopen a
+    # finished zero-return settlement on the same Stripe customer.
+    if kind.start_with?("refund.")
+      related = rows.where(refund_id: object.id)
+        .or(rows.where("jsonb_exists(quote #> '{settled_sources,refunds}', ?)", object.id))
+      if (charge = object[:charge]).is_a?(String)
+        related = related.or(rows.where.not(status: "succeeded").where("quote ->> 'charge_id' = ?", charge))
+      end
+      unless kind == "refund.failed" || %w[failed canceled].include?(object[:status])
+        related = related.where.not(status: "succeeded")
+      end
+    elsif kind.start_with?("charge.dispute.")
+      return unless object[:charge].is_a?(String)
+      related = rows.where("quote ->> 'charge_id' = ?", object[:charge])
+        .where("status <> 'succeeded' OR refund_id IS NOT NULL")
+    elsif kind.start_with?("credit_note.")
+      related = rows.where(credit_note_id: object.id)
+        .or(rows.where("jsonb_exists(quote #> '{settled_sources,credit_notes}', ?)", object.id))
+      if object[:invoice].is_a?(String)
+        related = related.or(rows.where.not(status: "succeeded").where("quote ->> 'invoice_id' = ?", object[:invoice]))
+      end
+      related = related.where.not(status: "succeeded") unless kind == "credit_note.voided"
+    elsif kind.start_with?("invoice.")
+      subscription = object[:parent]&.[](:subscription_details)&.[](:subscription)
+      related = rows.where("quote ->> 'invoice_id' = ? OR jsonb_exists(quote -> 'open_invoices', ?)", object.id, object.id)
+      related = related.or(rows.where(subscription_id: subscription)) if subscription.is_a?(String)
+      related = related.where.not(status: "succeeded")
+      if kind == "invoice.paid"
+        late = rows.where("quote ->> 'invoice_id' = ? AND quote ->> 'waiting_for_payment' = 'true'", object.id)
+        related = related.or(late)
+      end
     else
       return
     end
-    rows.update_all(available_at: Time.current)
+    related.update_all(available_at: Time.current)
+  end
+
+  # Comparing the original charge and amounts suffices after deletion.
+  # The card's display string is unnecessary for verifying settlement.
+  def same_funding?(funding)
+    verified = user_id ? funding : funding.except("destination")
+    verified.all? { |field, value| quote[field] == value }
   end
 
   def revised_funding
@@ -133,7 +183,7 @@ class SubscriptionRevocation < ApplicationRecord
         failed.currency == quote["currency"] && failed.amount == quote["cash_cents"]
       raise Billing::RevocationQuote::Review, "Check the failed refund in Stripe." unless eligible
       current = reader.funding(invoice, quote.fetch("eligible_cents"), excluding_note: credit_note_id)
-      unless current.all? { |field, value| quote[field] == value }
+      unless same_funding?(current)
         raise Billing::RevocationQuote::Review, "The remaining funds or original payment changed. Review them in Stripe."
       end
       return quote.merge("retry_from" => failed.id)
@@ -168,7 +218,9 @@ class SubscriptionRevocation < ApplicationRecord
         if values
           claim_revision!
           raise Stale unless values[3] == quote && values[5] == updated_at.to_f
-          update!(quote: values[4], reviewed_at: Time.current, actor_id: actor.id)
+          revised = values[4].merge("settlement_revision" => SecureRandom.uuid)
+          revised["destination"] = DELETED_DESTINATION unless user_id
+          update!(quote: revised, reviewed_at: Time.current, actor_id: actor.id)
           AdminChange.record!(actor, user, "plan")
         end
         update!(available_at: Time.current)
@@ -180,11 +232,21 @@ class SubscriptionRevocation < ApplicationRecord
   def self.prune
     # Once an account has been erased, keep unresolved work recoverable
     # and expire completed settlement references after the event window.
-    where(user_id: nil, status: "succeeded", available_at: nil).where("updated_at < ?", StripeEvent::RETENTION.ago).delete_all
+    erased = where(user_id: nil)
+    erased.where("quote ->> 'destination' LIKE '% ending %'").update_all([
+      "quote = jsonb_set(quote, '{destination}', to_jsonb(?::text))", DELETED_DESTINATION
+    ])
+    erased.where(status: "succeeded", available_at: nil).where("updated_at < ?", StripeEvent::RETENTION.ago).delete_all
+  end
+
+  def displayed_quote
+    return quote unless status == "succeeded" && quote["settled_sources"]
+    quote.except("review_problem", "waiting_for_payment")
+      .merge("amount_cents" => 0, "cash_cents" => 0, "balance_cents" => 0, "destination" => "Original funds settled in Stripe")
   end
 
   def public_summary
-    quote.slice("amount_cents", "currency", "cash_cents", "balance_cents", "adjustment_cents", "destination", "invoice_id")
+    displayed_quote.slice("amount_cents", "currency", "cash_cents", "balance_cents", "adjustment_cents", "destination", "invoice_id")
       .merge("amount_verified" => status == "succeeded" || (quote["review_problem"].nil? && !quote["waiting_for_payment"]), "id" => id, "revoked_on" => revoked_at&.utc&.iso8601, "status" => status)
   end
 

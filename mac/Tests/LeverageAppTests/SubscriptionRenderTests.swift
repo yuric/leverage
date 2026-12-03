@@ -208,6 +208,22 @@ struct SubscriptionRenderTests {
         #expect(!text.contains("Cancel subscription"))
     }
 
+    @Test("a classic complimentary tier offers the funded price before an ordinary plan switch")
+    func classicGrant() async throws {
+        let state = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(
+            #"{"status":"cancelled","plan":"pro","ends_on":"2027-02-15T00:00:00Z","management":{"condition":"ending","grant_funded_plan":"plus","grant_ends_at":"2027-02-15T00:00:00Z"}}"#.utf8))
+        let rig = Rig(stored: state)
+        let page = try text(of: SubscriptionContent(model: rig.page, email: nil))
+        #expect(shows(page, ["complimentary upgrade", "Return to Plus", "Resume subscription"]))
+        #expect(!page.contains("Change plan"))
+        let quote = try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
+            #"{"token":"x","action":"return_to_paid","plan":"plus","amount_cents":1400,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-20T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":0,"restarts_renewal":false,"was_ending":true}"#.utf8))
+        rig.service.reviewAnswer.value = { _, _ in quote }
+        await rig.page.review(.returnToPaid)
+        let sheet = try text(of: SubscriptionSheet(model: rig.page, email: nil), width: 480, height: 320)
+        #expect(shows(sheet, ["Return to Plus", "$14.00 per month", "no charge or credit", "still ends on February 15, 2027"]))
+    }
+
     @Test("an ending subscription and its native review display the current price, end date and explicit renewal consent")
     func endingReview() async throws {
         let state = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(

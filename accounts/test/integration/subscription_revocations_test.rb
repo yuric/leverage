@@ -442,6 +442,8 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
         op.reconcile!
         assert_nil op.reload.revoked_at
         assert_requested @cancellation, times: 0
+        unlocked = worker.exec_params("SELECT pg_advisory_unlock($1::bigint)", [op.lock_key])
+        assert_equal "t", unlocked.getvalue(0, 0)
       end
     end
     op.reconcile!
@@ -455,6 +457,191 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
     assert_response :conflict
     assert_includes response.body, "binding changed"
     assert_not_requested :post, %r{/invoices/create_preview}
+    assert_not_requested :delete, %r{/subscriptions/}
+  end
+
+  test "permanent Stripe errors stop the worker and distinguish authorization from an invalid request" do
+    financials(paid: 1000, unused: 1000, adjustment: 1000)
+    op = SubscriptionRevocation.confirm!(UserSession.where(kind: "browser", user: @admin).sole, @owner, review)
+    [401, 400].each do |status|
+      stub_stripe(:get, "/subscriptions/#{@sub}", { error: { type: "invalid_request_error", message: "synthetic" } }, status: status)
+      op.reconcile!
+      assert_equal "needs_review", op.reload.status
+      assert_nil op.available_at
+    end
+  end
+
+  test "ordinary events leave completed settlements closed but a reversal of their own refund reopens them" do
+    financials(paid: 3000, unused: 333, adjustment: -1000)
+    allow_cancel
+    issue_note(cash: 1333)
+    confirm(review)
+    op = SubscriptionRevocation.sole
+    assert_equal "succeeded", op.status
+    deliver event_payload("refund.created", @refund.merge(id: "re_goodwill", status: "succeeded"))
+    assert_response :ok
+    assert_nil op.reload.available_at
+    deliver event_payload("credit_note.updated", { id: "cn_unrelated", object: "credit_note", customer: @customer })
+    assert_response :ok
+    assert_nil op.reload.available_at
+    @refund_status = "failed"
+    deliver event_payload("refund.failed", @refund.merge(status: "failed"))
+    assert_response :ok
+    assert SubscriptionRevocation.deliver_next
+    assert_equal "failed", op.reload.status
+    assert_requested @issue, times: 1
+  end
+
+  test "a positive unused amount on a zero-total invoice requires verification of the earlier credits" do
+    financials(paid: 3000, unused: 333, adjustment: -1000)
+    @invoice.merge!(total: 0, amount_paid: 0)
+    @payments.clear
+    review
+    assert_includes response.body, "Needs verification"
+    assert_not_includes response.body, "$0 USD"
+  end
+
+  test "an invoice that included customer debt never returns more cash than unused service" do
+    financials(paid: 3000, unused: 333, adjustment: -1000)
+    @payments.first[:amount_paid] = 4000
+    @charge.merge!(amount_captured: 4000, amount: 4000)
+    @invoice.merge!(starting_balance: 1000, amount_paid: 4000)
+    stub_stripe(:get, "/customers/#{@customer}/balance_transactions", page("/customers/#{@customer}/balance_transactions", [
+      { id: "cbtxn_debit", object: "customer_balance_transaction", amount: -1000, invoice: "in_paid", currency: "usd", type: "applied_to_invoice" }
+    ]))
+    token = review
+    assert_includes response.body, "$13.33"
+    allow_cancel
+    issue_note(cash: 1333)
+    confirm(token)
+    assert_equal 0, SubscriptionRevocation.sole.quote.fetch("balance_cents")
+    assert_equal "succeeded", SubscriptionRevocation.sole.status
+  end
+
+  test "the review names the bound Stripe price and date of immediate revocation" do
+    financials(paid: 1000, unused: 1000, adjustment: 1000)
+    review
+    assert_includes response.body, "price_unmapped"
+    assert_includes response.body, "access ends on #{Time.current.utc.strftime('%Y-%m-%d UTC')}"
+    @remote[:items][:data].first[:price][:id] = StripeStub::PRICES.fetch("plus")
+    review
+    assert_includes response.body, "Plan: Plus"
+  end
+
+  test "an ambiguous quote can release Checkout and close only after every original payment was returned" do
+    financials(paid: 3000, unused: 333, adjustment: -1000)
+    @invoice[:lines][:data].first[:period][:end] -= 1.day.to_i
+    token = review
+    assert_includes response.body, "Needs verification"
+    allow_cancel
+    confirm(token)
+    op = SubscriptionRevocation.sole
+    assert_equal "needs_review", op.status
+    assert_not op.quote.key?("invoice_id")
+    @pending.clear
+    op.reconcile!
+    assert_not SubscriptionRevocation.blocks_checkout?(@owner)
+    assert_equal "needs_review", op.reload.status
+    @refunds << { id: "re_external", object: "refund", amount: 3000, currency: "usd", charge: @charge[:id], status: "pending" }
+    @charge[:amount_refunded] = 3000
+    op.reconcile!
+    assert_equal "needs_review", op.reload.status
+    @refunds.first[:status] = "succeeded"
+    op.reconcile!
+    assert_equal "succeeded", op.reload.status
+    assert_includes op.problem, "original funds"
+    assert_equal 0, op.public_summary.fetch("cash_cents")
+    @refunds.first[:status] = "failed"
+    @charge[:amount_refunded] = 0
+    deliver event_payload("refund.failed", @refunds.first)
+    assert_response :ok
+    assert SubscriptionRevocation.deliver_next
+    assert_equal "needs_review", op.reload.status
+    assert_not_requested :post, %r{/credit_notes|/refunds}
+  end
+
+  test "an unresolved settlement drops the deleted user's card label while retaining its verifiable charge" do
+    financials(paid: 3000, unused: 333, adjustment: -1000)
+    allow_cancel
+    issue_note(cash: 1333, refund_status: "failed")
+    confirm(review)
+    op = SubscriptionRevocation.sole
+    @owner.destroy!
+    SubscriptionRevocation.prune
+    assert_equal "ch_original", op.reload.quote.fetch("charge_id")
+    assert_not_includes op.quote.to_json, "4242"
+    assert_equal "failed", op.status
+    get admin_subscription_revocation_path(op)
+    assert_response :success
+    assert_select "input[name=confirmation]"
+  end
+
+  test "a revised credit note has a new Stripe key while retries of the same instruction retain their key" do
+    financials(paid: 3000, unused: 333, adjustment: -1000)
+    allow_cancel
+    keys = []
+    stub_request(:post, "#{StripeStub::API}/credit_notes").to_return do |request|
+      keys << request.headers.fetch("Idempotency-Key")
+      stripe_json({ error: { type: "invalid_request_error", message: "invalid credit" } }, status: 400)
+    end
+    confirm(review)
+    op = SubscriptionRevocation.sole
+    assert_equal "needs_review", op.status
+    op.reconcile!
+    assert_equal [keys.first] * 2, keys
+    @charge[:amount_refunded] = 133
+    @refunds << { id: "re_other", object: "refund", amount: 133, currency: "usd", charge: @charge[:id], status: "succeeded" }
+    get admin_subscription_revocation_path(op)
+    assert_response :ok
+    revision = css_select("input[name=confirmation]").first["value"]
+    admin_post retry_settlement_admin_subscription_revocation_path(op), confirmation: revision
+    assert_response :redirect
+    assert_equal 3, keys.size
+    assert_not_equal keys.first, keys.last
+    op.reconcile!
+    assert_equal keys[2], keys[3]
+  end
+
+  test "an unexpected provider representation stops only the affected operation and a removed operation is a no-op" do
+    financials(paid: 1000, unused: 1000, adjustment: 1000)
+    op = SubscriptionRevocation.confirm!(UserSession.where(kind: "browser", user: @admin).sole, @owner, review)
+    @remote[:items] = nil
+    op.reconcile!
+    assert_equal "needs_review", op.reload.status
+    assert_nil op.available_at
+    assert_nil op.revoked_at
+    assert_not_requested :delete, %r{/subscriptions/}
+    op.destroy!
+    op.reconcile!
+    assert_not SubscriptionRevocation.exists?(op.id)
+  end
+
+  test "the review credential is filtered from request logs and never stored in billing records" do
+    financials(paid: 1000, unused: 1000, adjustment: 1000)
+    allow_cancel
+    log = StringIO.new
+    capture = ActiveSupport::Logger.new(log).tap { |logger| logger.level = :debug }
+    Rails.logger.broadcast_to(capture)
+    token = review
+    confirm(token)
+    assert_response :redirect
+    assert_match(/confirmation.{0,12}\[FILTERED\]/, log.string)
+    assert_not_includes log.string, token
+    assert_not_includes SubscriptionRevocation.sole.attributes.to_json, token
+  ensure
+    Rails.logger.stop_broadcasting_to(capture) if capture
+  end
+
+  test "a database outage leaves the durable claim due for another worker without changing the refund" do
+    financials(paid: 1000, unused: 1000, adjustment: 1000)
+    op = SubscriptionRevocation.confirm!(UserSession.where(kind: "browser", user: @admin).sole, @owner, review)
+    stub_stripe(:get, "/subscriptions/#{@sub}") { raise ActiveRecord::ConnectionNotEstablished }
+    assert_raises(ActiveRecord::ConnectionNotEstablished) { SubscriptionRevocation.deliver_next }
+    op.reload
+    assert op.available_at.future?
+    assert_equal "pending", op.status
+    assert_nil op.problem
+    assert_nil op.revoked_at
     assert_not_requested :delete, %r{/subscriptions/}
   end
 end

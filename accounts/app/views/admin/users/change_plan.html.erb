@@ -5,7 +5,8 @@
   <% if @prepare_review %>
     <%= form_with url: change_plan_admin_user_path(@user), method: :post do |form| %>
       <%= form.hidden_field :plan, value: @plan %>
-      <%= form.button(@plan == "none" ? "Review cancellation" : "Review change to #{@plan_name}", class: "button-primary") %>
+      <% label = { "none" => "Review cancellation", Admin::UsersController::RETURN_TO_PAID => "Review return to paid plan" } %>
+      <%= form.button(label.fetch(@plan) { "Review change to #{@plan_name}" }, class: "button-primary") %>
       <%= link_to "Cancel", plans_admin_user_path(@user), class: "button" %>
     <% end %>
   <% elsif @quote %>
@@ -13,11 +14,24 @@
     <% end_date = admin_billing_date(Time.zone.parse(@quote.fetch("period_ends_at"))) %>
     <% if action == "cancel" %>
       <p>End at period end. Access continues through <%= end_date %>. The customer can resume renewal before then.</p>
+    <% elsif action == "return_to_paid" %>
+      <p>Remove the complimentary upgrade now and return to <strong><%= @plan_name %></strong>
+        at <%= Plan.amount_text(@quote.fetch("amount_cents"), @quote.fetch("currency")) %>
+        <%= @quote.fetch("currency").upcase %> per <%= admin_billing_interval(@quote.fetch("interval"), @quote.fetch("interval_count")) %>.</p>
+      <% if @quote["equivalent_archived_price"] %>
+        <p>Stripe archived the original price. This uses a replacement with the same product, price, billing interval and tax treatment.</p>
+      <% end %>
+      <p>There is no charge or credit for this change.
+        <% if @quote.fetch("was_ending") %>Access continues through <%= end_date %> and renewal stays off.
+        <% else %>The current term runs through <%= end_date %> and renewal stays on.<% end %></p>
     <% elsif action == "grant" %>
       <p>Grant a complimentary upgrade to <strong><%= @plan_name %></strong> through <%= end_date %>.
         The upgrade takes effect immediately. The customer pays no additional charge and renewal stays off.</p>
+      <% if @quote["classic_grant"] %>
+        <p>Keep portal prorations off for price changes, quantity changes and immediate cancellation throughout this complimentary upgrade.</p>
+      <% end %>
     <% else %>
-      <p><strong><%= @plan_name %></strong> costs <strong><%= Plan.amount_text(@quote.fetch("amount_cents"), @quote.fetch("currency")) %> per <%= @quote.fetch("interval") %></strong>.</p>
+      <p><strong><%= @plan_name %></strong> costs <strong><%= Plan.amount_text(@quote.fetch("amount_cents"), @quote.fetch("currency")) %> per <%= admin_billing_interval(@quote.fetch("interval"), @quote.fetch("interval_count")) %></strong>.</p>
       <p>Effective <%= admin_billing_date(Time.zone.parse(@quote.fetch("effective_at"))) %>.
         Estimated next-invoice adjustment: <%= Plan.amount_text(@quote.fetch("adjustment_cents"), @quote.fetch("currency")) %>
         <%= @quote.fetch("currency").upcase %>.</p>
@@ -27,7 +41,7 @@
       <%= form.hidden_field :confirmation, value: @confirmation %>
       <div class="form-actions">
         <%= link_to "Cancel", plans_admin_user_path(@user), class: "button" %>
-        <%= form.button({ "grant" => "Grant complimentary upgrade", "cancel" => "End at period end", "change" => "Change plan" }.fetch(action), class: "button-primary") %>
+        <%= form.button({ "return_to_paid" => "Return to paid plan", "grant" => "Grant complimentary upgrade", "cancel" => "End at period end", "change" => "Change plan" }.fetch(action), class: "button-primary") %>
       </div>
     <% end %>
   <% else %>

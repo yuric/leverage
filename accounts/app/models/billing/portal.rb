@@ -6,6 +6,28 @@ module Billing
   module Portal
     FLOWS = %w[payment_method_update subscription_update subscription_cancel].freeze
 
+    class UnsafeClassicGrant < StandardError; end
+
+    # The portal writes to Stripe directly, including sessions opened before
+    # a grant. It must not be able to credit the unpaid value of a classic
+    # grant on a price/quantity change or an immediate cancellation.
+    def self.verify_classic_grant!
+      service = Billing.client.v1.billing_portal.configurations
+      config = if (id = Billing.portal_configuration)
+        service.retrieve(id)
+      else
+        service.list({ is_default: true, limit: 1 }).data.first
+      end
+      updates = config&.features&.subscription_update
+      cancel = config&.features&.subscription_cancel
+      if config&.active && updates && cancel
+        prorated_update = updates.enabled && Array(updates.default_allowed_updates).intersect?(%w[price quantity]) && updates.proration_behavior != "none"
+        prorated_cancel = cancel.enabled && cancel.mode == "immediately" && cancel.proration_behavior != "none"
+        return unless prorated_update || prorated_cancel
+      end
+      raise UnsafeClassicGrant, "To grant this upgrade on Stripe classic billing, turn off portal prorations for price and quantity changes and immediate cancellation. Then review the upgrade again."
+    end
+
     # Returns the portal URL, :no_customer, or :no_subscription when the flow
     # needs a subscription that has not ended.
     def self.open(user, flow)

@@ -262,6 +262,14 @@ struct HostedSubscriptionClientTests {
         }
     }
 
+    @Test("checkout distinguishes a settling previous subscription from an active subscription")
+    func checkoutSettling() async {
+        let host = client("settling.subscription.test", answers: [
+            Self.json(409, #"{"code":"subscription_settling","error":"Wait for invoice items."}"#)
+        ])
+        await #expect(throws: SubscriptionServiceError.checkoutSettling) { _ = try await host.openCheckout(for: .plus) }
+    }
+
     @Test("a switch review sends only the selected plan and commits only the reviewed token")
     func switchReview() async throws {
         let host = "review.subscription.test"

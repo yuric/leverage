@@ -27,15 +27,13 @@ module Billing
           reviews = SubscriptionReview.where(user: user, livemode: Billing.livemode?, actor: actor)
           reviews.delete_all
           review = reviews.create!(terms: terms)
-          terms.slice(*ChangeReview::PUBLIC).merge("token" => review.id)
+          terms.slice(*ChangeReview::PUBLIC).merge("token" => review.confirmation)
         end
       end
 
       def confirm(user, token:, actor:, action: nil, plan: nil)
-        return :unavailable unless token.is_a?(String) && Billing::ACCOUNT_ID.match?(token)
-
         user.with_lock do
-          review = SubscriptionReview.find_by(user: user, id: token, actor: actor, livemode: Billing.livemode?)
+          review = SubscriptionReview.for_confirmation(user, token, actor: actor)
           next :unavailable unless review && review.created_at > 15.minutes.ago
 
           terms = review.terms
@@ -45,7 +43,7 @@ module Billing
           review.destroy!
           next :unavailable unless actual == terms && Time.iso8601(terms.fetch("period_ends_at")) > Time.current
 
-          operation = "subscription-review-#{token}"
+          operation = "subscription-review-#{review.id}"
           begin
             result = Billing.client.v1.subscriptions.update(terms.fetch("subscription"), ChangeReview.parameters(terms),
               { idempotency_key: operation })
@@ -69,11 +67,13 @@ module Billing
           row = Subscription.for(user)
           next :no_subscription unless row&.ongoing?
           next :unavailable if block_given? && !yield(row)
+          next :unavailable if SubscriptionRevocation.blocks_checkout?(user)
           next :ending if row.ending?
 
           remote = Billing.client.v1.subscriptions.retrieve(row.stripe_subscription_id, { expand: Sync::EXPAND })
           Sync.apply!(remote)
           next :ending if remote.cancel_at_period_end || remote.cancel_at
+          next :unavailable if ChangeReview.funded_price(remote)
           next :unavailable if !%w[active trialing].include?(remote.status) || remote[:pause_collection] ||
             remote[:schedule] || remote[:pending_update] || row.reload.payment_due? || !remote.items.data.one?
 

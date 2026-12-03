@@ -2,6 +2,9 @@
 # of a verified, enabled account is accepted, and every call acts on that
 # account alone. Stripe page URLs go into the response and nowhere else.
 class SubscriptionsController < ActionController::API
+  REVIEW_LIMIT = 30
+  CUSTOMER_OPERATIONS = %w[change switch resume cancel return_to_paid].freeze
+
   before_action { response.set_header("Cache-Control", "no-store") }
   before_action :authenticate
   before_action :require_billing, except: :show
@@ -38,6 +41,15 @@ class SubscriptionsController < ActionController::API
   end
 
   def review
+    operation = params[:operation]
+    return problem("Choose a subscription action.", :unprocessable_entity) unless CUSTOMER_OPERATIONS.include?(operation)
+    if %w[change switch].include?(operation) && !offered?(params[:plan])
+      return problem("Choose one of the plans.", :unprocessable_entity)
+    end
+    unless RequestLimit.allowed?("subscription-review", @user.id, REVIEW_LIMIT)
+      response.set_header("Retry-After", RequestLimit::WINDOW.to_i.to_s)
+      return problem("Too many reviews. Try again in 15 minutes.", :too_many_requests)
+    end
     reviewed = Billing::Changes.quote(@user, action: params[:operation], plan: params[:plan], actor: customer_actor)
     return problem("Refresh your subscription to review the available changes.", :conflict) unless reviewed
 
@@ -64,7 +76,10 @@ class SubscriptionsController < ActionController::API
     return problem("Choose one of the plans.", :unprocessable_entity) unless offered?(plan)
 
     result = Billing::Checkout.open(@user, plan)
-    return problem("This subscription is ending. Try Checkout again after its invoice items are settled.", :conflict) if result == :settling
+    if result == :settling
+      return render json: { error: "This subscription is ending. Try Checkout again after its invoice items are settled.",
+        code: "subscription_settling" }, status: :conflict
+    end
     return problem("You already have a subscription. Change the plan instead.", :conflict) if result == :subscribed
 
     render json: { checkout: { url: result.url, plan: result.plan, expires_at: result.expires_at&.utc&.iso8601 } }, status: :created
@@ -95,18 +110,28 @@ class SubscriptionsController < ActionController::API
   # The state the Mac decodes; an active subscription also has its next
   # payment's amount when Stripe can preview it.
   def state
-    row = Billing::Changes.reconcile_expiry(@user)
     detailed = reviewed_client?
-    if detailed && Billing.configured? && row&.ongoing? && row.amount_cents.nil?
-      Billing::Sync.subscription!(row.stripe_subscription_id)
-      row.reload
-    end
+    row = snapshot(detailed)
     shown = row&.state || Subscription::NONE
     shown = shown.merge(management: management(row)) if detailed && row
     return shown unless shown[:status] == "active"
 
     next_payment = Billing::NextPayment.for(@user, row)
     next_payment ? shown.merge(next_payment: next_payment) : shown
+  end
+
+  # A read serves its last known state through provider outages. Checkout
+  # and mutations still require the live confirmation before proceeding.
+  def snapshot(detailed)
+    row = Billing::Changes.reconcile_expiry(@user)
+    if detailed && Billing.configured? && row&.ongoing? && row.started_at.nil?
+      Billing::Sync.subscription!(row.stripe_subscription_id)
+      row.reload
+    end
+    row
+  rescue Stripe::StripeError => error
+    Rails.logger.warn("Subscription refresh failed (#{error.class.name}, request #{error.request_id || 'none'})")
+    Subscription.for(@user)
   end
 
   def management(row)
@@ -126,7 +151,8 @@ class SubscriptionsController < ActionController::API
     else
       "renewing"
     end
-    { condition: condition, ends_on: (row.ending? ? date&.utc&.iso8601 : nil), date: date&.utc&.iso8601, amount_cents: row.amount_cents, currency: row.currency,
+    funded = row.grant_funded_plan if row.grant_ends_at&.future? && row.ongoing?
+    { condition: condition, grant_funded_plan: funded, grant_ends_at: (row.grant_ends_at.utc.iso8601 if funded), ends_on: (row.ending? ? date&.utc&.iso8601 : nil), date: date&.utc&.iso8601, amount_cents: row.amount_cents, currency: row.currency,
       interval: row.interval, interval_count: row.interval_count }.compact
   end
 
@@ -150,10 +176,10 @@ class SubscriptionsController < ActionController::API
   # shows the service's 503 as subscriptions not being available.
   def require_purchase_allowed
     return if Billing.purchase_allowed?(@user)
-    return if action_name == "review" && params[:operation] == "cancel"
+    return if action_name == "review" && %w[cancel return_to_paid].include?(params[:operation])
     if action_name == "confirm"
-      review = SubscriptionReview.find_by(id: params[:token].to_s, user: @user, actor: customer_actor, livemode: Billing.livemode?)
-      return if review&.terms&.fetch("action") == "cancel"
+      review = SubscriptionReview.for_confirmation(@user, params[:token], actor: customer_actor)
+      return if %w[cancel return_to_paid].include?(review&.terms&.fetch("action"))
     end
 
     render json: { error: "Subscriptions are not available right now.", code: "purchases_paused" }, status: :service_unavailable

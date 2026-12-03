@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_190002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_200011) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -179,6 +179,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_190002) do
     t.index ["expires_at"], name: "index_request_limits_on_expires_at"
   end
 
+  create_table "restored_subscription_prices", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.boolean "livemode", null: false
+    t.string "price_id", null: false
+    t.string "original_price_id", null: false
+    t.index ["livemode", "price_id"], name: "index_restored_subscription_prices_on_livemode_and_price_id", unique: true
+    t.index ["user_id"], name: "index_restored_subscription_prices_on_user_id"
+  end
+
   create_table "settings", id: :string, force: :cascade do |t|
     t.integer "value", null: false
     t.check_constraint "value > 0", name: "positive_setting"
@@ -266,6 +275,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_190002) do
     t.string "interval"
     t.integer "interval_count"
     t.boolean "collection_paused", default: false, null: false
+    t.string "grant_funded_plan"
+    t.datetime "grant_ends_at"
     t.index ["stripe_subscription_id"], name: "index_subscriptions_on_stripe_subscription_id", unique: true
     t.index ["user_id", "livemode"], name: "index_subscriptions_on_user_id_and_livemode", unique: true
   end
@@ -321,6 +332,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_190002) do
   add_foreign_key "checkout_attempts", "users"
   add_foreign_key "gate_codes", "users", on_delete: :cascade
   add_foreign_key "plan_features", "plans", column: "plan_key", primary_key: "key"
+  add_foreign_key "restored_subscription_prices", "users", on_delete: :cascade
   add_foreign_key "stripe_customers", "users"
   add_foreign_key "subscription_reviews", "users", on_delete: :cascade
   add_foreign_key "subscription_revocations", "users", on_delete: :nullify

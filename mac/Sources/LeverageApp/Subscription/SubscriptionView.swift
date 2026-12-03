@@ -239,6 +239,19 @@ private struct SubscriptionDetailsSection: View {
         VStack(alignment: .leading, spacing: 14) {
             if let banner = details.banner { bannerView(banner) }
             subscriptionPanel
+            if let management = model.subscription.snapshot.management,
+               let funded = management.grantFundedPlan, let end = management.grantEndsAt {
+                let name = model.subscription.plans.name(for: funded)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: SubscriptionCopy.grantExplanation.filled([
+                        "date": SubscriptionCopy.date(end, clock: model.subscription.clock), "plan": name
+                    ]))
+                    Button(SubscriptionCopy.returnToPaid.filled(["plan": name])) {
+                        Task { await model.review(.returnToPaid) }
+                    }
+                    .disabled(model.isWorking)
+                }
+            }
             methodPanel
             SubscriptionReceiptsSection(model: model)
             if details.canCancel, let note = details.cancelNote {
@@ -485,6 +498,17 @@ struct SubscriptionSheet: View {
             case .review(let terms) where terms.action == .cancel:
                 title(SubscriptionCopy.cancelTitle.text)
                 note(SubscriptionCopy.cancelBody(endsOn: terms.periodEndsAt, clock: model.subscription.clock))
+            case .review(let terms) where terms.action == .returnToPaid:
+                let clock = model.subscription.clock
+                let name = plans.name(for: terms.plan)
+                title(SubscriptionCopy.returnToPaid.filled(["plan": name]))
+                note(SubscriptionCopy.reviewPrice.filled([
+                    "plan": name, "price": SubscriptionCopy.recurring(terms.amountCents, terms.currency, terms.interval, terms.intervalCount, clock: clock),
+                    "date": SubscriptionCopy.date(terms.effectiveAt, clock: clock)
+                ]))
+                if terms.equivalentArchivedPrice == true { note(SubscriptionCopy.equivalentArchivedPrice.text) }
+                note((terms.wasEnding == true ? SubscriptionCopy.returnEnding : .returnRenewing)
+                    .filled(["date": SubscriptionCopy.date(terms.periodEndsAt, clock: clock)]))
             case .review(let terms): review(terms)
             case .confirmCancel: confirmCancel
             case nil: EmptyView()

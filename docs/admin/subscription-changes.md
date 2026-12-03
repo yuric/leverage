@@ -18,6 +18,24 @@ plan uses an offered price. Prices, term, access date and proration are
 checked again before accepting a confirmation. A later expiry leads back
 to the picker. Only one ongoing subscription can result.
 
+## Changing plans after a complimentary upgrade
+
+Stripe classic billing can credit the full value of a complimentary
+upgrade. During that paid term the customer or admin can review **Return
+to the paid plan**. This restores the original paid price with no charge
+or credit and preserves the current renewal decision. A further reviewed
+plan change then uses the original paid price to calculate proration. A
+customer who keeps the complimentary plan can also choose to renew it at
+its displayed price. Ordinary changes resume when that new term starts.
+If Stripe archived the original flat licensed price, the review discloses
+a subscription-specific replacement with the same product, amount,
+currency, billing interval and tax treatment. The plan catalog stays
+unchanged. Classic grants require a Stripe portal configuration that
+cannot prorate price or quantity changes or immediate cancellations,
+including through a portal session already open. Keep that setting while
+the grant is active. Stripe flexible billing already bases its credits on
+the invoiced price.
+
 ## Immediate revocation
 
 The confirmation identifies the user, plan, date, currency, adjustment

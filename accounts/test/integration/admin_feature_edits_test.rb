@@ -24,12 +24,24 @@ class AdminFeatureEditsTest < ActionDispatch::IntegrationTest
     assert_equal 18, row.reload.max_count
     assert_equal 12, PlanFeature.find_by!(plan_key: "plus", feature: "agents").max_count
 
+    # Plus is saved before Starter in the reverse catalog. Give Plus its
+    # fresh original so its change and audit insert really occur before
+    # Starter's stale original causes the whole save to roll back.
+    get "/admin/settings"
     fields[:starter][:agents][:limit] = "7"
-    fields[:plus][:agents][:limit] = "14"
-    admin_patch "/admin/settings", features: fields
+    fields[:plus][:agents] = { enabled: "1", limit: "14", original: prior("plus", "agents") }
+    audit_inserts = []
+    observe_writes = ->(event) { audit_inserts << event.payload[:sql] if event.payload[:sql].start_with?('INSERT INTO "admin_changes"') }
+    assert_no_difference("AdminChange.count") do
+      ActiveSupport::Notifications.subscribed(observe_writes, "sql.active_record") do
+        admin_patch "/admin/settings", features: fields
+      end
+    end
+    assert_equal 1, audit_inserts.size, "the valid Plus edit must reach its audit insert"
     assert_response :conflict
     assert_includes response.body, "changed since"
     assert_select "input[name='features[starter][agents][limit]'][value='7']"
+    assert_select "input[name='features[plus][agents][limit]'][value='14']"
     assert_equal 18, row.reload.max_count
     assert_equal 12, PlanFeature.find_by!(plan_key: "plus", feature: "agents").max_count
   end

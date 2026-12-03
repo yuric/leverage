@@ -27,7 +27,9 @@ enum SubscriptionCopy: OwnerFacingCopy {
     case receipts, readingReceipts, noReceipts, receiptsNote, viewReceipts, paid, view
     case cancelSubscription, keepSubscription, cancelTitle
     case changePlanTitle, changePlanNote, yourPlan
-    case reviewSupport, resumeSubscription, back, confirmRenewal, confirmPlan
+    case reviewSupport, resumeSubscription, back, confirmRenewal, confirmPlan, checkoutSettling
+    case equivalentArchivedPrice
+    case grantExplanation, returnToPaid, returnEnding, returnRenewing
     case refundStatus, amountUnverified, refundDestination, invoiceAdjustment
     case reviewPrice, renewsAgain, estimatedAdjustment
     case bannerHeading
@@ -97,6 +99,12 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .changePlanTitle: "Change plan"
         case .changePlanNote: "The difference in price is added to or taken off your next payment."
         case .yourPlan: "Your plan"
+        case .checkoutSettling: "Your previous subscription’s invoice items are being settled. Try Checkout again shortly."
+        case .grantExplanation: "Your complimentary upgrade runs through {date}. To choose another plan before then, first return to your paid plan, {plan}."
+        case .equivalentArchivedPrice: "Stripe archived the original price. This uses a replacement with the same product, price, billing interval and tax treatment."
+        case .returnToPaid: "Return to {plan}"
+        case .returnEnding: "Your complimentary upgrade ends now with no charge or credit. The subscription still ends on {date}."
+        case .returnRenewing: "Your complimentary upgrade ends now with no charge or credit. Your next billing date stays {date}."
         case .reviewSupport: "Contact support to review this subscription."
         case .resumeSubscription: "Resume subscription"
         case .back: "Back"
@@ -382,6 +390,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .stripeFailed: .stripeFailed
         case .signedOut: .signedOut
         case .alreadySubscribed: .alreadySubscribed
+        case .checkoutSettling: .checkoutSettling
         case .nothingToManage: .nothingToManage
         case .reviewUnavailable: .reviewUnavailable
         case .unreachable: .unreachable

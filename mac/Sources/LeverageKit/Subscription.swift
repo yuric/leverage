@@ -480,6 +480,7 @@ public enum SubscriptionServiceError: Error, Equatable, Sendable {
     case signedOut
     /// Checkout refused: a subscription has not ended (409).
     case alreadySubscribed
+    case checkoutSettling
     /// The portal, a plan change or a cancel refused: no subscription to
     /// manage, or one already set to end (409).
     case nothingToManage

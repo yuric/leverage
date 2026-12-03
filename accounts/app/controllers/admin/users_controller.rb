@@ -1,10 +1,16 @@
 module Admin
   class UsersController < BaseController
+    RETURN_TO_PAID = "return-to-paid".freeze
     PAGE_SIZE = 40
     PLAN_UNAVAILABLE = "Stripe could not confirm the result. Check the subscription and review again.".freeze
     before_action :find_user, except: :index
     before_action :select_plan, only: %i[review_plan change_plan]
     before_action :load_apps, only: %i[show edit]
+
+    rescue_from Billing::Portal::UnsafeClassicGrant do |error|
+      flash.now[:alert] = error.message
+      render :change_plan, status: :conflict
+    end
 
     def index
       @total_accounts = User.count
@@ -134,7 +140,7 @@ module Admin
       AdminChange.authorized(@admin_session) { |actor| AdminChange.record!(actor, @user, "plan") }
       raise Billing::NotConfigured unless Billing.configured?
       result = Billing::Changes.confirm(@user, token: auth[4], actor: "admin:#{current_admin.id}", action: auth[3],
-        plan: (@plan unless @plan == "none"))
+        plan: @target_plan)
       return problem("This review is no longer available. Review the subscription again.", :conflict) unless result == :changed
       redirect_to plans_admin_user_path(@user), notice: "Subscription updated.", status: :see_other
     rescue Stripe::StripeError, Billing::NotConfigured
@@ -153,13 +159,16 @@ module Admin
       end
       action = if @plan == "none"
         "cancel"
+      elsif @plan == RETURN_TO_PAID
+        "return_to_paid"
       elsif row.ending?
         "grant"
       else
         "change"
       end
-      @quote = Billing::Changes.quote(@user, action: action, plan: (@plan unless @plan == "none"), actor: "admin:#{current_admin.id}")
+      @quote = Billing::Changes.quote(@user, action: action, plan: @target_plan, actor: "admin:#{current_admin.id}")
       return problem("This subscription cannot be changed.", :conflict) unless @quote
+      @plan_name = Plan.where(key: @quote.fetch("plan")).pick(:name) if action == "return_to_paid"
       @confirmation = plan_verifier.generate([@admin_session.id, @user.id, @plan, action, @quote.fetch("token")],
         purpose: :plan_change, expires_in: 15.minutes)
       render :change_plan
@@ -211,8 +220,11 @@ module Admin
     def select_plan
       input = (request.get? || request.head?) ? request.query_parameters : request.request_parameters
       @plan = input["plan"]
+      return if ["none", RETURN_TO_PAID].include?(@plan)
+
       @plan_name = @plan.is_a?(String) && Plan.offered.where(key: @plan).pick(:name)
-      problem("Choose a plan.") unless @plan == "none" || @plan_name
+      return problem("Choose a plan.") unless @plan_name
+      @target_plan = @plan
     end
 
     def plan_unavailable

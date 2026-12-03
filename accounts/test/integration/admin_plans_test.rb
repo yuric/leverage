@@ -93,6 +93,98 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
     assert_equal @admin.id, BillingActivity.where(kind: "plan_changed").sole.actor_id
   end
 
+  test "an admin can return a complimentary upgrade to its retired paid price without changing renewal" do
+    row = subscribe
+    other = account("other-target@example.test")
+    Plan.find_by!(key: "plus").update!(offered: false, stripe_price_id: "price_new_plus")
+    stub_stripe(:get, "/invoices", { object: "list", data: [], has_more: false })
+    @saved_environment["BILLING_PURCHASE_ACCOUNTS"] = ENV["BILLING_PURCHASE_ACCOUNTS"]
+    ENV["BILLING_PURCHASE_ACCOUNTS"] = "none"
+    [true, false].each do |ending|
+      funded = remote.dig(:items, :data).first[:price].merge(unit_amount: 1700, active: !ending,
+        billing_scheme: "per_unit", product: "prod_plus", tax_behavior: "exclusive",
+        recurring: { interval: "month", interval_count: 1, usage_type: "licensed" })
+      stub_stripe(:get, "/prices/price_test_plus", funded)
+      @remote = remote(plan: "pro", ending: ending)
+      term_end = @remote.dig(:items, :data).first.fetch(:current_period_end)
+      @remote[:metadata] = { leverage_funded_price: "price_test_plus", leverage_grant_until: term_end.to_s }
+      get plans_admin_user_path(@target)
+      assert_response :success
+      assert_select "dd", /Plus/
+      assert_select "option[value='return-to-paid']", text: "Return to paid plan"
+      assert_select "option[value=starter]", count: 0
+      auth = confirmation("return-to-paid")
+      assert_select "p", /Plus.*\$17.*month/m
+      assert_select "p", ending ? /renewal stays off/ : /renewal stays on/
+      assert_select "p", text: /Stripe archived the original price/, count: ending ? 1 : 0
+      csrf = admin_token
+      @admin.update!(role: "user")
+      patch @path, params: { plan: "return-to-paid", confirmation: auth, authenticity_token: csrf }
+      assert_response :forbidden
+      @admin.update!(role: "admin")
+      admin_patch @path, plan: "starter", confirmation: auth
+      assert_response :unprocessable_entity
+      admin_patch change_plan_admin_user_path(other), plan: "return-to-paid", confirmation: auth
+      assert_response :unprocessable_entity
+      assert_requested :post, "https://api.stripe.com/v1/subscriptions/sub_test_1", times: ending ? 0 : 1
+      update = stub_stripe(:post, "/subscriptions/sub_test_1") do |request|
+        params = stripe_form(request)
+        item = params.fetch("items").fetch("0")
+        if ending
+          assert_nil item["price"]
+          assert_equal({ "product" => "prod_plus", "currency" => "usd", "unit_amount" => "1700",
+            "tax_behavior" => "exclusive", "recurring" => { "interval" => "month", "interval_count" => "1" } }, item["price_data"])
+        else
+          assert_equal "price_test_plus", item["price"]
+        end
+        assert_equal "none", params["proration_behavior"]
+        refute params.key?("cancel_at")
+        refute params.key?("cancel_at_period_end")
+        @remote = remote(ending: ending)
+        @remote.dig(:items, :data).first[:price] = ending ? funded.merge(id: "price_inline_plus") : funded
+        @remote[:metadata] = params.fetch("metadata")
+        @remote
+      end
+      admin_patch @path, plan: "return-to-paid", confirmation: auth
+      assert_response :redirect
+      assert_requested update, times: ending ? 1 : 2
+      assert_equal ["plus", nil, ending, Time.at(term_end)], row.reload.values_at(:plan, :grant_funded_plan, :cancel_at_period_end, :current_period_end)
+      if ending
+        restored = RestoredSubscriptionPrice.find_by!(user: @target, price_id: "price_inline_plus")
+        assert_equal "price_test_plus", restored.original_price_id
+      end
+    end
+  end
+
+  test "an unsafe portal blocks a classic complimentary upgrade at review and confirmation with an operator remedy" do
+    row = subscribe
+    @remote = remote(ending: true)
+    Billing::Sync.apply!(Stripe::Subscription.construct_from(@remote))
+    price
+    @saved_environment["STRIPE_PORTAL_CONFIGURATION"] = ENV["STRIPE_PORTAL_CONFIGURATION"]
+    ENV["STRIPE_PORTAL_CONFIGURATION"] = "bpc_review"
+    unsafe = { id: "bpc_review", object: "billing_portal.configuration", active: true,
+      features: { subscription_update: { enabled: true, default_allowed_updates: ["price"], proration_behavior: "create_prorations" },
+        subscription_cancel: { enabled: true, mode: "at_period_end" } } }
+    portal = "/billing_portal/configurations/bpc_review"
+    stub_stripe(:get, portal, unsafe)
+    admin_post @path, plan: "pro"
+    assert_response :conflict
+    assert_select "[role=status]", /portal/i
+    assert_select "a[href=?]", plans_admin_user_path(@target), text: "Return to plans"
+    assert_empty SubscriptionReview.where(user: @target)
+    stub_stripe(:get, portal, unsafe.merge(features: unsafe[:features].merge(subscription_update: { enabled: false })))
+    auth = confirmation("pro")
+    assert_select "p", /Keep portal prorations off/
+    stub_stripe(:get, portal, unsafe)
+    admin_patch @path, plan: "pro", confirmation: auth
+    assert_response :conflict
+    assert_select "[role=status]", /portal/i
+    assert_select "a[href=?]", plans_admin_user_path(@target), text: "Return to plans"
+    assert_not_requested :post, "#{StripeStub::API}/subscriptions/sub_test_1"
+    assert_equal "plus", row.reload.plan
+  end
+
   test "an ongoing subscription at an unknown price has a disabled Unknown plan control" do
     row = subscribe
     row.update!(plan: nil)

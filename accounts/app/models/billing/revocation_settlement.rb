@@ -16,7 +16,11 @@ module Billing
     def run
       return unless @op.livemode == Billing.livemode?
       cancel! unless @op.revoked_at
-      return unless @op.reload.revoked_at
+      @op.reload
+      if @externally_ended && @op.cleared_at
+        @op.with_lock { confirm_settled_sources(@externally_ended) }
+      end
+      return unless @op.revoked_at
 
       remote = @api.subscriptions.retrieve(@op.subscription_id)
       reader = RevocationQuote.new(remote, @op.customer_id, expected_id: @op.subscription_id)
@@ -46,6 +50,7 @@ module Billing
               # Refresh access and keep ambiguous money for support; once
               # no item can spill into Checkout, let the owner subscribe.
               Sync.apply!(remote)
+              @externally_ended = reader
               clear = reader.pending_items.empty? && reader.subscription_invoices.none? { |inv| %w[draft open].include?(inv.status) }
               @op.update!(status: "needs_review", cleared_at: clear ? Time.current : nil, available_at: nil,
                 problem: "Stripe reports this subscription already ended without the revocation reference. Review its settlement.")
@@ -129,7 +134,10 @@ module Billing
     def settle_payment!(reader)
       return pending("An invoice payment is still processing.") if @waiting
       q = @op.quote
-      raise Review, q["review_problem"] if q["review_problem"]
+      if q["review_problem"]
+        return if @op.cleared_at && confirm_settled_sources(reader)
+        raise Review, q.fetch("review_problem")
+      end
       if q["invoice_id"].nil?
         raise Review, "The original invoice needs review." unless q.fetch("eligible_cents").zero?
         return finish
@@ -152,13 +160,22 @@ module Billing
         metadata: { leverage_revocation: @op.id } }
       params[:refund_amount] = q.fetch("cash_cents") if q.fetch("cash_cents").positive?
       params[:credit_amount] = q.fetch("balance_cents") if q.fetch("balance_cents").positive?
-      verify_note!(@api.credit_notes.create(params, key("credit-note")), reader)
+      step = ["credit-note", q["settlement_revision"]].compact.join("-")
+      verify_note!(@api.credit_notes.create(params, key(step)), reader)
+    end
+
+    def confirm_settled_sources(reader)
+      proof = reader.settled_sources
+      return false unless proof
+      @op.update!(quote: @op.quote.merge("settled_sources" => proof), status: "succeeded", available_at: nil,
+        problem: "Stripe confirms that no original funds remain to be returned for this subscription.")
+      true
     end
 
     def verify_funding!(reader, invoice, excluding_note: nil)
       q = @op.quote
       current = reader.funding(invoice, q.fetch("eligible_cents"), excluding_note: excluding_note)
-      unless current.all? { |field, value| q[field] == value }
+      unless @op.same_funding?(current)
         raise Review, "The payment, destination or refundable amount changed. Review the settlement again."
       end
     end

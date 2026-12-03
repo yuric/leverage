@@ -39,7 +39,7 @@ module Billing
       unless at < item.current_period_end && Time.current.to_i < item.current_period_end
         raise Review, "The service period ended. Refresh the subscription and review it again."
       end
-      terms = { "subscription_id" => subscription.id, "customer_id" => customer_id, "status" => subscription.status,
+      terms = { "effective_at" => at, "subscription_id" => subscription.id, "customer_id" => customer_id, "status" => subscription.status,
         "price" => item.price.id, "quantity" => item.quantity, "period_end" => item.current_period_end,
         "period_start" => item.current_period_start, "cancel_at" => subscription.cancel_at,
         "ending" => subscription.cancel_at_period_end, "currency" => currency }
@@ -131,7 +131,10 @@ module Billing
         .select { |p| p.status == "paid" && p.amount_paid.to_i.positive? }
       cash = payments.sum(&:amount_paid)
       balance = applied_balance(invoice)
-      return base if invoice.total == 0 && cash.zero? && balance.zero?
+      if invoice.total == 0 && cash.zero? && balance.zero?
+        raise Review, "Verify the earlier payment behind this zero-total invoice." if eligible.positive?
+        return base
+      end
       unless payments.size <= 1 && cash + balance == invoice.total && invoice.total.to_i.positive?
         raise Review, "Review the invoice’s partial payments or multiple payment sources."
       end
@@ -145,6 +148,7 @@ module Billing
 
       refunds = charge ? all(api.refunds.list(charge: charge.id, limit: 100)) : []
       refunds.reject! { |r| %w[failed canceled].include?(r.status) }
+      raise Review, "An earlier refund has not settled yet." unless refunds.all? { |r| r.status == "succeeded" }
       notes = all(api.credit_notes.list(invoice: invoice.id, limit: 100)).reject { |n| n.status == "void" || n.id == excluding_note }
       linked = notes.flat_map { |n| Array(n.refunds).map { |r| stripe_id(r.refund) } }
       prior_cash = refunds.sum(&:amount)
@@ -162,7 +166,7 @@ module Billing
       raise Review, "The remaining funds do not cover this return." if amount > cash_left + balance_left
       # Preserve the original funding mix, then respect each source's
       # remaining capacity after prior refunds.
-      cash_return = Rational(amount * cash, invoice.total).round.clamp([amount - balance_left, 0].max, cash_left)
+      cash_return = Rational(amount * cash, invoice.total).round.clamp([amount - balance_left, 0].max, [amount, cash_left].min)
       balance_return = amount - cash_return
       destination = []
       destination << payment_label(charge) if cash_return.positive?
@@ -170,6 +174,55 @@ module Billing
       base.merge("amount_cents" => amount, "cash_cents" => cash_return, "balance_cents" => balance_return,
         "charge_id" => charge&.id, "destination" => destination.presence&.join(" and ") || "No refund",
         "previous_cents" => prior)
+    end
+
+    # A missing service-period quote cannot authorize a guessed refund.
+    # An operator can still establish that nothing remains owed when all
+    # invoices are closed and each original source is demonstrably whole.
+    # Return the provider IDs that can later signal a reversal of that proof.
+    def settled_sources
+      invoices = subscription_invoices
+      return if invoices.empty? || pending_items.any?
+      evidence = { "refunds" => [], "credit_notes" => [] }
+      invoices.each do |invoice|
+        return unless %w[paid void].include?(invoice.status)
+        verify_invoice!(invoice)
+        payments = all(api.invoice_payments.list(invoice: invoice.id, limit: 100))
+        return if payments.any? { |payment| payment.status == "open" }
+        paid = payments.select { |payment| payment.status == "paid" && payment.amount_paid.to_i.positive? }
+        cash = paid.sum(&:amount_paid)
+        balance = applied_balance(invoice)
+        return if balance.negative?
+        if paid.empty? && balance.zero?
+          return unless invoice.amount_paid == 0 && (invoice.status == "void" ||
+            (invoice.total == 0 && no_new_funds?(invoice, invoices)))
+          next
+        end
+        return unless invoice.status == "paid" && invoice.amount_remaining == 0 && cash + balance == invoice.total
+        paid.each do |payment|
+          charge = original_charge(payment, invoice)
+          return unless charge.paid && charge.currency == currency && stripe_id(charge.customer) == customer_id &&
+            charge.amount_captured == payment.amount_paid && charge.amount_refunded == charge.amount_captured
+          check_disputes!(charge)
+          refunds = all(api.refunds.list(charge: charge.id, limit: 100)).select { |refund| refund.status == "succeeded" }
+          return unless refunds.all? { |refund| refund.charge == charge.id && refund.currency == currency } &&
+            refunds.sum(&:amount) == payment.amount_paid
+          evidence.fetch("refunds").concat(refunds.map(&:id))
+        end
+        next if balance.zero?
+        notes = all(api.credit_notes.list(invoice: invoice.id, limit: 100)).select do |note|
+          note.status == "issued" && note.invoice == invoice.id && note.currency == currency && note.customer_balance_transaction
+        end
+        returned = notes.sum do |note|
+          transaction = api.customers.balance_transactions.retrieve(customer_id, note.customer_balance_transaction)
+          return unless transaction.type == "credit_note" && transaction.credit_note == note.id &&
+            stripe_id(transaction.customer) == customer_id && transaction.currency == currency && transaction.amount.negative?
+          -transaction.amount
+        end
+        return unless returned == balance
+        evidence.fetch("credit_notes").concat(notes.map(&:id))
+      end
+      evidence
     end
 
     def check_disputes!(charge)
@@ -236,6 +289,21 @@ module Billing
       end
       line.amount - Array(line.discount_amounts).sum(&:amount) +
         Array(line.taxes).select { |tax| tax.tax_behavior == "exclusive" }.sum(&:amount)
+    end
+
+    # A zero-total invoice can use value from a prior paid invoice.
+    # Only explicit references to the other invoices checked above can
+    # explain such credits. Discounts reducing every line to zero are
+    # independently conclusive.
+    def no_new_funds?(invoice, invoices)
+      lines = invoice_lines(invoice)
+      return true if lines.all? { |line| net(line).zero? }
+      return false unless lines.sum { |line| net(line) }.zero?
+      credits = lines.select { |line| net(line).negative? }
+      credits.any? && credits.all? do |line|
+        original_id = details(line)&.proration_details&.credited_items&.invoice
+        invoices.any? { |source| source.id != invoice.id && source.id == original_id && source.status == "paid" && source.total.to_i.positive? }
+      end
     end
 
     def original_charge(payment, invoice)

@@ -2,15 +2,28 @@ module Billing
   # Builds the same set of terms for display and for the last check before a
   # write. Pinning Stripe's proration_date makes the two amounts comparable.
   module ChangeReview
-    PUBLIC = %w[action plan amount_cents currency interval interval_count adjustment_cents effective_at period_ends_at restarts_renewal].freeze
+    PUBLIC = %w[action plan amount_cents currency interval interval_count adjustment_cents effective_at period_ends_at restarts_renewal was_ending equivalent_archived_price classic_grant].freeze
     RESTART = %w[resume switch].freeze
     REPRICE = %w[change switch grant].freeze
 
     class << self
+      # Classic billing credits the current item, even when an admin gave
+      # its extra value away. Keep the actual funded Price on that object.
+      def funded_price(remote)
+        metadata = remote[:metadata]
+        return if remote[:billing_mode]&.[](:type) == "flexible" || !metadata
+        cutoff = metadata[:leverage_grant_until].to_i
+        return unless cutoff.positive?
+        # Clock passage alone cannot prove Stripe renewed the paid term.
+        return if remote.items.data.first&.[](:current_period_start).to_i >= cutoff
+
+        metadata[:leverage_funded_price].presence
+      end
+
       def terms(user, action:, plan:, actor:, at:)
         row = Subscription.for(user)
         return unless row&.ongoing?
-        return if actor.start_with?("customer:") && action != "cancel" && !Billing.purchase_allowed?(user)
+        return if actor.start_with?("customer:") && !%w[cancel return_to_paid].include?(action) && !Billing.purchase_allowed?(user)
         return if SubscriptionRevocation.blocks_checkout?(user)
 
         remote = Billing.client.v1.subscriptions.retrieve(row.stripe_subscription_id, { expand: Sync::EXPAND })
@@ -29,8 +42,21 @@ module Billing
         source = item.price
         return unless fixed_price?(source)
 
+        funded = funded_price(remote)
+        return if funded && %w[change switch].include?(action)
         target = source
-        if REPRICE.include?(action)
+        if action == "return_to_paid"
+          return unless funded && Billing.plan_for_price(funded)
+
+          target = Billing.client.v1.prices.retrieve(funded)
+          return unless target.id == funded && fixed_price?(target)
+          if target[:active] == false
+            inline = RestoredSubscriptionPrice.definition(target)
+            return unless inline && [target.currency, target.recurring.interval, target.recurring.interval_count] ==
+              [source.currency, source.recurring.interval, source.recurring.interval_count]
+          end
+          plan = Billing.plan_for_price(funded)
+        elsif REPRICE.include?(action)
           price_id = Billing.price_for(plan)
           return unless price_id && plan != row.plan
 
@@ -39,15 +65,18 @@ module Billing
           return unless [target.currency, target.recurring.interval, target.recurring.interval_count] ==
             [source.currency, source.recurring.interval, source.recurring.interval_count]
           return if action == "grant" && target.unit_amount <= source.unit_amount
+          Portal.verify_classic_grant! if action == "grant" && remote[:billing_mode]&.[](:type) != "flexible"
         end
         return unless row.plan.present?
         adjustment = %w[change switch].include?(action) ? proration(remote, item, target, at, action) : 0
         return if adjustment.nil?
 
-        { "action" => action, "plan" => REPRICE.include?(action) ? plan : row.plan,
+        { "action" => action, "plan" => (REPRICE.include?(action) || action == "return_to_paid") ? plan : row.plan,
           "subscription" => remote.id, "customer" => customer.customer_id, "item" => item.id,
           "source_price" => source.id, "target_price" => target.id, "source_amount_cents" => source.unit_amount,
-          "source_plan" => row.plan, "status" => remote.status, "period_start" => item[:current_period_start],
+          "equivalent_archived_price" => !inline.nil?, "inline_price" => inline,
+          "funded_price" => funded || (RestoredSubscriptionPrice.source_for(source.id) if action == "grant"), "classic_grant" => action == "grant" && remote[:billing_mode]&.[](:type) != "flexible",
+          "was_ending" => row.ending?, "source_plan" => row.plan, "status" => remote.status, "period_start" => item[:current_period_start],
           "amount_cents" => target.unit_amount, "currency" => target.currency,
           "interval" => target.recurring.interval, "interval_count" => target.recurring.interval_count,
           "adjustment_cents" => adjustment, "effective_at" => Time.at(at).utc.iso8601,
@@ -59,11 +88,26 @@ module Billing
         params = { expand: Sync::EXPAND }
         params[:cancel_at_period_end] = true if action == "cancel"
         params[:cancel_at_period_end] = false if RESTART.include?(action)
-        if REPRICE.include?(action)
+        if REPRICE.include?(action) || action == "return_to_paid"
           params[:items] = [{ id: terms.fetch("item"), price: terms.fetch("target_price") }]
           params[:metadata] = { plan: terms.fetch("plan") }
-          params[:proration_behavior] = action == "grant" ? "none" : "create_prorations"
-          params[:proration_date] = Time.iso8601(terms.fetch("effective_at")).to_i unless action == "grant"
+          if (inline = terms["inline_price"])
+            params[:items] = [{ id: terms.fetch("item"), price_data: inline }]
+            params[:metadata].merge!(leverage_restored_price: terms.fetch("target_price"),
+              leverage_restored_terms: RestoredSubscriptionPrice.fingerprint(inline))
+          end
+          if terms.fetch("classic_grant")
+            params[:metadata].merge!(leverage_funded_price: terms["funded_price"] || terms.fetch("source_price"),
+              leverage_grant_until: Time.iso8601(terms.fetch("period_ends_at")).to_i.to_s)
+          elsif action == "return_to_paid"
+            params[:metadata].merge!(leverage_funded_price: "", leverage_grant_until: "")
+          end
+          if %w[grant return_to_paid].include?(action)
+            params[:proration_behavior] = "none"
+          else
+            params[:proration_behavior] = "create_prorations"
+            params[:proration_date] = Time.iso8601(terms.fetch("effective_at")).to_i
+          end
         end
         params
       end
@@ -81,6 +125,7 @@ module Billing
         return false unless %w[active trialing].include?(remote.status) && !row.payment_due?
 
         case action
+        when "return_to_paid" then funded_price(remote).present?
         when "change" then !row.ending?
         when "resume", "switch" then row.cancel_at_period_end? && actor.start_with?("customer:")
         when "grant" then row.cancel_at_period_end? && actor.start_with?("admin:")
@@ -92,6 +137,11 @@ module Billing
         price && price[:unit_amount].is_a?(Integer) && price.unit_amount.positive? &&
           price[:currency].present? && price[:recurring]&.interval.present? && price.recurring.interval_count.to_i.positive? &&
           price.recurring[:usage_type] != "metered" && !price[:transform_quantity]
+      end
+
+      def proration_details(line)
+        parent = line[:parent]
+        parent&.[](:subscription_item_details) || parent&.[](:invoice_item_details)
       end
 
       def proration(remote, item, target, at, action)
@@ -106,16 +156,26 @@ module Billing
           preview.lines.data
         end
         lines = rows.select do |line|
-          detail = line[:parent]&.[](:subscription_item_details)
-          detail&.[](:proration) && detail[:subscription_item] == item.id && line.period.start == at
+          detail = proration_details(line)
+          next unless detail&.[](:proration) && line.period.start == at
+
+          # Endive's invoice_item_details identifies the subscription only.
+          # We have already verified that it contains exactly one item.
+          if line.parent[:subscription_item_details]
+            detail[:subscription_item] == item.id
+          else
+            detail[:subscription] == remote.id
+          end
         end
         # A second plan change within the same second can have the same
         # item and proration date as already-pending adjustments.
-        if lines.any? { |line| line.parent.subscription_item_details[:invoice_item] }
+        if lines.any? { |line| proration_details(line)[:invoice_item] }
           pending = Billing.client.v1.invoice_items.list({ customer: stripe_customer_id(remote), pending: true, limit: 100 })
             .auto_paging_each.map(&:id).to_set
-          lines.reject! { |line| pending.include?(line.parent.subscription_item_details[:invoice_item]) }
+          lines.reject! { |line| pending.include?(proration_details(line)[:invoice_item]) }
         end
+        return if lines.empty? && remote.status != "trialing" && item.price.unit_amount != target.unit_amount
+
         lines.sum do |line|
           return unless line.currency == target.currency
           taxes = Array(line[:taxes]).reject { |tax| tax[:tax_behavior] == "inclusive" }

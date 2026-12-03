@@ -190,10 +190,13 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         guard let http = response as? HTTPURLResponse else { throw SubscriptionServiceError.invalidResponse }
         // The service's own refusals are JSON with an `error`; a proxy in
         // front of it answers 502 and 503 too, in HTML.
-        let fromService = http.mimeType == "application/json" && Self.hasError(data)
+        let problem = http.mimeType == "application/json" ? try? JSONDecoder().decode(Problem.self, from: data) : nil
+        let fromService = problem != nil
         switch http.statusCode {
         case status: return data
         case 401: throw SubscriptionServiceError.signedOut
+        case 409 where conflict == .alreadySubscribed && problem?.code == "subscription_settling":
+            throw SubscriptionServiceError.checkoutSettling
         case 409 where fromService: throw conflict
         case 502 where fromService: throw SubscriptionServiceError.stripeFailed
         case 503 where fromService: throw SubscriptionServiceError.notSetUp
@@ -202,8 +205,8 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         }
     }
 
-    private static func hasError(_ data: Data) -> Bool {
-        struct Problem: Decodable { let error: String }
-        return (try? JSONDecoder().decode(Problem.self, from: data)) != nil
+    private struct Problem: Decodable {
+        let error: String
+        let code: String?
     }
 }

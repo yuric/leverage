@@ -6,13 +6,15 @@ public struct SubscriptionManagement: Codable, Equatable, Sendable {
     public let condition: String
     public let date: Date?
     public let endsOn: Date?
+    public let grantFundedPlan: SubscriptionPlan?
+    public let grantEndsAt: Date?
     public let amountCents: Int?
     public let currency: String?
     public let interval: String?
     public let intervalCount: Int?
     enum CodingKeys: String, CodingKey {
         case condition, date, currency, interval
-        case endsOn = "ends_on"
+        case endsOn = "ends_on", grantFundedPlan = "grant_funded_plan", grantEndsAt = "grant_ends_at"
         case amountCents = "amount_cents", intervalCount = "interval_count"
     }
 }
@@ -20,6 +22,7 @@ public struct SubscriptionManagement: Codable, Equatable, Sendable {
 public enum SubscriptionChangeOperation: String, Codable, Sendable {
     case resume, change, cancel
     case switchPlan = "switch"
+    case returnToPaid = "return_to_paid"
 }
 
 public struct SubscriptionChangeReview: Decodable, Equatable, Sendable {
@@ -34,9 +37,13 @@ public struct SubscriptionChangeReview: Decodable, Equatable, Sendable {
     public let effectiveAt: Date
     public let periodEndsAt: Date
     public let restartsRenewal: Bool
+    public let equivalentArchivedPrice: Bool?
+    public let wasEnding: Bool?
     enum CodingKeys: String, CodingKey {
         case action, plan, token, currency, interval
         case intervalCount = "interval_count", amountCents = "amount_cents", adjustmentCents = "adjustment_cents"
+        case equivalentArchivedPrice = "equivalent_archived_price"
+        case wasEnding = "was_ending"
         case effectiveAt = "effective_at", periodEndsAt = "period_ends_at", restartsRenewal = "restarts_renewal"
     }
 }

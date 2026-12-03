@@ -17,9 +17,17 @@ module Admin
       candidates = admin_plans.select { |record| record.offered && record.key != plan.key }
       in_good_standing = %w[active trialing].include?(subscription.status) &&
         !subscription.payment_due? && !subscription.collection_paused?
+      ordinary_end = subscription.cancel_at_period_end? &&
+        (!subscription.cancel_at || subscription.cancel_at == subscription.current_period_end)
+      if subscription.grant_funded_plan && subscription.grant_ends_at&.future?
+        plans = []
+        if in_good_standing && (!subscription.ending? || ordinary_end)
+          plans << ["Return to paid plan", Admin::UsersController::RETURN_TO_PAID]
+        end
+        plans << ["End at period end", "none"] unless subscription.ending? || subscription.status == "paused" || subscription.collection_paused?
+        return [label, plans]
+      end
       if subscription.ending?
-        ordinary_end = subscription.cancel_at_period_end? &&
-          (!subscription.cancel_at || subscription.cancel_at == subscription.current_period_end)
         return [label, []] unless ordinary_end && in_good_standing && subscription.current_period_end&.future?
         # The review checks Stripe's actual source and target prices. Older
         # local snapshots can be missing the former price's amount.
@@ -35,9 +43,12 @@ module Admin
 
     def admin_price(subscription)
       return "Unavailable" unless subscription.amount_cents && subscription.currency && subscription.interval
-      count = subscription.interval_count || 1
-      interval = count == 1 ? subscription.interval : "#{count} #{subscription.interval.pluralize(count)}"
+      interval = admin_billing_interval(subscription.interval, subscription.interval_count || 1)
       "#{Plan.amount_text(subscription.amount_cents, subscription.currency)} #{subscription.currency.upcase} per #{interval}"
+    end
+
+    def admin_billing_interval(interval, count)
+      count == 1 ? interval : pluralize(count, interval)
     end
 
     def admin_billing_date(date)

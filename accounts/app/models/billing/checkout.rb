@@ -14,9 +14,18 @@ module Billing
           next :subscribed if Changes.reconcile_expiry(user)&.ongoing?
 
           attempt = CheckoutAttempt.open_for(user)
+          # A released service could mark a session complete without the
+          # subscription snapshot. Recover it before offering new Checkout.
+          attempt ||= CheckoutAttempt.current_environment.where(user: user, status: "complete").order(created_at: :desc).first
           if attempt
-            session = settle(attempt)
-            next :subscribed if attempt.status == "complete" && Subscription.for(user)&.ongoing?
+            session, verified = settle(attempt)
+            if session.status == "complete"
+              # Stripe may report the completion before the subscription ID.
+              # Keep the open attempt as a barrier until a bound snapshot
+              # proves that this paid subscription ended.
+              snapshot = Subscription.for(user)
+              next :subscribed unless verified && snapshot&.ended?
+            end
             next opened(attempt, session) if attempt.status == "open" && attempt.plan == plan
             next :subscribed if attempt.status == "open" && expire(attempt) == :complete
           end
@@ -31,8 +40,8 @@ module Billing
           attempt = CheckoutAttempt.open_for(user)
           next unless attempt
 
-          settle(attempt)
-          expire(attempt) if attempt.status == "open"
+          session, = settle(attempt)
+          expire(attempt) if attempt.status == "open" && session.status == "open"
         end
       end
 
@@ -44,8 +53,8 @@ module Billing
         attempt = CheckoutAttempt.open_for(user)
         return unless attempt
 
-        settle(attempt)
-        expire(attempt) if attempt.status == "open"
+        session, = settle(attempt)
+        expire(attempt) if attempt.status == "open" && session.status == "open"
       end
 
       private
@@ -82,14 +91,8 @@ module Billing
       # the two leaves the attempt open even outside a transaction.
       def settle(attempt)
         session = Billing.client.v1.checkout.sessions.retrieve(attempt.stripe_session_id)
-        case session.status
-        when "complete"
-          Billing::Sync.subscription!(session.subscription.is_a?(String) ? session.subscription : session.subscription.id) if session.subscription
-          attempt.update!(status: "complete")
-        when "expired"
-          attempt.update!(status: "expired")
-        end
-        session
+        verified = Sync.settle_checkout!(session, binding: StripeCustomer.for(attempt.user), attempt: attempt)
+        [session, verified]
       end
 
       # Returns :complete when the session completed before it could expire.

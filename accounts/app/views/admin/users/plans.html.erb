@@ -10,6 +10,10 @@
     <dl class="tabular">
       <div><dt>Subscription</dt><dd><%= sub.stripe_subscription_id %></dd></div>
       <div><dt>Plan</dt><dd><%= admin_plans.find { |p| p.key == sub.plan }&.name || "Unknown plan" %></dd></div>
+      <% if sub.grant_funded_plan && sub.grant_ends_at&.future? %>
+        <div><dt>Complimentary upgrade</dt><dd>Through <%= admin_billing_date(sub.grant_ends_at) %>.
+          Return to the paid plan, <%= admin_plans.find { |p| p.key == sub.grant_funded_plan }&.name %>, before changing plans.</dd></div>
+      <% end %>
       <div><dt>Recurring price</dt><dd><%= admin_price(sub) %></dd></div>
       <div><dt>Status</dt><dd><%= sub.status.humanize %><%= ", collection paused" if sub.collection_paused? %><%= ", ending" if sub.ongoing? && sub.ending? %></dd></div>
       <div><dt>Subscription started</dt><dd><%= admin_billing_date(sub.started_at || sub.stripe_created_at) %></dd></div>

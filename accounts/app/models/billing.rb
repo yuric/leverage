@@ -19,7 +19,11 @@ module Billing
     def price_for(key) = key.is_a?(String) ? Plan.offered.where(key: key).pick(:stripe_price_id) : nil
 
     # The key of the plan whose current or former Price this is, else nil.
-    def plan_for_price(price_id) = Plan.key_for_price(price_id)
+    def plan_for_price(price_id)
+      return if price_id.blank?
+
+      Plan.key_for_price(price_id) || Plan.key_for_price(RestoredSubscriptionPrice.source_for(price_id))
+    end
     def portal_configuration = ENV["STRIPE_PORTAL_CONFIGURATION"].presence
 
     # Whether the service can reach Stripe at all: an admin can then set a

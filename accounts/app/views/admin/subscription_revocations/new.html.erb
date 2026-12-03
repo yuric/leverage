@@ -2,6 +2,12 @@
 <section class="admin-panel confirmation-panel">
   <h1>Revoke <%= @user.display_name %>’s subscription?</h1>
   <p>Access for <%= @user.email_address %> ends immediately when Stripe confirms cancellation of <code><%= @quote.fetch("subscription_id") %></code>. The workspace stays on disk.</p>
+  <% plan = Plan.find_by(key: Billing.plan_for_price(@quote.fetch("price"))) %>
+  <p>Plan: <%= plan&.name || "Unmapped Stripe price" %> (<code><%= @quote.fetch("price") %></code>).
+    If confirmed now, access ends on <%= Time.current.utc.strftime("%Y-%m-%d UTC") %>.
+    The return is priced as of <%= Time.at(@quote.fetch("effective_at")).utc.strftime("%Y-%m-%d %H:%M UTC") %>.
+    The paid period was scheduled through
+    <%= Time.at(@quote.fetch("period_end")).utc.strftime("%Y-%m-%d UTC") %>.</p>
   <%= render "amount", quote: @quote %>
   <%= form_with url: admin_user_subscription_revocation_path(@user), method: :post do |form| %>
     <%= form.hidden_field :confirmation, value: @confirmation %>
