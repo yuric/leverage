@@ -19,12 +19,36 @@ enum SetupFixtures {
         Board(tasks: tasks, asOfSeq: asOfSeq, reviewerSeatExists: true)
     }
 
-    /// A workspace with nothing in it.
-    static func emptyOwner() -> FakeOwnerAPI {
-        Fixtures.owner(
+    /// A workspace with nothing in it, whose log holds only what sign-up
+    /// writes (api/test/engine/entries/create_owner_test.rb).
+    static func emptyOwner(history: [EventRecord]? = nil) -> FakeOwnerAPI {
+        let owner = Fixtures.owner(
             seats: SeatsList(seats: [], asOfSeq: 3), credentials: CredentialsList(credentials: [], asOfSeq: 3),
             board: board(asOfSeq: 3))
+        answerHistory(owner, history ?? newWorkspaceLog)
+        return owner
     }
+
+    /// The owner's events read answers `history` from the start of the log,
+    /// in pages of at most `limit`.
+    static func answerHistory(_ owner: FakeOwnerAPI, _ history: [EventRecord]) {
+        owner.script {
+            $0.events = { after, limit, _ in
+                let page = Array(history.filter { $0.seq > after }.prefix(limit ?? 100))
+                return EventsPage(events: page, nextAfterSeq: page.last?.seq ?? after)
+            }
+        }
+    }
+
+    static func logEvent(_ seq: Int, _ type: EventType, payload: [String: JSONValue] = [:]) -> EventRecord {
+        EventRecord(id: UUID(), workspaceID: UUID(), seq: seq, at: Date(), type: type, actorKind: .owner, payload: payload)
+    }
+
+    /// A brand-new workspace's log: a rule.created for each shipped rule,
+    /// the Imaginarium project and the three default views.
+    static let newWorkspaceLog: [EventRecord] =
+        (1...11).map { logEvent($0, .ruleCreated) } + [logEvent(12, .projectCreated)]
+        + (13...15).map { logEvent($0, .viewSaved) }
 
     static let twoLogins = Fixtures.credentials()
     static let oneLogin = CredentialsList(
@@ -168,8 +192,10 @@ struct SetupModelTests {
     @Test("the first read decides by the kept choice and what is true", arguments: [
         // choice, logins, agents, task state, presentation, kept
         (SetupChoice.notChosen, 0, 0, TaskState?.none, SetupModel.Presentation.assistant, SetupChoice?.some(.started)),
-        (.notChosen, 1, 0, nil, .checklist, nil),
-        (.notChosen, 2, 2, .working, .checklist, nil),
+        // OB-6: a workspace that already holds something keeps that the
+        // assistant is behind it, so it never gets the assistant later.
+        (.notChosen, 1, 0, nil, .checklist, .skipped),
+        (.notChosen, 2, 2, .working, .checklist, .skipped),
         (.notChosen, 2, 2, .done, .none, .finished),
         (.started, 0, 0, nil, .assistant, nil),
         (.started, 1, 0, nil, .assistant, nil),
@@ -250,6 +276,7 @@ struct SetupModelTests {
             $0.seats = { SeatsList(seats: [], asOfSeq: 3) }
             $0.board = { SetupFixtures.board(asOfSeq: 3) }
         }
+        SetupFixtures.answerHistory(owner, SetupFixtures.newWorkspaceLog)
         await model.load()
         #expect(model.presentation == .checklist)
         #expect(store.saves.value == [.skipped])
@@ -312,6 +339,227 @@ struct SetupModelTests {
         let (over, _) = makeModel(Fixtures.owner(), choice: .finished)
         await over.load()
         #expect(!over.needsReading)
+    }
+
+    @Test("an existing workspace that later holds nothing still never gets the assistant (OB-6)")
+    func existingWorkspaceNeverGetsTheAssistant() async {
+        let store = FakeSetupProgressStore(stored: .notChosen)
+        let owner = Fixtures.owner(
+            seats: SeatsList(seats: [SetupFixtures.twoAgents.seats[0]], asOfSeq: 3),
+            credentials: CredentialsList(credentials: [], asOfSeq: 3), board: SetupFixtures.board(asOfSeq: 3))
+        let first = SetupModel(api: owner, store: store)
+        await first.load()
+        #expect(first.presentation == .checklist)
+        #expect(store.stored.value == .skipped)
+
+        // The only agent is removed: the workspace now looks new.
+        owner.script { $0.seats = { SeatsList(seats: [], asOfSeq: 4) } }
+        let relaunched = SetupModel(api: owner, store: store)
+        await relaunched.load()
+        #expect(relaunched.presentation == .checklist)
+    }
+
+    @Test("a launch after setup is over reads no logins, agents or tasks for setup (OB-9)")
+    func finishedSetupReadsNothing() async {
+        let owner = Fixtures.owner()
+        let reads = Locked<[Int]>([])
+        let (model, store) = makeModel(owner, choice: .finished, reads: reads)
+        await model.load()
+        #expect(model.presentation == .none)
+        #expect(!model.needsReading)
+        #expect(store.saves.value.isEmpty)
+        #expect(reads.value.isEmpty)
+        let setupReads = owner.calls.filter { [.listCredentials, .listSeats, .getBoard].contains($0.operation) }
+        #expect(setupReads.isEmpty)
+    }
+
+    @Test("after setup is over the events tail still starts, from the side pane's read (OB-9)")
+    func finishedSetupStillStartsTheFeed() async {
+        let rig = ShellRig()
+        rig.runtime.fakeSetupProgress.stored.value = .finished
+        let tails = Locked<[Int]>([])
+        rig.owner.script {
+            $0.seats = { SeatsList(seats: [], asOfSeq: 7) }
+            $0.listProjects = { ProjectsList(projects: []) }
+            $0.events = { after, _, _ in
+                tails.update { $0.append(after) }
+                try await Task.sleep(for: .milliseconds(10))
+                return EventsPage(events: [], nextAfterSeq: after)
+            }
+        }
+        let feed = EventFeed(owner: rig.owner)
+        let context = ScreenContext(
+            owner: rig.owner, feed: feed, health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper),
+            runtime: rig.runtime)
+        // What the signed-in window runs once setup is over: setup, and the side pane.
+        let setup = Task { await context.watchSetup() }
+        let pane = Task { await context.watchProjects() }
+        defer {
+            setup.cancel()
+            pane.cancel()
+            feed.stop()
+        }
+        #expect(await ShellFixtures.eventually { tails.value.first == 7 })
+        #expect(context.setup.presentation == .none)
+        let setupReads = rig.owner.calls.filter { [.listCredentials, .getBoard].contains($0.operation) }
+        #expect(setupReads.isEmpty)
+    }
+
+    @Test("a workspace whose only credential is a working API token is new: it opens the assistant (OB-3, OB-6)")
+    func workingTokenAloneIsANewInstallation() {
+        // A token with a model carries out work, so the Agents screen offers
+        // it (OB-15); whether it counts toward Add two logins is question 44.
+        // It is not a login, an agent or a task, so the workspace is new.
+        let token = CredentialWithReading(credential: Credential(
+            id: UUID(), kind: .apiToken, provider: .openrouter, name: "Spare", position: 1,
+            model: "made-up/model", runSpendCeiling: "5"))
+        let tokenOnly = facts(credentials: CredentialsList(credentials: [token], asOfSeq: 1))
+        #expect(tokenOnly.credentials.count == 1)
+        #expect(tokenOnly.isEmpty)
+        let answer = SetupModel.entry(choice: .notChosen, facts: tokenOnly)
+        #expect(answer.presentation == .assistant)
+        #expect(answer.keep == .started)
+    }
+
+    @Test("once setup is over, a later load on the same model reads nothing (OB-9)")
+    func laterLoadsAfterSetupReadNothing() async {
+        let started = Fixtures.owner()
+        let (over, _) = makeModel(started, choice: .finished)
+        await over.load()
+        await over.load()
+        #expect(over.presentation == .none)
+        #expect(started.calls.filter { $0.operation == .listCredentials }.isEmpty)
+
+        let owner = Fixtures.owner()
+        let (model, _) = makeModel(owner, choice: .skipped)
+        await model.load()
+        model.finishChecklist()
+        let before = owner.calls.count
+        await model.load()
+        #expect(owner.calls.count == before)
+    }
+
+    @Test("closing and reopening the window after setup is over reads nothing for setup (OB-9)")
+    func reopenedWindowReadsNothing() async {
+        let rig = ShellRig()
+        rig.runtime.fakeSetupProgress.stored.value = .skipped
+        rig.owner.script {
+            $0.seats = { SetupFixtures.twoAgents }
+            $0.credentials = { SetupFixtures.twoLogins }
+            $0.board = { SetupFixtures.board() }
+            $0.events = { after, _, _ in
+                try await Task.sleep(for: .milliseconds(10))
+                return EventsPage(events: [], nextAfterSeq: after)
+            }
+        }
+        let feed = EventFeed(owner: rig.owner)
+        let context = ScreenContext(
+            owner: rig.owner, feed: feed, health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper),
+            runtime: rig.runtime)
+        defer { feed.stop() }
+        let first = Task { await context.watchSetup() }
+        #expect(await ShellFixtures.eventually { context.setup.presentation == .checklist })
+        context.setup.finishChecklist()
+        first.cancel()
+        await first.value
+        let reads = rig.owner.calls.filter { $0.operation == .listCredentials }.count
+
+        // The same live model, as when the main window is opened again from the Dock.
+        let reopened = Task { await context.watchSetup() }
+        try? await Task.sleep(for: .milliseconds(100))
+        reopened.cancel()
+        await reopened.value
+        #expect(context.setup.presentation == .none)
+        #expect(rig.owner.calls.filter { $0.operation == .listCredentials }.count == reads)
+    }
+
+    @Test("an upgraded workspace whose agent was removed under an earlier build gets the checklist (OB-6)")
+    func emptiedWorkspaceFromAnEarlierBuild() async {
+        // What an earlier build left: no kept choice, nothing in the three
+        // reads, and the agent's connection and removal in the log.
+        let history = SetupFixtures.newWorkspaceLog + [
+            SetupFixtures.logEvent(16, .seatConnected), SetupFixtures.logEvent(17, .seatRemoved),
+        ]
+        let (model, store) = makeModel(SetupFixtures.emptyOwner(history: history))
+        await model.load()
+        #expect(model.presentation == .checklist)
+        #expect(store.saves.value == [.skipped])
+    }
+
+    @Test("what the log shows of a login, an agent or a task decides whether an empty workspace held one", arguments: [
+        (EventType.seatConnected, [String: JSONValue](), true),
+        (.taskCreated, [:], true),
+        (.credentialAdded, ["model": .null, "run_spend_ceiling": .null], true),
+        (.credentialAdded, [:], true),
+        // A token carries its per-run spend ceiling; a token is not a login.
+        (.credentialAdded, ["model": .string("made-up/model"), "run_spend_ceiling": .number(2)], false),
+        (.ruleChanged, [:], false),
+    ])
+    func historyThatCounts(type: EventType, payload: [String: JSONValue], held: Bool) async {
+        let history = SetupFixtures.newWorkspaceLog + [SetupFixtures.logEvent(16, type, payload: payload)]
+        let (model, store) = makeModel(SetupFixtures.emptyOwner(history: history))
+        await model.load()
+        #expect(model.presentation == (held ? .checklist : .assistant))
+        #expect(store.saves.value == [held ? .skipped : .started])
+    }
+
+    @Test("the log is read page by page, no further than the reads' position")
+    func historyIsBounded() async {
+        let owner = SetupFixtures.emptyOwner(
+            history: SetupFixtures.newWorkspaceLog + [SetupFixtures.logEvent(16, .seatConnected)])
+        owner.script { $0.seats = { SeatsList(seats: [], asOfSeq: 20) } }
+        let limits = Locked<[Int]>([])
+        let history = SetupFixtures.newWorkspaceLog + [SetupFixtures.logEvent(16, .seatConnected)]
+        owner.script {
+            $0.events = { after, _, _ in
+                limits.update { $0.append(after) }
+                let page = Array(history.filter { $0.seq > after }.prefix(10))
+                return EventsPage(events: page, nextAfterSeq: page.last?.seq ?? after)
+            }
+        }
+        let (model, store) = makeModel(owner)
+        await model.load()
+        // Positions: seats 20, credentials and board 3; the log is read past
+        // the first page until the agent's connection.
+        #expect(limits.value == [0, 10])
+        #expect(store.saves.value == [.skipped])
+
+        let fresh = SetupFixtures.emptyOwner()
+        let (newModel, _) = makeModel(fresh)
+        await newModel.load()
+        #expect(fresh.calls.filter { $0.operation == .listEvents }.count == 1)
+    }
+
+    @Test("when the log cannot be read, nothing is kept and a later read decides")
+    func historyReadFails() async {
+        let owner = SetupFixtures.emptyOwner()
+        owner.script { $0.events = { _, _, _ in throw URLError(.timedOut) } }
+        let (model, store) = makeModel(owner)
+        await model.load()
+        #expect(model.presentation == .none)
+        #expect(store.saves.value.isEmpty)
+        #expect(model.needsReading)
+    }
+
+    @Test("a refresh in flight when the checklist is hidden sends no further read (OB-9)")
+    func refreshInFlightStops() async {
+        let owner = Fixtures.owner()
+        let (model, _) = makeModel(owner, choice: .skipped)
+        await model.load()
+        let held = Locked(true)
+        owner.script {
+            $0.credentials = {
+                while held.value { try await Task.sleep(for: .milliseconds(2)) }
+                return Fixtures.credentials()
+            }
+        }
+        let before = owner.calls.count
+        let refresh = Task { await model.load() }
+        #expect(await ShellFixtures.eventually { owner.calls.count == before + 1 })
+        model.finishChecklist()
+        held.value = false
+        await refresh.value
+        #expect(owner.calls.dropFirst(before).map(\.operation) == [.listCredentials])
     }
 
     @Test("only the first read seeds the events tail")

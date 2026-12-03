@@ -11,7 +11,8 @@ from `accounts.ageoflever.com/admin`. It lives in the account service
 (`accounts/`, [ADR 0020](../adr/0020-hosted-leverage-accounts.md),
 [ADR 0021](../adr/0021-host-the-account-service-on-aws.md)) and is open only to
 users with the admin role. It comes before hosted apps, which reads its
-setting for the number of free apps per account.
+Hosted apps count of each plan's features for the live apps limit of an
+account (AD-16).
 
 ## Design reference
 
@@ -70,8 +71,9 @@ Decided in the design review on 1 December 2026.
 
 - **Layout and navigation.** The admin layout is up to 72rem wide. Its
   primary navigation provides Users and Settings. Detail pages show a
-  back trail, such as Users › Ada Lane › Pocket to-do. The live apps
-  setting has its own Settings page.
+  back trail, such as Users › Ada Lane › Pocket to-do. The Plan
+  features grid, which replaced the live apps setting, has its own
+  Settings page.
 - **Visual system.** The admin layout follows the Mac app's glass design,
   with a blue and lavender backdrop, a frosted toolbar, and nearly opaque
   surfaces for lists, forms, and dialogs. Its floating segmented control
@@ -121,7 +123,9 @@ Decided in the design review on 1 December 2026.
 
 Version 1 of the admin page ships before hosted apps: the users list
 without its Apps column, the profile without its apps, roles, Lock, Unlock,
-Delete, the plan change and the live apps setting. AD-6, AD-7, the apps on
+Delete, the plan change and a live apps setting, which plan features
+(AD-16) later replaced; the setting's value is not carried into the grid,
+which an operator sets with each change logged. AD-6, AD-7, the apps on
 the profile, Lock's Share off and Delete's take-down land with hosted apps,
 which own the app records and offer the account service an admin API
 ([HA-19](../hosted-apps/PRD.md#requirements)).
@@ -131,19 +135,52 @@ which own the app records and offer the account service an admin API
 1. An operator runs the command with an address and that account opens
    `/admin`; a user account gets 403 and a signed-out visitor gets the
    sign-in page (AD-2, AD-3).
+   (Proven: `accounts/test/models/admin_change_test.rb` "operator tasks
+   promote by email and retry pending Stripe email after configuration
+   returns"; `accounts/test/integration/admin_accounts_test.rb` "admin access
+   requires a usable browser admin and preserves the account page policy".)
 2. The users page lists accounts, and the search finds an account by name
    and by email (AD-4). With hosted apps, each account's apps open under
    its row and on their own page (AD-6, AD-7).
 3. An admin changes each profile field, uploads an image and returns to the
    default, and a password or email change signs the account out on the web
    and on the Mac (AD-8 to AD-10).
+   (Proven: `accounts/test/integration/admin_accounts_test.rb` "profile saves
+   all changed fields except plan and can save one field";
+   `accounts/test/models/admin_change_test.rb` "profile saves audit each
+   changed field without secrets and revoke credentials";
+   `accounts/test/integration/admin_email_retry_test.rb` "changing the admin's
+   own email revokes the signed-in browser and native sessions";
+   `accounts/test/integration/admin_password_revocation_test.rb` "an admin's
+   change of another account's password alone signs it out on the web and on
+   the Mac";
+   `accounts/test/integration/admin_profile_images_test.rb` "PNG and JPEG are
+   saved from bytes and stream only to an admin browser" and "Use default
+   purges the stored file and returns to the initials"; on the Mac,
+   `mac/Tests/LeverageAppTests/HostedSignInTests.swift` "relaunch validates
+   the hosted session, restores the workspace, and locks when the account is
+   disabled".)
 4. A plan change shows the price first, and Stripe's test mode shows the
    subscription on the new price; No plan cancels it (AD-11).
 5. A locked account cannot sign in and Unlock restores it; Delete stays
    disabled until the email is typed exactly (AD-12, AD-13).
 6. An admin cannot lock, delete or demote themselves (AD-14).
+   (Proven: `accounts/test/integration/admin_accounts_test.rb` "own password
+   change signs the operator out and self lock demotion and delete are
+   forbidden"; `accounts/test/models/admin_change_test.rb` "lock and deletion
+   refuse the actor and acknowledge deletion to the former owner";
+   `accounts/test/models/admin_race_test.rb` "concurrent admin actions and
+   owner deletions always leave a usable admin".)
 7. The change log names the admin for every change in these checks, and no
    password appears in it (AD-17).
+   (Proven: `accounts/test/models/admin_change_test.rb` "profile saves audit
+   each changed field without secrets and revoke credentials";
+   `accounts/test/integration/admin_accounts_test.rb` "lock requires
+   confirmation, revokes native grants and sessions, and unlock restores
+   sign-in"; `accounts/test/integration/admin_plans_test.rb` "confirmed plan
+   uses the fetched price and records the attempt before Stripe changes the
+   plan"; `accounts/test/integration/admin_profile_images_test.rb` "Use
+   default purges the stored file and returns to the initials".)
 
 ## Build order
 

@@ -1,0 +1,55 @@
+require_relative "test_helper"
+require_relative "../handlers"
+
+# The Lambda entry points' wiring, with real SDK clients that are built but
+# never called: no request leaves the process.
+class HandlersTest < Minitest::Test
+  ENVIRONMENT = { "CLUSTER_ARN" => "arn:aws:rds:us-east-1:123456789012:cluster:made-up",
+                  "CLUSTER_SECRET_ARN" => "arn:aws:secretsmanager:us-east-1:123456789012:secret:made-up",
+                  "APPS_ACCOUNT_ID" => "123456789012" }.freeze
+
+  def setup
+    @saved = ENVIRONMENT.keys.to_h { |name| [name, ENV.fetch(name, nil)] }
+    ENV.update(ENVIRONMENT)
+    forget
+  end
+
+  def teardown
+    @saved.each { |name, value| value.nil? ? ENV.delete(name) : ENV[name] = value }
+    forget
+  end
+
+  def forget
+    %i[@deps @guard_deps].each do |name|
+      Hosting::Handlers.instance_variable_set(name, nil) if Hosting::Handlers.instance_variable_defined?(name)
+    end
+  end
+
+  # The minute's guard runs inside a 55-second function: it never waits for
+  # a resuming cluster, even when the default dependencies, which do, were
+  # built first in the same process.
+  def test_the_guard_waits_for_no_resume_whatever_was_built_first
+    assert_equal Hosting::AwsAdapters::DataApi::RESUME_WAIT, Hosting::Handlers.deps.database.resume_wait
+    assert_equal 0, Hosting::Handlers.guard_deps.database.resume_wait
+    assert_equal Hosting::AwsAdapters::DataApi::RESUME_WAIT, Hosting::Handlers.deps.database.resume_wait,
+                 "the guard's adapter leaves the default one as it was"
+
+    forget
+    assert_equal 0, Hosting::Handlers.guard_deps.database.resume_wait
+    assert_equal Hosting::AwsAdapters::DataApi::RESUME_WAIT, Hosting::Handlers.deps.database.resume_wait
+  end
+
+  # A statement repeated for a resuming cluster gets a client that gives up
+  # connecting and reading after the seconds it is given for each and
+  # sends nothing twice; the first request keeps the SDK's defaults.
+  def test_a_repeated_statement_gets_a_client_with_its_seconds_and_no_retry
+    database = Hosting::Handlers.deps.database
+    client = database.client_for_timeout.call(1, 7)
+    assert_equal [1, 7, 0], [client.config.http_open_timeout, client.config.http_read_timeout, client.config.retry_limit]
+    assert_same client, database.client_for_timeout.call(1, 7)
+    refute_same client, database.client_for_timeout.call(1, 8)
+    refute_same client, database.client_for_timeout.call(2, 7)
+    first = database.instance_variable_get(:@client)
+    assert_equal [60, 3], [first.config.http_read_timeout, first.config.retry_limit]
+  end
+end

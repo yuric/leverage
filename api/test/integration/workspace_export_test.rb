@@ -122,6 +122,13 @@ class WorkspaceExportTest < ActionDispatch::IntegrationTest
     assert_equal [ silent.id, silent.name ], read_export.fetch("tasks").sole.values_at("delegate_seat_id", "delegate_name")
   end
 
+  test "a task left to Any agent exports a null delegate ID and name" do
+    assert_nil @task.reload.delegate_seat_id
+    row = read_export.fetch("tasks").find { |entry| entry["id"] == @task.id }
+    assert_equal [ nil, nil ], row.values_at("delegate_seat_id", "delegate_name")
+    assert row.key?("delegate_seat_id") && row.key?("delegate_name")
+  end
+
   test "the export carries no token, session, credential or other secret" do
     text = JSON.generate(read_export)
 

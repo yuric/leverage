@@ -155,7 +155,8 @@ module Admin
             price.recurring&.interval == "month" && price.recurring.interval_count == 1
           raise Billing::NotConfigured
         end
-        @price = Plan.amount_text(price.unit_amount, price.currency) + " per month"
+        @price = Plan.amount_text(price.unit_amount, price.currency, units: Plan.stripe_units_per_major(price.currency)) +
+          " per month"
       end
       @confirmation = Rails.application.message_verifier(:admin_plan).generate(
         [@admin_session.id, @user.id, @plan, row.stripe_subscription_id, price_id], purpose: :plan_change, expires_in: 15.minutes)

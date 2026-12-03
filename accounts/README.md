@@ -290,9 +290,25 @@ require a native session bearer of a verified, enabled account.
 Each catalog entry carries its stable key, name, monthly amount and currency,
 feature lines, included lines, support and offered state. Divide
 `amount_cents` by `minor_units_per_major` to obtain the monthly amount in
-major currency units. The list includes retired plans so a subscriber can
-still see their plan. Administrators manage the catalog under
+major currency units: 1 for the currencies in `Plan::ZERO_DECIMAL`
+(including UGX), otherwise 100. Stripe's API carries UGX in hundredths
+(`Plan::STRIPE_HUNDREDTHS`), so a plan that takes its amount from a Stripe
+Price stores it divided by 100: a 5,000 UGX Price (`unit_amount` 500000) is
+stored as 5000. Amounts Stripe reports (receipts, `next_payment`,
+`payment_due`) are passed on in Stripe's units, and the Mac scales them by
+Stripe's units for their currency. The list includes retired plans so a
+subscriber can still see their plan. Administrators manage the catalog under
 [Plans](../docs/admin/plan-catalog.md).
+
+No stored amount is rewritten by an upgrade or a rollback, so every release
+shows the same price for the same row. Saving a plan on the admin page
+reads its Price from Stripe again, even when the Price is unchanged, and
+writes the Price, its currency and its amount together under the admin
+lock. A UGX plan that took its amount from a Price before this conversion
+still holds Stripe's `unit_amount` and reads 100 times too high until an
+operator opens it on the admin page and saves it, which stores the amount
+in whole shillings. A Price that no longer has a fixed amount leaves the
+stored amount as it is.
 
 `subscription` has the shape the Mac's `SubscriptionState` decodes, with
 dates in ISO 8601 UTC whole seconds:
@@ -307,9 +323,10 @@ dates in ISO 8601 UTC whole seconds:
 - `{"status": "payment_due", "payment_due": {"plan", "amount_cents",
   "currency", "declined_on", "pay_by", "period_ends_on"}}`, where
   `amount_cents` is the failed invoice's amount in the minor unit of its
-  `currency`, as Stripe reports it, `declined_on` is the first failed
-  attempt, `pay_by` is 14 days later, and `period_ends_on` is the end of
-  the paid period, the day a cancellation would take effect.
+  `currency`, as Stripe reports it, `currency` is the failed invoice's
+  (left out for a payment recorded without one), `declined_on` is the
+  first failed attempt, `pay_by` is 14 days later, and `period_ends_on` is
+  the end of the paid period, the day a cancellation would take effect.
 
 A state other than none also has `payment_method` when Stripe reports one:
 `kind` (`card`, `apple_pay`, `link` or another Stripe type) and, for a card,

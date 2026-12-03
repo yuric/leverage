@@ -28,6 +28,12 @@ RECEIPT = json.dumps(dict(id=BUILD, tag=TAG, version="0.1.0", source_commit=SHA,
 BASE_FILES = {DMG: BODY, "build.json": RECEIPT, "SHA256SUMS": f"{DIGEST}  {DMG}\n".encode()}
 
 
+def fake_sbom(data):
+    """What the stand-in generator writes: a document naming the disk image's digest."""
+    reference = dict(type="distribution", url=DMG, hashes=[dict(alg="SHA-256", content=hashlib.sha256(data).hexdigest())])
+    return json.dumps(dict(metadata=dict(component=dict(externalReferences=[reference])))).encode()
+
+
 def asset(name, data, number):
     return dict(name=name, id=number, label=None, state="uploaded",
                 digest="sha256:" + hashlib.sha256(data).hexdigest(), size=len(data))
@@ -45,7 +51,7 @@ class MacBetaReleaseTest(unittest.TestCase):
                  missing_release=False, corrupt_remote=False, wrong_sidecar=False, lost_checkpoint=False,
                  receipt=None, record=None, channel=None, state=None, say=None, fails=None,
                  drop_feed_after=None, replace_receipt_after=None, channel_after=None, withdraw_after=None,
-                 remove_dmg=False):
+                 remove_dmg=False, existing_sbom=None, changed_after_rehearsal=False):
         """Run deploy() on fixtures. `receipt` and `record` are a public receipt and a
         completion record left by an earlier run; `channel` is what the release channel's
         status command prints; `state` reuses a release state folder across runs.
@@ -117,6 +123,8 @@ class MacBetaReleaseTest(unittest.TestCase):
                 return json.dumps(dict(sha256=FEED_SHA))
             if args[:2] == ("scripts/verify_mac_rehearsal.sh", "stage"):
                 run(*args)
+                if changed_after_rehearsal:
+                    Path(args[2]).write_bytes(b"swapped after rehearsal")
                 return json.dumps(dict(host="Caio", stage="hosted-sign-in", gatekeeper="accepted", notarization="stapled",
                                        build_id=BUILD, source_commit=SHA, sha256=DIGEST, macos="26", chip="Apple M4",
                                        docker_desktop="4.99", docker_engine="29", verified_at="2026-11-30T12:00:00Z"))
@@ -147,6 +155,21 @@ class MacBetaReleaseTest(unittest.TestCase):
                 self.assertTrue(args[2].endswith("/assets/98"))
                 assets.pop()
                 event = "clear-starter"
+            elif "scripts/make_sbom.py" in args:
+                self.assertEqual(SHA, args[args.index("--from-commit") + 1])
+                if "--distribution" not in args:
+                    event = "sbom-preflight"
+                else:
+                    dmg = Path(args[args.index("--distribution") + 1])
+                    staged = Path(args[-1])
+                    self.assertEqual(f"{BUILD}.cdx.json", staged.name)
+                    self.assertNotEqual(Path(tmp), staged.parent, "staged, not written in place")
+                    if "--check" in args:
+                        self.assertEqual(fake_sbom(dmg.read_bytes()), staged.read_bytes())
+                        event = "sbom-check"
+                    else:
+                        staged.write_bytes(fake_sbom(dmg.read_bytes()))
+                        event = "sbom"
             elif args[0] == "scripts/stage_mac_installer.sh":
                 event = "finish-staging"
             elif args[:3] == ("gh", "release", "edit"):
@@ -202,7 +225,11 @@ class MacBetaReleaseTest(unittest.TestCase):
                 private_feed = Path(tmp) / BUILD / APPCAST
                 private_feed.parent.mkdir()
                 private_feed.write_bytes(FEED)
-            expect_failure = fails if fails is not None else (stop or wrong_bytes or anonymous != FEED or invalid_revision or changed_asset
+            sbom_record = Path(tmp) / f"{BUILD}.cdx.json"
+            if existing_sbom:
+                sbom_record.write_bytes(fake_sbom(BODY) if existing_sbom == "same" else b"an earlier release")
+            expect_failure = fails if fails is not None else (stop or wrong_bytes or existing_sbom == "different" or changed_after_rehearsal
+                              or anonymous != FEED or invalid_revision or changed_asset
                               or bad_starter or corrupt_remote or wrong_sidecar or lost_checkpoint
                               or (stamped and published and not existing_feed) or (existing_feed and not stamped))
             if expect_failure:
@@ -215,12 +242,45 @@ class MacBetaReleaseTest(unittest.TestCase):
                     deploy(SHA)
                 if say is not None:
                     say.append(printed.getvalue())
+            self.record = sbom_record.read_bytes() if sbom_record.exists() else None
         return events
 
     def test_full_rehearsal_precedes_public_release_and_promotion(self):
-        self.assertEqual(["migration-history", "init", "status", "download", "status", "candidate", "CAIO-stage",
-                          "publish", "anonymous", "buttons", "promote", "CAIO-public", "status"],
+        self.assertEqual(["migration-history", "sbom-preflight", "init", "status", "download", "status", "candidate",
+                          "CAIO-stage", "sbom", "sbom-check", "publish", "anonymous", "buttons", "promote", "CAIO-public",
+                          "status"],
                          self.exercise())
+        self.assertEqual(fake_sbom(BODY), self.record)
+
+    def test_the_sbom_is_recorded_only_after_every_identity_check(self):
+        for fault in (dict(stop="CAIO-stage"), dict(stamped=True, invalid_revision=True), dict(wrong_bytes=True)):
+            for existing in (None, "different"):
+                with self.subTest(fault=fault, existing=existing):
+                    events = self.exercise(existing_sbom=existing, **fault)
+                    self.assertNotIn("sbom", events)
+                    self.assertEqual(None if existing is None else b"an earlier release", self.record)
+
+    def test_a_disk_image_changed_after_its_rehearsal_gets_no_record(self):
+        events = self.exercise(changed_after_rehearsal=True)
+        self.assertIn("sbom-check", events)
+        self.assertNotIn("publish", events)
+        self.assertIsNone(self.record, "the build UUID stays free for a retry")
+
+    def test_an_existing_record_is_reused_only_when_it_is_the_same(self):
+        events = self.exercise(existing_sbom="same")
+        self.assertIn("promote", events)
+        self.assertEqual(fake_sbom(BODY), self.record)
+        events = self.exercise(existing_sbom="different")
+        self.assertIn("sbom-check", events)
+        self.assertNotIn("publish", events)
+        self.assertEqual(b"an earlier release", self.record)
+
+    def test_the_sbom_is_checked_before_staging_and_made_from_the_final_disk_image(self):
+        events = self.exercise(empty=True)
+        self.assertLess(events.index("sbom-preflight"), events.index("finish-staging"))
+        self.assertLess(events.index("CAIO-stage"), events.index("sbom"))
+        self.assertEqual(["migration-history", "sbom-preflight"], self.exercise(stop="sbom-preflight"))
+        self.assertNotIn("publish", self.exercise(stop="sbom-check"))
 
     def test_interrupted_draft_cleanup_finishes_before_rehearsal(self):
         events = self.exercise(unfinished_cleanup=True)
@@ -286,6 +346,19 @@ class MacBetaReleaseTest(unittest.TestCase):
                 release["checkpoint"](sha256="0"*64)
             self.assertEqual(BUILD, json.loads((Path(tmp) / "in-flight.json").read_text())["build_id"])
 
+    def test_a_failed_sbom_preflight_does_not_pin_the_next_try_to_its_commit(self):
+        # deploy() preflights the SBOM before its first checkpoint, as it checks the
+        # migration history, so a failed preflight leaves no checkpoint and the next
+        # run selects main, where a fix may have been merged.
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(["migration-history", "sbom-preflight"], self.exercise(stop="sbom-preflight", state=tmp))
+            self.assertFalse((Path(tmp) / "in-flight.json").exists())
+            select = release["select_revision"]
+            fixed = "2" * 40
+            with patch.dict(select.__globals__, dict(STATE=Path(tmp), output=Mock(return_value="null"),
+                                                     main_revision=Mock(return_value=fixed))):
+                self.assertEqual(fixed, select())
+
     def test_source_on_checked_main_survives_subsequent_merges(self):
         require = release["require_main"]
         with patch.dict(require.__globals__, dict(main_revision=Mock(return_value="b"*40),
@@ -295,7 +368,7 @@ class MacBetaReleaseTest(unittest.TestCase):
                 require(SHA)
 
     def test_artifact_mismatch_or_caio_failure_stops_before_publish(self):
-        self.assertEqual(["migration-history", "init", "status", "download"], self.exercise(wrong_bytes=True))
+        self.assertEqual(["migration-history", "sbom-preflight", "init", "status", "download"], self.exercise(wrong_bytes=True))
         self.assertNotIn("publish", self.exercise(stop="CAIO-stage"))
 
     def test_anonymous_mismatch_stops_before_promotion(self):
@@ -318,7 +391,7 @@ class MacBetaReleaseTest(unittest.TestCase):
             said = []
             events = self.exercise(stamped=True, existing_feed=True, published=True, channel=self.ACTIVE,
                                    state=tmp, say=said)
-        self.assertEqual(["migration-history", "init", "status"], events)
+        self.assertEqual(["migration-history", "sbom-preflight", "init", "status"], events)
         self.assertIn(f"release {TAG} is complete", said[0])
 
     def test_a_legacy_release_records_its_three_assets(self):
@@ -387,7 +460,7 @@ class MacBetaReleaseTest(unittest.TestCase):
             events = self.exercise(stamped=True, existing_feed=True, published=True, record=self.finished(),
                                    channel=withdrawn, fails=True, say=said, state=tmp)
             self.assertIn(f"{TAG} was withdrawn from the release channel", said[0])
-            self.assertEqual(["migration-history", "init", "status"], events)
+            self.assertEqual(["migration-history", "sbom-preflight", "init", "status"], events)
             self.assertFalse((Path(tmp) / "in-flight.json").exists())
             self.assertEqual(dict(commit=SHA, tag=TAG),
                              json.loads((Path(tmp) / f"in-flight-withdrawn-{TAG}.json").read_text()))
@@ -447,7 +520,9 @@ class MacBetaReleaseTest(unittest.TestCase):
         said = []
         events = self.exercise(replace_receipt_after="CAIO-stage", fails=True, say=said)
         self.assertEqual(["build.json differs from the rehearsed release."], said)
-        self.assertEqual("CAIO-stage", events[-1])
+        # The disk image's SBOM is kept after the rehearsal (#208), before this check.
+        self.assertEqual(["CAIO-stage", "sbom", "sbom-check"], events[-3:])
+        self.assertNotIn("publish", events)
 
     def test_a_legacy_release_records_the_digests_it_verified(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -470,7 +545,7 @@ class MacBetaReleaseTest(unittest.TestCase):
                 said = []
                 events = self.exercise(channel=self.WITHDRAWN, fails=True, say=said, state=tmp, **options)
                 self.assertEqual([self.STOPPED], said)
-                self.assertEqual(["migration-history", "init", "status"], events)
+                self.assertEqual(["migration-history", "sbom-preflight", "init", "status"], events)
                 self.assertFalse((Path(tmp) / "in-flight.json").exists())
                 self.assertEqual(dict(commit=SHA, tag=TAG),
                                  json.loads((Path(tmp) / f"in-flight-withdrawn-{TAG}.json").read_text()))
@@ -481,7 +556,7 @@ class MacBetaReleaseTest(unittest.TestCase):
             events = self.exercise(stamped=True, existing_feed=True, published=True, withdraw_after="download",
                                    fails=True, say=said, state=tmp)
             self.assertEqual([self.STOPPED], said)
-            self.assertEqual(["migration-history", "init", "status", "download", "status"], events)
+            self.assertEqual(["migration-history", "sbom-preflight", "init", "status", "download", "status"], events)
             self.assertEqual(dict(commit=SHA, tag=TAG, build_id=BUILD, sha256=DIGEST),
                              json.loads((Path(tmp) / f"in-flight-withdrawn-{TAG}.json").read_text()))
 

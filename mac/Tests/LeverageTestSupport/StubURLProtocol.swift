@@ -110,10 +110,17 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
     override public func startLoading() {
         let scope = request.value(forHTTPHeaderField: Self.scopeHeader).flatMap(UUID.init(uuidString:))
-        let route = Route(host: request.url?.host() ?? "", scope: scope)
+        let host = request.url?.host() ?? ""
         let body = request.httpBody ?? Self.read(request.httpBodyStream)
         let recorded = Recorded(request: request, body: body)
         let (script, index) = Self.lock.withLock { () -> (Script?, Int) in
+            // A script registered for "host:port" answers that port; any other
+            // request goes to the script of its host alone.
+            var route = Route(host: host, scope: scope)
+            if let port = request.url?.port {
+                let withPort = Route(host: "\(host):\(port)", scope: scope)
+                if Self.scripts[withPort] != nil { route = withPort }
+            }
             Self.seen[route, default: []].append(recorded)
             return (Self.scripts[route], Self.seen[route, default: []].count - 1)
         }
