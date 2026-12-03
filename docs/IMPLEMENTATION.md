@@ -1533,6 +1533,10 @@ skeleton's pull request description, as rule AR-004 asks.
 
 ## Questions for the owner
 
+[ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md) awaits owner
+review. Component measurements support prototyping a managed guest. Both
+candidates still need a signed workspace and hosted build rehearsal.
+
 1. **The Analytics page.** Answered 2026-12-01: the owner put milestone 7 in
    this build. Its requirements are FR-155 to FR-169 in the PRD, and its
    own PRD is [docs/analytics/PRD.md](analytics/PRD.md), with the

@@ -1601,3 +1601,4 @@ missing from this list):
 - [0029. Bind a mention reply to one attempt](adr/0029-bind-a-mention-reply-to-one-attempt.md)
 - [0030. Host apps on Lambda and Aurora in a shared apps account](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
 - [0031. The account service's task roles call the hosting admin API](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
+- [0032. Evaluate an app-managed Linux runtime](adr/0032-evaluate-an-app-managed-linux-runtime.md) (proposed)
