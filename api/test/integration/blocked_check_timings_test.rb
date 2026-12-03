@@ -124,30 +124,55 @@ class BlockedCheckTimingsTest < ActionDispatch::IntegrationTest
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup_seq)
   end
 
-  test "a run timeout then a failed retry: the timed out attempt still shows when it finished" do
+  test "a run timeout then a failed retry: each attempt keeps its own times and the summary is the retry's" do
     work_done
     key = submit
     first_job = Job.find(claim_job)
-    # The checker runs past the rule's run timeout; the next command times
-    # the job out and queues the check again as a new attempt.
+    # The checker's first run began ten minutes ago, queued ten seconds
+    # before that, and outlasts the rule's run timeout; the next command
+    # times the job out and queues the check again as a new attempt.
     past = Time.current - 600
-    first_job.update_columns(claimed_at: past)
-    RuleCheckAttempt.where(job_id: first_job.id).update_all(started_at: past)
+    first_job.update_columns(queued_at: past - 10, claimed_at: past)
+    RuleCheckAttempt.where(job_id: first_job.id).update_all(queued_at: past - 10, started_at: past)
     second_id = claim_job
     refute_equal first_job.id, second_id, "the check is queued again as a new job"
     sleep 0.05
     fail_job(second_id)
     assert_builder_told(key)
 
-    first, second = task_page_check.fetch("attempts")
+    shown = task_page_check
+    first, second = shown.fetch("attempts")
     assert_equal [ 1, 2 ], [ first, second ].map { |attempt| attempt.fetch("attempt_number") }
-    [ first, second ].each do |attempt|
-      %w[queued_at started_at finished_at].each do |name|
-        refute_nil attempt.fetch(name), "attempt #{attempt.fetch("attempt_number")} #{name}"
+    spans = [ first, second ].map do |attempt|
+      queued, started, finished = %w[queued_at started_at finished_at].map do |name|
+        value = attempt.fetch(name)
+        refute_nil value, "attempt #{attempt.fetch("attempt_number")} #{name}"
+        Time.iso8601(value)
       end
+      assert_operator queued, :<=, started, "attempt #{attempt.fetch("attempt_number")} starts after it was queued"
+      assert_operator started, :<=, finished, "attempt #{attempt.fetch("attempt_number")} ends after it started"
+      [ started - queued, finished - started ]
     end
     assert_equal "timed_out", first_job.reload.state
     assert_equal first_job.finished_at.utc.iso8601(6), Time.iso8601(first.fetch("finished_at")).utc.iso8601(6),
       "the timed out attempt ends when its job did"
+    assert_in_delta 10, spans.first.first, 0.001, "the first attempt's own queue time"
+    assert_operator spans.first.last, :>=, 60, "the first attempt ran past its timeout"
+    assert_in_delta spans.last.first, shown.fetch("queue_seconds"), 0.001, "the summary is the retry's, not the first attempt's"
+    assert_in_delta spans.last.last, shown.fetch("run_seconds"), 0.001
+    assert_operator shown.fetch("run_seconds"), :<, 60
+  end
+
+  test "a check withdrawn before the checker claimed it keeps the end that was recorded" do
+    work_done
+    submit
+    call("cancel_task", token: @owner, key: new_key("cancel"), ids: { "id" => @task.id })
+    assert_response :ok, response.body
+
+    attempt = task_page_check.fetch("attempts").sole
+    assert_nil attempt.fetch("started_at"), "no checker ever started it"
+    refute_nil attempt.fetch("finished_at"), "the withdrawal's recorded end is kept"
+    assert_equal RuleCheckAttempt.find_by!(rule_check_id: RuleCheck.find_by!(task_id: @task.id).id).finished_at.utc.iso8601(6),
+      Time.iso8601(attempt.fetch("finished_at")).utc.iso8601(6)
   end
 end

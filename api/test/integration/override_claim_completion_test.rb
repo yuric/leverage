@@ -43,6 +43,19 @@ class OverrideClaimCompletionTest < ActionDispatch::IntegrationTest
     assert_equal "ready", @task.reload.state
     assert_nil @task.builder_seat_id
 
+    # The builder reads its refusal by the key its next read names; once read,
+    # nothing more is offered.
+    call("get_next", token: @scenario.token_for(@builder), query: { "wait" => 0 })
+    assert_response :ok
+    assert_response_matches_contract
+    assert_equal [ "command", key ], response.parsed_body.values_at("kind", "id")
+    call("get_command", token: @scenario.token_for(@builder), ids: { "key" => response.parsed_body.fetch("id") })
+    assert_response :ok
+    assert_equal "refused", response.parsed_body.fetch("outcome"), response.body
+    call("get_next", token: @scenario.token_for(@builder), query: { "wait" => 0 })
+    assert_response :ok
+    refute_equal "command", response.parsed_body.fetch("kind"), "the read refusal is not offered again"
+
     # The owner overrides with a reason: who, when and why are on the row.
     check = RuleCheck.find_by!(task_id: @task.id, hook: "task.before_claim")
     assert_equal "failed", check.result
@@ -59,8 +72,7 @@ class OverrideClaimCompletionTest < ActionDispatch::IntegrationTest
     event = Event.where(workspace_id: @scenario.workspace_id, type: "check.overridden", subject_id: check.id).sole
     assert_equal [ "owner", @scenario.owner.id ], [ event.actor_kind, event.actor_id ], "the log names who"
 
-    # The builder learns of its refused claim by the key it sent, from its
-    # next read, and that returned key reads the refusal.
+    # The override raises the refusal again for the builder, by the same key.
     call("get_next", token: @scenario.token_for(@builder), query: { "wait" => 0 })
     assert_response :ok
     assert_response_matches_contract

@@ -24,10 +24,10 @@ struct TaskBoardNameSweepTests {
     }
 
     @Test("the toolbar's title on the board with no saved view is Task board, and a saved view's name replaces it")
-    func toolbarTitle() {
+    @MainActor func toolbarTitle() {
         #expect(Toolbar.titleText(place: .board, savedViewName: nil) == "Task board")
         #expect(Toolbar.titleText(place: .board, savedViewName: "Mine") == "Mine")
-        #expect(Toolbar.titleText(place: .projects, savedViewName: "Mine") != "Task board")
+        #expect(Toolbar.titleText(place: .projects, savedViewName: "Mine") == ShellCopy.projects.text)
         for place in [Navigator.Place.board] {
             #expect(!Toolbar.titleText(place: place, savedViewName: nil).lowercased().contains(Self.oldName))
         }

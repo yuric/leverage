@@ -137,9 +137,11 @@ module Leverage
 
       def checklist_line(check, version, attempts, timed, actionable, at_limit)
         last = timed.last
-        # A started attempt whose job timed out ends when the job did (as in
-        # RuleTiming); one that timed out in the queue shows no end.
+        # An attempt's recorded end first; with none, a started attempt whose
+        # job timed out ends when the job did (as in RuleTiming). One that
+        # timed out in the queue and has no recorded end shows none.
         ended = timed.to_h { |attempt| [ attempt.attempt_number, (attempt.ended_at if attempt.started_at) ] }
+        attempts.each { |attempt| ended[attempt.attempt_number] = attempt.finished_at if attempt.finished_at }
         { id: check.id, rule_id: check.rule_id, rule_name: version.name, rule_version_id: version.id, version: version.version,
           version_saved_at: Shapes.time(version.created_at), hook: check.hook, moment_name: Rules.moment_name(check.hook),
           round: check.round, checker: version.checker, on_fail: version.on_fail, result: check.result,
