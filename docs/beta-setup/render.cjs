@@ -10,19 +10,25 @@ const viewPath = path.join(__dirname, "index.html");
 const template = fs.readFileSync(viewPath, "utf8");
 const rendered = execFileSync("markdown-it", [], { input: source, encoding: "utf8" });
 const links = [];
+const items = new Set();
 
 function escapeText(text) {
     return String(text ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
 function checkbox(id, label) {
+    if (items.has(id)) throw new Error("Duplicate checklist item " + id);
+    items.add(id);
     return '<input type="checkbox" disabled data-item="' + id + '" aria-label="' + label
         + '"' + (verified.has(id) ? ' checked' : '') + '>';
 }
 
 const article = rendered.split(/(?=<h2>)/).map(section => {
     const heading = section.match(/^<h2>([^<]+)<\/h2>/);
-    if (!heading) return section;
+    if (!heading) {
+        if (section.startsWith("<h2>")) throw new Error("Unsupported section heading");
+        return section;
+    }
     const title = heading[1];
     const id = title.replace(/^\d+\. /, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "");
     links.push('<a href="#' + id + '">' + title + '</a>');
@@ -31,19 +37,33 @@ const article = rendered.split(/(?=<h2>)/).map(section => {
     const contents = section.replace("<h2>", '<h2 id="' + id + '">' + (key ? checkbox(key, label) : ""));
     if (!key) return contents;
     let subtask = 0;
-    const cards = contents.replace(/<li>/g, () => {
-        subtask++;
-        return "<li>" + checkbox(key + "." + subtask, "Task " + key + ", subtask " + subtask);
-    });
+    const cards = contents.replace(/(<h3>Subtasks<\/h3>\s*<ol>)([\s\S]*?)(<\/ol>)/, (_, open, list, close) =>
+        open + list.replace(/<li>/g, () => {
+            subtask++;
+            return "<li>" + checkbox(key + "." + subtask, "Task " + key + ", subtask " + subtask);
+        }) + close);
+    if (subtask !== 3 || !progress.status[key]) throw new Error("Incomplete task " + key);
     const status = '<p class="status">' + escapeText(progress.status[key]) + '</p>';
-    return '<section class="task" aria-labelledby="' + id + '">' + cards.replace('</h2>', '</h2>' + status) + '</section>';
+    return '<section class="task" aria-labelledby="' + id + '">' + cards.replace('</h2>', () => '</h2>' + status) + '</section>';
 }).join("\n");
 
+if (items.size !== 28 || verified.size !== progress.verified.length ||
+    [...verified].some(id => !items.has(id))) throw new Error("Invalid checklist IDs");
+for (let task = 1; task <= 7; task++) {
+    if (!items.has(String(task))) throw new Error("Missing task " + task);
+}
+
 const main = '<main><nav aria-label="Requirements">' + links.join("\n") + "</nav><article>"
-    + article + "</article></main>";
+    + article.replace("</h1>", '</h1><p class="status">A check marks work verified by tests or rehearsal on a reviewed revision that passed CI. A checked task also meets its release acceptance criteria.</p>') + "</article></main>";
 const timestamp = new Date(progress.updated).toLocaleString("en-US", {
     timeZone: "America/Phoenix", month: "short", day: "numeric", hour: "numeric", minute: "2-digit"
 });
 const header = template.replace(/(<header><b>Leverage<\/b>)(?:<time[^>]*>[^<]*<\/time>)?/,
     (_, brand) => brand + '<time datetime="' + progress.updated + '">Updated ' + timestamp + ' · Arizona</time>');
-fs.writeFileSync(viewPath, header.replace(/<main>[\s\S]*?<\/main>/, () => main));
+const view = header.replace(/<main>[\s\S]*?<\/main>/, () => main);
+if (!view.includes(main)) throw new Error("Missing checklist layout");
+if (process.argv.includes("--check")) {
+    if (view !== template) throw new Error("Regenerate the beta setup checklist");
+} else {
+    fs.writeFileSync(viewPath, view);
+}

@@ -1,26 +1,16 @@
 {
-  "updated": "2026-12-03T01:02-07:00",
+  "updated": "2026-12-03T01:17-07:00",
   "verified": [
     "2.1",
-    "2.2",
-    "3.1",
-    "3.2",
-    "4.2",
-    "4.3",
-    "5.1",
-    "5.2",
-    "5.3",
-    "6.1",
-    "7.1",
-    "7.2"
+    "2.2"
   ],
   "status": {
-    "1": "Separate runtime milestone. The developer-launched Linux guest ran all four workspace services. Its task survived graceful and forced restarts, and the exported backup checksum matched. Signed launch, migration, restore and live deployment under a real grant remain open.",
-    "2": "Fable approved the final recovery wording. Real signup, browser confirmation, verified native sign-in and a separately bound beta.4 Task board passed on CAIO. PR #167 is ready for review; CI is running. The signed GUI still waits for first-open.",
-    "3": "The fix now checks the observed install atomically before retrying. Terminal success or failure is retained and a replacement is followed. Four real installers passed on CAIO. Fable is reviewing PR #170 again.",
-    "4": "Fable approved the final retry code on PR #169. Concurrent same-name recovery now advances setup using the verified server ID. The latest combined Mac branch passed 133 tests. Real provider sign-in rehearsal is open.",
-    "5": "A populated beta upgrade and three credential scenarios passed. The latest helper test exercises queued cleanup before and after handoff, including an unrelated login and a replacement. Fable is reviewing the final PR #169 head for both retry and management.",
-    "6": "Fable approved manual copy before the final retry update. All four exact vendor commands and shell argument handling passed. A private pasteboard held the expected bytes. Visible keyboard activation and spoken feedback remain open.",
-    "7": "The approved Terms and Privacy pages are live on both website hostnames. Fable approved the code in PR #168. The support-mailbox receipt-and-reply check remains open before publication."
+    "1": "Runtime research approved by Fable at 10fb3709 (PR #171). The separate developer prototype c9faac36 (PR #177) ran all four services, preserved the same task through both restarts and exported a verified backup. Signed launch, migration, restore and a scoped live deployment remain open.",
+    "2": "Merged in b64af277 (PR #167) after CI and Fable approval. A real verification email, native sign-in and workspace access passed in separate rehearsals on the physical Apple Silicon test Mac. The end-to-end signed application check remains open.",
+    "3": "Four real installers passed on the physical test Mac. PR #170 at 423c21f7 also fixes switching providers mid-retry and checks for a successful manual installation before running another installer. All 5,797 Rails tests passed. The revised head is in Fable review.",
+    "4": "PR #169 at 86003da3 makes explicit Retry available in the setup assistant after it resumes a stalled login. The regression passed. Fable is reviewing this head.",
+    "5": "PR #169 at 86003da3 covers renaming, removal, delayed cleanup and protection of a verified sibling. The populated beta upgrade and helper cleanup tests passed. Fable is reviewing this head. The real-provider rehearsal remains open.",
+    "6": "PR #170 at 423c21f7 uses the same string for display and Copy. The four commands match their vendor documentation. Tests cover clipboard bytes, shell arguments and reopening Add. Signed GUI keyboard and VoiceOver checks remain open.",
+    "7": "The release owner confirmed the support mailbox passed its receipt-and-reply test. The hosted signup, delivery to a real inbox and both live legal pages were verified. PR #168 awaits the final review and CI before website and account-service publication."
   }
 }
