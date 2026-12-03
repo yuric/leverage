@@ -9,11 +9,21 @@ const catalog = { format: 1, revision: 4, minimum_safe_sequence: 3, latest_appro
 test('signup is public and independent of the release-gated Mac downloads', () => {
   const html = readFileSync(new URL('../marketing-page/index.html', import.meta.url), 'utf8');
   assert.equal((html.match(/data-beta-download hidden/g) || []).length, 2);
-  const signups = [...html.matchAll(/<a\b(?=[^>]*class="[^"]*\b(?:button|nav-signup)\b)[^>]*href="https:\/\/accounts\.ageoflever\.com\/signup"[^>]*>\s*Sign up\s*<\/a>/g)];
-  assert.equal(signups.length, 2, 'header and main content each link to hosted signup');
+  const header = html.match(/<header\b[\s\S]*?<\/header>/)?.[0] || '';
+  const main = html.match(/<main\b[\s\S]*?<\/main>/)?.[0] || '';
+  for (const [name, region] of [['header', header], ['main', main]]) {
+    const links = [...region.matchAll(/<a\b[^>]*href="https:\/\/accounts\.ageoflever\.com\/signup"[^>]*>\s*Sign up\s*<\/a>/g)];
+    assert.equal(links.length, 1, `${name} has exactly one hosted signup link`);
+    assert.doesNotMatch(links[0][0], /\bhidden\b|\bdata-beta-[\w-]+/i);
+  }
+  assert.doesNotMatch(html, /href="https:\/\/accounts\.ageoflever\.com\/(?!signup(?:["#?]|$))[^" ]+/);
+  assert.equal((html.match(/\bid="beta-request"/g) || []).length, 1, 'the fallback hash has one target');
+  assert.match(html, /<section\b[^>]*id="beta-request"[^>]*>[\s\S]*?<form\b[^>]*data-beta-request[^>]*hidden/);
+  const styles = readFileSync(new URL('../marketing-page/styles.css', import.meta.url), 'utf8');
+  assert.match(styles, /\[id\] \{ scroll-margin-top: calc\(var\(--header-height\) \+ 1rem\); \}/);
   assert.match(html, /<header[\s\S]*?Sign up[\s\S]*?<\/header>/);
   assert.match(html, /<main[\s\S]*?Sign up[\s\S]*?<\/main>/);
-  assert.doesNotMatch(html, /Sign in/i);
+  assert.doesNotMatch(html, /<a\b[^>]*>\s*(?:Sign in|Log in|Sign-in)\s*<\/a>/i);
   assert.equal(betaDownloadURL(catalog), 'https://ageoflever.com/download/mac');
 });
 
