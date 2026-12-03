@@ -28,13 +28,36 @@ struct LiveTests {
         let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
-        #if LEVERAGE_PUBLIC_RELEASE
+        #if LEVERAGE_PUBLIC_RELEASE || LEVERAGE_GUEST_REHEARSAL
         #expect(runtime.hostedAccount != nil)
         #expect(runtime.releaseGate != nil)
         #else
         #expect(runtime.hostedAccount == nil)
         #expect(runtime.releaseGate == nil)
         #endif
+    }
+
+    @Test("private rehearsal inputs do not select a different runtime in ordinary builds")
+    @MainActor func privateGuestComposition() async throws {
+        guard Live.servicesAreBuilt else { return }
+        let folder = try TemporaryFolder(prefix: "leverage-private-guest")
+        defer { folder.remove() }
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
+        let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory",
+                           "LEVERAGE_PRIVATE_REHEARSAL_INPUTS": folder.url.path]
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        #if LEVERAGE_GUEST_REHEARSAL
+        let gate = try #require(runtime.releaseGate)
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        let record = try Data(contentsOf: folder.url.appendingPathComponent("server/release-status/status.json"))
+        let decoded = try #require(JSONSerialization.jsonObject(with: record) as? [String: Any])
+        #expect(decoded["build_id"] as? String == RehearsalServer.syntheticBuild)
+        #expect(runtime.server is RehearsalServer)
+        #elseif !LEVERAGE_PUBLIC_RELEASE
+        #expect(runtime.releaseGate == nil)
+        #expect(runtime.hostedAccount == nil)
+        #endif
+        #expect(await runtime.server.state() == .notStarted)
     }
 
     /// A subscription file as a public build leaves it: a failed payment and
