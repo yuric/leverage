@@ -282,6 +282,63 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
       headers: { "Idempotency-Key" => "checkout-attempt-#{attempt.id}-create" }
   end
 
+  test "a Checkout whose every reply was lost is asked for again with its key, and Stripe's one session is opened" do
+    stub_stripe(:post, "/customers", customer_object)
+    stub_request(:post, "#{StripeStub::API}/checkout/sessions").to_timeout
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :bad_gateway
+    attempt = CheckoutAttempt.sole
+    assert_equal ["open", "plus", nil], [attempt.status, attempt.plan, attempt.stripe_session_id]
+
+    # Stripe created the session the first request lost: asked again with
+    # the same key, it answers that session.
+    stub_stripe(:post, "/checkout/sessions", checkout_object("cs_test_1"))
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
+    assert_equal [[attempt.id, "cs_test_1"]], CheckoutAttempt.pluck(:id, :stripe_session_id)
+    assert_requested(:post, "#{StripeStub::API}/checkout/sessions", times: Stripe.max_network_retries + 2) do |request|
+      request.headers["Idempotency-Key"] == "checkout-attempt-#{attempt.id}-create"
+    end
+  end
+
+  test "an unanswered Checkout for another plan is asked for again, then expired before the new one" do
+    stub_stripe(:post, "/customers", customer_object)
+    stub_request(:post, "#{StripeStub::API}/checkout/sessions").to_timeout
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :bad_gateway
+    first = CheckoutAttempt.sole
+
+    stub_stripe(:post, "/checkout/sessions") do |request|
+      plan = stripe_form(request).dig("metadata", "plan")
+      checkout_object(plan == "plus" ? "cs_test_1" : "cs_test_2", plan: plan)
+    end
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
+    expire = stub_stripe(:post, "/checkout/sessions/cs_test_1/expire", checkout_object("cs_test_1", status: "expired"))
+    json_post "/subscription/checkout", { plan: "pro" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_2", response.parsed_body.dig("checkout", "url")
+    assert_requested expire, times: 1
+    assert_equal [["cs_test_1", "expired"]], CheckoutAttempt.where(id: first.id).pluck(:stripe_session_id, :status)
+    assert_equal %w[pro open cs_test_2], CheckoutAttempt.where.not(id: first.id).sole.then { |a| [a.plan, a.status, a.stripe_session_id] }
+  end
+
+  test "cancelling an unanswered Checkout asks for it again with its key and expires it" do
+    stub_stripe(:post, "/customers", customer_object)
+    stub_request(:post, "#{StripeStub::API}/checkout/sessions").to_timeout
+    json_post "/subscription/checkout", { plan: "plus" }
+    attempt = CheckoutAttempt.sole
+
+    stub_stripe(:post, "/checkout/sessions", checkout_object("cs_test_1"))
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))
+    expire = stub_stripe(:post, "/checkout/sessions/cs_test_1/expire", checkout_object("cs_test_1", status: "expired"))
+    delete "/subscription/checkout", headers: auth
+    assert_response :no_content
+    assert_requested expire, times: 1
+    assert_equal ["cs_test_1", "expired"], attempt.reload.then { |a| [a.stripe_session_id, a.status] }
+  end
+
   test "reopening a Checkout that was paid without its webhook records the subscription and refuses another" do
     stub_checkout_creation
     json_post "/subscription/checkout", { plan: "plus" }
@@ -295,22 +352,6 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_equal "complete", CheckoutAttempt.sole.status
     get "/subscription", headers: auth
     assert_equal ["active", "plus"], response.parsed_body.fetch("subscription").values_at("status", "plan")
-  end
-
-  test "reopening a paid Checkout whose subscription changes under every read answers 502 and keeps it open" do
-    stub_checkout_creation
-    json_post "/subscription/checkout", { plan: "plus" }
-    Subscription.create!(user: @user, livemode: false, stripe_subscription_id: "sub_test_1", stripe_created_at: Time.current,
-      plan: "plus", status: "incomplete")
-    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1"))
-    stub_stripe(:get, "/subscriptions/sub_test_1") do
-      Subscription.where(stripe_subscription_id: "sub_test_1").update_all("sync_version = sync_version + 1")
-      subscription_object
-    end
-
-    json_post "/subscription/checkout", { plan: "plus" }
-    assert_response :bad_gateway
-    assert_equal "open", CheckoutAttempt.sole.status
   end
 
   test "an expired native session is refused by every billing call" do

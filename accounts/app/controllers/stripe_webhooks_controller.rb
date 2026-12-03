@@ -20,10 +20,5 @@ class StripeWebhooksController < ActionController::API
     # Stripe delivers the event again later.
     Rails.logger.warn("Stripe event not handled (#{error.class.name}, request #{error.request_id || 'none'})")
     head :service_unavailable
-  rescue Billing::Sync::Stale
-    # The event's id was rolled back with its handling; Stripe delivers it
-    # again later.
-    Rails.logger.warn("Stripe event not handled (the subscription kept changing)")
-    head :service_unavailable
   end
 end

@@ -4,35 +4,40 @@ module Billing
   # the one open session for the plan instead of creating another.
   module Checkout
     Opened = Data.define(:url, :plan, :expires_at)
+    # A Stripe error raised once the account's row lock is released, so the
+    # attempt row the call kept or removed stays that way.
+    Deferred = Data.define(:error)
 
     class << self
       # Returns an Opened, or :subscribed when the owner already has a
       # subscription that has not ended.
       def open(user, plan)
-        user.with_lock do
+        raised(user.with_lock do
           next :subscribed if Subscription.for(user)&.ongoing?
 
           attempt = CheckoutAttempt.open_for(user)
           if attempt
+            asked = ask_again(attempt)
+            next asked if asked.is_a?(Deferred)
+
             session = settle(attempt)
             next :subscribed if attempt.status == "complete"
             next opened(attempt, session) if attempt.status == "open" && attempt.plan == plan
             next :subscribed if attempt.status == "open" && expire(attempt) == :complete
           end
           create(user, plan)
-        end
+        end)
       end
 
       # Cancel while checkout is open: expires the session. A completion that
       # wins the race is kept, and the next read shows it.
       def cancel(user)
-        user.with_lock do
+        raised(user.with_lock do
           attempt = CheckoutAttempt.open_for(user)
           next unless attempt
 
-          settle(attempt)
-          expire(attempt) if attempt.status == "open"
-        end
+          shut(attempt)
+        end)
       end
 
       # Expires the owner's open session for account deletion, holding no
@@ -41,34 +46,67 @@ module Billing
       # A completion that wins the race is recorded, subscription first.
       def close(user)
         attempt = CheckoutAttempt.open_for(user)
-        return unless attempt
-
-        settle(attempt)
-        expire(attempt) if attempt.status == "open"
+        raised(shut(attempt)) if attempt
       end
 
       private
 
+      def raised(result)
+        raise result.error if result.is_a?(Deferred)
+
+        result
+      end
+
       def create(user, plan)
-        customer = StripeCustomer.ensure!(user)
+        StripeCustomer.ensure!(user)
         attempt = CheckoutAttempt.create!(user: user, livemode: Billing.livemode?, plan: plan)
+        session = request_session(attempt)
+        session.is_a?(Deferred) ? session : opened(attempt, session)
+      end
+
+      # Asks Stripe for the attempt's session with the attempt's key. When
+      # the answer is lost, Stripe may have created it: the attempt is kept
+      # with its key and no session, and the next call asks again with the
+      # same key, so Stripe answers the session it created instead of
+      # creating another. An error Stripe answered removes the attempt.
+      # Either error is raised after the lock is released.
+      def request_session(attempt)
+        plan = attempt.plan
         session = Billing.client.v1.checkout.sessions.create(
           {
             mode: "subscription",
-            customer: customer.customer_id,
+            customer: StripeCustomer.for(attempt.user).customer_id,
             customer_update: { address: "auto" },
-            client_reference_id: user.id,
+            client_reference_id: attempt.user_id,
             line_items: [{ price: Billing.price_for(plan), quantity: 1 }],
             automatic_tax: { enabled: true },
-            metadata: { leverage_account_id: user.id, plan: plan },
-            subscription_data: { metadata: { leverage_account_id: user.id, plan: plan } },
+            metadata: { leverage_account_id: attempt.user_id, plan: plan },
+            subscription_data: { metadata: { leverage_account_id: attempt.user_id, plan: plan } },
             success_url: Billing.return_url,
             cancel_url: Billing.return_url
           },
           { idempotency_key: attempt.idempotency_key }
         )
         attempt.update!(stripe_session_id: session.id, expires_at: Time.zone.at(session.expires_at))
-        opened(attempt, session)
+        session
+      rescue Stripe::APIConnectionError => error
+        Deferred.new(error)
+      rescue Stripe::StripeError => error
+        attempt.destroy!
+        Deferred.new(error)
+      end
+
+      # An attempt whose session Stripe has not answered yet is asked again.
+      def ask_again(attempt)
+        request_session(attempt) unless attempt.stripe_session_id
+      end
+
+      def shut(attempt)
+        asked = ask_again(attempt)
+        return asked if asked.is_a?(Deferred)
+
+        settle(attempt)
+        expire(attempt) if attempt.status == "open"
       end
 
       def opened(attempt, session)
@@ -83,7 +121,10 @@ module Billing
         session = Billing.client.v1.checkout.sessions.retrieve(attempt.stripe_session_id)
         case session.status
         when "complete"
-          Billing::Sync.subscription!(session.subscription.is_a?(String) ? session.subscription : session.subscription.id) if session.subscription
+          if session.subscription
+            Billing::Sync.subscription!(session.subscription.is_a?(String) ? session.subscription : session.subscription.id,
+              customer: session.customer)
+          end
           attempt.update!(status: "complete")
         when "expired"
           attempt.update!(status: "expired")
