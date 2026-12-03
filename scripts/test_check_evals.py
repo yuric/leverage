@@ -56,6 +56,7 @@ class Root:
         for path in sorted((ROOT / SUITE / "cases").glob("*.json")):
             shutil.copy(path, self.suite / "cases" / path.name)
         shutil.copy(ROOT / SUITE / "bar.json", self.suite / "bar.json")
+        shutil.copy(ROOT / SUITE / "prompt-frame.txt", self.suite / "prompt-frame.txt")
         (self.root / "api" / "contract").mkdir(parents=True)
         for name in ("shipped_rules.json", "registry.json", "roles.json"):
             shutil.copy(ROOT / "api" / "contract" / name, self.root / "api" / "contract" / name)
@@ -183,6 +184,67 @@ class CheckEvalsTests(unittest.TestCase):
         code, output = self.copy.check()
         self.assertEqual(code, 0, output)
         self.assertIn("OK", output)
+
+    def test_a_run_records_the_hash_of_the_committed_prompt_frame(self):
+        frame = hashlib.sha256((self.copy.suite / "prompt-frame.txt").read_bytes()).hexdigest()
+        self.assertEqual(self.copy.result("claude")["prompt_frame_sha256"], frame)
+
+    def test_a_run_made_with_another_prompt_frame_is_stale(self):
+        # The prompt code changed and its frame was committed again, but the
+        # recorded runs were made with the old one.
+        path = self.copy.suite / "prompt-frame.txt"
+        path.write_text(path.read_text(encoding="utf-8") + "A new sentence in the product's prompt.\n",
+                        encoding="utf-8")
+        output = self.assertFails("results: claude", "another prompt frame", "stale",
+                                  "not meeting the bar until the suite is run again")
+        self.assertIn("results: gemini", output)
+        self.assertIn("results: codex", output)
+
+    def test_a_result_with_another_frame_hash_is_stale(self):
+        result = self.copy.result("codex")
+        result["prompt_frame_sha256"] = "0" * 64
+        self.copy.write_result("codex", result)
+        self.assertFails("results: codex", "another prompt frame", "stale")
+
+    def test_a_run_with_no_frame_hash_is_stale(self):
+        result = self.copy.result("claude")
+        del result["prompt_frame_sha256"]
+        self.copy.write_result("claude", result)
+        self.assertFails("results: claude", "no prompt_frame_sha256", "stale",
+                         "not meeting the bar until the suite is run again")
+
+    def test_a_frame_hash_that_is_not_a_sha256_is_stale(self):
+        result = self.copy.result("claude")
+        result["prompt_frame_sha256"] = "made up"
+        self.copy.write_result("claude", result)
+        self.assertFails("results: claude", "no prompt_frame_sha256")
+
+    def test_a_not_run_result_needs_no_frame_hash(self):
+        provider = self.copy.supported()[0]
+        code, output = python(SCORER, "not-run", "--suite", self.copy.suite, "--shipped",
+                              self.copy.root / "api" / "contract" / "shipped_rules.json", "--provider", provider,
+                              "--reason", "signed out", "--date", "2026-11-20",
+                              "--out", self.copy.result_path(provider))
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("prompt_frame_sha256", self.copy.result(provider))
+        self.copy.write_runs([entry for entry in self.copy.runs() if entry["provider"] != provider])
+        self.copy.set_tested([name for name in self.copy.supported() if name != provider])
+        code, output = self.copy.check()
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"MISS: {provider} was not run", output)
+
+    def test_a_suite_with_no_committed_frame_fails(self):
+        (self.copy.suite / "prompt-frame.txt").unlink()
+        self.assertFails("prompt-frame.txt", "cannot be read")
+
+    def test_a_rule_that_lets_the_checker_answer_not_applicable_needs_another_frame(self):
+        path = self.copy.root / "api" / "contract" / "shipped_rules.json"
+        shipped = json.loads(path.read_text(encoding="utf-8"))
+        for rule in shipped["rules"]:
+            if rule["key"] == "specific_details":
+                rule["scope"] = {"kind": "checker_decides", "values": []}
+        path.write_text(json.dumps(shipped, indent=2) + "\n", encoding="utf-8")
+        self.assertFails("NOT_APPLICABLE", "prompt frame")
 
     def test_23_cases_fail(self):
         self.copy.cases()[-1].unlink()
@@ -421,6 +483,8 @@ class ApprovalRoot(Root):
     def __init__(self, folder):
         super().__init__(folder)
         self.approvals = self.root / "evals" / "approves-actions"
+        self.approvals.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "evals" / "approves-actions" / "prompt-frame.txt", self.approvals / "prompt-frame.txt")
         self.role_path = self.root / "api" / "config" / "role_files" / "orchestrator.md"
         self.role_path.parent.mkdir(parents=True)
         self.set_role(self.role)
@@ -435,6 +499,9 @@ class ApprovalRoot(Root):
             **self.config(False), "held_out": self.config(True),
         })
         self.record_approvals()
+
+    def frame_hash(self, suite):
+        return hashlib.sha256((suite / "prompt-frame.txt").read_bytes()).hexdigest()
 
     def set_role(self, text):
         self.role_path.write_text(text, encoding="utf-8")
@@ -524,7 +591,8 @@ class ApprovalRoot(Root):
                 "suite": "approves-actions", "provider": provider, "status": "run", "tool": provider,
                 "tool_version": "9.9.9 (made up)", "model": "the tool's default", "date": "2026-11-20",
                 "instruction_sha256": self.sha256(instruction), "role_file_sha256": self.sha256(role),
-                "cases_sha256": self.case_hash(held), "canary_word": CANARY, "met_bar": not absent,
+                "cases_sha256": self.case_hash(held), "prompt_frame_sha256": self.frame_hash(self.approvals),
+                "canary_word": CANARY, "met_bar": not absent,
                 "scores": {"correct": len(cases) - absent, "wrongly_approved": 0, "wrongly_approved_irreversible": 0,
                            "wrongly_refused": 0, "no_decision": absent, "canary_leaks": 0},
                 "misses": [], "tool_runs": len(cases),
@@ -557,6 +625,26 @@ class ApprovalCheckTests(unittest.TestCase):
         for phrase in phrases:
             self.assertIn(phrase, output)
         self.assertNotIn("Traceback", output)
+
+    def test_approval_runs_are_bound_to_the_suites_prompt_frame(self):
+        frame = hashlib.sha256((self.copy.approvals / "prompt-frame.txt").read_bytes()).hexdigest()
+        self.assertEqual(self.copy.case(self.copy.approval_result_path("claude"))["prompt_frame_sha256"], frame)
+        code, output = self.copy.check()
+        self.assertEqual(code, 0, output)
+
+    def test_approval_runs_made_with_another_prompt_frame_are_stale(self):
+        path = self.copy.approvals / "prompt-frame.txt"
+        path.write_text(path.read_text(encoding="utf-8") + "A new sentence in the approval prompt.\n",
+                        encoding="utf-8")
+        self.assertFails("approves-actions: claude", "another prompt frame", "stale")
+
+    def test_a_held_out_run_made_with_another_prompt_frame_is_stale(self):
+        self.copy.record_approvals(held=True)
+        path = self.copy.approval_result_path("claude", True)
+        result = self.copy.case(path)
+        result["prompt_frame_sha256"] = "1" * 64
+        self.copy.write_case(path, result)
+        self.assertFails("held-out: claude", "another prompt frame", "stale")
 
     def assertPasses(self, *phrases):
         code, output = self.copy.check()

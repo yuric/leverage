@@ -45,7 +45,7 @@ final class HelperRuntime: Sendable {
             requests: RunningRequests(), log: log)
         checks = AddChecks(
             api: api, settings: settings, timings: timings, prober: prober, log: log, cleanup: cleanup,
-            tokens: TokenChecks(pending: pending, vault: vault, http: http, timeout: timings.readLimit))
+            tokens: TokenChecks(pending: pending, vault: vault, http: http, timeout: timings.readLimit, cleanup: cleanup))
         usageRead = UsageRead(
             api: api, settings: settings, timings: timings, http: http, vault: vault, log: log,
             readers: usageReaders, testedVersions: testedVersions)
@@ -113,9 +113,13 @@ final class HelperRuntime: Sendable {
     /// Runs the request loop until `401` or `shutdown()`, and answers the
     /// helper's exit code. First it removes what runs on an API token left
     /// under `<support folder>/runs/`: no run of this helper has started yet
-    /// (FR-069, ADR 0024 item 4).
+    /// (FR-069, ADR 0024 item 4). Then it deletes the local credentials of
+    /// its workspace the server does not list, before the loop's first look,
+    /// so that no add of this helper saves anything while it does
+    /// (`StartupCredentialSweep`).
     func run() async -> Int32 {
         removeLeftoverRunFolders()
+        _ = await StartupCredentialSweep(api: api, cleanup: cleanup, limit: timings.readLimit, log: log).run()
         let loop = RequestLoop(
             api: api, timings: timings, log: log, running: cleanup.requests,
             onUnaccepted: { [self] request, result in await resultNotAccepted(request, result) }

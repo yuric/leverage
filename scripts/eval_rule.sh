@@ -25,6 +25,10 @@
 # Orchestrator results go under results/ with the report in RESULTS.md.
 # General results go under results/general/ with the report in
 # RESULTS-general.md and a real-run ledger in runs-general.json.
+# Before any tool runs, the script renders the suite's prompt frame with the
+# runner (`LeverageRunner eval frame`, no model) and refuses, exit 2, when the
+# committed evals/<suite>/prompt-frame.txt differs: results record that file's
+# hash as prompt_frame_sha256.
 # Stand-in runs use --out and never write either ledger. A tool found signed out or at
 # its limit before the run is left out of LEVERAGE_EVAL_PROVIDERS and recorded
 # with scripts/eval_score.py not-run.
@@ -225,6 +229,21 @@ runner="$(cd "$root/mac" && LEVERAGE_ONLY=runner swift build --product LeverageR
 if [ ! -x "$runner" ]; then
   say "the runner is not at $runner"
   exit 1
+fi
+
+# The prompt frame the results will be bound to must be the one the runner
+# renders now, which is the one the product sends: no model is called. A
+# committed frame that differs means the product's prompt changed, and
+# results made with this run would be bound to a frame that no longer holds.
+if ! "$runner" eval frame --suite "$suite_name" >"$work/prompt-frame.txt" 2>"$work/frame.log"; then
+  cat "$work/frame.log" >&2
+  say "the runner could not render the prompt frame"
+  exit 1
+fi
+if ! cmp -s "$work/prompt-frame.txt" "$suite/prompt-frame.txt"; then
+  refuse "evals/$suite_name/prompt-frame.txt is not what the runner renders now. Write it with" \
+    "'LeverageRunner eval frame --suite $suite_name', commit it, and run the suite again: every result recorded" \
+    "with another frame is stale and counts as not meeting the bar until it is rerun"
 fi
 
 # The runner's environment: the switch of this path and nothing else of

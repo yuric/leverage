@@ -13,7 +13,9 @@ Swift contract in the copy, and runs the checks the guide lists:
   2. runner:  builds the runner lane (LEVERAGE_ONLY=runner) in the copy, on
               Linux in CI, and runs the conformance suites (DetectorFixtureTests,
               OpenCodeTranslationTests, ...), whose cases are parameterised over
-              every provider, and counts that each ran a case for the new one;
+              every provider, and counts that each ran a case for the new one,
+              from the event stream Swift Testing writes to a file (SwiftPM's
+              console relay can drop lines, swift-package-manager#10636);
   3. run:     the same suites include one stand-in opencode run of every token
               provider to an answer through ProcessToolDriver.
 
@@ -415,28 +417,57 @@ def python_checks(root, quick):
         command(["python3", "-I", *check], root)
 
 
-def swift(root, scratch, lane, filter_):
+def swift(root, scratch, lane, filter_, events):
+    """Builds the lane and runs the filtered tests; Swift Testing writes its
+    events to the file `events` itself."""
     env = dict(os.environ, LEVERAGE_ONLY=lane)
     mac = root / "mac"
     extra = ["--scratch-path", str(scratch)] if scratch else []
     command(["swift", "build", "--build-tests", *extra], mac, env=env,
             label=f"LEVERAGE_ONLY={lane} swift build --build-tests")
-    output = command(["swift", "test", "--skip-build", *extra, "--filter", filter_], mac, env=env,
-                     label=f"LEVERAGE_ONLY={lane} swift test --filter '{filter_}'")
-    return output
+    command(["swift", "test", "--skip-build", *extra, "--filter", filter_,
+             "--event-stream-output-path", str(events), "--event-stream-version", "0"], mac, env=env,
+            label=f"LEVERAGE_ONLY={lane} swift test --filter '{filter_}' --event-stream-output-path {events}")
+
+
+def event_messages(text):
+    """The message lines of each kind of event in a Swift Testing event stream
+    (JSON Lines, version 0), keyed by kind."""
+    messages = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        if record.get("kind") != "event":
+            continue
+        payload = record["payload"]
+        messages.setdefault(payload["kind"], []).extend(
+            message.get("text", "") for message in payload.get("messages", []))
+    return messages
 
 
 def conformance(root, scratch):
     """Builds the runner lane and runs the conformance suites and the stand-in
-    run of every token provider; asserts the new provider was among them."""
+    run of every token provider; asserts the new provider was among them.
+
+    The cases are counted from the event stream the test binary writes, not
+    from the console: SwiftPM 6.4 relays the binary's output in 4096-byte
+    reads and drops, silently, any read that splits a UTF-8 character
+    (swift-package-manager#10636), and Swift Testing's lines start with one."""
     filter_ = "DetectorFixtureTests|OpenCodeTranslationTests|ProviderTokenChannelTests|RunConfigurationSplitTests"
-    output = swift(root, scratch, "runner", filter_)
-    if "Test run with 0 tests" in output or "passed" not in output:
+    events = (root / "conformance-events.jsonl").resolve()
+    events.unlink(missing_ok=True)
+    swift(root, scratch, "runner", filter_, events)
+    if not events.exists():
+        raise Failure(f"swift test wrote no event stream to {events}")
+    messages = event_messages(events.read_text(encoding="utf-8"))
+    if not messages.get("testStarted"):
         raise Failure("the conformance suites ran no test")
-    # Swift Testing prints a line when each parameterised case starts, naming
-    # its argument; a failed case then fails the run. The suites' arguments
-    # print as "opencode on <provider>", as a reply file's path, and as the
-    # Swift case name of the provider.
+    # Swift Testing records an event when each parameterised case starts,
+    # whose message names its argument; a failed case fails `swift test`. The
+    # suites' arguments print as "opencode on <provider>", as a reply file's
+    # path, and as the Swift case name of the provider.
+    started = messages.get("testCaseStarted", [])
     case = re.sub(r"_(\w)", lambda match: match.group(1).upper(), PROVIDER)
     wanted = (
         ("each login has a limit", f"opencode on {PROVIDER}"),
@@ -445,7 +476,7 @@ def conformance(root, scratch):
         ("every token provider's build", f".{case} "),
     )
     for test, argument in wanted:
-        if not any(test in line and argument in line and "started" in line for line in output.splitlines()):
+        if not any(test in line and argument in line for line in started):
             raise Failure(f"'{test}' ran no case for {PROVIDER} (looked for {argument})")
     print(f"\n{PROVIDER}: the detector fixtures, the rules, the reply files and the stand-in run each ran a case")
 

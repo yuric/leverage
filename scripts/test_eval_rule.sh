@@ -34,6 +34,8 @@ cp "$root/scripts/make_env.py" "$repo/scripts/make_env.py"
 : >"$repo/.env"
 printf '{}\n' >"$repo/evals/specific-details/bar.json"
 printf '{}\n' >"$repo/evals/specific-details/cases/only.json"
+printf 'A made-up prompt frame.\n' >"$repo/evals/specific-details/prompt-frame.txt"
+printf 'Another made-up prompt frame.\n' >"$approval/prompt-frame.txt"
 printf '{}\n' >"$approval/bar.json"
 printf '{"id":"main-example"}\n' >"$approval/cases/only.json"
 printf '{"id":"held-example"}\n' >"$approval/held_out/only.json"
@@ -143,6 +145,17 @@ fi
 EOF
 cat >"$shims/LeverageRunner" <<EOF
 #!/bin/sh
+case " \$* " in
+  " eval frame "*)
+    echo "runner frame \$4" >>"$called"
+    if [ "\${EVAL_TEST_FRAME:-}" = changed ]; then
+      echo 'The product now renders a different prompt.'
+    else
+      cat "$repo/evals/\$4/prompt-frame.txt"
+    fi
+    exit 0
+    ;;
+esac
 case " \$* " in *" --mode general "*) echo 'runner mode general' >>"$called" ;; esac
 case " \$* " in
   *" --resolve-only "*)
@@ -428,6 +441,40 @@ check_real_run() {
     printf '%s\n' "$output" | sed 's/^/      /'
   fi
 }
+
+# A committed frame that is not what the runner renders now: no run starts,
+# and no budget is reserved, whichever path it is.
+check_stale_frame() {
+  local name=$1 suite=$2
+  shift 2
+  local arguments=()
+  if [ -z "${LEVERAGE_EVAL_REAL_PATH:-}" ]; then arguments=(--out "$work/out"); fi
+  cases=$((cases + 1))
+  : >"$called"
+  : >"$work/scoring"
+  rm -rf "$work/out"
+  local status=0 output problems=()
+  output=$(env -i PATH="$shims:$system_path" HOME="$work/home" TMPDIR="$work/tmp" EVAL_TEST_FRAME=changed \
+    LEVERAGE_EVAL="$suite" "$@" bash "$script" "$suite" ${arguments[@]+"${arguments[@]}"} 2>&1) || status=$?
+  if [ "$status" -ne 2 ]; then problems+=("exit $status, not 2"); fi
+  if [[ "$output" != *"refused"*"prompt-frame.txt"* ]]; then problems+=("did not name the stale prompt-frame.txt"); fi
+  if [ "$(sed -n '/^runner frame /p' "$called")" != "runner frame $suite" ]; then problems+=("did not render the frame"); fi
+  if grep -q -e '^runner resolve ' -e '^runner run ' -e '^docker ' "$called"; then problems+=("went on to resolve or run"); fi
+  if grep -q -e '^runs-add ' "$work/scoring"; then problems+=("reserved budget"); fi
+  if [ -e "$work/out" ] || [ -d "$repo/evals/$suite/.eval-run.lock" ]; then problems+=("left output or the lock"); fi
+  if [ ${#problems[@]} -eq 0 ]; then
+    printf 'ok    %s\n' "$name"
+  else
+    failures=$((failures + 1))
+    printf 'FAIL  %s: %s\n' "$name" "${problems[*]}"
+    printf '%s\n' "$output" | sed 's/^/      /'
+  fi
+}
+
+check_stale_frame "a stale committed frame refuses a stand-in run" specific-details \
+  "LEVERAGE_TOOL_DIR=$standins/bin" LEVERAGE_EVAL_PROVIDERS=codex
+LEVERAGE_EVAL_REAL_PATH=1 check_stale_frame "a stale committed frame refuses a real-mode run before it reserves budget" \
+  approves-actions LEVERAGE_EVAL_REAL=1
 
 check_frozen cases held-out
 check_frozen held_out main

@@ -1210,6 +1210,21 @@ order is in [docs/analytics/PRD.md](../../docs/analytics/PRD.md#build-order).
   `inbox_items` on `(workspace_id, opened_at)`. It adds no table, event,
   step kind, hold reason, command or Needs you item.
 
+## What the start-up credential sweep added
+
+The owner's answer of 2026-12-03, "Yes, with guards", recorded in
+[docs/IMPLEMENTATION.md](../../docs/IMPLEMENTATION.md): at start-up the
+helper deletes a local token or account folder the server does not list.
+
+- The registry and `openapi.json` gain the helper read
+  `list_helper_credentials` (`GET /v1/helper/credentials`, caller
+  `helper`, command `read`, tag `helper`, security `helperBearer`). It
+  answers `HelperCredentialList`: the `workspace_id` the helper's token
+  belongs to and the `credential_ids` of every `credentials` row of that
+  workspace, an Add still running included, in id order. Ids only. It
+  writes no event and no commands row.
+- It adds no table, event, command, hold reason or Needs you item.
+
 ## What Directing agents adds
 
 [Milestone 8](../../docs/PRD.md#directing-agents) extends the contract for

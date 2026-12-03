@@ -102,3 +102,18 @@ two ledgers share six full main runs and 240 tool runs per model, with
 720 tool runs in all. Each main run has up to 36 tool runs, including
 up to six second tries. The held-out limits stay at one run per model
 with up to 12 tool runs, including up to two second tries.
+
+## 2026-12-03 prompt frame update
+
+The owner decided that eval results are bound to the rendered check and
+approval prompt frame. Each suite holds `prompt-frame.txt`, the prompt the
+runner's `JobPrompts` renders with the case's text and the shipped wording
+as placeholders (`LeverageRunner eval frame --suite <suite>`, no model
+call). Each result of a run records its SHA-256 as `prompt_frame_sha256`.
+`scripts/eval_rule.sh` refuses to start when the committed file is not what
+the runner renders, the Swift test `EvalFrameTests` fails the same way in
+CI, and `scripts/check_evals.py` fails a run whose recorded hash is not the
+committed file's: that result is stale and counts as not meeting the bar
+until the suite is run again. This replaces the consequence above that a
+change to the prompt's frame does not fail CI. The parser and a tool's
+check-mode flags are still outside the check.
