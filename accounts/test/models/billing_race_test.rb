@@ -179,11 +179,11 @@ class BillingRaceTest < ActiveSupport::TestCase
     assert_equal({ status: "active", plan: "plus", renews_on: "2027-01-15T00:00:00Z" }, row.state.except(:payment_method))
   end
 
-  # A deploy turns billing off for the previous release's tasks before the
-  # new ones start (infra/accounts/README.md, "Releases that change billing
-  # writes"), because of the next two tests: this release sees a write of
-  # the previous one in one order only, and nothing in the database can
-  # stop the previous release from saving a read it made too early.
+  # A deploy stops the previous release's tasks before the new ones start
+  # (infra/accounts/README.md, "Releases that change billing writes"),
+  # because of the next two tests: this release sees a write of the
+  # previous one in one order only, and nothing in the database can stop
+  # the previous release from saving a read it made too early.
   test "a write by the previous release's code during this release's slow read is seen, and Stripe is read again" do
     StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
     started = Queue.new
@@ -229,30 +229,6 @@ class BillingRaceTest < ActiveSupport::TestCase
     # The hazard itself, which only a deploy without the overlap prevents.
     assert_not fresh { Subscription.find_by!(user: @user).cancel_at_period_end },
       "the previous release no longer overwrites: the deploy steps may be out of date"
-  end
-
-  test "with billing off, as a deploy leaves the previous release's tasks, its code reads and writes nothing" do
-    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
-    attempt = CheckoutAttempt.create!(user: @user, livemode: false, plan: "plus", stripe_session_id: "cs_test_1",
-      expires_at: 1.day.from_now)
-    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(status: "canceled"))
-    Billing::Webhook.handle(stripe_event("customer.subscription.updated"))
-    before = fresh { [Subscription.find_by!(user: @user).attributes, attempt.reload.attributes] }
-    WebMock.reset!
-
-    # EnableBilling=false gives the web task neither Stripe secret.
-    StripeStub.environment.each_key { |name| ENV.delete(name) }
-    [
-      -> { PreviousRelease::Billing::Sync.subscription!("sub_test_1") },
-      -> { PreviousRelease::Billing::Sync.checkout_session!("cs_test_1") },
-      -> { PreviousRelease::Billing::Sync.invoice!("in_test_1") },
-      -> { PreviousRelease::Billing::Checkout.open(User.find(@user.id), "plus") },
-      -> { PreviousRelease::Billing::Checkout.cancel(User.find(@user.id)) },
-      -> { PreviousRelease::Billing::Checkout.close(User.find(@user.id)) }
-    ].each { |call| assert_raises(Billing::NotConfigured, &call) }
-
-    assert_not_requested :any, /stripe\.com/
-    assert_equal before, fresh { [Subscription.find_by!(user: @user).attributes, attempt.reload.attributes] }
   end
 
   test "a slow read of one subscription never restores it after another subscription replaced the snapshot" do
@@ -362,6 +338,51 @@ class BillingRaceTest < ActiveSupport::TestCase
     assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", Billing::Checkout.open(User.find(@user.id), "plus").url
     assert_equal [request.idempotency_key], stripe_sessions.sent.map(&:first)
     assert_equal 0, fresh { CheckoutRequest.where(user: @user).count }
+  end
+
+  test "two Checkout calls at once for different plans leave the later choice open, and the earlier call undoes nothing" do
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    stripe_sessions
+    placed = Queue.new
+    release = Queue.new
+    earlier = nil
+    # The earlier call stops once its request is committed, before it
+    # asks Stripe: the later call runs whole in that gap.
+    wait = -> { take(release, "the test to let the earlier call go on") }
+    pause = lambda do |_request|
+      next unless Thread.current == earlier
+
+      placed << true
+      wait.call
+    end
+    CheckoutRequest.after_commit(pause, on: :create)
+
+    started = Queue.new
+    earlier = Thread.new do
+      take(started, "the test to start the earlier call")
+      ActiveRecord::Base.connection_pool.with_connection { Billing::Checkout.open(User.find(@user.id), "plus") }
+    rescue Billing::Checkout::Busy => error
+      error
+    end
+    started << true
+    begin
+      take(placed, "the earlier call to commit its request")
+      later = Billing::Checkout.open(User.find(@user.id), "pro")
+      assert_equal ["https://checkout.stripe.com/c/pay/cs_test_2", "pro"], [later.url, later.plan]
+    ensure
+      release << true
+    end
+
+    assert_kind_of Billing::Checkout::Busy, finish(earlier)
+    # The earlier request's session was learned and expired by the later
+    # call; the later call's session is the one left, and it is open.
+    assert_equal({ "cs_test_1" => %w[plus expired], "cs_test_2" => %w[pro open] },
+      stripe_sessions.created.transform_values { |session| [session.dig(:metadata, "plan"), session[:status]] })
+    assert_equal [%w[cs_test_1 expired], %w[cs_test_2 open]],
+      fresh { CheckoutAttempt.where(user: @user).order(:id).pluck(:stripe_session_id, :status) }
+    assert_equal 0, fresh { CheckoutRequest.where(user: @user).count }
+  ensure
+    CheckoutRequest.reset_callbacks(:commit)
   end
 
   test "deletion's close and a Checkout call that send one request at once record its one session once" do

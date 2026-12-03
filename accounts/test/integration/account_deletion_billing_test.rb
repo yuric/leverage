@@ -154,6 +154,26 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert_equal request.id, CheckoutRequest.sole.id
   end
 
+  # Without its Stripe key the service reads as the sandbox. A live
+  # Checkout the owner could still pay must stop the deletion all the same.
+  test "with neither Stripe secret, a live open Checkout or Checkout request refuses the deletion as retryable" do
+    customer = StripeCustomer.create!(user: @user, livemode: true, customer_id: "cus_live_1")
+    StripeStub.environment.each_key { |name| ENV.delete(name) }
+    [
+      -> { CheckoutAttempt.create!(user: @user, livemode: true, plan: "pro", stripe_session_id: "cs_live_1", expires_at: 1.day.from_now) },
+      -> { CheckoutRequest.create!(id: SecureRandom.uuid, user: @user, livemode: true, plan: "pro", params: { customer: customer.customer_id }) }
+    ].each do |open_live_checkout|
+      row = open_live_checkout.call
+      delete_natively
+      assert_response :service_unavailable
+      assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+      assert User.exists?(@user.id)
+      assert_equal 1, StripeCustomer.count
+      assert_not_requested :any, /stripe\.com/
+      row.destroy!
+    end
+  end
+
   test "a Stripe failure while expiring the Checkout refuses the deletion with a retryable error and changes nothing" do
     open_checkout
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1"))

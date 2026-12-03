@@ -76,10 +76,13 @@ module StripeStub
     # one run after Stripe handled it and before its answer leaves: either
     # may raise, as a network that fails before or after the request.
     attr_accessor :before_arrival, :before_answer
-    # Prices Stripe refuses, and whether it refuses a key it has answered
-    # instead of answering it again.
+    # Prices Stripe refuses, and what it answers a key it has answered
+    # before instead of answering the same again: a refusal (true) or the
+    # failure it kept for the key (500).
     attr_reader :archived
     attr_accessor :refuse_replays
+    # Raised by the list of sessions while set, as a network that is down.
+    attr_accessor :list_failure
 
     def initialize(test)
       @test = test
@@ -116,6 +119,7 @@ module StripeStub
       @sent << [key, form]
       saved = @answers[key]
       return [400, { error: REPLAY_REFUSED }] if saved && saved.first != form
+      return [500, { error: { type: "api_error", message: "made-up failure kept for the key" } }] if saved && refuse_replays == 500
       return [400, { error: { type: "invalid_request_error", message: "made-up refusal of a key already answered" } }] if saved && refuse_replays
       return saved.last if saved
 
@@ -130,6 +134,8 @@ module StripeStub
     end
 
     def list(request)
+      raise list_failure if list_failure
+
       query = Rack::Utils.parse_nested_query(request.uri.query)
       data = @created.values.select { |session| session[:customer] == query["customer"] && session[:created] >= query.dig("created", "gte").to_i }
       { object: "list", data: data, has_more: false, url: "/v1/checkout/sessions" }

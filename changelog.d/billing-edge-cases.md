@@ -9,7 +9,14 @@
 - A Checkout whose answer from Stripe was lost, or whose handling stopped
   before the answer was recorded, is asked for again exactly as it was
   first sent, so Stripe answers the session it already created instead of
-  creating a second one, also after an admin changed the plan's Price.
+  creating a second one. A Checkout made before an admin changed the
+  plan's Price is expired, and the owner's Checkout opens at the Price
+  they confirmed.
+- Choosing two different plans at the same moment leaves the later
+  choice's Checkout open instead of an error.
+- An account with a live Checkout open is no longer deleted while the
+  service runs without its Stripe key, and the subscription read then
+  fails instead of answering that there is no subscription.
 - The account service now sends the currency of a declined payment with
   its amount. Showing amounts in a currency without minor units correctly
   on the Mac is a separate change.

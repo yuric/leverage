@@ -19,12 +19,13 @@ module Billing
     Refused = Data.define(:error)
 
     # The steps one call may take. Opening a plan while a session of another
-    # plan is open takes three; more means other calls for the same owner
-    # kept changing the state in between.
+    # plan is open takes three.
     STEPS = 6
 
-    # The owner's other Checkout calls changed the state under each of the
-    # STEPS steps. Everything written is committed and true.
+    # Another Checkout call of the same owner changed the state after this
+    # one made its request, or under each of the STEPS steps. The later
+    # choice stands: this call undoes nothing of it. Everything written is
+    # committed and true, and the app's next call goes on from it.
     class Busy < StandardError; end
 
     class << self
@@ -36,6 +37,7 @@ module Billing
           case outcome = user.with_lock { open_step(user, plan, placed) }
           when Placed then placed = outcome.id
           when Refused then raise outcome.error
+          when :contended then raise Busy, "another Checkout call changed the owner's Checkout"
           when :again then next
           else return outcome
           end
@@ -62,16 +64,22 @@ module Billing
       end
 
       # Whether Stripe holds, or may hold, a session of the owner's that
-      # could still be paid.
+      # could still be paid. A live one counts whatever environment the
+      # service runs in, as a live subscription does: without its Stripe key
+      # the service reads as the sandbox and could not expire it.
       def unsettled?(user)
-        CheckoutAttempt.open_for(user).present? || CheckoutRequest.pending_for(user).present?
+        environments = [true, Billing.livemode?].uniq
+        [CheckoutAttempt.where(status: "open"), CheckoutRequest].any? { |rows| rows.exists?(user_id: user.id, livemode: environments) }
       end
 
       private
 
       # The open attempt comes before a request. They exist together only
       # after the previous release, which never reads requests, ran in
-      # between.
+      # between. Once this call has placed its request, it replaces
+      # nothing: a session of another plan, or a request that is not its
+      # own, is a later choice of the owner's, and the call answers
+      # :contended instead of undoing it.
       def open_step(user, plan, placed)
         return :subscribed if Subscription.for(user)&.ongoing?
 
@@ -80,11 +88,16 @@ module Billing
           session = settle(attempt)
           return :subscribed if attempt.status == "complete"
           return opened(attempt, session) if attempt.status == "open" && attempt.plan == plan
+          return :contended if attempt.status == "open" && placed
           return :subscribed if attempt.status == "open" && expire(attempt) == :complete
         end
 
         request = CheckoutRequest.pending_for(user)
+        return :contended if placed && request&.id != placed
+
         if request
+          return withdraw(request) if superseded?(request)
+
           attempt, answer = send_request(request)
           # Stripe answers a request sent before with what it answered
           # then, so the next step reads the session as it is now.
@@ -94,6 +107,28 @@ module Billing
         end
 
         Placed.new(CheckoutRequest.place!(user, plan, StripeCustomer.ensure!(user)).id)
+      end
+
+      # Whether the request's plan has moved to another Price since. The
+      # owner who opens Checkout now confirmed the plan at its Price now,
+      # so such a request is never sent to open a session.
+      def superseded?(request)
+        request.params.dig("line_items", 0, "price") != Billing.price_for(request.plan)
+      end
+
+      # Takes a superseded request out of the way without asking Stripe to
+      # create anything at its Price: a session Stripe lists for it is
+      # recorded and expired, and with none listed the request is removed.
+      # The next step goes on from there.
+      def withdraw(request)
+        session = session_of(request)
+        if session
+          attempt = adopt(request, session)
+          return :subscribed if attempt.status == "open" && expire(attempt) == :complete
+        else
+          remove(request)
+        end
+        :again
       end
 
       # Expires the open attempt, and learns the session of a request so
@@ -115,19 +150,27 @@ module Billing
 
       # Asks Stripe for the request's session, with the request's own
       # parameters and key, and records it as the owner's open attempt.
-      # Returns the attempt and the session, or nil and Stripe's error once
-      # Stripe has both refused the request and listed no session of it:
-      # the request is then removed. Any other failure is raised with the
-      # request kept, since Stripe may hold its session.
+      # Returns the attempt and the session. When Stripe answers anything
+      # else, or nothing, its list of the Customer's sessions decides: a
+      # session of this request is recorded all the same, since Stripe may
+      # go on giving a key the failure it first answered. With none
+      # listed, a refusal (a 400 or 404) removes the request and returns
+      # nil and the error; any other failure is raised with the request
+      # kept, since Stripe may yet create its session.
       def send_request(request)
         session = Billing.client.v1.checkout.sessions.create(request.params, { idempotency_key: request.idempotency_key })
         [adopt(request, session), session]
-      rescue Stripe::InvalidRequestError, Stripe::IdempotencyError => error
+      rescue Stripe::StripeError => error
         session = session_of(request)
         return [adopt(request, session), session] if session
+        raise error unless error.is_a?(Stripe::InvalidRequestError) || error.is_a?(Stripe::IdempotencyError)
 
-        locked(request) { CheckoutRequest.where(id: request.id).delete_all }
+        remove(request)
         [nil, error]
+      end
+
+      def remove(request)
+        locked(request) { CheckoutRequest.where(id: request.id).delete_all }
       end
 
       # The session Stripe holds for the request, or nil: the Customer's

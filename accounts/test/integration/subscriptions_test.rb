@@ -307,13 +307,15 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
   end
 
   # Every reply to the first app request is lost after Stripe created the
-  # session, so the request answers 502 with its Checkout request kept.
+  # session, and its list cannot be read either, so the request answers
+  # 502 with its Checkout request kept.
   def lose_a_checkout(plan = "plus")
     stub_stripe(:post, "/customers", customer_object)
     stripe_sessions.before_answer = -> { raise Net::ReadTimeout }
+    stripe_sessions.list_failure = Net::ReadTimeout
     json_post "/subscription/checkout", { plan: plan }
     assert_response :bad_gateway
-    stripe_sessions.before_answer = nil
+    stripe_sessions.before_answer = stripe_sessions.list_failure = nil
     assert_equal ["cs_test_1"], stripe_sessions.created.keys
     assert_equal 0, CheckoutAttempt.count
     CheckoutRequest.sole
@@ -339,20 +341,107 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_equal 0, CheckoutRequest.count
   end
 
-  test "a lost Checkout is asked for again at the Price it was made with after an admin changed the plan's Price" do
+  test "a Checkout whose every reply was lost is recorded in the same call when Stripe lists its session" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions.before_answer = -> { raise Net::ReadTimeout }
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
+    assert_equal [%w[open cs_test_1]], CheckoutAttempt.pluck(:status, :stripe_session_id)
+    assert_equal 0, CheckoutRequest.count
+  end
+
+  test "a lost Checkout whose key Stripe keeps answering with a failure is recorded from Stripe's list" do
     lose_a_checkout
+    stripe_sessions.refuse_replays = 500
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
+    assert_equal ["cs_test_1"], stripe_sessions.created.keys
+    assert_equal [%w[open cs_test_1]], CheckoutAttempt.pluck(:status, :stripe_session_id)
+    assert_equal 0, CheckoutRequest.count
+
+    # Cancel meets the same kept failure for another lost Checkout.
+    CheckoutAttempt.delete_all
+    request = CheckoutRequest.place!(@user, "pro", StripeCustomer.for(@user))
+    stub_stripe(:post, "/checkout/sessions", { error: { type: "api_error", message: "made-up failure kept for the key" } }, status: 500)
+    delete "/subscription/checkout", headers: auth
+    assert_response :bad_gateway
+    assert_equal request.id, CheckoutRequest.sole.id, "a request Stripe failed and listed no session of was removed"
+  end
+
+  test "a lost Checkout made at a Price the plan has left is expired, and the owner's Checkout opens at the plan's Price now" do
+    lose_a_checkout
+    # The admin lowered the price: a new Price, the former one still active.
+    Plan.find_by!(key: "plus").update!(stripe_price_id: "price_test_plus_2")
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_2", response.parsed_body.dig("checkout", "url")
+    assert_equal [[StripeStub::PRICES["plus"], "expired"], %w[price_test_plus_2 open]],
+      stripe_sessions.created.values.map { |session| session.values_at(:price, :status) }
+    assert_equal [%w[expired cs_test_1], %w[open cs_test_2]], CheckoutAttempt.order(:id).pluck(:status, :stripe_session_id)
+    assert_equal 0, CheckoutRequest.count
+  end
+
+  test "a Checkout that never reached Stripe is not sent at a Price the plan has left, though Stripe would still take it" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions.before_arrival = -> { raise Net::OpenTimeout }
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :bad_gateway
+    stripe_sessions.before_arrival = nil
+    first = CheckoutRequest.sole
     Plan.find_by!(key: "plus").update!(stripe_price_id: "price_test_plus_2")
 
     json_post "/subscription/checkout", { plan: "plus" }
     assert_response :created
     assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
-    assert_one_request_sent times: Stripe.max_network_retries + 2
-    assert_equal [StripeStub::PRICES["plus"]], stripe_sessions.prices
+    assert_equal ["price_test_plus_2"], stripe_sessions.prices
+    assert_not_includes stripe_sessions.sent.map(&:first), first.idempotency_key
     assert_equal [%w[open cs_test_1]], CheckoutAttempt.pluck(:status, :stripe_session_id)
     assert_equal 0, CheckoutRequest.count
   end
 
-  test "a Checkout that never reached Stripe and is refused at its old Price is removed once Stripe lists no session, and made again" do
+  test "a superseded Checkout request stays while Stripe cannot list the Customer's sessions" do
+    request = lose_a_checkout
+    Plan.find_by!(key: "plus").update!(stripe_price_id: "price_test_plus_2")
+    stripe_sessions.list_failure = Net::ReadTimeout
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :bad_gateway
+    assert_equal request.id, CheckoutRequest.sole.id
+    assert_equal ["cs_test_1"], stripe_sessions.created.keys
+  end
+
+  test "a Checkout call that another call of the owner overtook answers 503 to try again" do
+    Billing::Checkout.singleton_class.alias_method :open_as_written, :open
+    Billing::Checkout.define_singleton_method(:open) { |*| raise Billing::Checkout::Busy }
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :service_unavailable
+    assert_equal ["Subscriptions are not available right now.", "1"],
+      [response.parsed_body.fetch("error"), response.headers["Retry-After"]]
+  ensure
+    Billing::Checkout.singleton_class.alias_method :open, :open_as_written
+    Billing::Checkout.singleton_class.remove_method :open_as_written
+  end
+
+  test "without the Stripe key the read answers 503 for an owner with a live Customer, and none only for one without" do
+    ENV.delete("STRIPE_SECRET_KEY")
+    get "/subscription", headers: auth
+    assert_response :success
+    assert_equal "none", response.parsed_body.dig("subscription", "status")
+
+    StripeCustomer.create!(user: @user, livemode: true, customer_id: "cus_live_1")
+    Subscription.create!(user: @user, livemode: true, stripe_subscription_id: "sub_live_1", stripe_created_at: Time.current,
+      plan: "plus", status: "past_due", failed_invoice_id: "in_live_1", failed_amount_cents: 2000, failed_currency: "usd",
+      first_failed_at: 1.day.ago, payment_due_by: 13.days.from_now)
+    get "/subscription", headers: auth
+    assert_response :service_unavailable
+    assert_nil response.parsed_body["subscription"]
+  end
+
+  test "a Checkout that never reached Stripe and is for a Price Stripe has archived is removed once Stripe lists no session, and made again" do
     stub_stripe(:post, "/customers", customer_object)
     stripe_sessions.before_arrival = -> { raise Net::OpenTimeout }
     json_post "/subscription/checkout", { plan: "plus" }
@@ -367,10 +456,8 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     json_post "/subscription/checkout", { plan: "plus" }
     assert_response :created
     assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
-    assert_requested :get, %r{/checkout/sessions\?.*customer=cus_test_1}, times: 1
-    assert_equal [first.idempotency_key, StripeStub::PRICES["plus"]],
-      [stripe_sessions.sent.first.first, stripe_sessions.sent.first.last.dig("line_items", "0", "price")]
-    assert_not_equal first.idempotency_key, stripe_sessions.sent.last.first
+    assert_requested :get, %r{/checkout/sessions\?.*customer=cus_test_1}, at_least_times: 1
+    assert_not_includes stripe_sessions.sent.map(&:first), first.idempotency_key
     assert_equal ["price_test_plus_2"], stripe_sessions.prices
     assert_equal [%w[open cs_test_1]], CheckoutAttempt.pluck(:status, :stripe_session_id)
     assert_equal 0, CheckoutRequest.count

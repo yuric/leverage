@@ -15,8 +15,9 @@ class BillingRollbackTest < ActiveSupport::TestCase
     # and every answer was lost: the request is kept, and no response
     # carried the session's URL.
     stripe_sessions.before_answer = -> { raise Net::ReadTimeout }
+    stripe_sessions.list_failure = Net::ReadTimeout
     assert_raises(Stripe::APIConnectionError) { Billing::Checkout.open(@user, "plus") }
-    stripe_sessions.before_answer = nil
+    stripe_sessions.before_answer = stripe_sessions.list_failure = nil
     @request = CheckoutRequest.sole
     assert_equal ["cs_test_1"], stripe_sessions.created.keys
     assert_equal 0, CheckoutAttempt.count

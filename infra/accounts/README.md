@@ -225,7 +225,9 @@ and never put a live key in a test.
    [billing handoff](../../docs/subscription/billing-handoff.md#owner-decisions-and-sandbox-acceptance).
 
 To turn billing off, update the stack with `EnableBilling=false`. Stored
-subscription rows stay.
+subscription rows stay. Do not do this once the service runs on a live
+key: without the key it reads as the sandbox, so a live subscription and
+a live open Checkout are out of its sight.
 
 Two more service stack parameters belong to billing, both empty by
 default:
@@ -271,65 +273,69 @@ Step 9 of the provisioning order runs the previous release's web task
 beside the new one until the new one is healthy (`MinimumHealthyPercent`
 100). The release that adds `subscriptions.sync_version` and
 `checkout_requests` must not be deployed that way, and neither must a
-rollback from it: the release before it saves whatever it read from Stripe
-without looking at what was written since, so its task, beside a new one,
-can put back a subscription state the new one has just replaced, such as
-active over a cancellation. Nothing in the database can stop that code,
-so these steps leave it nothing to write: its tasks run with billing off
-while the new ones start. Use them for that release, for a rollback to a
-release before it, and for any later release whose notes say it changes
-how `subscriptions`, `checkout_attempts` or `checkout_requests` are
-written. Two releases that both have `sync_version` and
-`checkout_requests` deploy as in step 9.
+rollback from it to the release before. That earlier release saves
+whatever it read from Stripe without looking at what was written since,
+so its task, beside a new one, can put back a subscription state the new
+one has just replaced, such as active over a cancellation. Nothing in the
+database can stop that code, and it has no pause it honors:
+`EnableBilling=false` is not one, because without the Stripe key it
+reads as the sandbox, deletes an account that has a live Checkout open,
+and answers `none` for a live subscription, which the Mac app keeps as
+the truth. So for these two moves the account service is stopped: no
+task of one release runs while a task of the other does. Use the steps
+below for that release, for a rollback from it to a release before it,
+and for any later release whose notes say it changes how
+`subscriptions`, `checkout_attempts` or `checkout_requests` are written.
+Two releases that both have `sync_version` and `checkout_requests`
+deploy as in step 9.
 
-While billing is off the account service keeps serving. The app's billing
-calls answer 503, which the Mac shows as subscriptions not being
-available, and the webhook answers 503, so Stripe keeps each event and
-delivers it again. A payment made in that time is recorded when its event
-is delivered again. An account with an open Checkout cannot be deleted
-until billing is back on. Keep the time short.
+This is a full outage of the account service, of a few minutes: two
+stack updates and the migration. The website, sign-in, account pages,
+the admin page and every billing call answer 503 from the load balancer,
+and account mail waits for the worker. A Mac that is signed in keeps working
+within its offline lease, and it keeps the subscription it last read,
+since a read that fails changes nothing on the Mac. Stripe gets 503 for
+its events and delivers each again. Nothing is lost: a payment made in
+that time is recorded when its event is delivered again. The
+availability alarms do not exist at `DesiredCount=0`;
+`leverage-accounts-load-balancer-5xx` may fire and clears afterwards.
 
 The check named in the steps is:
 
 ```sh
 aws --profile "$AWS_PROFILE" --region us-east-1 ecs describe-services \
-  --cluster leverage-accounts-production --services leverage-accounts-web \
-  --query 'services[0].[length(deployments), runningCount]' --output text
-curl -s -o /dev/null -w '%{http_code}\n' -X POST https://accounts.ageoflever.com/stripe/webhook
+  --cluster leverage-accounts-production \
+  --services leverage-accounts-web leverage-accounts-worker \
+  --query 'services[].[serviceName, length(deployments), runningCount]' --output text
 ```
-
-The first line it prints must be `1 1`: one deployment and one running
-task, so no task of the earlier configuration serves. The second is `503`
-with billing off, and `400` with billing on, where the request fails only
-for its missing signature. After a `1 1`, wait one minute before the next
-step: a task that is stopping may still finish a request until its stop
-timeout, which the template leaves at the default of 30 seconds.
 
 To deploy:
 
-1. Update the service stack with the serving digest and
-   `EnableBilling=false`, every other parameter as it is. Wait for the
-   update to complete. Run the check: `1 1` and `503`.
+1. Update the service stack with `DesiredCount=0`, every other parameter
+   as it is, the image digest included. Wait for the update to complete.
+   Run the check: both services show `1 0`, one deployment and no running
+   task. Then wait one minute: a task that is stopping may still finish a
+   request until its stop timeout, which the template leaves at the
+   default of 30 seconds.
 2. Run `infra/accounts/run-job.sh migrate "$candidate_digest"` and then
    `infra/accounts/run-job.sh check "$candidate_digest"`. The migrations
    only add a column and a table, which the previous release ignores.
 3. Update the service stack with the candidate digest and
-   `EnableBilling=true`. Wait for the update to complete. Run the check:
-   `1 1` and `400`. If the new task fails its health check, the stack
-   returns to step 1's tasks, the previous release with billing off:
-   repair the candidate and repeat this step, or go to step 2 of the
-   rollback.
+   `DesiredCount=1`. Wait for the update to complete. Run the check: both
+   services show `1 1`. Check `https://accounts.ageoflever.com/up`. If the
+   new task fails its health check, the stack returns to step 1's state,
+   stopped: repair the candidate and repeat this step, or start the
+   previous digest with `DesiredCount=1`.
 4. In the Stripe dashboard, open the webhook endpoint's deliveries. Each
-   event that got a 503 in steps 1 to 3 is one Stripe delivers again by
-   itself; resend it now instead of waiting. Check that none is left
-   failed.
+   event that got a 503 is one Stripe delivers again by itself; resend it
+   now instead of waiting. Check that none is left failed.
 
 To roll back to a release from before `sync_version`:
 
-1. Update the service stack with the serving digest and
-   `EnableBilling=false`. Wait, and run the check: `1 1` and `503`.
+1. Update the service stack with `DesiredCount=0`. Wait, run the check
+   (`1 0` for both), and wait one minute.
 2. Update the service stack with the previous digest and
-   `EnableBilling=true`. Wait, and run the check: `1 1` and `400`. Run no
+   `DesiredCount=1`. Wait, and run the check (`1 1` for both). Run no
    migration and no `db:rollback`: the column and the table stay, and the
    previous release ignores both.
 3. Resend the failed events as in step 4 above.
