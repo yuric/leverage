@@ -230,6 +230,29 @@ struct RunnerLoopTests {
         #expect(releases.first?.id == taskID.contractString)
     }
 
+    /// The signal is ignored until its source is registered, which happens
+    /// on another thread after `resume()` returns: a stop signal sent in
+    /// between was lost, and the runner ran on (#136). SIGUSR2, which
+    /// nothing else in this process uses, stands in for SIGTERM.
+    @Test("a stop signal sent as soon as stopOnSignals returns stops the loop (CL-23)")
+    func signalRightAfterSetup() async throws {
+        let harness = try Harness()
+        let driver = ScriptedDriver { _, _ in .block }
+        let loop = builder(harness, driver: driver)
+        harness.api.script { $0.next = { _ in NextItem(kind: .task) } }
+        let run = Task { await runToEnd(loop) }
+        #expect(await eventually { driver.runs.count == 1 })
+
+        let sources = loop.stopOnSignals([SIGUSR2])
+        defer { sources.forEach { $0.cancel() } }
+        kill(getpid(), SIGUSR2)
+
+        #expect(await eventually(within: .seconds(10)) { driver.cancelledRuns == 1 },
+                "the signal sent right after stopOnSignals returned did not stop the loop")
+        loop.stop()
+        #expect(await run.value == 0)
+    }
+
     @Test("an access answer reads the named request even with no task held, without reading a question")
     func accessAnswerNamesItsTask() async throws {
         let harness = try Harness()
