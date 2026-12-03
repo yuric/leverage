@@ -237,5 +237,29 @@ extension AppUpdateInstallerTests {
             try #require(await ShellFixtures.eventually { allowedToTerminate })
         }
     }
+
+    @Test func updateAppInstallsAndRelaunchesWithoutSparklePrompts() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let item = try await FixtureFeed().load(in: folder)
+        let offer = ReleaseUpdate(buildID: update.buildID, version: update.version, tag: update.tag,
+                                  sequence: 2, sourceRevision: 123)
+        let target = try #require(AppUpdateInstaller.Target(offer))
+
+        // The release Update App offered: both steps answer Install with no prompt, and the
+        // app may relaunch once the ready step is authorized.
+        let driver = FreshUpdateDriver(hostBundle: .main, delegate: nil)
+        var authorizations = 0
+        driver.configure(target: target) { authorizations += 1; return true }
+        var replies: [SPUUserUpdateChoice] = []
+        driver.offer(item, stage: .notDownloaded, reply: { replies.append($0) }, present: driver.presentFound)
+        try #require(await ShellFixtures.eventually { replies.count == 1 })
+        #expect(!driver.authorizedToInstall)
+        driver.showReady(toInstallAndRelaunch: { replies.append($0) })
+        try #require(await ShellFixtures.eventually { replies.count == 2 })
+        #expect(replies == [.install, .install])
+        #expect(authorizations == 2)
+        #expect(driver.authorizedToInstall)
+    }
 }
 #endif
