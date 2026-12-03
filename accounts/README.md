@@ -70,7 +70,10 @@ failures with backoff and prunes expired
 sessions, grants, gate codes and rate counters. It also delivers Lock,
 Unlock and account deletion to the hosting service's admin API as account
 states and teardown requests, written in the transaction of the change,
-and retries each until the hosting service confirms it (FR-184, FR-185). Monitor pending mail age, delivery errors
+and retries each until the hosting service confirms it (FR-184, FR-185). With billing enabled, Stripe settlement runs on its own thread so a slow
+refund leaves the mail and hosting queues available. Give the worker at
+least two database connections if overriding the default pool of five.
+Monitor pending mail age, delivery errors
 and both processes. A worker interruption immediately after SMTP acceptance
 can deliver a duplicate email.
 

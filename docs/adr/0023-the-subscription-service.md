@@ -348,7 +348,8 @@ The [subscription changes](../admin/subscription-changes.md) use reviewed
 operations in the hosted account database. A confirmation binds the user,
 environment, subscription, prices, effective time and displayed amounts.
 Stripe remains authoritative for subscription state, invoices and money
-movement. The worker reconciles outstanding revocations with Stripe.
+movement. The worker reconciles outstanding revocations with Stripe on a
+separate thread so mail and hosting requests can still be delivered.
 
 The account service records dated, attributed billing facts separately
 from the field-only admin audit and the Mac workspace event log. Historical

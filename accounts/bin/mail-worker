@@ -3,6 +3,7 @@ require_relative "../config/environment"
 
 stopping = false
 %w[TERM INT].each { |signal| Signal.trap(signal) { stopping = true } }
+settlement_worker = Billing::SettlementWorker.start { stopping } if Billing.secret_key
 next_cleanup = Time.current
 next_report = Time.current
 until stopping
@@ -25,7 +26,8 @@ until stopping
   delivered = Rails.application.executor.wrap do
     # Lock, Unlock and teardown requests to the hosting service (FR-184,
     # FR-185) are delivered as mail is, with the worker role.
-    [AccountMailRequest, AccountDeletionNotice, EmailChangeNotice, HostingRequest, SubscriptionRevocation].map(&:deliver_next).any?
+    [AccountMailRequest, AccountDeletionNotice, EmailChangeNotice, HostingRequest].map(&:deliver_next).any?
   end
   sleep 1 unless delivered
 end
+settlement_worker&.join
