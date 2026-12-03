@@ -225,9 +225,10 @@ struct PlanFeaturesTests {
         #expect(!none.isOver(.agents, count: 3))
         #expect(none.isOver(.agents, count: 4))
         #expect(!none.isOver(.chat, count: 99))
-        #expect(none.overLimit(.agents, count: 4) == 3)
-        #expect(none.overLimit(.agents, count: 3) == nil)
-        #expect(PlanEntitlements.unlimited.overLimit(.agents, count: 99) == nil)
+        // Over the count gives both numbers: how many there are and the plan's count (FR-194).
+        #expect(none.overCount(.agents, count: 4) == PlanOverCount(count: 4, limit: 3))
+        #expect(none.overCount(.agents, count: 3) == nil)
+        #expect(PlanEntitlements.unlimited.overCount(.agents, count: 99) == nil)
     }
 
     // MARK: failing open
