@@ -17,6 +17,10 @@ struct SetupAgentsScreen: View {
             }
             if let line = model.agentFailure {
                 AssistantProblem(text: line)
+                if model.agentRefusedByPlan {
+                    Button(SubscriptionCopy.seePlans.text) { model.seePlans() }
+                        .buttonStyle(.link)
+                }
             }
         } footer: {
             AssistantBackButton(model: model)

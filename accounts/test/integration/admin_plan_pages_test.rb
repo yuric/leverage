@@ -31,6 +31,20 @@ class AdminPlanPagesTest < ActionDispatch::IntegrationTest
       stripe_created_at: Time.current, plan: plan, status: status, current_period_end: 1.month.from_now)
   end
 
+  test "the list and the edit page show each plan's feature lines above its own lines, read-only" do
+    Plan.find_by!(key: "plus").update!(includes: ["Everything in Leverage", "Early access"])
+    get "/admin/plans"
+    assert_select "th", "Includes"
+    plus = css_select("tbody tr").find { |row| row.at_css("td code")&.text == "plus" }
+    assert_equal ["Up to 8 agents", "Up to 5 API tokens", "1 hosted app", "Chat and delegation", "Analytics", "Imaginarium",
+      "Everything in Leverage", "Early access"], plus.css("li").map(&:text)
+    get "/admin/plans/pro/edit"
+    assert_equal ["Unlimited agents", "Unlimited API tokens", "10 hosted apps", "Chat and delegation", "Analytics", "Imaginarium"],
+      css_select(".plan-features-lines li").map(&:text)
+    assert_select ".plan-features-lines input, .plan-features-lines textarea", 0
+    assert_select ".plan-features-lines a[href='/admin/settings']", "Settings"
+  end
+
   test "the list shows each plan in display order with its price, status and ongoing subscribers in this Stripe mode" do
     Plan.find_by!(key: "starter").update!(offered: false)
     subscriber("a@example.test", "plus")
@@ -41,7 +55,7 @@ class AdminPlanPagesTest < ActionDispatch::IntegrationTest
     get "/admin/plans"
     assert_response :success
     assert_select "nav a[href='/admin/plans'][aria-current=page]", "Plans"
-    rows = css_select("tbody tr").map { |row| row.css("td").map { |cell| cell.text.strip } }
+    rows = css_select("tbody tr").map { |row| row.css("td").map { |cell| cell.text.strip }.tap { |cells| cells.delete_at(3) } }
     assert_equal [
       ["Pro", "pro", "$100 a month", "Offered", "0", "Edit"],
       ["Starter", "starter", "$7 a month", "Retired", "1", "Edit"],
@@ -67,6 +81,8 @@ class AdminPlanPagesTest < ActionDispatch::IntegrationTest
     assert_equal %w[plan_key plan_name plan_amount_cents plan_currency plan_interval plan_includes plan_support plan_position
       plan_offered plan_stripe_price_id].sort, plan_changes.map(&:last).sort
     assert plan_changes.all? { |target, _| target.nil? }
+    assert_equal PlanFeature.where(plan_key: nil).pluck(:feature, :enabled, :max_count).sort,
+      PlanFeature.where(plan_key: "team").pluck(:feature, :enabled, :max_count).sort, "a new plan starts with No subscription's features"
     follow_redirect!
     assert_select "[role=status]", "Added the Team plan."
     assert_select "td", "€49 a month"

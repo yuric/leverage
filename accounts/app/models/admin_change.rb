@@ -6,8 +6,13 @@ class AdminChange < ApplicationRecord
   PROFILE_FIELDS = %w[first_name last_name email_address password role].freeze
   # A plan save records each changed field as plan_<field>, with no account.
   PLAN_FIELDS = Plan::FIELDS.map { |field| "plan_#{field}" }.freeze
+  # A Settings save records each changed Plan features cell as
+  # feature_<feature>@<plan key>, or @none for No subscription. The earlier
+  # live_apps_per_account stays valid for rows already recorded.
+  FEATURE_FIELD = /\Afeature_(?:#{PlanFeature::KEYS.join("|")})@(?:none|[a-z][a-z0-9_]{1,30})\z/
   validates :field, inclusion: { in: PROFILE_FIELDS + PLAN_FIELDS +
-    %w[image plan lock unlock delete live_apps_per_account open_app make_private allow_share take_down] }
+    %w[image plan lock unlock delete live_apps_per_account open_app make_private allow_share take_down] },
+    unless: -> { FEATURE_FIELD.match?(field.to_s) }
 
   def self.record!(actor, target, field)
     create!(actor_id: actor.id, target_id: target&.id, field: field)

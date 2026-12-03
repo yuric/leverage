@@ -10,6 +10,7 @@ module Admin
     TEXT_FIELDS = %w[key name stripe_price_id includes support position offered amount_cents currency].freeze
 
     before_action :find_plan, only: %i[edit update]
+    before_action :load_feature_lines, only: %i[index edit update]
 
     def index
       @plans = Plan.ordered.to_a
@@ -33,6 +34,17 @@ module Admin
     end
 
     private
+
+    # Each plan's feature lines by key, from one read of the features made
+    # when the page first asks, after it has read its plans, so a plan
+    # created in between still has its rows.
+    def load_feature_lines
+      table = nil
+      @feature_lines = Hash.new do |lines, key|
+        table ||= PlanFeature.table
+        lines[key] = PlanFeature.lines(PlanFeature.resolve(key, table))
+      end
+    end
 
     def find_plan
       @plan = Plan.find_by!(key: params[:key].to_s)
