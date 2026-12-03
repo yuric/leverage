@@ -123,12 +123,12 @@ private struct NeedsYouSolutionPresentation: ViewModifier {
     @Environment(ScreenContext.self) private var context: ScreenContext?
 
     func body(content: Content) -> some View {
-        content.sheet(item: Binding(get: { model.solutionEditor },
-                                    set: { if $0 == nil { model.dismissSolution() } })) { pick in
+        content.spotlightSheet(item: Binding(get: { model.solutionEditor },
+                                             set: { if $0 == nil { model.dismissSolution() } })) { pick in
             solutionSheet(pick)
                 .interactiveDismissDisabled(model.isBusy(pick.id) || model.contractEditor?.isBusy == true)
         }
-        .alert(NeedsYouCopy.unavailableOption.text, isPresented: Binding(
+        .spotlightAlert(NeedsYouCopy.unavailableOption.text, isPresented: Binding(
             get: { model.unavailableSolution != nil },
             set: { if !$0 { model.unavailableSolution = nil } }
         )) {

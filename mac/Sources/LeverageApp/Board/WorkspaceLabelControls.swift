@@ -39,7 +39,7 @@ struct AddTaskLabels: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button(WorkspaceLabelCopy.choose.text) { choosing = true }
-                .popover(isPresented: $choosing) {
+                .spotlightPopover(isPresented: $choosing) {
                     ScrollView {
                         WorkspaceLabelChoices(model: labels, selection: $selection)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -195,7 +195,7 @@ struct LabelManagerSheet: View {
         .disabled(model.isBusy)
         .interactiveDismissDisabled(model.isBusy)
         .task { await model.load() }
-        .confirmationDialog(
+        .spotlightConfirmationDialog(
             WorkspaceLabelCopy.removeQuestion.filled(["label": removal?.name ?? ""]),
             isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
             titleVisibility: .visible, presenting: removal

@@ -30,13 +30,12 @@ struct RosterView: View {
         )
         .needsYouSolutionSheets(model: context.needsYou)
         .task { await floor.keepCurrent() }
-        .setupSheetOpen(isConnecting || model.changing != nil)
-        .sheet(isPresented: changing(model)) {
+        .spotlightSheet(isPresented: changing(model)) {
             if let change = model.changing {
                 ChangeAgentForm(model: change, cancel: { model.cancelChange() })
             }
         }
-        .sheet(isPresented: $isConnecting, onDismiss: {
+        .spotlightSheet(isPresented: $isConnecting, onDismiss: {
             if addingLoginAfterConnect {
                 addingLoginAfterConnect = false
                 context.navigator.presentAddCredential()
