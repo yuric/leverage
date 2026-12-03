@@ -2872,6 +2872,25 @@ skeleton's pull request description, as rule AR-004 asks.
     the old value in production (not verified here); if it is above 1 and
     you want it, set the Hosted apps count in the grid, where each change
     is logged.
+43. **Update App failure and fallback wording.** The PRD fixes none of it.
+    The failure phases named (feed, download, verification, install, macOS
+    too old), their wording, and the three fallback reasons beyond a source
+    build (not in an Applications folder, changed on disk since launch, a
+    release installed from its download) are the implementer's. The
+    download still opens at once on a source build (FR-001); the notice
+    only says why. FR-001 names only "the verified Mac download". After a
+    failed update, once the offer is confirmed again, Open Download opens
+    the confirmed release's own tag-pinned disk image, the GitHub asset
+    whose checksum the release channel checks, so a promotion that starts
+    after the recheck cannot change the build opened. After Sparkle
+    rejected that image's bytes, it opens `/download/mac` instead; that
+    copy can already serve the next build while a promotion is pending, a
+    window the app cannot close without a change to the release channel.
+    A recheck that cannot read the release manifest, or reads an approved
+    build whose update fields are unreadable, reuses the sentence for an
+    unreachable feed instead of saying the update is gone, and a source
+    build keeps Update App visible after a failed check. The owner can
+    correct the wording.
 
 ## Waiting for the owner
 
