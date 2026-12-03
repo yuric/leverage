@@ -4,8 +4,10 @@ This page keeps the reasons, the screen design and the build order for the
 requirements under [Directing agents](../PRD.md#directing-agents) in the main
 PRD. Those requirements, FR-121 to FR-154, are what gets built.
 
-Status: not started. On 2026-12-01 the owner accepted six features out of
-eleven proposals. The proposals were drawn from Linear and from Grok Build,
+Status: built and merged in
+[#107](https://github.com/yuric/leverage/pull/107) on 2026-12-02, after
+Claude approved its six checkpoints. On 2026-12-01 the owner accepted six
+features out of eleven proposals. The proposals were drawn from Linear and from Grok Build,
 the desktop app that was called Cursor until a rename reported on 30 November
 2026
 ([Startup Fortune](https://startupfortune.com/cursor-is-now-grok-build-as-spacex-folds-its-coding-app-into-grok/)).
