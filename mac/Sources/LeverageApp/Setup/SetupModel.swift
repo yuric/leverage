@@ -80,10 +80,6 @@ final class SetupModel {
         var hasSentTask = false
         /// Any task at all, in any lane.
         var hasAnyTask = false
-        /// A login that runs work. A token does not make a workspace hold
-        /// something (OB-3, OB-6), whether or not it counts toward the first
-        /// step (question 45 in docs/IMPLEMENTATION.md).
-        var hasLogin = false
         /// The first finished task the board lists.
         var doneTask: DoneTask?
         /// The first task the board lists that was sent to agents, done or not.
@@ -93,6 +89,10 @@ final class SetupModel {
         static let providersNeeded = 2
 
         var credentialProviders: [Provider] { Self.distinct(credentials.map(\.provider)) }
+        /// The logins among them: the assistant's login screens show and
+        /// count these, and never a token (OB-11, OB-13).
+        var logins: [WorkCredential] { credentials.filter { $0.tokenModel == nil } }
+        var loginProviders: [Provider] { Self.distinct(logins.map(\.provider)) }
         var agentProviders: [Provider] { Self.distinct(agents.map(\.provider)) }
 
         func isDone(_ step: Step) -> Bool {
@@ -108,8 +108,10 @@ final class SetupModel {
         var allDone: Bool { doneCount == Step.allCases.count }
         /// The first step that is not done; nil when all four are.
         var current: Step? { Step.allCases.first { !isDone($0) } }
-        /// Nothing has been set up: no login, no agent and no task.
-        var isEmpty: Bool { !hasLogin && agents.isEmpty && !hasAnyTask }
+        /// Nothing has been set up: no login, no agent and no task. A token
+        /// does not count (OB-3, OB-6), whether or not it counts toward the
+        /// first step (question 45 in docs/IMPLEMENTATION.md).
+        var isEmpty: Bool { logins.isEmpty && agents.isEmpty && !hasAnyTask }
         /// Everything the assistant asks for is there.
         var assistantHasNothingLeft: Bool { isDone(.logins) && isDone(.agents) && isDone(.firstTask) }
         /// A name for a new agent on `login`: the login's own name, or the
@@ -146,7 +148,6 @@ final class SetupModel {
                         id: $0.id, provider: $0.provider, label: ProviderNames.account($0),
                         tokenModel: $0.kind == .apiToken ? $0.model : nil)
                 }
-            hasLogin = list.contains { $0.kind == .login && $0.runsWork(tables) }
             agents = seats.filter { $0.removedAt == nil }
                 .map { Agent(id: $0.id, name: $0.name, provider: $0.provider, credentialID: $0.credentialID) }
             hasAnyTask = !tasks.isEmpty
@@ -193,7 +194,10 @@ final class SetupModel {
     // MARK: reading
 
     /// What the first read decides: the presentation, and the choice to keep, if any.
-    static func entry(choice: SetupChoice, facts: Facts) -> (presentation: Presentation, keep: SetupChoice?) {
+    /// `heldBefore`: the log shows a login, an agent or a task that is gone.
+    static func entry(
+        choice: SetupChoice, facts: Facts, heldBefore: Bool = false
+    ) -> (presentation: Presentation, keep: SetupChoice?) {
         switch choice {
         case .finished:
             return (.none, nil)
@@ -202,11 +206,13 @@ final class SetupModel {
         case .started:
             return facts.assistantHasNothingLeft ? (.none, .finished) : (.assistant, nil)
         case .notChosen:
-            // A workspace with nothing in it is new. One that has something was
-            // set up before setup existed: it gets the checklist, never a takeover,
-            // and keeps that, so a later launch on an emptied workspace does not
-            // open the assistant either (OB-6).
-            if facts.isEmpty { return (.assistant, .started) }
+            // A workspace with nothing in it is new, unless its log shows a
+            // login, an agent or a task that was removed under a build that
+            // kept no choice. One that has something was set up before setup
+            // existed: it gets the checklist, never a takeover, and keeps
+            // that, so a later launch on an emptied workspace does not open
+            // the assistant either (OB-6).
+            if facts.isEmpty { return heldBefore ? (.checklist, .skipped) : (.assistant, .started) }
             return facts.allDone ? (.none, .finished) : (.checklist, .skipped)
         }
     }
@@ -226,17 +232,28 @@ final class SetupModel {
         }
         generation += 1
         let mine = generation
+        // Hiding the checklist while a read is in flight ends it (OB-9).
+        var current: Bool { mine == generation && needsReading }
         do {
             let credentials = try await api.credentials()
+            guard current else { return }
             let seats = try await api.seats()
+            guard current else { return }
             let board = try await api.board()
-            guard mine == generation else { return }
-            facts = Facts(
+            guard current else { return }
+            let read = Facts(
                 credentials: credentials.credentials.map(\.credential), seats: seats.seats,
                 tasks: board.tasks.map(\.task), tables: tables)
+            let positions = [credentials.asOfSeq, seats.asOfSeq, board.asOfSeq]
+            var heldBefore = false
+            if presentation == .undecided || shownWithoutFacts, read.isEmpty, store.load() == .notChosen {
+                heldBefore = try await logShowsSetup(through: positions.max() ?? 0)
+                guard current else { return }
+            }
+            facts = read
             // Only the first read seeds the events tail; later ones would rewind it.
-            if presentation == .undecided { noteRead(min(credentials.asOfSeq, seats.asOfSeq, board.asOfSeq)) }
-            decide()
+            if presentation == .undecided { noteRead(positions.min() ?? 0) }
+            decide(heldBefore: heldBefore)
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
@@ -248,9 +265,39 @@ final class SetupModel {
         }
     }
 
-    private func decide() {
+    /// Whether the log, up to the reads' position, shows a login, an agent
+    /// or a task: an empty workspace with no kept choice was emptied under an
+    /// earlier build, not new. A new workspace's log holds only what sign-up
+    /// writes, so the first page usually answers.
+    private func logShowsSetup(through position: Int) async throws -> Bool {
+        var after = 0
+        for _ in 0..<Self.logPages {
+            let page = try await api.events(afterSeq: after, limit: Self.logPageSize, wait: 0)
+            if page.events.contains(where: Self.showsSetup) { return true }
+            guard !page.events.isEmpty, page.nextAfterSeq < position else { return false }
+            after = page.nextAfterSeq
+        }
+        // A log this long is not a new workspace's.
+        return true
+    }
+
+    private static let logPageSize = 100
+    private static let logPages = 20
+
+    /// A login added, an agent connected or a task added. A token carries a
+    /// per-run spend ceiling, and a token is not a login (OB-3, OB-6).
+    private static func showsSetup(_ event: EventRecord) -> Bool {
+        switch event.type {
+        case .seatConnected, .taskCreated: true
+        case .credentialAdded:
+            if case .number = event.payload["run_spend_ceiling"] { false } else { true }
+        default: false
+        }
+    }
+
+    private func decide(heldBefore: Bool = false) {
         guard presentation == .undecided || shownWithoutFacts else { return }
-        let entry = Self.entry(choice: store.load(), facts: facts)
+        let entry = Self.entry(choice: store.load(), facts: facts, heldBefore: heldBefore)
         if shownWithoutFacts {
             shownWithoutFacts = false
             // The owner is already in the app: the checklist, not a takeover.

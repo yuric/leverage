@@ -24,6 +24,7 @@ struct AssistantRig {
         choice: SetupChoice = .notChosen, tables: ProviderTables = .generated
     ) async -> AssistantRig {
         let owner = Fixtures.owner(seats: seats, credentials: credentials, board: SetupFixtures.board(tasks))
+        SetupFixtures.answerHistory(owner, SetupFixtures.newWorkspaceLog)
         let store = FakeSetupProgressStore(stored: choice)
         let setup = SetupModel(api: owner, store: store, tables: tables)
         await setup.load()
@@ -114,6 +115,27 @@ struct SetupAssistantModelTests {
         let oneAgent = SeatsList(seats: [SetupFixtures.twoAgents.seats[0]], asOfSeq: 3)
         #expect(await AssistantRig.twoLogins(seats: oneAgent).model.screen == .agents)
         #expect(await AssistantRig.twoLogins(seats: SetupFixtures.twoAgents).model.screen == .firstTask)
+    }
+
+    @Test("a working API token is not shown as a login: one token, or tokens of two providers, open on Welcome", arguments: [1, 2])
+    func tokensAreNotLogins(tokens: Int) async {
+        // The Agents screen still offers each one (OB-15); whether a token
+        // counts toward Add two logins is question 45.
+        let list = [Provider.openrouter, .claudeApi].prefix(tokens).enumerated().map { index, provider in
+            CredentialWithReading(credential: Credential(
+                id: UUID(), kind: .apiToken, provider: provider, name: "Spare \(index)", position: index + 1,
+                model: "made-up/model", runSpendCeiling: "5"))
+        }
+        let rig = await AssistantRig.make(credentials: CredentialsList(credentials: list, asOfSeq: 3))
+        #expect(rig.setup.presentation == .assistant)
+        #expect(rig.model.screen == .welcome)
+        rig.model.next()
+        #expect(rig.model.screen == .firstLogin)
+        #expect(rig.model.facts.logins.isEmpty)
+        #expect(rig.model.showsTiles)
+        #expect(!rig.model.canContinue)
+        #expect(rig.model.tiles.allSatisfy { !$0.isAdded })
+        #expect(rig.model.agentRows.count == tokens)
     }
 
     @Test("the stepper groups the two login screens under Logins, and the screens before the current one are done")
