@@ -1,0 +1,280 @@
+#!/bin/bash
+# Maintainer-only disposable workspace rehearsal. Run on an Apple Silicon Mac.
+set -euo pipefail
+umask 077
+
+if [[ "$#" != 6 ]]; then
+  printf 'Usage: %s BASE_IMAGE PG_TAR PG_SHA256 API_TAR API_SHA256 API_REF\n' "$0" >&2
+  exit 2
+fi
+base_image=$1
+pg_archive=$2
+pg_checksum=$3
+api_archive=$4
+api_checksum=$5
+api_image=$6
+pg_image='docker.io/library/postgres@sha256:e6bb6bb75193a073127c65d9b002789653507ef3db1dff4242c5a9a17cf3ed40'
+base_checksum=3dc8370d923978d4b610fa7964d1b36ba040eefb43198809ca5bc8ac51777b18
+
+[[ "$(uname -s):$(uname -m)" == Darwin:arm64 ]]
+if [[ "$(limactl --version)" != 'limactl version 2.3.0' ]]; then
+  printf 'This rehearsal requires Lima 2.3.0.\n' >&2
+  exit 1
+fi
+command -v python3 >/dev/null
+check_archive() {
+  local actual
+  actual=$(shasum -a 256 < "$1" | cut -d ' ' -f 1)
+  [[ "$actual" == "$2" ]] || { printf 'Checksum mismatch for %s\n' "$1" >&2; exit 1; }
+}
+check_archive "$base_image" "$base_checksum"
+check_archive "$pg_archive" "$pg_checksum"
+check_archive "$api_archive" "$api_checksum"
+[[ "$api_image" == docker.io/library/leverage-api:* ]]
+
+run_dir=$(mktemp -d /tmp/lv-workspace-vz.XXXXXX)
+export LIMA_HOME="$run_dir/lima"
+instance=workspace
+printf 'Private rehearsal directory: %s\n' "$run_dir"
+guest() { limactl shell "$instance" -- "$@"; }
+stop() {
+  guest sudo systemctl stop leverage-probe-backup leverage-probe-sweep leverage-probe-api
+  guest sudo systemctl stop leverage-probe-db
+  limactl stop "$instance"
+}
+cleanup() {
+  if limactl list --format '{{.Status}}' "$instance" 2>/dev/null | grep -qx Running; then
+    stop >/dev/null 2>&1 || limactl stop "$instance" || true
+  fi
+}
+trap cleanup EXIT
+
+python3 - "$base_image" "$base_checksum" > "$run_dir/guest.yaml" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+print(json.dumps({
+    "vmType": "vz",
+    "arch": "aarch64",
+    "images": [{"location": str(Path(sys.argv[1]).resolve()),
+                "arch": "aarch64", "digest": "sha256:" + sys.argv[2]}],
+    "mounts": [],
+    "ssh": {"loadDotSSHPubKeys": False},
+    "portForwards": [{"guestPortRange": [1, 65535], "ignore": True}],
+    "containerd": {"system": False, "user": False},
+}))
+PY
+/usr/bin/time -p limactl start --name="$instance" --plain \
+  --cpus=2 --memory=2 --disk=8 --timeout=70s -y "$run_dir/guest.yaml"
+guest sudo apt-get update -qq
+guest sudo apt-get install -qy --no-install-recommends \
+  'containerd=2.2.1-0ubuntu1~24.04.4' 'runc=1.3.4-0ubuntu1~24.04.1' 'nftables=1.0.9-1ubuntu0.1'
+guest bash -lc 'umask 077; cat > "$HOME/postgres.tar"' < "$pg_archive"
+guest bash -lc 'umask 077; cat > "$HOME/api.tar"' < "$api_archive"
+guest bash -se -- "$pg_checksum" "$api_checksum" "$pg_image" "$api_image" <<'GUEST'
+for command in docker docker-compose dockerd; do
+  if command -v "$command"; then exit 1; fi
+done
+test ! -S /var/run/docker.sock
+printf '%s  %s\n' "$1" "$HOME/postgres.tar" "$2" "$HOME/api.tar" | sha256sum --check
+sudo ctr -n workspace images import --base-name docker.io/library/postgres --digests --platform linux/arm64 "$HOME/postgres.tar"
+sudo ctr -n workspace images import --platform linux/arm64 "$HOME/api.tar"
+sudo ctr -n workspace images ls -q | grep -Fx "$3"
+sudo ctr -n workspace images ls -q | grep -Fx "$4"
+rm -- "$HOME/postgres.tar" "$HOME/api.tar"
+GUEST
+
+cat > "$run_dir/guest-setup.sh" <<'GUEST'
+#!/bin/bash
+set -euo pipefail
+umask 077
+state=/var/lib/leverage-workspace-probe
+install -d -m 700 "$state" "$state/db" "$state/dumps"
+chown 1000:1000 "$state/dumps"
+if [[ ! -e "$state/db.env" ]]; then
+  owner=$(openssl rand -hex 20)
+  api=$(openssl rand -hex 20)
+  secret=$(openssl rand -hex 64)
+  cat > "$state/db.env" <<ENV
+POSTGRES_USER=leverage
+POSTGRES_PASSWORD=$owner
+ENV
+  cat > "$state/backup.env" <<ENV
+DATABASE_URL=postgres://leverage:$owner@127.0.0.1:5432
+SECRET_KEY_BASE=$secret
+BACKUP_DIR=/backups
+ENV
+  cp "$state/backup.env" "$state/api.env"
+  cat >> "$state/api.env" <<ENV
+API_DATABASE_URL=postgres://leverage_api:$api@127.0.0.1:5432
+LEVERAGE_API_DB_PASSWORD=$api
+RAILS_MAX_THREADS=64
+DB_POOL=32
+ENV
+fi
+# ctr's host networking refers to the dedicated guest. Refuse access through
+# its virtual NIC as well as using a loopback-only forward on the Mac.
+cat >/etc/leverage-workspace-probe.nft <<'NFT'
+table inet leverage_workspace {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    iifname != "lo" tcp dport { 3000, 5432 } drop
+  }
+}
+NFT
+if ! nft list table inet leverage_workspace >/dev/null 2>&1; then
+  nft -f /etc/leverage-workspace-probe.nft
+fi
+
+GUEST
+
+cat > "$run_dir/guest-start.sh" <<'GUEST'
+#!/bin/bash
+set -euo pipefail
+state=/var/lib/leverage-workspace-probe
+pg=$1
+api=$2
+ctr=(/usr/bin/ctr -n workspace)
+unit() {
+  local service=$1
+  shift
+  systemd-run --quiet --unit="leverage-probe-$service" --property=Type=exec --property=TimeoutStopSec=30s "${ctr[@]}" run --rm --net-host "$@"
+}
+# Refuse to start services before the dedicated guest firewall is in place.
+nft list table inet leverage_workspace >/dev/null
+# ctr --rm cannot reap metadata after power loss. In this dedicated namespace,
+# recover only stopped service records and never touch the bind-mounted data.
+tasks=$("${ctr[@]}" tasks list -q)
+[[ -z "$tasks" ]]
+containers=$("${ctr[@]}" containers list -q)
+for service in backup sweep api db; do
+  if grep -Fxq "$service" <<< "$containers"; then
+    "${ctr[@]}" containers rm "$service"
+  fi
+done
+unit db --env-file "$state/db.env" --mount "type=bind,src=$state/db,dst=/var/lib/postgresql/data,options=rbind:rw" "$pg" db docker-entrypoint.sh postgres -c listen_addresses=127.0.0.1
+for i in $(seq 1 120); do
+  if timeout 1 bash -c 'true </dev/tcp/127.0.0.1/5432' 2>/dev/null; then break; fi
+  sleep .25
+done
+timeout 1 bash -c 'true </dev/tcp/127.0.0.1/5432'
+unit api --env-file "$state/api.env" "$api" api
+for i in $(seq 1 120); do
+  if curl -fsS --max-time 1 http://127.0.0.1:3000/up >/dev/null 2>&1; then break; fi
+  sleep .25
+done
+curl -fsS --max-time 2 http://127.0.0.1:3000/v1/health
+printf '\n'
+unit sweep --env-file "$state/api.env" "$api" sweep /rails/bin/docker-entrypoint bin/sweep
+unit backup --env-file "$state/backup.env" --mount "type=bind,src=$state/dumps,dst=/backups,options=rbind:rw" "$api" backup /rails/bin/docker-entrypoint bin/backup
+
+GUEST
+
+cat > "$run_dir/journey.py" <<'PY'
+import json
+import os
+import secrets
+import sys
+import urllib.request
+import uuid
+from pathlib import Path
+
+os.umask(0o077)
+root = Path(sys.argv[1])
+url = "http://127.0.0.1:" + (root / "port").read_text().strip()
+title = "Docker-free workspace restart probe"
+direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+def call(path, token=None, body=None):
+    headers = {}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if body is not None:
+        headers.update({"Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4())})
+    value = None if body is None else json.dumps(body).encode()
+    with direct.open(urllib.request.Request(url + path, value, headers), timeout=10) as response:
+        return json.load(response)
+
+assert call("/v1/health")["status"] == "ok"
+receipt = root / "private-session.json"
+if not receipt.exists():
+    password_file = root / "private-password"
+    if not password_file.is_file():
+        password_file.write_text(secrets.token_hex(24))
+    credentials = {"email_address": "vz-probe@example.invalid", "password": password_file.read_text().strip()}
+    route = "/v1/owner/session" if call("/v1/owner/setup")["owner_exists"] else "/v1/owner/setup"
+    setup = call(route, body=credentials)
+    token = setup["result"]["session_token"]
+    task_id = call("/v1/owner/tasks", token, body={"title": title, "state":"ideas"})["result"]["task_id"]
+    receipt.write_text(json.dumps({"token": token, "task_id": task_id}))
+else:
+    saved = json.loads(receipt.read_text())
+    token, task_id = saved["token"], saved["task_id"]
+assert call("/v1/owner/setup")["owner_exists"]
+board = call("/v1/owner/board", token)
+assert task_id in json.dumps(board), "task absent from board"
+page = call("/v1/owner/tasks/" + task_id, token)
+assert title in json.dumps(page), "task absent from task page"
+print("Local API healthy; owner, authenticated board, and task verified.")
+
+PY
+
+start_services() {
+  guest sudo bash -s < "$run_dir/guest-setup.sh"
+  /usr/bin/time -p limactl shell "$instance" -- sudo bash -s -- "$pg_image" "$api_image" < "$run_dir/guest-start.sh"
+  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+  printf '%s\n' "$port" > "$run_dir/port"
+  ssh -F "$LIMA_HOME/$instance/ssh.config" -o ExitOnForwardFailure=yes \
+    -O forward -L "127.0.0.1:$port:127.0.0.1:3000" "lima-$instance"
+}
+
+start_services
+python3 "$run_dir/journey.py" "$run_dir"
+guest sudo bash -se -- "$api_image" <<'GUEST'
+state=/var/lib/leverage-workspace-probe
+api=$1
+psql() {
+  ctr -n workspace t exec --exec-id "probe-db-$$-$RANDOM" db \
+    psql -XAt -v ON_ERROR_STOP=1 -U leverage -d leverage_production "$@" </dev/null
+}
+# Poll the stock loops. A healthy fresh backup loop may wait 30 seconds after signup.
+for attempt in $(seq 1 50); do
+  sweep_count=$(psql -c 'SELECT count(*) FROM sweep_runs')
+  backup_count=$(psql -c 'SELECT count(*) FROM backup_runs')
+  if (( sweep_count > 0 && backup_count > 0 )); then break; fi
+  sleep 1
+done
+(( sweep_count > 0 && backup_count > 0 ))
+printf 'Timer sweep runs: %s; backup runs: %s\n' "$sweep_count" "$backup_count"
+role=$(ctr -n workspace t exec --exec-id "probe-role-$$" api sh -c \
+  'psql "$API_DATABASE_URL/leverage_production" -XAtc "SELECT current_user, has_table_privilege(current_user, '\''events'\'', '\''INSERT'\''), has_table_privilege(current_user, '\''events'\'', '\''DELETE'\'');"' </dev/null)
+test "$role" = 'leverage_api|t|f'
+ctr -n workspace run --rm --net-host --env-file "$state/backup.env" \
+  "$api" verify-log bin/rails leverage:verify_log </dev/null
+test "$(find "$state/dumps" -maxdepth 1 -type f -name '*.dump' -printf '%m\n')" = 600
+GUEST
+dump=$(guest sudo find /var/lib/leverage-workspace-probe/dumps -maxdepth 1 -type f -name '*.dump')
+test -n "$dump"
+guest sudo cat -- "$dump" > "$run_dir/workspace.dump"
+guest_sum=$(guest sudo sha256sum -- "$dump" | cut -d ' ' -f 1)
+check_archive "$run_dir/workspace.dump" "$guest_sum"
+printf 'External dump bytes: %s\n' "$(wc -c < "$run_dir/workspace.dump")"
+
+restart_and_verify() {
+  /usr/bin/time -p limactl start --timeout=70s -y "$instance"
+  test "$boot_id" != "$(guest cat /proc/sys/kernel/random/boot_id)"
+  start_services
+  python3 "$run_dir/journey.py" "$run_dir"
+}
+
+boot_id=$(guest cat /proc/sys/kernel/random/boot_id)
+stop
+restart_and_verify
+boot_id=$(guest cat /proc/sys/kernel/random/boot_id)
+limactl stop --force "$instance"
+restart_and_verify
+du -sk "$LIMA_HOME/$instance/disk"
+guest free -m
+stop
+printf 'Rehearsal passed; stopped guest and external backup retained under %s\n' "$run_dir"
