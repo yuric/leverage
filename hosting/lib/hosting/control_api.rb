@@ -108,16 +108,14 @@ module Hosting
       manifest = Check.manifest(fields["manifest"])
       refuse_past_the_bar!
 
-      app = @store.app_for_task(account_id, workspace_id, task_id)
-      new_app = app.nil?
-      if app
-        check_binding!(app, action_id)
-        raise Error.new(409, "stack_changed") unless app["stack"] == manifest["stack"]
-      else
-        app = new_app!(account_id, workspace_id, task_id, action_id, entry, manifest)
-        new_app = app.delete("new") { true }
-        check_binding!(app, action_id)
-      end
+      app = @store.app_for_task(account_id, workspace_id, task_id) ||
+            new_app!(account_id, workspace_id, task_id, action_id, entry, manifest)
+      new_app = app.delete("new") { false }
+      check_binding!(app, action_id)
+      raise Error.new(409, "stack_changed") unless app["stack"] == manifest["stack"]
+      # On every grant, not only the app's first: when the call failed, the
+      # app is made all the same, and the next grant makes the repository.
+      @deps.registry.ensure_repository(app["app_id"])
 
       now = @deps.now
       credentials = @deps.registry.push_credentials(app["app_id"], GRANT_SECONDS)
@@ -154,39 +152,30 @@ module Hosting
     end
 
     # HA-18: a new app holds a place from its first grant. The limit is
-    # read from the account service and taken atomically.
+    # read from the account service; the place, the name (written only if
+    # absent and never given out again, HA-26), the task's binding and the
+    # app are one write (Store#create_app). Returns the app, with "new"
+    # true when this call made it.
     def new_app!(account_id, workspace_id, task_id, action_id, entry, manifest)
       limit = @deps.accounts.live_apps_limit(account_id)
-      raise Error.new(403, "app_limit_reached") unless @store.reserve_place(account_id, limit)
-
       app_id = Ids.app_id(@deps.random)
-      name = claim_name!(app_id, account_id, entry, manifest)
-      app = {
-        "app_id" => app_id, "account_id" => account_id, "name" => name,
-        "workspace_id" => workspace_id, "task_id" => task_id, "action_id" => action_id,
-        "stack" => manifest["stack"], "catalog_entry" => entry && entry.slice("id", "version"),
-        "state" => "reserved", "shared" => false, "database_full" => false,
-        "created_at" => Time3339.format(@deps.now)
-      }
-      unless @store.create_app(app)
-        # Another call made the task's app first: give the place back.
-        @store.release_place(account_id)
-        @store.update_name(name, set: { "state" => "removed" })
-        return @store.app_for_task(account_id, workspace_id, task_id).merge("new" => false)
-      end
-      @deps.registry.ensure_repository(app_id)
-      app.merge("new" => true)
-    end
-
-    # The name is written only if absent and never given out again (HA-26).
-    def claim_name!(app_id, account_id, entry, manifest)
       NAME_ATTEMPTS.times do
         name = Ids.app_name(entry && entry["short_name"], @deps.random)
-        claimed = @store.claim_name(
-          "name" => name, "app_id" => app_id, "account_id" => account_id, "account_state" => "active",
-          "state" => "reserved", "stack" => manifest["stack"], "shared" => false, "gate_generation" => 1
-        )
-        return name if claimed
+        app = {
+          "app_id" => app_id, "account_id" => account_id, "name" => name,
+          "workspace_id" => workspace_id, "task_id" => task_id, "action_id" => action_id,
+          "stack" => manifest["stack"], "catalog_entry" => entry && entry.slice("id", "version"),
+          "state" => "reserved", "shared" => false, "database_full" => false,
+          "created_at" => Time3339.format(@deps.now)
+        }
+        name_entry = { "name" => name, "app_id" => app_id, "account_id" => account_id, "account_state" => "active",
+                       "state" => "reserved", "stack" => manifest["stack"], "shared" => false, "gate_generation" => 1 }
+        outcome = @store.create_app(app, name_entry, limit: limit)
+        return app.merge("new" => true) if outcome == :created
+        # Another call made the task's app first, whatever else was refused.
+        existing = @store.app_for_task(account_id, workspace_id, task_id)
+        return existing.merge("new" => false) if existing
+        raise Error.new(403, "app_limit_reached") if outcome == :limit
       end
       raise Error.new(500, "internal", "no free name")
     end

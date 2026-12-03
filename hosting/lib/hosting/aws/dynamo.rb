@@ -53,13 +53,28 @@ module Hosting
         raise ConditionFailed
       end
 
-      # Several puts ([table, item, condition or nil]) in one transaction:
-      # all are written or none.
-      def put_all(puts)
-        items = puts.map do |table, item, condition|
-          put = { table_name: @tables.fetch(table), item: item }
-          put.merge!(self.class.condition_expression(condition, Store::KEYS.fetch(table))) if condition
-          { put: put }
+      # Several writes in one transaction, all or none, each one of
+      #   {put: table, item:, condition:}
+      #   {update: table, key:, set:, add:, condition:}
+      #   {check: table, key:, condition:}
+      # A failed condition raises ConditionFailed naming the writes, by
+      # their place in the list, whose condition failed.
+      def write_all(writes)
+        items = writes.map do |write|
+          if (table = write[:put])
+            put = { table_name: @tables.fetch(table), item: write.fetch(:item) }
+            put.merge!(self.class.condition_expression(write[:condition], Store::KEYS.fetch(table))) if write[:condition]
+            { put: put }
+          elsif (table = write[:update])
+            update = { table_name: @tables.fetch(table), key: write.fetch(:key) }
+            update.merge!(self.class.update_expression(set: write.fetch(:set, {}), add: write.fetch(:add, {}), remove: [],
+                                                        condition: write[:condition], key_attrs: Store::KEYS.fetch(table)))
+            { update: update }
+          else
+            table = write.fetch(:check)
+            { condition_check: { table_name: @tables.fetch(table), key: write.fetch(:key) }
+              .merge(self.class.condition_expression(write.fetch(:condition), Store::KEYS.fetch(table))) }
+          end
         end
         @client.transact_write_items(transact_items: items)
         nil
@@ -228,7 +243,8 @@ module Hosting
       # same items is Busy, worth trying again.
       def transaction_failed(error)
         codes = Array(error.cancellation_reasons).map(&:code)
-        raise ConditionFailed if codes.include?("ConditionalCheckFailed")
+        failed = codes.each_index.select { |i| codes[i] == "ConditionalCheckFailed" }
+        raise ConditionFailed.new(failed: failed) unless failed.empty?
         raise Busy if codes.include?("TransactionConflict")
         raise error
       end

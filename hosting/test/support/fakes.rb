@@ -24,10 +24,26 @@ module Fakes
       nil
     end
 
-    # All or nothing: every condition is checked before any item is written.
-    def put_all(puts)
-      puts.each { |table, item, condition| check!(@tables[table][key_of(table, item)], condition) }
-      puts.each { |table, item, _| @tables[table][key_of(table, item)] = Fakes.copy(item) }
+    # All or nothing, as the adapter's write_all: every condition is
+    # checked before anything is written.
+    def write_all(writes)
+      failed = writes.each_index.reject do |i|
+        write = writes[i]
+        table = write[:put] || write[:update] || write[:check]
+        key = write[:key] || write[:item]
+        check!(@tables[table][key_of(table, key)], write[:condition])
+        true
+      rescue Hosting::ConditionFailed
+        false
+      end
+      raise Hosting::ConditionFailed.new(failed: failed) unless failed.empty?
+      writes.each do |write|
+        if write[:put]
+          @tables[write[:put]][key_of(write[:put], write[:item])] = Fakes.copy(write[:item])
+        elsif write[:update]
+          update(write[:update], write[:key], set: write.fetch(:set, {}), add: write.fetch(:add, {}))
+        end
+      end
       nil
     end
 

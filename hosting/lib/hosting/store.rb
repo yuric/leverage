@@ -39,9 +39,8 @@ module Hosting
       # (Hosted apps off, FR-196) is refused here.
       return false unless limit.positive?
 
-      @kv.update(:records, account_key(account_id),
-                 set: { "account_id" => account_id }, add: { "places" => 1 },
-                 condition: { below: { "places" => limit }, not_in: { "state" => %w[disabled tearing_down torn_down] } })
+      write = place_write(account_id, limit)
+      @kv.update(:records, write[:key], set: write[:set], add: write[:add], condition: write[:condition])
       true
     rescue ConditionFailed
       false
@@ -110,19 +109,30 @@ module Hosting
       @kv.scan(:records).select { |item| item["sk"] == "APP" }
     end
 
-    # Binds the task to the app and writes the app, in one transaction, so
-    # no failure leaves a binding to an app that does not exist. Returns
-    # false when another call bound the task first.
-    def create_app(app)
-      @kv.put_all([
-                    [:records, task_key(app["account_id"], app["workspace_id"], app["task_id"]).merge("app_id" => app["app_id"]),
-                     { absent: true }],
-                    [:records, app.merge("pk" => "APP##{app["app_id"]}", "sk" => "APP",
-                                         "gsi1pk" => "ACCOUNT##{app["account_id"]}", "gsi1sk" => "APP##{app["app_id"]}"), nil]
-                  ])
-      true
-    rescue ConditionFailed
-      false
+    # A new app (HA-18, HA-26): its place under the limit, its name, its
+    # task's binding and the app itself, in one transaction, so no failure
+    # or timeout leaves a place taken, a name claimed or a task bound
+    # without the app. Returns :created, or why it was refused:
+    # :task_bound (another call made the task's app), :limit (no place
+    # left, or the account may not take one) or :name_taken.
+    def create_app(app, name_entry, limit:)
+      return :limit unless limit.positive?
+
+      account_id = app["account_id"]
+      @kv.write_all([
+                     { update: :records, **place_write(account_id, limit) },
+                     { put: :names, item: name_entry, condition: { absent: true } },
+                     { put: :records, item: task_key(account_id, app["workspace_id"], app["task_id"]).merge("app_id" => app["app_id"]),
+                       condition: { absent: true } },
+                     { put: :records, item: app.merge(app_key(app["app_id"]), "gsi1pk" => "ACCOUNT##{account_id}",
+                                                                              "gsi1sk" => "APP##{app["app_id"]}") }
+                   ])
+      :created
+    rescue ConditionFailed => e
+      return :task_bound if e.failed.include?(2)
+      return :limit if e.failed.include?(0)
+      return :name_taken if e.failed.include?(1)
+      raise
     end
 
     def update_app(app_id, set: {}, remove: [], condition: nil)
@@ -138,13 +148,6 @@ module Hosting
     end
 
     # --- Names (HA-26) -----------------------------------------------------
-
-    def claim_name(entry)
-      @kv.put(:names, entry, condition: { absent: true })
-      true
-    rescue ConditionFailed
-      false
-    end
 
     def name(name)
       @kv.get(:names, { "name" => name })
@@ -357,6 +360,13 @@ module Hosting
                     }, condition: { equals: deploy.slice("state", "step", "step_started_at") })
     rescue ConditionFailed
       @kv.get(:records, deploy_key(deploy["deploy_id"]))
+    end
+
+    # The account's place: one more, only under the limit and while the
+    # account may take one.
+    def place_write(account_id, limit)
+      { key: account_key(account_id), set: { "account_id" => account_id }, add: { "places" => 1 },
+        condition: { below: { "places" => limit }, not_in: { "state" => %w[disabled tearing_down torn_down] } } }
     end
 
     def account_key(account_id)

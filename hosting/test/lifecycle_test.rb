@@ -251,33 +251,103 @@ class LifecycleTest < Minitest::Test
     refute @w.journal.any? { |entry| %i[publish sql].include?(entry.first) }
   end
 
-  # The task's binding and the app are one write, so a failure cannot
-  # leave a binding to an app that does not exist.
-  def test_an_app_and_its_task_binding_are_written_in_one_transaction
+
+  # --- A new app is one write (HA-18, HA-26) -------------------------------
+
+  # A write of the new app that fails or times out before it commits takes
+  # no place, claims no name and binds no task: a one-place account can
+  # make its app on the next grant.
+  def test_a_failed_write_of_a_new_app_leaves_nothing_behind
+    kv = @w.kv
+    original = kv.method(:write_all)
+    kv.define_singleton_method(:write_all) { |*| raise Seahorse::Client::NetworkingError, StandardError.new("made-up timeout") }
+    assert_equal 500, @w.grant.first
+    assert_equal 0, @w.store.account(World::ACCOUNT)["places"]
+    assert_empty @w.kv.scan(:names)
+    assert_nil @w.store.app_for_task(World::ACCOUNT, World::WORKSPACE, World::TASK)
+    kv.define_singleton_method(:write_all, original)
+    status, body = @w.grant
+    assert_equal [201, true], [status, body["new_app"]]
+    assert_equal 1, @w.store.account(World::ACCOUNT)["places"]
+  end
+
+  # The repository is made on every grant, so one whose call failed is
+  # made by the next grant, before the push.
+  def test_a_grant_makes_a_repository_an_earlier_grant_failed_to_make
+    registry = @w.registry
+    original = registry.method(:ensure_repository)
+    registry.define_singleton_method(:ensure_repository) { |*| raise "made-up ECR failure" }
+    assert_equal 500, @w.grant.first
+    registry.define_singleton_method(:ensure_repository, original)
+    status, body = @w.grant
+    assert_equal 201, status
+    assert registry.repositories[body["app"]["app_id"]], "the repository is made"
+    assert_equal 1, @w.store.account(World::ACCOUNT)["places"], "one place, for the one app"
+  end
+
+  # A name already given out is refused inside the same write, and the
+  # next name is tried; nothing of the refused try stays.
+  def test_a_taken_name_is_tried_again_in_the_same_write
+    taken = []
+    kv = @w.kv
+    original = kv.method(:write_all)
+    kv.define_singleton_method(:write_all) do |writes|
+      name = writes[1][:item]["name"]
+      if taken.empty?
+        taken << name
+        kv.put(:names, { "name" => name, "app_id" => "aaaaaaaaaaaa", "state" => "removed" })
+      end
+      original.call(writes)
+    end
+    status, body = @w.grant
+    assert_equal 201, status
+    refute_equal taken.first, body["app"]["name"]
+    assert_equal 1, @w.store.account(World::ACCOUNT)["places"]
+  end
+
+  # On DynamoDB: the place, the name, the binding and the app are one
+  # TransactWriteItems, and a cancellation says which condition failed.
+  def test_a_new_app_is_one_transaction_on_dynamodb
     client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
     store = Hosting::Store.new(Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" }))
     app = { "app_id" => "k7q2m4xpa3bd", "account_id" => World::ACCOUNT, "workspace_id" => World::WORKSPACE,
             "task_id" => World::TASK, "state" => "reserved" }
-    assert store.create_app(app)
+    entry = { "name" => "pocket-to-do-ab12", "app_id" => "k7q2m4xpa3bd" }
+    assert_equal :created, store.create_app(app, entry, limit: 1)
     assert_equal [:transact_write_items], client.api_requests.map { |request| request[:operation_name] }
-    binding, record = client.api_requests.last[:params][:transact_items].map { |item| item.fetch(:put) }
-    assert_equal({ s: "TASK##{World::ACCOUNT}##{World::WORKSPACE}##{World::TASK}" }, binding[:item]["pk"])
-    assert_equal "attribute_not_exists(#c1)", binding[:condition_expression]
-    assert_equal({ s: "APP#k7q2m4xpa3bd" }, record[:item]["pk"])
-    assert_nil record[:condition_expression]
+    place, name, binding, record = client.api_requests.last[:params][:transact_items]
+    assert_equal "r", place[:update][:table_name]
+    assert_match(/ADD #a0 :a0/, place[:update][:update_expression])
+    assert_match(/< :c/, place[:update][:condition_expression])
+    assert_equal ["n", "attribute_not_exists(#c1)"], name[:put].values_at(:table_name, :condition_expression)
+    assert_equal({ s: "TASK##{World::ACCOUNT}##{World::WORKSPACE}##{World::TASK}" }, binding[:put][:item]["pk"])
+    assert_equal "attribute_not_exists(#c1)", binding[:put][:condition_expression]
+    assert_equal({ s: "APP#k7q2m4xpa3bd" }, record[:put][:item]["pk"])
+    assert_nil record[:put][:condition_expression]
 
-    client.stub_responses(:transact_write_items, Aws::DynamoDB::Errors::TransactionCanceledException.new(
-      nil, "cancelled", cancellation_reasons: [Aws::DynamoDB::Types::CancellationReason.new(code: "ConditionalCheckFailed"),
-                                                Aws::DynamoDB::Types::CancellationReason.new(code: "None")]
-    ))
-    refute store.create_app(app), "another call bound the task first"
+    reasons = lambda do |*codes|
+      Aws::DynamoDB::Errors::TransactionCanceledException.new(
+        nil, "cancelled", cancellation_reasons: codes.map { |code| Aws::DynamoDB::Types::CancellationReason.new(code: code) }
+      )
+    end
+    client.stub_responses(:transact_write_items, reasons.call("None", "None", "ConditionalCheckFailed", "None"))
+    assert_equal :task_bound, store.create_app(app, entry, limit: 1)
+    client.stub_responses(:transact_write_items, reasons.call("ConditionalCheckFailed", "ConditionalCheckFailed", "None", "None"))
+    assert_equal :limit, store.create_app(app, entry, limit: 1)
+    client.stub_responses(:transact_write_items, reasons.call("None", "ConditionalCheckFailed", "None", "None"))
+    assert_equal :name_taken, store.create_app(app, entry, limit: 1)
+    client.stub_responses(:transact_write_items, reasons.call("None", "TransactionConflict", "None", "None"))
+    assert_raises(Hosting::Busy) { store.create_app(app, entry, limit: 1) }
+    assert_equal :limit, store.create_app(app, entry, limit: 0)
   end
 
-  def test_the_fake_store_still_refuses_a_second_app_for_a_task
+  def test_the_fake_store_refuses_a_second_app_for_a_task_and_writes_nothing_of_it
     app = { "app_id" => "k7q2m4xpa3bd", "account_id" => World::ACCOUNT, "workspace_id" => World::WORKSPACE,
             "task_id" => World::TASK, "state" => "reserved" }
-    assert @w.store.create_app(app)
-    refute @w.store.create_app(app.merge("app_id" => "aaaaaaaaaaaa"))
+    assert_equal :created, @w.store.create_app(app, { "name" => "one-aaaa" }, limit: 5)
+    assert_equal :task_bound, @w.store.create_app(app.merge("app_id" => "aaaaaaaaaaaa"), { "name" => "two-aaaa" }, limit: 5)
     assert_nil @w.store.app("aaaaaaaaaaaa"), "nothing of the refused app is written"
+    assert_nil @w.store.name("two-aaaa")
+    assert_equal 1, @w.store.account(World::ACCOUNT)["places"]
   end
 end
