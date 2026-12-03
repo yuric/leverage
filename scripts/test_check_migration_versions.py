@@ -175,6 +175,122 @@ class MigrationVersionsTest(unittest.TestCase):
         self.assertEqual(1, code, out)
         self.assertIn("20260101500000_landed_second.rb", out)
 
+    def test_a_nested_migration_renumbered_above_the_base_fails(self):
+        # Rails finds migrations in subfolders too.
+        repo = Repository(self)
+        repo.add(f"{API}/backfills", "20260102000000_nested")
+        repo.commit("nested")
+        repo.branch()
+        git(repo.root, "mv", f"{API}/backfills/20260102000000_nested.rb", f"{API}/backfills/20260109000000_nested.rb")
+        repo.commit("renumber")
+        code, out = check(repo.root, "--base", "main")
+        self.assertEqual(1, code, out)
+        self.assertIn("20260102000000_nested.rb", out)
+
+    def test_a_nested_migration_added_below_the_base_fails_and_nested_repeats_fail(self):
+        repo = Repository(self)
+        repo.add(API, "20260105000000_top")
+        repo.commit("top")
+        repo.branch()
+        repo.add(f"{API}/backfills", "20260102000000_old")
+        repo.commit("old")
+        code, out = check(repo.root, "--base", "main")
+        self.assertEqual(1, code, out)
+        self.assertIn("20260102000000_old.rb", out)
+        repeat = Repository(self)
+        repeat.add(f"{ACCOUNTS}/deep", "20260101000000_again")
+        code, out = check(repeat.root)
+        self.assertEqual(1, code, out)
+        self.assertIn("20260101000000_again.rb", out)
+
+    def test_version_zero_is_older_than_the_base(self):
+        repo = Repository(self)
+        repo.branch()
+        repo.add(API, "000_backfill")
+        repo.commit("zero")
+        code, out = check(repo.root, "--base", "main")
+        self.assertEqual(1, code, out)
+        self.assertIn("000_backfill.rb", out)
+
+    def head(self, repo):
+        return subprocess.run(["git", "-C", str(repo.root), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_history_catches_an_out_of_order_migration_a_later_push_hides(self):
+        # 102 lands, then 101 (its push check fails), then an unrelated push
+        # whose own push check passes. The release reads the whole history.
+        repo = Repository(self)
+        repo.add(API, "20260102000000_newer")
+        repo.commit("newer lands first")
+        repo.add(API, "20260101500000_older")
+        repo.commit("older lands second")
+        before = self.head(repo)
+        (repo.root / "README").write_text("y\n")
+        repo.commit("unrelated")
+        self.assertEqual(0, check(repo.root, "--base", before)[0])
+        code, out = check(repo.root, "--history", "HEAD")
+        self.assertEqual(1, code, out)
+        self.assertIn("20260101500000_older.rb", out)
+
+    def test_history_of_ordered_additions_passes_and_a_fixed_mistake_passes(self):
+        repo = Repository(self)
+        repo.add(API, "20260102000000_second")
+        repo.commit("second")
+        repo.add(ACCOUNTS, "20260103000000_second")
+        repo.commit("accounts")
+        self.assertEqual(0, check(repo.root, "--history", "HEAD")[0])
+        # The out-of-order migration never shipped: renumbering it above the newest repairs history.
+        repo.add(API, "20260101500000_late")
+        repo.commit("late")
+        self.assertEqual(1, check(repo.root, "--history", "HEAD")[0])
+        git(repo.root, "mv", f"{API}/20260101500000_late.rb", f"{API}/20260104000000_late.rb")
+        repo.commit("renumber the late one")
+        code, out = check(repo.root, "--history", "HEAD")
+        self.assertEqual(0, code, out)
+
+    def test_history_fails_when_an_ordered_migration_is_later_removed(self):
+        repo = Repository(self)
+        repo.add(API, "20260102000000_second")
+        repo.commit("second")
+        (repo.root / API / "20260102000000_second.rb").unlink()
+        repo.commit("remove")
+        code, out = check(repo.root, "--history", "HEAD")
+        self.assertEqual(1, code, out)
+        self.assertIn("20260102000000_second.rb", out)
+
+    def test_history_follows_the_first_parent_of_merge_commits(self):
+        repo = Repository(self)
+        repo.branch()
+        repo.add(API, "20260101500000_topic")
+        repo.commit("topic")
+        git(repo.root, "checkout", "-q", "main")
+        repo.add(API, "20260102000000_main")
+        repo.commit("main moves on")
+        git(repo.root, "merge", "-q", "--no-ff", "-m", "merge topic", "topic")
+        code, out = check(repo.root, "--history", "HEAD")
+        self.assertEqual(1, code, out)
+        self.assertIn("20260101500000_topic.rb", out)
+
+    def test_history_accepts_what_main_held_when_the_check_began(self):
+        # Out-of-order arrivals that shipped before the check stay; later ones fail.
+        repo = Repository(self)
+        repo.add(API, "20260102000000_newer")
+        repo.commit("newer")
+        repo.add(API, "20260101500000_shipped_late")
+        repo.commit("shipped late")
+        accepted = self.head(repo)
+        self.assertEqual(0, check(repo.root, "--history", "HEAD", "--accepted-through", accepted)[0])
+        repo.add(API, "20260101600000_new_and_late")
+        repo.commit("new and late")
+        code, out = check(repo.root, "--history", "HEAD", "--accepted-through", accepted)
+        self.assertEqual(1, code, out)
+        self.assertIn("20260101600000_new_and_late.rb", out)
+        self.assertNotIn("shipped_late", out)
+
+    def test_the_repository_history_passes(self):
+        code, out = check(ROOT, "--history", "HEAD")
+        self.assertEqual(0, code, out)
+
     def test_ci_checks_a_push_to_main_against_the_commit_before_it(self):
         # The commit before the push reaches the script through env:, never
         # interpolated into the run: script (AGENTS.md, "GitHub Actions").
