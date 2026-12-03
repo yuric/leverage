@@ -27,13 +27,14 @@ transport, `ProviderHTTP()` with no arguments, sends to the real host. In
 mac/Tests it is allowed only in the files of TRANSPORT_ALLOWED, each with the
 reason it sends nothing, and a Swift test that both names a provider host and
 builds a transport or a session must route it to a stand-in (a
-`protocolClasses`, `StubURLProtocol` or `LEVERAGE_PROVIDER_API_BASE`
-override). This is a source rule. NOT PROVEN: that no test sends a request
-at run time. The Mac transport builds its own session, which no test support
-can intercept without a change to the transport; the loopback override it
-already has refuses any address but 127.0.0.1 and needs the test token marker
-(ProviderHTTPTests). The API server makes no provider request (its one
-outbound HTTP is hosted_account.rb).
+`standIn`, `protocolClasses`, `StubURLProtocol` or `LEVERAGE_PROVIDER_API_BASE`
+override). This is a source rule. At run time the transport enforces the same
+on the Mac (ProviderHTTPTestGuard): in a test process it sends only over the
+loopback override, which refuses any address but 127.0.0.1 and needs the test
+token marker, or answers in memory from a `ProviderHTTP.StandIn`, and stops the
+process before any other request. NOT PROVEN by this script: a request a test
+sends by other means than the transport. The API server makes no provider
+request (its one outbound HTTP is hosted_account.rb).
 
 Usage: python3 -I scripts/check_provider_hosts.py [--root DIR]
 Standard library and git only; exits 0 when no file outside ALLOWED names a
@@ -79,10 +80,13 @@ TRANSPORT_ALLOWED = {
         "each such read has an empty MemoryTokenVault or a login reader, so no token and no request",
     "mac/Tests/LeverageHelperTests/LoginReaderTests.swift":
         "a login reader reads a tool's output; the transport is passed but never used",
+    "mac/Tests/LeverageKitTests/ProviderHTTPTestGuardTests.swift":
+        "proves the run-time guard refuses the transport with no stand-in; every such call runs under the "
+        "guard's sendTrap, so a regression of the guard still sends nothing",
 }
 PRODUCTION_TRANSPORT = re.compile(r"\bProviderHTTP\(\)")
 BUILDS_TRANSPORT = re.compile(r"ProviderHTTP\(|URLSession|uncachedSession")
-STAND_IN = re.compile(r"protocolClasses|StubURLProtocol|providerAPIBase|LEVERAGE_PROVIDER_API_BASE")
+STAND_IN = re.compile(r"standIn|protocolClasses|StubURLProtocol|providerAPIBase|LEVERAGE_PROVIDER_API_BASE")
 
 
 def tracked(root):
