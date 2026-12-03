@@ -114,14 +114,39 @@ requirements and the [catalog publishing procedure](../DEPLOY.md#publishing-an-i
 
 1. No task state, effect or label named `imaginarium` is left, an old event
    log still replays, and every test passes (IM-1 to IM-4).
+   (Proven: `api/test/contract/state_machine_test.rb`
+   `test_no_task_state_or_guard_is_named_imaginarium`;
+   `mac/Tests/LeverageAppTests/BoardLaneTests.swift` "each lane has the
+   heading the mockup gives it"; `api/test/engine/stored_events_test.rb` "a
+   log with a stored imaginarium task.created replays with the task in ideas";
+   `api/test/db/rename_ideas_migration_test.rb` "up moves imaginarium tasks to
+   ideas and leaves the others".)
 2. A new installation has the Imaginarium project right after setup, and an
    updated one gets it exactly once (IM-5, IM-6).
+   (Proven: `api/test/engine/entries/create_owner_test.rb` "it creates the
+   workspace's one project, the Imaginarium, and records its id (DB-53)";
+   `api/test/engine/install_imaginarium_project_task_test.rb` "a workspace
+   with no Imaginarium project gets one; one that has it gets none" and "a
+   second run writes nothing".)
 3. From the tab, Send to Ready puts a task in Ready in the Imaginarium
    project, with the catalog's checks as its criteria and the text shown,
    edited or not, as its details.
+   (Proven: `api/test/integration/imaginarium_tasks_test.rb` "sending to Ready
+   uses ordinary Add task followed by Complete contract";
+   `mac/Tests/LeverageAppTests/ImaginariumTryModelTests.swift`
+   `readyCompletesTheStoredTaskAndKeepsItsKeysOnRetry` and "Send to Ready
+   sends the catalog's checks as criteria and the prompt shown, unedited or
+   edited, as details".)
 4. Copy prompt puts the text shown on the clipboard and changes nothing on
    the board. Save it to Ideas puts the task in Ideas.
+   (Proven: `mac/Tests/LeverageAppTests/ImaginariumTryModelTests.swift` "Copy
+   prompt copies the prompt as shown, sends nothing, and says Copied until the
+   prompt changes (FR-037)" and `ideasSavesThePromptAndCriteriaOnce`.)
 5. The catalog test passes on all 32 entries.
+   (Proven: `api/test/models/imaginarium_catalog_test.rb` "the initialized
+   test database has the complete launch catalog and different images";
+   `api/test/integration/imaginarium_catalog_test.rb` "the first release
+   serves every seeded option with cover artwork".)
 
 ## Build order
 

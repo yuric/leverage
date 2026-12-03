@@ -229,6 +229,32 @@ struct NumberedSolutionTests {
         }
     }
 
+    @Test("picking solution 2 of a question passed on answers it with that solution's text")
+    func pickingSolutionTwoAnswersTheQuestionWithItsText() async throws {
+        let question = UUID()
+        var item = NeedsYouFixtures.item(
+            .questionPassedOn, seq: 1, facts: ["question_id": .string(question.contractString)], about: .task)
+        item.revision = 3
+        item.solutions = [
+            .init(choice: .answer, text: "Use blue.", shownValues: ["answer": .string("Use blue.")]),
+            .init(choice: .answer, text: "Use green.", shownValues: ["answer": .string("Use green.")]),
+            .init(choice: .other, text: "Other"),
+        ]
+        let owner = NeedsYouFixtures.owner(open: Locked([item]))
+        owner.script {
+            $0.submitSolution = { _, key in .completed(nil, key: key.value, command: .answerQuestion) }
+        }
+        let model = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in })
+        await model.pick(number: 2, on: model.row(for: item))
+        let answers = owner.calls.filter { $0.operation == .answerQuestion }
+        let call = try #require(answers.first)
+        #expect(answers.count == 1)
+        #expect(call.path["id"] == question.contractString)
+        #expect(call.body?["answer"] == .string("Use green."))
+        #expect(call.body?["binding"]?["shown_values"]?["answer"] == .string("Use green."))
+        #expect(call.body?["binding"]?["revision"] == .number(3))
+    }
+
     @Test func failedTeardownRetriesTheActionFromTheDisplayedItem() async throws {
         var item = NeedsYouFixtures.appChangeFailed(seq: 1, change: "remove", tryAgain: true)
         item.revision = 4

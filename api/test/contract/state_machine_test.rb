@@ -50,6 +50,16 @@ class StateMachineTest < Minitest::Test
     assert_equal registry["commands"].sort, listed.sort
   end
 
+  # Imaginarium Done when 1 (IM-1): the old task state and its effect are
+  # gone. "Imaginarium" now names only the gallery and its project.
+  def test_no_task_state_or_guard_is_named_imaginarium
+    states = task_states + rows.flat_map { |row| [ row["from"], row["to"] ] }.compact
+    guards = registry["guards"] + family_guards + rows.flat_map { |row| Array(row["guard"]) }
+    assert_empty (states + guards).grep(/imaginarium/i)
+    assert_includes task_states, "ideas"
+    assert_includes guards, "adds_to_ideas"
+  end
+
   def test_group_ids_are_unique
     assert_empty duplicates(groups.map { |group| group["id"] })
   end

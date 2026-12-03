@@ -178,6 +178,24 @@ class AnalyticsQueryTest < ActiveSupport::TestCase
     assert_equal [ 400, 0.3 ], work.values_at(:tokens, :spend)
   end
 
+  test "over All time a rule's spend equals Spend's rule_check work; a shorter period can split a check from its report" do
+    rule = world.scenario.rule
+    task = world.task(at: t("2027-03-01T00:00:00Z"))
+    job = world.job(kind: "rule_check", task: task, at: t("2027-03-05T00:00:00Z"))
+    world.check(task, rule: rule, attempts: [ [ t("2027-03-05T00:00:00Z"), t("2027-03-05T00:00:01Z"), t("2027-03-05T00:00:02Z"), job ] ])
+    world.cost(at: t("2027-03-05T00:00:02Z"), task: task, subject: [ "job", job.id ], tokens: 300, spend: 0.25)
+    world.cost(at: t("2027-03-12T00:00:00Z"), task: task, subject: [ "job", job.id ], tokens: 100, spend: 0.05)
+
+    rule_check_work = ->(answer) { answer.dig(:spend, :by_work).find { |entry| entry.fetch(:work) == "rule_check" } }
+    all_time = read
+    assert_equal [ 400, 0.3 ], all_time.dig(:rule_checks, :rules).sole.values_at(:tokens, :spend)
+    assert_equal [ 400, 0.3 ], rule_check_work.call(all_time).values_at(:tokens, :spend)
+
+    week = read("last_7_days")
+    assert_empty week.dig(:rule_checks, :rules)
+    assert_equal [ 100, 0.05 ], rule_check_work.call(week).values_at(:tokens, :spend)
+  end
+
   test "a recovery time counts whole in the period of its start, even when it ends after the read's time" do
     login = world.scenario.credential(name: "Login A")
     builder = world.scenario.seat(role: "builder", credential: login)

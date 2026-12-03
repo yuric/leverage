@@ -77,6 +77,19 @@ class MentionTargetsTest < ActiveSupport::TestCase
     assert_equal first.fetch("outcomes"), displayed.fetch(:outcomes)
   end
 
+  test "an agent's typed @name in its reply text opens no mention" do
+    author = capable_seat(role: "orchestrator")
+    named = capable_seat(name: "Made-up Helper")
+    attempt = open_from_owner(author)
+    id, run = attempt
+    result = assert_completed(seat_command(author, "reply_to_mention", { "id" => id, "attempt_id" => run,
+      "text" => "Over to you, @Made-up Helper and @owner.", "mentions" => [] })).result
+    assert_empty result.fetch("outcomes")
+    assert_empty agent_mentions
+    assert_empty Mention.where(workspace_id: scenario.workspace_id, seat_id: named.id)
+    assert_equal "Over to you, @Made-up Helper and @owner.", ChatMessage.find(result.fetch("reply_id")).text
+  end
+
   test "wrong roles and unknown or out-of-workspace IDs refuse the whole reply" do
     author = capable_seat
     reader = own_seat

@@ -54,6 +54,7 @@ class MentionInterruptionTest < ActiveSupport::TestCase
     assert_equal [ @seat.id, @lease ], @task.reload.values_at(:holder_seat_id, :lease_due_at)
     assert_equal [ "running", @other.id ], @seat.reload.values_at(:run_state, :run_credential_id)
     assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: @begin_seq)
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
   end
 
   test "a sign-out during a reply leaves the seat running and the original task lease intact" do
