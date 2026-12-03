@@ -24,8 +24,9 @@ full criteria. The shipping default stays in place.
 
 The [signed diagnostic](../beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
 ran the hosted API from read-only package media with a synthetic permit.
-Public-account binding, the signed customer app and clean-hardware
-qualification remain open.
+The private Mac app also exercised ordinary hosted sign-in and grant
+redemption. Public release authorization and clean-hardware qualification
+remain open.
 
 ## Comparison
 
@@ -41,7 +42,16 @@ containers reported 542.38–586.78 MiB combined working set. Those
 samples exclude the shared Docker VM. The signed app occupied 215,024
 KiB. The signed private workspace app occupied 675,028 KiB, an
 increase of 460,004 KiB for the app bundle alone. The managed builder
-is a separate package. Peak and full-host idle comparisons remain open.
+is a separate package.
+
+A fresh signed private workspace used a 2 GiB guest. During a
+25-second hold of the observed Task board, 24 samples showed
+204.42–204.83 MiB RSS in the Mac app tree and 2,641.97–2,642.05 MiB RSS
+in its dedicated Virtualization service. The largest combined sample
+across the run was 2,846.92 MiB. The sampler identified the service by
+its open disposable guest disk and excluded other VMs. Summed RSS can
+count shared pages twice. These values, the beta's container working
+sets and whole-machine idle have different accounting boundaries.
 
 | Option | Measured size | First launch | Peak | Idle | Runtimes and updates | Workspace / live-app rehearsal |
 | --- | --- | --- | --- | --- | --- | --- |

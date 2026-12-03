@@ -527,7 +527,9 @@ KiB. Its disk image SHA-256 was
 The same test from a read-only mount took 84 s through clean shutdown.
 The observer saw the secure form and board 28 s apart, with the new
 task present at sequence 16 and the remote session revoked. A separate
-session on the same Mac tested an independently prepared mask and
+session on the same Mac verified the disk image hash and repeated the
+entire mounted flow in 107 s, including session revocation and clean
+shutdown. A separate preparation of the mask on that Mac
 measured 89 s through shutdown (94.87 s including observer compilation).
 These are debug-process lifecycles on a development Mac.
 
