@@ -33,7 +33,7 @@ struct LiveAppCardView: View {
                 .background(Tokens.Palette.inset, in: RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(LiveAppCopy.title.text)
-                .confirmationDialog(
+                .spotlightConfirmationDialog(
                     LiveAppCopy.removeQuestion.text,
                     isPresented: Binding(get: { model.isConfirmingRemove }, set: { if !$0 { model.dismissRemove() } }),
                     titleVisibility: .visible
