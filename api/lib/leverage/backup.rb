@@ -15,10 +15,10 @@ module Leverage
   # A backup (bin/backup) runs pg_dump in custom format, with no grant
   # (--no-privileges), into leverage-<UTC time>.dump.partial, opened with mode 0600,
   # renames the finished file to .dump, writes one backup_runs row for it
-  # and, in the daily run only, prunes: only
-  # the files this database's daily rows name (not a one-off dump's, whose
-  # name ends -once.dump), beyond the newest KEEP, each with its row. A file
-  # no row names, as a before-upgrade-*.dump, is never touched. A failed
+  # and, in the daily run only (bin/backup --once never prunes), prunes: only
+  # the files this database's rows name, beyond the newest KEEP, each with
+  # its row. A file no row names, as a before-upgrade-*.dump, is never
+  # touched. A failed
   # dump removes its partial file, writes no row and logs one line naming
   # the folder; the loop tries again at its next look.
   #
@@ -53,8 +53,9 @@ module Leverage
     LOG = "leverage.backup".freeze
     # The only names a backup writes, and so the only files pruning removes.
     # A dump taken by bin/backup --once has -once before the extension. It
-    # has a row like any dump, but is never pruned, counts toward no KEEP
-    # and does not make the daily backup wait.
+    # has a row like any dump and is pruned with the others, but it does not
+    # make the daily backup wait (due?) nor count for the daily backup's
+    # health (daily_rows).
     ONCE_MARK = "-once".freeze
     NAME = /\Aleverage-\d{8}T\d{9}Z(?:#{ONCE_MARK})?\.dump\z/
     PARTIAL = ".partial".freeze
@@ -178,37 +179,38 @@ module Leverage
     end
 
     # One backup. Returns its BackupRun, or raises Failed with nothing left
-    # behind: no partial file, no row. The file name is reserved before the
-    # dump, so a name already on disk is never overwritten: that backup
-    # fails and the dump already there survives. The daily run prunes. A
-    # one-off dump (bin/backup --once) is named with -once before the
-    # extension and has a row, but never prunes, is never pruned, counts
-    # toward no KEEP and does not postpone the daily run.
+    # behind: no partial file, no row. pg_dump writes a temporary file of
+    # this invocation alone (unique name, mode 0600), and the finished file
+    # is published under its final name with link(2), which refuses an
+    # existing destination: a dump already there is never overwritten (that
+    # backup fails), a reader never sees an unfinished .dump, a killed run
+    # leaves no .dump, and an invocation removes only the file it made. The
+    # daily run prunes (to the newest keep of all rows, a one-off dump's
+    # included). A one-off dump (bin/backup --once) is named with -once
+    # before the extension, only so that it does not postpone the daily run
+    # (due?); it never prunes.
     def run!(folder: FOLDER, keep: KEEP, target: nil, spawner: SPAWN, once: false)
       target ||= Target.current
       at = database_now
       name = "leverage-#{at.utc.strftime("%Y%m%dT%H%M%S%LZ")}#{ONCE_MARK if once}.dump"
       path = File.join(folder, name)
-      partial = path + PARTIAL
-      File.open(path, File::WRONLY | File::CREAT | File::EXCL, 0o600) { }
-      reserved = true
+      partial = File.join(folder, "#{name.delete_suffix(".dump")}.#{SecureRandom.hex(6)}.dump#{PARTIAL}")
       dump(target, partial, spawner)
       File.chmod(0o600, partial)
-      File.rename(partial, path)
-      reserved = false
+      File.link(partial, path)
+      File.delete(partial)
       record(path, name, at).tap { prune(folder, keep: keep) unless once }
     rescue SystemCallError => error
       raise Failed, "#{error.class.name.demodulize}: #{error.message}"
     ensure
       remove_quietly(partial) if partial
-      remove_quietly(path) if reserved
     end
 
-    # Removes the files of the daily rows beyond the newest keep, each with
-    # its row. A row whose file cannot be removed is kept, to be tried again.
-    # Returns the file names removed.
+    # Removes the files of the rows beyond the newest keep, one-off dumps
+    # included, each with its row. A row whose file cannot be removed is
+    # kept, to be tried again. Returns the file names removed.
     def prune(folder, keep: KEEP)
-      daily_rows.order(ran_at: :desc, id: :desc).offset(keep).filter_map do |row|
+      BackupRun.order(ran_at: :desc, id: :desc).offset(keep).filter_map do |row|
         path = File.join(folder, row.file_name)
         begin
           File.delete(path) if NAME.match?(row.file_name) && File.file?(path)

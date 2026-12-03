@@ -743,28 +743,30 @@ How the backup and the restore are built is
   app: `dc exec backup bin/backup --once`, with `dc` as under
   [Restoring](#restoring)) makes one dump at once, prints its file name and
   exits non-zero if it failed. The file is named
-  `leverage-<UTC time>-once.dump` and has a `backup_runs` row like any dump,
-  but it is never pruned, counts toward no `BACKUP_KEEP` and does not make
-  the daily backup wait.
+  `leverage-<UTC time>-once.dump` and has a `backup_runs` row like any dump.
+  It never prunes and does not make the daily backup wait, nor count for
+  the daily backup's health line.
 - **Where.** For the app, `<support folder>/backups`, which the app makes
   with mode 0700 and names in `LEVERAGE_BACKUP_DIR` in its server folder's
   `.env`. For a server started from the repository, the folder in
   `LEVERAGE_BACKUP_DIR` (`./backups` in `.env.example`, git-ignored). A
   dump (`*.dump`, `*.dump.partial`) is git-ignored by its name wherever
   in the checkout it is written.
-- **How many.** The newest `BACKUP_KEEP` (14) daily dumps that
-  `backup_runs` names are kept; the daily backup deletes older ones with
-  their row. One-off dumps (`-once` before the extension) are never
-  pruned: the owner removes them by hand. A file in the folder that no
-  `backup_runs` row names is never deleted either, so a dump copied in by
-  hand or a `before-upgrade-*.dump` stays. A dump never overwrites a file
-  of the same name: that backup fails and is tried at the next look.
+- **How many.** The newest `BACKUP_KEEP` (14) dumps that `backup_runs`
+  names, daily and one-off (`-once` before the extension) alike, are kept;
+  the daily backup deletes older ones with their row. A file in the folder
+  that no `backup_runs` row names is never deleted, so a dump copied in by
+  hand or a `before-upgrade-*.dump` stays. A dump is written to a temporary
+  `*.dump.partial` file and published under its name only when finished,
+  and never overwrites a file of that name: that backup fails and is tried
+  at the next look.
 - **What is in a dump.** The whole database: the owner's email and
   password digest, account names, every task's text and the event log. No
   provider secret is in it: Leverage stores none. Keep copies private.
 - **Is it running.** The health line at the foot of the app's left pane
   says "The daily backup is late" when the newest dump is older than 26
-  hours, or when there is none an hour after the workspace was made.
+  hours, or when there is none an hour after the workspace was made. A
+  one-off dump counts for neither.
   `docker compose -p leverage-app logs backup` shows each dump.
 - **On Linux.** The image runs as uid 1000, which must be able to write the
   folder; Docker on the Mac allows it whatever the folder's owner. On a
