@@ -541,4 +541,16 @@ class AnalyticsQueryTest < ActiveSupport::TestCase
 
     assert_equal before, [ Event.count, TaskStep.count, Command.count, Workspace.find(world.workspace_id).last_seq ]
   end
+
+  # The tasks behind rounds_exceeded need only the holds and the tasks
+  # under the filter, as the count does, not the Time in Ideas pass over
+  # every task.created that the filtered-task CTE makes.
+  test "the rounds_exceeded drill-down reads no task.created" do
+    statements = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| statements << payload[:sql] }
+    read(figure: "rounds_exceeded")
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+
+    assert_empty statements.grep(/task\.created/)
+  end
 end

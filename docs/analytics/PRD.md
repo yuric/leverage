@@ -217,11 +217,14 @@ part, and a median with nothing to measure shows a dash.
     none.
 - **No side effects.** Opening the section and every read write no event,
   no command row and no step.
-- **Speed.** The read meets FR-168's bar on the seed below. Measured by
-  hand with `LEVERAGE_ANALYTICS_SPEED=1` on the 10,000-task seed, in
-  Docker on an Apple Silicon Mac, native arm64, on 2026-12-03 with other
-  work loading the machine, the read before and after the changes under
-  Where the time goes, in turn: before, p50
+- **Speed.** FR-168's bar is for the owner endpoint on the seed below.
+  What is measured here is query timing only: the speed test calls
+  `Reads::Analytics` directly, so its times leave out the owner's
+  authentication, the controller's checks and rendering the JSON.
+  Measured by hand with `LEVERAGE_ANALYTICS_SPEED=1` on the 10,000-task
+  seed, in Docker on an Apple Silicon Mac, native arm64, on 2026-12-03
+  with other work loading the machine, the read before and after the
+  changes under Where the time goes, in turn: before, p50
   1.03 s and p95 1.07 s; after, p50 0.74 s and p95 0.78 s. Two further
   pairs of 30 reads each in the same session gave before p50 0.96 to
   0.99 s and p95 1.01 to 1.07 s, after p50 0.69 to 0.72 s and p95 0.73
@@ -246,10 +249,7 @@ part, and a median with nothing to measure shows a dash.
   about 20 ms, and the others about 15 ms together. The plans read
   `events` by its `(workspace_id, type, ...)` index and scan the small
   tables sequentially because All time over All projects needs every
-  row; no missing index accounts for a large share. Each of the three
-  largest statements now reads its rows once, so a further cut would
-  need them to run at the same time, for example on several connections
-  that share one snapshot, which the read does not do. One run on an
+  row; no missing index accounts for a large share. One run on an
   emulated x86 PostgreSQL (on ARM) was much slower. Its cause is
   unconfirmed: these figures were not measured under emulation and do
   not explain it.

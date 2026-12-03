@@ -127,7 +127,9 @@ module Leverage
             WITH #{done_cte(query)},
             last_submitted AS (
               SELECT DISTINCT ON (task_id) task_id, actor_id FROM events
-              WHERE workspace_id = :w AND type = 'task.submitted' AND actor_kind = 'seat' ORDER BY task_id, seq DESC
+              WHERE workspace_id = :w AND type = 'task.submitted' AND actor_kind = 'seat'
+                AND task_id IN (SELECT task_id FROM done)
+              ORDER BY task_id, seq DESC
             )
             SELECT 'round' AS what, round + 1 AS round, NULL AS seat_id, count(*) AS tasks,
               count(*) FILTER (WHERE #{first_review_condition("done.task_id")}) AS first

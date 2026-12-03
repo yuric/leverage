@@ -52,9 +52,9 @@ module Leverage
             done_sql(query, Reviews.first_review_condition("done.task_id"))
           when "rounds_exceeded"
             <<~SQL
-              WITH #{query.tasks_cte}
-              SELECT h.task_id, count(*) AS n FROM holds h JOIN ftasks f ON f.task_id = h.task_id
+              SELECT h.task_id, count(*) AS n FROM holds h JOIN tasks ft ON ft.id = h.task_id
               WHERE h.workspace_id = :w AND h.reason = 'rounds_exceeded' AND h.opened_at >= #{query.ps}
+                AND ft.workspace_id = :w AND #{query.project_condition("ft.project_id")}
               GROUP BY h.task_id ORDER BY n DESC, h.task_id
             SQL
           when "spend"

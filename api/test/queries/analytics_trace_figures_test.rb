@@ -615,4 +615,40 @@ class AnalyticsTraceFiguresTest < ActiveSupport::TestCase
       end
     end
   end
+
+  # Trace 02, by agent and by round. The builder submits round 0 (@event:10)
+  # and round 1 (@event:24); the Codex reviewer fails round 0 (@event:18)
+  # and passes round 1 (@event:27), and the task is Done in round 1
+  # (@event:28), so it took 2 rounds and was not Done at the first review.
+  # The reviewer ended 2 reviews; the builder built 1 task Done, none at the
+  # first review, and the failed review counts on it. Both reports
+  # (@event:20, @event:29) are the reviewer's: 1200 + 1200 tokens, 0.42 +
+  # 0.42. The task went to Backlog at @t:0 and was Done at @t:1000, so its
+  # time to Done is that span of the engine's clock, with no Time in Ideas.
+  test "02-failed-review-rework: by agent, by round and time to Done, by hand" do
+    runner = TraceRunner.new("02-failed-review-rework").run
+    assert_empty runner.failures, runner.failures.join("\n")
+    all = A.call(runner.workspace_id, period: "all_time", time_zone: "America/Los_Angeles")
+    seats = all.dig(:agents, :seats).index_by { |row| row.dig(:seat, :name) }
+
+    assert_equal %w[Builder Codex\ reviewer], seats.keys.sort
+    builder = seats.fetch("Builder")
+    assert_equal [ 1, 0.0, 0, 0, 0.0 ], builder.values_at(:built_done, :first_review_share, :reviews_ended, :tokens, :spend)
+    reviewer = seats.fetch("Codex reviewer")
+    assert_equal [ 0, nil, 2, 2400, 0.84 ], reviewer.values_at(:built_done, :first_review_share, :reviews_ended, :tokens, :spend)
+
+    reviews = all.fetch(:reviews)
+    assert_equal [ { round: 2, tasks: 1 } ], reviews.fetch(:done_rounds)
+    assert_equal({ tasks: 0, of: 1, share: 0.0 }, reviews.fetch(:done_at_first_review))
+    assert_equal [ [ "Codex reviewer", 1, 1 ] ],
+      reviews.fetch(:by_reviewer).map { |row| [ row.dig(:seat, :name), row.fetch(:passed), row.fetch(:failed) ] }
+    assert_equal [ [ "Builder", 1 ] ], reviews.fetch(:failed_by_builder).map { |row| [ row.dig(:seat, :name), row.fetch(:count) ] }
+
+    done = all.dig(:throughput, :time_to_done)
+    span = (runner.instant(1000).to_r - runner.instant(0).to_r).to_f
+    assert_equal 1, done.fetch(:count)
+    assert_in_delta span, done.fetch(:median_seconds), 0.000_001
+    assert_in_delta span, done.fetch(:p90_seconds), 0.000_001
+    assert_equal 0, all.dig(:throughput, :time_in_ideas, :count)
+  end
 end
