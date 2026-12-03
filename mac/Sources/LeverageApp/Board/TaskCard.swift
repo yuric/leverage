@@ -93,6 +93,7 @@ struct TaskCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .spotlightAnchor(
-            context?.setup.presentation == .checklist && context?.setup.facts.doneTask?.id == card.id ? .doneTask : nil)
+            context?.setup.presentation == .checklist && context?.setup.facts.doneTask?.id == card.id
+                && card.state == .done ? .doneTask : nil)
     }
 }

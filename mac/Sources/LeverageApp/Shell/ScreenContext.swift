@@ -97,6 +97,8 @@ final class Navigator {
     var isAddTaskPresented = false
     /// Whether Credentials should show its Add credential sheet.
     var isAddCredentialPresented = false
+    /// Whether the board shows its Manage labels sheet.
+    var isManagingLabels = false
     /// The task whose page was opened to change it; its page takes the
     /// request once. Not observed: taking it changes nothing on screen.
     @ObservationIgnored private var editRequest: UUID?
@@ -112,6 +114,7 @@ final class Navigator {
         taskCommentID = nil
         editRequest = nil
         isAddCredentialPresented = false
+        isManagingLabels = false
     }
 
     /// Opens the Board scoped to this project, or to All projects for nil.
