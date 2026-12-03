@@ -32,7 +32,7 @@ guest processes. Component timings below use different endpoints.
 | --- | --- | --- | --- | --- | --- | --- |
 | Shipping Compose or interim guided Docker download | App 208.6 MiB; Desktop 2.10 GiB excluding VM | Not measured; development health 9.67 s | Not measured | Not measured; containers sampled at 372.31 MiB | 1 runtime: Desktop supplies the workspace, builder and pusher. Docker maintains Desktop; Leverage pins its images | Docker-free gate does not apply; shipped live-app path uses Docker |
 | Native workspace with builder guest | PG 17.10 keg 78,480 KiB excluding dependency closure | Not measured; cluster init 0.90 s, server start 0.12 s | Not measured | Not measured; postmaster alone 24,112 KiB RSS | 2 runtimes: native workspace and Linux builder. Maintain Ruby, gems and PostgreSQL plus guest, BuildKit, runc and pusher | PostgreSQL restore only; signed workspace and scoped live-app runs unattempted |
-| Managed Linux workspace and isolated builder | Guest download 223,870,976 bytes; allocated disk 610.3 MiB fresh, 769,812 KiB after build | Not measured; cold SSH 8.29–14.73 s | Not measured | Not measured; bare guest sampled at 231 MiB | 2 guest instances can share one pinned Linux base. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | Developer workspace boot, same-schema migration and recovery exercised. Local authenticated approval and digest checks passed. Signed public workspace and remote scoped push remain open |
+| Managed Linux workspace and isolated builder | Guest download 223,870,976 bytes; allocated disk 610.3 MiB fresh, 769,812 KiB after build | Public first launch unmeasured. Cold SSH 8.29–14.73 s. One-off direct VZ lifecycle 157.21 s from launch through checks and exit, with no stage timings | Not measured | Not measured; bare guest sampled at 231 MiB | 2 guest instances can share one pinned Linux base. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | Synthetic two-task restore and rollback before target writes. Target ran PostgreSQL and API with fresh secrets. Target sweep, backup and restoration of signed, sealed or hosted state untested. One-off local approval and digest refusals observed. Signed public workspace and production scoped push remain open |
 | Apple container tools | Not measured | Not measured | Not measured | Not measured | VM per container; count depends on service layout. Maintain the CLI, library, kernel and images | Desk evaluation; integration unattempted |
 | Hosted image building | Not measured | Not measured | Not measured | Not measured | At least 2 runtimes: local workspace and remote builder. Update both and the pusher | Desk evaluation; integration unattempted |
 
@@ -53,7 +53,13 @@ Restart cleared the first staged layout in
 `/tmp`. Another layout in `/var/tmp` survived a graceful restart only.
 Rebuilding produced a different digest. One cached static image matched
 after push to a local unauthenticated registry. Its initial 404 showed
-absence only. The real approval and scoped push remain untested.
+absence only. A separate one-off local-adapter probe observed no workspace
+deploy request before approval. The local registry refused an anonymous
+push with 401 and accepted both artifacts using its password. The hosting
+controller refused deployment of the alternate digest. Grant issuance
+before approval, ECR and scoped credentials remain untested. Neither the
+local approval harness nor the direct VZ launcher is available in the
+checkout. [Developer observations](../beta-setup/runtime-evaluation.md)
 
 Prototype a durable workspace data disk and external backups. Keep pending
 OCI layouts and their digests in private, atomically written host storage.

@@ -231,9 +231,10 @@ rule of a token provider, and every opencode reply file, is `invented`
   rehearses Task board persistence, sweep and backup with development
   sign-in. A manual rehearsal restored its exported dump in a fresh guest
   and audited the original 16 events. The [same-schema migration rehearsal](../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)
-  also moves a synthetic Docker workspace to a fresh VZ guest, with a
-  schema-rejected restore and rollback to the original synthetic volume.
-  Public packaging, cutover and live-app approval rehearsals remain open.
+  restored a synthetic workspace with two saved tasks and verified a third
+  task written through the target API. Rollback reopened the original
+  volume before target writes. Public packaging, installed-beta cutover
+  and a live-app push under production scoped credentials remain open.
 
 As GitHub showed on 2026-12-02:
 
