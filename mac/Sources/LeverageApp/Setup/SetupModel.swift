@@ -80,6 +80,10 @@ final class SetupModel {
         var hasSentTask = false
         /// Any task at all, in any lane.
         var hasAnyTask = false
+        /// A login that runs work. A token does not make a workspace hold
+        /// something (OB-3, OB-6), whether or not it counts toward the first
+        /// step (question 45 in docs/IMPLEMENTATION.md).
+        var hasLogin = false
         /// The first finished task the board lists.
         var doneTask: DoneTask?
         /// The first task the board lists that was sent to agents, done or not.
@@ -105,7 +109,7 @@ final class SetupModel {
         /// The first step that is not done; nil when all four are.
         var current: Step? { Step.allCases.first { !isDone($0) } }
         /// Nothing has been set up: no login, no agent and no task.
-        var isEmpty: Bool { credentials.isEmpty && agents.isEmpty && !hasAnyTask }
+        var isEmpty: Bool { !hasLogin && agents.isEmpty && !hasAnyTask }
         /// Everything the assistant asks for is there.
         var assistantHasNothingLeft: Bool { isDone(.logins) && isDone(.agents) && isDone(.firstTask) }
         /// A name for a new agent on `login`: the login's own name, or the
@@ -142,6 +146,7 @@ final class SetupModel {
                         id: $0.id, provider: $0.provider, label: ProviderNames.account($0),
                         tokenModel: $0.kind == .apiToken ? $0.model : nil)
                 }
+            hasLogin = list.contains { $0.kind == .login && $0.runsWork(tables) }
             agents = seats.filter { $0.removedAt == nil }
                 .map { Agent(id: $0.id, name: $0.name, provider: $0.provider, credentialID: $0.credentialID) }
             hasAnyTask = !tasks.isEmpty
@@ -213,7 +218,9 @@ final class SetupModel {
     /// Once setup is over nothing is read for it (OB-9): the app shows as it
     /// is, and the screens it shows start the events tail with their own reads.
     func load() async {
-        if presentation == .undecided, store.load() == .finished {
+        // Closing and reopening the window loads again on the same model.
+        guard needsReading else { return }
+        if store.load() == .finished, !shownWithoutFacts {
             presentation = .none
             return
         }

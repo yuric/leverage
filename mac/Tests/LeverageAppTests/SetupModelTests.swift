@@ -380,6 +380,74 @@ struct SetupModelTests {
         #expect(setupReads.isEmpty)
     }
 
+    @Test("a workspace whose only credential is a working API token is new: it opens the assistant (OB-3, OB-6)")
+    func workingTokenAloneIsANewInstallation() {
+        // A token with a model carries out work, so the Agents screen offers
+        // it (OB-15); whether it counts toward Add two logins is question 45.
+        // It is not a login, an agent or a task, so the workspace is new.
+        let token = CredentialWithReading(credential: Credential(
+            id: UUID(), kind: .apiToken, provider: .openrouter, name: "Spare", position: 1,
+            model: "made-up/model", runSpendCeiling: "5"))
+        let tokenOnly = facts(credentials: CredentialsList(credentials: [token], asOfSeq: 1))
+        #expect(tokenOnly.credentials.count == 1)
+        #expect(tokenOnly.isEmpty)
+        let answer = SetupModel.entry(choice: .notChosen, facts: tokenOnly)
+        #expect(answer.presentation == .assistant)
+        #expect(answer.keep == .started)
+    }
+
+    @Test("once setup is over, a later load on the same model reads nothing (OB-9)")
+    func laterLoadsAfterSetupReadNothing() async {
+        let started = Fixtures.owner()
+        let (over, _) = makeModel(started, choice: .finished)
+        await over.load()
+        await over.load()
+        #expect(over.presentation == .none)
+        #expect(started.calls.filter { $0.operation == .listCredentials }.isEmpty)
+
+        let owner = Fixtures.owner()
+        let (model, _) = makeModel(owner, choice: .skipped)
+        await model.load()
+        model.finishChecklist()
+        let before = owner.calls.count
+        await model.load()
+        #expect(owner.calls.count == before)
+    }
+
+    @Test("closing and reopening the window after setup is over reads nothing for setup (OB-9)")
+    func reopenedWindowReadsNothing() async {
+        let rig = ShellRig()
+        rig.runtime.fakeSetupProgress.stored.value = .skipped
+        rig.owner.script {
+            $0.seats = { SetupFixtures.twoAgents }
+            $0.credentials = { SetupFixtures.twoLogins }
+            $0.board = { SetupFixtures.board() }
+            $0.events = { after, _, _ in
+                try await Task.sleep(for: .milliseconds(10))
+                return EventsPage(events: [], nextAfterSeq: after)
+            }
+        }
+        let feed = EventFeed(owner: rig.owner)
+        let context = ScreenContext(
+            owner: rig.owner, feed: feed, health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper),
+            runtime: rig.runtime)
+        defer { feed.stop() }
+        let first = Task { await context.watchSetup() }
+        #expect(await ShellFixtures.eventually { context.setup.presentation == .checklist })
+        context.setup.finishChecklist()
+        first.cancel()
+        await first.value
+        let reads = rig.owner.calls.filter { $0.operation == .listCredentials }.count
+
+        // The same live model, as when the main window is opened again from the Dock.
+        let reopened = Task { await context.watchSetup() }
+        try? await Task.sleep(for: .milliseconds(100))
+        reopened.cancel()
+        await reopened.value
+        #expect(context.setup.presentation == .none)
+        #expect(rig.owner.calls.filter { $0.operation == .listCredentials }.count == reads)
+    }
+
     @Test("only the first read seeds the events tail")
     func seedsOnce() async {
         let reads = Locked<[Int]>([])
