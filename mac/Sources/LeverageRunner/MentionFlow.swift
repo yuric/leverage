@@ -21,7 +21,7 @@ struct MentionFlow: Sendable {
         }
         guard let prepared else {
             try await reportCost(.none, mentionID: mentionID, attemptID: attempt.attemptID)
-            try await fail(mentionID: mentionID, attemptID: attempt.attemptID)
+            try await fail(mentionID: mentionID, attempt: attempt)
             return true
         }
         let run: ToolRun
@@ -55,10 +55,10 @@ struct MentionFlow: Sendable {
                     return true
                 }
             }
-            try await fail(mentionID: mentionID, attemptID: attempt.attemptID)
+            try await fail(mentionID: mentionID, attempt: attempt)
         case .answered(let answer):
             if !(try await deliver(answer.text, for: mentionID, prepared: prepared)) {
-                try await fail(mentionID: mentionID, attemptID: attempt.attemptID)
+                try await fail(mentionID: mentionID, attempt: attempt)
             }
         }
         return true
@@ -101,9 +101,10 @@ struct MentionFlow: Sendable {
         return Prepared(request: request, material: material, nonce: nonce)
     }
 
-    /// False when the answer holds nothing the runner can post, or the server
-    /// refused the reply. A refused task request still posts the reply. A send
-    /// that failed may have landed, so the server's deadline decides it.
+    /// False when the answer holds nothing the runner can post, or its task
+    /// request or reply was refused or could not be sent. A refused task
+    /// request still posts the reply. A send that landed after all has closed
+    /// the attempt, so the server refuses the failure that follows.
     private func deliver(_ text: String, for mentionID: UUID, prepared: Prepared) async throws -> Bool {
         guard let output = MentionPrompt.parse(text, nonce: prepared.nonce, material: prepared.material,
                                                wantsTask: prepared.wantsTask) else { return false }
@@ -121,7 +122,7 @@ struct MentionFlow: Sendable {
             switch creation {
             case .completed(let created?): taskID = created.taskID
             case .refused: taskID = nil
-            case .failed, .completed(nil): return true
+            case .failed, .completed(nil): return false
             }
         } else {
             // The server's receipt identifies a created task even while its contract is checked.
@@ -132,18 +133,20 @@ struct MentionFlow: Sendable {
         let sent = try await context.command("reply_to_mention", key: key("reply", id: attemptID)) {
             try await api.replyToMention(mentionID: mentionID, reply, key: $0)
         }
-        if case .refused = sent { return false }
-        return true
+        if case .completed = sent { return true }
+        return false
     }
 
     /// Ends the open attempt at once (FR-128), so the owner sees Ask again
     /// instead of the reply line until the deadline. A report the server
-    /// refuses or never takes leaves the attempt to its deadline. It is not
-    /// a failed tool run and never stops the seat.
-    private func fail(mentionID: UUID, attemptID: UUID) async throws {
+    /// refuses, or still cannot take by the attempt's deadline, leaves the
+    /// attempt to that deadline. It is not a failed tool run and never stops
+    /// the seat.
+    private func fail(mentionID: UUID, attempt: MentionStartResult) async throws {
         let api = context.api
-        let request = MentionFailRequest(attemptID: attemptID)
-        _ = try await context.command("fail_mention", key: key("fail", id: attemptID)) {
+        let request = MentionFailRequest(attemptID: attempt.attemptID)
+        _ = try await context.command("fail_mention", key: key("fail", id: attempt.attemptID),
+                                      giveUpAt: attempt.endsAt) {
             try await api.failMention(mentionID: mentionID, request, key: $0)
         }
     }

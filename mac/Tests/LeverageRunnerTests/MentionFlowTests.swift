@@ -250,8 +250,8 @@ struct MentionFlowTests {
         }
     }
 
-    @Test("A refused reply ends the attempt at once; a reply whose send failed is left to the server")
-    func refusedReplyEndsTheAttempt() async throws {
+    @Test("A reply that is refused or cannot be sent ends the attempt at once; the server refuses a stale failure")
+    func undeliveredReplyEndsTheAttempt() async throws {
         for refused in [true, false] {
             let harness = try Harness()
             script(harness.api)
@@ -261,7 +261,7 @@ struct MentionFlowTests {
                         return .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value,
                                         command: .replyToMention)
                     }
-                    throw TransportError(code: .notFound, message: "the reply's answer was lost")
+                    throw TransportError(code: .invalid, message: "the reply was not accepted")
                 }
             }
             let driver = StandIn(response: validReply)
@@ -270,9 +270,51 @@ struct MentionFlowTests {
             #expect(await runToEnd(runner) == 0)
             #expect(harness.calls(.replyToMention).count == 1)
             let failures = harness.calls(.failMention)
-            #expect(failures.count == (refused ? 1 : 0))
-            #expect(failures.first.map { $0.body?["attempt_id"] == .string(attemptID.contractString) } ?? !refused)
+            #expect(failures.count == 1)
+            #expect(failures.first?.body?["attempt_id"] == .string(attemptID.contractString))
         }
+    }
+
+    @Test("A task request that cannot be sent ends the attempt at once without a reply")
+    func undeliveredTaskRequestEndsTheAttempt() async throws {
+        for unreadable in [true, false] {
+            let harness = try Harness()
+            script(harness.api, request: .init(projectID: nil))
+            harness.api.script {
+                $0.createTask = { _, key in
+                    if unreadable { return .completed(nil, key: key.value, command: .addTask) }
+                    throw TransportError(code: .invalid, message: "the task request was not accepted")
+                }
+            }
+            let driver = StandIn(response: validProposal)
+            let runner = runner(harness, driver: driver, isolation: .verified)
+            harness.next([.init(kind: .mention, id: mentionID.contractString)], then: runner)
+            #expect(await runToEnd(runner) == 0)
+            #expect(harness.calls(.replyToMention).isEmpty)
+            #expect(harness.calls(.failMention).count == 1)
+        }
+    }
+
+    @Test("A failure report the server keeps failing is given up at the attempt's deadline, and the seat goes on")
+    func failureReportGivesUpAtTheDeadline() async throws {
+        let harness = try Harness()
+        script(harness.api)
+        let first = UUID()
+        harness.api.script {
+            $0.startMention = { _, key in
+                .completed(MentionStartResult(attemptID: first, endsAt: Date().addingTimeInterval(0.3)),
+                           key: key.value, command: .startMention)
+            }
+            $0.failMention = { _, _, _ in throw LeverageClientError.unexpectedStatus(500) }
+        }
+        let driver = StandIn(response: validReply)
+        let runner = runner(harness, driver: driver, isolation: .verified)
+        harness.next(Array(repeating: .init(kind: .mention, id: mentionID.contractString), count: 2), then: runner)
+        #expect(await runToEnd(runner, deadline: .seconds(20)) == 0, "the loop reaches its next item")
+        #expect(harness.calls(.startMention).count == 2)
+        let failures = harness.calls(.failMention)
+        #expect(failures.count > 2, "a 5xx is still sent again until the deadline")
+        #expect(Set(failures.compactMap { $0.key?.value }) == ["mention-fail-\(first.contractString)"])
     }
 
     @Test("A refused task request still posts the reply and sends no failure")

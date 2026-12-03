@@ -110,9 +110,10 @@ struct FlowContext: Sendable {
     /// again with the same key, after a pause of at most 2 seconds, for as
     /// long as it takes: a lease that ends meanwhile shows as `lease_expired`
     /// when the server answers again. A pending outcome is asked for by its
-    /// key until it is decided.
+    /// key until it is decided. With `giveUpAt`, a command still unsent at
+    /// that time is not sent again and comes to `.failed`.
     func command<Result: Sendable>(
-        _ name: String, key: IdempotencyKey = IdempotencyKey(),
+        _ name: String, key: IdempotencyKey = IdempotencyKey(), giveUpAt: Date? = nil,
         _ send: @Sendable (IdempotencyKey) async throws -> CommandOutcome<Result>
     ) async throws -> Sent<Result> {
         var waitingForUnlock = false
@@ -134,6 +135,10 @@ struct FlowContext: Sendable {
                 case .cancelled: throw CancellationError()
                 case .unauthenticated: throw RunnerStop.unauthenticated
                 case .retry, .workspaceLocked:
+                    if let giveUpAt, timing.now() >= giveUpAt {
+                        log.warning("\(name) did not reach the server in time; not sending it again")
+                        return .failed
+                    }
                     if case .workspaceLocked = cause { waitingForUnlock = true }
                     if waitingForUnlock {
                         guard try await waitForWorkspace() else { return .refused(.leaseExpired) }

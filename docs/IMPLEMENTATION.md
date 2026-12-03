@@ -2635,16 +2635,27 @@ skeleton's pull request description, as rule AR-004 asks.
     [Pull request #203](https://github.com/yuric/leverage/pull/203) builds
     it and is held unmerged until the owner answers. In it, when the run
     for an open attempt fails, returns nothing the runner can post, cannot
-    be prepared from its material, or its reply is refused, the seat calls
-    the new `POST /v1/mentions/{id}/fail` (`fail_mention`). The attempt ends
-    `failed` at once in `mention.attempt_ended` version 2, and the mention
-    waits for Ask again as after a timeout, so nothing retries on its own.
-    A run stopped by a limit or a sign-out is left to the helper's report.
-    A reply or task request whose send failed may have landed, so it is
-    left to the 10-minute deadline. A refused task request still posts its
-    reply. Cost stays a separate call. Shipping it is one-way: once a
-    database has written a `failed` ending, it cannot be rolled back to an
-    earlier beta, which does not read version 2 or that ending.
+    be prepared from its material, or its reply or task request is refused
+    or cannot be sent, the seat calls the new `POST /v1/mentions/{id}/fail`
+    (`fail_mention`). The attempt ends `failed` at once in
+    `mention.attempt_ended` version 2, and the mention waits for Ask again
+    as after a timeout, so nothing retries on its own. A send that landed
+    after all has closed the attempt, so its failure is refused. The runner
+    stops sending a failure the server has not taken by the attempt's
+    deadline, and the deadline ends it. A run stopped by a limit or a
+    sign-out is left to the helper's report. A refused task request still
+    posts its reply. Cost stays a separate call. Released builds: beta.3 to
+    beta.6 read `ending` as replied, timed_out or interrupted only. If one
+    of them were given a `failed` ending, its whole owner chat read, or the
+    whole task page read holding that mention, would fail to decode, not
+    just one row. None of them can be given one: each public build runs
+    only the API image bundled with it, and before starting it refuses a
+    database that holds a migration it does not know, which this change's
+    migration is, showing that the workspace needs a newer release. Their
+    requests carry no client version, so the server could not tell them
+    apart. Shipping it is one-way: once a database has this migration, an
+    earlier beta does not open it, and going back means restoring the
+    saved before-upgrade backup and losing what came after.
     *Alternative:* keep the 10-minute timeout as the only end.
 
 ## Waiting for the owner
