@@ -22,7 +22,7 @@ struct CredentialsView: View {
         CredentialsContent(
             model: model, add: { navigator.presentAddCredential() },
             recover: { login, retry in recovery = Recovery(login: login, retry: retry) },
-            overTokenLimit: context.subscription.entitlements.overLimit(
+            overTokenCount: context.subscription.entitlements.overCount(
                 .apiTokens, count: model.rows.filter { $0.kind == .apiToken }.count))
             .task {
                 model.attach(to: context.feed)
@@ -50,8 +50,8 @@ struct CredentialsContent: View {
     let model: CredentialsModel
     let add: () -> Void
     var recover: (PendingLogin, Bool) -> Void = { _, _ in }
-    /// The plan's count of API tokens while the list is over it (FR-194).
-    var overTokenLimit: Int?
+    /// How many API tokens there are and the plan's count, while the list is over it (FR-194).
+    var overTokenCount: PlanOverCount?
     @State private var editingLogin: PendingLogin?
     @State private var removingLogin: PendingLogin?
     @State private var renaming: CredentialRow?
@@ -167,8 +167,8 @@ struct CredentialsContent: View {
                 Text((section.kind == .login ? AddTokenCopy.loginProviders : .tokenProviders).text)
                     .font(.system(size: Tokens.FontSize.body, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                if section.kind == .apiToken, let overTokenLimit {
-                    OverPlanCountNote(limit: overTokenLimit)
+                if section.kind == .apiToken, let overTokenCount {
+                    OverPlanCountNote(feature: .apiTokens, over: overTokenCount)
                 }
             }
             if section.groups.isEmpty {

@@ -462,13 +462,28 @@ struct PlanFeaturesAppTests {
 
     // MARK: what the screens show
 
-    @Test("over the count, Agents and Credentials say Over your plan's N; at or under it they say nothing (FR-194)")
+    @Test("over the count, Agents and Credentials show how many there are beside Over your plan's N; at or under it nothing (FR-194)")
     func overCount() {
         let none = Self.noSubscription
-        #expect(none.overLimit(.agents, count: 5) == 3)
-        #expect(none.overLimit(.agents, count: 3) == nil)
-        #expect(none.overLimit(.apiTokens, count: 2) == 1)
-        #expect(Fixtures.draws(OverPlanCountNote(limit: 3), width: 200, height: 40))
+        #expect(none.overCount(.agents, count: 5) == PlanOverCount(count: 5, limit: 3))
+        #expect(none.overCount(.agents, count: 3) == nil)
+        #expect(none.overCount(.apiTokens, count: 2) == PlanOverCount(count: 2, limit: 1))
+
+        let tokens = OverPlanCountNote(feature: .apiTokens, over: PlanOverCount(count: 2, limit: 1))
+        #expect(tokens.countText == "2 API tokens")
+        #expect(tokens.overText == "Over your plan's 1")
+        #expect(tokens.spokenText == "2 API tokens. Over your plan's 1")
+        let agents = OverPlanCountNote(feature: .agents, over: PlanOverCount(count: 5, limit: 3))
+        #expect(agents.countText == "5 agents")
+        #expect(agents.overText == "Over your plan's 3")
+        #expect(SubscriptionCopy.held(.agents, count: 1) == "1 agent")
+        #expect(SubscriptionCopy.held(.apiTokens, count: 1) == "1 API token")
+        for text in [tokens.spokenText, agents.spokenText] {
+            #expect(!text.lowercased().contains("account"), "FR-025")
+            #expect(BannedTerms.found(in: text).isEmpty)
+        }
+        #expect(Fixtures.draws(tokens, width: 240, height: 40))
+        #expect(Fixtures.draws(agents, width: 240, height: 40))
     }
 
     @Test("the locked panel draws the feature's name, says the plan doesn't include it, and See plans opens the page")
