@@ -140,7 +140,11 @@ class AddCredentialTest < ActiveSupport::TestCase
       result = assert_completed owner_command(command)
       assert_equal [ verified.id ], HelperRequest.where(id: result.result.fetch("helper_request_ids")).pluck(:credential_id)
     end
-    assert_equal [ verified.id ], Leverage::Candidates.for(scenario.seat(credential: verified)).map(&:id)
+    assert_raises(T::NotFound) { owner_command("verify_credential", { "id" => pending }) }
+    assert_raises(T::Invalid) { owner_command("sign_in_again", { "id" => pending }) }
+    seat = scenario.seat(credential: verified)
+    assert_raises(T::Invalid) { owner_command("change_seat", { "id" => seat.id, "credential_id" => pending }) }
+    assert_equal [ verified.id ], Leverage::Candidates.for(seat).map(&:id)
     list = Leverage::Reads::Credentials.call(scenario.workspace_id)
     assert_equal [ verified.id ], list.fetch(:credentials).map { |entry| entry.fetch(:credential).fetch(:id) }
     assert_equal "interrupted", list.fetch(:pending_logins).sole.fetch(:state)

@@ -445,8 +445,13 @@ final class AddCredentialModel {
             currentLoginCheck = nil
             retryLoginID = nil
             replacementID = nil
-            if list.credentials.contains(where: { $0.credential.id == retired }) {
-                currentLoginID = retired
+            let verified = list.credentials.map(\.credential)
+            let connected = verified.first { $0.id == retired } ?? verified.first { login in
+                login.kind == request.kind && login.provider == request.provider &&
+                    login.name.trimmingCharacters(in: .whitespacesAndNewlines) == request.name
+            }
+            if let connected {
+                currentLoginID = connected.id
                 step = .done
                 onAdded()
                 return

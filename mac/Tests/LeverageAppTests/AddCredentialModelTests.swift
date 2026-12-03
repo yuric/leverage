@@ -538,6 +538,30 @@ struct AddCredentialModelTests {
         #expect(Fixtures.calls(owner, .addCredential).count == 1)
     }
 
+    @Test("a stale Retry adopts only the verified replacement for this login",
+          arguments: [true, false])
+    func retryAfterReplacement(hasReplacement: Bool) async {
+        let owner = owner(answers: [passing()])
+        let retired = UUID(), replacement = UUID()
+        let otherProvider = Fixtures.credential(UUID(), name: "Example", provider: .codex, lastVerifiedAt: Date())
+        let otherName = Fixtures.credential(UUID(), name: "example", lastVerifiedAt: Date())
+        let token = CredentialWithReading(credential: Credential(
+            id: UUID(), kind: .apiToken, provider: .claude, name: "Example", position: 1,
+            lastVerifiedAt: Date()))
+        let matching = Fixtures.credential(replacement, name: "  Example  ", lastVerifiedAt: Date())
+        let credentials = [otherProvider, otherName, token] + (hasReplacement ? [matching] : [])
+        owner.script {
+            $0.addCredential = { _, _ in throw TransportError(code: .notFound, message: "No such unfinished login") }
+            $0.credentials = { CredentialsList(credentials: credentials, asOfSeq: 7) }
+        }
+        let model = makeModel(owner)
+        await model.resume(PendingLogin(id: retired, provider: .claude, name: "Example", helperRequestID: nil, state: .failed),
+                           retryImmediately: true)
+        #expect(model.step == (hasReplacement ? .done : .nameIt))
+        #expect(model.currentLoginID == (hasReplacement ? replacement : nil))
+        #expect(Fixtures.calls(owner, .addCredential).count == 1)
+    }
+
     @Test("a stale Retry preserves another sheet's Remove and a new Sign in can use the same name")
     func retryAfterRemoval() async throws {
         let owner = owner(answers: [passing()])
