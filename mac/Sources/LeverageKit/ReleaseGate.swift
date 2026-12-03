@@ -143,6 +143,10 @@ public final class ReleaseGate {
     /// refused it is false, and a nil `availableUpdate` then means the offer could not be
     /// checked, not that none stands.
     public private(set) var updateChecked = false
+    /// When the last check read a valid manifest whose newer approved build has updater
+    /// fields that cannot be read, that build's ID. Nil after a fetch that failed or was
+    /// refused, and after a check that read the offer.
+    public private(set) var unreadableUpdateBuildID: String?
     private var recordURL: URL { folder.appendingPathComponent("status.json") }
 
     public nonisolated convenience init(buildID: String, folder: URL) {
@@ -179,12 +183,17 @@ public final class ReleaseGate {
             // resuming. Join it before allowing an older result to touch the permit.
             guard generation == fetchGeneration else { continue }
             fetchInProgress = nil
-            guard !Task.isCancelled else { updateChecked = false; return .unavailable }
+            guard !Task.isCancelled else {
+                updateChecked = false
+                unreadableUpdateBuildID = nil
+                return .unavailable
+            }
             // Share the network response only. Each caller supplies its own
             // deadline and the permit is evaluated under the current clock.
             return apply(result, offlineDeadline: offlineDeadline)
         }
         updateChecked = false
+        unreadableUpdateBuildID = nil
         return .unavailable
     }
 
@@ -234,10 +243,12 @@ public final class ReleaseGate {
                     manifest.builds.contains { $0.id == buildID && $0.sequence < latest.sequence }
                 } == true
             updateChecked = !newerUnreadable
+            unreadableUpdateBuildID = newerUnreadable ? manifest.latest_approved : nil
             return decision
         } catch {
             availableUpdate = nil
             updateChecked = false
+            unreadableUpdateBuildID = nil
             if var prior = record {
                 let known = prior.manifest.decision(for: buildID)
                 if case .updateRequired = known {
