@@ -130,7 +130,9 @@ the local API. The first revision has 32 illustrated prompts. The owner can
 copy a prompt, send it to Ready or save it to Ideas in that project
 ([docs/imaginarium/PRD.md](docs/imaginarium/PRD.md)). A gallery task
 records its catalog entry and version (`task.created` version 3) and shows
-an Imaginarium badge on the board. A gallery task can carry a deploy
+an Imaginarium badge on the board. A task sent to Ready builds in
+`~/Leverage/Imaginarium/<task id>`, which the app makes. A gallery task
+can carry a deploy
 action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
 local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting

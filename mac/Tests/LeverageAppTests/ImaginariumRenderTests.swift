@@ -18,6 +18,12 @@ import Vision
 @Suite("Imaginarium render")
 struct ImaginariumRenderTests {
     private let projectID = UUID()
+    /// The home folder a sent task's folder is made in, never the real one.
+    private let home: TemporaryFolder
+
+    init() throws {
+        home = try TemporaryFolder(prefix: "leverage-imaginarium-home")
+    }
 
     /// A signed-in context whose pane lists the Imaginarium project, or none.
     private func context(withProject: Bool) async throws -> (ScreenContext, Task<Void, Never>) {
@@ -150,7 +156,7 @@ struct ImaginariumRenderTests {
     func sheetEditing() async throws {
         let (context, watch) = try await context(withProject: true)
         defer { watch.cancel() }
-        let model = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: FakeOwnerAPI())
+        let model = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: FakeOwnerAPI(), home: home.url)
         let shown = try text(of: ImaginariumTrySheet(model: model).environment(context))
         #expect(shown.contains("Pocket to-do"), "\(shown)")
         #expect(shown.contains(ImaginariumCopy.goesToProject.filled(["project": "Imaginarium"])), "\(shown)")
@@ -169,7 +175,7 @@ struct ImaginariumRenderTests {
     func sheetWithoutProject() async throws {
         let (context, watch) = try await context(withProject: false)
         defer { watch.cancel() }
-        let model = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: FakeOwnerAPI())
+        let model = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: FakeOwnerAPI(), home: home.url)
         let shown = try text(of: ImaginariumTrySheet(model: model).environment(context))
         #expect(shown.contains(ImaginariumCopy.projectUnavailable.text), "\(shown)")
         #expect(shown.contains(ImaginariumCopy.copyPrompt.text), "\(shown)")
@@ -181,7 +187,7 @@ struct ImaginariumRenderTests {
     func sheetForPicture() async throws {
         let (context, watch) = try await context(withProject: true)
         defer { watch.cancel() }
-        let model = ImaginariumTryModel(entry: ImaginariumFixtures.picture, catalogVersion: 1, api: FakeOwnerAPI())
+        let model = ImaginariumTryModel(entry: ImaginariumFixtures.picture, catalogVersion: 1, api: FakeOwnerAPI(), home: home.url)
         let shown = try text(of: ImaginariumTrySheet(model: model).environment(context))
         #expect(shown.contains(ImaginariumCopy.needsImageTool.text), "\(shown)")
     }
@@ -191,7 +197,7 @@ struct ImaginariumRenderTests {
         let (context, watch) = try await context(withProject: true)
         defer { watch.cancel() }
 
-        let checking = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: owner(completing: .ready, pending: true))
+        let checking = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: owner(completing: .ready, pending: true), home: home.url)
         await checking.submit(.ready, projectID: projectID)
         #expect(checking.state == .checking)
         let waiting = try text(of: ImaginariumTrySheet(model: checking).environment(context))
@@ -200,7 +206,7 @@ struct ImaginariumRenderTests {
 
         let failing = FakeOwnerAPI()
         failing.script { $0.addTask = { _, _ in throw URLError(.timedOut) } }
-        let failed = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: failing)
+        let failed = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: failing, home: home.url)
         await failed.submit(.ready, projectID: projectID)
         guard case .failed = failed.state else {
             Issue.record("expected a failed save, got \(failed.state)")
@@ -216,7 +222,7 @@ struct ImaginariumRenderTests {
         let (context, watch) = try await context(withProject: true)
         defer { watch.cancel() }
         let reason = state == .backlog ? "Name the intended audience." : nil
-        let model = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: owner(completing: state, reason: reason))
+        let model = ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 1, api: owner(completing: state, reason: reason), home: home.url)
         await model.submit(state == .ideas ? .ideas : .ready, projectID: projectID)
         #expect(model.state == .saved(state, reason: reason))
         #expect(model.savedProjectID == projectID)

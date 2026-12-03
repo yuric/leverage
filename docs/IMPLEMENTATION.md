@@ -538,8 +538,9 @@ Hard-to-reverse choices are recorded as ADRs in [adr/](adr/). Smaller choices
 an agent made without the owner are listed here until the owner has seen
 them.
 
-- **Imaginarium gallery defaults (2026-11-24).** Gallery tasks use the
-  app's ordinary per-task work folder. Every Send to Ready runs the usual
+- **Imaginarium gallery defaults (2026-11-24).** Gallery tasks sent to
+  Ready build in `~/Leverage/Imaginarium/<task id>`, the owner's answer of
+  question 28. Every Send to Ready runs the usual
   rule checks. Picture prompts ask the owner to use an agent with an
   image tool. The gallery creates tasks in its recorded project, whose
   content can no longer be deleted
@@ -2149,10 +2150,19 @@ skeleton's pull request description, as rule AR-004 asks.
 
     | Question | The owner's answer | The build today |
     | --- | --- | --- |
-    | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Ordinary per-task work folder. |
+    | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Built: Send to Ready makes `~/Leverage/Imaginarium/<task id>` and sends it as the work reference (FR-038). |
     | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Send to Ready not refused; tile and sheet say it needs an agent with an image tool. |
     | Renaming or deleting the project | "Keep today's (Recommended)". | Server refuses to delete its content; gallery says unavailable if deleted; Done and Cancelled task content can be deleted. |
     | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Every Send to Ready runs the usual rule checks, at a model-check cost. |
+
+    Building "Where agents build", Claude chose the folder's name and when
+    it is made: `<task>` is the task id, and the app makes the folder on
+    the owner's Mac just before Send to Ready's Complete contract, writing
+    the reference from `~` so that no home folder path reaches the task or
+    the log. Save to Ideas makes no folder and sets no reference, so an
+    idea promoted and completed later uses the ordinary per-task folder.
+    Alternative: a folder named from the title, or one made at Save to
+    Ideas too.
 
 29. **OpenRouter in the tokens' switch-on.** Answered 2026-12-01: OpenRouter
     counts as its own provider and carries out work through opencode

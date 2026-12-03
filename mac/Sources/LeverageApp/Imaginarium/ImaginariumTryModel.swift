@@ -28,6 +28,8 @@ final class ImaginariumTryModel {
     let entry: ImaginariumCatalog.Entry
     let catalogVersion: Int
     private let api: any OwnerAPI
+    /// The home folder a sent task's folder is made in (ImaginariumWorkFolder).
+    private let home: URL
     private var submission: Submission?
     private var taskID: UUID?
     private var editedPrompt: String?
@@ -38,10 +40,11 @@ final class ImaginariumTryModel {
     var isEditingPrompt = false
     private(set) var state: State = .editing
 
-    init(entry: ImaginariumCatalog.Entry, catalogVersion: Int, api: any OwnerAPI) {
+    init(entry: ImaginariumCatalog.Entry, catalogVersion: Int, api: any OwnerAPI, home: URL) {
         self.entry = entry
         self.catalogVersion = catalogVersion
         self.api = api
+        self.home = home
     }
 
     var filledPrompt: String { entry.filledPrompt(fills) }
@@ -104,8 +107,15 @@ final class ImaginariumTryModel {
                 return
             }
             guard let taskID else { throw LeverageClientError.invalidBody }
+            do {
+                try ImaginariumWorkFolder.make(for: taskID, home: home)
+            } catch {
+                state = .failed(ImaginariumCopy.folderUnavailable.text)
+                return
+            }
             let request = CompleteContractRequest(
-                title: entry.title, details: submission.prompt, criteria: criteria, workReference: nil)
+                title: entry.title, details: submission.prompt, criteria: criteria,
+                workReference: ImaginariumWorkFolder.reference(for: taskID))
             let outcome = try await api.completeContract(taskID: taskID, request, key: submission.completeKey)
             try await update(outcome)
         } catch let error as TransportError where taskID == nil && error.code == .invalid {

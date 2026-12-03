@@ -139,8 +139,9 @@ the build keeps the answers it made meanwhile, listed after each question.
 
 - **Where agents build.** An Imaginarium task needs a folder to work in.
   Decided: a new folder per task, `~/Leverage/Imaginarium/<task>`, set as
-  the task's work reference when it is sent. Today gallery tasks use the
-  app's ordinary per-task work folder.
+  the task's work reference when it is sent. Built: Send to Ready makes
+  `~/Leverage/Imaginarium/<task id>` and sends it as the work reference
+  (FR-038).
 - **Picture prompts with no image tool.** Decided: "Hold until one
   connects". The task waits in Blocked with a Needs you item until an
   agent with an image tool connects. Today Send to Ready is not refused,

@@ -6,7 +6,7 @@ enum ImaginariumCopy: OwnerFacingCopy {
     case timeEstimate, needsImageTool, tryIt, tryPrompt, copied, copyPrompt, copyNamedPrompt
     case close, makeItYours, doneWhen, reviewCriterion, prompt
     case doneEditing, editPrompt, fillInsKeepEdits, undoEdits
-    case goesToProject, projectUnavailable, sendToReady, saveToIdeas, saving, checking, tryAgain
+    case goesToProject, projectUnavailable, sendToReady, saveToIdeas, saving, checking, tryAgain, folderUnavailable
     case sentToReady, savedToIdeas, savedToBacklog, seeOnBoard, keepBrowsing
 
     var text: String {
@@ -42,6 +42,7 @@ enum ImaginariumCopy: OwnerFacingCopy {
         case .saving: "Saving task…"
         case .checking: "Waiting for a rule check…"
         case .tryAgain: "Try again"
+        case .folderUnavailable: "Leverage could not make this task’s folder in Leverage/Imaginarium in your home folder."
         case .sentToReady: "Sent to Ready"
         case .savedToIdeas: "Saved to Ideas"
         case .savedToBacklog: "Saved to Backlog"
