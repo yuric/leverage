@@ -118,7 +118,10 @@ closing, count as work prompts and have separate counts per stand-in copy.
 
 A recommendation (`LEVERAGE SOLUTIONS`, FR-139) names the first offered
 choice; a mention (`LEVERAGE MENTION`, FR-131) answers one fixed text. Both
-run only with the tool's read-only flags (see ISOLATED_FLAGS).
+run only with the runner's isolated invocation (see ISOLATED_FLAGS).
+
+  "solutions_gate_file": "<path>"  a recommendation is not answered until
+                                   the file exists
 
 Relative gate and touch paths are read in state/.
 
@@ -564,9 +567,11 @@ def answer_action(plan, nonce, _prompt):
     return f"LEVERAGE-DONE-{nonce}: stand-in"
 
 
-def answer_solutions(_plan, nonce, prompt):
+def answer_solutions(plan, nonce, prompt):
     """Recommends the first offered choice: its quote block follows the
     contract and the item (FR-139)."""
+    if plan.get("solutions_gate_file"):
+        wait_for_gate(scenario_path(plan["solutions_gate_file"]))
     offered = [label for label, _ in quote_blocks(prompt, nonce) if label not in ("contract", "item")]
     if not offered:
         return "The stand-in found no choice."
@@ -642,14 +647,16 @@ def option(argv, *names):
     return None
 
 
-# A mention reply or a recommendation runs only with its tool's read-only
-# flags (FR-131, best-effort since the owner's decision of 2026-12-03, on
-# Claude Code, Codex and opencode). Antigravity and Grok have no such
-# invocation, so their stand-ins refuse those frames outright.
+# A mention reply or a recommendation runs only with the runner's isolated
+# invocation of its tool (FR-131, best-effort since the owner's decisions of
+# 2026-12-03): read-only flags on Claude Code, Codex, opencode and Grok, and
+# on Antigravity, which has none, the check's invocation with no --mode.
 ISOLATED_FLAGS = {
     "claude": lambda argv: option(argv, "--tools") == "" and option(argv, "--permission-mode") == "dontAsk",
     "codex": lambda argv: option(argv, "--sandbox") == "read-only",
     "opencode": lambda argv: option(argv, "--agent") == "leverage-readonly",
+    "grok": lambda argv: option(argv, "--permission-mode") == "plan",
+    "agy": lambda argv: "--mode" not in argv,
 }
 ISOLATED_FRAMES = ("solutions", "mention")
 
@@ -664,7 +671,7 @@ def unisolated_reply(tool, argv, prompt):
     if flags is None:
         return f"{tool} has no isolated invocation for a {frame[0]} run"
     if not flags(argv):
-        return f"a {frame[0]} run without {tool}'s read-only flags"
+        return f"a {frame[0]} run without {tool}'s isolated invocation"
     return None
 
 

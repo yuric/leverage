@@ -1,8 +1,10 @@
 require "test_helper"
 require_relative "entries/gated_flow_support"
+require_relative "reply_isolation_off"
 
 class MentionFlowTest < ActiveSupport::TestCase
   include GatedFlowSupport
+  include ReplyIsolationOff
 
   setup do
     use_scenario
@@ -59,11 +61,12 @@ class MentionFlowTest < ActiveSupport::TestCase
     assert_refused "invalid_state", seat_command(@seat, "start_mention", { "id" => id })
   end
 
-  # FR-131, owner's decision of 2026-12-03: an app-run seat replies only on a
-  # harness with reply isolation (best-effort on Claude Code, Codex and
-  # opencode). Antigravity and Grok have none, so the server neither offers
-  # nor starts a mention for an app-run seat on them, even one that declared
-  # mention. A seat that connects on its own answers through its own client.
+  # FR-131: an app-run seat replies only on a harness with reply isolation.
+  # Every shipping harness is best-effort, so the refusal is tested on a copy
+  # of the contract that takes it from Antigravity and Grok: the server then
+  # neither offers nor starts a mention for an app-run seat on them, even one
+  # that declared mention. A seat that connects on its own answers through
+  # its own client.
   test "FR-131: an app-run seat on a harness without reply isolation is neither offered nor started a mention" do
     gemini = scenario.seat(credential: scenario.credential(provider: "gemini"))
     grok = scenario.seat(credential: scenario.credential(provider: "grok"))
@@ -71,7 +74,13 @@ class MentionFlowTest < ActiveSupport::TestCase
     own = scenario.seat(provider: "gemini")
     seats = [ gemini, grok, claude, own ]
     seats.each { |seat| declare(seat) }
+    assert seats.all? { |seat| Leverage::Mentions.capable?(seat) }, "all five shipping harnesses are best-effort"
     ids = post("Please check.", *seats).result.fetch("mention_ids")
+    without_reply_isolation("agy", "grok") { refused_and_allowed(seats, ids) }
+  end
+
+  def refused_and_allowed(seats, ids)
+    gemini, grok, claude, own = seats
     [ gemini, grok ].zip(ids).each do |seat, id|
       assert_not Leverage::Mentions.capable?(seat), seat.provider
       assert_nil Leverage::Mentions.offer(seat), seat.provider

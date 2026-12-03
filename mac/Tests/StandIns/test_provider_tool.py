@@ -648,10 +648,10 @@ class JobPrompts(StandInTestCase):
             f"<<<LEVERAGE-END-{nonce}>>>", "Return a single JSON object between the two marker lines below.",
             f"LEVERAGE-MENTION-{nonce}-BEGIN", '{"text":"Your reply"}', f"LEVERAGE-MENTION-{nonce}-END"])
 
-    # The owner's decision of 2026-12-03: app-run agents on Claude Code and
-    # Codex (and opencode, below) reply and recommend, with their tool's
-    # read-only flags, as the runner's isolated invocation passes them.
-    ISOLATED = ("claude", "codex")
+    # The owner's decisions of 2026-12-03: app-run agents on every harness
+    # reply and recommend (opencode below), with the runner's isolated
+    # invocation of their tool.
+    ISOLATED = ("claude", "codex", "agy", "grok")
 
     def isolated_tools(self):
         tools = self.tools_ready()
@@ -662,7 +662,12 @@ class JobPrompts(StandInTestCase):
                                 "--permission-mode", "dontAsk", "--tools", "", env=claude_env)
             return out.returncode, json.loads(out.stdout)["result"]
 
-        return {"claude": claude, "codex": tools["codex"]}
+        def grok(prompt):
+            out = self.run_tool("grok", "-p", prompt, "--cwd", self.work, "--permission-mode", "plan")
+            return out.returncode, out.stdout
+
+        # Antigravity's isolated invocation is its check's: no --mode.
+        return {"claude": claude, "codex": tools["codex"], "agy": tools["agy"], "grok": grok}
 
     def test_a_recommendation_names_the_first_offered_choice_with_its_own_nonce(self):
         tools = self.isolated_tools()
@@ -698,9 +703,10 @@ class JobPrompts(StandInTestCase):
                                         "--permission-mode", "acceptEdits", env=claude_env),
                 "codex": self.run_tool("codex", "exec", prompt, "--json", "--sandbox", "workspace-write",
                                        "-C", self.work, "-o", last, env=codex_env),
-                # Antigravity and Grok refuse with any flags, their checks' included.
-                "agy": self.run_tool("agy", "-p", prompt, "--output-format", "json", "--print-timeout", "60s"),
-                "grok": self.run_tool("grok", "-p", prompt, "--cwd", self.work, "--permission-mode", "plan"),
+                # Antigravity's build mode, and Grok without plan mode.
+                "agy": self.run_tool("agy", "-p", prompt, "--output-format", "json", "--print-timeout", "60s",
+                                     "--mode", "accept-edits"),
+                "grok": self.run_tool("grok", "-p", prompt, "--cwd", self.work),
             }
             for tool, out in runs.items():
                 with self.subTest(tool=tool, frame=prompt.split("\n", 1)[0]):
@@ -1321,7 +1327,7 @@ class OpenCode(StandInTestCase):
         self.assertIn("The stand-in read the message.", texts[0])
         refused = self.run_opencode(prompt)
         self.assertEqual(refused.returncode, 2)
-        self.assertIn("without opencode's read-only flags", refused.stderr)
+        self.assertIn("without opencode's isolated invocation", refused.stderr)
 
     def test_the_key_is_checked_and_only_its_presence_is_recorded(self):
         self.run_opencode("Reply with the single word ready.")

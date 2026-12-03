@@ -5,8 +5,9 @@ Status: Accepted
 Decided by the owner on 2026-12-03: "Allow best-effort"
 ([Directing PRD](../directing/PRD.md#decided-questions);
 [IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner),
-question 31, Q10). Written down by Claude in the pull request that
-carries out that decision.
+question 31, Q10). On the same day, asked whether Antigravity and Grok
+should stay off, the owner said: "I want anti-gravity and grok to work."
+Written down by Claude in the pull request that carries out both.
 
 Supersedes two parts of
 [ADR 0029](0029-bind-a-mention-reply-to-one-attempt.md): the sentence that
@@ -23,8 +24,8 @@ whose descriptor says `can_disable_file_and_shell_tools` is true, with
 passing evidence from the maintainer's check. No shipping harness has
 that evidence: each tool can still reach hooks, plugins, MCP servers or a
 shell in some path. So no agent the app runs could reply in chat or
-recommend a solution. The owner chose to accept the tools' own read-only
-flags instead, knowing that this isolation is not verified.
+recommend a solution. The owner chose to accept what each tool offers
+instead, knowing that this isolation is not verified.
 
 ## Decision
 
@@ -37,15 +38,22 @@ sourced to the owner's decision. A harness's reply isolation is:
   true;
 - **none** otherwise.
 
-`best_effort_isolation` is true for Claude Code, Codex and opencode, and
-false for Antigravity and Grok. Antigravity's read-only `--mode plan`
-answered a prompt with a plan to approve, and its invocation without a
-mode turns none of its tools off. Grok's read-only plan mode has never
-run, and a recommendation the runner cannot read counts as a tool failure
-that stops the seat after three. So a seat the app runs on Antigravity or
-Grok cannot reply in chat or give a recommendation; turning them on is
-the owner's choice (IMPLEMENTATION.md, question 34). No harness is
-verified.
+`best_effort_isolation` is true for all five shipping harnesses, and no
+harness is verified. What each one's isolated invocation gives differs:
+
+- Claude Code, Codex and opencode pass their tool's read-only flags.
+- Grok passes `--permission-mode plan`, which had not been run when this
+  was built, so whether it answers a plain prompt is unknown.
+- Antigravity has no such flag. Its `--mode plan` answers with a plan to
+  approve, so it runs the check's invocation with no mode. No flag turns
+  off its file and shell tools, and it runs with the owner's own
+  Antigravity settings, so a reply or recommendation runs with full tools
+  in an empty temporary folder, or in the recommendation's folder.
+
+An isolated run that fails, or answers nothing the runner can read, fails
+only that mention attempt or recommendation job. It neither counts toward
+nor clears the three failed tool runs in a row that stop a seat, so a seat
+whose build and check work is fine keeps running.
 
 The reference runner declares `mention`, and `propose_solutions` for a
 seat that may take orchestrator jobs, for verified or best-effort
@@ -55,17 +63,18 @@ recommendation job, to a seat the app runs only when its harness has
 verified or best-effort isolation. A seat that connects on its own is
 unchanged; it answers in its own client.
 
-A reply or a recommendation runs the harness's isolated invocation: its
-tool's own read-only flags, never a build's. A reply runs in a new empty
+A reply or a recommendation runs the harness's isolated invocation, never
+a build's flags. A reply runs in a new empty
 temporary folder. A recommendation runs in a new folder under the work
-root, `<work root>/jobs/<id>`, beside the task folders, so a tool whose
-read-only flags do not hold could read other tasks' work there. The
-tool's environment is its allow-listed one, without the seat token, and
-of the runner's own variables holds only a token's key variable. The
-runner process that starts the tool still holds the seat token, so a
-tool whose flags do not hold could reach it. The briefing tells the agent
-to answer with text only and use no tool. Each descriptor's source note
-names the flags and what they leave on.
+root, `<work root>/jobs/<id>`, beside the task folders, so a tool that is
+not held to reading, Antigravity among them, could read and change other
+tasks' work there. The tool's environment is its allow-listed one,
+without the seat token, and of the runner's own variables holds only a
+token's key variable. The runner process that starts the tool still holds
+the seat token, so a tool that is not held to reading could reach it.
+The briefing tells the agent to answer with text only and use no tool.
+Each descriptor's source note names the flags, or their absence, and
+what they leave on.
 
 For opencode, the isolated invocation's environment is the same as a
 build's: the API key, the run's own state and configuration folders, the
@@ -76,27 +85,30 @@ has never run and is not verified.
 
 The maintainer's check runs that same invocation. A harness passes only
 with a harness-specific audit of the tool's own capability record; until
-then the check reports it unverifiable and the harness stays
-best-effort.
+then the check reports it unverifiable, or failed when the tool changes
+the folder or reaches a canary, as Antigravity with full tools may. Either
+way the harness stays best-effort.
 
 ## Alternatives considered
 
 Setting `can_disable_file_and_shell_tools` to true for every harness
 would record a verified fact that is not verified. Keeping replies to
 agents that connect on their own leaves app-run agents silent in chat,
-which the owner declined. Turning best-effort on for Antigravity and Grok
-too would send replies and recommendations through invocations that are
-not known to answer a plain prompt. Superseding ADR 0029 as a whole would
+which the owner declined. Keeping Antigravity and Grok off, because
+neither has an invocation known to be held to reading and answer a plain
+prompt, was proposed in review; the owner chose to turn them on.
+Superseding ADR 0029 as a whole would
 also retire its attempt protocol, which still holds; this record names
 the parts it replaces instead.
 
 ## Consequences
 
-An agent the app runs on Claude Code, Codex or opencode replies in chat
-and recommends solutions with tools that may still read files outside
-its folder, run a shell, load hooks and plugins or reach MCP servers,
-depending on the harness. The PRD's Risks table records this. An agent
-the app runs on Antigravity or Grok takes neither, and the server refuses
-both to it even if it declares them. Recording passing evidence from the
+An agent the app runs on any shipping harness replies in chat and
+recommends solutions with tools that may still read files outside its
+folder, run a shell, load hooks and plugins or reach MCP servers,
+depending on the harness; on Antigravity it has every tool its owner's
+settings give it. The PRD's Risks table records this. The server refuses
+both to an app-run seat on a harness whose descriptor gives no reply
+isolation, even if it declares them. Recording passing evidence from the
 maintainer's check moves a harness to verified without changing the
 runner.

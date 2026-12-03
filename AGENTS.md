@@ -21,15 +21,16 @@ receipt that finishes the named task also resolves its dependents.
 Chat shows the workspace conversation. The owner can mention agents there
 or in task comments, delegate a task, and ask an agent to create one.
 Mentions keep their own attempts and charges. Agents that connect through
-MCP can reply. Agents the app runs on Claude Code, Codex or opencode
-reply in chat and recommend solutions under best-effort isolation, which
-the owner accepted on 2026-12-03: each tool's own read-only flags in a
-new folder, with the seat token kept out of the tool's environment but
-still held by the runner
+MCP can reply. Agents the app runs on all five harnesses reply in chat and
+recommend solutions under best-effort isolation, which the owner accepted
+on 2026-12-03, in a new folder, with the seat token kept out of the
+tool's environment but still held by the runner
 ([ADR 0032](docs/adr/0032-best-effort-isolation-for-app-run-replies.md)).
-No harness's isolation is verified. Agents the app runs on Antigravity or
-Grok cannot reply or recommend, and the server refuses both to them. The
-delegating owner can choose Any agent again.
+Claude Code, Codex and opencode pass read-only flags, and Grok its plan
+mode, which had not been run when this was built. No flag turns off
+Antigravity's file and shell tools, so it replies with full tools under
+the owner's own Antigravity settings. No harness's isolation is verified.
+The delegating owner can choose Any agent again.
 Task board has Board and List layouts with grouped rows, priority marks,
 labels and saved views. A task's agent is its holder, builder or delegate,
 in that order. The Views heading shows distinct task counts. Saved views

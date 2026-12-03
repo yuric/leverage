@@ -70,10 +70,10 @@ protocol HarnessTranslation: Detector {
 /// in a new folder, never with a build's flags, whatever purpose it is given.
 /// Its harness descriptor says how far it is isolated: verified, when the
 /// maintainer's check recorded that file, shell and MCP tools, hooks and
-/// plugins are off; or best-effort, the tool's own read-only flags, which
-/// the owner accepted on 2026-12-03 and which no check has verified. Claude
-/// Code, Codex and opencode conform; Antigravity and Grok do not, so an
-/// app-run seat on them cannot reply. `ProcessToolDriver` keeps the child's
+/// plugins are off; or best-effort, what the tool offers, which the owner
+/// accepted on 2026-12-03 for all five harnesses and no check has verified:
+/// read-only flags on Claude Code, Codex, opencode and Grok, none on
+/// Antigravity, which runs with full tools. `ProcessToolDriver` keeps the child's
 /// environment to variables the harness's ordinary run would hold, without
 /// the seat token; the runner process itself still holds that token.
 protocol IsolatedHarnessTranslation: HarnessTranslation {

@@ -287,11 +287,13 @@ step 3.
   Note added by Claude when carrying it out: "Today" above describes the
   PRD before that pull request.
   [ADR 0032](../adr/0032-best-effort-isolation-for-app-run-replies.md)
-  records it. Best-effort isolation is on for Claude Code, Codex and
-  opencode and is not verified. It stays off for Antigravity and Grok,
-  whose read-only invocations are not known to answer a plain prompt, so a
-  seat the app runs on them cannot reply or recommend until the owner
-  turns them on
+  records it. Asked the same day whether Antigravity and Grok should stay
+  off, the owner said: "I want anti-gravity and grok to work." So
+  best-effort isolation is on for all five harnesses and is not verified.
+  Claude Code, Codex and opencode pass read-only flags; Grok passes its
+  plan mode, which had not been run when this was built; no flag turns off
+  Antigravity's file and shell tools, so it replies with full tools under
+  the owner's own Antigravity settings
   ([IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner),
   question 34).
 

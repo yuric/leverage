@@ -26,10 +26,20 @@ import LeverageKit
 /// tool prints it on standard output, the run reads as failed and the
 /// status command (`grok models`) finds the sign-out. The limit and rate
 /// limit replies are invented.
-struct GrokTranslation: HarnessTranslation {
+///
+/// A mention reply or a recommendation (FR-131) runs the review's arguments,
+/// passing `--permission-mode plan`: best-effort isolation, which the owner
+/// wants for Grok (2026-12-03). Plan mode had not been run when this was
+/// built, so whether it answers a plain prompt is unknown, and its headless
+/// guide keeps MCP meta-tools; isolation is not verified.
+struct GrokTranslation: IsolatedHarnessTranslation {
     static let signedOutText = "You are not authenticated."
 
     var usesOutputFile: Bool { false }
+
+    func isolatedArguments(_ input: TranslationInput) -> [String] {
+        arguments(input.with(purpose: .review))
+    }
 
     func arguments(_ input: TranslationInput) -> [String] {
         var arguments = ["-p", input.prompt, "--cwd", input.folder]

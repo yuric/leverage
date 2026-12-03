@@ -120,7 +120,7 @@ module Leverage
       # How the reference runner isolates a mention reply or a
       # recommendation on a harness (FR-131): "verified" when its file and
       # shell tools can be turned off with recorded evidence, "best_effort"
-      # when the owner accepts its own read-only flags instead (owner's
+      # when the owner accepts what its tool offers instead (owner's
       # decision of 2026-12-03, unverified), or nil when it runs neither.
       # Raises KeyError for an unknown harness.
       def reply_isolation_of(harness)

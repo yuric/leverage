@@ -81,11 +81,11 @@ class ProvidersContractTest < Minitest::Test
   end
 
   # The owner's decision of 2026-12-03 ("Allow best-effort", Directing
-  # PRD, Decided questions): Claude Code, Codex and opencode run a mention
-  # reply or a recommendation with their tool's own read-only flags, and the
-  # fact says plainly that the isolation is not verified. Antigravity and Grok
-  # have no read-only invocation known to answer a plain prompt, so they
-  # stay off and their note says an app-run seat on them cannot reply.
+  # PRD, Decided questions) and "I want anti-gravity and grok to work" (the
+  # same day): every shipping harness runs a mention reply or a
+  # recommendation with what its tool offers, and the fact says plainly that
+  # the isolation is not verified. Antigravity's and Grok's notes quote the
+  # owner and say what is not turned off.
   def test_best_effort_isolation_is_explicit_and_cites_the_owners_decision
     field = "best_effort_isolation"
     harnesses.each do |name, descriptor|
@@ -99,12 +99,15 @@ class ProvidersContractTest < Minitest::Test
       assert_match(/best-effort/i, fact.fetch("note"), name)
       assert_match(/not verified/i, fact.fetch("note"), name)
     end
-    on = harnesses.select { |_, descriptor| descriptor.fetch(field) }.keys.sort
-    assert_equal %w[claude_code codex opencode], on,
-      "Antigravity and Grok stay off until the owner turns them on (IMPLEMENTATION.md, question 34)"
-    %w[agy grok].each do |name|
-      assert_match(/cannot reply/i, harnesses.fetch(name).fetch("sources").fetch(field).fetch("note"), name)
+    %w[agy claude_code codex grok opencode].each do |name|
+      assert harnesses.fetch(name).fetch(field), "#{name}: the owner allowed best-effort isolation"
     end
+    %w[agy grok].each do |name|
+      assert_includes harnesses.fetch(name).fetch("sources").fetch(field).fetch("note"),
+        "I want anti-gravity and grok to work", name
+    end
+    assert_match(/no flag turns off/i, harnesses.fetch("agy").fetch("sources").fetch(field).fetch("note"))
+    assert_match(/had not been run/i, harnesses.fetch("grok").fetch("sources").fetch(field).fetch("note"))
   end
 
   def test_a_file_is_named_after_what_it_describes

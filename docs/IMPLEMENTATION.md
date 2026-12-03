@@ -2255,9 +2255,8 @@ skeleton's pull request description, as rule AR-004 asks.
       the server, the five harness descriptors (`best_effort_isolation`),
       FR-131, FR-139 and the Risks rows now carry this out
       ([ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)).
-      Claude Code, Codex and opencode are best-effort; none is verified.
-      Antigravity and Grok stay off, so a seat the app runs on them cannot
-      reply or recommend (question 34). A harness moves to verified once the maintainer
+      All five harnesses are best-effort (question 34) and none is
+      verified. A harness moves to verified once the maintainer
       runs the isolated invocation check and records passing evidence in
       its harness descriptor. Self-connected agents can reply through MCP.
       In C5, test the runner with a capable stand-in and check every
@@ -2461,19 +2460,22 @@ skeleton's pull request description, as rule AR-004 asks.
 
 34. **Antigravity and Grok stay off; turn on? (question 31, Q10;
     [ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)).**
-    Decided by Claude on 2026-12-03 while carrying out "Allow
-    best-effort", waiting for the owner's review. Best-effort isolation
-    is on for Claude Code, Codex and opencode only:
-    - Antigravity's read-only `--mode plan` answered a prompt with a plan
-      to approve, and its invocation without a mode turns none of its
-      tools off. Its `best_effort_isolation` is false.
-    - Grok Build's read-only `--permission-mode plan` has never run, and a
-      recommendation the runner cannot read counts as a tool failure that
-      stops the seat after three. Its `best_effort_isolation` is false.
-    - So a seat the app runs on a Gemini or Grok login cannot reply in
-      chat or give a recommendation, and the server refuses both to it.
-      The owner can turn either on; each needs an invocation that answers
-      a plain prompt and a descriptor change.
+    Answered by the owner on 2026-12-03: "I want anti-gravity and grok to
+    work." Review of the first version proposed keeping both off, because
+    Antigravity's read-only `--mode plan` answers with a plan to approve
+    and Grok's plan mode had not been run. Both are best-effort now:
+    - No flag turns off Antigravity's file and shell tools, and it runs
+      with the owner's own Antigravity settings, so its reply or
+      recommendation runs the check's invocation, with no mode and full
+      tools, in an empty temporary folder or the recommendation's folder.
+    - Grok passes `--permission-mode plan`, which had not been run when
+      this was built.
+    - An isolated run that fails or answers nothing readable fails only
+      its mention attempt or recommendation job, and no longer counts
+      toward the three failed tool runs that stop a seat.
+    - The maintainer runs the real isolation check for both; Antigravity
+      may report failed rather than unverifiable. Either way both stay
+      best-effort and not verified.
     - The owner sees that isolation is best-effort and not verified in the
       PRD, the ADR, the descriptors and the changelog. Claude added no
       line to the app.
@@ -2495,7 +2497,7 @@ run is also listed here until the owner has read it.
 | Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
-| [ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for Claude Code, Codex and opencode, off for Antigravity and Grok (question 34). No harness's isolation is verified. |
+| [ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode had not been run (question 34, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |

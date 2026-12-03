@@ -13,7 +13,7 @@
   "can_act": true,
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
-  "best_effort_isolation": false,
+  "best_effort_isolation": true,
   "tool": {
     "name": "grok",
     "version_arguments": [
@@ -121,7 +121,7 @@
     "best_effort_isolation": {
       "source": "https://github.com/yuric/leverage/blob/5167fb39b55e9b3ac7385a3a8068e99a8adeeffe/docs/directing/PRD.md?plain=1#L274-L285",
       "evidence": "PRD",
-      "note": "The owner allowed best-effort isolation on 2026-12-03; it stays off for Grok. Its read-only --permission-mode plan has never run, so whether it answers a plain prompt is unknown, and a recommendation the runner cannot read counts as a tool failure that stops the seat after three. An app-run seat on Grok cannot reply to a mention or give a recommendation. Turning it on is the owner's choice (IMPLEMENTATION.md, question 34)."
+      "note": "The owner allowed best-effort isolation on 2026-12-03 and then said, for this harness: \"I want anti-gravity and grok to work.\" A reply or recommendation runs -p with --cwd on a new empty folder and passes --permission-mode plan. Plan mode had not been run when this was built, so whether it answers a plain prompt is unknown, and the headless guide keeps MCP meta-tools. Isolation is best-effort and not verified."
     }
   }
 }

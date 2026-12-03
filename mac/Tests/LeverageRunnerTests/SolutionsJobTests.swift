@@ -122,6 +122,37 @@ struct SolutionsJobTests {
         #expect(harness.operations == [.declareCapabilities, .getNext, .claimNextJob, .submitJobResult, .getNext])
     }
 
+    /// An isolated run that answers nothing the runner can read, or fails, as
+    /// Grok's never-run plan mode might.
+    private struct UnreadableStandIn: IsolatedToolDriver {
+        let calls = Counter()
+        let fails: Bool
+        func execute(_ request: ToolRunRequest) async throws -> ToolRun {
+            Issue.record("A recommendation invoked the ordinary tool path")
+            return .failed(.reportedError, nil)
+        }
+        func executeIsolated(_ request: ToolRunRequest) async throws -> ToolRun {
+            _ = calls.increment()
+            if fails { return .failed(.reportedError, nil) }
+            return .answered(.init(text: "Here is a plan to approve.", usage: .init(inputTokens: 3, outputTokens: 2), spend: 0))
+        }
+    }
+
+    @Test("unreadable or failed recommendations fail only their jobs and never stop the seat for tool failures",
+          arguments: [false, true])
+    func unreadableRecommendations(fails: Bool) async throws {
+        let harness = try Harness()
+        let driver = UnreadableStandIn(fails: fails)
+        harness.api.script {
+            $0.claimNextJob = { key in .completed(self.claim(), key: key.value, command: .claimJob) }
+        }
+        let runner = loop(harness, driver: driver, isolation: .bestEffort)
+        harness.next(Array(repeating: .init(kind: .job), count: 4), then: runner)
+        #expect(await runToEnd(runner) == 0, "three failed recommendations in a row are not three failed tool runs")
+        #expect(driver.calls.value == 4)
+        #expect(harness.calls(.submitJobResult).isEmpty)
+    }
+
     @Test("a miss is billed once when the same held job returns after restarting")
     func repeatedClaim() async throws {
         let harness = try Harness()
@@ -158,26 +189,22 @@ struct SolutionsJobTests {
         #expect(reports.first?.id == job.input.solutionsInput?.taskID.contractString)
     }
 
-    @Test("Claude Code, Codex and opencode declare both capabilities under best-effort isolation; the rest declare nothing")
+    @Test("every shipping harness declares both capabilities under best-effort isolation (owner, 2026-12-03)")
     func shippingDescriptors() async throws {
-        let isolated: Set<LeverageKit.Harness> = [.claudeCode, .codex, .opencode]
         for provider in Provider.allCases {
             let descriptor = ProviderTables.generated.harness(for: provider)
-            let on = descriptor.map { isolated.contains($0.harness) } ?? false
-            #expect(descriptor?.replyIsolation == (on ? .bestEffort : descriptor.map { _ in ReplyIsolation.none }),
-                    "\(provider)")
+            let on = descriptor != nil
+            #expect(descriptor == nil || descriptor?.replyIsolation == .bestEffort, "\(provider)")
             let harness = try Harness()
             let runner = harness.loop(.orchestrator, driver: IsolatedStandIn(),
                                       interruption: .init(provider: provider, hasCredential: false))
             harness.next([], then: runner)
             #expect(await runToEnd(runner) == 0)
-            // A provider with no harness, Antigravity's and Grok's declare
-            // nothing, even with a test driver that implements isolation.
+            // A provider with no harness declares nothing (see below).
             let capabilities: [JSONValue] = on ? [.string("mention"), .string("propose_solutions")] : []
             #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array(capabilities),
                     "\(provider)")
         }
-        #expect([Provider.gemini, .grok].allSatisfy { ProviderTables.generated.harness(for: $0)?.replyIsolation == ReplyIsolation.none })
     }
 
     @Test("a provider that no harness accepts declares nothing, even with a test driver that implements isolation")

@@ -208,6 +208,19 @@ struct MentionFlowTests {
         #expect(harness.calls(.reportCost).isEmpty)
     }
 
+    @Test("Unreadable best-effort replies fail only their attempts and never stop the seat for tool failures")
+    func unreadableReplies() async throws {
+        let harness = try Harness()
+        script(harness.api)
+        let driver = StandIn(response: "Here is a plan to approve.")
+        let runner = runner(harness, driver: driver, isolation: .bestEffort)
+        harness.next(Array(repeating: .init(kind: .mention, id: mentionID.contractString), count: 4), then: runner)
+        #expect(await runToEnd(runner) == 0, "three unreadable replies in a row are not three failed tool runs")
+        #expect(driver.runs.value == 4)
+        #expect(harness.calls(.replyToMention).isEmpty)
+        #expect(harness.calls(.reportMentionCost).count == 4)
+    }
+
     @Test("A failed paid invocation emits one cost and an interruption naming only the attempt")
     func interruptedAttempt() async throws {
         let harness = try Harness()

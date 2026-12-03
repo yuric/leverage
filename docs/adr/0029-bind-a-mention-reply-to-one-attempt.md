@@ -9,8 +9,8 @@ replies and recommendations. Two passages no longer hold: "The runner
 declares the capability only when this field is true" (under Decision),
 and the consequence that an app-run agent "can take a mention through the
 reference runner once the maintainer verifies the isolated invocation".
-The runner now also declares it under best-effort isolation, on Claude
-Code, Codex and opencode. The attempt protocol and the rest of this
+The runner now also declares it under best-effort isolation, on every
+shipping harness. The attempt protocol and the rest of this
 decision stand.
 
 ## Context

@@ -145,15 +145,16 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   while any path is unverified.
 - Also record `best_effort_isolation`
   ([ADR 0032](../../../docs/adr/0032-best-effort-isolation-for-app-run-replies.md)):
-  true when the owner accepts the tool's own read-only flags for a mention
+  true when the owner accepts what the tool offers for a mention
   reply or a recommendation, sourced to the owner's decision. Its note names
   those flags and what they leave on, and says the isolation is not
   verified. The harness's translation then conforms to
   `IsolatedHarnessTranslation`, whose `isolatedArguments` never uses a
-  build's flags. It is true for Claude Code, Codex and opencode. It is
-  false for Antigravity and Grok, whose notes say why: an app-run seat on
-  a harness with it false cannot reply in chat or give a recommendation,
-  and the server refuses both to it.
+  build's flags. It is true for all five shipping harnesses. A harness
+  whose tool has no restricting flag says so in its note, as Antigravity's
+  does: it replies with full tools. An app-run seat on a harness with it
+  false cannot reply in chat or give a recommendation, and the server
+  refuses both to it.
 - It carries `"schema_version": 1`. The generator refuses any version it
   does not read, so a new version changes the schema, the generator and
   this guide together.

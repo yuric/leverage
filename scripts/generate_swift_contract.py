@@ -862,9 +862,9 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public let canRunCommands: Bool
     /// Whether the harness can start a mention with file and shell tools disabled (FR-131).
     public let canDisableFileAndShellTools: Bool
-    /// Whether the owner accepts best-effort isolation on it: its tool's own
-    /// read-only flags, not verified (FR-131, owner's decision of 2026-12-03).
-    /// True for Claude Code, Codex and opencode; false for Antigravity and Grok.
+    /// Whether the owner accepts best-effort isolation on it: what its tool
+    /// offers, not verified (FR-131, owner's decisions of 2026-12-03). True
+    /// for every shipping harness.
     public let allowsBestEffortIsolation: Bool
     /// Nil for a harness that is not a command-line tool.
     public let tool: HarnessTool?
@@ -904,12 +904,12 @@ public struct HarnessDescriptor: Equatable, Sendable {
 public enum ReplyIsolation: Equatable, Sendable {
     /// File, shell and MCP tools, hooks and plugins are off, with recorded evidence.
     case verified
-    /// The tool's own read-only flags, which the owner accepted on
-    /// 2026-12-03 and the descriptors turn on for Claude Code, Codex and
-    /// opencode only; whether they turn every such tool off is not verified.
+    /// What the tool itself offers, which the owner accepted on 2026-12-03
+    /// for every shipping harness: read-only flags on Claude Code, Codex,
+    /// opencode and Grok (whose plan mode had not been run), none at all on
+    /// Antigravity, which runs with full tools. Not verified.
     case bestEffort
-    /// The runner takes no mention or recommendation on it: an app-run seat
-    /// on Antigravity or Grok cannot reply.
+    /// The runner takes no mention or recommendation on it.
     case none
 }"""
 

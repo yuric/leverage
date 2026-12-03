@@ -257,19 +257,15 @@ class ProvidersTest < ActiveSupport::TestCase
     assert P.acts?("madeup")
   end
 
-  # FR-131, owner's decision of 2026-12-03 ("Allow best-effort"): no
-  # shipping harness has verified isolation. Claude Code, Codex and opencode
-  # run a mention reply or a recommendation under best-effort isolation;
-  # Antigravity and Grok run neither.
-  test "FR-131: reply isolation is best-effort on Claude Code, Codex and opencode, and none is verified" do
-    %w[claude_code codex opencode].each do |harness|
+  # FR-131, the owner's decisions of 2026-12-03 ("Allow best-effort"; "I
+  # want anti-gravity and grok to work"): no shipping harness has verified
+  # isolation, and every one runs a mention reply or a recommendation under
+  # best-effort isolation.
+  test "FR-131: every real harness's reply isolation is best-effort, and none is verified" do
+    %w[agy claude_code codex grok opencode].each do |harness|
       assert_equal "best_effort", P.reply_isolation_of(harness), harness
     end
-    %w[agy grok].each { |harness| assert_nil P.reply_isolation_of(harness), harness }
-    on, off = P.runnable.partition { |provider| P.reply_isolation(provider) }
-    assert_equal %w[claude claude_api codex gemini_api grok_api openai_api openrouter], on.sort
-    assert_equal %w[gemini grok], off.sort
-    on.each { |provider| assert_equal "best_effort", P.reply_isolation(provider), provider }
+    P.runnable.each { |provider| assert_equal "best_effort", P.reply_isolation(provider), provider }
     assert_nil P.reply_isolation("made-up-provider")
   end
 
@@ -303,7 +299,7 @@ class ProvidersTest < ActiveSupport::TestCase
     %w[gemini grok].each do |provider|
       seat = scenario.seat(role: "orchestrator", credential: scenario.credential(provider: provider))
       SeatCapability.create!(workspace_id: seat.workspace_id, seat_id: seat.id, capability: "propose_solutions")
-      assert_not Leverage::SolutionJobs.permitted?(seat), "#{provider}: Antigravity and Grok run no recommendation"
+      assert Leverage::SolutionJobs.permitted?(seat), "#{provider}: Antigravity and Grok are best-effort too"
     end
 
     made_up_contract do |root|

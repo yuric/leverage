@@ -1,9 +1,11 @@
 require "test_helper"
 require_relative "entries/gated_flow_support"
+require_relative "reply_isolation_off"
 
 class MentionTargetsTest < ActiveSupport::TestCase
   include GatedFlowSupport
   include OpenapiAssertions
+  include ReplyIsolationOff
 
   setup { use_scenario }
 
@@ -165,14 +167,16 @@ class MentionTargetsTest < ActiveSupport::TestCase
   end
 
   # FR-131: the alias skips an app-run orchestrator whose harness has no reply
-  # isolation (Antigravity, Grok), even one that declared mention.
+  # isolation, even one that declared mention (on a contract copy where
+  # Antigravity has none; it is best-effort in the shipping contract).
   test "orchestrator routing skips an app-run seat that cannot reply" do
     author = capable_seat
     time = scenario.database_now
     fallback = capable_seat(role: "orchestrator", last_polled_at: time - 10.seconds)
     unisolated = scenario.seat(role: "orchestrator", credential: scenario.credential(provider: "gemini"), last_polled_at: time)
     assert_completed seat_command(unisolated, "declare_capabilities", { "capabilities" => [ "mention" ] })
-    assert_equal fallback.id, route_to_orchestrator(author).seat_id
+    assert_equal unisolated.id, route_to_orchestrator(author).seat_id
+    without_reply_isolation("agy") { assert_equal fallback.id, route_to_orchestrator(author).seat_id }
   end
 
   test "an orchestrator cannot name itself by ID or receive its own alias" do

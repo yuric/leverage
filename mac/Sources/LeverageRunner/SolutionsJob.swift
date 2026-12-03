@@ -18,17 +18,20 @@ struct SolutionsJob {
         var paid = ran.failedSpent
         var ceiling = false
         var end = JobRunEnd.noResult
+        // An isolated run neither counts toward nor clears the three failed
+        // tool runs that stop the seat: a best-effort invocation that answers
+        // nothing readable (Grok's never-run plan mode, say) fails only this
+        // job, which gets no result, and leaves the seat's other work
+        // running, as a failed mention reply does (FR-131, FR-139).
         switch ran.result {
         case .answered(let answer):
             paid = paid.adding(RunSpent(tokens: answer.usage.tokens, spend: answer.spend))
             if let result = Self.parse(answer.text, material: input.material, nonce: nonce) {
-                context.state.toolAnswered()
                 return .result(JobResultRequest(result: .proposeSolutions(result), tokens: paid.tokens, spend: paid.spend))
             }
-            context.state.toolFailed()
+            context.log.warning("job \(claim.jobID.contractString): the recommendation was unreadable")
         case .failed(let failure):
             ceiling = failure.isSpendCeiling
-            context.state.toolFailed()
         case .accountStopped(let report):
             end = .accountStopped(report)
         }

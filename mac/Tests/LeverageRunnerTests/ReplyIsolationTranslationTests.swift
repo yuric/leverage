@@ -5,12 +5,12 @@ import Testing
 
 @testable import LeverageRunner
 
-/// The owner's decision of 2026-12-03, "Allow best-effort" (FR-131): Claude
-/// Code, Codex and opencode run a mention reply or a recommendation with
-/// their tool's own read-only flags, in a new folder, with an allow-listed
-/// child environment that holds no seat token. Antigravity and Grok have no
-/// isolated invocation. These tests read each invocation without starting
-/// it; whether those flags turn every tool off is not verified.
+/// The owner's decisions of 2026-12-03, "Allow best-effort" and "I want
+/// anti-gravity and grok to work" (FR-131): every shipping harness runs a
+/// mention reply or a recommendation with what its tool offers (no flag at
+/// all on Antigravity), in a new folder, with an allow-listed child
+/// environment that holds no seat token. These tests read each invocation
+/// without starting it; none of it is verified.
 @Suite("Best-effort reply isolation, per harness")
 struct ReplyIsolationTranslationTests {
     static let prompt = "LEVERAGE MENTION\nAnswer from the quoted material."
@@ -25,33 +25,29 @@ struct ReplyIsolationTranslationTests {
         case "codex":
             ["exec", prompt, "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
              "-C", folder, "-o", "<file>", "-m", "model-x"]
+        case "agy":
+            // No mode: --mode plan answers with a plan to approve, and no flag turns its tools off.
+            ["-p", prompt, "--output-format", "json", "--print-timeout", "120s", "--model", "model-x", "--effort", "high"]
+        case "grok":
+            // Plan mode, which had not been run when this was built.
+            ["-p", prompt, "--cwd", folder, "--permission-mode", "plan", "-m", "model-x"]
         default:
             []
         }
     }
 
-    @Test("Claude Code, Codex and opencode are best-effort; Antigravity and Grok have no isolated invocation")
+    @Test("every shipping harness is best-effort, not verified, and its translation has an isolated invocation")
     func shippingHarnesses() {
         for descriptor in ProviderTables.generated.harnesses {
-            let on = [LeverageKit.Harness.claudeCode, .codex, .opencode].contains(descriptor.harness)
-            #expect(descriptor.replyIsolation == (on ? .bestEffort : ReplyIsolation.none), "\(descriptor.harness)")
+            #expect(descriptor.replyIsolation == .bestEffort, "\(descriptor.harness)")
             #expect(!descriptor.canDisableFileAndShellTools, "\(descriptor.harness)")
-            #expect((HarnessTranslations.translation(for: descriptor.harness) is any IsolatedHarnessTranslation) == on,
+            #expect(HarnessTranslations.translation(for: descriptor.harness) is any IsolatedHarnessTranslation,
                     "\(descriptor.harness)")
         }
     }
 
-    @Test("an Antigravity or Grok seat gets no isolated driver",
-          arguments: DriverTests.cases.filter { ["agy", "grok"].contains($0.tool) })
-    func unisolatedLogins(test: DriverTests.Case) throws {
-        let setup = try DriverTests.Setup()
-        let run = try RunConfiguration(environment: setup.environment(test))
-        #expect(run.harness.descriptor.replyIsolation == .none)
-        #expect(!(try RunDrivers.driver(for: run) is IsolatedProcessToolDriver))
-    }
-
-    @Test("a login harness's isolated invocation uses its read-only flags, whatever the purpose",
-          arguments: DriverTests.cases.filter { ["claude", "codex"].contains($0.tool) }, ToolPurpose.allCases)
+    @Test("a login harness's isolated invocation never uses a build's flags, whatever the purpose",
+          arguments: DriverTests.cases, ToolPurpose.allCases)
     func loginArguments(test: DriverTests.Case, purpose: ToolPurpose) throws {
         let setup = try DriverTests.Setup()
         let run = try RunConfiguration(environment: setup.environment(test))
