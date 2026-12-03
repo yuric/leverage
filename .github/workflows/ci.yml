@@ -291,6 +291,23 @@ jobs:
         env:
           LEVERAGE_ONLY: e2e
         run: swift test --skip-build --filter StandInsCopyTests
+      # The kit lane's tests on Linux, where the helper and runner run in
+      # this job: the stand-in tools need python3, which this image has. Tests
+      # that hold only on macOS are marked, with their reason, in the suites.
+      - name: Test the kit lane on Linux
+        working-directory: mac
+        env:
+          LEVERAGE_ONLY: kit
+          LEVERAGE_TEST_PATIENCE: "4"
+        run: swift test --no-parallel --scratch-path "$RUNNER_TEMP/leverage-kit"
+      # The runner's driver tests against the stand-in tools, where the
+      # runner runs in this job.
+      - name: Test the runner lane on Linux
+        working-directory: mac
+        env:
+          LEVERAGE_ONLY: runner
+          LEVERAGE_TEST_PATIENCE: "4"
+        run: swift test --no-parallel --scratch-path "$RUNNER_TEMP/leverage-runner"
       - name: Self-test of the stand-in tools
         run: python3 -I mac/Tests/StandIns/test_provider_tool.py
       - name: Self-test of the secret scan
