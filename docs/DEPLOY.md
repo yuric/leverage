@@ -826,14 +826,19 @@ volume removed, the restore into the new, empty cluster, and the same
 count, highest position and checksum of the events afterwards. It then
 removes the volume again, starts every service on the empty cluster as
 the app does, checks that the backup made no dump of it, and restores the
-same dump again. Last it rolls the restored database back one migration,
-migrates it forward in place, then makes a dump at that older schema and
-restores it over the live database with `--replace`, replaying the log
-each time (if the newest migration is irreversible, so that `db:rollback`
-fails with `ActiveRecord::IrreversibleMigration`, it prints that it skipped
-this last part, restores the earlier dump and replays it, and passes; any
-other rollback failure fails it); it does not run the packaged `prepare_public_upgrade!`, which
-needs a public build's release permit. It runs on a project of its own and removes it; its
+same dump again. Last it makes the database again at the migration before
+the newest, fills it with the same seeded walk there, makes a dump, and
+migrates the database forward in place; then it restores that dump over
+it. Without `--replace` the restore must refuse with its message and leave
+the dump's own `backup_runs` row in place (the row is written after the
+dump, so the dump never holds it); with `--replace` that row must be gone,
+proving the live database was replaced and not merely migrated, and the
+restored database must record the newest migration and hold the same
+events, which replay. The log of the earlier steps is never rolled back:
+an end-to-end log can hold rows that an earlier schema rejects. The walk
+is today's code run against the earlier schema, not an earlier build's. The
+drill does not run the packaged `prepare_public_upgrade!`, which needs a
+public build's release permit. It runs on a project of its own and removes it; its
 `--from-project` option, for the end-to-end runs, takes only a project
 whose name starts with `leverage-e2e-`, never the owner's or the app's.
 
@@ -854,11 +859,18 @@ the drill runs the repository's form.
 **Afterwards, the owner** opens the app, which issues the helper a new
 token. In Credentials the owner runs Verify all and chooses Sign in again
 for any login that needs it. A provider token missing from this Mac needs
-to be removed and added again. A token or a settings folder saved for a
-credential the restored database does not hold stays on this Mac, and is
-deleted by hand (see [Where things live](#where-things-live)). Leverage
-tokens issued after the dump no longer
-match, and the log holds nothing written after the dump. The app finds by
+to be removed and added again. When the helper next starts, it deletes
+every saved token in the Keychain and every settings folder under
+`<support folder>/accounts/` that is marked with this workspace and whose
+credential the restored database does not list, provided it lists at least
+one (a settings folder is also deleted when the database names its login
+as discarded). So the credentials added after the dump lose their secret
+and their sign-in on this Mac, and have to be added, or signed in, again,
+even if a later dump that lists them is restored. A token or folder with
+no workspace mark, saved before marks were kept, or marked with another
+workspace, stays on this Mac and is deleted by hand (see
+[Where things live](#where-things-live)). Leverage tokens issued after the
+dump no longer match, and the log holds nothing written after the dump. The app finds by
 itself that the Needs you cursor it keeps (`<support folder>/inbox-cursor`)
 is of the log before the restore, starts it again, and announces every
 open item once more. The health line's last backup time, and which dumps
@@ -1220,23 +1232,31 @@ steps of an upgrade, and of going back, are under
 ## Upgrading the app
 
 An upgrade replaces `Leverage.app` and migrates the owner's database to the
-new build's schema. Each step below is what the code does today.
+new build's schema. Each step below is what the code does today. The `dc`
+helper is defined under [Restoring](#restoring).
 
 **Before.** Make a dump of your own and keep it outside the app's rotation:
-`dc exec backup bin/backup --once` (the `dc` helper is under
-[Restoring](#restoring)), then copy the newest `leverage-*.dump` out of
-`<support folder>/backups`. The daily backup keeps only the newest 14 dumps.
+`dc exec backup bin/backup --once`, then copy the newest `leverage-*.dump`
+out of `<support folder>/backups`. The daily backup keeps only the newest
+14 dumps. To be able to go back, also keep a copy of the current
+`Leverage.app` somewhere other than where it is installed: Update App
+installs the new build in its place.
 
 **Replace.** In a public build, choose **Update App**
-([FR-001](PRD.md#subscription)): on an installation directly in Applications
-or the owner's Applications folder it downloads the approved build, installs
-it and relaunches without a further prompt. A source build opens the verified
-download instead, which the owner installs over the old app by hand. Quit the
-old app first in either case, so that its helper and servers stop.
+([FR-001](PRD.md#subscription)) and leave the app open: on an installation
+directly in Applications or the owner's Applications folder it downloads the
+approved build, installs it and relaunches without a further prompt. Do not
+quit while it does: a quit cancels the download, and a quit before the
+installation is confirmed skips it. A source build opens the verified
+download instead; quit the old app, then replace it in Finder. Quitting
+stops the helper and its agents but not the Docker services: `api`, `sweep`
+and `backup` keep running until the new build stops or recreates them. To
+stop them by hand, run `dc stop api sweep backup`.
 
-**Open.** On launch the new public build checks its release status, then
-starts `db` and runs `Leverage::Backup.prepare_public_upgrade!` in the backup
-service before it starts the API. That call:
+**Open.** On launch the new public build checks its release status, stops
+the `api` and `sweep` of the earlier build, starts `db` and runs
+`Leverage::Backup.prepare_public_upgrade!` in the backup service before it
+starts the API. That call:
 
 1. refuses a schema it does not recognize (a migration version the build does
    not have, or tables with no migration history) and writes
@@ -1248,11 +1268,16 @@ service before it starts the API. That call:
    staging database, is migrated there and passes the replay test, and only
    then migrates the live database.
 
-The API and sweep refuse to start on a pending schema that this check has not
-upgraded. The `before-upgrade-*.dump` files are not in `backup_runs`, so the
+A public build's API refuses to start on a pending schema that this check
+has not upgraded. The sweep has no such check of its own: under
+`docker compose up` it starts only once the API is healthy, but a sweep
+restarted by itself (by Docker, or by `dc start sweep`) runs its passes on
+whatever schema the database has. Keep it stopped while you recover by
+hand. The `before-upgrade-*.dump` files are not in `backup_runs`, so the
 daily rotation never prunes them: delete them by hand when the upgrade has
-proved itself. The packaged check is run by public builds only; a source
-build starts the containers without it.
+proved itself. The packaged check is run by public builds only. A source
+build makes no dump of its own: its API migrates the live database when it
+starts, so the dump of the Before step is the only way back.
 
 **Verify.** Open the app, then replay the log:
 
@@ -1264,23 +1289,82 @@ It prints `replay ok, audit ok` for each workspace and exits non-zero
 otherwise. Also check `dc exec -T api curl -fsS localhost:3000/up` and the
 roster.
 
-**Roll back.** There is no downgrade: a new build's migrations stay applied.
-To return to the earlier build, quit the app, put the earlier `Leverage.app`
-back, and restore the `before-upgrade-*.dump` (or your own dump) with
-`bin/restore --replace` as under [Restoring](#restoring); the log written
-after the dump is lost. An earlier build that finds a newer schema refuses to
-start rather than open it.
+**Roll back.** There is no downgrade: a new build's migrations stay applied,
+and `bin/restore` migrates any dump forward to the schema of the image it
+runs in. Going back therefore means restoring a dump made before the
+upgrade with the earlier build's image, which loses the log written since
+that dump. The steps:
+
+1. While the new build still runs, make a dump of the current database
+   (`dc exec backup bin/backup --once`) and copy it out of the backups
+   folder. It holds the work since the upgrade, and only the new build or
+   a later one can restore it.
+2. Quit the app, then stop the writers: `dc stop api sweep backup`.
+3. Read the earlier build's image tag from the copy you kept, and check
+   that Docker has that image:
+
+   ```bash
+   earlier=$(/usr/libexec/PlistBuddy -c 'Print :LeverageAPIImageTag' /path/to/earlier/Leverage.app/Contents/Info.plist)
+   docker image inspect "leverage-api:$earlier" >/dev/null && echo present
+   ```
+
+   A public build carries its image: if it is missing, load it with
+   `docker image load --input /path/to/earlier/Leverage.app/Contents/Resources/leverage-api.tar.gz`.
+   A source build carries none; build it again from that build's source
+   with `scripts/build_app.sh`.
+4. Read what happens to credentials (below) before you go on.
+5. Restore the `before-upgrade-*.dump`, or your own dump from Before, with
+   the earlier image named on the command line, so that `.env`'s tag,
+   which still names the new build, is not used:
+
+   ```bash
+   API_IMAGE_TAG="$earlier" dc run --rm --no-deps backup bin/restore /backups/<file> --replace
+   ```
+
+   Run with the new build's image instead, the restore would migrate the
+   dump forward again and the earlier build could not open the result.
+6. Check that the database is at the earlier build's schema: the two
+   versions these print must be the same.
+
+   ```bash
+   dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SELECT max(version) FROM schema_migrations"'
+   docker run --rm --entrypoint "" "leverage-api:$earlier" sh -c 'ls db/migrate | sed "s/_.*//" | sort | tail -n 1'
+   ```
+
+7. Put the earlier `Leverage.app` back in place of the new one and open
+   it. It writes its own tag into `.env` and starts its services. An
+   earlier public build is still subject to its release status: a
+   withdrawn build does not serve work.
+
+What happens to credentials: when the earlier app's helper starts, it
+deletes the saved tokens and settings folders of this workspace whose
+credentials the restored database does not list, as described after
+[Restoring](#restoring). A credential added after the dump therefore loses
+its token or sign-in on this Mac and has to be added or signed in again,
+even if you later restore the dump of step 1. A credential removed after
+the dump is listed again but has no secret on this Mac: remove it and add
+it again. Agents connected after the dump have to connect again.
+
+An earlier public build that finds a newer schema refuses to start rather
+than open it. An earlier source build has no such check: its API starts on
+the newer schema. Do not open an earlier source build before step 6 passes.
+
+These steps have not been run against an owner's installation, and no two
+Developer ID builds have been rolled back on a Mac.
 
 **Tested, and not.** `api/test/integration/backup_restore_test.rb` runs
-`prepare_public_upgrade!` against a database one migration behind: the dump
-is made and proved, the live database migrates, the log replays, and a newer
-schema is refused. `scripts/restore_drill.sh` restores a dump taken at an
-older schema over a database that holds a log and replays it. The app's
+`prepare_public_upgrade!` against a populated database whose schema is
+taken back by more than twenty migrations: the dump is made and proved,
+the live database migrates, the log replays, and a newer schema is
+refused. `scripts/restore_drill.sh` fills a database at the migration
+before the newest, migrates it forward in place, and restores a dump made
+there over the live database, which it proves was replaced. The app's
 in-place update has development checks only
 (`mac/Tests/LeverageAppTests/AppUpdateInstallerTests.swift`). **Not yet
 rehearsed:** a full upgrade between two Developer ID builds on a separate Mac,
 that is the real Update App, relaunch and migration of a real workspace
-together ([Release status and rollback](#release-status-and-rollback)).
+together ([Release status and rollback](#release-status-and-rollback)), and
+the roll back above.
 
 ## Operations
 
