@@ -26,10 +26,10 @@ first-user invitation.
 - [x] The owner approved the [Privacy](../marketing-page/privacy.html) and
   [Terms](../marketing-page/terms.html) text on 2026-12-03 (UTC),
   effective 2 December 2026. Both links are on the production signup form.
-- [ ] Confirm the live links serve those approved pages with the operator
-  and published contact.
-- [ ] Confirm the private support and privacy mailbox receives requests
-  and can reply without requiring a GitHub account.
+- [x] On 2026-12-03 (UTC), both website hostnames served the approved
+  Privacy and Terms pages with the operator and published contact.
+- [x] The release owner confirmed on 2026-12-03 that the private support
+  and privacy mailbox passed its receipt-and-reply test.
 
 ### TODO before inviting a first public user
 
