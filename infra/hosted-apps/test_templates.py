@@ -1348,5 +1348,46 @@ class UnpackerTimeoutTest(unittest.TestCase):
         self.assertLess(patience, self.timeout("Deploy"))
 
 
+class SpendAlertsReachEmailAndSmsTest(unittest.TestCase):
+    """D43: each of the 19 spend alerts must reach an email destination and
+    the SMS destination, through its topic's subscriptions."""
+
+    def setUp(self):
+        self.alarms = (HERE / "alarms.yaml").read_text()
+        budgets = [block for block in resources_of_type(self.alarms, "AWS::Budgets::Budget")
+                   if (budget_name(block) or "").startswith("leverage-hosting-alerts-")]
+        self.steps = [(budget_name(block), settings, subscribers)
+                      for block in budgets for settings, subscribers in notifications(block)]
+        # Every subscription on the spend alerts topic, by protocol.
+        self.subscriptions = {}
+        for block in resources_of_type(self.alarms, "AWS::SNS::Subscription"):
+            text = "\n".join(block)
+            if "TopicArn: !Ref SpendAlerts" in text:
+                protocol = re.search(r"Protocol: (\w+)", text).group(1)
+                self.subscriptions.setdefault(protocol, []).append(text)
+
+    def test_there_are_nineteen_steps_each_publishing_to_the_alerts_topic(self):
+        self.assertEqual(19, len(self.steps))
+        for name, settings, subscribers in self.steps:
+            with self.subTest(budget=name, threshold=settings["Threshold"]):
+                self.assertEqual("Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]",
+                                 subscribers)
+
+    def test_the_alerts_topic_has_an_email_subscription_for_each_address(self):
+        [email] = self.subscriptions["email"]
+        self.assertIn("Endpoint: !Ref Address", email)
+        self.assertIn("Fn::ForEach::AlertEmail:\n    - Address\n    - !Ref AlertEmails", self.alarms)
+
+    def test_the_alerts_topic_has_an_sms_forwarder_subscription(self):
+        [sms] = self.subscriptions["https"]
+        self.assertIn("Endpoint: !Ref SmsForwarderUrl", sms)
+        # Set at deploy: the forwarder is the owner's, not in this repository.
+        self.assertIn("Condition: HasSmsForwarder", sms)
+        self.assertIn("HasSmsForwarder: !Not [!Equals [!Ref SmsForwarderUrl, '']]", self.alarms)
+
+    def test_the_alerts_topic_has_only_email_and_sms_subscriptions(self):
+        self.assertEqual({"email", "https"}, set(self.subscriptions))
+
+
 if __name__ == "__main__":
     unittest.main()
