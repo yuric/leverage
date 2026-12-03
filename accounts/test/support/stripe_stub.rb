@@ -57,6 +57,12 @@ module StripeStub
       # The state read asks Stripe for the next invoice. Unless a test says
       # otherwise, Stripe cannot preview it, and the read leaves it out.
       stub_stripe(:post, "/invoices/create_preview", { error: { type: "invalid_request_error", message: "No upcoming invoice" } }, status: 404)
+      # Saving a plan reads its Price again; the seeded plans' Prices match them.
+      PLANS.each do |plan|
+        stub_stripe(:get, "/prices/#{PRICES.fetch(plan[:key])}", { id: PRICES.fetch(plan[:key]), object: "price", active: true,
+          type: "recurring", unit_amount: plan[:amount_cents], currency: "usd",
+          recurring: { interval: "month", interval_count: 1, usage_type: "licensed" } })
+      end
     end
     base.teardown do
       @saved_environment.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }

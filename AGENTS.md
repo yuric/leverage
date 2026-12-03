@@ -314,7 +314,8 @@ research, and the following code and checks.
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
   migrations-from-zero check, the import check, the home folder check, the image secret
-  check, the reply-file check, the capture self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
+  check, the reply-file check, the capture self-test, the complete-run check of each
+  Swift test step and its self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
   `e2e_handoff.sh`, `e2e_rule_checks.sh`, `e2e_questions_approvals.sh`, `e2e_credentials.sh`,
   `e2e_tokens.sh`)
   and the restore drill, on Linux the made-up provider check, and the
@@ -485,6 +486,7 @@ python3 -I scripts/test_capture_reader_reply.py      # capture guard and scrub s
 python3 -I scripts/test_check_reply_fixtures.py      # self-test of that check
 python3 -I scripts/check_migration_versions.py --base origin/main  # unique versions; the branch adds only above main and keeps its files
 python3 -I scripts/test_check_migration_versions.py  # self-test of that check
+python3 -I scripts/test_swift_test_complete.py      # self-test of the check that a swift test run ran every test
 python3 -I scripts/check_home_paths.py               # no tracked file names a home folder
 python3 -I scripts/test_check_home_paths.py          # self-test of that check
 python3 -I scripts/test_e2e_core_loop.py             # the end-to-end script's plumbing, CI's steps
@@ -503,6 +505,7 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 node --test infra/hosted-apps/test_viewer_function.mjs  # the CloudFront viewer function, from service.yaml
+python3 -I scripts/test_hosted_apps_cost_model.py     # the Hosted apps cost model, its bars and its document
 node --test accounts/test/javascript/admin_confirm_email_test.mjs  # the admin Delete confirmation's typed-email guard
 python3 -I infra/hosted-apps/test_templates.py       # what CloudFormation refuses in the Hosted apps templates
 python3 -I infra/hosted-apps/test_check_guardrails.py  # check-guardrails.sh against a stand-in aws
@@ -513,6 +516,7 @@ python3 -I scripts/test_mac_release_channel.py       # the release channel and t
 python3 -I scripts/test_source_revision.py           # mainline source revision and legacy builds
 python3 -I scripts/test_sparkle_appcast.py           # appcast contract and atomic signing
 python3 -I scripts/test_deploy_mac_beta.py           # signing, retry and promotion against stand-ins
+python3 -I scripts/test_make_sbom.py                 # the release SBOM, byte for byte, and the beta release's SBOM steps
 node --test scripts/test_beta_download.mjs           # the website's Download buttons follow those catalogs
 ```
 
@@ -625,6 +629,18 @@ LEVERAGE_TEST_PATIENCE=4 swift test --no-parallel
 happen, the ceilings a stand-in or a fake has to answer within, and the
 suites' time limits; a limit whose shortness a test checks is never
 multiplied. Unset, it is 1.
+
+A test process can leave with status 0 before the run ends, with no
+failure and no summary, so the Swift job in CI runs each of its
+`swift test` steps through `scripts/swift_test_complete.py`. It fails the
+run unless Swift Testing's event stream ends the run and ends every test
+it planned to run. Run a lane
+through it the same way, from the repository root, with
+`--package-path mac` and the arguments `swift test` would take:
+
+```bash
+LEVERAGE_ONLY=app LEVERAGE_TEST_PATIENCE=4 python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel
+```
 
 The whole product, from the repository root (Docker and Swift, nothing
 else):

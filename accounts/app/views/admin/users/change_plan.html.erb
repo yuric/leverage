@@ -11,13 +11,14 @@
     <% end %>
   <% elsif @quote %>
     <% action = @quote.fetch("action") %>
+    <% currency = @quote.fetch("currency") %>
     <% end_date = admin_billing_date(Time.zone.parse(@quote.fetch("period_ends_at"))) %>
     <% if action == "cancel" %>
       <p>End at period end. Access continues through <%= end_date %>. The customer can resume renewal before then.</p>
     <% elsif action == "return_to_paid" %>
       <p>Remove the complimentary upgrade now and return to <strong><%= @plan_name %></strong>
-        at <%= Plan.amount_text(@quote.fetch("amount_cents"), @quote.fetch("currency")) %>
-        <%= @quote.fetch("currency").upcase %> per <%= admin_billing_interval(@quote.fetch("interval"), @quote.fetch("interval_count")) %>.</p>
+        at <%= Plan.stripe_amount_text(@quote.fetch("amount_cents"), currency, with_currency: true) %>
+        per <%= admin_billing_interval(@quote.fetch("interval"), @quote.fetch("interval_count")) %>.</p>
       <% if @quote["equivalent_archived_price"] %>
         <p>Stripe archived the original price. This uses a replacement with the same product, price, billing interval and tax treatment.</p>
       <% end %>
@@ -31,10 +32,9 @@
         <p>Keep portal prorations off for price changes, quantity changes and immediate cancellation throughout this complimentary upgrade.</p>
       <% end %>
     <% else %>
-      <p><strong><%= @plan_name %></strong> costs <strong><%= Plan.amount_text(@quote.fetch("amount_cents"), @quote.fetch("currency")) %> per <%= admin_billing_interval(@quote.fetch("interval"), @quote.fetch("interval_count")) %></strong>.</p>
+      <p><strong><%= @plan_name %></strong> costs <strong><%= Plan.stripe_amount_text(@quote.fetch("amount_cents"), currency) %> per <%= admin_billing_interval(@quote.fetch("interval"), @quote.fetch("interval_count")) %></strong>.</p>
       <p>Effective <%= admin_billing_date(Time.zone.parse(@quote.fetch("effective_at"))) %>.
-        Estimated next-invoice adjustment: <%= Plan.amount_text(@quote.fetch("adjustment_cents"), @quote.fetch("currency")) %>
-        <%= @quote.fetch("currency").upcase %>.</p>
+        Estimated next-invoice adjustment: <%= Plan.stripe_amount_text(@quote.fetch("adjustment_cents"), currency, with_currency: true) %>.</p>
     <% end %>
     <%= form_with url: change_plan_admin_user_path(@user), method: :patch, data: { changing_plan: true }, class: "confirmation-form" do |form| %>
       <%= form.hidden_field :plan, value: @plan %>

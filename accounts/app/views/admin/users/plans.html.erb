@@ -22,12 +22,12 @@
         <div><dt>Access ends</dt><dd><%= admin_billing_date(sub.cancel_at || sub.current_period_end) %></dd></div>
       <% elsif sub.ongoing? && sub.status != "paused" && !sub.collection_paused? && !sub.payment_due? && !%w[past_due unpaid].include?(sub.status) %>
         <div><dt>Next payment</dt><dd><%= admin_billing_date(sub.current_period_end) %>
-          <% if @next_payment %> · <%= Plan.amount_text(@next_payment[:amount_cents], @next_payment[:currency]) %> <%= @next_payment[:currency].upcase %><% end %>
+          <% if @next_payment %> · <%= Plan.stripe_amount_text(@next_payment[:amount_cents], @next_payment[:currency], with_currency: true) %><% end %>
         </dd></div>
       <% end %>
       <% if sub.payment_due? %>
-        <div><dt>Payment due</dt><dd><%= Plan.amount_text(sub.failed_amount_cents, sub.failed_currency) %>
-          <%= sub.failed_currency.upcase %> by <%= admin_billing_date(sub.payment_due_by) %></dd></div>
+        <% due = Plan.stripe_amount_text(sub.failed_amount_cents, sub.failed_currency, with_currency: true) if sub.failed_amount_cents && sub.failed_currency %>
+        <div><dt>Payment due</dt><dd><%= due ? "#{due} by" : "Amount unavailable. Pay by" %> <%= admin_billing_date(sub.payment_due_by) %></dd></div>
       <% end %>
       <div><dt>Cancellation requested</dt><dd><%= sub.cancellation_requested_at ? admin_billing_date(sub.cancellation_requested_at) : "No date recorded" %></dd></div>
       <div><dt>Actual end</dt><dd><%= sub.ended_at ? admin_billing_date(sub.ended_at) : "No date recorded" %></dd></div>
@@ -53,7 +53,7 @@
           <% amount = invoice.status == "paid" ? invoice[:amount_paid] : invoice[:amount_due] %>
           <tr><td><%= admin_billing_date(Time.zone.at(invoice.created)) %></td>
             <td><%= invoice[:number].presence || invoice.id %></td>
-            <td><%= amount && "#{Plan.amount_text(amount, invoice.currency)} #{invoice.currency.upcase}" %></td>
+            <td><%= Plan.stripe_amount_text(amount, invoice.currency, with_currency: true) if amount %></td>
             <td><%= invoice.status.humanize %></td><td>
               <% if invoice[:hosted_invoice_url] %><%= link_to "Receipt", invoice.hosted_invoice_url, rel: "noreferrer" %><% else %>Unavailable<% end %>
             </td></tr>
@@ -80,7 +80,7 @@
                 · <%= admin_plans.find { |p| p.key == activity.previous_plan }&.name || "Unknown plan" %> →
                 <%= admin_plans.find { |p| p.key == activity.plan }&.name || "Unknown plan" %>
               <% elsif activity.plan %> · <%= admin_plans.find { |p| p.key == activity.plan }&.name %><% end %>
-              <% if activity.amount_cents && activity.currency %> · <%= Plan.amount_text(activity.amount_cents, activity.currency) %> <%= activity.currency.upcase %><% end %>
+              <% if activity.amount_cents && activity.currency %> · <%= Plan.stripe_amount_text(activity.amount_cents, activity.currency, with_currency: true) %><% end %>
             </td>
             <td><%= activity.actor.capitalize %><% if activity.actor == "admin" && activity.actor_id %> · <%= activity.actor_id %><% end %></td></tr>
         <% end %>

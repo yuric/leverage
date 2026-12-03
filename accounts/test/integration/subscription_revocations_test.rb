@@ -24,8 +24,8 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
 
   def page(path, rows) = { object: "list", url: "/v1#{path}", data: rows, has_more: false }
 
-  def line(amount, proration:, item: nil, subscription: @sub)
-    { id: item || "il_service", object: "line_item", amount: amount, currency: "usd",
+  def line(amount, proration:, item: nil, subscription: @sub, currency: "usd")
+    { id: item || "il_service", object: "line_item", amount: amount, currency: currency,
       period: { start: @period_start, end: @period_end }, discount_amounts: [], taxes: [],
       parent: { type: "subscription_item_details", subscription_item_details: {
         subscription: subscription, invoice_item: item, proration: proration } } }
@@ -34,11 +34,11 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
   # Stripe's cancellation preview includes the unused service plus the
   # unbilled change on day 15. An unrelated customer's balance or invoice
   # item on the same customer must never enter the quote or be deleted.
-  def financials(paid:, unused:, adjustment:)
-    @pending = [{ id: "ii_change", object: "invoiceitem", invoice: nil, currency: "usd", proration: true, amount: adjustment,
+  def financials(paid:, unused:, adjustment:, currency: "usd")
+    @pending = [{ id: "ii_change", object: "invoiceitem", invoice: nil, currency: currency, proration: true, amount: adjustment,
       parent: { type: "subscription_details", subscription_details: { subscription: @sub } } },
       { id: "ii_other", object: "invoiceitem", invoice: nil, amount: -1200, currency: "usd", parent: nil }]
-    @preview_lines = [line(-unused, proration: true), line(adjustment, proration: true, item: "ii_change"),
+    @preview_lines = [line(-unused, proration: true, currency: currency), line(adjustment, proration: true, item: "ii_change", currency: currency),
       line(-1200, proration: false, item: "ii_other", subscription: "sub_else")]
     stub_stripe(:post, "/invoices/create_preview") do |request|
       params = stripe_form(request).fetch("subscription_details")
@@ -46,19 +46,19 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
       assert_equal({ "0" => { "id" => "si_test_1", "quantity" => "0" } }, params.fetch("items"))
       @preview_dates ||= []
       @preview_dates << params.fetch("proration_date")
-      preview_object.merge(currency: "usd", lines: page("/invoices/upcoming_test/lines", @preview_lines))
+      preview_object(currency: currency).merge(lines: page("/invoices/upcoming_test/lines", @preview_lines))
     end
     @invoice = invoice_object("in_paid", status: "paid", amount_due: paid).merge(
-      amount_remaining: 0, total: paid, amount_paid: paid, starting_balance: 0, ending_balance: 0,
-      lines: page("/invoices/in_paid/lines", [line(paid, proration: false)]))
+      amount_remaining: 0, total: paid, amount_paid: paid, starting_balance: 0, ending_balance: 0, currency: currency,
+      lines: page("/invoices/in_paid/lines", [line(paid, proration: false, currency: currency)]))
     stub_stripe(:get, "/invoices") { page("/invoices", [@invoice]) }
     stub_stripe(:get, "/invoices/in_paid") { @invoice }
     stub_stripe(:get, "/invoiceitems") { page("/invoiceitems", @pending) }
     @charge = { id: "ch_original", object: "charge", paid: true, disputed: false, customer: @customer,
-      amount: paid, amount_captured: paid, amount_refunded: 0, currency: "usd",
+      amount: paid, amount_captured: paid, amount_refunded: 0, currency: currency,
       payment_method_details: { type: "card", card: { brand: "visa", last4: "4242" } } }
     payment = { id: "inpay_1", object: "invoice_payment", invoice: "in_paid", status: "paid", amount_paid: paid,
-      currency: "usd", payment: { type: "charge", charge: "ch_original" } }
+      currency: currency, payment: { type: "charge", charge: "ch_original" } }
     @payments = [payment]
     stub_stripe(:get, "/invoice_payments") { page("/invoice_payments", @payments) }
     stub_stripe(:get, "/charges/ch_original") { @charge }
@@ -85,6 +85,16 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
     review
     assert_includes response.body, "$0 USD"
     assert_includes response.body, "Revoke now"
+  end
+
+  test "the revocation review formats its Stripe return and invoice adjustment in shillings" do
+    @remote[:currency] = "ugx"
+    financials(paid: 300_000, unused: 33_300, adjustment: -100_000, currency: "ugx")
+
+    review
+    assert_select "dd", "1333 UGX"
+    assert_select "dd", "-1000 UGX"
+    assert_select "dd", /4242/
   end
 
   test "a pending downgrade adds to the unused lower price; changed funds invalidate confirmation" do

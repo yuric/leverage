@@ -52,6 +52,56 @@ class AdminBillingHistoryTest < ActionDispatch::IntegrationTest
     assert_not_requested :any, /api\.stripe\.com/
   end
 
+  test "Plans displays Stripe amounts and the actual recurring interval across the summary and history" do
+    sign_in(@operator)
+    subscription = remote
+    price = subscription.items.data.first.price
+    price[:currency] = "ugx"
+    price[:unit_amount] = 500_000
+    price[:recurring] = { interval: "year", interval_count: 2 }
+    Billing::Sync.apply!(subscription)
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription.to_hash)
+    stub_stripe(:post, "/invoices/create_preview", preview_object(amount_due: 510_000, currency: "ugx"))
+    invoices = [
+      paid_invoice("in_shillings", amount_paid: 500_000).merge(currency: "ugx"),
+      paid_invoice("in_yen", amount_paid: 1500).merge(currency: "jpy"),
+      paid_invoice("in_forint", amount_paid: 123_450).merge(currency: "huf"),
+      paid_invoice("in_dinar", amount_paid: 1500).merge(currency: "kwd")
+    ]
+    stub_stripe(:get, "/invoices", { object: "list", data: invoices, has_more: false })
+    BillingActivity.record!(user: @customer, subscription_id: subscription.id, source: "refund", kind: "refund_succeeded",
+      occurred_at: Time.current, amount_cents: 100_000, currency: "ugx")
+
+    get @path
+    assert_response :success
+    assert_select "dd", "5000 UGX per 2 years"
+    assert_select "dd", /5100 UGX\z/
+    assert_select "td", "5000 UGX"
+    assert_select "td", "¥1500 JPY"
+    assert_select "td", "1234.50 HUF"
+    assert_select "td", "15.000 KWD"
+    assert_select "td", /Refund succeeded.*1000 UGX/
+  end
+
+  test "Plans displays a declined payment in its Stripe currency and handles an older record without one" do
+    sign_in(@operator)
+    subscription = remote(status: "past_due")
+    Billing::Sync.apply!(subscription)
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription.to_hash)
+    stub_stripe(:get, "/invoices", { object: "list", data: [], has_more: false })
+    row = Subscription.for(@customer)
+    row.update!(failed_amount_cents: 500_000, failed_currency: "ugx", payment_due_by: 2.days.from_now)
+
+    get @path
+    assert_response :success
+    assert_select "dd", /5000 UGX by/
+
+    row.update!(failed_currency: nil)
+    get @path
+    assert_response :success
+    assert_select "dd", /Amount unavailable\. Pay by/
+  end
+
   test "a delayed notification for an older ended subscription cannot replace a newer ended one" do
     current = remote(status: "canceled", created: 2.days.ago)
     Billing::Sync.apply!(current)

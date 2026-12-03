@@ -27,8 +27,10 @@
   <%= admin_field_error(:stripe_price_id) %>
 
   <% unless billing %>
-    <%= form.label :amount_cents, "Amount, in the currency’s smallest unit (cents)" %>
-    <%= form.number_field :amount_cents, min: 1, step: 1, required: true, aria: admin_field_validity(:amount_cents) %>
+    <%= form.label :amount_cents, "Amount, in hundredths of the currency" %>
+    <%= form.number_field :amount_cents, min: 1, step: 1, required: true,
+      aria: admin_field_validity(:amount_cents).reverse_merge(describedby: "amount-help") %>
+    <p class="field-help" id="amount-help">Enter whole units instead for <%= Plan::ZERO_DECIMAL.map(&:upcase).to_sentence %>: ¥500 is 500. Every other currency takes hundredths, ISK included: $7.50 is 750 and 500 ISK is 50000.</p>
     <%= admin_field_error(:amount_cents) %>
 
     <%= form.label :currency, "Currency" %>

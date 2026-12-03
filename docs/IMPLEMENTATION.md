@@ -2850,6 +2850,71 @@ skeleton's pull request description, as rule AR-004 asks.
     as answer 32 says. The alternative: the app sends the plan's
     count with `add_credential` and the server refuses under the
     workspace lock, which needs a contract field and a refusal code.
+41. **Hosted apps figures the spike did not meet.** Two of the PRD's
+    figures disagree with the spike's measurements of 2026-12-02
+    ([Timeouts](../infra/hosted-apps/README.md#timeouts)). HA-17 says a
+    page visit the app has not answered within 5 seconds gets "Waking
+    up"; the router waits 5 seconds, but the page reached the browser at
+    6.1 to 6.5 seconds, after the router's cold start, CloudFront and TLS.
+    And the cluster paused within 10 minutes of the last request in 4 of
+    5 cycles, but after 10.2 minutes in one. *Chosen meanwhile:* nothing
+    changes; the router keeps its 5-second wait and the PRD its figures.
+    Shortening the wait would show "Waking up" for apps that answer in
+    4 seconds, and no setting of ours sets when the cluster pauses.
+    Decide whether HA-17's 5 seconds is the router's wait or what the
+    visitor sees, and whether one pause past 10 minutes is acceptable.
+
+42. **The old live apps per account value.** Plan features replaced the
+    one setting with the Plan features grid, and nothing reads the old
+    `settings` row. *Chosen:* its value is not carried into the grid. The
+    [defaults table](subscription/plan-features.md#defaults) gives Hosted
+    apps 1 for No subscription, Starter and Plus, and 10 for Pro. A
+    migration raising counts still at those defaults to a legacy value of,
+    say, 3 would have given No subscription (every account without a
+    subscription, free ones included), Starter and Plus three live apps
+    each, and left Pro at 10; with a legacy value of 1 nothing changes. It
+    would have done so ahead of your answer and with no admin change
+    recorded, where the contract says every account gets one free hosted
+    app (HA-18). FR-189 lets the counts be set. What you may want: check
+    the old value in production (not verified here); if it is above 1 and
+    you want it, set the Hosted apps count in the grid, where each change
+    is logged.
+43. **Update App failure and fallback wording.** The PRD fixes none of it.
+    The failure phases named (feed, download, verification, install, macOS
+    too old), their wording, and the three fallback reasons beyond a source
+    build (not in an Applications folder, changed on disk since launch, a
+    release installed from its download) are the implementer's. The
+    download still opens at once on a source build (FR-001); the notice
+    only says why. FR-001 names only "the verified Mac download". After a
+    failed update, once the offer is confirmed again, Open Download opens
+    the confirmed release's own tag-pinned disk image, the GitHub asset
+    whose checksum the release channel checks, so a promotion that starts
+    after the recheck cannot change the build opened. After Sparkle
+    rejected that image's bytes, it opens `/download/mac` instead; that
+    copy can already serve the next build while a promotion is pending, a
+    window the app cannot close without a change to the release channel.
+    A recheck that cannot read the release manifest, or reads an approved
+    build whose update fields are unreadable, reuses the sentence for an
+    unreachable feed instead of saying the update is gone, and a source
+    build keeps Update App visible after a failed check. The owner can
+    correct the wording.
+44. **Does a working API token count toward "Add two logins"?**
+    [OB-1](onboarding/PRD.md#what-decides-which-part-shows) says "An API
+    token is not a login", but since #93 (FR-071) the first setup step
+    counts every credential that carries out work, so one login and a
+    working token of another provider complete it. Nothing was changed:
+    the app still counts the token. Two options:
+    - **Follow OB-1 as written** (recommended): only logins count toward
+      the step; a working token is still offered on the Agents screen
+      (OB-15). The onboarding PRD names the step "Two logins are added,
+      from two providers" and offers no token on either login screen
+      (OB-11, OB-13).
+    - **Change OB-1** so a working token counts. Then it must count by the
+      provider rule's sense of provider, where "A login and an API token
+      of one vendor count as the same provider" ([Shipped
+      rules](PRD.md#shipped-rules)): today a Claude login and a working
+      Claude API token complete the step, although no agent on either may
+      review the other's work.
 
 ## Waiting for the owner
 

@@ -350,13 +350,13 @@ reports to the server at least every 30 seconds.
   | Step | What it does | Live app card step |
   | --- | --- | --- |
   | `image` | Checks the repository holds the grant's digest | Upload to Leverage |
-  | `database` | Makes or hardens the database and login (`web_app` with a database only) | Start the database |
+  | `database` | Makes or hardens the database and login (`web_app` with a database only); each statement waits up to 60 seconds for a paused cluster to resume, as every Data API statement of the hosting service does (the deploy worker, a removal or teardown, the hourly figures) except the minute's database guard | Start the database |
   | `function` | Makes or updates the function and publishes a new version beside the live one (`web_app`), or unpacks the site's files (`static_site`) | Start the database |
   | `migrate` | Sends the new version the migrate event (`web_app` with a database only) | Check it answers |
   | `health_check` | Calls the new version's health check path until it answers 2xx, for at most 120 seconds | Check it answers |
   | `switch` | Points the app's route at the new version | Check it answers |
   | `cleanup` | Deletes the previous version, then its image | Check it answers |
-  | `receipt` | Signs the receipt | Check it answers |
+  | `receipt` | Signs the receipt, and stores it with `succeeded` only while the app is still live on this deploy and its account is not locked or deleted; otherwise the deploy fails with the code of what came first | Check it answers |
 
 - `failure` is null, or `{"code": "<code>", "message": "<plain words>"}`
   once `state` is `failed`. The codes, and the cause the helper reports in

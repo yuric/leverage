@@ -15,7 +15,14 @@ class Plan < ApplicationRecord
   FIELDS = %w[key name amount_cents currency interval includes support position offered stripe_price_id].freeze
   SYMBOLS = { "usd" => "$", "eur" => "€", "gbp" => "£", "cad" => "CA$", "aud" => "A$", "jpy" => "¥" }.freeze
   # Currencies whose minor unit is the major unit (Stripe's zero-decimal list).
+  # A plan's amount counts them whole, as every release has.
   ZERO_DECIMAL = %w[bif clp djf gnf jpy kmf krw mga pyg rwf ugx vnd vuv xaf xof xpf].freeze
+  # Zero-decimal currencies whose Stripe API amounts are still in hundredths
+  # (docs.stripe.com/currencies, "Special cases": 5 UGX is 500). An amount
+  # Stripe reports in one is converted to whole units before a plan keeps it.
+  STRIPE_HUNDREDTHS = %w[ugx].freeze
+  # ISO currency display precision, independent of the units Stripe carries.
+  THREE_DECIMAL_DISPLAY = %w[bhd iqd jod kwd lyd omr tnd].freeze
 
   NAMES = { "amount_cents" => "Amount", "stripe_price_id" => "Stripe Price", "includes" => "Includes" }.freeze
 
@@ -93,13 +100,34 @@ class Plan < ApplicationRecord
     ZERO_DECIMAL.include?(currency.to_s.downcase) ? 1 : 100
   end
 
+  # The minor units in one major unit of an amount Stripe's API carries.
+  def self.stripe_units_per_major(currency)
+    STRIPE_HUNDREDTHS.include?(currency.to_s.downcase) ? 100 : minor_units_per_major(currency)
+  end
+
+  # A Stripe amount in a plan's units, or nil when it does not convert
+  # exactly (Stripe charges UGX in whole shillings, so it always does).
+  def self.amount_from_stripe(amount, currency)
+    units, stripe_units = minor_units_per_major(currency), stripe_units_per_major(currency)
+    amount * units / stripe_units if (amount * units) % stripe_units == 0
+  end
+
   # "$20", "$7.50", "€9", or "12.50 CHF" for a currency without a symbol.
-  def self.amount_text(cents, currency)
+  def self.amount_text(cents, currency, units: minor_units_per_major(currency), minimum_fraction_digits: 0)
     currency = currency.to_s.downcase
-    major = BigDecimal(cents) / minor_units_per_major(currency)
-    number = (major % 1).zero? ? major.to_i.to_s : format("%.2f", major)
+    major = BigDecimal(cents) / units
+    whole, fraction = major.to_s("F").split(".", 2)
+    digits = [minimum_fraction_digits, fraction == "0" ? 0 : 2].max
+    number = digits.zero? ? whole : "#{whole}.#{fraction.ljust(digits, "0")}"
     symbol = SYMBOLS[currency]
     symbol ? "#{symbol}#{number}" : "#{number} #{currency.upcase}"
+  end
+
+  def self.stripe_amount_text(cents, currency, with_currency: false)
+    currency = currency.to_s.downcase
+    digits = THREE_DECIMAL_DISPLAY.include?(currency) ? 3 : 0
+    text = amount_text(cents, currency, units: stripe_units_per_major(currency), minimum_fraction_digits: digits)
+    with_currency && SYMBOLS.key?(currency) ? "#{text} #{currency.upcase}" : text
   end
 
   def price_text
@@ -156,7 +184,7 @@ class Plan < ApplicationRecord
 
     previous = stripe_price_id_in_database
     former = former_stripe_price_ids.to_a - [stripe_price_id]
-    former << previous if previous.present? && !former.include?(previous)
+    former << previous if previous.present? && previous != stripe_price_id && !former.include?(previous)
     self.former_stripe_price_ids = former
   end
 end

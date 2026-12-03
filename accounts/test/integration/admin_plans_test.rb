@@ -93,6 +93,51 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
     assert_equal @admin.id, BillingActivity.where(kind: "plan_changed").sole.actor_id
   end
 
+  test "the plan control compares catalog and Stripe amounts in the same units" do
+    row = subscribe
+    row.update!(cancel_at_period_end: true, currency: "ugx", amount_cents: 500_000)
+    Plan.find_by!(key: "starter").update!(currency: "ugx", amount_cents: 4999)
+    Plan.find_by!(key: "pro").update!(currency: "ugx", amount_cents: 6000)
+
+    get admin_user_path(@target)
+    assert_response :success
+    assert_select "select option", "Complimentary upgrade to Pro"
+    assert_select "select option", text: /Complimentary upgrade to Starter/, count: 0
+  end
+
+  test "the admin change quote shows the Stripe price and proration in their own currency" do
+    subscribe
+    @remote.dig(:items, :data).first[:price].merge!(currency: "ugx", unit_amount: 500_000)
+    target = remote(plan: "pro").dig(:items, :data).first.fetch(:price)
+    stub_stripe(:get, "/prices/price_test_pro", target.merge(currency: "ugx", unit_amount: 600_000))
+    stub_stripe(:post, "/invoices/create_preview") do |request|
+      date = stripe_form(request).dig("subscription_details", "proration_date").to_i
+      preview_object(currency: "ugx").merge(lines: { has_more: false, data: [{ amount: 12_345, currency: "ugx",
+        period: { start: date }, parent: { subscription_item_details: { subscription_item: "si_test_1", proration: true } } }] })
+    end
+
+    admin_post @path, plan: "pro"
+    assert_response :success
+    assert_select "strong", "6000 UGX per month"
+    assert_select "p", /Estimated next-invoice adjustment: 123\.45 UGX\./
+    assert_equal [600_000, 12_345], SubscriptionReview.sole.terms.values_at("amount_cents", "adjustment_cents")
+  end
+
+  test "return to a grandfathered paid price shows its Stripe amount and billing interval" do
+    subscribe
+    recurring = { interval: "year", interval_count: 2, usage_type: "licensed" }
+    funded = @remote.dig(:items, :data).first[:price].merge(currency: "ugx", unit_amount: 500_000, recurring: recurring)
+    stub_stripe(:get, "/prices/price_test_plus", funded)
+    @remote = remote(plan: "pro")
+    item = @remote.dig(:items, :data).first
+    item[:price].merge!(currency: "ugx", unit_amount: 900_000, recurring: recurring)
+    @remote[:metadata] = { leverage_funded_price: "price_test_plus", leverage_grant_until: item.fetch(:current_period_end).to_s }
+
+    confirmation("return-to-paid")
+    assert_select "p", /5000 UGX per 2 years/
+    assert_select "p", /There is no charge or credit/
+  end
+
   test "an admin can return a complimentary upgrade to its retired paid price without changing renewal" do
     row = subscribe
     other = account("other-target@example.test")

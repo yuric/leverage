@@ -38,8 +38,10 @@ module Admin
         return [label, []] unless ordinary_end && in_good_standing && subscription.current_period_end&.future?
         # The review checks Stripe's actual source and target prices. Older
         # local snapshots can be missing the former price's amount.
-        if subscription.amount_cents
-          candidates = candidates.select { |record| record.currency == subscription.currency && record.amount_cents > subscription.amount_cents }
+        if subscription.amount_cents && subscription.currency
+          currency = subscription.currency
+          catalog_amount = Plan.amount_from_stripe(subscription.amount_cents, currency)
+          candidates = candidates.select { |record| record.currency == currency && (!catalog_amount || record.amount_cents > catalog_amount) }
         end
         return [label, candidates.map { |record| ["Complimentary upgrade to #{record.name}", record.key] }]
       end
@@ -51,7 +53,8 @@ module Admin
     def admin_price(subscription)
       return "Unavailable" unless subscription.amount_cents && subscription.currency && subscription.interval
       interval = admin_billing_interval(subscription.interval, subscription.interval_count || 1)
-      "#{Plan.amount_text(subscription.amount_cents, subscription.currency)} #{subscription.currency.upcase} per #{interval}"
+      price = Plan.stripe_amount_text(subscription.amount_cents, subscription.currency, with_currency: true)
+      "#{price} per #{interval}"
     end
 
     def admin_billing_interval(interval, count)

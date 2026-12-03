@@ -7,7 +7,8 @@ import PackageDescription
 // Build subsets. LEVERAGE_ONLY names one lane, and only that lane's targets
 // are declared, so a half-written file in one lane never stops another lane
 // compiling. Unset, macOS declares everything and Linux declares the `e2e`
-// lane, the only one that builds there (no SwiftUI, no Keychain).
+// lane, the default there (no SwiftUI, no Keychain). The `kit` and `runner`
+// lanes also build and test on Linux, which the end-to-end job runs.
 //
 //   kit       LeverageKit and its tests
 //   runner    the reference runner and its tests

@@ -15,7 +15,7 @@
   <% if @operation.credit_note_id %><p>Credit note <code><%= @operation.credit_note_id %></code></p><% end %>
   <% if @operation.refund_id %><p>Refund <code><%= @operation.refund_id %></code></p><% end %>
   <% if @replacement&.fetch("retry_from", nil) %>
-    <p>The previous cash refund failed. Confirm a replacement of <%= Plan.amount_text(@replacement.fetch("cash_cents"), @replacement.fetch("currency")) %> to the original payment method. The existing credit note and any balance credit are already recorded.</p>
+    <p>The previous cash refund failed. Confirm a replacement of <%= Plan.stripe_amount_text(@replacement.fetch("cash_cents"), @replacement.fetch("currency")) %> to the original payment method. The existing credit note and any balance credit are already recorded.</p>
   <% end %>
   <% if @operation.status == "needs_review" && !@operation.revoked_at && @operation.user %>
     <%= link_to "Review subscription again", new_admin_user_subscription_revocation_path(@operation.user), class: "button" %>

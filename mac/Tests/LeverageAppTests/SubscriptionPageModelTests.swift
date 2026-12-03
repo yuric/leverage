@@ -194,7 +194,7 @@ struct SubscriptionPageModelTests {
             + "again. Your tasks, rules and history stay on this Mac.")
     }
 
-    @Test("the next payment shows the amount Stripe will charge when the service reports it in dollars (FR-012)")
+    @Test("the next payment shows the amount Stripe will charge when the service reports it (FR-012)")
     func nextPaymentAmount() throws {
         let charged = Rig(stored: SubscriptionSnapshot(
             .active(plan: .plus, renewsOn: Self.renews),
@@ -207,8 +207,8 @@ struct SubscriptionPageModelTests {
         let other = Rig(stored: SubscriptionSnapshot(
             .active(plan: .plus, renewsOn: Self.renews),
             nextPayment: SubscriptionNextPayment(amountCents: 1999, currency: "eur")))
-        #expect(try details(other).rows.first == .init(label: .nextPayment, value: "$20.00 on February 15, 2027"),
-                "an amount in another currency falls back to the plan's price")
+        #expect(try details(other).rows.first == .init(label: .nextPayment, value: "€19.99 on February 15, 2027"),
+                "an amount in another currency is shown in that currency")
     }
 
     @Test("while a payment is due, the cancel note gives the end of the paid period when the service reports it (FR-015)")
@@ -485,6 +485,19 @@ struct SubscriptionPageModelTests {
         #expect(ended.page.receiptsKey != nil && ended.page.content == .choose)
         let paused = try rig(#"{"status":"none","management":{"condition":"paused","date":"2027-02-15T00:00:00Z"}}"#)
         #expect(paused.page.restrictedStatus?.contains("Payments paused") == true)
+    }
+
+    @Test("the current price uses Stripe's units even when the plan list uses whole shillings")
+    func onlineManagementAmountUnits() throws {
+        let data = Data(#"{"status":"cancelled","plan":"plus","ends_on":"2027-02-15T00:00:00Z","management":{"condition":"ending","amount_cents":500000,"currency":"ugx","interval":"month","interval_count":1}}"#.utf8)
+        let state = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: data)
+        let plans = [SubscriptionPlanDetails(key: "plus", name: "Plus", amountCents: 6000, currency: "ugx")]
+        let content = SubscriptionPageContent.make(state, plans: plans, clock: Fixture.clock)
+        guard case .subscription(let details) = content else {
+            Issue.record("Expected subscription details")
+            return
+        }
+        #expect(details.planLine == "Plus, UGX\u{A0}5,000 per month")
     }
 
     @Test("an ending plan reviews the actual price and requires confirmation to restart renewal")
