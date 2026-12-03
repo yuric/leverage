@@ -56,6 +56,11 @@ module Fakes
       @tables[table].values.map { |item| Fakes.copy(item) }
     end
 
+    # The items found for the keys, in no particular order.
+    def batch_get(table, keys)
+      keys.filter_map { |key| @tables[table][key_of(table, key)] }.map { |item| Fakes.copy(item) }
+    end
+
     private
 
     def key_of(table, item)

@@ -70,6 +70,21 @@ module Hosting
         @client.query(params).each_page.flat_map { |page| page.items.map { |item| normalize(item) } }
       end
 
+      # The items found for at most 100 distinct keys, in one BatchGetItem
+      # with consistent reads, in no particular order. Keys DynamoDB leaves
+      # unprocessed are asked for again.
+      def batch_get(table, keys)
+        name = @tables.fetch(table)
+        items = []
+        request = keys.empty? ? nil : { name => { keys: keys, consistent_read: true } }
+        while request
+          answer = @client.batch_get_item(request_items: request)
+          items.concat(Array(answer.responses[name]).map { |item| normalize(item) })
+          request = answer.unprocessed_keys.to_h.empty? ? nil : answer.unprocessed_keys.to_h
+        end
+        items
+      end
+
       def scan(table)
         @client.scan(table_name: @tables.fetch(table)).each_page.flat_map { |page| page.items.map { |item| normalize(item) } }
       end

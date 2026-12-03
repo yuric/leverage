@@ -581,6 +581,7 @@ another allowed role is refused `403 forbidden`.
 | Call | Role |
 | --- | --- |
 | List an account's apps | web |
+| Count accounts' live apps | web |
 | Read an app | web |
 | Find an app by host | web |
 | Make an app private | web |
@@ -621,6 +622,32 @@ yet allowed, which still holds the account. An account the hosting
 service has never seen answers `200` with `account_state` `active` and no
 apps. `awake` is true when the app's last visit was in the 15 minutes
 before the last hourly fold of its figures.
+
+### Count accounts' live apps
+
+`POST /admin/v1/app-counts`
+
+For the admin users list (AD-4): each account's number of live apps, for
+a page of accounts in one call. The body names 1 to 100 hosted account
+IDs; a repeated ID is answered once.
+
+```json
+{ "account_ids": ["3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "9a1d4e7b-2c5f-4e8a-b3d6-0f7c1a2e5b94"] }
+```
+
+Response `200 OK`:
+
+```json
+{ "live_apps": { "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18": 2, "9a1d4e7b-2c5f-4e8a-b3d6-0f7c1a2e5b94": 0 } }
+```
+
+The count is the account's places under the live apps limit (HA-18): an
+app holds one from its first push grant until it is taken down or its
+failed first deploy is waived, so an app whose first deploy has not
+finished counts too. An account the hosting
+service has never seen counts 0. All the counts come from one consistent
+read of the account records. An empty list, more than 100 IDs or an ID of
+any other shape: `400 invalid_request`.
 
 ### Read an app
 

@@ -76,6 +76,14 @@ module Hosting
       account(account_id)["admin_hold"] == true
     end
 
+    # Each account's places under the live apps limit (HA-18), from one
+    # read of the account records: 0 for an account with no record.
+    def places(account_ids)
+      found = @kv.batch_get(:records, account_ids.map { |account_id| account_key(account_id) })
+                 .to_h { |item| [item["pk"].delete_prefix("ACCOUNT#"), item["places"].to_i] }
+      account_ids.to_h { |account_id| [account_id, [found[account_id].to_i, 0].max] }
+    end
+
     def mark_account(account_id, state)
       @kv.update(:records, account_key(account_id), set: { "account_id" => account_id, "state" => state })
     end

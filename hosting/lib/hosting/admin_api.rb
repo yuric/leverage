@@ -5,6 +5,8 @@ module Hosting
   # this class answers each call only to the role named for it.
   class AdminApi
     WEB = :web
+    # The most accounts one count call names: one BatchGetItem.
+    MAX_COUNTED_ACCOUNTS = 100
     WORKER = :worker
     AWAKE_SECONDS = 15 * 60
 
@@ -42,6 +44,9 @@ module Hosting
       when %r{\A/admin/v1/accounts/(.*)/apps\z}
         allow!(role, WEB, method, "GET")
         list_apps(Check.account_id(Regexp.last_match(1)))
+      when "/admin/v1/app-counts"
+        allow!(role, WEB, method, "POST")
+        count_apps(Http.body!(request, %w[account_ids])["account_ids"])
       when %r{\A/admin/v1/apps/([^/]+)\z}
         allow!(role, WEB, method, "GET")
         read_app(Regexp.last_match(1))
@@ -103,6 +108,15 @@ module Hosting
         }
       end
       Http.json(200, { "account_id" => account_id, "account_state" => account["state"], "apps" => apps })
+    end
+
+    # The users list's count per account, for a page of accounts in one
+    # call (AD-4): each account's places under the live apps limit, an app
+    # holding one from its first push grant until it is taken down (HA-18).
+    def count_apps(account_ids)
+      Check.bad("account_ids") unless account_ids.is_a?(Array) && (1..MAX_COUNTED_ACCOUNTS).cover?(account_ids.length)
+      ids = account_ids.map { |account_id| Check.pattern(account_id, Check::ACCOUNT_ID, "account_ids") }.uniq
+      Http.json(200, { "live_apps" => @store.places(ids) })
     end
 
     def awake?(figures)
