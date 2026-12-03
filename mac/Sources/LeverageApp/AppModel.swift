@@ -91,6 +91,7 @@ final class AppModel {
         self.networkChanges = networkChanges
         self.sourceUpdate = sourceUpdate
         self.installer = installer ?? AppUpdateInstaller()
+        self.installer.setup = { [weak self] in self?.screens?.setup }
     }
 
     // MARK: launch
@@ -134,7 +135,14 @@ final class AppModel {
         guard !Task.isCancelled, !isQuitting, generation == activeSessionGeneration, phase == previousPhase else {
             return false
         }
-        availableUpdate = gate.availableUpdate
+        // A fetch that failed, such as one that timed out while the release permit still
+        // holds, keeps the last offer a successful check made. A manifest that was read
+        // keeps it only if it still names that build, even when its updater fields are unreadable.
+        if gate.updateChecked {
+            availableUpdate = gate.availableUpdate
+        } else if let named = gate.unreadableUpdateBuildID, availableUpdate?.buildID != named {
+            availableUpdate = nil
+        }
         guard decision != .allowed else { return true }
         activeSessionGeneration = nil
         availableUpdate = nil

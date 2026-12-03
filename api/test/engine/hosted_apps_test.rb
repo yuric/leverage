@@ -964,6 +964,19 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_builder_part_done(task)
   end
 
+  test "a builder whose part ended while the deploy is open is refused not_holder after a cancel" do
+    scenario = Scenario.new
+    task, builder, other = builder_with_deploy_left(scenario)
+    assert apply("waive_action", scenario.owner, { "id" => other.id }).completed?
+    assert_builder_part_done(task)
+
+    assert apply("cancel", scenario.owner, { "id" => task.id }).completed?
+
+    heartbeat = apply("heartbeat", builder, { "id" => task.id })
+    assert heartbeat.refused?
+    assert_equal "not_holder", refused(heartbeat)
+  end
+
   test "the floor and claim offer new work to the builder while the helper has the only remaining action" do
     scenario = Scenario.new
     task, builder, other = builder_with_deploy_left(scenario)

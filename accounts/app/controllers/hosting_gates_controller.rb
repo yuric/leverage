@@ -3,20 +3,10 @@
 # account that owns the app, or an admin, goes back to the app's host with a
 # one-time code the router redeems server to server.
 class HostingGatesController < ApplicationController
-  # How long a visit waits for its sign-in (SessionsController#create).
-  VISIT_WAIT = 5.minutes
   # The admin's confirmation page: the service's policy, with the app's
   # host added to form-action (application.rb).
   CONFIRM_POLICY = "default-src 'none'; style-src 'self'; form-action 'self' https://%<host>s; " \
                    "frame-ancestors 'none'; base-uri 'none'".freeze
-
-  # Whether a visit remembered before sign-in is still the one to return to.
-  def self.pending_visit(gate, now: Time.current)
-    return unless gate.is_a?(Hash) && gate["host"].is_a?(String) && gate["return"].is_a?(String) && gate["at"].is_a?(Integer)
-    return unless now.to_i - gate["at"] <= VISIT_WAIT.to_i
-
-    gate.slice("host", "return")
-  end
 
   # GET /hosting/gate?host=<host>&return=<path>. The owner goes on to the
   # app; an admin is asked to confirm first, since a GET can come from any
@@ -41,9 +31,9 @@ class HostingGatesController < ApplicationController
     path = Hosting.return_path(params[:return])
     user_session = current_session
     unless user_session
-      # Sign-in comes back here (SessionsController#create), within VISIT_WAIT.
-      session[:gate] = { "host" => host, "return" => path, "at" => Time.current.to_i }
-      return redirect_to new_session_path
+      # The sign-in page carries the visit in its own form and comes back
+      # here (SessionsController#create) within GateVisit::WAIT.
+      return redirect_to new_session_path(gate: GateVisit.sign(host, path))
     end
 
     admin = Hosting::Admin.client

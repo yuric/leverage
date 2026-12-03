@@ -40,9 +40,14 @@ struct NoSubscriptionServiceTests {
             return try await inner.openCheckout(for: plan)
         }
 
-        func cancelCheckout() async throws {
+        func cancelCheckout(_ checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus {
             record("cancelCheckout")
-            try await inner.cancelCheckout()
+            return try await inner.cancelCheckout(checkout)
+        }
+
+        func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
+            record("checkoutStatus")
+            return try await inner.checkoutStatus(of: checkout)
         }
 
         func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {
@@ -338,11 +343,8 @@ struct NoSubscriptionServiceTests {
         probe.settle()
         // The destination is drawn: the Subscription page's own text, not a blank.
         let page = try probe.text()
-        let heading = SubscriptionCopy.choosePlanHeading.text.lowercased()
-        let unreadable = SubscriptionCopy.plansUnreadable.text.lowercased()
-        #expect(
-            page.contains(String(heading.prefix(12))) || page.contains(String(unreadable.prefix(12))),
-            "the Subscription page is not shown: \(page)")
+        let none = SubscriptionCopy.noSubscriptionService.text.lowercased()
+        #expect(page.contains(String(none.prefix(24))), "the Subscription page is not shown: \(page)")
         let calls = s.runtime.service.calls.value
         #expect(calls.contains("subscription") && calls.contains("plans"), "\(calls)")
         #expect(Set(calls).isDisjoint(with: Self.acting), "\(calls)")
@@ -362,6 +364,13 @@ struct NoSubscriptionServiceTests {
         probe.settle()
         let calls = s.runtime.service.calls.value
         #expect(calls.contains("subscription") && calls.contains("plans"), "\(calls)")
+        // A build with no service says so in one plain sentence: no failure, no Try again (V93).
+        let page = try probe.text()
+        #expect(SubscriptionCopy.noSubscriptionService.text == "This build of Leverage has no subscriptions.")
+        #expect(page.contains("this build of leverage has no subscriptions"), "the page does not say so: \(page)")
+        #expect(!page.contains("could not be read"), "the page reads as a failure: \(page)")
+        #expect(!page.contains("try again"), "Try again is offered: \(page)")
+        #expect(s.context.subscriptionPage.hasNoService)
         #expect(Set(calls).isSubset(of: ["subscription", "plans", "receipts"]), "\(calls)")
         #expect(Set(calls).isDisjoint(with: Self.acting), "\(calls)")
     }
