@@ -256,10 +256,12 @@ struct PlanFeaturesAppTests {
         #expect(model.planRefusal == nil)
     }
 
-    @Test("logins are not counted as API tokens, and the pop-up's own token is not counted again")
+    @Test("verified and interrupted logins do not consume a token slot, and Retry excludes its own token")
     func tokenAllowed() async {
         let owner = Fixtures.owner(credentials: CredentialsList(
-            credentials: Fixtures.credentials().credentials + [tokenCredential(credentialID)], asOfSeq: 4))
+            credentials: Fixtures.credentials().credentials + [tokenCredential(credentialID)],
+            pendingLogins: [PendingLogin(id: UUID(), provider: .gemini, name: "Interrupted", helperRequestID: nil, state: .interrupted)],
+            asOfSeq: 4))
         owner.script {
             $0.addCredential = { _, key in
                 throw LeverageClientError.refused(Refusal(code: .invalidState, ruleID: nil, reason: nil))

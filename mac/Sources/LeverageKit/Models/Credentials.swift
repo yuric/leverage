@@ -206,19 +206,76 @@ public struct CredentialWithReading: Codable, Equatable, Sendable {
     }
 }
 
+/// A login whose Add checks have yet to confirm it.
+public struct PendingLogin: Codable, Identifiable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable {
+        case checking, failed, interrupted
+        case waitingForInstall = "waiting_for_install"
+        case waitingForSignIn = "waiting_for_sign_in"
+
+        public var ongoing: Bool {
+            switch self {
+            case .checking, .waitingForInstall, .waitingForSignIn: true
+            case .failed, .interrupted: false
+            }
+        }
+    }
+
+    public let id: UUID
+    public let provider: Provider
+    public let name: String
+    public let helperRequestID: UUID?
+    public let state: State
+
+    public init(id: UUID, provider: Provider, name: String, helperRequestID: UUID?, state: State) {
+        self.id = id
+        self.provider = provider
+        self.name = name
+        self.helperRequestID = helperRequestID
+        self.state = state
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, provider, name, state
+        case helperRequestID = "helper_request_id"
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeID(id, forKey: .id)
+        try container.encode(provider, forKey: .provider)
+        try container.encode(name, forKey: .name)
+        try container.encodeID(helperRequestID, forKey: .helperRequestID)
+        try container.encode(state, forKey: .state)
+    }
+}
+
 /// `CredentialsList`: `GET /v1/owner/credentials`.
 public struct CredentialsList: Codable, Equatable, Sendable {
     public let credentials: [CredentialWithReading]
     public let asOfSeq: Int
 
-    public init(credentials: [CredentialWithReading], asOfSeq: Int) {
+    public let pendingLogins: [PendingLogin]
+
+    public init(credentials: [CredentialWithReading], pendingLogins: [PendingLogin] = [], asOfSeq: Int) {
+        self.pendingLogins = pendingLogins
         self.credentials = credentials
         self.asOfSeq = asOfSeq
     }
 
     enum CodingKeys: String, CodingKey {
         case credentials
+        case pendingLogins = "pending_logins"
         case asOfSeq = "as_of_seq"
+    }
+}
+
+extension CredentialsList {
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        credentials = try container.decode([CredentialWithReading].self, forKey: .credentials)
+        pendingLogins = try container.decodeIfPresent([PendingLogin].self, forKey: .pendingLogins) ?? []
+        asOfSeq = try container.decode(Int.self, forKey: .asOfSeq)
     }
 }
 
@@ -226,8 +283,16 @@ public struct CredentialsList: Codable, Equatable, Sendable {
 public struct RenameCredentialRequest: Encodable, Equatable, Sendable {
     public let name: String
 
-    public init(name: String) {
+    public let pendingLogin: Bool?
+
+    public init(name: String, pendingLogin: Bool? = nil) {
         self.name = name
+        self.pendingLogin = pendingLogin
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case pendingLogin = "pending_login"
     }
 }
 

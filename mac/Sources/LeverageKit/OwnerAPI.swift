@@ -135,6 +135,7 @@ public protocol OwnerAPI: Sendable {
     func renameCredential(credentialID: UUID, _ request: RenameCredentialRequest, key: IdempotencyKey)
         async throws -> PlainOutcome
     /// `remove_credential`.
+    func removePendingLogin(credentialID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     func removeCredential(credentialID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `refresh_usage`: the helper requests that will read the current usage.
     func refreshUsage(key: IdempotencyKey) async throws -> CommandOutcome<QueuedRequests>

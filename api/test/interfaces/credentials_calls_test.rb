@@ -14,6 +14,21 @@ class CredentialsCallsTest < ActionDispatch::IntegrationTest
     @stand_in = T::StandIn.new
   end
 
+  test "Add refuses a verified login's name with surrounding whitespace without starting checks" do
+    verified = @scenario.credential(provider: "codex", name: "Made-up work")
+    body = { "credential_id" => @credential_id, "kind" => "login", "provider" => "codex", "name" => "\tMade-up work ",
+      "masked_label" => nil, "model" => nil, "effort" => nil, "strength_rank" => nil }
+    assert_request_matches_contract("POST", path(""), body)
+    assert_no_difference [ "Credential.count", "HelperRequest.count", "Event.count" ] do
+      post path(""), params: body, as: :json,
+        headers: { "Authorization" => "Bearer #{@owner_token}", "Idempotency-Key" => "duplicate-verified" }
+      assert_response :conflict
+      assert_response_matches_contract
+      assert_equal "duplicate_name", response.parsed_body.dig("refusal", "code")
+    end
+    assert_equal "Made-up work", verified.reload.name
+  end
+
   test "rename forwards the path id and name and renders completed and duplicate name outcomes" do
     body = { "name" => "Renamed account" }
     assert_command("/#{@credential_id}/rename", "rename_credential", body: body,
@@ -25,8 +40,18 @@ class CredentialsCallsTest < ActionDispatch::IntegrationTest
     assert_command("/#{@credential_id}/ceiling", "set_spend_ceiling", body: body, params: body.merge("id" => @credential_id))
   end
 
-  test "remove takes no body and renders completed and credential in use outcomes" do
+  test "verified remove accepts an empty body and renders completed and credential in use outcomes" do
     assert_command("/#{@credential_id}/remove", "remove_credential", params: { "id" => @credential_id }, refusal: "credential_in_use")
+  end
+
+  test "pending rename forwards the unfinished-login condition" do
+    body = { "name" => "Corrected", "pending_login" => true }
+    assert_command("/#{@credential_id}/rename", "rename_credential", body: body, params: body.merge("id" => @credential_id))
+  end
+
+  test "pending remove forwards the unfinished-login condition" do
+    body = { "pending_login" => true }
+    assert_command("/#{@credential_id}/remove", "remove_credential", body: body, params: body.merge("id" => @credential_id))
   end
 
   test "reorder forwards the ids in the order the owner sent" do

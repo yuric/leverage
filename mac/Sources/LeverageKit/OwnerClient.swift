@@ -161,6 +161,10 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
             .renameCredential, path: ["id": credentialID.contractString], body: request, key: key)
     }
 
+    public func removePendingLogin(credentialID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(.removeCredential, path: ["id": credentialID.contractString], body: ["pending_login": true], key: key)
+    }
+
     public func removeCredential(credentialID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await transport.command(.removeCredential, path: ["id": credentialID.contractString], key: key)
     }

@@ -10,7 +10,7 @@ import LeverageKit
 /// pop-up, or by hand where Leverage cannot install it, PV-5) and for the
 /// sign-in in the provider's own window (PV-4), looking again on its own
 /// for up to 10 minutes (CL-19). A failed add deletes the folder it made
-/// (CL-18); the server deletes the row (IN-24).
+/// (CL-18). The unverified login remains available for Retry.
 ///
 /// Verify is the same checks with no waiting: a missing tool or a signed-out
 /// account fails at once, no sign-in is opened, and the folder is kept.
