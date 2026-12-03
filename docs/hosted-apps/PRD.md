@@ -123,7 +123,8 @@ side were built.
 - **Web apps are npm apps (HA-2).** A web app is an npm app: the image
   runs `npm start`, which listens on the port in `PORT`, and runs
   `npm run migrate` on the hosting service's migrate event when the app
-  defines that script.
+  defines that script, answering `{"leverage": "migrate", "status": 200}`
+  only when it succeeds.
 - **The image digest (HA-5, HA-7).** The digest is the
   `containerimage.digest` that `docker buildx` reports. It is recorded
   with Record image digest before the approval, and the helper checks it

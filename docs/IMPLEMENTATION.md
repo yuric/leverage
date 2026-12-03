@@ -373,12 +373,15 @@ itself each login and leaves `NOSUPERUSER` and `NOREPLICATION` out of
 database URL's `sslmode=require` failed every node-postgres connection, so
 it is now `sslmode=no-verify` (question 33); app names now skip HA-26's
 reserved names; and `check-guardrails.sh` now checks the budget against the
-alarms stack's `MonthlyBudget`. Still to do before a web app with a
-database can deploy: the events front that the Mac generates
-(`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`) answers a
-migrate event with an empty body, which now fails the deploy; it must
-answer `{"leverage": "migrate", "status": 200}` when the migrations are
-done ([the hosting API](hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+alarms stack's `MonthlyBudget`. The events front that the Mac generates
+(`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`) now answers a
+migrate event with `{"leverage":"migrate","status":200}` only when
+`npm run migrate` exits 0, and with status 500 and
+`{"leverage":"migrate","status":500}` when it exits non-zero, cannot start
+or throws, which the hosting service counts as `migration_failed`
+([the hosting API](hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+Tests run the generated front under Node against a passing, a failing and a
+throwing migration.
 
 1. **Cost has no ceiling.** Closed as built, with the egress worst case
    stated, not bounded. The owner's decision of 2026-12-03, "Stop new apps
@@ -2473,7 +2476,6 @@ skeleton's pull request description, as rule AR-004 asks.
     full check, needs the RDS certificate bundle in the generated
     Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
     change the spike did not test. Keep it, or ask for the full check.
-
 34. **A job result from a turned-off seat.** The owner's answer of
     2026-12-03 to "A seat with Work on tasks off, or turned off" says the
     seat "may finish a job or review it holds". For Work on tasks off that
@@ -2483,6 +2485,22 @@ skeleton's pull request description, as rule AR-004 asks.
     call, `permissions.create` and a held review. Claude kept UX-13b
     unchanged, the smaller reading. The alternative is to accept a
     turned-off seat's result until the job's run timeout.
+35. **Purchase gate: who may buy while production runs sandbox keys.**
+    Decided by Claude in a delegated run on 2026-12-02, waiting for the
+    owner. Production runs Stripe sandbox keys, and any verified account
+    could open a Checkout. The account service now reads
+    `BILLING_PURCHASE_ACCOUNTS` (stack parameter
+    `BillingPurchaseAccounts`): empty lets every account start a purchase,
+    `none` lets none, and a list of account UUIDs lets only those; any
+    other value lets none. A purchase is opening or reopening a Checkout
+    or a plan change from the app; the plan list, the state read,
+    receipts, the portal, cancelling, the webhook and the admin page are
+    not gated. A refusal is the service's 503, which the current Mac app
+    shows as "Subscriptions aren't available yet." The default stays
+    empty, so nothing changes until the operator sets it: the owner
+    decides whether production should run with a list of test accounts
+    until the live cutover, and whether `none` is the cutover's pause.
+    See [Pausing purchases](../infra/accounts/README.md#pausing-purchases).
 
 35. **How a picture prompt waits for an image tool** (question 28). The
     owner chose "Hold until one connects". No agent reported an image tool,
@@ -2534,7 +2552,7 @@ run is also listed here until the owner has read it.
 | [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
 | Hosted apps (milestone 9) | Everything of Hosted apps that waits for the owner is in the one list, [Hosted apps: what waits for the owner](#hosted-apps-what-waits-for-the-owner), below this table. |
 | [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision; question 30 was answered on 2026-12-02. |
-| Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
+| Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). The Terms and Privacy pages name CRMountains LLC and `info@ageoflever.com`; the owner approved the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) text on 2026-12-03 (UTC), effective 2 December 2026. Confirm the address is monitored. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |

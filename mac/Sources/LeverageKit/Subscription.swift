@@ -32,6 +32,8 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
     public let key: String
     public let name: String
     public let amountCents: Int
+    /// The catalog's number of minor units in one major unit (1 or 100).
+    public let minorUnitsPerMajor: Int
     /// A lowercase ISO 4217 code, as the service writes it.
     public let currency: String
     /// Only "month" so far.
@@ -46,12 +48,14 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
 
     public var id: String { key }
     public var plan: SubscriptionPlan { SubscriptionPlan(key: key) }
+    public var majorAmount: Decimal { Decimal(amountCents) / Decimal(minorUnitsPerMajor) }
     /// What a plan card and the Subscription page list: the feature lines,
     /// then the plan's own lines (FR-191).
     public var cardLines: [String] { featureLines + includes }
 
     public init(
-        key: String, name: String, amountCents: Int, currency: String = "usd", interval: String = "month",
+        key: String, name: String, amountCents: Int, currency: String = "usd", minorUnitsPerMajor: Int? = nil,
+        interval: String = "month",
         includes: [String] = [], support: String = "", offered: Bool = true,
         features: PlanFeatureSettings = PlanFeatureSettings(), featureLines: [String] = []
     ) {
@@ -59,6 +63,7 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
         self.name = name
         self.amountCents = amountCents
         self.currency = currency
+        self.minorUnitsPerMajor = Self.resolvedMinorUnitsPerMajor(minorUnitsPerMajor, currency: currency)
         self.interval = interval
         self.includes = includes
         self.support = support
@@ -70,6 +75,7 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
     enum CodingKeys: String, CodingKey {
         case key, name, currency, interval, includes, support, offered, features
         case amountCents = "amount_cents"
+        case minorUnitsPerMajor = "minor_units_per_major"
         case featureLines = "feature_lines"
     }
 
@@ -79,6 +85,8 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
         name = try container.decode(String.self, forKey: .name)
         amountCents = try container.decode(Int.self, forKey: .amountCents)
         currency = try container.decode(String.self, forKey: .currency)
+        let scale = try? container.decodeIfPresent(Int.self, forKey: .minorUnitsPerMajor)
+        minorUnitsPerMajor = Self.resolvedMinorUnitsPerMajor(scale, currency: currency)
         interval = try container.decode(String.self, forKey: .interval)
         includes = try container.decodeIfPresent([String].self, forKey: .includes) ?? []
         support = try container.decodeIfPresent(String.self, forKey: .support) ?? ""
@@ -86,6 +94,16 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
         features = (try? container.decodeIfPresent(PlanFeatureSettings.self, forKey: .features)) ?? PlanFeatureSettings()
         featureLines = (try? container.decodeIfPresent([String].self, forKey: .featureLines)) ?? []
     }
+
+    private static func resolvedMinorUnitsPerMajor(_ units: Int?, currency: String) -> Int {
+        if let units, units == 1 || units == 100 { return units }
+        return legacyZeroDecimalCurrencies.contains(currency.lowercased()) ? 1 : 100
+    }
+
+    // Stripe units used by catalogs issued before minor_units_per_major.
+    private static let legacyZeroDecimalCurrencies: Set<String> = [
+        "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf",
+    ]
 }
 
 extension Array where Element == SubscriptionPlanDetails {
