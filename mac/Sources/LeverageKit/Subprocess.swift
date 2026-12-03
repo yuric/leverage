@@ -9,7 +9,8 @@ import Glibc
 // The one way the Mac side runs a child process (plan CL-10, CL-23): the
 // environment is exactly the one given, built from an allow-list and never
 // the parent's. Standard input is /dev/null unless started as a session or
-// with bytes to read once.
+// with bytes to read once. The child inherits no other descriptor than
+// its standard input, output and error.
 // The child leads a process group of its own. Both outputs are read while
 // it runs, so output larger than a pipe's buffer cannot stall it. A time
 // limit or a stop ends the group, first asking (SIGTERM) and then forcing
@@ -583,6 +584,17 @@ private func spawn(
     #if canImport(Darwin)
     if let folder = request.workingDirectory {
         posix_spawn_file_actions_addchdir_np(&actions, folder)
+    }
+    #else
+    // Linux has no POSIX_SPAWN_CLOEXEC_DEFAULT. After the dup2 actions above,
+    // the child closes every descriptor from 3 up (glibc 2.34 and later, by
+    // close_range in the child), so it inherits only standard input, output
+    // and error, as on macOS. It runs in the child against the table copied
+    // at spawn, so a descriptor another thread opens at the same moment is
+    // closed too. If the child cannot close them, posix_spawn fails.
+    let closing = posix_spawn_file_actions_addclosefrom_np(&actions, 3)
+    guard closing == 0 else {
+        throw SubprocessError.startFailed(call: "posix_spawn_file_actions_addclosefrom_np", errno: closing)
     }
     #endif
 

@@ -4,7 +4,7 @@ import LeverageKit
 /// A pasted token waits in the helper's memory for its Add request (CR-9).
 actor PendingTokens: HidesToken {
     private static let arrivalLimit: Duration = .seconds(5)
-    private static let lifetime: Duration = .seconds(60)
+    private static let lifetime = LocalHelperMessage.pastedTokenLifetime
 
     private enum Payload: Sendable {
         case token(ProviderToken)

@@ -23,6 +23,24 @@ enum SpotlightLayout {
         control.insetBy(dx: -holePadding, dy: -holePadding)
     }
 
+    /// The side the note goes on: the one asked for when the note fits there
+    /// beside the hole, or else the first side where it fits, so that the
+    /// note never covers the lit control or the arrow. With no room on any
+    /// side, the one asked for.
+    static func side(
+        preferred: SetupGuideNote.Side, hole: CGRect, note: CGSize, in bounds: CGSize
+    ) -> SetupGuideNote.Side {
+        func fits(_ side: SetupGuideNote.Side) -> Bool {
+            switch side {
+            case .left: hole.minX - 44 - note.width >= margin
+            case .right: hole.maxX + 44 + note.width <= bounds.width - margin
+            case .below: hole.maxY + 44 + note.height <= bounds.height - margin
+            case .above: hole.minY - 44 - note.height >= margin
+            }
+        }
+        return ([preferred] + [.left, .right, .below, .above]).first(where: fits) ?? preferred
+    }
+
     /// The top-left corners of the arrow and the note.
     static func place(
         hole: CGRect, side: SetupGuideNote.Side, note: CGSize, in bounds: CGSize
@@ -45,6 +63,10 @@ enum SpotlightLayout {
             arrow = CGPoint(x: midX - arrowSize / 2, y: hole.maxY + 8)
             left = clamp(hole.maxX - note.width, margin, bounds.width - note.width - margin)
             top = hole.maxY + 44
+        case .above:
+            arrow = CGPoint(x: midX - arrowSize / 2, y: hole.minY - 36)
+            left = clamp(hole.maxX - note.width, margin, bounds.width - note.width - margin)
+            top = hole.minY - 44 - note.height
         }
         left = clamp(left, margin, bounds.width - note.width - margin)
         return (arrow, CGPoint(x: left, y: top))
@@ -127,7 +149,8 @@ struct SpotlightOverlay: View {
 
     var body: some View {
         let hole = SpotlightLayout.hole(around: target)
-        let placed = SpotlightLayout.place(hole: hole, side: note.side, note: noteSize, in: size)
+        let side = SpotlightLayout.side(preferred: note.side, hole: hole, note: noteSize, in: size)
+        let placed = SpotlightLayout.place(hole: hole, side: side, note: noteSize, in: size)
         ZStack(alignment: .topLeading) {
             SpotlightShade(hole: hole)
                 .fill(Tokens.Spotlight.shade, style: FillStyle(eoFill: true))
@@ -137,7 +160,7 @@ struct SpotlightOverlay: View {
             SpotlightRing()
                 .frame(width: hole.width, height: hole.height)
                 .offset(x: hole.minX, y: hole.minY)
-            SpotlightArrow(side: note.side)
+            SpotlightArrow(side: side)
                 .offset(x: placed.arrow.x, y: placed.arrow.y)
             SpotlightNoteView(note: note, notNow: notNow, finish: finish)
                 .frame(width: SpotlightLayout.noteWidth)
@@ -218,6 +241,7 @@ private struct SpotlightArrow: View {
         case .right: .degrees(0)
         case .below: .degrees(90)
         case .left: .degrees(180)
+        case .above: .degrees(270)
         }
     }
 }

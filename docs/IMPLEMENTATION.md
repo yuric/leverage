@@ -401,6 +401,49 @@ or throws, which the hosting service counts as `migration_failed`
 Tests run the generated front under Node against a passing, a failing and a
 throwing migration.
 
+What the spike has shown, and what must pass before a customer's app runs.
+This section records the defects the spike found. The measurements it took
+are recorded with the cost model (PR #212), not here, and the boxes of the
+[operator checklist](../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist)
+are not ticked from them: that checklist and the Unverified list are the
+record of what is still open. The Ruby hosting service in `hosting/` has
+never run on AWS; its tests use in-memory fakes and stubbed clients.
+
+The build order's bar is not met by a measurement of the stand-ins alone.
+Before any customer's app is deployed, the first step of the
+[build order](hosted-apps/PRD.md#build-order) requires a wake under 30
+seconds in 5 of 5 cold wakes and in the wake after more than 24 hours, with
+every wall and guard holding, and reconsiders the runtime otherwise. These
+are conditions, not assumptions; nothing below permits a deploy for a
+customer while one is open:
+
+- the wake after more than 24 hours (Done when 3, checklist item 2), and an
+  app with reserved concurrency of 2 waking as HA-17 says;
+- the cluster pausing within the checklist's bound with the database guard
+  running. The pause (checklist item 3) must be measured with the scheduled
+  guard enabled, since it makes up to four passes of Data API statements
+  per invocation while the cluster is awake (gate 4); a pause recorded
+  without it does not show this;
+- every wall and guard holding on the deployed service, which includes the
+  tenant isolation of checklist items 5 to 7;
+- the edge, the WAF rule and the budget stop (checklist items 15 to 17),
+  which gate 1 relies on.
+
+PR #212 records measurements of the pause, among them one that exceeded
+the checklist's 10-minute bound, so checklist item 3 is not met by them.
+
+A disposable deployment, with no customer's app, can collect that evidence.
+It also shows what the hosting service's tests only assume of AWS: the
+admin API's caller identity from a function URL
+(`hosting/lib/hosting/http.rb`), the account service accepting its identity
+header, DynamoDB accepting every condition and transaction, the `ruby3.4`
+arm64 zip loading its gems, the key value store client signing without
+`aws-crt`, lock within a minute, teardown after an outage (Done when 9), and
+the cost model against a measured sample (Done when 7).
+
+Where a gate below says Closed, it means the change is built and tested
+against stand-ins, not that AWS has been seen to behave as it expects.
+
 1. **Cost has no ceiling.** Closed as built, with the egress worst case
    stated, not bounded, and the exposure the owner accepted with "Stop new
    apps only" (2026-12-03): live apps keep serving and billing past the
@@ -441,6 +484,9 @@ throwing migration.
    for one-second answers, and the cached path has no ceiling of ours. The
    budget stop ends neither: live apps keep serving past the bar until
    someone acts by hand.
+   The stop budget, the stop topic, the WAF rule and the edge have not
+   been run on AWS (checklist items 15 to 17), so this gate rests on
+   tests and templates.
 2. **The public control API has the database administrator's role and no
    throttle.** Closed. Control runs alone as `leverage-hosting`, narrowed
    to records, push grants, starting deploys and teardowns, and the
@@ -496,6 +542,8 @@ throwing migration.
    read, and nothing caps one app's CPU below the cluster's
    `MaxCapacity`. What `rds_superuser` can do to a login-owned database
    waits for checklist item 14 of the spike.
+   Whether the guard's own Data API statements let the cluster pause is
+   not measured, which the idle-cost premise of HA-17 and HA-21 depends on.
 5. **Lock then Unlock can leave apps shared (FR-098).** Closed.
    `HostingRequest.set_state` never replaces an undelivered `disabled`
    with `active`. A confirmed Lock queues the Unlock that came while it
@@ -538,6 +586,23 @@ throwing migration.
    `hosted_request_timeout` covers `set_share` and `remove_app` with the
    same 120 seconds of silence, in Finishing, Done and Cancelled. A silent
    request ends as failed and opens Live app change failed.
+   A Share or Remove app request cannot report progress, because
+   `report_request_progress` accepts a step only for a snapshot, build or
+   deploy request (`api/lib/leverage/transitions/entries/report_request_progress.rb`),
+   so a change whose request has been silent for 120 seconds, a removal
+   waiting for a sleeping cluster for instance, becomes eligible for the
+   periodic sweep (`due_requests`, `api/lib/leverage/hosted_apps.rb:446-448`).
+   A helper that reports it done before the sweep next ends the request
+   completes it directly, and no Live app change failed item opens. Once
+   the sweep has ended it, the item opens. If the helper then reports it
+   done, and the owner has asked for no newer
+   Share or Remove app of the app since, the late result is accepted once:
+   `app.removed` or `app.share_set` is recorded and the item resolves; a
+   late failure changes nothing, and a newer request stops the older result
+   applying (`api/lib/leverage/hosted_apps.rb:401-413`, tested in
+   `api/test/engine/hosted_apps_test.rb:580-606`). The timeout alone
+   therefore does not show whether the change was made. How long a real
+   removal takes is unmeasured.
 10. **A failed teardown after Waive or Cancel opens an item that never
     closes.** Closed. The guard `teardown_failed` lets Remove app queue the
     same scoped teardown again. That teardown's Live app change failed
@@ -569,7 +634,7 @@ the PRD's milestone list. How the build is run locally is in
 | 4 | Rule checks | Merged | [#15](https://github.com/yuric/leverage/pull/15) | With the planner and Draft contract, "No reviewer is eligible", the health line's orchestrator half and a job's limit and sign-out reports, which earlier milestones left to it. Built on `feat/rule-checks`; the PRD changes S-1 to S-14 and ADRs 0011 to 0013; the choices made for the owner are question 12. The eval suite was met by all three supported models. Model checks on real tools ran only in the eval and the real checks; no real builder, reviewer or planner has run through it |
 | 5 | Questions and approvals | Merged | [#16](https://github.com/yuric/leverage/pull/16) | Both shipped eval bars were met by all three supported tools. The scripted and Claude Code MCP checks reached Done on the integrated baseline. The owner's MCP run is ahead. See question 13 and [Measurements](#measurements). |
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
-| 7 | Analytics page | Merged | [#131](https://github.com/yuric/leverage/pull/131) | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). The read, its indexes and the Mac section merged together. The speed bar (2 s at p95, 10,000 tasks) was met by hand on native arm64 PostgreSQL at 1.20 s; CI does not time it |
+| 7 | Analytics page | Merged | [#131](https://github.com/yuric/leverage/pull/131) | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). The read, its indexes and the Mac section merged together. The speed bar (2 s at p95, 10,000 tasks) was met on native arm64 PostgreSQL at 1.20 s, and CI times the authenticated HTTP read on the seed |
 | 8 | Directing agents | Merged | [#107](https://github.com/yuric/leverage/pull/107) | Claude approved C1–C6 for FR-121 through FR-154. The [final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096) records the requested revisions; the final revision answered every item, Claude re-verified it, and #107 merged. |
 | 9 | Hosted apps | In progress | | The owner put it in this build on 2026-12-01; Claude, as the owner's delegated judge, accepted [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) and ADR 0030 the same day, open to override. Requirements FR-170 to FR-188, with the hosting service's own as HA- IDs in the sub-PRD. The contract step on `feat/hosted-apps` adds the three hold reasons, `awaiting_build`, five helper request kinds, eleven commands and a timer, thirteen calls and golden trace 29. The server, `hosting/`, `infra/hosted-apps/`, the account service's part and the Mac side are in the same pull request. The spike has run; its status is item 6 of [the list of what waits](#hosted-apps-what-waits-for-the-owner) |
 
@@ -2755,6 +2820,29 @@ skeleton's pull request description, as rule AR-004 asks.
     stay deferred, not ruled out. Recorded in the hosted apps PRD's
     answer 4 and in ADR 0030's fourth amendment. The owner can correct the
     wording of this record.
+40. **Two Add token pop-ups and the plan's last API token (FR-193).** The
+    count read only added tokens, so a pop-up closed while its token was
+    being checked, and a second Add, could both take the last slot.
+    Chosen by the coordinating session, open to the owner's change: the
+    app counts the token Adds it started whose checks have not ended, and
+    counts and sends Add one token at a time, keeping answer 32 (the
+    checks run in the app, and the local server has no plan). Only a
+    refusal, or an `invalid` or `malformed` answer, frees a sent Add's
+    slot; any other answer may follow an earlier attempt the server took,
+    so the Add keeps its key and its slot. While the helper still keeps
+    the pasted token (60 seconds), the next count sends the same Add again
+    under that key: the server answers it from its record once any first
+    attempt still in its transaction has ended, and carries out one that
+    never arrived, as the owner's Add asked. After that the count reads
+    the key's record instead, and frees the slot when the server has none.
+    Left open: a token still being checked from before the app restarted
+    is not counted, since the credential list holds only added tokens; a
+    first attempt that reaches the server more than 60 seconds after it
+    was sent can take a slot the count has freed, though its check then
+    fails without the token; and a count whose reads fail limits nothing,
+    as answer 32 says. The alternative: the app sends the plan's
+    count with `add_credential` and the server refuses under the
+    workspace lock, which needs a contract field and a refusal code.
 
 ## Waiting for the owner
 

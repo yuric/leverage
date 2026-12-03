@@ -13,6 +13,10 @@ public enum LocalHelperMessage: Sendable, HidesToken {
         case invalidLine
     }
 
+    /// How long the helper keeps a pasted token in memory, from when it
+    /// arrives, for the Add request that checks it (CR-9).
+    public static let pastedTokenLifetime: Duration = .seconds(60)
+
     public var fieldsWithoutToken: [(String, String)] {
         guard let credentialID else { return [("kind", kind.rawValue)] }
         return [("kind", kind.rawValue), ("credentialID", credentialID.uuidString)]
