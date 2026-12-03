@@ -428,6 +428,9 @@ customer while one is open:
 - the edge, the WAF rule and the budget stop (checklist items 15 to 17),
   which gate 1 relies on.
 
+PR #212 records measurements of the pause, among them one that exceeded
+the checklist's 10-minute bound, so checklist item 3 is not met by them.
+
 A disposable deployment, with no customer's app, can collect that evidence.
 It also shows what the hosting service's tests only assume of AWS: the
 admin API's caller identity from a function URL
@@ -585,9 +588,13 @@ against stand-ins, not that AWS has been seen to behave as it expects.
    A Share or Remove app request cannot report progress, because
    `report_request_progress` accepts a step only for a snapshot, build or
    deploy request (`api/lib/leverage/transitions/entries/report_request_progress.rb`),
-   so a change that takes longer than the 120 seconds, a removal waiting for
-   a sleeping cluster for instance, first shows Live app change failed. If
-   the helper then reports it done, and the owner has asked for no newer
+   so a change whose request has been silent for 120 seconds, a removal
+   waiting for a sleeping cluster for instance, becomes eligible for the
+   periodic sweep (`due_requests`, `api/lib/leverage/hosted_apps.rb:446-448`).
+   A helper that reports it done before the sweep next ends the request
+   completes it directly, and no Live app change failed item opens. Once
+   the sweep has ended it, the item opens. If the helper then reports it
+   done, and the owner has asked for no newer
    Share or Remove app of the app since, the late result is accepted once:
    `app.removed` or `app.share_set` is recorded and the item resolves; a
    late failure changes nothing, and a newer request stops the older result
