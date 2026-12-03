@@ -148,23 +148,42 @@ final class TestFolder: Sendable {
 final class RunningHelper: Sendable {
     let process: RunningSubprocess
     let logFile: URL
+    /// The listener whose address the helper gets when the test names no
+    /// provider API; it lives as long as the helper.
+    let providerSink: ProviderSink?
 
-    /// The provider address a helper gets when the test names none: a
-    /// loopback address nothing listens on. The helper accepts it (FR-074),
-    /// so an omitted override can never select a real provider's endpoint.
-    static let unusedProviderAPIBase = URL(string: "http://127.0.0.1:1")!
-
+    /// A helper always gets a validated loopback provider address (FR-074):
+    /// `providerAPIBase` when the test names its stand-in provider API, else
+    /// the address of a listener this harness owns, which closes every
+    /// connection unanswered. An omitted address can then never select a
+    /// real provider's endpoint, and no other program can answer for it.
     init(token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL? = nil) throws {
-        let request = try Self.request(
-            token: token, folder: folder, tools: tools, providerAPIBase: providerAPIBase,
-            executable: try EndToEnd.program("LeverageHelper").path)
-        logFile = folder.logs.appendingPathComponent("helper.log")
-        process = try Self.launch(request)
+        let base: URL
+        let sink: ProviderSink?
+        if let providerAPIBase {
+            base = providerAPIBase
+            sink = nil
+        } else {
+            let made = try ProviderSink()
+            base = made.endpoint
+            sink = made
+        }
+        do {
+            let request = try Self.request(
+                token: token, folder: folder, tools: tools, providerAPIBase: base,
+                executable: try EndToEnd.program("LeverageHelper").path)
+            logFile = folder.logs.appendingPathComponent("helper.log")
+            process = try Self.launch(request)
+        } catch {
+            sink?.close()
+            throw error
+        }
+        providerSink = sink
     }
 
     /// The launch request of the helper, with `executable` the program to run.
     static func request(
-        token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL? = nil, executable: String
+        token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL, executable: String
     ) throws -> SubprocessRequest {
         try FileManager.default.createDirectory(at: folder.logs, withIntermediateDirectories: true)
         let inherited = ProcessInfo.processInfo.environment
@@ -185,7 +204,7 @@ final class RunningHelper: Sendable {
             environment[EnvironmentKeys.path] = inherited[EnvironmentKeys.path] ?? "/usr/bin:/bin"
             environment[EnvironmentKeys.home] = inherited[EnvironmentKeys.home] ?? NSHomeDirectory()
         }
-        environment[EnvironmentKeys.providerAPIBase] = (providerAPIBase ?? unusedProviderAPIBase).absoluteString
+        environment[EnvironmentKeys.providerAPIBase] = providerAPIBase.absoluteString
         if let tmp = inherited[EnvironmentKeys.tmpdir] { environment[EnvironmentKeys.tmpdir] = tmp }
         return SubprocessRequest(
             executable: executable,
@@ -208,8 +227,85 @@ final class RunningHelper: Sendable {
     func stop() async -> SubprocessResult {
         process.stop()
         let result = await process.wait()
+        providerSink?.close()
         try? (result.standardOutput + result.standardError).write(to: logFile)
         return result
+    }
+}
+
+/// A loopback listener the harness owns (FR-074): the provider address of a
+/// helper whose test names no stand-in provider API. It accepts and at once
+/// closes each connection, so a request sent there is answered by nothing
+/// and its token reaches no other program on the Mac; it counts them.
+final class ProviderSink: @unchecked Sendable {
+    let endpoint: URL
+    private let socket: Int32
+    private let lock = NSLock()
+    private var closed = false
+    private var count = 0
+
+    init() throws {
+        #if canImport(Glibc)
+        let made = Glibc.socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #else
+        let made = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        #endif
+        guard made >= 0 else { throw EndToEndFailure("the provider sink has no socket: \(errno)") }
+        var address = sockaddr_in()
+        #if canImport(Darwin)
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        #endif
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { general in
+                bind(made, general, length) == 0 && listen(made, 16) == 0
+                    && getsockname(made, general, &length) == 0
+            }
+        }
+        let port = UInt16(bigEndian: address.sin_port)
+        guard bound, port > 0, let endpoint = URL(string: "http://127.0.0.1:\(port)") else {
+            #if canImport(Glibc)
+            _ = Glibc.close(made)
+            #else
+            _ = Darwin.close(made)
+            #endif
+            throw EndToEndFailure("the provider sink could not listen on loopback: \(errno)")
+        }
+        socket = made
+        self.endpoint = endpoint
+        let thread = Thread { [self] in serve() }
+        thread.start()
+    }
+
+    /// The connections made to the sink so far.
+    var connections: Int { lock.withLock { count } }
+
+    /// Stops listening; the port is free once the serving thread sees it.
+    func close() {
+        lock.withLock { closed = true }
+    }
+
+    private func serve() {
+        var entry = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
+        while !lock.withLock({ closed }) {
+            guard poll(&entry, 1, 100) > 0 else { continue }
+            let connection = accept(socket, nil, nil)
+            guard connection >= 0 else { continue }
+            lock.withLock { count += 1 }
+            #if canImport(Glibc)
+            _ = Glibc.close(connection)
+            #else
+            _ = Darwin.close(connection)
+            #endif
+        }
+        #if canImport(Glibc)
+        _ = Glibc.close(socket)
+        #else
+        _ = Darwin.close(socket)
+        #endif
     }
 }
 

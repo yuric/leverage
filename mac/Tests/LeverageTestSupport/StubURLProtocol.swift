@@ -2,6 +2,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import LeverageKit
 
 /// A stand-in for the network. Each test registers the answers for its own
 /// host, so tests running in parallel never see each other's answers or
@@ -108,24 +109,40 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
     override public class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
-    override public func startLoading() {
-        let scope = request.value(forHTTPHeaderField: Self.scopeHeader).flatMap(UUID.init(uuidString:))
+    /// The same answers for `ProviderHTTP`, which takes no URLProtocol of a
+    /// test's own (FR-074): its own in-memory handler asks this stand-in,
+    /// which records the request and answers from the host's script.
+    public static let providerStandIn = ProviderHTTP.StandIn { request in
+        guard let answer = answer(to: request) else { return .failure(URLError(.cannotConnectToHost)) }
+        if let failure = answer.failure { return .failure(URLError(failure)) }
+        return .response(
+            status: answer.status,
+            headers: ["Content-Type": "application/json"].merging(answer.headers) { _, supplied in supplied },
+            chunks: [answer.body], finishes: true)
+    }
+
+    /// Records `request` and finds its host's answer, if the host has a script.
+    private static func answer(to request: URLRequest) -> Answer? {
+        let scope = request.value(forHTTPHeaderField: scopeHeader).flatMap(UUID.init(uuidString:))
         let route = Route(host: request.url?.host() ?? "", scope: scope)
-        let body = request.httpBody ?? Self.read(request.httpBodyStream)
+        let body = request.httpBody ?? read(request.httpBodyStream)
         let recorded = Recorded(request: request, body: body)
-        let (script, index) = Self.lock.withLock { () -> (Script?, Int) in
-            Self.seen[route, default: []].append(recorded)
-            return (Self.scripts[route], Self.seen[route, default: []].count - 1)
+        let (script, index) = lock.withLock { () -> (Script?, Int) in
+            seen[route, default: []].append(recorded)
+            return (scripts[route], seen[route, default: []].count - 1)
         }
-        let answer: Answer?
         switch script {
         case .answers(let answers):
-            answer = answers[min(index, answers.count - 1)]
+            return answers[min(index, answers.count - 1)]
         case .respond(let respond):
-            answer = respond(request, body)
+            return respond(request, body)
         case nil:
-            answer = nil
+            return nil
         }
+    }
+
+    override public func startLoading() {
+        let answer = Self.answer(to: request)
         guard let answer, let url = request.url else {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return

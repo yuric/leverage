@@ -172,6 +172,51 @@ struct TokenWorkEndToEndTests {
         }
     }
 
+    /// FR-074, ADR 0024 item 13: opencode fails with a bare 403, which no
+    /// rule names, so the runner asks whether the token still works. The
+    /// helper hands the runner the loopback provider address it was given,
+    /// so that sign-in probe reaches the stand-in provider API, never the
+    /// provider's catalog URL. The token still works there, so no hold opens.
+    @Test("an unrecognized opencode failure probes the token at the stand-in provider API")
+    func testUnrecognizedFailureProbesStandIn() async throws {
+        let token = Token(provider: .claudeApi, number: 7, model: "claude-sonnet-5-5")
+        try await withTokenWorld("token-unrecognized", tokens: [token]) { world in
+            try world.tools.write(scenario: StandInScenario(reviews: [.init()], directives: [
+                .reply("opencode/claude_api/run-forbidden.json", tool: "opencode", account: nil, onPrompt: 2),
+            ]))
+            let reviewerLogin = try await world.owner.addLogin(.codex, name: "Reviewer", deadline: deadline)
+            let tokenID = try await world.add(token, name: "Claude API")
+            let builder = try await world.owner.connect("Builder", role: .builder, login: tokenID)
+            let reviewer = try await world.owner.connect("Reviewer", role: .reviewer, login: reviewerLogin)
+            try await world.owner.waitUntilRunning([builder, reviewer])
+            _ = try await world.owner.addReadyTask(
+                title: "A token run fails in a way no rule names", criteria: criteria, folder: world.work)
+
+            // The runner logs only the probe's verdict. "works" needs the
+            // stand-in's reply: the catalog URL would refuse a made-up token.
+            let seatLog = world.folder.logs.appendingPathComponent("seat-\(builder.contractString).log")
+            func logged() throws -> String {
+                FileManager.default.fileExists(atPath: seatLog.path)
+                    ? try String(contentsOf: seatLog, encoding: .utf8) : ""
+            }
+            try await eventually("the runner's sign-in probe was answered", deadline: deadline) {
+                let text = try logged()
+                if text.contains("the token's validity request was not answered") {
+                    throw EndToEndFailure("the runner's sign-in probe reached no stand-in")
+                }
+                return text.contains("the token's validity request says works")
+            }
+            #expect(try logged().contains("the failed tool run reads as failed"))
+            let probes = try world.providerAPI.calls().filter {
+                $0.path == "/v1/models" && $0.headers.values.contains { $0.contains(token.marker) }
+            }
+            #expect(probes.count >= 2, "the token check at Add and the runner's probe: \(probes.count)")
+            let log = await wholeLog(world)
+            #expect(!log.contains { $0.type == .credentialSignedOut }, "a token that works is not signed out")
+            try await stopTokenSeats(world, [builder, reviewer])
+        }
+    }
+
     /// ADR 0024 item 12: the OpenAI API's 429 with insufficient_quota is a
     /// limit on the spend window. The run hands off at once to the next
     /// token below, of another provider, which runs its own model.
@@ -364,6 +409,9 @@ struct TokenWorkEndToEndTests {
                 EnvironmentKeys.toolPath: world.tools.tool("opencode").path,
                 EnvironmentKeys.toolVersion: "2.0.0-standin",
                 EnvironmentKeys.supportDir: support.path,
+                // As the helper gives it: a token run's sign-in probe goes
+                // to the stand-in provider API (FR-074).
+                EnvironmentKeys.providerAPIBase: world.providerAPI.endpoint.absoluteString,
             ]
             let process = try await Subprocess.start(
                 SubprocessRequest(executable: runner.path, arguments: [], environment: environment,

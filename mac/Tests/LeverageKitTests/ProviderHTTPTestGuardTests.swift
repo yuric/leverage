@@ -56,37 +56,39 @@ struct ProviderHTTPTestGuardTests {
         #expect(outcome.sends.isEmpty)
     }
 
-    @Test("an empty list of stand-ins does not count as routing")
-    func emptyStandIns() async throws {
-        let http = try ProviderHTTP(executableURL: Self.executable, environment: [:], protocolClasses: [])
-        let outcome = await refused(http)
-        #expect(outcome.violation)
-        #expect(outcome.sends.isEmpty)
-    }
-
-    @Test("a list that carries Foundation's own handlers does not count as routing")
-    func systemClasses() async throws {
-        let system = try #require(URLSessionConfiguration.ephemeral.protocolClasses)
-        #expect(!system.isEmpty)
-        let http = try ProviderHTTP(executableURL: Self.executable, environment: [:],
-                                    protocolClasses: system + [GuardProtocol.self])
-        let outcome = await refused(http)
-        #expect(outcome.violation)
-        #expect(outcome.sends.isEmpty)
-        #expect(!ProviderHTTPTestGuard.answersInMemoryOnly(system))
-        #expect(!ProviderHTTPTestGuard.answersInMemoryOnly([URLProtocol.self]))
-        #expect(!ProviderHTTPTestGuard.answersInMemoryOnly(nil))
-        #expect(ProviderHTTPTestGuard.answersInMemoryOnly([GuardProtocol.self]))
-    }
-
-    @Test("a URLProtocol stand-in still answers a provider address")
+    /// A test gives no URLProtocol of its own, which could send the request
+    /// onward: it gives a `StandIn`, which LeverageKit's own handler asks.
+    @Test("a stand-in answers a provider address in memory and sees the request as sent")
     func standIn() async throws {
-        GuardProtocol.reset()
-        let http = try ProviderHTTP(executableURL: Self.executable, environment: [:],
-                                    protocolClasses: [GuardProtocol.self])
+        let seen = Locked<[URLRequest]>([])
+        let standIn = ProviderHTTP.StandIn { request in
+            seen.update { $0.append(request) }
+            return .reply(status: 200, body: Data("{}".utf8))
+        }
+        let http = try ProviderHTTP(executableURL: Self.executable, environment: [:], standIn: standIn)
         let reply = try await http.get(.openaiApi, token: Self.token, timeout: .seconds(30))
         #expect(reply.status == 200)
-        #expect(GuardProtocol.count == 1)
+        #expect(reply.body == Data("{}".utf8))
+        let request = try #require(seen.value.count == 1 ? seen.value.first : nil)
+        #expect(request.url?.absoluteString == "https://api.openai.com/v1/models")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(Self.token)")
+        // The route to the stand-in stays inside LeverageKit's handler.
+        let headers = (request.allHTTPHeaderFields ?? [:]).keys.map { $0.lowercased() }
+        #expect(!headers.contains { $0.contains("stand-in") })
+    }
+
+    @Test("each executor reaches its own stand-in, also when requests overlap")
+    func standInsApart() async throws {
+        func executor(_ status: Int) throws -> ProviderHTTP {
+            try ProviderHTTP(executableURL: Self.executable, environment: [:],
+                             standIn: ProviderHTTP.StandIn { _ in .reply(status: status) })
+        }
+        let first = try executor(201)
+        let second = try executor(202)
+        async let one = first.get(.openaiApi, token: Self.token, timeout: .seconds(30))
+        async let two = second.get(.openaiApi, token: Self.token, timeout: .seconds(30))
+        let statuses = try await [one.status, two.status]
+        #expect(statuses == [201, 202])
     }
 
     @Test("a loopback override still reaches the loopback server, at the provider's path")
@@ -143,33 +145,41 @@ struct ProviderHTTPTestGuardTests {
         }
     }
 
-    @Test("a shipped program is not taken for a test runner")
+    @Test("a shipped program is not taken for a test runner, and each test runner layout is")
     func shippedProgram() {
+        let nothing: (String) -> Bool = { _ in false }
+        for program in ["LeverageApp", "LeverageHelper", "LeverageRunner", "LeverageMCP"] {
+            #expect(!ProviderHTTPTestGuard.isTestProcess(
+                bundlePaths: ["/Applications/Leverage.app", "/System/Library/Frameworks/Foundation.framework"],
+                program: "/Applications/Leverage.app/Contents/MacOS/\(program)", xctestLoaded: false,
+                fileExists: { _ in true }))
+            #expect(!ProviderHTTPTestGuard.isTestProcess(
+                bundlePaths: [], program: "/b/.build/debug/\(program)", xctestLoaded: false, fileExists: { _ in true }))
+        }
+        #expect(ProviderHTTPTestGuard.isTestProcess(
+            bundlePaths: ["/x/LeveragePackageTests.xctest"], program: "/usr/bin/x", xctestLoaded: false,
+            fileExists: nothing))
+        #expect(ProviderHTTPTestGuard.isTestProcess(
+            bundlePaths: [], program: "/usr/bin/xctest", xctestLoaded: false, fileExists: nothing))
+        #expect(ProviderHTTPTestGuard.isTestProcess(
+            bundlePaths: [], program: "/x/LeveragePackageTests.xctest", xctestLoaded: false, fileExists: nothing))
+        #expect(ProviderHTTPTestGuard.isTestProcess(
+            bundlePaths: [], program: "/x/swiftpm-testing-helper", xctestLoaded: false, fileExists: nothing))
+    }
+
+    /// Swift 6.4's SwiftPM on Linux: `<Target>-test-runner` beside
+    /// `<Target>.so`, no .xctest bundle and no Objective-C XCTestCase.
+    @Test("the Linux test runner beside its shared library is a test runner; the name alone is not")
+    func linuxRunner() {
+        let folder = "/b/.build/x86_64-unknown-linux-gnu/debug"
+        let library = "\(folder)/LeverageEndToEndTests.so"
+        #expect(ProviderHTTPTestGuard.isTestProcess(
+            bundlePaths: [], program: "\(folder)/LeverageEndToEndTests-test-runner", xctestLoaded: false,
+            fileExists: { $0 == library }))
         #expect(!ProviderHTTPTestGuard.isTestProcess(
-            bundlePaths: ["/Applications/Leverage.app", "/System/Library/Frameworks/Foundation.framework"],
-            arguments: ["/Applications/Leverage.app/Contents/MacOS/LeverageHelper"], xctestLoaded: false))
-        #expect(ProviderHTTPTestGuard.isTestProcess(
-            bundlePaths: ["/x/LeveragePackageTests.xctest"], arguments: ["/usr/bin/x"], xctestLoaded: false))
-        #expect(ProviderHTTPTestGuard.isTestProcess(
-            bundlePaths: [], arguments: ["/usr/bin/xctest"], xctestLoaded: false))
-        #expect(ProviderHTTPTestGuard.isTestProcess(
-            bundlePaths: [], arguments: ["/x/LeveragePackageTests.xctest"], xctestLoaded: false))
+            bundlePaths: [], program: "\(folder)/LeverageEndToEndTests-test-runner", xctestLoaded: false,
+            fileExists: { _ in false }))
+        #expect(!ProviderHTTPTestGuard.isTestProcess(
+            bundlePaths: [], program: "\(folder)/-test-runner", xctestLoaded: false, fileExists: { _ in true }))
     }
-}
-
-private final class GuardProtocol: URLProtocol, @unchecked Sendable {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var seen = 0
-    static var count: Int { lock.withLock { seen } }
-    static func reset() { lock.withLock { seen = 0 } }
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() {
-        Self.lock.withLock { Self.seen += 1 }
-        let reply = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!
-        client?.urlProtocol(self, didReceive: reply, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocolDidFinishLoading(self)
-    }
-    override func stopLoading() {}
 }

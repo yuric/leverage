@@ -1,4 +1,5 @@
 import Foundation
+import LeverageKit
 
 #if canImport(Darwin)
 import Darwin
@@ -16,6 +17,14 @@ import Glibc
 /// itself, in `state/`, so no two tests share it and nothing reaches it
 /// through the environment. `provider_tool.py` documents every file.
 public enum StandIns {
+    /// The provider HTTP guard does not see this process as a test runner.
+    public struct NotATestProcess: Error, CustomStringConvertible {
+        public var description: String {
+            "ProviderHTTPTestGuard does not see this process as a test runner (FR-074): "
+                + "\(CommandLine.arguments.first ?? "")"
+        }
+    }
+
     /// `mac/Tests/StandIns/`, found from this file's own path (SwiftPM takes
     /// no resources from outside a target's folder).
     public static let sourceFolder = URL(fileURLWithPath: #filePath)
@@ -45,7 +54,12 @@ public enum StandIns {
     /// until its exec (close-on-exec or not, and for good without it, as
     /// `FileManager.copyItem` opens on Linux), and Linux then refused to run
     /// the copied tool (ETXTBSY: exit 126 through `/bin/sh`).
+    ///
+    /// It also refuses a process `ProviderHTTPTestGuard` does not see as a
+    /// test runner (FR-074), so every test lane and toolchain that uses the
+    /// stand-ins, the Linux end-to-end runs included, shows the guard is on.
     public static func copy(into folder: URL) throws -> StandInTools {
+        guard ProviderHTTPTestGuard.inTestProcess else { throw NotATestProcess() }
         let root = folder.appendingPathComponent("StandIns", isDirectory: true)
         let files = FileManager.default
         try files.createDirectory(at: root, withIntermediateDirectories: true)

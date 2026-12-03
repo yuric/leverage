@@ -11,10 +11,11 @@ import FoundationNetworking
 /// bundled program, a request to the override needs the test token marker,
 /// no redirect is followed, the reply body is capped, the session keeps no
 /// cache, cookies or credentials, and only the provider's allowed response
-/// headers come back. In a test process a request to a real host is refused
-/// before it is sent (`ProviderHTTPTestGuard`, FR-074). Errors carry only a known host and a code, even when
-/// Foundation's error includes details of the original request or provider
-/// reply.
+/// headers come back. In a test process a request goes only to the loopback
+/// override or to an in-memory `StandIn`, and any other is stopped before
+/// it is sent (`ProviderHTTPTestGuard`, FR-074). Errors carry only a known
+/// host and a code, even when Foundation's error includes details of the
+/// original request or provider reply.
 public struct ProviderHTTP: Sendable {
     public struct Response: Sendable {
         public let status: Int
@@ -45,18 +46,19 @@ public struct ProviderHTTP: Sendable {
     private static let loopback = "127.0.0.1"
     private static let testMarker = #"LVRG-TOKEN-[0-9a-fA-F]{12}(?![0-9a-fA-F])"#
     private let loopbackBase: URL?
-    private let protocolClasses: [AnyClass]?
+    private let standIn: StandIn?
 
     public init() {
         loopbackBase = nil
-        protocolClasses = nil
+        standIn = nil
     }
 
     /// Read the override once, at the program's startup. Only a development
     /// program outside an app bundle can send test requests to the loopback
-    /// origin.
-    public init(executableURL: URL, environment: [String: String], protocolClasses: [AnyClass]? = nil) throws {
-        self.protocolClasses = protocolClasses
+    /// origin. `standIn`, which only tests give, answers every request in
+    /// memory in place of the network.
+    public init(executableURL: URL, environment: [String: String], standIn: StandIn? = nil) throws {
+        self.standIn = standIn
         guard let override = environment[EnvironmentKeys.providerAPIBase] else {
             loopbackBase = nil
             return
@@ -70,6 +72,12 @@ public struct ProviderHTTP: Sendable {
         else { throw Failure(host: "", code: .invalidOverride) }
         loopbackBase = base
     }
+
+    /// The validated loopback override this executor sends to, if any: what
+    /// a development helper hands on to the runner it starts, which
+    /// validates it again (FR-074). Always nil in a bundled program, which
+    /// refuses any override at startup.
+    public var loopbackOverride: URL? { loopbackBase }
 
     public func get(_ provider: Provider, token: String, timeout: Duration) async throws -> Response {
         try Task.checkCancellation()
@@ -87,8 +95,7 @@ public struct ProviderHTTP: Sendable {
         }
         let host = address.host() ?? ""
         try ProviderHTTPTestGuard.check(
-            host: host, viaLoopbackOverride: loopbackBase != nil,
-            viaStandIn: ProviderHTTPTestGuard.answersInMemoryOnly(protocolClasses),
+            host: host, viaLoopbackOverride: loopbackBase != nil, viaStandIn: standIn != nil,
             inTestProcess: ProviderHTTPTestGuard.inTestProcess)
         if let trap = ProviderHTTPTestGuard.sendTrap {
             trap(address)
@@ -107,7 +114,16 @@ public struct ProviderHTTP: Sendable {
         request.setValue(auth.scheme.map { "\($0) \(token)" } ?? token, forHTTPHeaderField: auth.header)
 
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = protocolClasses ?? configuration.protocolClasses
+        var route: String?
+        if let standIn {
+            // The in-memory handler is the session's only one, so no request
+            // of this session can reach the network.
+            let registered = ProviderStandInProtocol.register(standIn)
+            route = registered
+            request.setValue(registered, forHTTPHeaderField: ProviderStandInProtocol.routeHeader)
+            configuration.protocolClasses = [ProviderStandInProtocol.self]
+        }
+        defer { if let route { ProviderStandInProtocol.remove(route) } }
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false

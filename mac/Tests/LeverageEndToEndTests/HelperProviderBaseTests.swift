@@ -3,27 +3,51 @@ import LeverageKit
 import LeverageTestSupport
 import Testing
 
-/// FR-074 at the subprocess boundary: the helper the end-to-end tests start
-/// is not a test process, so its launcher always hands it a validated
-/// loopback provider address, even when a test names none.
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// FR-074 in the end-to-end tests: this test program is seen as a test
+/// process on every toolchain, and the helper it starts, which is not one,
+/// always gets a validated loopback provider address: the test's stand-in
+/// provider API, or a listener the harness owns.
 struct HelperProviderBaseTests {
     private static let helper = URL(fileURLWithPath: "/tmp/build/LeverageHelper")
     /// Built from pieces so no token-shaped literal sits in the source.
     private static let launcherToken = ["made", "up", "launch", "value"].joined(separator: "-")
+    private static let marked = "made-up-LVRG-TOKEN-0a1b2c3d4e5f"
 
-    @Test("an omitted provider address becomes a loopback address the executor accepts", arguments: [true, false])
-    func omittedOverride(withStandIns: Bool) async throws {
+    /// On Linux, Swift 6.4 runs these tests from `<Target>-test-runner`
+    /// beside `<Target>.so`, with no .xctest bundle and no Objective-C
+    /// XCTestCase; older toolchains from a program named .xctest.
+    @Test("the provider HTTP guard sees this end-to-end test program as a test process")
+    func guardIsOn() {
+        #expect(ProviderHTTPTestGuard.inTestProcess)
+        #if os(Linux)
+        let program = Bundle.main.executableURL?.lastPathComponent ?? ""
+        #expect(program.hasSuffix("-test-runner") || program.hasSuffix(".xctest"), "\(program)")
+        #endif
+    }
+
+    @Test("an omitted provider address is a harness-owned loopback listener that answers no request")
+    func omittedOverride() async throws {
+        let sink = try ProviderSink()
+        defer { sink.close() }
+        #expect(sink.endpoint.host() == "127.0.0.1")
+        #expect((sink.endpoint.port ?? 0) > 1)
         let folder = try TestFolder("provider-base")
-        let tools = withStandIns ? try StandIns.copy(into: folder.folder("tools")) : nil
         let request = try RunningHelper.request(
-            token: Self.launcherToken, folder: folder, tools: tools, executable: "/usr/bin/env")
-        let result = try await Subprocess.run(request)
-        let printed = String(decoding: result.standardOutput, as: UTF8.self)
-            .split(separator: "\n").first { $0.hasPrefix("\(EnvironmentKeys.providerAPIBase)=") }
-        let base = try #require(printed).dropFirst(EnvironmentKeys.providerAPIBase.count + 1)
-        #expect(base == "http://127.0.0.1:1")
-        // The helper builds its executor from this environment alone.
-        _ = try ProviderHTTP(executableURL: Self.helper, environment: [EnvironmentKeys.providerAPIBase: String(base)])
+            token: Self.launcherToken, folder: folder, tools: nil, providerAPIBase: sink.endpoint,
+            executable: "/usr/bin/env")
+        let given = try #require(request.environment[EnvironmentKeys.providerAPIBase])
+        #expect(given == sink.endpoint.absoluteString)
+        // The helper builds its executor from this address alone; a request
+        // to it reaches the sink, which closes it without an answer.
+        let http = try ProviderHTTP(executableURL: Self.helper, environment: [EnvironmentKeys.providerAPIBase: given])
+        await #expect(throws: ProviderHTTP.Failure.self) {
+            _ = try await http.get(.openaiApi, token: Self.marked, timeout: Patience.scaled(.seconds(30)))
+        }
+        #expect(sink.connections == 1)
     }
 
     @Test("a named provider address is passed through")
