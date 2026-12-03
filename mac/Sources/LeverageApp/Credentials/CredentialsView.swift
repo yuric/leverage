@@ -29,14 +29,13 @@ struct CredentialsView: View {
                 await model.keepCurrent()
             }
             .onDisappear { model.detach() }
-            .setupSheetOpen(navigator.isAddCredentialPresented || recovery != nil)
-            .sheet(item: $recovery) { item in
+            .spotlightSheet(item: $recovery) { item in
                 AddCredentialSheet(pendingLogin: item.login, retryImmediately: item.retry) {
                     recovery = nil
                     Task { await model.load() }
                 }.environment(context)
             }
-            .sheet(isPresented: $navigator.isAddCredentialPresented) {
+            .spotlightSheet(isPresented: $navigator.isAddCredentialPresented) {
                 AddCredentialSheet(finish: {
                     navigator.isAddCredentialPresented = false
                     Task { await model.load() }
@@ -114,13 +113,13 @@ struct CredentialsContent: View {
                         }
                     }
                 }
-                .sheet(item: $changingCeiling) { row in
+                .spotlightSheet(item: $changingCeiling) { row in
                     SpendCeilingSheet(model: model, row: row)
                 }
             }
         }
-        .sheet(item: $editingLogin) { login in RenameCredentialSheet(model: model, login: login) }
-        .confirmationDialog(
+        .spotlightSheet(item: $editingLogin) { login in RenameCredentialSheet(model: model, login: login) }
+        .spotlightConfirmationDialog(
             model.pendingLoginRemoval.map { CredentialsCopy.removeTitle.filled(["name": $0.name]) } ?? "",
             isPresented: Binding(get: { model.pendingLoginRemoval != nil },
                                  set: { if !$0 { model.cancelPendingLoginRemoval() } }),
@@ -129,12 +128,10 @@ struct CredentialsContent: View {
             Button(CredentialsCopy.remove.text, role: .destructive) { Task { await model.remove(login.id, pending: true) } }
             Button(CredentialsCopy.cancel.text, role: .cancel) { model.cancelPendingLoginRemoval() }
         }
-        .sheet(item: $renaming) { row in
+        .spotlightSheet(item: $renaming) { row in
             RenameCredentialSheet(model: model, row: row)
         }
-        .setupSheetOpen(renaming != nil || changingCeiling != nil || model.pendingRemoval != nil ||
-                        editingLogin != nil || model.pendingLoginRemoval != nil)
-        .confirmationDialog(
+        .spotlightConfirmationDialog(
             model.pendingRemoval.map { CredentialsCopy.removeTitle.filled(["name": $0.name]) } ?? "",
             isPresented: removing, titleVisibility: .visible, presenting: model.pendingRemoval
         ) { row in
