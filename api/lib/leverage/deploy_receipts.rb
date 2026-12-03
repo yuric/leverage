@@ -1,5 +1,6 @@
 require "base64"
 require "json"
+require "json_schemer"
 require "openssl"
 
 module Leverage
@@ -48,12 +49,20 @@ module Leverage
 
     # Whether at least one configured key is a public key a receipt can be
     # checked against (FR-170: without one no deploy is added).
-    def usable_key?(keys = DeployReceipts.keys)
-      keys.values.any? do |pem|
-        p256?(OpenSSL::PKey.read(pem))
-      rescue OpenSSL::PKey::PKeyError, ArgumentError
-        false
-      end
+    def usable_key?(keys = DeployReceipts.keys) = keys.any? { |id, pem| usable_entry?(id, pem) }
+
+    # A key a receipt can name (its key_id is valid under the contract's
+    # DeployReceipt schema) and check against (a P-256 public key).
+    def usable_entry?(id, pem)
+      key_id?(id) && p256?(OpenSSL::PKey.read(pem))
+    rescue OpenSSL::PKey::PKeyError, ArgumentError
+      false
+    end
+
+    # The contract's own rule for a receipt's key_id, not a copy of it.
+    def key_id?(id)
+      @key_id_schema ||= JSONSchemer.schema(Contract.openapi.dig("components", "schemas", "DeployReceipt", "properties", "key_id"))
+      @key_id_schema.valid?(id)
     end
 
     # FR-178: the receipt's signature is ECDSA P-256. A key of another curve
@@ -65,9 +74,12 @@ module Leverage
     # The keys are set when the hosting service is deployed
     # (docs/DEPLOY.md, Hosted apps); until then no deploy can succeed.
     def configuration_warning(text)
-      return if keys_from(text).any?
+      return if usable_key?(keys_from(text))
 
-      state = text.blank? ? "is empty" : "holds no key ID and PEM public key"
+      state = if text.blank? then "is empty"
+      elsif keys_from(text).empty? then "holds no key ID and PEM public key"
+      else "holds no P-256 public key under a key ID a receipt can name"
+      end
       "#{ENV_KEYS} #{state}: no deploy receipt is accepted, so no Hosted apps deploy can finish. " \
         "Set it to the hosting service's receipt public keys (docs/DEPLOY.md, Hosted apps)."
     end
@@ -84,7 +96,7 @@ module Leverage
     # Whether the receipt's signature verifies with the key its key_id names.
     def signature_valid?(receipt, keys: DeployReceipts.keys)
       receipt = receipt.to_h.transform_keys(&:to_s)
-      pem = keys[receipt["key_id"]]
+      pem = keys[receipt["key_id"]] if key_id?(receipt["key_id"])
       signature = decode(receipt[SIGNATURE])
       return false unless pem && signature
 

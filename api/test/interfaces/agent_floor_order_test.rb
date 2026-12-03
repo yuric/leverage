@@ -52,45 +52,49 @@ class AgentFloorOrderTest < CommittingTestCase
     assert_oldest_first "working"
   end
 
-  test "Waiting on you cards run oldest wait first" do
+  # In each test below the plausible wrong time differs from the right one:
+  # the things the work hangs on (tasks, jobs, messages) are made in MADE's
+  # order, and the work then begins in BEGAN's.
+
+  test "Waiting on you cards run by when the wait began, not when the task was claimed" do
     by_name = seats
-    tasks = BEGAN.to_h { |name| [ name, scenario.task(state: "working", builder: by_name.fetch(name)) ] }
+    tasks = MADE.to_h { |name| [ name, scenario.task(state: "working", builder: by_name.fetch(name)) ] }
     BEGAN.each { |name| scenario.hold(tasks.fetch(name), reason: "owner_hold", item: false) }
     assert_oldest_first "waiting_on_you"
   end
 
-  test "Starting a task cards run by the time the claim was reserved" do
+  test "Starting a task cards run by when the claim was reserved, not when the task was made" do
     by_name = seats
+    tasks = MADE.to_h { |name| [ name, scenario.task(state: "ready") ] }
     BEGAN.each do |name|
-      task = scenario.task(state: "ready")
-      scenario.pending_transition(task, command: "claim", requester: by_name.fetch(name))
-      task.update_columns(holder_seat_id: by_name.fetch(name).id)
+      scenario.pending_transition(tasks.fetch(name), command: "claim", requester: by_name.fetch(name))
+      tasks.fetch(name).update_columns(holder_seat_id: by_name.fetch(name).id)
     end
     assert_oldest_first "starting_a_task"
   end
 
-  test "Doing a job cards run by the time the job was claimed" do
+  test "Doing a job cards run by when the job was claimed, not when it was queued" do
     by_name = seats(role: "planner")
-    BEGAN.each { |name| scenario.job(kind: "contract_draft", task: scenario.task, seat: by_name.fetch(name), state: "claimed") }
+    MADE.each { |name| scenario.job(kind: "contract_draft", task: scenario.task) }
+    BEGAN.each { |name| assert command(by_name.fetch(name), "claim_job").completed?, name }
     assert_oldest_first "doing_a_job"
   end
 
-  test "Reviewing cards run by the time the review began" do
+  test "Reviewing cards run by when the review began, not when the task reached review" do
     by_name = seats(role: "reviewer")
-    tasks = BEGAN.to_h { |name| [ name, scenario.task(state: "in_review", builder: connected(name: "Builder of #{name}")) ] }
+    tasks = MADE.to_h { |name| [ name, scenario.task(state: "in_review", builder: connected(name: "Builder of #{name}")) ] }
     BEGAN.each { |name| scenario.review(tasks.fetch(name), reviewer: by_name.fetch(name)) }
     assert_oldest_first "reviewing"
   end
 
-  test "Replying in chat cards run by the time the reply began" do
+  test "Replying in chat cards run by when the reply began, not when the message was posted" do
     by_name = seats
     by_name.each_value { |seat| assert command(seat, "declare_capabilities", "capabilities" => [ "mention" ]).completed? }
-    BEGAN.each do |name|
-      seat = by_name.fetch(name)
-      mention = command(scenario.owner, "post_chat_message", "text" => "Please check, #{name}.", "mentioned_seat_ids" => [ seat.id ])
-        .result.fetch("mention_ids").sole
-      assert command(seat, "start_mention", "id" => mention).completed?
+    mentions = MADE.to_h do |name|
+      [ name, command(scenario.owner, "post_chat_message", "text" => "Please check, #{name}.", "mentioned_seat_ids" => [ by_name.fetch(name).id ])
+        .result.fetch("mention_ids").sole ]
     end
+    BEGAN.each { |name| assert command(by_name.fetch(name), "start_mention", "id" => mentions.fetch(name)).completed? }
     assert_oldest_first "replying_in_chat"
   end
 

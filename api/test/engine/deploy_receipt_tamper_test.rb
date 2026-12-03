@@ -132,6 +132,32 @@ class DeployReceiptTamperTest < ActiveSupport::TestCase
     refute R.usable_key?({})
   end
 
+  test "a P-256 key under a key id a receipt cannot name is not a usable receipt key" do
+    pem = KEY.public_to_pem
+    refute R.usable_key?({ "" => pem })
+    refute R.usable_key?({ "k" * 129 => pem })
+    assert R.usable_key?({ "k" * 128 => pem })
+    assert R.usable_key?({ "" => pem, KEY_ID => pem })
+  end
+
+  test "the startup warning follows the same rule as the deploy gate" do
+    pem = KEY.public_to_pem
+    [ { "hosting-1" => OpenSSL::PKey::EC.generate("secp384r1").public_to_pem },
+      { "hosting-1" => OpenSSL::PKey::RSA.generate(2048).public_to_pem },
+      { "hosting-1" => "not a key" },
+      { "" => pem }, { "k" * 129 => pem } ].each do |keys|
+      warning = R.configuration_warning(keys.to_json)
+      assert_match(/LEVERAGE_HOSTING_KEYS .*no deploy receipt is accepted/, warning, keys.keys.inspect)
+      assert_equal R.usable_key?(keys), warning.nil?
+    end
+    assert_nil R.configuration_warning({ "hosting-1" => pem }.to_json)
+  end
+
+  test "a receipt whose key id is over-long is refused even when that key is configured" do
+    id = "k" * 129
+    R.with_keys(id => KEY.public_to_pem) { assert_refused_as_invalid R.sign(unsigned("key_id" => id), KEY), "key_id length" }
+  end
+
   test "a receipt signed more than five minutes before the start is refused" do
     with_key do
       start = Event.where(workspace_id: @workspace_id, subject_id: @action.id, type: "action.started").order(:seq).last.effective_at
