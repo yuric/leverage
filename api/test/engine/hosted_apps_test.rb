@@ -713,6 +713,28 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
   end
 
+  test "waiving a deploy in review, after rework and a failed snapshot, still asks for the removal of its reserved app" do
+    picked_up_deploy
+    criteria = Criterion.where(task_id: @task.id, kind: "build").pluck(:id)
+    assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => criteria }).completed?
+    briefing = Leverage::Briefing.hash_for(@task.reload, seat: @builder)
+    assert apply("acknowledge_briefing", @builder, { "id" => @task.id, "briefing_hash" => briefing }).completed?
+    Criterion.where(task_id: @task.id, kind: "build").pluck(:id).each do |id|
+      evidence = { "kind" => "link", "value" => "https://example.test/work/again" }
+      outcome = apply("pass_criterion", @builder, { "id" => @task.id, "cid" => id, "evidence" => evidence })
+      assert outcome.completed?, outcome.refusal&.code
+    end
+    assert submit.completed?
+    assert_equal "in_review", @task.reload.state
+    asked = request("snapshot_work")
+    failure = { "id" => @task.id, "helper_request_id" => asked.id, "cause" => "copy_failed" }
+    assert apply("report_snapshot_failed", @helper, failure).completed?
+    assert_nil request("remove_app")
+    assert apply("waive_action", @owner, { "id" => @action.id }).completed?
+    assert_equal [ "waived", "in_review" ], [ @action.reload.state, @task.reload.state ]
+    assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
+  end
+
   test "a new helper token asks for a teardown again instead of failing it" do
     picked_up_deploy
     assert apply("cancel", @owner, { "id" => @task.id }).completed?

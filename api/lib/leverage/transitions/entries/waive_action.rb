@@ -6,7 +6,8 @@ module Leverage
       #
       # Deploy a live app (FR-173, FR-175, FR-180): In review, Waive answers
       # only Work snapshot failed, and the review goes on with the work
-      # folder. In Finishing, waiving a deploy also closes its
+      # folder; a deploy taken up before a Return for rework asks for its
+      # reserved app's removal there too. In Finishing, waiving a deploy also closes its
       # build_unavailable or deploy_failed hold and fails its unfinished
       # requests; waiving a started one asks the helper to take down only
       # what that deploy created (remove_app, scope deploy, its last grant),
@@ -62,10 +63,14 @@ module Leverage
           [ "held_snapshot_failed", HostedApps.deploy?(@action) && @action.state == "contracted" ? "deploy_action" : "not_deploy_action" ]
         end
 
+        # A deploy returned for rework after the helper took up its
+        # deploy_app request may hold a reserved app (teardown_of).
         def waive_in_review(ctx)
+          teardown = HostedApps.teardown_of(@task, @action)
           HostedApps.withdraw(ctx, @task, HostedApps::SNAPSHOT)
           Actions.waive(ctx, @action)
           Holds.close(ctx, hold: HostedApps.open_hold(@task, "snapshot_failed"), task: @task, choice: "waive")
+          HostedApps.tear_down(ctx, @task, @action, teardown)
         end
 
         def waivable?
