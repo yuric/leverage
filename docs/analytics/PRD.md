@@ -171,52 +171,122 @@ part, and a median with nothing to measure shows a dash.
     its task page's Timing section, the class totals add up to the total,
     the total equals its time to Done, and the part apart equals its Time
     in Ideas, a wait on the owner while in Ideas included.
+    (Proven: `api/test/queries/analytics_test.rb` "one task: step time by kind
+    equals its Timing section, classes add up to its time to Done, Ideas
+    apart"; every trace in `api/test/queries/analytics_traces_test.rb` "every
+    period, filter and drill-down matches the contract and agrees with the
+    existing reads".)
   - Over All time, each rule's attempts, times, results and overrides
     equal `RuleTiming`, and the recovery times of interruptions that name
     no job equal `RecoveryTimes` after its fix.
+    (Proven: `api/test/queries/analytics_traces_test.rb` "every period, filter
+    and drill-down matches the contract and agrees with the existing reads",
+    for each golden trace.)
   - Over All time, a rule's spend in Rule checks equals the spend of its
     check jobs in Spend. Over a shorter period they can differ: Rule
     checks counts every report of a check in the period, whenever
     reported, and Spend counts a report by its own time.
+    (Proven: `api/test/queries/analytics_rule_spend_privacy_test.rb` "over
+    All time each rule's spend is its own checks' reports, and together they
+    are Spend's rule_check work"; `api/test/queries/analytics_test.rb` "over
+    All time a rule's spend equals Spend's rule_check work; a shorter period
+    can split a check from its report".)
   - Medians: a set of 1, 2, 3 and 10 values gives the nearest-rank median
     and 90th percentile, and an empty set gives a dash.
+    (Proven: `api/test/queries/analytics_test.rb` "nearest-rank median and
+    90th percentile of 1, 2, 3 and 10 values, and a dash for none".)
 - **Periods.**
   - A step that spans the period's start counts only for its part inside.
+    (Proven: `api/test/queries/analytics_test.rb` "a step across the period's
+    start counts for its part inside, and an open step to the time of the
+    read".)
   - An open step counts to the time of the read.
+    (Proven: the same test.)
   - A rule check whose first attempt was queued before the period does not
     count, even if it finished inside it, and a check with no attempt
     counts by its `created_at`.
+    (Proven: `api/test/queries/analytics_test.rb` "a rule check counts by its
+    first attempt's queued time, or its created_at with no attempt".)
   - A recovery time that starts inside the period counts whole, even if it
     ends after it.
+    (Proven: `api/test/queries/analytics_test.rb` "a recovery time counts
+    whole in the period of its start, even when it ends after the read's
+    time".)
   - With the time zone `America/Los_Angeles`, Today starts at that
     midnight; Last 7 days has 7 day buckets ending today; weeks start on
     Monday.
+    (Proven: `api/test/queries/analytics_test.rb` "Today starts at midnight in
+    Los Angeles, Last 7 days has 7 day buckets ending today, across the change
+    of clocks" and "periods over 31 days are counted by week, each from its
+    Monday in the time zone".)
   - A period that starts before a workspace's first `cost.reported`
     event shows "Not recorded before" that event's date on Spend.
+    (Proven: `api/test/queries/analytics_test.rb` "a period starting before
+    the workspace's first cost.reported says Not recorded before that event's
+    time".)
 - **Attribution.**
   - Build time with no announced criterion is unattributed, and the
     back-filled step counts on its criterion.
+    (Proven: `api/test/queries/analytics_test.rb` "one task: step time by kind
+    equals its Timing section, classes add up to its time to Done, Ideas
+    apart"; the back-fill in `api/test/engine/steps_test.rb` "the criterion
+    back-fill: an open build row with none, of the same seat and round, is
+    given the one that passes".)
   - A failed review with a failed rule check is counted under its rule,
     not under criteria.
+    (Proven: `api/test/queries/analytics_test.rb` "a failed review counts
+    under its rule when a check failed it, else under criteria, and on that
+    round's builder".)
   - A failed review counts on the agent that wrote that round's
     `task.submitted`.
+    (Proven: the same test.)
   - A spend report after a `credential.switched` counts on that event's
     subject, and one from an agent that connects on its own counts under
     "Agents that connect on their own".
+    (Proven: `api/test/queries/analytics_test.rb` "spend counts on the
+    credential recorded for its work, the one a credential.switched hands it
+    to, and the agents that connect on their own".)
   - Spend on a removed credential shows as "Removed credential".
+    (Proven: the same test and "reply spend follows the credential captured
+    for each attempt even after another account takes over";
+    `mac/Tests/LeverageAppTests/AnalyticsModelTests.swift` "a name the read no
+    longer has reads as removed, and a removed credential as Removed
+    credential".)
   - A job's spend counts on its project and on no task, and a job's
     interruption is counted apart and has no recovery time.
+    (Proven: `api/test/queries/analytics_test.rb` "a job's spend counts on its
+    project and on no task, and a job's interruption is counted apart with no
+    recovery time".)
   - A task moved between projects shows its steps under its current
     project and its spend under the project of each report.
+    (Proven: `api/test/queries/analytics_test.rb` "a task moved between
+    projects: its steps under its current project, its spend under each
+    report's project".)
   - A Needs you item about the workspace counts under All projects only.
+    (Proven: `api/test/queries/analytics_test.rb` "a Needs you item about the
+    workspace counts under All projects only, one about a task under its
+    project".)
 - **Privacy and deletion.**
   - A task whose content was deleted keeps its figures and shows "Content
     deleted".
+    (Proven: `api/test/queries/analytics_test.rb` "a task whose content was
+    deleted keeps its figures and shows no title";
+    `mac/Tests/LeverageAppTests/AnalyticsModelTests.swift` "deleted content
+    shows Content deleted and keeps its figures".)
   - The read's response holds no secret, prompt, reviewer note, event
     payload or credential account email; a scan of it in the test finds
     none.
+    (Proven: `api/test/queries/analytics_test.rb` "the answer holds no secret,
+    prompt, reviewer note, payload, details or account email";
+    `api/test/queries/analytics_rule_spend_privacy_test.rb` "a model rule's
+    instruction and the workspace's secrets appear in no figure or drill-down
+    that shows the rule".)
 - **No side effects.** Opening the section and every read write no event,
   no command row and no step.
+  (Proven: `api/test/interfaces/analytics_read_test.rb` "reading writes no
+  event, no command row and no step, and changes no table but the session";
+  `api/test/queries/analytics_test.rb` "the read writes no event and changes
+  no state".)
 - **Speed.** The read meets FR-168's bar on the seed below. Measured with
   `LEVERAGE_ANALYTICS_SPEED=1` on the 10,000-task seed: p95 1.20 s on a
   native arm64 PostgreSQL, 1.46 s in Docker on a busy Mac, and p50 0.94 s

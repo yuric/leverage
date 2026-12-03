@@ -79,6 +79,8 @@ class AdminProfileImagesTest < ActionDispatch::IntegrationTest
     get @image
     assert_response :not_found
     assert_equal ["image", "image"], AdminChange.where(target_id: @owner.id).pluck(:field)
+    # The upload and Use default each name the admin who made them (AD-17).
+    assert_equal [[@operator.id, @owner.id, "image"]] * 2, AdminChange.pluck(:actor_id, :target_id, :field)
   end
 
   test "owner deletion commits and redirects when image cleanup fails" do

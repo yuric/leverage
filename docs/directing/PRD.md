@@ -171,72 +171,199 @@ transition.
     order as FR-121 and FR-123 say.
   - A committed claim shows on the floor within 5 seconds.
   - Reading "Next build task" writes no event and reserves nothing.
+    (Proven: `api/test/interfaces/agent_floor_test.rb` "preview applies an
+    unswept lease including seat-bound holds and pending submit without
+    touching the database"; `api/test/interfaces/direction_reads_test.rb` "the
+    owner receives a read-only floor with the supplied start of day".)
 - **Mentions.**
   - The owner mentions two agents in one message, and both reply once,
     through HTTP and through the MCP server.
+    (Proven: `mac/Tests/LeverageEndToEndTests/DirectingChatHTTPTests.swift`
+    "Two HTTP seats read and reply to the same owner chat message" and
+    `DirectingChatMCPTests.swift` "Two MCP seats declare the capability and
+    reply to the same owner chat message", run by `scripts/e2e_core_loop.sh`.)
   - A same-key retry returns the first reply.
+    (Proven: `api/test/engine/mention_flow_test.rb` "two mentioned builders
+    each reply once while keeping their work and another seat cannot start
+    their attempt"; the two end-to-end tests above.)
   - A second start during an open attempt is refused.
+    (Proven: `api/test/engine/mention_flow_test.rb` "two mentioned builders
+    each reply once while keeping their work and another seat cannot start
+    their attempt"; `api/test/concurrency/mention_start_race_test.rb` "two
+    starts against one waiting mention produce one attempt and one refusal".)
   - A late reply from an ended attempt changes nothing, and its spend is
     counted once.
+    (Proven: `api/test/engine/mention_flow_test.rb` "sweep ends an attempt at
+    its deadline and Ask again starts a separate attempt" and "late usage
+    charges the original project once, runs its budget policy and appears as
+    replying in Analytics".)
   - Deleting the opening message withdraws its mentions, and a later reply
     or task for them is refused.
+    (Proven: `api/test/engine/mention_flow_test.rb` "delete_chat_message
+    withdraws waiting and started mentions together and preserves posted
+    replies"; `api/test/engine/entries/mentioned_task_request_test.rb`
+    "withdrawn, deleted and a different seat's request cannot create tasks".)
   - An agent's typed @name opens no mention. A builder's reply can mention
     the orchestrator and the owner but not another builder, and neither can
     a General seat's, unless that seat was routed the mention as the
     orchestrator. The orchestrator's reply can mention any agent.
+    (Proven: `api/test/engine/mention_targets_test.rb` "an agent's typed @name
+    in its reply text opens no mention", "wrong roles and unknown or
+    out-of-workspace IDs refuse the whole reply", "alias and direct seat IDs
+    deduplicate in input order and typed outcomes survive a retry", "a General
+    seat can name an agent only on the attempt routed as orchestrator" and "an
+    orchestrator cannot name itself by ID or receive its own alias".)
   - An agent's mention gets the reply and the task's title and state, never
     the task's full material.
+    (Proven: `api/test/interfaces/chat_reads_test.rb` "a task comment grants
+    full material from the owner and only its reply to the agent-mentioned
+    orchestrator".)
   - A fourth agent mention descending from one owner message is refused
     `mention_limit`, and the reply still posts.
+    (Proven: `api/test/engine/mention_targets_test.rb` "closed descendants
+    still use the owner message's three entries".)
   - A disabled or removed agent counts against no quota and the other
     entries in the reply still post. An unknown or other workspace's id
     refuses the entire reply without distinguishing which case applies.
+    (Proven: `api/test/engine/mention_targets_test.rb` "a disabled workspace
+    seat has a per-entry outcome and uses no quota", "a removed workspace seat
+    has a per-entry outcome and uses no quota" and "wrong roles and unknown or
+    out-of-workspace IDs refuse the whole reply".)
   - A seat that has not declared `mention` is never offered one.
+    (Proven: `api/test/engine/mention_flow_test.rb` "an undeclared or paused
+    seat or a paused billing project cannot start a mention".)
   - A reply's run reports a limit against the mention, and the seat's
     held task keeps its lease.
+    (Proven: `api/test/engine/mention_interruption_test.rb` "the account at
+    Start survives a switch, Ask again, and late helper reports on the first
+    attempt".)
   - A task mention's reply is a comment, and no other seat reads it in the
     chat.
+    (Proven: `api/test/engine/mention_flow_test.rb` "task mention replies
+    bypass the comment renewal rule and chat stays out of the briefing".)
 - **Delegation.**
   - A task delegated to one seat is never claimed by another.
+    (Proven: `api/test/engine/entries/delegation_test.rb` "the delegate alone
+    gets the offer and claim even after the lease expires".)
   - Setting a delegate while a claim is pending is refused.
+    (Proven: `api/test/engine/entries/delegation_test.rb` "neither set nor
+    clear can change a provisional claim".)
   - Removing the delegate seat clears the delegate with `seat_removed`.
+    (Proven: `api/test/engine/entries/delegation_test.rb` "disabling, changing
+    permissions, or removing the seat clears live delegates with the exact
+    reason".)
   - A New task request makes at most one task, in the project the owner
     picked.
+    (Proven: `api/test/engine/entries/mentioned_task_request_test.rb` "a named
+    request wins over the held project and is consumed under the creation
+    key"; `api/test/interfaces/mention_task_receipt_test.rb` "a refused create
+    followed by a lost-response retry creates one task for the request".)
 - **Solutions.**
   - A blocking question without `solutions` is accepted from an old client.
+    (Proven: `api/test/integration/questions_approvals_test.rb` "a passed-on
+    blocking question holds the builder until the owner answers", which asks
+    it over HTTP; trace `api/contract/traces/20-questions-and-access.json`,
+    run by `api/test/engine/golden_traces_test.rb`.)
   - A list of one solution is refused.
+    (Proven: `api/test/interfaces/access_responses_test.rb` "question and
+    access solutions are optional and validated at the HTTP boundary".)
   - Picking solution 2 of a question passed on answers it with that text.
+    (Proven: `mac/Tests/LeverageAppTests/NumberedSolutionTests.swift` "picking
+    solution 2 of a question passed on answers it with that solution's text";
+    `api/test/integration/question_solution_pick_test.rb` "the owner's pick of
+    solution 2 answers the question with its text, closes the hold and
+    reaches the builder".)
   - A response that does not settle an access request leaves the hold open
     and reaches the asking agent as `answer`. One that settles it closes
     only its own request.
+    (Proven: trace `api/contract/traces/34-stale-solution-pick.json`, run by
+    `api/test/engine/golden_traces_test.rb`;
+    `api/test/interfaces/access_responses_test.rb` "a saved response is
+    offered only while its own access hold stays open";
+    `mac/Tests/LeverageEndToEndTests/MCPEndToEndTests.swift`
+    `testBoundSolutionAnswersAccessThroughMCP`, run by
+    `scripts/e2e_questions_approvals.sh`.)
   - A pick on an item that changed since it was shown runs nothing.
+    (Proven: `api/test/engine/inbox_solution_binding_test.rb` "an open item
+    binds its task, operation, revision and displayed values before running
+    anything"; trace 34.)
   - Other on a budget item adds a comment and leaves the item open.
+    (Proven: `api/test/engine/inbox_solution_binding_test.rb` "a bound Other
+    creates one quoted task comment, revises only its item and never settles
+    it".)
   - The subscription item writes no job, no event and no chat message.
+    (Proven: `mac/Tests/LeverageAppTests/NumberedSolutionTests.swift`
+    `subscriptionOtherSurvivesRelaunchOnThisMacWithoutAServiceCall`.)
 - **Tags.**
   - Two Blocked tags committed at once cannot make a cycle.
+    (Proven: `api/test/concurrency/tag_cycle_test.rb` "two owners adding
+    opposite edges at once can commit only one Blocked tag".)
   - A task with an open Blocked tag can be claimed, and its Start criterion,
     Pass criterion and Submit are refused `unblock_first` until the tag is
     resolved.
+    (Proven: trace `api/contract/traces/33-blocked-tag-claim.json`, run by
+    `api/test/engine/golden_traces_test.rb`;
+    `api/test/engine/tag_lifecycle_test.rb` "Pass on a started criterion
+    requires the changed briefing before it refuses an open Blocked tag".)
   - A Blocked tag added while a Submit is pending refuses that Submit, and
     one added In review is refused.
+    (Proven: `api/test/engine/tag_lifecycle_test.rb` "a tag landing while
+    Submit waits withdraws each check and its job and settles the original
+    key" and "a Submit which completed first refuses a Blocked tag and an
+    upgrade to Blocked, also in Finishing".)
   - A builder that gives a task back as `blocked` is not offered it again
     until its Blocked tags change.
+    (Proven: `api/test/engine/tag_lifecycle_test.rb` "claim and the read-only
+    preview exclude each blocked release until the complete set is offered
+    again"; `api/test/engine/directing_replay_test.rb` "FR-144: an exclusion
+    lasts exactly while the entire open Blocked tag set and revisions match".)
   - A Blocked tag naming a task resolves when that task reaches Done.
+    (Proven: `api/test/engine/tag_lifecycle_test.rb` "pass_review resolves
+    every live source with its Done event and skips Cancelled sources" and its
+    `report_action_done` and `waive_action` cases.)
   - The holder resolves a Blocked tag with evidence, or changes it to a
     Warning with a reason.
+    (Proven: `api/test/engine/task_tags_test.rb` "a builder resolves its own
+    open Blocked tag with evidence or downgrades it with a nonempty reason".)
   - A Warning tag refuses nothing.
+    (Proven: `api/test/engine/tag_lifecycle_test.rb` "a Warning tag refuses
+    nothing: claim, Start and Pass criterion and Submit all complete".)
   - Adding or removing a tag leaves steps, holds and Needs you unchanged.
+    (Proven: `api/test/engine/task_tags_test.rb` "tags do not cause a step,
+    hold or Needs you item and retain their original identity across edits".)
 - **Command menu.**
   - Command-K and Command-F both open the menu.
+    (Proven: `mac/Tests/LeverageAppTests/CommandMenuTests.swift` "Command-K
+    and Command-F focus an accepting AppKit editor within 100 ms".)
   - Typing a digit in Other never picks a solution.
   - Every menu action runs the same command as its button.
 - **Views and labels.**
   - Removing a label removes it from every task, and replay agrees.
+    (Proven: `api/test/interfaces/label_view_calls_test.rb` "labels sort by
+    name, change case or colour, and remove all memberships without erasing
+    saved view filters".)
   - A removed given view is not added back by a second upgrade.
+    (Proven: `api/test/engine/state_table_views_test.rb` "an upgrade installs
+    three defaults once and preserves a rename, removal and a saved filter".)
   - A view's count equals its list.
+    (Proven: `api/test/interfaces/label_view_calls_test.rb` "view count and
+    tasks use the same workspace query, combine filters, and count a task with
+    two labels once"; `mac/Tests/LeverageAppTests/SavedViewsFlowTests.swift`
+    `openingUsesTheServerTasksAndTheSameDistinctCountWithoutWriting`.)
   - A committed change shows in the list and the counts within 5 seconds.
+    (Proven: `mac/Tests/LeverageAppTests/SavedViewsFlowTests.swift`
+    `viewsFollowCommittedEventsAndTimeThresholdsWithoutAnEvent`; against the
+    real API,
+    `mac/Tests/LeverageAppTests/SavedViewsRefreshIntegrationTests.swift`
+    `realRefreshCadence`, run on a Mac by
+    `scripts/e2e_workspace_export_erasure.sh --saved-view-refresh` and not by
+    CI.)
   - With no new event, a task enters No change for a day within one minute of
     reaching 24 hours.
+    (Proven: `api/test/interfaces/label_view_calls_test.rb` "the view
+    threshold follows the database clock without a command or event";
+    `mac/Tests/LeverageAppTests/SavedViewsFlowTests.swift`
+    `viewsFollowCommittedEventsAndTimeThresholdsWithoutAnEvent`.)
 - **Deletion and export.**
   - Deleting a task's content removes its replies, its solutions and its
     notes, and they are absent from the chat, the mention material and the
@@ -244,8 +371,26 @@ transition.
     A retained task's exported delegate has its ID and recorded name,
     including after the agent's removal. An unavailable name falls back
     to the ID. Any agent has a null ID and name.
+    (Proven: `api/test/engine/content_deletion_test.rb` "task content deletion
+    erases directing text while retaining mention and response references";
+    `api/test/interfaces/chat_reads_test.rb` "a removed recipient keeps its
+    name and a deleted attachment keeps only the deleted task display";
+    `api/test/engine/mention_flow_test.rb` "delete_content withdraws waiting
+    and started mentions together and preserves posted replies";
+    `api/test/integration/workspace_export_test.rb` "a silent delegate on a
+    terminal task retains its name after seat removal and content erasure" and
+    "a task left to Any agent exports a null delegate ID and name";
+    `mac/Tests/LeverageAppTests/WorkspaceExportTests.swift`
+    `directingContent`.)
 - **Replay.** Replay rebuilds the columns the main PRD lists for this
   addition.
+  (Proven: traces 30 to 37, run by `api/test/engine/golden_traces_test.rb`
+  with `Replay.diff`; `api/test/engine/directing_replay_test.rb` "directing
+  replay follows attempts, capabilities, labels and each response
+  independently" and "a delegation and a blocked release rebuild without
+  reading the mutable tag rows"; `api/test/engine/mention_flow_test.rb` "a
+  reply's run ceiling is recorded on one attempt and never opens a task
+  budget hold", which changes the stored flag and finds the difference.)
 
 ## Build order
 
