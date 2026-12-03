@@ -30,6 +30,12 @@ public enum ProviderHTTPTestGuard {
     /// guard's own test sets this.
     @TaskLocal public static var throwsInsteadOfStopping = false
 
+    /// A test's own seam. When set, `ProviderHTTP.get` reports the address
+    /// it would send to, after the guard has passed, and fails with an
+    /// unreachable error instead of creating a session. A test of the guard
+    /// sets it, so that a regression of the guard still sends nothing.
+    @TaskLocal public static var sendTrap: (@Sendable (URL) -> Void)?
+
     /// Whether this process is a test runner. Decided once.
     public static let inTestProcess: Bool = isTestProcess(
         bundlePaths: Bundle.allBundles.map(\.bundlePath),
@@ -41,6 +47,21 @@ public enum ProviderHTTPTestGuard {
         if bundlePaths.contains(where: { $0.lowercased().hasSuffix(".xctest") }) { return true }
         let program = (arguments.first.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "").lowercased()
         return program.hasSuffix(".xctest") || program == "xctest" || program == "swiftpm-testing-helper"
+    }
+
+    /// Whether `classes` is a list a test supplied and that can only answer
+    /// in memory: not empty, every class a `URLProtocol` subclass, and none
+    /// of them one of Foundation's own, whose list includes the real HTTP
+    /// handler. A list that carries a system class can fall through to the
+    /// network, so it does not count as stand-in routing.
+    public static func answersInMemoryOnly(_ classes: [AnyClass]?) -> Bool {
+        guard let classes, !classes.isEmpty else { return false }
+        let system = Set(
+            [URLSessionConfiguration.ephemeral, .default].flatMap { $0.protocolClasses ?? [] }.map(ObjectIdentifier.init))
+        return classes.allSatisfy { candidate in
+            candidate is URLProtocol.Type && candidate != URLProtocol.self
+                && !system.contains(ObjectIdentifier(candidate))
+        }
     }
 
     /// Refuses a request to `host` unless it goes to the loopback override

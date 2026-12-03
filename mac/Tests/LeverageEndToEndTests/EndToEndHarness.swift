@@ -149,7 +149,23 @@ final class RunningHelper: Sendable {
     let process: RunningSubprocess
     let logFile: URL
 
+    /// The provider address a helper gets when the test names none: a
+    /// loopback address nothing listens on. The helper accepts it (FR-074),
+    /// so an omitted override can never select a real provider's endpoint.
+    static let unusedProviderAPIBase = URL(string: "http://127.0.0.1:1")!
+
     init(token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL? = nil) throws {
+        let request = try Self.request(
+            token: token, folder: folder, tools: tools, providerAPIBase: providerAPIBase,
+            executable: try EndToEnd.program("LeverageHelper").path)
+        logFile = folder.logs.appendingPathComponent("helper.log")
+        process = try Self.launch(request)
+    }
+
+    /// The launch request of the helper, with `executable` the program to run.
+    static func request(
+        token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL? = nil, executable: String
+    ) throws -> SubprocessRequest {
         try FileManager.default.createDirectory(at: folder.logs, withIntermediateDirectories: true)
         let inherited = ProcessInfo.processInfo.environment
         var environment = [
@@ -165,20 +181,17 @@ final class RunningHelper: Sendable {
             environment[EnvironmentKeys.home] = try folder.folder("home").path
             environment[EnvironmentKeys.toolDir] = tools.bin.path
             environment[EnvironmentKeys.tokenStore] = "memory"
-            if let providerAPIBase {
-                environment[EnvironmentKeys.providerAPIBase] = providerAPIBase.absoluteString
-            }
         } else {
             environment[EnvironmentKeys.path] = inherited[EnvironmentKeys.path] ?? "/usr/bin:/bin"
             environment[EnvironmentKeys.home] = inherited[EnvironmentKeys.home] ?? NSHomeDirectory()
         }
+        environment[EnvironmentKeys.providerAPIBase] = (providerAPIBase ?? unusedProviderAPIBase).absoluteString
         if let tmp = inherited[EnvironmentKeys.tmpdir] { environment[EnvironmentKeys.tmpdir] = tmp }
-        logFile = folder.logs.appendingPathComponent("helper.log")
-        process = try Self.launch(SubprocessRequest(
-            executable: try EndToEnd.program("LeverageHelper").path,
+        return SubprocessRequest(
+            executable: executable,
             arguments: [],
             environment: environment,
-            gracePeriod: .seconds(20)))
+            gracePeriod: .seconds(20))
     }
 
     static func launch(_ request: SubprocessRequest) throws -> RunningSubprocess {

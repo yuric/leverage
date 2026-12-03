@@ -1,5 +1,6 @@
 import Foundation
 import LeverageKit
+import LeverageTestSupport
 import Testing
 
 #if canImport(FoundationNetworking)
@@ -18,13 +19,31 @@ struct ProviderHTTPTestGuardTests {
         #expect(ProviderHTTPTestGuard.inTestProcess)
     }
 
-    @Test("the no-argument executor is refused before any connection")
-    func noArgument() async {
+    /// Runs `body` with the guard throwing and every send trapped, and
+    /// returns the addresses that reached the send. A regression of the
+    /// guard then fails the test without any connection.
+    private func refused(
+        _ http: ProviderHTTP, _ provider: Provider = .openaiApi
+    ) async -> (violation: Bool, sends: [URL]) {
+        let sends = Locked<[URL]>([])
+        var violation = false
         await ProviderHTTPTestGuard.$throwsInsteadOfStopping.withValue(true) {
-            await #expect(throws: ProviderHTTPTestGuard.Violation(host: "api.openai.com")) {
-                _ = try await ProviderHTTP().get(.openaiApi, token: Self.token, timeout: .seconds(30))
+            await ProviderHTTPTestGuard.$sendTrap.withValue({ url in sends.update { $0.append(url) } }) {
+                do {
+                    _ = try await http.get(provider, token: Self.token, timeout: .seconds(30))
+                } catch is ProviderHTTPTestGuard.Violation {
+                    violation = true
+                } catch {}
             }
         }
+        return (violation, sends.value)
+    }
+
+    @Test("the no-argument executor is refused before any send")
+    func noArgument() async {
+        let outcome = await refused(ProviderHTTP())
+        #expect(outcome.violation)
+        #expect(outcome.sends.isEmpty)
     }
 
     @Test("the parameterized executor with an empty environment and no stand-in is refused", arguments: [
@@ -32,25 +51,32 @@ struct ProviderHTTPTestGuardTests {
     ])
     func emptyEnvironment(_ provider: Provider) async throws {
         let http = try ProviderHTTP(executableURL: Self.executable, environment: [:])
-        let started = ContinuousClock.now
-        await ProviderHTTPTestGuard.$throwsInsteadOfStopping.withValue(true) {
-            await #expect(throws: ProviderHTTPTestGuard.Violation.self) {
-                _ = try await http.get(provider, token: Self.token, timeout: .seconds(30))
-            }
-        }
-        // A real attempt would take a network round trip or fail as a
-        // transport error; the refusal comes at once.
-        #expect(ContinuousClock.now - started < .seconds(5))
+        let outcome = await refused(http, provider)
+        #expect(outcome.violation)
+        #expect(outcome.sends.isEmpty)
     }
 
     @Test("an empty list of stand-ins does not count as routing")
     func emptyStandIns() async throws {
         let http = try ProviderHTTP(executableURL: Self.executable, environment: [:], protocolClasses: [])
-        await ProviderHTTPTestGuard.$throwsInsteadOfStopping.withValue(true) {
-            await #expect(throws: ProviderHTTPTestGuard.Violation.self) {
-                _ = try await http.get(.openaiApi, token: Self.token, timeout: .seconds(30))
-            }
-        }
+        let outcome = await refused(http)
+        #expect(outcome.violation)
+        #expect(outcome.sends.isEmpty)
+    }
+
+    @Test("a list that carries Foundation's own handlers does not count as routing")
+    func systemClasses() async throws {
+        let system = try #require(URLSessionConfiguration.ephemeral.protocolClasses)
+        #expect(!system.isEmpty)
+        let http = try ProviderHTTP(executableURL: Self.executable, environment: [:],
+                                    protocolClasses: system + [GuardProtocol.self])
+        let outcome = await refused(http)
+        #expect(outcome.violation)
+        #expect(outcome.sends.isEmpty)
+        #expect(!ProviderHTTPTestGuard.answersInMemoryOnly(system))
+        #expect(!ProviderHTTPTestGuard.answersInMemoryOnly([URLProtocol.self]))
+        #expect(!ProviderHTTPTestGuard.answersInMemoryOnly(nil))
+        #expect(ProviderHTTPTestGuard.answersInMemoryOnly([GuardProtocol.self]))
     }
 
     @Test("a URLProtocol stand-in still answers a provider address")
@@ -63,21 +89,47 @@ struct ProviderHTTPTestGuardTests {
         #expect(GuardProtocol.count == 1)
     }
 
-    @Test("a loopback override still reaches the loopback host")
+    @Test("a loopback override still reaches the loopback server, at the provider's path")
     func loopbackOverride() async throws {
-        GuardProtocol.reset()
+        let server = try Subprocess.startSession(SubprocessRequest(
+            executable: "/usr/bin/env", arguments: ["python3", "-c", Self.loopbackServer],
+            environment: [EnvironmentKeys.path: "/usr/bin:/bin"],
+            timeLimit: Patience.scaled(.seconds(30)), gracePeriod: .seconds(1)))
+        defer { server.stop() }
+        let line = try #require(await server.readLine())
+        let port = try #require(Int(String(decoding: line, as: UTF8.self)))
         let http = try ProviderHTTP(
-            executableURL: Self.executable, environment: [EnvironmentKeys.providerAPIBase: "http://127.0.0.1:48152"],
-            protocolClasses: [GuardProtocol.self])
-        #expect(try await http.get(.openaiApi, token: Self.token, timeout: .seconds(30)).status == 200)
-        // Without a stand-in class the loopback origin is not a violation:
-        // the request goes out and fails to connect (nothing listens).
-        let bare = try ProviderHTTP(executableURL: Self.executable,
-                                    environment: [EnvironmentKeys.providerAPIBase: "http://127.0.0.1:1"])
-        await #expect(throws: ProviderHTTP.Failure.self) {
-            _ = try await bare.get(.openaiApi, token: Self.token, timeout: .seconds(30))
-        }
+            executableURL: Self.executable,
+            environment: [EnvironmentKeys.providerAPIBase: "http://127.0.0.1:\(port)"])
+        let reply = try await http.get(.openaiApi, token: Self.token, timeout: Patience.scaled(.seconds(30)))
+        #expect(reply.status == 200)
+        server.stop()
+        let result = await server.wait()
+        let paths = String(decoding: result.standardOutput, as: UTF8.self).split(separator: "\n").dropFirst()
+        #expect(Array(paths) == ["/v1/models"])
     }
+
+    private static let loopbackServer = """
+        import os
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class Reply(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                print(self.path, flush=True)
+                self.send_response(200)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+
+        parent = os.getppid()
+        with HTTPServer(('127.0.0.1', 0), Reply) as server:
+            server.timeout = 0.25
+            print(server.server_port, flush=True)
+            while parent != 1 and os.getppid() == parent:
+                server.handle_request()
+        """
 
     @Test("outside a test process nothing is refused")
     func productionUnchanged() throws {

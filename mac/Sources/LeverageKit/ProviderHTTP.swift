@@ -87,8 +87,13 @@ public struct ProviderHTTP: Sendable {
         }
         let host = address.host() ?? ""
         try ProviderHTTPTestGuard.check(
-            host: host, viaLoopbackOverride: loopbackBase != nil, viaStandIn: !(protocolClasses ?? []).isEmpty,
+            host: host, viaLoopbackOverride: loopbackBase != nil,
+            viaStandIn: ProviderHTTPTestGuard.answersInMemoryOnly(protocolClasses),
             inTestProcess: ProviderHTTPTestGuard.inTestProcess)
+        if let trap = ProviderHTTPTestGuard.sendTrap {
+            trap(address)
+            throw Failure(host: host, code: .unreachable)
+        }
         guard timeout > .zero else { throw Failure(host: host, code: .timedOut) }
 
         let (seconds, attoseconds) = timeout.components
