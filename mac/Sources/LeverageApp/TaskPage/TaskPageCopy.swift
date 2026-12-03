@@ -114,6 +114,7 @@ enum TaskPageCopy: OwnerFacingCopy {
     // The log's sentences for Deploy a live app (FR-173 to FR-180).
     case logSnapshotRecorded, logBuildRequested, logImageRecorded, logDeployStarted, logDeployDone, logDeployStopped
     case logHoldSnapshotFailed, logHoldBuildUnavailable, logHoldDeployFailed, logChoseTryAgainDeploy
+    case logHoldNoImageTool
     case logShareOn, logShareOff, logAppRemoved
 
     var text: String {
@@ -457,6 +458,7 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .logHoldSnapshotFailed: "The work could not be copied for its review, so the task waits for you."
         case .logHoldBuildUnavailable: "The app could not be built on this Mac, so the task waits for you."
         case .logHoldDeployFailed: "The app could not be put online, so the task waits for you."
+        case .logHoldNoImageTool: "No connected agent has an image tool, so the task waits for one."
         case .logChoseTryAgainDeploy: "You tried it again."
         case .logShareOn: "You turned Share on, so anyone with the link can open the app."
         case .logShareOff: "You turned Share off, so only you can open the app."

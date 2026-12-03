@@ -22,14 +22,14 @@ enum BoardCopy: OwnerFacingCopy {
     case chipHasQuestion, chipNeedsApproval, chipNeedsAccess, chipOverBudget, chipProjectPaused, chipCheckFailed
     case chipSentBack, chipActionStopped, chipNeedsLook, chipEveryAgentTurnedAway, chipCheckedTooManyTimes, chipPausedByYou, chipAgentPaused
     case chipNoLoginLeft, chipLoginSignedOut
-    case chipSnapshotFailed, chipBuildNotPossible, chipDeployFailed
+    case chipSnapshotFailed, chipBuildNotPossible, chipDeployFailed, chipNeedsImageTool
 
     // A card's note.
     case noteNoReviewer, noteWaitingForAccount, noteWaitingForAccountNoTime, noteAccountSignedOut, anAccount
     case noteCheckCouldNotRun, noteEveryAgentTurnedAway, noteCheckedTooManyTimes
     case noteQuestion, noteApproval, noteAccess, noteBudget, noteProjectPaused, noteActionStopped, noteActionUnconfirmed
     case noteOtherProvidersTooWeak
-    case noteSnapshotFailed, noteBuildNotPossible, noteDeployFailed
+    case noteSnapshotFailed, noteBuildNotPossible, noteDeployFailed, noteNeedsImageTool
 
     var text: String {
         switch self {
@@ -89,6 +89,7 @@ enum BoardCopy: OwnerFacingCopy {
         case .chipSnapshotFailed: "Work snapshot failed"
         case .chipBuildNotPossible: "Build not possible"
         case .chipDeployFailed: "Deploy failed"
+        case .chipNeedsImageTool: "Needs an image tool"
 
         case .noteNoReviewer: "No connected agent can review this task. Connect one in Agents."
         case .noteWaitingForAccount: "Waiting for {account}, which resets at {time}."
@@ -112,6 +113,7 @@ enum BoardCopy: OwnerFacingCopy {
         case .noteSnapshotFailed: "The work could not be copied for its review. Open the task to try again."
         case .noteBuildNotPossible: "The app could not be built on this Mac. Open the task to see what to start."
         case .noteDeployFailed: "The app could not be put online. Open the task to try again."
+        case .noteNeedsImageTool: "It waits until an agent with an image tool connects."
         }
     }
 
@@ -138,6 +140,7 @@ enum BoardCopy: OwnerFacingCopy {
         case .snapshotFailed: .chipSnapshotFailed
         case .buildUnavailable: .chipBuildNotPossible
         case .deployFailed: .chipDeployFailed
+        case .noImageTool: .chipNeedsImageTool
         }
     }
 
@@ -157,6 +160,7 @@ enum BoardCopy: OwnerFacingCopy {
         case .snapshotFailed: .noteSnapshotFailed
         case .buildUnavailable: .noteBuildNotPossible
         case .deployFailed: .noteDeployFailed
+        case .noImageTool: .noteNeedsImageTool
         default: nil
         }
     }
