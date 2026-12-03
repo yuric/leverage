@@ -130,19 +130,23 @@ module Leverage
         live = !ENDED.include?(task.state)
         checks.map do |check|
           version = versions.fetch(check.rule_version_id)
-          checklist_line(check, version, rows.fetch(check.id, []), timed.fetch(check.id, []).last,
+          checklist_line(check, version, rows.fetch(check.id, []), timed.fetch(check.id, []),
             live && blocking?(version) && check.overridden_at.nil?, at_limit.include?(check.id))
         end
       end
 
-      def checklist_line(check, version, attempts, last, actionable, at_limit)
+      def checklist_line(check, version, attempts, timed, actionable, at_limit)
+        last = timed.last
+        # A started attempt whose job timed out ends when the job did (as in
+        # RuleTiming); one that timed out in the queue shows no end.
+        ended = timed.to_h { |attempt| [ attempt.attempt_number, (attempt.ended_at if attempt.started_at) ] }
         { id: check.id, rule_id: check.rule_id, rule_name: version.name, rule_version_id: version.id, version: version.version,
           version_saved_at: Shapes.time(version.created_at), hook: check.hook, moment_name: Rules.moment_name(check.hook),
           round: check.round, checker: version.checker, on_fail: version.on_fail, result: check.result,
           effect: check.effect, reason: check.reason,
           attempts: attempts.map do |attempt|
             { attempt_number: attempt.attempt_number, queued_at: Shapes.time(attempt.queued_at),
-              started_at: Shapes.time(attempt.started_at), finished_at: Shapes.time(attempt.finished_at) }
+              started_at: Shapes.time(attempt.started_at), finished_at: Shapes.time(ended[attempt.attempt_number]) }
           end,
           queue_seconds: RuleTiming.number(last && RuleTiming.queue_seconds(last)),
           run_seconds: RuleTiming.number(last && RuleTiming.run_seconds(last)),

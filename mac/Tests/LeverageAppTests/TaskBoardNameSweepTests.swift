@@ -23,9 +23,13 @@ struct TaskBoardNameSweepTests {
         }
     }
 
-    @Test("the sweep is not vacuous: the shell still names the tab Task board")
-    func shellNamesTheTab() {
-        let shell = ShellCopy.allTexts
-        #expect(shell.contains("Task board"))
+    @Test("the toolbar's title on the board with no saved view is Task board, and a saved view's name replaces it")
+    func toolbarTitle() {
+        #expect(Toolbar.titleText(place: .board, savedViewName: nil) == "Task board")
+        #expect(Toolbar.titleText(place: .board, savedViewName: "Mine") == "Mine")
+        #expect(Toolbar.titleText(place: .projects, savedViewName: "Mine") != "Task board")
+        for place in [Navigator.Place.board] {
+            #expect(!Toolbar.titleText(place: place, savedViewName: nil).lowercased().contains(Self.oldName))
+        }
     }
 }

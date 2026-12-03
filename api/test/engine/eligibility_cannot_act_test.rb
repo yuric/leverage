@@ -5,9 +5,13 @@ require_relative "token_world"
 # and Eligibility tests cover a harness that cannot act and one that cannot
 # run commands." Candidates' own pairs are in entries/token_work_test.rb
 # (FR-072). Eligibility asks Candidates for the seat's first available
-# candidate for the task (placed_for?), so a seat the app runs on a token
-# whose harness lacks a capability is not offered, and may not claim, a
-# Ready task that needs it, and is offered the same task once it does not.
+# candidate for the task (placed_for?, builder_free?), so a seat the app runs
+# on a token whose harness lacks a capability:
+#
+# - is granted no action lease when the owner approves an outward action of
+#   its Finishing task (and is granted one when the harness can act);
+# - is not offered a Ready task with a build criterion still to pass when its
+#   harness cannot run commands (and is when it can).
 class EligibilityCannotActTest < ActiveSupport::TestCase
   include TokenWorld
 
@@ -24,29 +28,42 @@ class EligibilityCannotActTest < ActiveSupport::TestCase
     @scenario.seat(role: "builder", credential: token, wanted_running: true, run_state: "running")
   end
 
-  def approve_actions(task) = Action.where(task_id: task.id).update_all(state: "approved")
-
-  test "a harness that cannot act: a Ready task with an approved outward action is not offered, with an unapproved one it is" do
-    tokens_run_work(can_act: false)
-    seat = token_builder
-    task = @scenario.task(state: "ready", criteria: %w[review], actions: [ { kind: "publish", description: "Made-up post" } ])
-
-    assert_equal task.id, E.next_task(seat)&.id, "an action that is not approved needs no harness that acts"
-    assert E.may_claim?(seat, :task, task: task)
-
-    approve_actions(task)
-    assert_nil E.next_task(seat)
-    assert_not E.may_claim?(seat, :task, task: task), "the seat's only candidate cannot act for the approved action"
+  # The owner approves the Finishing task's one requested action; the app
+  # then grants the builder the action lease only if it can be placed.
+  def approve(task)
+    action = Action.find_by!(task_id: task.id)
+    params = { id: action.id }
+    Leverage::Holds.open(@scenario.context, task: task, reason: "owner_approval", action_id: action.id,
+      facts: { action_id: action.id })
+    request = Leverage::Transitions::Request.new(command: "approve_action", workspace_id: task.workspace_id,
+      caller_kind: "owner", caller_id: @scenario.owner.id, key: "key-#{SecureRandom.hex(6)}",
+      request_hash: Digest::SHA256.hexdigest(params.to_json), params: params)
+    outcome = Leverage::Transitions.apply(request)
+    assert outcome.completed?, outcome.refusal&.code
+    assert_equal "approved", action.reload.state
+    task.reload
   end
 
-  test "a harness that can act is offered the same Ready task with the approved outward action" do
+  def finishing_for(seat)
+    @scenario.finishing_task(builder: seat, holder: false,
+      actions: [ { kind: "publish", description: "Made-up post", state: "requested" } ])
+  end
+
+  test "a harness that cannot act: approving the outward action grants its builder no action lease" do
+    tokens_run_work(can_act: false)
+    seat = token_builder
+    task = approve(finishing_for(seat))
+
+    assert_equal "finishing", task.state
+    assert_nil task.holder_seat_id, "the only candidate cannot act"
+  end
+
+  test "a harness that can act: approving the outward action grants its builder the action lease" do
     tokens_run_work(can_act: true)
     seat = token_builder
-    task = @scenario.task(state: "ready", criteria: %w[review], actions: [ { kind: "publish", description: "Made-up post" } ])
-    approve_actions(task)
+    task = approve(finishing_for(seat))
 
-    assert_equal task.id, E.next_task(seat)&.id
-    assert E.may_claim?(seat, :task, task: task)
+    assert_equal seat.id, task.holder_seat_id
   end
 
   test "a harness that cannot run commands: a Ready task with a build criterion is not offered, with only a review criterion it is" do

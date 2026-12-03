@@ -39,11 +39,7 @@ class OverrideClaimCompletionTest < ActionDispatch::IntegrationTest
       body: { "result" => { "result" => "failed", "reason" => "No earlier payments work." }, "tokens" => 300, "spend" => 0 })
     assert_response :ok, response.body
 
-    # The refusal reaches the builder, and the task is not held.
-    call("get_command", token: @scenario.token_for(@builder), ids: { "key" => key })
-    assert_response :ok
-    assert_response_matches_contract
-    assert_equal "refused", response.parsed_body.fetch("outcome"), response.body
+    # The claim is refused, and the task is not held.
     assert_equal "ready", @task.reload.state
     assert_nil @task.builder_seat_id
 
@@ -62,6 +58,17 @@ class OverrideClaimCompletionTest < ActionDispatch::IntegrationTest
     assert_operator Time.iso8601(shown.fetch("overridden_at")), :>=, before, "when"
     event = Event.where(workspace_id: @scenario.workspace_id, type: "check.overridden", subject_id: check.id).sole
     assert_equal [ "owner", @scenario.owner.id ], [ event.actor_kind, event.actor_id ], "the log names who"
+
+    # The builder learns of its refused claim by the key it sent, from its
+    # next read, and that returned key reads the refusal.
+    call("get_next", token: @scenario.token_for(@builder), query: { "wait" => 0 })
+    assert_response :ok
+    assert_response_matches_contract
+    assert_equal [ "command", key ], response.parsed_body.values_at("kind", "id")
+    call("get_command", token: @scenario.token_for(@builder), ids: { "key" => response.parsed_body.fetch("id") })
+    assert_response :ok
+    assert_response_matches_contract
+    assert_equal "refused", response.parsed_body.fetch("outcome"), response.body
 
     # On the seat's next request the claim completes and the seat holds it.
     call("claim_next_task", token: @scenario.token_for(@builder), key: new_key("claim-again"))

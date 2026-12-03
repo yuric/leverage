@@ -8,7 +8,7 @@ require_relative "../support/http_calls"
 # stand-in orchestrator's verdict: each attempt of the failed check carries
 # when it was queued, started and finished, the check's queue and run seconds
 # are those of its last attempt, and the builder's next reads carry the
-# reason.
+# reason. A second test times the first attempt out before the retry fails.
 class BlockedCheckTimingsTest < ActionDispatch::IntegrationTest
   include OpenapiAssertions
   include HttpCalls
@@ -21,7 +21,7 @@ class BlockedCheckTimingsTest < ActionDispatch::IntegrationTest
     @builder = @scenario.seat(role: "builder", credential: @scenario.credential(provider: "claude"))
     @orchestrator = @scenario.orchestrator(credential: @scenario.credential(provider: "codex"))
     @rule = @scenario.rule(name: "Every submit names the tests that ran", hook: "task.before_submit",
-      instruction: "The handoff note names each test the builder ran and its result.")
+      instruction: "The handoff note names each test the builder ran and its result.", run_timeout_seconds: 60)
     @task = @scenario.task(state: "working", builder: @builder)
   end
 
@@ -44,44 +44,62 @@ class BlockedCheckTimingsTest < ActionDispatch::IntegrationTest
     assert_response :ok, response.body
   end
 
-  test "a failed model check of a submit shows each attempt's queue and run time, and its reason reaches the builder" do
-    setup_seq = @scenario.workspace.reload.last_seq
-    work_done
-
+  def submit
     key = new_key("submit")
     call("submit_task", token: builder_token, key: key, ids: { "id" => @task.id },
       body: { "handoff_note" => "Done; see the evidence.", "work_reference" => "branch task-1" })
     assert_response :accepted, response.body
     assert_equal "pending", response.parsed_body.fetch("outcome")
-    sleep 0.05 # the check waits in the queue before the checker claims it
+    key
+  end
+
+  def claim_job
     call("claim_next_job", token: orchestrator_token, key: new_key("job"))
     assert_response :ok, response.body
-    job_id = response.parsed_body.dig("result", "job_id")
-    sleep 0.05 # the checker runs
+    response.parsed_body.dig("result", "job_id")
+  end
+
+  def fail_job(job_id)
     call("submit_job_result", token: orchestrator_token, key: new_key("verdict"), ids: { "id" => job_id },
       body: { "result" => { "result" => "failed", "reason" => REASON }, "tokens" => 300, "spend" => 0 })
     assert_response :ok, response.body
     assert_equal "completed", response.parsed_body.fetch("outcome")
+  end
 
-    # The reason reaches the builder: its next read and its command's answer.
+  def task_page_check
+    call("get_task", token: @owner, ids: { "id" => @task.id })
+    assert_response :ok
+    assert_response_matches_contract
+    response.parsed_body.fetch("rule_checks").sole
+  end
+
+  # The reason reaches the builder: its next read names the command by the
+  # key it sent, and that returned key reads the refusal.
+  def assert_builder_told(key)
     call("get_next", token: builder_token, query: { "wait" => 0 })
     assert_response :ok
     assert_response_matches_contract
-    assert_equal "command", response.parsed_body.fetch("kind")
-    call("get_command", token: builder_token, ids: { "key" => key })
+    assert_equal [ "command", key ], response.parsed_body.values_at("kind", "id")
+    call("get_command", token: builder_token, ids: { "key" => response.parsed_body.fetch("id") })
     assert_response :ok
     assert_response_matches_contract
     assert_equal "refused", response.parsed_body.fetch("outcome"), response.body
     assert_equal [ @rule.id, REASON ], response.parsed_body.fetch("refusal").values_at("rule_id", "reason"),
       "the builder is told which rule and why"
     assert_equal "working", @task.reload.state, "a blocked submit leaves the task with its builder"
+  end
 
-    # The check's attempts, as the task page shows them.
-    call("get_task", token: @owner, ids: { "id" => @task.id })
-    assert_response :ok
-    assert_response_matches_contract
-    page = response.parsed_body
-    shown = page.fetch("rule_checks").sole
+  test "a failed model check of a submit shows each attempt's queue and run time, and its reason reaches the builder" do
+    setup_seq = @scenario.workspace.reload.last_seq
+    work_done
+    key = submit
+    sleep 0.05 # the check waits in the queue before the checker claims it
+    job_id = claim_job
+    sleep 0.05 # the checker runs
+    fail_job(job_id)
+    assert_builder_told(key)
+
+    shown = task_page_check
     assert_equal [ @rule.id, "model", "block", "failed", REASON ],
       shown.values_at("rule_id", "checker", "on_fail", "result", "reason")
     attempts = shown.fetch("attempts")
@@ -104,5 +122,32 @@ class BlockedCheckTimingsTest < ActionDispatch::IntegrationTest
 
     assert_empty Leverage::Replay.diff(@scenario.workspace_id)
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup_seq)
+  end
+
+  test "a run timeout then a failed retry: the timed out attempt still shows when it finished" do
+    work_done
+    key = submit
+    first_job = Job.find(claim_job)
+    # The checker runs past the rule's run timeout; the next command times
+    # the job out and queues the check again as a new attempt.
+    past = Time.current - 600
+    first_job.update_columns(claimed_at: past)
+    RuleCheckAttempt.where(job_id: first_job.id).update_all(started_at: past)
+    second_id = claim_job
+    refute_equal first_job.id, second_id, "the check is queued again as a new job"
+    sleep 0.05
+    fail_job(second_id)
+    assert_builder_told(key)
+
+    first, second = task_page_check.fetch("attempts")
+    assert_equal [ 1, 2 ], [ first, second ].map { |attempt| attempt.fetch("attempt_number") }
+    [ first, second ].each do |attempt|
+      %w[queued_at started_at finished_at].each do |name|
+        refute_nil attempt.fetch(name), "attempt #{attempt.fetch("attempt_number")} #{name}"
+      end
+    end
+    assert_equal "timed_out", first_job.reload.state
+    assert_equal first_job.finished_at.utc.iso8601(6), Time.iso8601(first.fetch("finished_at")).utc.iso8601(6),
+      "the timed out attempt ends when its job did"
   end
 end
