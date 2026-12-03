@@ -218,3 +218,50 @@ again=$(figures)
 [ "$again" = "$before" ] || fail "the events restored after the second loss differ: before $before, after $again"
 step "events after the second restore: $again"
 
+
+# 7. A non-empty database migrated forward. The newest migration is rolled
+# back, so that the database stands at the schema of an earlier version
+# with its whole log in it, and then brought forward the two ways an
+# upgrade does it: in place, and by restoring a dump made at the older
+# schema over the live database.
+newest=$(C run --rm --no-deps --entrypoint "" api sh -c \
+  'ls db/migrate | sed "s/_.*//" | sort | tail -n 1' | tr -d '\r')
+[[ "$newest" =~ ^[0-9]{14}$ ]] || fail "could not read the newest migration version: $newest"
+has_newest() { query "$DATABASE" "SELECT count(*) FROM schema_migrations WHERE version = '$newest'"; }
+roll_back() {
+  C run --rm --no-deps api bin/rails db:rollback STEP=1 || fail "db:rollback exited non-zero"
+  [ "$(has_newest)" = "0" ] || fail "the newest migration $newest is still recorded after the rollback"
+}
+verify_log() {
+  C run --rm --no-deps api bin/rails leverage:verify_log || fail "leverage:verify_log failed $1"
+}
+[ "$(has_newest)" = "1" ] || fail "the restored database does not record the newest migration $newest"
+step "7. the database holds $count events; rolling back migration $newest"
+roll_back
+
+step "7a. migrating the non-empty database forward in place"
+C run --rm --no-deps api bin/rails db:migrate || fail "db:migrate exited non-zero"
+[ "$(has_newest)" = "1" ] || fail "migration $newest is not recorded after db:migrate"
+verify_log "after the in-place migration"
+migrated=$(figures)
+[ "$migrated" = "$before" ] || fail "the events changed in the migration: before $before, after $migrated"
+step "events after the in-place migration: $migrated"
+
+step "7b. rolling back again, making a dump at the older schema, and restoring it over the live database"
+roll_back
+C run --rm --no-deps backup bin/backup --once
+old_dump=$(query "$DATABASE" "SELECT file_name FROM backup_runs ORDER BY ran_at DESC, id DESC LIMIT 1")
+[[ "$old_dump" =~ ^leverage-[0-9]{8}T[0-9]{9}Z\.dump$ ]] || fail "the newest row names an unexpected file: $old_dump"
+[ "$old_dump" != "$dump" ] || fail "no new dump was made at the older schema"
+# A refusal without --replace proves the database is not empty.
+if C run --rm --no-deps backup bin/restore "/backups/$old_dump" >/dev/null 2>&1; then
+  fail "bin/restore replaced a database that holds events without --replace"
+fi
+[ "$(has_newest)" = "0" ] || fail "the refused restore changed the database"
+C run --rm --no-deps backup bin/restore "/backups/$old_dump" --replace ||
+  fail "bin/restore --replace exited non-zero on the older dump"
+[ "$(has_newest)" = "1" ] || fail "the restored database does not record migration $newest: the dump was not migrated forward"
+verify_log "after restoring the older dump"
+final=$(figures)
+[ "$final" = "$before" ] || fail "the events restored from the older dump differ: before $before, after $final"
+step "events after restoring the older dump over the live database: $final"

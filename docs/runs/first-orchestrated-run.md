@@ -152,8 +152,8 @@ Done by the orchestrator unless marked **owner**:
    Support/leverage/backups/`.
 2. Build from `main`: `scripts/build_app.sh`. Quit Leverage, move the old
    `~/Applications/Leverage.app` aside, install `dist/Leverage.app`, open it,
-   and check `/v1/health` and the roster. DEPLOY.md says the steps of an
-   upgrade are TBD, so every step taken here is logged as a manual step.
+   and check `/v1/health` and the roster. DEPLOY.md then said the steps of an
+   upgrade were TBD, so every step taken here is logged as a manual step.
 3. **Owner:** create a project named "Leverage delivery" with this brief:
    "Work on the Leverage repository. Read AGENTS.md and the task's PRD
    section first. Commit on the task's branch in the work folder; never
@@ -185,10 +185,12 @@ and `~/.leverage-run1/creator.hdr`, mode 0600, and sent with `curl -H @file`
 as DEPLOY.md requires. They are never written to the repository, a log or
 chat output.
 
-Why two seats for the orchestrator: `Leverage::AgentTasks.limit` refuses an
-Add task when the task of the seat's latest claim, a `job.claimed` included,
-was added by an agent. A single seat would lose Create tasks after its first
-job on a run task. Logged as issue I-1.
+Why two seats for the orchestrator: when the run was planned,
+`Leverage::AgentTasks.limit` refused an Add task when the task of the seat's
+latest claim, a `job.claimed` included, was added by an agent, so a single seat
+would have lost Create tasks after its first job on a run task. Logged as issue
+I-1; fixed since (the lineage read counts only `task.claimed` and
+`review.started`).
 
 ## How the run works
 
@@ -305,12 +307,12 @@ is one of: manual step, bottleneck, bug, missing rule, doc gap, tool limit.
 
 | # | When | Task | Category | What happened | What was done | Proposed fix | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| I-1 | before go | all | missing rule | An agent seat that claims a job on an agent-added task can no longer add tasks (`AgentTasks.limit`, lineage by latest claim). An orchestrator cannot both judge and create. | Two seats: a creator that never claims and an orchestrator without Create tasks. | Exempt `job.claimed` from the lineage read, or let the owner mark one seat as the run's planner. | open |
+| I-1 | before go | all | missing rule | An agent seat that claims a job on an agent-added task can no longer add tasks (`AgentTasks.limit`, lineage by latest claim). An orchestrator cannot both judge and create. | Two seats: a creator that never claims and an orchestrator without Create tasks. | Exempt `job.claimed` from the lineage read, or let the owner mark one seat as the run's planner. | fixed: `AgentTasks::CLAIMS` omits job claims (#157); test `a job claim does not cost a seat its Create tasks permission` in `api/test/engine/agent_tasks_test.rb` |
 | I-2 | before go | all | bottleneck | No agent seat may read the board, so the orchestrator cannot track progress through the interface. | Read the database read-only. | A read-only "run status" call for a seat the owner allows, or an owner-issued read token. | open |
 | I-3 | before go | all | tool limit | Claude builds run in `acceptEdits` mode and Codex builds in a `workspace-write` sandbox; neither is known to run Docker, `swift test` or `git commit` in a worktree. | Standalone clones; the orchestrator runs the checks before pushing. | Decide in the PRD what a build may run (a build command allow-list per project), so the builder and reviewer can verify. | open, confirm in H1 |
 | I-4 | before go | all | missing rule | An agent's Add task has no dependency between tasks; a created task is Ready at once. | Waves. | A "waits for" link between tasks. | open |
 | I-5 | before go | all | missing rule | An agent's Add task cannot carry outward actions, so push, pull request and merge happen outside Leverage. | The orchestrator lands each task. | Let an owner-allowed seat add tasks with outward actions that still need approval. | open |
-| I-6 | before go | upgrade | doc gap | DEPLOY.md says the steps of an upgrade are TBD. | Logged as manual steps when the upgrade runs. | Write the upgrade procedure. | open |
+| I-6 | before go | upgrade | doc gap | DEPLOY.md said the steps of an upgrade are TBD. | Logged as manual steps when the upgrade runs. | Write the upgrade procedure. | fixed: [Upgrading](../DEPLOY.md#upgrading-the-app) |
 | I-7 | run | all | bottleneck | Every PR added to CHANGELOG.md Unreleased, so each merge put the other open PRs in conflict and restarted their ~35-minute CI. | Merged main into each by hand, then with a helper script. | Changelog fragments in `changelog.d/` (#84). | fixed |
 | I-8 | run | C1, C2, B3, A5 | tool limit | Codex's `workspace-write` sandbox cannot write `.git`, run Docker or open local sockets, even in a standalone clone. | The orchestrator or a subagent verified, committed and opened each PR. | Give the runner a documented way for a sandboxed tool to commit, or keep Codex to drafts. | open |
 | I-9 | run | C2, B3, A5 | manual step | `codex exec` started in the background waited for standard input and did nothing for 30 to 60 minutes. | Restarted with `< /dev/null`. | Always close standard input when starting a tool headless. | fixed in practice |
