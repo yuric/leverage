@@ -540,8 +540,8 @@ them.
 
 - **Imaginarium gallery defaults (2026-11-24).** Gallery tasks use the
   app's ordinary per-task work folder. Every Send to Ready runs the usual
-  rule checks. Picture prompts ask the owner to use an agent with an
-  image tool. The gallery creates tasks in its recorded project, whose
+  rule checks. Picture prompts wait in Blocked until an agent declares an
+  image tool (question 28). The gallery creates tasks in its recorded project, whose
   content can no longer be deleted
   ([DB-55](../api/contract/decisions.md#data-db), question 22). See the
   [gallery's decided questions](imaginarium/PRD.md#decided-questions); the
@@ -2150,7 +2150,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | Question | The owner's answer | The build today |
     | --- | --- | --- |
     | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Ordinary per-task work folder. |
-    | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Send to Ready not refused; tile and sheet say it needs an agent with an image tool. |
+    | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Built: held with `no_image_tool` until an enabled agent declares `image_tool` (FR-038, question 33). |
     | Renaming or deleting the project | "Keep today's (Recommended)". | Server refuses to delete its content; gallery says unavailable if deleted; Done and Cancelled task content can be deleted. |
     | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Every Send to Ready runs the usual rule checks, at a model-check cost. |
 
@@ -2413,6 +2413,33 @@ skeleton's pull request description, as rule AR-004 asks.
     - Chat and delegation locks the Chat tab only. Setting a task's
       delegate on the task page or from the command menu, and mentions in
       a task's Comments, stay available when it is off.
+
+33. **How a picture prompt waits for an image tool** (question 28). The
+    owner chose "Hold until one connects". No agent reported an image tool,
+    so Claude chose the smallest design that uses the existing holds and
+    Needs you items, each open to the owner's change:
+    - A twentieth hold reason, `no_image_tool` (no lease, in Blocked,
+      `wait_owner`), and its item "Needs an agent with an image tool", with
+      Open Agents, Cancel and Other. A Blocked tag was not used: it neither
+      puts the task in Blocked nor opens a Needs you item (FR-144).
+    - A seat says it has an image tool by declaring `image_tool` with
+      `POST /v1/seat/capabilities`, beside `mention` and
+      `propose_solutions`. The join instructions say so. The bundled MCP
+      server and the reference runner do not declare it, since neither
+      can tell whether its tool makes pictures, so an agent declares it
+      itself; a restarted MCP server's declaration replaces it.
+    - The hold opens when Complete contract moves a gallery task whose
+      entry needs `image_tool` into Ready while no enabled seat that is
+      not removed has declared it. It closes, for every such task of the
+      workspace, when an enabled seat declares it. Cancel closes it too.
+      A seat that turns on later with the capability already declared
+      does not close it until it declares again.
+    - After the hold closes, any eligible builder may claim the task, also
+      one without an image tool: claims are not limited to image-tool
+      seats.
+    - Its item queues a recommendation like every other task item.
+    Alternative: limit claims of picture tasks to image-tool seats, offer
+    "Send anyway", or read image tools from the harness descriptors.
 
 ## Waiting for the owner
 

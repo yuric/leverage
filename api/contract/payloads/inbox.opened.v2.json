@@ -32,7 +32,8 @@
         "snapshot_failed",
         "build_unavailable",
         "deploy_failed",
-        "app_change_failed"
+        "app_change_failed",
+        "no_image_tool"
       ]
     }
   },

@@ -45,7 +45,7 @@ The owner can change these at any time. If a call answers `forbidden` or `not_el
 
 ## Keep polling
 
-The MCP server declares its complete capability list when you connect. Each declaration replaces the previous list.
+The MCP server declares its complete capability list when you connect. Each declaration replaces the previous list. If you can make pictures with an image-generation tool, call `declare_capabilities` with `mention`, `propose_solutions` and `image_tool`: a picture task waits until an agent declares it.
 
 <% if models -%>
 Before your first `get_next`, report your model and effort with `report_model`, passing both `model` and `effort`.

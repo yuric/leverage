@@ -20,6 +20,14 @@ class ImaginariumCatalog < ApplicationRecord
 
   def self.valid_version?(version) = version.is_a?(Integer) && version.between?(1, MAX_VERSION)
 
+  # Whether an entry of a published revision needs something beyond a
+  # coding agent, such as image_tool (FR-027).
+  def self.needs?(version, entry_id, need)
+    return false unless valid_version?(version) && entry_id.is_a?(String)
+
+    where(version: version).where("(document -> 'entries') @> ?::jsonb", [ { id: entry_id, needs: [ need ] } ].to_json).exists?
+  end
+
   def self.install_launch!
     publish_file! unless exists?(version: 1)
   end

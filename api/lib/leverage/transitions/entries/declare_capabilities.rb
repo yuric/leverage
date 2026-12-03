@@ -14,7 +14,8 @@ module Leverage
           scope = SeatCapability.where(workspace_id: @seat.workspace_id, seat_id: @seat.id)
           scope.where.not(capability: @capabilities).delete_all
           (@capabilities - scope.pluck(:capability)).each { |value| scope.create!(capability: value) }
-          ctx.emit("seat.capabilities_declared", subject: @seat, payload: { capabilities: @capabilities })
+          declared = ctx.emit("seat.capabilities_declared", subject: @seat, payload: { capabilities: @capabilities })
+          ImageTool.release(ctx, @seat, @capabilities, cause: declared)
         end
       end
     end

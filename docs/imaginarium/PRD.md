@@ -143,8 +143,9 @@ the build keeps the answers it made meanwhile, listed after each question.
   app's ordinary per-task work folder.
 - **Picture prompts with no image tool.** Decided: "Hold until one
   connects". The task waits in Blocked with a Needs you item until an
-  agent with an image tool connects. Today Send to Ready is not refused,
-  and the tile and sheet say it needs an agent with an image tool.
+  agent with an image tool connects. Built: the task enters Ready held
+  with `no_image_tool` until an enabled agent declares `image_tool`
+  (FR-038); the tile and sheet still say it needs such an agent.
 - **Renaming or deleting the project.** Decided: "Keep today's
   (Recommended)". The server refuses to delete the Imaginarium project's
   content, because nothing creates another one and the gallery could then

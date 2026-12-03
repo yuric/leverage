@@ -96,6 +96,62 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     assert_predicate check.fetch("reason"), :present?
   end
 
+  # FR-038, the owner's answer of 2026-12-03, "Hold until one connects": a
+  # picture prompt sent while no enabled agent has declared an image tool
+  # waits in Blocked with a Needs you item, and goes on when one declares it.
+  test "FR-038: a picture prompt waits in Blocked until an agent declares an image tool" do
+    other = @scenario.seat(role: "builder")
+    removed = @scenario.seat(role: "builder")
+    builder = @scenario.seat(role: "builder")
+    setup = @scenario.workspace.reload.last_seq
+    declare(other, [ "mention" ])
+    declare(removed, [ "image_tool" ])
+    call("remove_seat", token: @token, key: new_key, ids: { "id" => removed.id })
+    assert_response :ok
+    task_id = add(picture)
+    complete(task_id, picture)
+
+    assert_equal "completed", response.parsed_body.fetch("outcome")
+    task = Task.find(task_id)
+    assert_equal "ready", task.state
+    hold = Hold.find_by!(task_id: task_id, reason: "no_image_tool", closed_at: nil)
+    item = InboxItem.find_by!(hold_id: hold.id, state: "open")
+    assert_equal [ "no_image_tool", %w[open_agents cancel other] ], [ item.kind, item.choices ]
+    call("get_board", token: @token)
+    assert_response :ok
+    assert_response_matches_contract
+    card = response.parsed_body.fetch("tasks").find { |row| row.dig("task", "id") == task_id }
+    assert_equal [ true, [ "no_image_tool" ] ], card.values_at("blocked", "hold_reasons")
+
+    declare(builder, %w[mention image_tool])
+    assert hold.reload.closed_at
+    assert_equal "resolved", item.reload.state
+    refute Leverage::Holds.held?(task)
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
+  end
+
+  test "FR-038: a picture prompt goes straight to Ready when an agent has declared an image tool" do
+    general = @scenario.seat(role: "general")
+    setup = @scenario.workspace.reload.last_seq
+    declare(general, [ "image_tool" ])
+    task_id = add(picture)
+    complete(task_id, picture)
+
+    assert_equal "ready", Task.find(task_id).state
+    assert_empty Hold.where(task_id: task_id)
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
+  end
+
+  test "FR-038: a prompt that needs no image tool never waits for one" do
+    task_id = add(source)
+    complete(task_id)
+
+    assert_equal "ready", Task.find(task_id).state
+    assert_empty Hold.where(task_id: task_id)
+  end
+
   test "a workspace whose Imaginarium project lost its content before deletion was refused gets no gallery task" do
     Project.where(id: @project_id).update_all(name: nil, goal: nil, content_deleted_at: @scenario.database_now)
 
@@ -136,8 +192,20 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     response.parsed_body.fetch("result").fetch("task_id")
   end
 
-  def complete(task_id)
-    contract = source.slice("title", "details").merge("criteria" => checks, "actions" => [],
+  # A picture entry of the launch catalog, which needs an image tool.
+  def picture
+    { "title" => "Storybook pet portrait", "details" => "Paint my corgi as a picture-book hero.",
+      "imaginarium" => { "entry_id" => "storybook-pet-portrait", "catalog_version" => 1 } }
+  end
+
+  def declare(seat, capabilities)
+    call("declare_capabilities", token: @scenario.token_for(seat), key: new_key, body: { "capabilities" => capabilities })
+    assert_response :ok
+    assert_response_matches_contract
+  end
+
+  def complete(task_id, task = source)
+    contract = task.slice("title", "details").merge("criteria" => checks, "actions" => [],
       "minimum_strength_rank" => nil, "budget_cap" => nil, "work_reference" => nil)
     call("complete_contract", token: @token, key: new_key, ids: { "id" => task_id }, body: contract)
     assert_response :ok

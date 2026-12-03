@@ -423,6 +423,22 @@
       "closes": "When the helper reports a later Share on or Share off for the action done (for a share change), or a later Remove app done (for any change, Try again's teardown included), writing app.share_set or app.removed, including the done result of the request that timed out, reported late. Try again leaves it open until that result. A newer failure for the action, or a set_share or remove_app request with no progress for 120 seconds (hosted_request_timeout), replaces it (FR-180, FR-187).",
       "initial_revision": 1,
       "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
+    },
+    {
+      "item": "no_image_tool",
+      "prd_item": "Needs an agent with an image tool",
+      "about": "task",
+      "hold_reason": "no_image_tool",
+      "prd_choices": "Open Agents to connect one, or cancel. It closes on its own when an enabled agent declares `image_tool` (FR-038). Other adds a task comment.",
+      "choices": [
+        {"choice": "open_agents", "operation_id": null, "when": null, "solution": "Open Agents to connect an agent with an image tool.", "values": []},
+        {"choice": "cancel", "operation_id": "cancel_task", "when": null, "solution": "Cancel the task.", "values": []},
+        {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
+      ],
+      "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
+      "closes": "When an enabled seat declares image_tool with POST /v1/seat/capabilities, which closes every open no_image_tool hold of the workspace and resolves its item with no choice (FR-038). Cancel closes it too. Open Agents opens the roster and leaves the item open.",
+      "initial_revision": 1,
+      "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
     }
   ]
 }

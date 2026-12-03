@@ -136,7 +136,8 @@
     {"reason": "credential_signed_out", "lease_clock": "pauses", "in_blocked": true, "step": "wait_owner", "needs_you_item": "account_signed_out"},
     {"reason": "snapshot_failed", "lease_clock": "no_lease", "in_blocked": true, "step": "wait_owner", "needs_you_item": "snapshot_failed"},
     {"reason": "build_unavailable", "lease_clock": "pauses", "in_blocked": true, "step": "wait_owner", "needs_you_item": "build_unavailable"},
-    {"reason": "deploy_failed", "lease_clock": "pauses", "in_blocked": true, "step": "wait_owner", "needs_you_item": "deploy_failed"}
+    {"reason": "deploy_failed", "lease_clock": "pauses", "in_blocked": true, "step": "wait_owner", "needs_you_item": "deploy_failed"},
+    {"reason": "no_image_tool", "lease_clock": "no_lease", "in_blocked": true, "step": "wait_owner", "needs_you_item": "no_image_tool"}
   ],
   "refusals": [
     {"code": "lease_expired", "precedence": 1, "claims_only": false, "owner_only": false},
@@ -205,7 +206,8 @@
     "snapshot_failed",
     "build_unavailable",
     "deploy_failed",
-    "app_change_failed"
+    "app_change_failed",
+    "no_image_tool"
   ],
   "hooks": [
     "task.before_ready", "task.before_claim", "task.before_submit", "task.before_done",
@@ -748,7 +750,7 @@
     {"provider": "openrouter", "kind": "api_token", "provider_group": "openrouter"}
   ],
   "lists": {
-    "seat_capabilities": ["mention", "propose_solutions"],
+    "seat_capabilities": ["mention", "propose_solutions", "image_tool"],
     "delegate_clearing_reasons": ["owner_cleared", "seat_removed", "seat_disabled", "cannot_build", "gave_back", "escalated"],
     "tag_kinds": ["blocked", "warning"],
     "tag_states": ["open", "resolved"],
