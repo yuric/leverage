@@ -264,7 +264,11 @@ Response `201 Created`:
 - The grant binds `image_digest`, `action_id`, `task_id`, `workspace_id`,
   the account and the `manifest`. The hosting service deploys only that
   digest (HA-7); another image pushed with the credentials runs nowhere.
-- `new_app` is true when this grant made the app and its place.
+- `new_app` is true when this grant made the app and its place. The
+  place, the name, the task's binding and the app are one write, so a
+  call that fails takes no place and claims no name. The repository is
+  made on every grant, so one a failed call left unmade is made by the
+  next.
 
 Refusals, besides the session's: `403 budget_reached` while the budget's
 stop holds, for a new app and for a redeploy of an app already there
@@ -274,7 +278,9 @@ no app yet and the account's apps holding a place already reach its live
 apps limit (HA-18); `409 binding_mismatch`; `409 stack_changed`; `409
 app_removed` when the task's app was taken down, whose name is never
 reused, so the task cannot deploy again; `502 account_service_unavailable`
-when the limit cannot be read.
+when the limit cannot be read; `503 unavailable` with `Retry-After: 1`
+while the image with the grant's digest is being deleted (a redeploy's
+cleanup or a Waive), after which the call issues the grant.
 
 Idempotency: not idempotent. Each call issues a new grant, and a new grant
 supersedes every earlier grant of the same app: a deploy under an earlier
@@ -356,7 +362,7 @@ reports to the server at least every 30 seconds.
   | `health_check` | Calls the new version's health check path until it answers 2xx, for at most 120 seconds | Check it answers |
   | `switch` | Points the app's route at the new version | Check it answers |
   | `receipt` | Signs the receipt, and stores it with `succeeded` only while the app is still live on this deploy and its account is not locked or deleted; otherwise the deploy fails with the code of what came first | Check it answers |
-  | `cleanup` | Not reported: once the deploy has `succeeded`, about 95 seconds after the receipt, when no router uses the previous version or files any longer, the worker deletes the previous version, then its image, or a static site's previous files. A failure here is logged and leaves the deploy `succeeded` | none |
+  | `cleanup` | Not reported: once the deploy has `succeeded`, about 95 seconds after the receipt, when no router uses the previous version or files any longer, the worker deletes the previous version, then its image if no newer grant can still bring it live, or a static site's previous files once the edge has named other files for 60 seconds. A failure here, or files the edge still names, leaves the deploy `succeeded`; the hourly sweep has a teardown worker finish the cleanup | none |
 
 - `failure` is null, or `{"code": "<code>", "message": "<plain words>"}`
   once `state` is `failed`. The codes, and the cause the helper reports in
@@ -378,10 +384,17 @@ reports to the server at least every 30 seconds.
 
 - `receipt` is null until `state` is `succeeded`, and then
   [the receipt](#the-receipt).
+- No step up to and including `switch` begins more than 15 minutes after
+  `started_at`: a worker that would (one delivered late, or a retry) fails
+  the deploy with `internal` instead. A deploy already switched goes on to
+  its receipt. The helper follows a deploy for 17 minutes, so a deploy it
+  stopped following can no longer go live.
 - A deploy that is `queued` or `running` and whose `step_started_at` is
-  more than 20 minutes old has no worker left (the deploy worker stops
-  after 15 minutes, and each step sets `step_started_at`): it is read as
-  `failed` with `internal`, and a worker that starts it late does nothing.
+  more than 16 minutes old has no worker left (the deploy worker stops
+  after 15 minutes, and each step sets `step_started_at`): its own
+  account's read, or the hourly sweep if nobody reads it, fails it with
+  `internal`, and a worker that starts it late does nothing. A read of
+  another account's deploy changes nothing.
 
 A failed deploy changes nothing that was live: the live version, its route
 and its database stay (HA-11). A failed first deploy keeps the app
@@ -547,8 +560,13 @@ Request:
   version that deploy published, and its image if no live version uses
   it; the live version, its route and its database stay. When that
   deploy failed after its `switch` and so is what is live, and the app was
-  live before it, nothing goes: the answer is `200` with `removal.state`
-  `done` and the app `live`, its database kept.
+  live before it, the route and the app go back to the version that was
+  live before, only while no later deploy has switched, and then the
+  failed version goes as above; the earlier version and its database stay.
+  When it is what is live and the app was not live before it, the whole
+  app goes. A version that was ever routed to is deleted only after the
+  95 seconds a redeploy's cleanup waits for the routers, and a shared
+  site's files only once the edge has named other files for 60 seconds.
 
 Response `202 Accepted` while the removal runs, `200 OK` once it is done:
 
@@ -573,8 +591,9 @@ Idempotency: safe to repeat, and the helper repeats it every 2 seconds
 until it answers `200` with `removal.state` `done`. A removal of an app
 already `removed` answers `200 done`. Each step of a removal is safe to
 repeat. A removal still running 15 minutes after its worker was started
-(the worker's timeout) is started again by the next call, so one whose
-worker failed every attempt does not stay `removing`.
+(the worker's timeout) is started again by the next call, which the helper
+makes for 17 minutes, or by the hourly sweep, so one whose worker failed
+every attempt does not stay `removing`.
 
 ## Account service calls
 
@@ -786,7 +805,7 @@ Removes the whole app as Remove app does with `grant_id` null. Response
 `202 Accepted` while it runs, `200 OK` once it is `removed`:
 `{"app_id": "...", "state": "removing"}`. Idempotent; the account service
 repeats it until `200`, and a call 15 minutes after the removal's worker
-was started starts it again, as for Remove app.
+was started, or the hourly sweep, starts it again, as for Remove app.
 
 ### Set an account's state
 
@@ -1077,6 +1096,8 @@ it. The budget's stop leaves the store alone: live apps keep serving
 updates the store at once; a withdrawal that fails fails the call, which
 is then tried again, and a publish that fails leaves the site on the
 router. The hourly figures reconcile the whole store with the name table.
+A site's previous files are kept until the store has named other files for
+60 seconds, so the edge never serves files that are gone.
 A file from the bucket carries `Cache-Control: public, max-age=60` for
 the browser. A WAF rate rule limits each address to `WafRateLimit`
 requests in 5 minutes (1,000 by default), shared static sites and the

@@ -2911,6 +2911,20 @@ skeleton's pull request description, as rule AR-004 asks.
       Claude API token complete the step, although no agent on either may
       review the other's work.
 
+<!-- markdownlint-disable-next-line MD029 -->
+49. **How long a Hosted apps deploy may take, and how soon a stopped one
+    ends.** The PRD sets no limit. Chosen in
+    [#224](https://github.com/yuric/leverage/pull/224), the smallest
+    reversible option: no deploy step up to the switch begins 15 minutes
+    after the deploy started, the helper follows a deploy or a removal for
+    17 minutes, and a deploy whose step began 16 minutes ago is failed on
+    its owner's read. When nobody calls, the hourly figures run is the
+    automatic recovery: it fails such a deploy, and starts again a removal
+    or a cleanup whose worker stopped, so these can take up to about an
+    hour and a quarter to end. A grant for a digest whose image is being
+    deleted is refused for about a second and retried. The owner can
+    choose other limits, or a schedule of its own for the sweep.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged

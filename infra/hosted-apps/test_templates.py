@@ -696,11 +696,20 @@ class FailureAlarmsTest(unittest.TestCase):
                                "served from the previous version's prefix (README, Alarms)",
         "edge_publish_unsettled": "as edge_publish_failed: the hourly reconcile settles it",
         "deploy_cleanup_failed": "logged only: the deploy is live and signed and stays succeeded (HA-11), so a failure "
-                                 "deleting what the switch replaced is not the deploy's failure",
-        "removal_restarted": "not a failure: the next Remove app, Waive or Take down starts a removal whose worker "
-                             "failed every attempt again",
-        "deploy_stale": "the deploy is reported failed when read, 20 minutes after its step began "
-                        "(Store::DEPLOY_STALE_SECONDS); its worker had stopped",
+                                 "deleting what the switch replaced is not the deploy's failure; the hourly sweep "
+                                 "hands the cleanup to a teardown worker again (jobs.rb, sweep)",
+        "deploy_cleanup_pending": "not a failure: a shared site's previous files are kept while the edge may name them, "
+                                  "and the hourly sweep finishes the cleanup after the hourly mend",
+        "deploy_restored": "not a failure: a Waive put back the version that was live before a failed update (HA-11)",
+        "removal_restarted": "not a failure: the next Remove app, Waive or Take down, or the hourly sweep, starts a "
+                             "removal whose worker failed every attempt again",
+        "deploy_stale": "the deploy is failed 16 minutes after its step began, on its owner's read or by the hourly "
+                        "sweep (Store::DEPLOY_STALE_SECONDS); its worker had stopped, and the owner sees the "
+                        "deploy fail",
+        "edge_note_failed": "a note of what the edge was set to; an old note keeps a site's previous files longer, "
+                            "never shorter, and the next change or the hourly mend writes it again",
+        "sweep_failed": "re-raised at the end of the hourly sweep (jobs.rb, sweep), so the figures function's Errors "
+                        "alarm counts it",
         "database_close_step_failed": "the best-effort steps of closing a full database, not counted on (HA-12); "
                                       "the required steps raise into database_close_failed",
         "deploy_removal_unfinished": "re-raised out of the deploy worker (deployer.rb, finish_removal!), so the "
@@ -1387,6 +1396,23 @@ class SpendAlertsReachEmailAndSmsTest(unittest.TestCase):
 
     def test_the_alerts_topic_has_only_email_and_sms_subscriptions(self):
         self.assertEqual({"email", "https"}, set(self.subscriptions))
+
+
+class SweepTest(unittest.TestCase):
+    """The hourly figures run sweeps what no call or worker is left to end
+    (hosting/lib/hosting/jobs.rb, sweep): it starts the teardown worker,
+    so its function names that worker and its role may invoke it."""
+
+    def test_the_figures_function_names_the_teardown_worker(self):
+        service = (HERE / "service.yaml").read_text()
+        figures = "\n".join(resource_block(service, "Figures"))
+        self.assertIn("TEARDOWN_FUNCTION_NAME: leverage-hosting-teardown", figures)
+        self.assertIn("role/leverage-hosting-jobs", figures)
+
+    def test_the_jobs_role_may_invoke_the_teardown_worker(self):
+        roles = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "JobsRole") or [])
+        self.assertIn("RoleName: leverage-hosting-jobs", roles)
+        self.assertIn(":function:leverage-hosting-teardown'", roles)
 
 
 if __name__ == "__main__":
