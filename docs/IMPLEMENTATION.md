@@ -2626,7 +2626,7 @@ skeleton's pull request description, as rule AR-004 asks.
     answer 4 and in ADR 0030's fourth amendment. The owner can correct the
     wording of this record.
 
-40. **A live apps per account value set before plan features.** The plan
+42. **A live apps per account value set before plan features.** The plan
     features migration left the old setting's row unread, so a value above 1
     was dropped. *Chosen meanwhile:* a forward migration raises each Hosted
     apps count that still holds its seeded default and was never saved
