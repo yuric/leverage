@@ -269,6 +269,23 @@ public struct HelperRequestStatus: Codable, Equatable, Sendable {
     }
 }
 
+/// `HelperCredentialList`: `GET /v1/helper/credentials`, the workspace the
+/// helper's token belongs to and the id of every credential it holds.
+public struct HelperCredentialList: Codable, Equatable, Sendable {
+    public let workspaceID: UUID
+    public let credentialIDs: [UUID]
+
+    public init(workspaceID: UUID, credentialIDs: [UUID]) {
+        self.workspaceID = workspaceID
+        self.credentialIDs = credentialIDs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case workspaceID = "workspace_id"
+        case credentialIDs = "credential_ids"
+    }
+}
+
 /// `HelperNext`: `GET /v1/helper/next`; nil when there is nothing to do.
 public struct HelperNext: Codable, Equatable, Sendable {
     public let request: HelperRequest?

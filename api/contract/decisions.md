@@ -846,7 +846,8 @@ Where two inventories chose differently, the decision names the conflict.
   /v1/helper/seats/{id}/run-started`, `…/run-stopped`, `POST
   /v1/helper/credentials/{id}/limit-reached`, `…/signed-out`, `…/readings`,
   and `POST /v1/helper/requests/{id}/seat-token`; bearer helper token;
-  `Idempotency-Key`. The seat's fresh token (L560, L585): when the helper
+  `Idempotency-Key`. Since the owner's answer of 2026-12-03 also the read
+  `GET /v1/helper/credentials`, which the helper makes once at start-up. The seat's fresh token (L560, L585): when the helper
   is about to start a seat for a `start_seat` request it calls
   `…/seat-token`, and the server, in one transaction, issues a new token,
   stores only its hash in `seats.token_hash` (which ends the previous

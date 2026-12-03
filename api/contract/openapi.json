@@ -7802,6 +7802,43 @@
         }
       }
     },
+    "/v1/helper/credentials": {
+      "get": {
+        "operationId": "list_helper_credentials",
+        "summary": "Lists the ids of the workspace's credentials.",
+        "description": "The helper reads it once at start-up, before its first get_helper_next. It answers the workspace the helper's token belongs to and the id of every credentials row of that workspace, an Add still running included. The helper deletes a Keychain item or accounts folder it marked with that workspace and whose id the list does not hold, and deletes nothing when the list is empty or the read fails (the owner's answer of 2026-12-03). It writes no event.",
+        "tags": [
+          "helper"
+        ],
+        "x-leverage-caller": "helper",
+        "x-leverage-command": [
+          "read"
+        ],
+        "security": [
+          {
+            "helperBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelperCredentialList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
     "/v1/helper/requests/{id}/progress": {
       "post": {
         "operationId": "report_request_progress",
@@ -19901,6 +19938,36 @@
             },
             "progress": [],
             "updated_at": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "HelperCredentialList": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The workspace the helper's token belongs to, and the id of every credential it holds, in id order. Ids only: no name, kind, provider or secret.",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "credential_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "workspace_id",
+          "credential_ids"
+        ],
+        "examples": [
+          {
+            "workspace_id": "00000000-0000-4000-8000-000000000171",
+            "credential_ids": [
+              "00000000-0000-4000-8000-000000000172"
+            ]
           }
         ]
       },

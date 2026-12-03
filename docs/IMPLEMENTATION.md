@@ -556,7 +556,10 @@ them.
   - Local secrets the server does not list: "Yes, with guards". The helper
     deletes a Keychain item or accounts folder the server does not list at
     start-up only when the database is the same workspace and holds at
-    least one credential.
+    least one credential. Done: the helper reads `list_helper_credentials`
+    before its first request and deletes only a token or folder it
+    marked with the workspace that read answered for; an unmarked one,
+    saved before marks, is marked when listed and kept otherwise.
   - Eval results and the prompt frame: "Yes, bind them (Recommended)".
     Eval results are bound to the rendered check and approval prompt
     frame.
@@ -2039,7 +2042,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | Other folders holding secrets | `~/.ssh` and providers' own folders under home not refused; DEPLOY.md says so. | Refuse them, or accept an agent-written work reference only for owner-chosen folders (PRD change). |
     | Three give-backs in a row end the runner | Whatever the work, code 4; one task whose work reference is a link stops each app-run builder meeting it. | Count only repeats of the same task or review (alternating stuck work could spin). |
     | Released work offered back to the releasing seat | Runner-only fix; server still offers it (see [Waiting for the owner](#waiting-for-the-owner)). | Eligibility stops offering it (PRD change). |
-    | Rolling back an Add whose result may have reached the server | Helper removes what the Add saved; if the server took it, the credential is listed without its secret and Verify shows it. | Keep the secret; start-up reconcile deletes local secrets the server does not list. |
+    | Rolling back an Add whose result may have reached the server | Helper removes what the Add saved; if the server took it, the credential is listed without its secret and Verify shows it. The start-up sweep the owner chose on 2026-12-03 also deletes what a rollback left. | Keep the secret; start-up reconcile deletes local secrets the server does not list. |
     | Usage figure that cannot be believed (negative, fractional, not finite, above 9e15) | Reads as 0 tokens: answer kept, run cost under-reported. | Treat as a failed tool run. |
     | Two new start-up screens | "Leverage could not use its folder" and "Leverage's database needs its password back"; server-failed sentence names `logs/app.log`; PRD names no copy. | Write the copy into a PRD first, or reuse the server-failed screen. |
     | Names for another support folder | `leverage-app-<8 hex>`, `owner-session-<8 hex>` from an FNV-1a hash of the path; `LEVERAGE_COMPOSE_PROJECT` still wins. | Refuse to start with `LEVERAGE_SUPPORT_DIR` set and no `LEVERAGE_COMPOSE_PROJECT`. |

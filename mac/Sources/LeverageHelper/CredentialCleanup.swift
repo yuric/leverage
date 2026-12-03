@@ -11,6 +11,9 @@ struct CredentialCleanup: Sendable {
     let log: Log
     /// Which add last began for each credential.
     var adds = LatestAdds()
+    /// The workspace the server answered for at start-up; what is saved
+    /// once it is known is marked with it.
+    var workspace = HelperWorkspace()
 
     /// Notes that an add of the request's credential begins, before it
     /// saves anything.
@@ -88,10 +91,29 @@ struct CredentialCleanup: Sendable {
         let folder = try folders.createFresh(for: credentialID)
         do {
             try identity(of: folder).write(to: marker(in: folder), options: .atomic)
-            return folder
         } catch {
             folders.remove(for: credentialID)
             throw error
+        }
+        if let workspaceID = workspace.id {
+            do {
+                try folders.markWorkspace(workspaceID, for: credentialID)
+            } catch {
+                // Unmarked, the folder is only ever kept by the start-up sweep.
+                log.warning("could not mark the settings folder of credential \(credentialID.contractString) with its workspace")
+            }
+        }
+        return folder
+    }
+
+    /// Marks the token an add just saved with the workspace, once known.
+    func tokenSaved(_ credentialID: UUID) {
+        guard let workspaceID = workspace.id else { return }
+        do {
+            try vault.mark(credentialID: credentialID, workspaceID: workspaceID)
+        } catch {
+            // Unmarked, the token is only ever kept by the start-up sweep.
+            log.warning("could not mark the saved token of credential \(credentialID.contractString) with its workspace")
         }
     }
 
@@ -108,6 +130,17 @@ struct CredentialCleanup: Sendable {
         }
         return Data("\(device):\(inode)\n".utf8)
     }
+}
+
+/// The workspace the server answered for at start-up, set once
+/// (`StartupCredentialSweep`); nil until then, or when its read failed.
+final class HelperWorkspace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: UUID?
+
+    var id: UUID? { lock.withLock { stored } }
+
+    func set(_ id: UUID) { lock.withLock { stored = id } }
 }
 
 /// Which add request last began for each credential, so that an earlier
