@@ -2927,18 +2927,33 @@ skeleton's pull request description, as rule AR-004 asks.
     deadline on its monotonic clock from the attempt's start, so setting
     the Mac's clock does not move it. An answer that is not about the call
     itself, such as the API's `503` while its release permit has lapsed,
-    sends the call again under the same key until the deadline. A run
-    stopped by a limit or a sign-out is left to the helper's report. A
-    refused task request still posts its reply. Cost stays a separate
+    sends the call again under the same key until the deadline. A failure
+    whose answer cannot be read is settled by the server's record, and
+    sent again under its key if the server never took it. The start of
+    an attempt is sent again under its key for at most ten minutes from
+    its first send, so a start whose answers are lost never holds the
+    seat. A run stopped by a limit or a sign-out is left to the helper's
+    report. A refused task request, such as `add_task_limit`, still posts
+    its reply, and the join instructions say so. Cost stays a separate
     call, sent after the attempt's ending, and sent again later under its
-    key while the runner runs if the server has not taken it; a report
-    still unsent when the runner exits is lost, as before. One window
-    stays open without a contract change, because a task request names the
-    mention and not the attempt: a request the runner gave up on at the
-    deadline that the API still runs later, after Ask again and a new
-    attempt have started, is checked against the new attempt, so it can
-    make the task from the earlier proposal and use up the owner's
-    request. Released builds: beta.3 to
+    key if the server has not taken it. A report not taken is also kept
+    in a file of its own under the support folder (ids, key and usage, no
+    secret), so that the seat's next run sends it when the runner exits
+    first, for instance when the account stops during a cost outage.
+    Decided in the pull request: a task request names its attempt
+    (`attempt_id` in `CreateTaskRequest`, DB-59), and the API takes it
+    only while that attempt is open, under the workspace lock, so a
+    request the runner gave up on at the deadline that the API runs after
+    Ask again started a new attempt is refused, never used for the new
+    one. A request that names no attempt, from an older client or an
+    agent that does not send it, is still checked against whichever
+    attempt is open, so that window stays open for them. For the owner
+    to accept: FR-128 says the seat fails the attempt when its task
+    request was refused, but the runner and the join instructions post
+    the reply without the task. The proposed sentence: "A task request
+    the API refuses, such as `add_task_limit`, does not end the attempt:
+    the seat still posts its reply, without the task. A task request
+    rejected as invalid or not taken ends it as failed." Released builds: beta.3 to
     beta.6 read `ending` as replied, timed_out or interrupted only. If one
     of them were given a `failed` ending, its whole owner chat read, or the
     whole task page read holding that mention, would fail to decode, not
