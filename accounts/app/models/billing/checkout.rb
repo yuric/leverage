@@ -64,18 +64,19 @@ module Billing
       end
 
       # Cancel of one attempt, named by its id: expires its session while it
-      # is the owner's open attempt. An attempt a newer Checkout replaced,
-      # and a request another call is sending, are left alone: they are
-      # the owner's later choice.
+      # is open, which makes it the owner's open attempt. An attempt a newer
+      # Checkout replaced is already closed, and a request another call is
+      # sending is left alone: both are the owner's later choice. Returns
+      # the attempt as it now is, expired or complete, or nil when the
+      # owner has none of that id.
       def cancel_attempt(user, id)
-        return unless id
-
         user.with_lock do
-          attempt = CheckoutAttempt.open_for(user)
-          next unless attempt&.id == id
-
-          settle(attempt)
-          expire(attempt) if attempt.status == "open"
+          attempt = CheckoutAttempt.current_environment.find_by(user: user, id: id)
+          if attempt&.status == "open"
+            settle(attempt)
+            expire(attempt) if attempt.status == "open"
+          end
+          attempt
         end
       end
 

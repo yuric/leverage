@@ -1,9 +1,11 @@
 require "test_helper"
 
 # The Checkout attempt id (FR-010, FR-011): Checkout answers the id of the
-# attempt it opened or reopened, and the status read and Cancel take it,
-# so a waiting sheet reads and ends only its own Checkout. A call without
-# the id keeps the earlier behaviour, for Mac builds that send none.
+# attempt it opened or reopened, the status read takes it, and Cancel of
+# one attempt is a route of its own, DELETE /subscription/checkout/:attempt,
+# so a waiting sheet reads and ends only its own Checkout, and a server
+# without the route answers 404 instead of ending another. The unscoped
+# DELETE stays for released Mac builds.
 class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
   include StripeStub
 
@@ -28,9 +30,13 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     response.parsed_body.fetch("checkout")
   end
 
+  # The scoped Cancel's answer: the attempt as it now is, or nil on 404.
   def cancel(attempt, token: @token)
-    delete "/subscription/checkout", params: { attempt: attempt }, headers: auth(token)
-    assert_response :no_content
+    delete "/subscription/checkout/#{attempt}", headers: auth(token)
+    return assert_response(:not_found) && nil if response.status == 404
+
+    assert_response :ok
+    response.parsed_body.fetch("checkout")
   end
 
   def attempt(user: @user, plan: "plus", status: "open", expires_at: 1.hour.from_now.change(usec: 0), session: "cs_test_#{SecureRandom.hex(4)}")
@@ -103,10 +109,25 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     stripe_sessions
     opened = choose("plus")
 
-    cancel(opened.fetch("id"))
+    answer = cancel(opened.fetch("id"))
 
+    assert_equal({ "id" => opened.fetch("id"), "plan" => "plus", "expires_at" => opened.fetch("expires_at"), "status" => "expired" }, answer)
     assert_equal "expired", CheckoutAttempt.sole.status
     assert_equal "expired", stripe_sessions.created.fetch("cs_test_1").fetch(:status)
+    assert_equal "expired", cancel(opened.fetch("id")).fetch("status"), "a second Cancel confirms the expiry again"
+  end
+
+  test "Cancel of an attempt paid before it could expire answers complete, and the payment is kept" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions
+    opened = choose("plus")
+    stripe_sessions.complete("cs_test_1", subscription: "sub_test_1")
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
+
+    assert_equal "complete", cancel(opened.fetch("id")).fetch("status")
+    assert_equal "complete", CheckoutAttempt.sole.status
+    assert_equal "plus", Subscription.for(@user).plan
+    assert_not_requested :post, %r{/checkout/sessions/cs_test_1/expire}
   end
 
   test "Cancel with the id of an attempt a newer Checkout replaced leaves the newer one open, here and at Stripe" do
@@ -117,7 +138,7 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     before = rows
     WebMock::RequestRegistry.instance.reset!
 
-    cancel(first.fetch("id"))
+    assert_equal "expired", cancel(first.fetch("id")).fetch("status")
 
     assert_equal before, rows
     assert_equal %w[expired open], stripe_sessions.created.values.pluck(:status)
@@ -134,22 +155,47 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     request = CheckoutRequest.sole
     sent = stripe_sessions.sent.size
 
-    cancel(first.fetch("id"))
+    assert_equal "expired", cancel(first.fetch("id")).fetch("status")
 
     assert_equal request, CheckoutRequest.sole
     assert_equal sent, stripe_sessions.sent.size
   end
 
-  test "Cancel with an id of another account's attempt, or an unknown one, ends nothing" do
+  test "Cancel of another account's attempt, or an unknown one, answers 404 and ends nothing" do
     other = User.create!(email_address: "other@example.test", password: "example secure passphrase", verified_at: Time.current)
     theirs = attempt(user: other, session: "cs_test_theirs")
     mine = attempt(plan: "pro", session: "cs_test_mine")
     before = rows
 
-    [theirs.id, mine.id + 1000, "not-a-number", ""].each { |id| cancel(id) }
+    [theirs.id, mine.id + 1000, "not-a-number"].each do |id|
+      assert_nil cancel(id), id.inspect
+      assert_equal({ "error" => "There is no such Checkout." }, response.parsed_body)
+    end
 
     assert_equal before, rows
     assert_not_requested :any, /api\.stripe\.com/
+  end
+
+  test "the unscoped Cancel ignores an attempt in its query, as it did before the scoped route" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions
+    first = choose("plus")
+    choose("pro")
+
+    delete "/subscription/checkout", params: { attempt: first.fetch("id") }, headers: auth
+    assert_response :no_content
+
+    assert_equal %w[expired expired], CheckoutAttempt.order(:id).pluck(:status)
+  end
+
+  test "a row with no expiry is read by its id: a closed one from the row, an open one from Stripe" do
+    closed = attempt(status: "expired", expires_at: nil)
+    open = attempt(status: "open", expires_at: nil, session: "cs_test_noexpiry")
+    retrieve = stub_stripe(:get, "/checkout/sessions/cs_test_noexpiry", checkout_object("cs_test_noexpiry", status: "open"))
+
+    assert_equal({ "id" => closed.id.to_s, "plan" => "plus", "expires_at" => nil, "status" => "expired" }, read(closed.id))
+    assert_equal "open", read(open.id).fetch("status")
+    assert_requested retrieve, times: 1
   end
 
   test "Cancel without an id still expires the owner's open Checkout, as older Mac builds expect" do

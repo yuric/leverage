@@ -550,6 +550,53 @@ struct SubscriptionPageModelTests {
         #expect(rig.service.cancelled.value == [Self.attempt("7"), Self.attempt("10")])
     }
 
+    @Test("Cancel answered complete keeps the sheet waiting for the plan, which the next poll confirms")
+    func cancelAnsweredComplete() async throws {
+        let rig = Rig()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("7") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.cancelAnswer.value = .complete
+        rig.service.checkoutStatusAnswer.value = { _ in .complete }
+        rig.service.answer.value = .failure(SubscriptionServiceError.unreachable)
+        await rig.page.cancelCheckout()
+        #expect(rig.page.sheet == .waiting(.plus), "paid, so not closed, though the read after it failed")
+        #expect(rig.page.failure == nil && !rig.page.canRetry)
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        let wait = Task { await rig.page.waitForPayment() }
+        try #require(await ShellFixtures.eventually { rig.page.sheet == .subscribed(.plus) })
+        await wait.value
+    }
+
+    @Test("Cancel the service cannot confirm keeps the sheet waiting, with the failure and Try again")
+    func cancelUnconfirmed() async {
+        let rig = Rig()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("7") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.cancelFailure.value = SubscriptionServiceError.invalidResponse
+        await rig.page.cancelCheckout()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == .invalidResponse && rig.page.canRetry)
+        #expect(rig.service.cancelled.value == [Self.attempt("7")])
+        rig.service.cancelFailure.value = nil
+        await rig.page.retry()
+        #expect(rig.page.sheet == nil)
+        #expect(rig.service.cancelled.value == [Self.attempt("7"), Self.attempt("7")])
+    }
+
+    @Test("Cancel answered open, which the service never confirms as ended, is not taken for an expiry")
+    func cancelAnsweredOpen() async {
+        let rig = Rig()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("7") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.cancelAnswer.value = .open
+        await rig.page.cancelCheckout()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == .invalidResponse && rig.page.canRetry)
+    }
+
     @Test("a Checkout with an attempt id and no expiry is still read, and closes once it expired")
     func attemptWithoutExpiry() async {
         let rig = Rig()

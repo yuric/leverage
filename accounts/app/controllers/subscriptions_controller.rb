@@ -84,20 +84,29 @@ class SubscriptionsController < ActionController::API
       matches = CheckoutAttempt.current_environment.where(user: @user, plan: plan, expires_at: expires_at).limit(2).to_a
       attempt = matches.sole if matches.one?
     end
-    render json: { checkout: attempt && { id: attempt.id.to_s, plan: attempt.plan, expires_at: attempt.expires_at.utc.iso8601,
-      status: checkout_status(attempt) } }
+    render json: { checkout: attempt && described(attempt, checkout_status(attempt)) }
   end
 
-  # Cancel. With the id Checkout answered, it expires that attempt's
-  # session only while it is the open one, so a waiting sheet never ends a
-  # newer Checkout; an older build sends no id and expires whichever is open.
+  # Cancel of released Mac builds: expires whichever session is open.
   def destroy_checkout
-    if params.key?(:attempt)
-      Billing::Checkout.cancel_attempt(@user, named_attempt&.id)
-    else
-      Billing::Checkout.cancel(@user)
-    end
+    Billing::Checkout.cancel(@user)
     head :no_content
+  end
+
+  # Cancel of one attempt, named by the id Checkout answered (FR-010). It
+  # expires that attempt's session while it is the open one, so a waiting
+  # sheet never ends a newer Checkout, and answers what became of it:
+  # expired, or complete when a payment won the race. A server without
+  # this route answers 404, as it does an attempt this account has no row
+  # for, and the app then cannot confirm the Cancel.
+  def cancel_checkout_attempt
+    attempt = named_attempt
+    return problem("There is no such Checkout.", :not_found) unless attempt
+
+    attempt = Billing::Checkout.cancel_attempt(@user, attempt.id)
+    return problem("There is no such Checkout.", :not_found) unless attempt
+
+    render json: { checkout: described(attempt, attempt.status) }
   end
 
   def create_portal
@@ -124,6 +133,10 @@ class SubscriptionsController < ActionController::API
     next_payment ? shown.merge(next_payment: next_payment) : shown
   end
 
+  def described(attempt, status)
+    { id: attempt.id.to_s, plan: attempt.plan, expires_at: attempt.expires_at&.utc&.iso8601, status: status }
+  end
+
   # The account's attempt the `attempt` parameter names, or nil.
   def named_attempt
     id = params[:attempt]
@@ -133,7 +146,8 @@ class SubscriptionsController < ActionController::API
   end
 
   def checkout_status(attempt)
-    return attempt.status unless attempt.status == "open" && attempt.stripe_session_id && attempt.expires_at <= Time.current
+    return attempt.status unless attempt.status == "open" && attempt.stripe_session_id
+    return attempt.status if attempt.expires_at && attempt.expires_at > Time.current
 
     Billing.client.v1.checkout.sessions.retrieve(attempt.stripe_session_id).status
   end

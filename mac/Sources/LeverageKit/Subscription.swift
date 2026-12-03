@@ -540,9 +540,11 @@ public protocol SubscriptionServiceClient: Sendable {
     /// Opens Checkout for `plan`, or the owner's open session for it (FR-011).
     func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout
     /// Expires `checkout`'s session while it is the owner's open Checkout
-    /// (FR-010), so a newer Checkout is never ended. With no attempt id to
-    /// name it by, the service expires whichever session is open.
-    func cancelCheckout(_ checkout: SubscriptionCheckout?) async throws
+    /// (FR-010), so a newer Checkout is never ended, and answers what became
+    /// of it: `expired`, or `complete` when a payment won the race. A Cancel
+    /// the service cannot confirm throws. With no attempt id to name it by,
+    /// the service expires whichever session is open, answered as `expired`.
+    func cancelCheckout(_ checkout: SubscriptionCheckout?) async throws -> SubscriptionCheckoutStatus
     /// Whether `checkout`, named by its attempt id, or else by the plan and
     /// expiry the service gave it, is still open (FR-010). Reads and changes
     /// nothing, so it never ends another Checkout. Nil when the service
@@ -581,7 +583,9 @@ public struct NoSubscriptionService: SubscriptionServiceClient {
         throw SubscriptionServiceError.notSetUp
     }
 
-    public func cancelCheckout(_ checkout: SubscriptionCheckout?) async throws { throw SubscriptionServiceError.notSetUp }
+    public func cancelCheckout(_ checkout: SubscriptionCheckout?) async throws -> SubscriptionCheckoutStatus {
+        throw SubscriptionServiceError.notSetUp
+    }
 
     public func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
         throw SubscriptionServiceError.notSetUp

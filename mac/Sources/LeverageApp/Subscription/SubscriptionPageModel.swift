@@ -239,16 +239,19 @@ final class SubscriptionPageModel {
     }
 
     /// Cancel while waiting expires the sheet's own Checkout, so nothing is
-    /// charged, and closes the sheet (FR-010). It names that Checkout, so a
-    /// newer one opened elsewhere stays open. A payment that went through
-    /// first is kept, and shown.
+    /// charged, and closes the sheet once the service confirms the expiry
+    /// (FR-010). It names that Checkout, so a newer one opened elsewhere
+    /// stays open. When a payment won the race the sheet keeps waiting, and
+    /// the poll shows the plan. A Cancel the service cannot confirm keeps
+    /// the sheet, with the failure and Try again.
     func cancelCheckout() async {
         guard case .waiting = sheet, !isWorking else { return }
         isWorking = true
         defer { isWorking = false }
         clearFailure()
+        let outcome: SubscriptionCheckoutStatus
         do {
-            try await service.cancelCheckout(waitingCheckout)
+            outcome = try await service.cancelCheckout(waitingCheckout)
         } catch {
             // A payment shown meanwhile has moved the sheet on: nothing is
             // left for Try again to cancel.
@@ -257,9 +260,17 @@ final class SubscriptionPageModel {
             return
         }
         guard case .waiting = sheet else { return }
-        sheet = nil
-        await subscription.refresh()
-        if let plan = subscription.currentPlan { sheet = .subscribed(plan) }
+        switch outcome {
+        case .expired:
+            sheet = nil
+            await subscription.refresh()
+            if let plan = subscription.currentPlan { sheet = .subscribed(plan) }
+        case .complete:
+            await subscription.refresh()
+            noteSubscription()
+        case .open:
+            fail(SubscriptionServiceError.invalidResponse, retry: .cancelCheckout)
+        }
     }
 
     /// While Checkout is open, checks on it every `pollInterval` until the
@@ -291,8 +302,9 @@ final class SubscriptionPageModel {
     /// | a Cancel or Open checkout again is under way      | is left to that call                     |
     /// | its Checkout has no attempt id and no expiry, so  | waits for the payment or Cancel          |
     /// |   cannot be named                                 |                                          |
-    /// | Cancel works                                      | closes, or "You're on [plan]"            |
-    /// | Cancel fails                                      | keeps waiting, the failure and Try again |
+    /// | Cancel confirms the expiry                        | closes, or "You're on [plan]"            |
+    /// | Cancel finds the Checkout paid                    | keeps waiting for the plan               |
+    /// | Cancel fails or cannot be confirmed               | keeps waiting, the failure and Try again |
     /// | a payment shows while a Cancel is under way       | "You're on [plan]"; the Cancel's answer, |
     /// |                                                   |   failure or not, is then dropped        |
     ///

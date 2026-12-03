@@ -21,6 +21,7 @@ Rails.application.routes.draw do
   get "/subscription/checkout", to: "subscriptions#checkout"
   post "/subscription/checkout", to: "subscriptions#create_checkout"
   delete "/subscription/checkout", to: "subscriptions#destroy_checkout"
+  delete "/subscription/checkout/:attempt", to: "subscriptions#cancel_checkout_attempt"
   post "/subscription/portal", to: "subscriptions#create_portal"
   get "/subscription/receipts", to: "subscriptions#receipts"
   post "/subscription/plan", to: "subscriptions#change_plan"

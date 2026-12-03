@@ -85,7 +85,7 @@ struct SubscriptionTests {
         #expect(try await service.plans() == .empty)
         #expect(!service.isAvailable)
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.openCheckout(for: .plus) }
-        await #expect(throws: SubscriptionServiceError.notSetUp) { try await service.cancelCheckout(nil) }
+        await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.cancelCheckout(nil) }
         await #expect(throws: SubscriptionServiceError.notSetUp) {
             _ = try await service.checkoutStatus(of: SubscriptionCheckout(
                 url: URL(string: "https://checkout.stripe.com/c/pay/cs_test_plus")!, plan: .plus, expiresAt: .now))

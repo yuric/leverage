@@ -56,49 +56,36 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         let body = try JSONEncoder().encode(["plan": plan.key])
         let data = try await request("POST", path: "subscription/checkout", status: 201, body: body, conflict: .alreadySubscribed)
         let checkout = try decode(Answer.self, from: data).checkout
-        guard checkout.plan == plan, checkout.id?.isEmpty != true else { throw SubscriptionServiceError.invalidResponse }
+        guard checkout.plan == plan, checkout.id.map(Self.isAttemptID) ?? true else {
+            throw SubscriptionServiceError.invalidResponse
+        }
         return SubscriptionCheckout(
             url: try Self.page(checkout.url), plan: checkout.plan, expiresAt: checkout.expiresAt, attempt: checkout.id)
     }
 
-    /// A DELETE of subscription/checkout, naming the attempt when the
-    /// service gave it an id.
-    public func cancelCheckout(_ checkout: SubscriptionCheckout?) async throws {
-        _ = try await request("DELETE", path: "subscription/checkout", status: 204, query: Self.naming(checkout?.attempt))
+    /// Cancel of the attempt the service gave an id: a DELETE of
+    /// subscription/checkout/<id>, a route of its own, so a service without
+    /// it answers 404 and ends nothing. That 404, and any answer that is not
+    /// this attempt expired or paid, cannot confirm the Cancel and throws;
+    /// it never falls back to the DELETE that ends whichever session is
+    /// open. Only a Checkout with no id, from a service that gives none,
+    /// uses that DELETE.
+    public func cancelCheckout(_ checkout: SubscriptionCheckout?) async throws -> SubscriptionCheckoutStatus {
+        guard let attempt = checkout?.attempt else {
+            _ = try await request("DELETE", path: "subscription/checkout", status: 204)
+            return .expired
+        }
+        let data = try await request("DELETE", path: "subscription/checkout/\(attempt)", status: 200)
+        guard let answer = try decode(CheckoutAnswer.self, from: data).checkout, answer.id == attempt,
+              answer.plan == checkout?.plan, let status = SubscriptionCheckoutStatus(rawValue: answer.status), status != .open
+        else { throw SubscriptionServiceError.invalidResponse }
+        return status
     }
 
     /// A GET of subscription/checkout naming the attempt by its id, or, from
     /// a service that gave none, by the plan and expiry it answered Checkout
     /// with. An answer about another Checkout is not understood.
     public func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
-        struct Answer: Decodable {
-            struct Checkout: Decodable {
-                let id: String?
-                let plan: SubscriptionPlan
-                let expiresAt: Date
-                let status: String
-
-                enum CodingKeys: String, CodingKey {
-                    case id, plan, status
-                    case expiresAt = "expires_at"
-                }
-            }
-
-            /// Null when the service cannot name such a Checkout; the field
-            /// itself must be there.
-            let checkout: Checkout?
-
-            enum CodingKeys: String, CodingKey { case checkout }
-
-            init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                guard container.contains(.checkout) else {
-                    throw DecodingError.keyNotFound(
-                        CodingKeys.checkout, .init(codingPath: [], debugDescription: "no checkout"))
-                }
-                checkout = try container.decodeIfPresent(Checkout.self, forKey: .checkout)
-            }
-        }
         let query: [URLQueryItem]
         if let attempt = checkout.attempt {
             query = Self.naming(attempt)
@@ -111,16 +98,54 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
             throw SubscriptionServiceError.invalidResponse
         }
         let data = try await request("GET", path: "subscription/checkout", status: 200, query: query)
-        guard let answer = try decode(Answer.self, from: data).checkout else { return nil }
-        let same = checkout.attempt.map { answer.id == $0 } ?? (answer.expiresAt == checkout.expiresAt)
+        guard let answer = try decode(CheckoutAnswer.self, from: data).checkout else { return nil }
+        let same = checkout.attempt.map { answer.id == $0 } ?? (answer.expiresAt != nil && answer.expiresAt == checkout.expiresAt)
         guard same, answer.plan == checkout.plan, let status = SubscriptionCheckoutStatus(rawValue: answer.status)
         else { throw SubscriptionServiceError.invalidResponse }
         return status
     }
 
+    /// An attempt id goes into a path: letters, digits, `-` and `_` only.
+    private static func isAttemptID(_ id: String) -> Bool {
+        !id.isEmpty && id.unicodeScalars.allSatisfy {
+            ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_"
+        }
+    }
+
     /// The query that names a Checkout attempt by its id, or none.
     private static func naming(_ attempt: String?) -> [URLQueryItem] {
         attempt.map { [URLQueryItem(name: "attempt", value: $0)] } ?? []
+    }
+
+    /// The service's answer about one Checkout attempt: its status read and
+    /// its Cancel. The attempt may have no expiry.
+    private struct CheckoutAnswer: Decodable {
+        struct Checkout: Decodable {
+            let id: String?
+            let plan: SubscriptionPlan
+            let expiresAt: Date?
+            let status: String
+
+            enum CodingKeys: String, CodingKey {
+                case id, plan, status
+                case expiresAt = "expires_at"
+            }
+        }
+
+        /// Null when the service cannot name such a Checkout; the field
+        /// itself must be there.
+        let checkout: Checkout?
+
+        enum CodingKeys: String, CodingKey { case checkout }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            guard container.contains(.checkout) else {
+                throw DecodingError.keyNotFound(
+                    CodingKeys.checkout, .init(codingPath: [], debugDescription: "no checkout"))
+            }
+            checkout = try container.decodeIfPresent(Checkout.self, forKey: .checkout)
+        }
     }
 
     public func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {
