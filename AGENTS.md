@@ -160,8 +160,11 @@ action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
 local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
 service and records a signed receipt; the task page's Live app card shows
-the app, Share and Remove app. Everything is tested against stand-ins;
-nothing has run on AWS ([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)).
+the app, Share and Remove app. Everything is tested against stand-ins,
+and the hosting service has not run on AWS
+([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)). The spike ran in the
+apps member account
+([its status](docs/IMPLEMENTATION.md#hosted-apps-what-waits-for-the-owner)).
 The twelve gates set before the first Hosted apps deploy are closed, except
 what only the spike can prove
 ([docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)).
@@ -492,6 +495,7 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 node --test infra/hosted-apps/test_viewer_function.mjs  # the CloudFront viewer function, from service.yaml
+node --test accounts/test/javascript/admin_confirm_email_test.mjs  # the admin Delete confirmation's typed-email guard
 python3 -I infra/hosted-apps/test_templates.py       # what CloudFormation refuses in the Hosted apps templates
 python3 -I infra/hosted-apps/test_check_guardrails.py  # check-guardrails.sh against a stand-in aws
 python3 -I infra/accounts/test_templates.py          # the account service's alarms and HTTP redirect
