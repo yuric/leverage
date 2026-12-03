@@ -211,9 +211,10 @@ struct SetupGuideTests {
     func sheetHides() async {
         let setup = await Points.checklist([Points.claude])
         let navigator = Navigator()
-        setup.isSheetOpen = true
+        let sheet = UUID()
+        setup.presenter(sheet, isOpen: true)
         #expect(SetupGuide.visibleNote(setup, navigator: navigator) == nil)
-        setup.isSheetOpen = false
+        setup.presenter(sheet, isOpen: false)
         #expect(SetupGuide.visibleNote(setup, navigator: navigator) != nil)
     }
 

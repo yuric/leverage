@@ -1,8 +1,13 @@
 class SessionsController < ApplicationController
+  # A visit to a private app (HostingGatesController) arrives as a signed
+  # gate parameter, which the form carries back.
   def new
+    @gate = params[:gate] if GateVisit.read(params[:gate])
   end
 
   def create
+    visit = GateVisit.read(params[:gate])
+    @gate = params[:gate] if visit
     input = account_fields(:session, :email_address, :password)
     kind = native_request? ? "native" : "browser"
     user = token = nil
@@ -16,14 +21,18 @@ class SessionsController < ApplicationController
     if native_request?
       render json: { token: token, user: user.public_identity }, status: :created
     else
-      gate = HostingGatesController.pending_visit(session[:gate])
       current_session&.destroy!
       reset_session
       session[:credential] = token
-      # A visit to a private app in the last 5 minutes returns to the gate,
-      # which checks it again.
-      if gate
-        return redirect_to hosting_gate_path(params: { host: gate["host"], return: gate["return"] }), status: :see_other
+      # A visit to a private app accepted within 5 minutes goes on to the gate,
+      # which checks it again. The page's form-action stays 'self' and a browser
+      # that enforces it checks every redirect of the POST, so the POST is
+      # answered with this service's own page, which then starts a new
+      # navigation to the gate (a refresh, with a link for a browser that does
+      # not follow it). The cutoff is the time of sign-in.
+      if visit
+        @gate_path = hosting_gate_path(params: { host: visit["host"], return: visit["return"] })
+        return render :continue
       end
       redirect_to account_path, status: :see_other
     end

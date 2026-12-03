@@ -146,6 +146,20 @@ length: 1130
 
 """
 
+    /// The stand-in server's port, once its port file holds a whole number. A port file
+    /// that exists but is still empty has not been written yet.
+    /// `notWritten` runs after each look that found no port yet.
+    static func port(in folder: URL, notWritten: () -> Void = {}) async -> Int? {
+        let file = folder.appendingPathComponent("port")
+        var port: Int?
+        _ = await ShellFixtures.eventually {
+            port = (try? String(contentsOf: file, encoding: .utf8)).flatMap { Int($0) }
+            if port == nil { notWritten() }
+            return port != nil
+        }
+        return port
+    }
+
     func load(in folder: URL) async throws -> SUAppcastItem {
         let app = folder.appendingPathComponent("Test.app")
         let contents = app.appendingPathComponent("Contents")
@@ -157,10 +171,13 @@ length: 1130
         server.currentDirectoryURL = folder
         server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         server.arguments = ["-I", "-c", """
+        import os
         from http.server import SimpleHTTPRequestHandler, HTTPServer
         from pathlib import Path
         with HTTPServer(('127.0.0.1', 0), SimpleHTTPRequestHandler) as server:
-            Path('port').write_text(str(server.server_port))
+            # Write, then rename: the port file never appears empty or half written.
+            Path('port.partial').write_text(str(server.server_port))
+            os.replace('port.partial', 'port')
             server.serve_forever()
         """]
         server.standardError = FileHandle.nullDevice
@@ -169,9 +186,7 @@ length: 1130
             if server.isRunning { server.terminate() }
             server.waitUntilExit()
         }
-        let portFile = folder.appendingPathComponent("port")
-        try #require(await ShellFixtures.eventually { FileManager.default.fileExists(atPath: portFile.path) })
-        let port = try #require(Int(String(contentsOf: portFile, encoding: .utf8)))
+        let port = try #require(await Self.port(in: folder))
         let info: [String: Any] = [
             "CFBundleIdentifier": "test.leverage.update." + UUID().uuidString, "CFBundleVersion": "1",
             "CFBundlePackageType": "APPL", "CFBundleName": "Leverage Test", "SUFeedURL": "http://127.0.0.1:\(port)/test.xml",
@@ -386,6 +401,23 @@ extension AppUpdateInstallerTests {
         #expect(rig.opened.value.first?.path.contains("/v0.1.0-beta.2/") == true)
         #expect(rig.opened.value != [ReleaseGate.downloadURL])
         #expect(rig.driver.shown == [.feedUnreachable])
+    }
+
+    @Test func theFeedServersPortIsReadOnlyOnceWritten() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("port")
+        // The port file exists before its number is in it.
+        try Data().write(to: file)
+        // The port is written only after the reader has seen the empty file.
+        var emptyLooks = 0
+        let port = await FixtureFeed.port(in: folder) {
+            emptyLooks += 1
+            if emptyLooks == 1 { try? Data("54321".utf8).write(to: file) }
+        }
+        #expect(emptyLooks == 1)
+        #expect(port == 54321)
     }
 
     @Test func frameworkParsesSignedFeedAndQuitCancelsUnansweredOrSuspendedReadyReply() async throws {

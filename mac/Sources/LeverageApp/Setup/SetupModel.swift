@@ -166,9 +166,11 @@ final class SetupModel {
     /// Whether the spotlight is on. "Not now" turns it off and "Show me" on
     /// again; it is on again at the next launch.
     var spotlightOn = true
-    /// A sheet is open over the window, so the spotlight steps aside. The
-    /// screen that presents a sheet sets it.
-    var isSheetOpen = false
+    /// A sheet, popover, dialog or alert is open over the window, so the
+    /// spotlight steps aside (OB-34). Each presenter reports itself through
+    /// `presenter(_:isOpen:)`; the spotlight returns once the last one closes.
+    var isSheetOpen: Bool { !openSheets.isEmpty }
+    private(set) var openSheets: Set<UUID> = []
 
     @ObservationIgnored private let api: any OwnerAPI
     @ObservationIgnored private let store: any SetupProgressStoring
@@ -358,6 +360,16 @@ final class SetupModel {
     }
 
     func dismissSentTaskLine() { sentTaskTitle = nil }
+
+    /// A presenter's sheet opened or closed. Several can be open at once,
+    /// such as a dialog inside a sheet.
+    func presenter(_ presenter: UUID, isOpen: Bool) {
+        if isOpen {
+            if !openSheets.contains(presenter) { openSheets.insert(presenter) }
+        } else if openSheets.contains(presenter) {
+            openSheets.remove(presenter)
+        }
+    }
 
     /// A choice that cannot be kept still holds until the app quits.
     private func keep(_ choice: SetupChoice) {
