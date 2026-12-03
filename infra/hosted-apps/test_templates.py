@@ -694,14 +694,42 @@ if call == "cloudformation describe-stacks":
         done("\t".join(stack["Parameters"]))
     done("stand-in aws: unexpected query " + query, 252)
 if call == "cloudformation update-stack":
-    if "--use-previous-template" not in named:
-        done("stand-in aws: the template must be kept", 252)
     given = {}
     for parameter in parameters:
         fields = dict(field.split("=", 1) for field in parameter.split(","))
         given[fields["ParameterKey"]] = fields
-    if set(given) != set(stack["Parameters"]):
-        done("stand-in aws: Parameters must name every parameter of the stack", 254)
+    body = named.get("--template-body")
+    if ("--use-previous-template" in named) == (body is not None):
+        done("stand-in aws: the previous template or a template body, one of them", 252)
+    if body is None:
+        if set(given) != set(stack["Parameters"]):
+            done("stand-in aws: Parameters must name every parameter of the stack", 254)
+        defaults = {}
+    else:
+        # A new template: its parameters replace the stack's. Each takes the
+        # value given, the stack's own (only if the stack had it) or its default.
+        if not body.startswith("file://"):
+            done("stand-in aws: unexpected template body", 252)
+        text = open(body[len("file://"):]).read()
+        section = re.search(r"^Parameters:\n(.*?)^(?=\S)", text, re.S | re.M).group(1)
+        defaults = {}
+        for block in re.split(r"^(?=  \w+:\n)", section, flags=re.M):
+            name = re.match(r"  (\w+):\n", block)
+            if name:
+                default = re.search(r"^    Default: (.*)$", block, re.M)
+                defaults[name.group(1)] = None if default is None else default.group(1).strip("'")
+        if set(given) - set(defaults):
+            done("stand-in aws: Parameters: " + str(sorted(set(given) - set(defaults))) + " do not exist in the template", 254)
+        for key, fields in given.items():
+            if fields.get("UsePreviousValue") == "true" and key not in stack["Parameters"]:
+                done("stand-in aws: Invalid input for parameter key " + key + ". Cannot specify usePreviousValue as true "
+                     "for a parameter key not in the previous template", 254)
+        missing = [key for key, default in defaults.items() if key not in given and default is None]
+        if missing:
+            done("stand-in aws: Parameters: " + str(missing) + " must have values", 254)
+        stack["template"] = "organization.yaml"
+        stack["Parameters"] = {key: stack["Parameters"].get(key, defaults[key]) if key in given else defaults[key]
+                               for key in defaults}
     for key, fields in given.items():
         if fields.get("UsePreviousValue") != "true":
             stack["Parameters"][key] = fields["ParameterValue"]
@@ -869,15 +897,59 @@ class PlacementGuardInputsTest(unittest.TestCase):
                     run, parameters, updates = self.run_script(state, *arguments, environment=environment)
                     self.assertEqual((1, message), (run.returncode, run.stderr.splitlines()[-1]), run.stderr)
                     self.assertEqual(([], before), (updates, parameters))
-        # An organization stack made from an older template has no such parameters to set.
-        state = self.state()
-        del state["stacks"]["leverage-hosting-organization"]["Parameters"]["AppsSubnetBId"]
-        run, _, updates = self.run_script(state)
-        self.assertEqual((1, [], "FAIL  the organization stack lacks some of: AppsVpcId AppsSubnetAId AppsSubnetBId "
-                                 "AppsSecurityGroupId. Update it with the current organization.yaml first"),
-                         (run.returncode, updates, run.stderr.splitlines()[-1]))
         run, _, _ = self.run_script(self.state(), "--attach")
         self.assertEqual((2, "usage: attach-placement-guard.sh [--check]"), (run.returncode, run.stderr.strip()))
+
+    # The parameters of the organization stack as origin/main's
+    # organization.yaml made it: the subnets one list, AppsSubnetIds.
+    EARLIER = {"RootId": ROOT, "AppsAccountEmail": "apps@example.test", "BreakGlassRoleName": "glass",
+               "InfraRoleName": "infra", "AttachRegionGuard": "true"}
+    EARLIER_NETWORK = {
+        "its guard attached": {"AppsVpcId": VPC, "AppsSubnetIds": f"{SUBNET_A},{SUBNET_B}", "AppsSecurityGroupId": GROUP},
+        "its guard attached to another network": {"AppsVpcId": "vpc-0fedcba9876543210", "AppsSubnetIds": OTHER_SUBNET,
+                                                  "AppsSecurityGroupId": "sg-0fedcba9876543210"},
+        "no guard yet": {"AppsVpcId": "", "AppsSubnetIds": "", "AppsSecurityGroupId": ""},
+    }
+
+    def test_a_stack_made_from_the_earlier_template_gets_the_template_and_the_ids_in_one_update(self):
+        template = OrganizationStack((HERE / "organization.yaml").read_text())
+        for label, network in self.EARLIER_NETWORK.items():
+            with self.subTest(stack=label):
+                earlier = {**self.EARLIER, **network}
+                # The current template alone, each parameter keeping its value
+                # and the new ones at their defaults, is refused once the VPC is set.
+                alone = {name: earlier.get(name, "") for name in template.parameters}
+                if network["AppsVpcId"]:
+                    self.assertIsNone(template.deploy(alone))
+                state = self.state()
+                state["stacks"]["leverage-hosting-organization"]["Parameters"] = dict(earlier)
+                run, parameters, updates = self.run_script(state)
+                self.assertEqual((0, ""), (run.returncode, run.stderr), run.stdout)
+                self.assertEqual([["management", "cloudformation update-stack", "leverage-hosting-organization"]], updates,
+                                 "one update: the template and the IDs together")
+                self.assertEqual({**self.EARLIER, **NETWORK}, parameters,
+                                 "the current template's parameters: the four are the network's, the rest as they were")
+                self.assertEqual(sorted(template.parameters), sorted(parameters))
+                self.assertEqual("PlacementGuard: p-placement", run.stdout.splitlines()[-1])
+                self.assertEqual([SUBNET_A, SUBNET_B], template.deploy(parameters)["AppsPlacementGuard"]["subnets"])
+                # The check alone says what is wrong and changes nothing.
+                state = self.state()
+                state["stacks"]["leverage-hosting-organization"]["Parameters"] = dict(earlier)
+                run, parameters, updates = self.run_script(state, "--check")
+                self.assertEqual((1, [], earlier), (run.returncode, updates, parameters))
+                self.assertIn(f"FAIL  AppsSubnetAId is None, and the network stack's SubnetAId is {SUBNET_A}", run.stderr.splitlines())
+
+    def test_a_stack_with_the_four_parameters_keeps_its_template(self):
+        import json
+        run, _, _ = self.run_script(self.state())
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertNotIn("template", json.loads(self.state_file.read_text())["stacks"]["leverage-hosting-organization"])
+        state = self.state()
+        state["stacks"]["leverage-hosting-organization"]["Parameters"] = {**self.EARLIER, **self.EARLIER_NETWORK["no guard yet"]}
+        run, _, _ = self.run_script(state)
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual("organization.yaml",
+                         json.loads(self.state_file.read_text())["stacks"]["leverage-hosting-organization"]["template"])
 
 
 def provisioning_steps(text=None):
@@ -925,6 +997,30 @@ class ProvisioningOrderTest(unittest.TestCase):
         self.assertLessEqual(service, url)
         self.assertEqual(url, permission)
         self.assertLess(url, verification)
+
+    def test_the_step_names_every_action_the_account_services_roles_are_given(self):
+        """A signed call to a function URL needs both actions; a step that
+        names one sends the operator into a 403. The actions are the IAM
+        bootstrap stack's, which the step points to instead of repeating
+        the policy."""
+        bootstrap = (HERE.parent / "accounts" / "iam-bootstrap.yaml").read_text()
+        policies = re.findall(r"- PolicyName: call-hosting-admin-api\n(.*?)- !Ref AWS::NoValue", bootstrap, re.S)
+        self.assertEqual(2, len(policies), "the web role's and the worker role's")
+        for policy in policies:
+            self.assertEqual(["lambda:InvokeFunctionUrl", "lambda:InvokeFunction"], re.findall(r"Action: (\S+)", policy))
+            self.assertIn("StringEquals: {'lambda:FunctionUrlAuthType': AWS_IAM}", policy)
+            self.assertIn("Bool: {'lambda:InvokedViaFunctionUrl': 'true'}", policy)
+        step = " ".join(self.steps[step_with(self.steps, "`lambda:InvokeFunctionUrl`", "`AdminFunctionArn` output")].split())
+        for phrase in ("`lambda:InvokeFunctionUrl` with `AWS_IAM` authentication",
+                       "`lambda:InvokeFunction` only through a function URL",
+                       "IAM bootstrap stack with `HostingAccountId`",
+                       "[Hosted apps in infra/accounts/README.md](../accounts/README.md#hosted-apps)",
+                       "`HostingAdminUrl`"):
+            self.assertIn(phrase, step)
+        accounts = (HERE.parent / "accounts" / "README.md").read_text()
+        self.assertIn("\n## Hosted apps\n", accounts)
+        self.assertRegex(accounts, r"2\. Have the IAM administrator update the IAM bootstrap stack with\s+`HostingAccountId`")
+        self.assertRegex(accounts, r"3\. [^\n]*\n\s+Update the service stack with `HostingAdminUrl`")
 
     def test_the_guards_ids_are_passed_by_the_script_and_checked_before_the_first_app(self):
         attach = step_with(self.steps, "infra/hosted-apps/attach-placement-guard.sh", "network stack's `VpcId`")

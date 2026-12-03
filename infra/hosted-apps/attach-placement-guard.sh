@@ -11,7 +11,11 @@
 # and passes them on.
 #
 #   attach-placement-guard.sh          update the organization stack with the
-#                                      network stack's IDs, then check
+#                                      network stack's IDs, then check. A stack
+#                                      made from an earlier organization.yaml,
+#                                      without the four parameters, gets the
+#                                      organization.yaml beside this script in
+#                                      the same update
 #   attach-placement-guard.sh --check  read only: fail unless the organization
 #                                      stack has exactly the network stack's IDs
 set -euo pipefail
@@ -23,6 +27,7 @@ if [[ $# -gt 1 || ($mode != attach && $mode != --check) ]]; then
   echo "usage: attach-placement-guard.sh [--check]" >&2
   exit 2
 fi
+template=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/organization.yaml
 network_stack=leverage-hosting-network
 organization_stack=leverage-hosting-organization
 apps=(aws --profile "$APPS_PROFILE" --region us-east-1 --output text)
@@ -81,25 +86,49 @@ if compare 2>/dev/null; then
   exit 0
 fi
 
-# Every other parameter keeps its value; the four are the network's.
-arguments=()
-found=0
-for key in $("${management[@]}" cloudformation describe-stacks --stack-name "$organization_stack" \
-  --query 'Stacks[0].Parameters[].ParameterKey'); do
-  argument="ParameterKey=$key,UsePreviousValue=true"
-  for i in "${!parameters[@]}"; do
-    if [[ "$key" == "${parameters[$i]}" ]]; then
-      argument="ParameterKey=$key,ParameterValue=${network[$i]}"
-      found=$((found + 1))
-    fi
-  done
-  arguments+=("$argument")
+# The stack's own parameters. A stack that has the four keeps its template.
+# One made from an earlier organization.yaml (which had the subnets as one
+# list, AppsSubnetIds) cannot be given them, and cannot be given the current
+# template alone either: with its VPC set and the new subnet parameters at
+# their empty defaults, the template's rules refuse it. So that stack gets
+# the organization.yaml beside this script and the four IDs in one update.
+read -r -a stack_keys <<<"$("${management[@]}" cloudformation describe-stacks --stack-name "$organization_stack" \
+  --query 'Stacks[0].Parameters[].ParameterKey')"
+has() {
+  local wanted=$1 key
+  shift
+  for key in "$@"; do [[ "$key" == "$wanted" ]] && return 0; done
+  return 1
+}
+source=(--use-previous-template)
+keys=("${stack_keys[@]}")
+for parameter in "${parameters[@]}"; do
+  if ! has "$parameter" "${stack_keys[@]}"; then
+    [[ -r "$template" ]] || fail "the organization stack lacks $parameter, and $template is not there to update it with"
+    source=(--template-body "file://$template")
+    # The template's parameters: the names two spaces in, under Parameters.
+    read -r -a keys <<<"$(awk '/^Parameters:/ {on = 1; next} /^[^ #]/ {on = 0} on && /^  [A-Za-z0-9]+:/ {sub(":.*", ""); printf "%s ", $1}' "$template")"
+    break
+  fi
 done
-[[ $found -eq ${#parameters[@]} ]] ||
-  fail "the organization stack lacks some of: ${parameters[*]}. Update it with the current organization.yaml first"
+for parameter in "${parameters[@]}"; do
+  has "$parameter" "${keys[@]}" || fail "$template has no $parameter parameter"
+done
+
+# The four are the network's. Every other parameter keeps its value, and
+# one the stack never had takes the template's default.
+arguments=()
+for key in "${keys[@]}"; do
+  argument=
+  has "$key" "${stack_keys[@]}" && argument="ParameterKey=$key,UsePreviousValue=true"
+  for i in "${!parameters[@]}"; do
+    [[ "$key" == "${parameters[$i]}" ]] && argument="ParameterKey=$key,ParameterValue=${network[$i]}"
+  done
+  [[ -n "$argument" ]] && arguments+=("$argument")
+done
 
 "${management[@]}" cloudformation update-stack --stack-name "$organization_stack" \
-  --use-previous-template --parameters "${arguments[@]}" >/dev/null
+  "${source[@]}" --parameters "${arguments[@]}" >/dev/null
 "${management[@]}" cloudformation wait stack-update-complete --stack-name "$organization_stack"
 compare
 printf 'PlacementGuard: %s\n' "$("${management[@]}" cloudformation describe-stacks --stack-name "$organization_stack" \

@@ -131,13 +131,21 @@ fixed, so the roles stack can name them before they exist.
     and the origin header from a parameters file only you can read; remove
     the file afterwards. Test an app host through the distribution's
     `cloudfront.net` name with a `Host` header, then update with
-    `Publish=true` and `HostedZoneId`. Then give the account service the
-    admin URL (the service stack's `AdminUrl` output) in its environment,
-    and its web and worker roles `lambda:InvokeFunctionUrl` on the
-    `AdminFunctionArn` output in their own account, as
-    [ADR 0031](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
-    amends ADR 0028's role scopes. The next step's teardown goes through
-    the admin API, which answers only those roles.
+    `Publish=true` and `HostedZoneId`. Then wire the account service to
+    the admin API by steps 2 and 3 of
+    [Hosted apps in infra/accounts/README.md](../accounts/README.md#hosted-apps),
+    not by hand. Its IAM administrator updates the IAM bootstrap stack
+    with `HostingAccountId`, which gives the web and worker roles both
+    actions a signed call to a function URL needs, on the function of the
+    `AdminFunctionArn` output and in their own account:
+    `lambda:InvokeFunctionUrl` with `AWS_IAM` authentication, and
+    `lambda:InvokeFunction` only through a function URL. With the first
+    alone the admin API answers 403. Then the account service's stack is
+    updated with the admin URL (the service stack's `AdminUrl` output) as
+    `HostingAdminUrl` and the parameters that go with it. This is
+    [ADR 0031](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md),
+    which amends ADR 0028's role scopes. The next step's teardown goes
+    through the admin API, which answers only those roles.
 12. Before the first customer app, make the verification deployment and
     run on it every isolation and placement check of
     [the spike](#the-spike-as-an-operator-checklist) that has no recorded
@@ -221,28 +229,35 @@ statement on a paused cluster, which had no wait at all, now waits up to
 60 seconds. The wait is per statement, not per step, measured on a
 monotonic clock from the statement's first request, with each request's
 own time counted: the clock is read again after each pause, and a
-repeated request is given only the whole seconds left, so none answers
-after the wait has ended. Every Data API caller has it (the deploy worker's
+repeated request starts only with two whole seconds left and is given
+one of them to connect and the rest to read, so connecting and reading
+together fit what is left. The clock is read once more when the answer
+is there, and an answer that came after the wait is not taken. Every Data API caller has it (the deploy worker's
 database step, a removal or account teardown, the hourly figures) except
 the minute's database guard, which waits for none. A removal or teardown
 that begins while a deploy is inside a step leaves nothing behind: the
 database step asks before each `CREATE` and once more at its end, and
-drops what it made if the app is being removed; and every run of the
+stops if the app is being removed. It drops nothing itself, since the
+app may be live with its route not yet retired. Every run of the
 deploy worker whose deploy matches its grant and app ends by finishing a
 removal of that app that has begun. It runs the removal's own steps, the
 route first and then the function, database and login, repository and
-site files, or, for an app already removed, deletes only what it still
+site files, or, for an app already removed, also one whose removal ended
+while this run was looking, deletes only what it still
 holds; a deploy that does not match deletes nothing. A removal that
 failed because the deploy was making something at that moment is
 finished this way; if finishing fails, Lambda's two retries of the deploy
 worker run it again, as its own two retries do for the teardown worker.
 The receipt is stored only while the app is still live on that deploy
 and its account may deploy, so a take-down that comes first, even while
-the receipt is signed, leaves the deploy failed. The site unpacker is a
+the receipt is signed, leaves the deploy failed. A deploy whose receipt
+was stored stays succeeded: "failed" is never written over it, whatever
+went wrong in the answer to that write or after it. The site unpacker is a
 function of its own and can go on writing after the deploy worker
 stopped waiting for it, so the deploy worker records, before it asks,
-until when an unpacker of the app may be writing, only while the app is
-not being removed; a removal deletes the site's files, waits until every
+until when that unpacker may be writing, one record for each request
+and only while the app is not being removed; a removal reads the records
+with a strongly consistent read, deletes the site's files, waits until every
 recorded unpacker has ended (the record gone, or its time passed, at
 most the unpacker's 600 seconds and a margin after the answer was given
 up), deletes the files again and only then ends. One run waits at most
@@ -437,7 +452,13 @@ Both find the receipt keys through the receipt key stacks' exports,
   unless the organization stack's `AppsVpcId`, `AppsSubnetAId`,
   `AppsSubnetBId` and `AppsSecurityGroupId` are exactly those. Without
   it, it updates the organization stack with those four, every other
-  parameter keeping its value, waits for the update and then checks.
+  parameter keeping its value, waits for the update and then checks. A
+  stack that has the four parameters keeps its template. One made from
+  an earlier `organization.yaml`, which had the subnets as one list
+  (`AppsSubnetIds`), gets the `organization.yaml` beside the script and
+  the four IDs in the same update: the current template alone would be
+  refused, its VPC set and its new subnet parameters empty. Run it from a
+  checkout whose `organization.yaml` is the one you mean to deploy.
 
 `test_check_guardrails.py` runs `check-guardrails.sh` against a stand-in
 `aws`, and `test_templates.py` checks the templates for what CloudFormation
