@@ -707,7 +707,7 @@ Every seat has three permissions, Work on tasks, Deliver tasks and Create tasks,
 - **Create tasks** lets the seat add a task with `POST /v1/tasks`. With it off, the call is refused `forbidden`. A disabled seat is refused `forbidden` too, whatever its permissions; a paused seat may still add a task.
 - A lease for approved outward actions reads neither Work on tasks nor Deliver tasks, so turning either off never strands an approved action: it still waits for its builder, as Outward actions says.
 - An agent's Add task takes the title, details, criteria, project, priority, work reference, tags, existing label names and an optional New task mention, and no outward actions, minimum strength or budget cap. The task goes to the Backlog and its contract is completed in the same call, through `task.before_ready`, and its events name the seat as actor. While the seat holds a task, a review or a job, the new task goes into that work's project; a seat that holds nothing may name any project, or none. A New task request uses the project the owner chose for it, regardless of held work (FR-135). The seat that added the task does not take its checks at `task.before_ready` (see Who may check). A task whose check fails stays in the Backlog and opens a Needs you item; only the owner or a planner then completes its contract.
-- An agent's Add task is refused `add_task_limit` when the seat has added 20 tasks in the last 60 minutes, when the task of the seat's held work, or else of its latest claim, was itself added by a seat (except for an owner’s New task request), or when 50 tasks that agents added are open in the workspace, which also opens a Needs you item.
+- An agent's Add task is refused `add_task_limit` when the seat has added 20 tasks in the last 60 minutes, when the task of the seat's held work, or else of its latest task or review claim (a job claim does not count), was itself added by a seat (except for an owner’s New task request), or when 50 tasks that agents added are open in the workspace, which also opens a Needs you item.
 
 ### Behaviour every client can rely on
 
@@ -1051,6 +1051,7 @@ The Leverage server runs on the owner's Mac. Stripe needs a secret key and sends
 | ID | Requirement |
 | --- | --- |
 | FR-005 | The Settings window has a section, Appearance, with three choices, Same as this Mac, Light and Dark, each shown as a small picture of the window. The default follows the Mac's appearance. The choice applies at once, is kept on this Mac, and is the same after the app restarts. While the owner is signed in with a hosted Leverage account, a second section, Leverage account, offers Delete Account (FR-086). |
+| FR-198 | The Settings window shows the app's version below its sections, as "Version 0.1.0 (138)": the marketing version and, when the build number differs from it, the build number in brackets. A build without a version shows nothing. The owner can select the text and copy it. |
 | FR-006 | The left pane has no Settings tab. A tab called Rules holds the rules, the workspace settings and the Analytics section (FR-155), and later Skills and Roles (What the app shows in version 1). |
 
 ### Choosing a plan and paying: functional requirements
@@ -1120,7 +1121,7 @@ app applies them are in [docs/subscription/plan-features.md](subscription/plan-f
 
 ### Build order for Subscription
 
-1. The words (FR-025), the Rules tab (FR-006) and Settings with Same as this Mac, Light and Dark (FR-005). The Settings window opens from the app menu (⌘ ,).
+1. The words (FR-025), the Rules tab (FR-006) and Settings with Same as this Mac, Light and Dark, and the app's version (FR-005, FR-198). The Settings window opens from the app menu (⌘ ,).
 2. The row and the menu with Sign out (FR-001 to FR-004). Until the
    service exists, the row has just the sign-in email and the menu header
    leaves out the plan and price. The Subscription entry is disabled
@@ -1569,7 +1570,7 @@ One rule covers every word the owner reads: a word on an owner-facing screen tha
 | System health | One line on every screen: whether the timer sweep and the orchestrator are running, and whether the daily backup is late. |
 | Account menu | One row at the foot of the left pane, below the system health line, that opens Subscription, Settings and Sign out. See Subscription. |
 | Subscription | Choosing a plan, paying through Stripe, the plan, the payment method, receipts and cancelling. See Subscription. |
-| Settings | Appearance: Same as this Mac, Light or Dark. Open it from the Leverage menu or with Command-comma. The account menu also opens it. |
+| Settings | Appearance: Same as this Mac, Light or Dark, and the app's version below it. Open it from the Leverage menu or with Command-comma. The account menu also opens it. |
 | Credentials | Its own tab in the left pane. Logins and API tokens grouped by provider, each account's limits and available resets, Refresh and Verify all, and the Add credential pop-up. Add credential for logins arrives in the Core loop milestone; a row's limit sentence and Sign in again in the Handoff milestone; API tokens and the rest in the Credentials milestone. |
 | Handoff | Its own tab in the left pane. The handoff rules as plain sentences, with no switch, and the one order of accounts, which the owner can reorder. The tab and the default order arrive in the Handoff milestone, reordering in the Credentials milestone. |
 

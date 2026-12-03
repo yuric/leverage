@@ -5,7 +5,9 @@ module Leverage
     RATE = 20
     CAP = 50
     CAP_REASON = "Agents have added #{CAP} open tasks in this workspace.".freeze
-    CLAIMS = %w[task.claimed review.started job.claimed].freeze
+    # A job is not a task the seat builds or reviews, so its claim says nothing
+    # about whose work the seat continues.
+    CLAIMS = %w[task.claimed review.started].freeze
     CAP_ITEM = "agent_tasks_at_limit".freeze
 
     module_function

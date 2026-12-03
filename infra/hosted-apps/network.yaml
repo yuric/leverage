@@ -124,12 +124,10 @@ Resources:
       VpcId: !Ref Vpc
       Priority: 101
       MutationProtection: ENABLED
-  # If the firewall cannot answer, queries fail rather than pass.
-  DnsFailClosed:
-    Type: AWS::Route53Resolver::FirewallConfig
-    Properties:
-      ResourceId: !Ref Vpc
-      FirewallFailOpen: DISABLED
+  # If the firewall cannot answer, queries fail rather than pass: the VPC's
+  # FirewallFailOpen is DISABLED by default. No FirewallConfig resource sets
+  # it, because CloudFormation refuses one that sets the default value and
+  # the stack rolls back (the spike). check-guardrails.sh checks the value.
 Outputs:
   VpcId: {Value: !Ref Vpc, Export: {Name: LeverageHostingVpc}}
   SubnetAId: {Value: !Ref SubnetA, Export: {Name: LeverageHostingSubnetA}}
