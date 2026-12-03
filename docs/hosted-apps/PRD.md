@@ -46,9 +46,10 @@ Three decisions were changed after the session, as marked.
   features grid on the admin Settings page (changed on 2 December 2026
   from one number set on the admin page for every account; that number's
   value is not carried into the grid, and an operator who wants another
-  count sets it there, where each change is logged). The defaults are 1 for
-  No subscription, Starter and Plus, and 10 for Pro. Apps sleep when
-  nobody uses them.
+  count sets it there, where each change is logged). The
+  [defaults](../subscription/plan-features.md#defaults) are 1 for No
+  subscription, Starter and Plus, and 10 for Pro. Apps sleep when nobody
+  uses them.
 - **Where it runs.** A new AWS Organization for Leverage. Every owner's
   apps run in one shared, new member account, not one per owner. The
   Organization is created in the account service's AWS account, which
@@ -79,7 +80,6 @@ Three decisions were changed after the session, as marked.
 - Stacks other than the two below, websockets and background work.
 - Custom domains, and apps that call services outside AWS.
 - Copies of a shared app for other people ("Try your own copy").
-- A different number of apps per plan.
 - Logs of an app's own output: apps write no logs in version 1 (answer 1).
 
 ## Requirements

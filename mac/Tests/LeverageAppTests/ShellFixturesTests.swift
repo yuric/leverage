@@ -21,16 +21,16 @@ struct ShellFixturesTests {
     @Test("a condition that never holds ends at the hard stop while extra looks remain")
     func neverTrueEndsAtTheHardStop() async {
         let clock = FakeClock()
-        // 500 ms a look: the time is up after 4 looks times the patience, the
-        // hard stop, twice that, after 8 times the patience, so the extra
-        // looks used by then, 4 times the patience, are fewer than the 50.
+        // The step is scaled with the timeout, so at every patience the time
+        // is up after 4 looks and the hard stop, twice that, after 8, with
+        // 4 extra looks used of the 50.
+        let step = Patience.scaled(.milliseconds(500))
         let held = await ShellFixtures.eventually(
-            timeout: .seconds(2), now: { clock.now() }, sleep: { _ in clock.sleep(step: .milliseconds(500)) }
+            timeout: .seconds(2), now: { clock.now() }, sleep: { _ in clock.sleep(step: step) }
         ) { false }
         #expect(held == false)
-        let factor = Patience.factor
-        #expect(clock.sleeps == Int((8 * factor).rounded(.up)), "it stops at the hard stop, twice the time")
-        #expect(clock.sleeps - Int((4 * factor).rounded(.up)) < ShellFixtures.extraLooks, "extra looks were still left")
+        #expect(clock.sleeps == 8, "it stops at the hard stop, twice the time")
+        #expect(clock.sleeps - 4 < ShellFixtures.extraLooks, "extra looks were still left")
     }
 
     @Test("with no time at all it still takes its extra looks before giving up")
