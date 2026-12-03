@@ -96,5 +96,59 @@ final class KeychainTokenVault: TokenVault, @unchecked Sendable {
             }
         }
     }
+
+    /// The items' attributes only: their data is never asked for, so no
+    /// token is read.
+    func savedItems() throws -> [TokenVaultItem] {
+        try lock.withLock {
+            let match: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "leverage API token",
+                kSecUseDataProtectionKeychain as String: false,
+                kSecReturnAttributes as String: true,
+                kSecMatchLimit as String: kSecMatchLimitAll,
+            ]
+            var found: CFTypeRef?
+            let status = SecItemCopyMatching(match as CFDictionary, &found)
+            if status == errSecItemNotFound { return [] }
+            guard status == errSecSuccess else { throw Failure.keychain(status: status) }
+            guard let items = found as? [[String: Any]] else { throw Failure.invalidData }
+            return items.compactMap(Self.item(in:))
+        }
+    }
+
+    func mark(credentialID: UUID, workspaceID: UUID) throws {
+        try lock.withLock {
+            let status = SecItemUpdate(
+                query(credentialID: credentialID) as CFDictionary, Self.mark(workspaceID) as CFDictionary)
+            guard status == errSecSuccess else { throw Failure.keychain(status: status) }
+        }
+    }
+
+    func delete(credentialID: UUID, markedWith workspaceID: UUID) throws {
+        try lock.withLock {
+            let match = query(credentialID: credentialID).merging(Self.mark(workspaceID)) { _, mark in mark }
+            let status = SecItemDelete(match as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw Failure.keychain(status: status)
+            }
+        }
+    }
+
+    /// The workspace mark: the item's comment is the workspace's ID.
+    static func mark(_ workspaceID: UUID) -> [String: Any] {
+        [kSecAttrComment as String: workspaceID.contractString]
+    }
+
+    /// An item's credential ID and mark; nil for an account that is not a
+    /// credential ID. A comment that is not exactly a workspace ID is no mark.
+    static func item(in attributes: [String: Any]) -> TokenVaultItem? {
+        guard let account = attributes[kSecAttrAccount as String] as? String,
+              let credentialID = UUID(uuidString: account), credentialID.contractString == account
+        else { return nil }
+        let comment = attributes[kSecAttrComment as String] as? String
+        let workspaceID = comment.flatMap(UUID.init(uuidString:)).flatMap { $0.contractString == comment ? $0 : nil }
+        return TokenVaultItem(credentialID: credentialID, workspaceID: workspaceID)
+    }
 }
 #endif

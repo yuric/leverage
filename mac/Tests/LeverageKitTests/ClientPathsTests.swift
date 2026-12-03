@@ -522,6 +522,7 @@ struct ClientPathsTests {
         },
         // Helper
         "get_helper_next": ClientCall(query: ["wait": "30"]) { _ = try await $0.helper.next(wait: 30) },
+        "list_helper_credentials": ClientCall { _ = try await $0.helper.listCredentials() },
         "report_request_progress": ClientCall(path: ["id": F.id(F.request)]) {
             _ = try await $0.helper.reportRequestProgress(
                 requestID: F.request,

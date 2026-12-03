@@ -22,6 +22,10 @@ public struct HelperClient: HelperAPI {
         try await transport.read(.getHelperNext, waitSeconds: wait ?? 30)
     }
 
+    public func listCredentials() async throws -> HelperCredentialList {
+        try await transport.read(.listHelperCredentials)
+    }
+
     public func reportRequestProgress(requestID: UUID, _ progress: HelperCheckProgress, key: IdempotencyKey)
         async throws -> PlainOutcome {
         try await transport.command(

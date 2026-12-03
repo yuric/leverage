@@ -469,7 +469,9 @@ class OpenapiTest < Minitest::Test
       "POST /v1/helper/tasks/{id}/snapshot", "POST /v1/helper/tasks/{id}/snapshot-failed",
       "POST /v1/helper/actions/{id}/image", "POST /v1/helper/actions/{id}/build-unavailable",
       "POST /v1/helper/actions/{id}/start", "POST /v1/helper/actions/{id}/stop",
-      "POST /v1/helper/actions/{id}/receipt", "POST /v1/helper/actions/{id}/deploy-failed"
+      "POST /v1/helper/actions/{id}/receipt", "POST /v1/helper/actions/{id}/deploy-failed",
+      # The start-up read of the owner's answer of 2026-12-03.
+      "GET /v1/helper/credentials"
     ].sort, helper.sort
     assert_equal registry.dig("lists", "helper_request_kinds"), enum_of("HelperRequest", "kind")
   end

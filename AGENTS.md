@@ -69,7 +69,10 @@ row, where the ceiling can be changed, and is offered by Connect, Change
 and Handoff like a login; the app's call to set the ceiling waits for the
 server's operation. Needs you shows Token stopped working, with Verify
 and Remove. Confirmed local credential cleanup resumes when the
-helper starts. The Handoff tab supports reordering. Codex CLI 0.169.0 is
+helper starts. Then, before its first request, the helper deletes a
+saved token or settings folder it marked with its workspace that
+`GET /v1/helper/credentials` does not list, and deletes nothing when
+that list is empty or unread. The Handoff tab supports reordering. Codex CLI 0.169.0 is
 the only registered login usage reader. The five API token readers have
 stand-in coverage. The runner drives opencode 2 for an API token, with
 the prompt on standard input, the key in opencode's environment only,

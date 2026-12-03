@@ -1,6 +1,7 @@
 module V1
   module Helper
-    # The helper reports usage readings, provider limits and sign-outs.
+    # The helper reads which credentials its workspace holds, and reports
+    # usage readings, provider limits and sign-outs.
     # A limit or sign-out names exactly one task, review or job. A report
     # that names a job runs its own command (milestone 4 plan RD-40).
     # Each action checks the body and passes it with the path's credential
@@ -9,6 +10,17 @@ module V1
     class CredentialsController < ApplicationController
       include AuthenticatesHelper
       include RunsCommands
+
+      # GET /v1/helper/credentials (list_helper_credentials): the helper's
+      # start-up read. The workspace and every credential id it holds, an
+      # Add still running included, so that the helper deletes only local
+      # secrets of this workspace the server does not list (the owner's
+      # answer of 2026-12-03, "Yes, with guards").
+      def index
+        workspace_id = current_caller.workspace_id
+        render json: { workspace_id: workspace_id,
+                       credential_ids: Credential.where(workspace_id: workspace_id).order(:id).pluck(:id) }
+      end
 
       # POST /v1/helper/credentials/{id}/limit-reached
       def limit_reached = report("report_limit", "report_job_limit", "report_mention_limit")
