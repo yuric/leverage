@@ -571,9 +571,10 @@ class DeployRemovalTest < Minitest::Test
     assert_equal %w[failed function_failed], [second["state"], second.dig("failure", "code")]
     # While both may be writing: the first one's whole bound, and the second's, shortened when its answer was given up.
     assert_equal %w[2026-12-01T10:10:30.000Z 2026-12-01T10:20:40.000Z], during.sort
-    # The first run's unpacker answered, and its run went on to the end; its
-    # answer ended only its own record.
-    assert_equal "succeeded", first["state"]
+    # The first run's unpacker answered, but the second delivery had ended
+    # the deploy as failed meanwhile, so the first run does nothing more
+    # (a late worker does nothing); its answer ended only its own record.
+    assert_equal %w[failed function_failed], [first["state"], first.dig("failure", "code")]
     left = @w.store.unpacks(app_id)
     assert_equal [[deploy_id, "2026-12-01T10:10:30.000Z"]], left.map { |unpack| unpack.values_at("deploy_id", "until") }
 

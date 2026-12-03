@@ -16,8 +16,16 @@ module Hosting
     end
   end
 
-  # A conditional write whose condition did not hold.
-  class ConditionFailed < StandardError; end
+  # A conditional write whose condition did not hold. failed: in a
+  # transaction, the places of the writes whose condition failed.
+  class ConditionFailed < StandardError
+    attr_reader :failed
+
+    def initialize(message = "the condition did not hold", failed: [])
+      @failed = failed
+      super(message)
+    end
+  end
 
   # A transaction that met another on the same items: worth trying again.
   class Busy < StandardError; end

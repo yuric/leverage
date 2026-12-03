@@ -24,6 +24,13 @@ module Hosting
     STALE = "edge_withdrawal_pending".freeze
     # Publishes of one sync before it leaves the rest to the hourly mend.
     ATTEMPTS = 5
+    # Seconds a change of the key value store takes to reach every edge
+    # location, with a margin: a site's previous files go only after two
+    # looks this far apart found the store not naming them (delete_retired).
+    SETTLE = 60
+    # Looks at the key value store, a pause of SETTLE apart, before
+    # delete_retired leaves a site's previous files for later.
+    RETIRE_LOOKS = 4
 
     module_function
 
@@ -86,6 +93,52 @@ module Hosting
         raise
       end
       mark.call(false) if stale
+    end
+
+    # Deletes a site's previous files, which a redeploy or a Waive moved
+    # the app away from, once no edge location can serve them. Until the
+    # edge moved, a shared site's files are read through it, uncached
+    # requests included, so a publish that failed must not leave the edge
+    # naming files that are gone. The key value store itself is asked: the
+    # files go only after two looks SETTLE apart both found it not naming
+    # them under the app's name, so every edge location has had SETTLE to
+    # follow it. A look that finds it naming them syncs the entry once
+    # more; a look that fails counts as naming them. Files still named
+    # after RETIRE_LOOKS are kept, and false is returned for a later try
+    # (the hourly sweep, after the hourly mend). With no edge (a function
+    # that never writes a name entry), nothing can serve them.
+    def delete_retired(deps, name, prefix)
+      edge = deps.store.edge
+      clear = 0
+      resynced = false
+      RETIRE_LOOKS.times do |look|
+        if edge.nil? || !names?(deps, edge, name, prefix)
+          clear += 1
+          if edge.nil? || clear == 2
+            deps.sites.delete_prefix(prefix)
+            return true
+          end
+        else
+          clear = 0
+          resync(deps, name) unless resynced
+          resynced = true
+        end
+        deps.sleeper.call(SETTLE) if look < RETIRE_LOOKS - 1
+      end
+      false
+    end
+
+    def names?(deps, edge, name, prefix)
+      edge.list[name] == prefix
+    rescue StandardError => e
+      deps.log.call({ "event" => "edge_list_failed", "name" => name, "error" => e.class.name })
+      true
+    end
+
+    def resync(deps, name)
+      deps.store.resync_edge(name)
+    rescue StandardError => e
+      deps.log.call({ "event" => "edge_publish_failed", "name" => name, "error" => e.class.name })
     end
 
     # Makes the whole edge match the name table: publishes what is missing

@@ -695,6 +695,23 @@ class FailureAlarmsTest(unittest.TestCase):
                                "then a new site is served through the router, and a redeployed one may still be "
                                "served from the previous version's prefix (README, Alarms)",
         "edge_publish_unsettled": "as edge_publish_failed: the hourly reconcile settles it",
+        "deploy_cleanup_failed": "logged only: the deploy is live and signed and stays succeeded (HA-11), so a failure "
+                                 "deleting what the switch replaced is not the deploy's failure; the hourly sweep "
+                                 "hands the cleanup to a teardown worker again (jobs.rb, sweep)",
+        "deploy_cleanup_pending": "not a failure: a shared site's previous files are kept while the edge may name them, "
+                                  "and the hourly sweep finishes the cleanup after the hourly mend",
+        "deploy_restored": "not a failure: a Waive put back the version that was live before a failed update (HA-11)",
+        "removal_restarted": "not a failure: the next Remove app, Waive or Take down, or the hourly sweep, starts a "
+                             "removal whose worker failed every attempt again",
+        "deploy_stale": "the deploy is failed 16 minutes after its step began, on its owner's read or by the hourly "
+                        "sweep (Store::DEPLOY_STALE_SECONDS); its worker had stopped, and the owner sees the "
+                        "deploy fail",
+        "edge_list_failed": "a look at the edge key value store before deleting a site's previous files; a failed "
+                            "look keeps them, and the hourly sweep tries the cleanup again",
+        "deploy_restore_unknown": "not a failure: a Waive of a live deploy whose earlier version cannot be put back "
+                                  "keeps it live and deletes nothing (hosting-api.md, Remove a task's app)",
+        "sweep_failed": "re-raised at the end of the hourly sweep (jobs.rb, sweep), so the figures function's Errors "
+                        "alarm counts it",
         "database_close_step_failed": "the best-effort steps of closing a full database, not counted on (HA-12); "
                                       "the required steps raise into database_close_failed",
         "deploy_removal_unfinished": "re-raised out of the deploy worker (deployer.rb, finish_removal!), so the "
@@ -1381,6 +1398,145 @@ class SpendAlertsReachEmailAndSmsTest(unittest.TestCase):
 
     def test_the_alerts_topic_has_only_email_and_sms_subscriptions(self):
         self.assertEqual({"email", "https"}, set(self.subscriptions))
+
+
+class SweepTest(unittest.TestCase):
+    """The hourly figures run sweeps what no call or worker is left to end
+    (hosting/lib/hosting/jobs.rb, sweep): it starts the teardown worker,
+    so its function names that worker and its role may invoke it."""
+
+    def test_the_figures_function_names_the_teardown_worker(self):
+        service = (HERE / "service.yaml").read_text()
+        figures = "\n".join(resource_block(service, "Figures"))
+        self.assertIn("TEARDOWN_FUNCTION_NAME: leverage-hosting-teardown", figures)
+        self.assertIn("role/leverage-hosting-jobs", figures)
+
+    def test_the_jobs_role_may_invoke_the_teardown_worker(self):
+        roles = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "JobsRole") or [])
+        self.assertIn("RoleName: leverage-hosting-jobs", roles)
+        self.assertIn(":function:leverage-hosting-teardown'", roles)
+
+
+
+class MarksOutliveTheirFunctionsTest(unittest.TestCase):
+    """A mark that holds grants back lasts as long as the function whose
+    call it covers may still run (hosting/lib/hosting/store.rb and
+    control_api.rb): an image deletion by the deploy or teardown worker,
+    the making of a repository by the control function."""
+
+    constant = UnpackerTimeoutTest.constant
+    timeout = UnpackerTimeoutTest.timeout
+
+    def test_an_image_deletion_mark_outlives_both_workers(self):
+        mark = self.constant("store.rb", "IMAGE_DELETE_SECONDS")
+        self.assertGreaterEqual(mark, max(self.timeout("Deploy"), self.timeout("Teardown")) + 60)
+
+    def test_a_repository_use_outlives_the_control_function(self):
+        use = self.constant("control_api.rb", "REPOSITORY_USE_SECONDS")
+        self.assertGreaterEqual(use, self.timeout("Control") + 60)
+        # And a removal waits it out within one run.
+        self.assertLess(use, self.constant("remover.rb", "UNPACK_PATIENCE"))
+
+
+
+class DynamoPermissionsTest(unittest.TestCase):
+    """Each function's role allows every DynamoDB operation the Store
+    methods its code calls can issue (hosting/lib/hosting/store.rb). A
+    transaction needs the action of each item it holds: PutItem,
+    UpdateItem, DeleteItem or ConditionCheckItem. The control function's
+    paths are read from control_api.rb and the Remover methods it calls."""
+
+    LIB = HERE.parent.parent / "hosting" / "lib" / "hosting"
+    # The key-value adapter's calls, as DynamoDB actions (aws/dynamo.rb).
+    KV = {
+        "get": {"dynamodb:GetItem"}, "query": {"dynamodb:Query"}, "count": {"dynamodb:Query"},
+        "scan": {"dynamodb:Scan"}, "put": {"dynamodb:PutItem"}, "update": {"dynamodb:UpdateItem"},
+        "update_checked": {"dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"},
+        "delete": {"dynamodb:DeleteItem"},
+    }
+    WRITE_ALL = {"put:": "dynamodb:PutItem", "update:": "dynamodb:UpdateItem", "check:": "dynamodb:ConditionCheckItem"}
+    # The Remover methods the control API calls (control_api.rb, remove),
+    # and theirs.
+    CONTROL_REMOVER = ["start", "restart_due?", "remove_deploy", "revoke!", "start_deploy_removal"]
+
+    # Readers of the store that make no call.
+    READERS = {"kv", "edge"}
+
+    @staticmethod
+    def methods(text):
+        """Each method's code, without its comment lines."""
+        text = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
+        starts = list(re.finditer(r"^\s*def (?:self\.)?([a-z_]+[!?]?)", text, re.MULTILINE))
+        return {m.group(1): text[m.start():(starts[i + 1].start() if i + 1 < len(starts) else len(text))]
+                for i, m in enumerate(starts)}
+
+    def store_operations(self):
+        bodies = self.methods((self.LIB / "store.rb").read_text())
+        direct = {}
+        for name, body in bodies.items():
+            ops = set()
+            for call in re.findall(r"@kv\.(\w+)", body):
+                if call == "write_all":
+                    ops |= {action for key, action in self.WRITE_ALL.items() if "{ " + key in body}
+                else:
+                    self.assertIn(call, self.KV, f"store.rb, {name}: an adapter call this test does not know")
+                    ops |= self.KV[call]
+            direct[name] = ops
+        calls = {name: {other for other in bodies if other != name and
+                        re.search(rf"(?<![\w.\"]){re.escape(other)}(?![\w\"])", body.split("\n", 1)[1])}
+                 for name, body in bodies.items()}
+        result = {}
+        for name in bodies:
+            seen, todo, ops = set(), [name], set()
+            while todo:
+                current = todo.pop()
+                if current in seen:
+                    continue
+                seen.add(current)
+                ops |= direct[current]
+                todo.extend(calls[current])
+            result[name] = ops
+        return result
+
+    def used(self, texts):
+        ops = self.store_operations()
+        found = set()
+        for text in texts:
+            for name in re.findall(r"\bstore\.([a-z_]+[!?]?)", text):
+                if name in self.READERS:
+                    continue
+                if name not in ops:
+                    self.fail(f"store.{name} is not a Store method")
+                found |= ops[name]
+        return found
+
+    def role_actions(self, role):
+        block = resource_block((HERE / "roles.yaml").read_text(), role)
+        return set(re.findall(r"dynamodb:\w+", "\n".join(block)))
+
+    def test_the_control_function_may_do_what_its_calls_do(self):
+        remover = self.methods((self.LIB / "remover.rb").read_text())
+        texts = [(self.LIB / "control_api.rb").read_text()] + [remover[name] for name in self.CONTROL_REMOVER]
+        used = self.used(texts)
+        self.assertIn("dynamodb:ConditionCheckItem", used)
+        self.assertEqual(set(), used - self.role_actions("HostingRole"))
+
+    def test_the_deploy_and_teardown_functions_may_do_what_their_calls_do(self):
+        files = ["deployer.rb", "remover.rb", "images.rb", "edge_sites.rb", "site_unpacker.rb"]
+        used = self.used([(self.LIB / file).read_text() for file in files])
+        self.assertEqual(set(), used - self.role_actions("DeployRole"))
+
+    def test_the_jobs_and_admin_functions_may_do_what_their_calls_do(self):
+        used = self.used([path.read_text() for path in self.LIB.glob("*.rb") if path.name != "store.rb"])
+        self.assertEqual(set(), used - self.role_actions("JobsRole"))
+
+    def test_the_router_may_do_what_its_calls_do(self):
+        used = self.used([(self.LIB / "router.rb").read_text()])
+        self.assertEqual(set(), used - self.role_actions("RouterRole"))
+
+    def test_a_delete_in_a_control_path_would_be_found(self):
+        remover = self.methods((self.LIB / "remover.rb").read_text())
+        self.assertIn("dynamodb:DeleteItem", self.used([remover["clear_site"]]))
 
 
 if __name__ == "__main__":
