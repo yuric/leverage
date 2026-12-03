@@ -140,6 +140,9 @@ final class SubscriptionPageModel {
     private(set) var receipts: Receipts = .loading
 
     @ObservationIgnored private var failedCall: Call?
+    /// When the Checkout session the sheet waits for expires, as the service
+    /// said; nil when it named none. Kept in memory only, like the sheet.
+    @ObservationIgnored private var checkoutExpiresAt: Date?
     @ObservationIgnored private var receiptReads = 0
     @ObservationIgnored private let log = Log(component: "subscription")
     @ObservationIgnored private let service: any SubscriptionServiceClient
@@ -223,6 +226,7 @@ final class SubscriptionPageModel {
         do {
             let checkout = try await service.openCheckout(for: plan)
             sheet = .waiting(plan)
+            checkoutExpiresAt = checkout.expiresAt
             if !openURL(checkout.url) { fail(.browserFailed, retry: .checkout(plan)) }
         } catch SubscriptionServiceError.alreadySubscribed {
             sheet = nil
@@ -266,11 +270,19 @@ final class SubscriptionPageModel {
     }
 
     /// Moves a waiting sheet to "You're on [plan]" once the subscription the
-    /// Mac knows of has a plan.
+    /// Mac knows of has a plan. A wait whose Checkout session has expired
+    /// ends instead: the sheet closes and the page shows what it showed
+    /// before Checkout, since the session can no longer take a payment. A
+    /// payment that went through is looked at first.
     func noteSubscription() {
-        guard case .waiting = sheet, let plan = subscription.currentPlan else { return }
-        clearFailure()
-        sheet = .subscribed(plan)
+        guard case .waiting = sheet else { return }
+        if let plan = subscription.currentPlan {
+            clearFailure()
+            sheet = .subscribed(plan)
+        } else if let expiry = checkoutExpiresAt, subscription.clock.now() >= expiry {
+            clearFailure()
+            sheet = nil
+        }
     }
 
     // MARK: receipts (FR-012, FR-013)

@@ -45,11 +45,14 @@ struct SubscriptionPageModelTests {
         let plansStore: FakeSubscriptionPlansStore
 
         @MainActor
-        init(stored: SubscriptionSnapshot = .none, plans: [SubscriptionPlanDetails]? = Fixture.plans) {
+        init(
+            stored: SubscriptionSnapshot = .none, plans: [SubscriptionPlanDetails]? = Fixture.plans,
+            clock: SubscriptionClock = Fixture.clock
+        ) {
             store = FakeSubscriptionStore(stored: stored)
             plansStore = FakeSubscriptionPlansStore(stored: plans)
             subscription = SubscriptionModel(
-                store: store, plansStore: plansStore, service: service, notifier: FakeNotifier(), clock: Fixture.clock)
+                store: store, plansStore: plansStore, service: service, notifier: FakeNotifier(), clock: clock)
             let opened = opened
             let browserWorks = browserWorks
             page = SubscriptionPageModel(
@@ -357,6 +360,105 @@ struct SubscriptionPageModelTests {
         await rig.subscription.refresh()
         rig.page.noteSubscription()
         #expect(rig.page.sheet == .subscribed(.pro))
+    }
+
+    /// A clock whose time the test moves, so no test sleeps until an expiry.
+    @MainActor
+    final class MovableClock {
+        let time: Locked<Date>
+        let clock: SubscriptionClock
+        init(_ start: Date) {
+            let time = Locked(start)
+            self.time = time
+            clock = SubscriptionClock(
+                now: { time.value }, calendar: Fixture.clock.calendar, locale: Fixture.clock.locale)
+        }
+    }
+
+    @Test("a waiting sheet ends when the Checkout session's expiry passes, back to the plans, with nothing charged")
+    func waitingEndsAtExpiry() async throws {
+        let start = Fixture.day("2027-02-01")
+        let moving = MovableClock(start)
+        let rig = Rig(clock: moving.clock)
+        let expires = start.addingTimeInterval(1800)
+        rig.service.checkoutAnswer.value = { SubscriptionCheckout(url: Self.checkoutPage, plan: $0, expiresAt: expires) }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        let wait = Task { await rig.page.waitForPayment() }
+        try #require(await ShellFixtures.eventually { rig.service.reads.value >= 2 })
+        #expect(rig.page.sheet == .waiting(.plus), "before the expiry the sheet keeps waiting")
+        moving.time.value = expires
+        try #require(await ShellFixtures.eventually { rig.page.sheet == nil })
+        await wait.value
+        #expect(rig.page.content == .choose)
+        #expect(rig.page.failure == nil)
+        #expect(rig.service.cancels.value == 0, "the session has already expired; nothing is asked of the service")
+    }
+
+    @Test("a payment that landed before the expiry is shown, not the end of the wait")
+    func paidAtExpiry() async {
+        let start = Fixture.day("2027-02-01")
+        let moving = MovableClock(start)
+        let rig = Rig(clock: moving.clock)
+        let expires = start.addingTimeInterval(1800)
+        rig.service.checkoutAnswer.value = { SubscriptionCheckout(url: Self.checkoutPage, plan: $0, expiresAt: expires) }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        moving.time.value = expires.addingTimeInterval(60)
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        await rig.subscription.refresh()
+        rig.page.noteSubscription()
+        #expect(rig.page.sheet == .subscribed(.plus))
+    }
+
+    @Test("a Checkout with no expiry keeps waiting however late it is")
+    func noExpiryKeepsWaiting() async {
+        let moving = MovableClock(Fixture.day("2027-02-01"))
+        let rig = Rig(clock: moving.clock)
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        moving.time.value = Fixture.day("2027-03-01")
+        rig.page.noteSubscription()
+        #expect(rig.page.sheet == .waiting(.plus))
+    }
+
+    @Test("Open checkout again takes the expiry of the session the service answers with")
+    func reopenedSessionExpiry() async {
+        let start = Fixture.day("2027-02-01")
+        let moving = MovableClock(start)
+        let rig = Rig(clock: moving.clock)
+        let first = start.addingTimeInterval(600)
+        let second = start.addingTimeInterval(7200)
+        let answered = Locked(first)
+        rig.service.checkoutAnswer.value = { [answered] in
+            SubscriptionCheckout(url: Self.checkoutPage, plan: $0, expiresAt: answered.value)
+        }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        answered.value = second
+        await rig.page.openCheckoutAgain()
+        moving.time.value = first.addingTimeInterval(60)
+        rig.page.noteSubscription()
+        #expect(rig.page.sheet == .waiting(.plus), "the first session's expiry no longer applies")
+        moving.time.value = second
+        rig.page.noteSubscription()
+        #expect(rig.page.sheet == nil)
+    }
+
+    @Test("a new page after a restart does not wait for an expired session")
+    func restartDoesNotResurrectTheWait() async {
+        let start = Fixture.day("2027-02-01")
+        let moving = MovableClock(start)
+        let rig = Rig(clock: moving.clock)
+        rig.service.checkoutAnswer.value = {
+            SubscriptionCheckout(url: Self.checkoutPage, plan: $0, expiresAt: start.addingTimeInterval(1800))
+        }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        #expect(rig.page.sheet == .waiting(.plus))
+        let relaunched = Rig(stored: rig.store.stored.value, clock: moving.clock)
+        #expect(relaunched.page.sheet == nil, "the wait is kept in memory only")
+        #expect(relaunched.page.content == .choose)
     }
 
     @Test("Cancel while waiting expires Checkout and closes the sheet; nothing is charged (FR-010)")
