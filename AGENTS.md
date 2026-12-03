@@ -322,7 +322,14 @@ research, and the following code and checks.
 - `.github/workflows/deploy-marketing.yml`: publishes the checked marketing
   page from `main`, as described in [Deployment](docs/DEPLOY.md#marketing-page).
 
-Update this file in the same pull request that changes any of that.
+## Maintaining this file
+
+Update this file in the same pull request that changes any of what it
+describes: the code map (the list of folders and scripts under Current
+state), the invariants ([Architecture rules](#architecture-rules) and
+[Working rules](#working-rules)) and the commands ([Checks](#checks) and
+[Build, test, and run](#build-test-and-run)). A statement here is true now,
+so remove one that stops being true instead of adding a correction.
 
 ## Start here
 

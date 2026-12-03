@@ -342,24 +342,8 @@ extension RunnerLoop {
     /// trap when the queue calls it). Keep the sources for as long as the
     /// loop runs.
     ///
-    /// Returns once every source is registered. A source registers on
-    /// another thread after `resume()`, and until then the signal is
-    /// ignored and lost: on Linux a SIGTERM in that gap left the runner
-    /// running (#136).
+    /// Returns once every source is registered (`StopSignals.install`).
     func stopOnSignals(_ numbers: [Int32]) -> [any DispatchSourceSignal] {
-        let registered = DispatchGroup()
-        let sources = numbers.map { number in
-            signal(number, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-            source.setEventHandler { [self] in stop() }
-            registered.enter()
-            source.setRegistrationHandler { registered.leave() }
-            source.resume()
-            return source
-        }
-        if registered.wait(timeout: .now() + 5) == .timedOut {
-            context.log.warning("a stop signal's handler was not registered within 5 seconds")
-        }
-        return sources
+        StopSignals.install(numbers, log: context.log) { [self] in stop() }
     }
 }
