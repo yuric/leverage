@@ -15,8 +15,10 @@ module Leverage
   # A backup (bin/backup) runs pg_dump in custom format, with no grant
   # (--no-privileges), into leverage-<UTC time>.dump.partial, opened with mode 0600,
   # renames the finished file to .dump, writes one backup_runs row for it
-  # and prunes: only the files this database's rows name, beyond the newest
-  # KEEP, each with its row. A file no row names is never touched. A failed
+  # and, in the daily run only (bin/backup --once never prunes), prunes: only
+  # the files this database's rows name, beyond the newest KEEP, each with
+  # its row. A file no row names, as a before-upgrade-*.dump, is never
+  # touched. A failed
   # dump removes its partial file, writes no row and logs one line naming
   # the folder; the loop tries again at its next look.
   #
@@ -169,8 +171,10 @@ module Leverage
     end
 
     # One backup. Returns its BackupRun, or raises Failed with nothing left
-    # behind: no partial file, no row.
-    def run!(folder: FOLDER, keep: KEEP, target: nil, spawner: SPAWN)
+    # behind: no partial file, no row. Only the daily run prunes; a one-off
+    # dump (bin/backup --once) passes prune: false, so it never deletes
+    # another dump, as the owner may mean to restore the oldest.
+    def run!(folder: FOLDER, keep: KEEP, target: nil, spawner: SPAWN, prune: true)
       target ||= Target.current
       at = database_now
       name = "leverage-#{at.utc.strftime("%Y%m%dT%H%M%S%LZ")}.dump"
@@ -179,7 +183,7 @@ module Leverage
       dump(target, partial, spawner)
       File.chmod(0o600, partial)
       File.rename(partial, path)
-      record(path, name, at).tap { prune(folder, keep: keep) }
+      record(path, name, at).tap { prune(folder, keep: keep) if prune }
     rescue SystemCallError => error
       raise Failed, "#{error.class.name.demodulize}: #{error.message}"
     ensure

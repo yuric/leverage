@@ -742,7 +742,8 @@ How the backup and the restore are built is
 - **A dump now.** `docker compose exec backup bin/backup --once` (for the
   app: `dc exec backup bin/backup --once`, with `dc` as under
   [Restoring](#restoring)) makes one dump at once, prints its file name and
-  exits non-zero if it failed.
+  exits non-zero if it failed. It never deletes a dump: only the daily
+  backup prunes.
 - **Where.** For the app, `<support folder>/backups`, which the app makes
   with mode 0700 and names in `LEVERAGE_BACKUP_DIR` in its server folder's
   `.env`. For a server started from the repository, the folder in
@@ -750,9 +751,11 @@ How the backup and the restore are built is
   dump (`*.dump`, `*.dump.partial`) is git-ignored by its name wherever
   in the checkout it is written.
 - **How many.** The newest `BACKUP_KEEP` (14) dumps that `backup_runs`
-  names are kept; older ones are deleted with their row. A file in the
-  folder that no `backup_runs` row names is never deleted, so a dump
-  copied in by hand stays.
+  names are kept; the daily backup deletes older ones with their row, and
+  a one-off dump never deletes any, though the next daily backup counts it
+  among the newest. A file in the folder that no `backup_runs` row names is
+  never deleted, so a dump copied in by hand, or a `before-upgrade-*.dump`,
+  stays.
 - **What is in a dump.** The whole database: the owner's email and
   password digest, account names, every task's text and the event log. No
   provider secret is in it: Leverage stores none. Keep copies private.

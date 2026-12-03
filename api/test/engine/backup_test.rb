@@ -181,6 +181,41 @@ class BackupTest < CommittingTestCase
     assert_equal [ rows[0].file_name, rows[1].file_name, run.file_name ].sort, Dir.children(@folder).sort
   end
 
+  test "a one-off backup with the keep reached leaves every dump and adds one" do
+    now = database_now
+    rows = (1..3).map { |days| make_row("leverage-2026010#{days}T000000000Z.dump", now - days.days) }
+
+    run = B.run!(folder: @folder, keep: 3, spawner: @spawner, prune: false)
+
+    assert_equal (rows.map(&:id) + [ run.id ]).sort, BackupRun.pluck(:id).sort
+    assert_equal (rows.map(&:file_name) + [ run.file_name ]).sort, Dir.children(@folder).sort
+  end
+
+  test "bin/backup --once never deletes a dump, even with BACKUP_KEEP reached" do
+    now = database_now
+    rows = (1..3).map { |days| make_row("leverage-2026010#{days}T000000000Z.dump", now - days.days) }
+    env = { "BACKUP_DIR" => @folder, "BACKUP_KEEP" => "3", "RAILS_ENV" => Rails.env.to_s }
+
+    out, status = Open3.capture2e(env, Rails.root.join("bin/backup").to_s, "--once")
+
+    assert status.success?, out
+    assert_equal 4, BackupRun.count
+    assert_equal 4, Dir.children(@folder).size
+    rows.each { |row| assert File.exist?(File.join(@folder, row.file_name)), row.file_name }
+  end
+
+  test "pruning never removes a before-upgrade dump, which no row names" do
+    now = database_now
+    rows = (1..3).map { |days| make_row("leverage-2026010#{days}T000000000Z.dump", now - days.days) }
+    upgrade = "before-upgrade-build-0123456789ab.dump"
+    File.write(File.join(@folder, upgrade), "private pre-upgrade dump")
+
+    B.prune(@folder, keep: 2)
+
+    refute File.exist?(File.join(@folder, rows.last.file_name))
+    assert File.exist?(File.join(@folder, upgrade))
+  end
+
   test "a backup is due with no row, not within the hours of the newest row, and due again after them" do
     scenario
     assert B.due?(every_hours: 24)
