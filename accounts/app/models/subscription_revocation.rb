@@ -125,7 +125,7 @@ class SubscriptionRevocation < ApplicationRecord
       quote["eligible_cents"] && quote["invoice_id"]
     api = Billing.settlement_client.v1
     remote = api.subscriptions.retrieve(subscription_id)
-    reader = Billing::RevocationQuote.new(remote, customer_id)
+    reader = Billing::RevocationQuote.new(remote, customer_id, expected_id: subscription_id)
     invoice = api.invoices.retrieve(quote.fetch("invoice_id"))
     if status == "failed" && credit_note_id && refund_id
       failed = api.refunds.retrieve(refund_id)

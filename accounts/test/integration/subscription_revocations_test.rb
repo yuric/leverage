@@ -430,19 +430,31 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
     session = UserSession.where(kind: "browser", user: @admin).sole
     op = SubscriptionRevocation.confirm!(session, @owner, review)
     allow_cancel
-    pool = ApplicationRecord.connection_pool
-    other_worker = pool.checkout
-    begin
-      assert other_worker.select_value("SELECT pg_try_advisory_lock(#{op.lock_key})")
-      op.reconcile!
-      assert_nil op.reload.revoked_at
-      assert_requested @cancellation, times: 0
-    ensure
-      other_worker.execute("SELECT pg_advisory_unlock(#{op.lock_key})")
-      pool.checkin(other_worker)
+    # Rails pins its pool to the fixture transaction, so even an explicit
+    # checkout can be the same backend (advisory locks are reentrant).
+    # Use a separate PostgreSQL session and assert its actual backend ID.
+    ApplicationRecord.connection_pool.with_connection do |db|
+      raw = db.raw_connection
+      PG.connect(host: raw.host, port: raw.port, dbname: raw.db, user: raw.user, password: raw.pass) do |worker|
+        assert_not_equal raw.backend_pid, worker.backend_pid
+        acquired = worker.exec_params("SELECT pg_try_advisory_lock($1::bigint)", [op.lock_key])
+        assert_equal "t", acquired.getvalue(0, 0)
+        op.reconcile!
+        assert_nil op.reload.revoked_at
+        assert_requested @cancellation, times: 0
+      end
     end
     op.reconcile!
     assert op.reload.revoked_at
     assert_requested @cancellation, times: 1
+  end
+
+  test "Stripe must return the exact bound subscription for the quoted customer" do
+    @remote[:id] = "sub_another_for_same_customer"
+    get new_admin_user_subscription_revocation_path(@owner)
+    assert_response :conflict
+    assert_includes response.body, "binding changed"
+    assert_not_requested :post, %r{/invoices/create_preview}
+    assert_not_requested :delete, %r{/subscriptions/}
   end
 end

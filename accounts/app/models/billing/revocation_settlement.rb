@@ -19,7 +19,7 @@ module Billing
       return unless @op.reload.revoked_at
 
       remote = @api.subscriptions.retrieve(@op.subscription_id)
-      reader = RevocationQuote.new(remote, @op.customer_id)
+      reader = RevocationQuote.new(remote, @op.customer_id, expected_id: @op.subscription_id)
       @op.with_lock { settle_items!(reader) }
       @op.class.transaction do
         # Deletion nullifies the operation's user and deletes its history.
@@ -39,7 +39,7 @@ module Billing
         @op.with_lock do
           next if @op.revoked_at
           remote = @api.subscriptions.retrieve(@op.subscription_id, { expand: Sync::EXPAND })
-          reader = RevocationQuote.new(remote, @op.customer_id)
+          reader = RevocationQuote.new(remote, @op.customer_id, expected_id: @op.subscription_id)
           if remote.status == "canceled"
             unless remote.cancellation_details&.comment == @op.id
               # Stripe ended the subscription without our operation marker.

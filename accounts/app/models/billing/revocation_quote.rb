@@ -6,12 +6,14 @@ module Billing
 
     attr_reader :api, :subscription, :customer_id, :currency
 
-    def initialize(subscription, customer_id)
+    def initialize(subscription, customer_id, expected_id:)
       @api = Billing.settlement_client.v1
       @subscription = subscription
       @customer_id = customer_id
       @currency = subscription.currency
-      raise Review, "The Stripe customer binding changed." unless stripe_id(subscription.customer) == customer_id
+      unless subscription.id == expected_id && stripe_id(subscription.customer) == customer_id
+        raise Review, "The Stripe customer or subscription binding changed."
+      end
     end
 
     def self.for(user, at:)
@@ -19,11 +21,12 @@ module Billing
       row = Subscription.for(user)
       raise Review, "There is no bound subscription to revoke." unless binding && row&.ongoing?
       remote = Billing.settlement_client.v1.subscriptions.retrieve(row.stripe_subscription_id, { expand: Sync::EXPAND })
+      reader = new(remote, binding.customer_id, expected_id: row.stripe_subscription_id)
       unless Subscription::ONGOING.include?(remote.status)
         Sync.apply!(remote)
         raise Review, "The subscription already ended."
       end
-      new(remote, binding.customer_id).quote(at: at)
+      reader.quote(at: at)
     end
 
     def quote(at:)
