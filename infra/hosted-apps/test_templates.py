@@ -198,5 +198,133 @@ class BudgetStopTest(unittest.TestCase):
             line for line in roles.splitlines() if line.strip().startswith("Roles:")))
 
 
+def block_text(text, resource_type):
+    return ["\n".join(block) for block in resources_of_type(text, resource_type)]
+
+
+def logged_events():
+    """The "event" names the hosting service writes to its logs."""
+    found = set()
+    for path in (HERE.parent.parent / "hosting" / "lib").rglob("*.rb"):
+        found.update(re.findall(r'"event" => "([a-z_]+)"', path.read_text()))
+    return found
+
+
+class FailureAlarmsTest(unittest.TestCase):
+    """Lambda's Errors metric counts only unhandled errors and timeouts, so
+    a failure the code rescues and logs must be counted from its log line."""
+
+    # Each rescued failure, the log group its line goes to and the alarm on it.
+    RESCUED = {
+        "router_error": "!ImportValue LeverageHostingRouterLogGroup",
+        "control_error": "/aws/lambda/leverage-hosting-control",
+        "admin_error": "/aws/lambda/leverage-hosting-admin",
+        "deploy_error": "/aws/lambda/leverage-hosting-deploy",
+    }
+
+    def setUp(self):
+        self.alarms = (HERE / "alarms.yaml").read_text()
+        self.service = (HERE / "service.yaml").read_text()
+        self.filters = block_text(self.alarms, "AWS::Logs::MetricFilter")
+        self.alarm_blocks = block_text(self.alarms, "AWS::CloudWatch::Alarm")
+
+    def metric_of(self, event, log_group):
+        pattern = f"FilterPattern: '{{ $.event = \"{event}\" }}'"
+        matching = [f for f in self.filters if pattern in f and log_group in f]
+        self.assertEqual(1, len(matching), f"one metric filter on {event} in {log_group}")
+        return re.search(r"MetricName: ([A-Za-z]+)", matching[0]).group(1)
+
+    def test_every_rescued_failure_has_a_metric_filter_and_an_alarm(self):
+        for event, log_group in self.RESCUED.items():
+            with self.subTest(event=event):
+                self.assertIn(event, logged_events())
+                metric = self.metric_of(event, log_group)
+                alarms = [a for a in self.alarm_blocks
+                          if f"MetricName: {metric}" in a and "Namespace: Leverage/Hosting" in a]
+                self.assertEqual(1, len(alarms), metric)
+                self.assertIn("TreatMissingData: notBreaching", alarms[0])
+
+    def test_a_failed_database_close_is_counted_from_both_jobs(self):
+        self.assertIn("database_close_failed", logged_events())
+        metrics = {self.metric_of("database_close_failed", f"/aws/lambda/leverage-hosting-{name}")
+                   for name in ("figures", "database-guard")}
+        self.assertEqual(1, len(metrics))
+        [metric] = metrics
+        self.assertTrue(any(f"MetricName: {metric}" in a for a in self.alarm_blocks))
+
+    def test_every_hosting_function_has_an_errors_alarm(self):
+        functions = set(re.findall(r"FunctionName: (leverage-hosting-[a-z-]+)", self.service))
+        self.assertIn("leverage-hosting-database-guard", functions)
+        for function in functions:
+            with self.subTest(function=function):
+                self.assertTrue(any(
+                    "MetricName: Errors" in a and f"Value: {function}}}" in a for a in self.alarm_blocks))
+
+    def test_the_control_urls_5xx_answers_alarm(self):
+        self.assertTrue(any("MetricName: Url5xxCount" in a and "Value: leverage-hosting-control}" in a
+                            for a in self.alarm_blocks))
+
+    # The guard runs each minute and is the only enforcement of the
+    # statement limit; no invocation at all is the failure.
+    def test_the_database_guard_has_a_heartbeat(self):
+        [alarm] = [a for a in self.alarm_blocks
+                   if "MetricName: Invocations" in a and "Value: leverage-hosting-database-guard}" in a]
+        self.assertIn("TreatMissingData: breaching", alarm)
+        self.assertIn("ComparisonOperator: LessThanThreshold", alarm)
+
+
+class ConcurrencyAlarmsTest(unittest.TestCase):
+    """Each web app reserves 2 for as long as it exists, so the number of
+    apps is capped by the quota; running executions never show it."""
+
+    def setUp(self):
+        self.alarms = (HERE / "alarms.yaml").read_text()
+        self.parameters = "\n".join(section(self.alarms, "Parameters"))
+        self.alarm_blocks = block_text(self.alarms, "AWS::CloudWatch::Alarm")
+
+    def test_the_quota_is_given_at_deploy_with_no_default(self):
+        self.assertNotIn("ConcurrencyThreshold", self.alarms)
+        start = self.parameters.index("  ConcurrencyQuota:")
+        block = self.parameters[start:].split("\n  ", 2)
+        self.assertNotIn("Default:", "\n  ".join(block[:2]))
+
+    def alarm(self, name):
+        [found] = [a for a in self.alarm_blocks if f"AlarmName: {name}\n" in a + "\n"]
+        return found
+
+    def test_near_quota_compares_claimed_concurrency_with_the_quota(self):
+        alarm = self.alarm("leverage-hosting-concurrency-near-quota")
+        self.assertIn("MetricName: ClaimedAccountConcurrency", alarm)
+        self.assertIn("${ConcurrencyQuota}", alarm)
+
+    def test_app_places_are_reservations_against_the_quota(self):
+        for name in ("leverage-hosting-app-places-near-cap", "leverage-hosting-app-places-full"):
+            with self.subTest(alarm=name):
+                alarm = self.alarm(name)
+                self.assertIn("MetricName: ClaimedAccountConcurrency", alarm)
+                self.assertIn("MetricName: UnreservedConcurrentExecutions", alarm)
+                self.assertIn("${ConcurrencyQuota}", alarm)
+
+
+class DatabaseConnectionsTest(unittest.TestCase):
+    def test_the_shared_clusters_connections_are_alarmed(self):
+        alarms = block_text((HERE / "alarms.yaml").read_text(), "AWS::CloudWatch::Alarm")
+        [alarm] = [a for a in alarms if "MetricName: DatabaseConnections" in a]
+        self.assertIn("!ImportValue LeverageHostingClusterId", alarm)
+        self.assertIn("Threshold: !Ref DatabaseConnectionsThreshold", alarm)
+
+
+class RouterKeyTest(unittest.TestCase):
+    # The router reads its key once per execution environment, so changing
+    # the key must also change the router's configuration, which starts
+    # every environment afresh (README, Router key).
+    def test_a_key_version_restarts_the_router(self):
+        service = (HERE / "service.yaml").read_text()
+        [router] = [b for b in block_text(service, "AWS::Lambda::Function")
+                    if "FunctionName: leverage-hosting-router\n" in b]
+        self.assertIn("ROUTER_KEY_VERSION: !Ref RouterKeyVersion", router)
+        self.assertIn("  RouterKeyVersion:", "\n".join(section(service, "Parameters")))
+
+
 if __name__ == "__main__":
     unittest.main()

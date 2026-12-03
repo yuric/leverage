@@ -78,7 +78,10 @@ fixed, so the roles stack can name them before they exist.
    own, the service stack's `RouterConcurrency` (50) and
    `ControlConcurrency` (10); the other hosting functions share what is
    left unreserved. The service stack cannot be made until the quota
-   leaves room for both reservations and the 100 unreserved.
+   leaves room for both reservations and the 100 unreserved. The quota
+   granted caps the number of web apps: see
+   [Web app places](#web-app-places). Record the granted figure; the
+   alarms stack's `ConcurrencyQuota` takes it.
 5. For now the apps domain is `ageoflever.com`, by the owner's decision of
    2026-12-03: apps live at `<name>.ageoflever.com`, and no domain is
    bought or submitted to the Public Suffix List, which is deferred, not
@@ -126,8 +129,12 @@ fixed, so the roles stack can name them before they exist.
     against it before the first app.
 13. Deploy the alarms stack with `--capabilities CAPABILITY_AUTO_EXPAND`
     (its `Fn::ForEach` makes one subscription per `AlertEmails` address),
-    with `AlertEmails` and, when the owner's SMS forwarder runs,
-    `SmsForwarderUrl` ([The alerts](#the-alerts)). Every recipient
+    with `AlertEmails`, `ConcurrencyQuota` (the quota granted in step 4),
+    `ServiceReservedConcurrency` (the service stack's `RouterConcurrency`
+    plus `ControlConcurrency`, 60 by default) and, when the owner's SMS
+    forwarder runs, `SmsForwarderUrl` ([The alerts](#the-alerts)). Its
+    metric filters read the service stack's log groups, so it comes after
+    the service stack. Every recipient
     confirms the subscription email, and the forwarder its first message.
     Then set
     one alarm to `ALARM` with `aws cloudwatch set-alarm-state` and check
@@ -169,8 +176,49 @@ key = json.load(sys.stdin)["key"].encode()
 print(hmac.new(key, b"origin", hashlib.sha256).hexdigest())' > origin-secret.txt
 ```
 
-To change the key, put a new value, update the service stack with the new
-header, and expect every gate cookie to stop working.
+### Changing the key
+
+The router reads the key once per execution environment, and a warm
+environment can live for hours. Changing only the secret and CloudFront's
+header leaves those environments refusing CloudFront's new header with
+403 until Lambda recycles them. The service stack's `RouterKeyVersion`
+is in the router's environment for that reason alone: changing it makes
+Lambda start every router environment afresh, with the new key.
+
+Even so, a few minutes of 403s cannot be avoided this way. From the moment
+the new key is put, a router environment that starts reads it while
+CloudFront still sends the old header, and after the stack update every
+environment has the new key until CloudFront has deployed the new header,
+usually minutes. Shared static sites served from the bucket are not
+affected. A change with no 403 at all needs the router to accept the
+previous key's header for a short window, which it does not do. Every gate
+cookie stops working, so every visitor of a private app opens it again.
+
+1. Choose a quiet hour. Make the new key and its header in files only you
+   can read, without putting the key on a command line:
+
+   ```sh
+   umask 077
+   python3 -I -c 'import json, secrets, hmac, hashlib
+   key = secrets.token_hex(32)
+   open("router-key.json", "w").write(json.dumps({"key": key}))
+   print(hmac.new(key.encode(), b"origin", hashlib.sha256).hexdigest())' > origin-secret.txt
+   ```
+
+2. Put the new key, and go straight on to step 3:
+
+   ```sh
+   aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager put-secret-value \
+     --secret-id leverage-hosting/router --secret-string file://router-key.json
+   ```
+
+3. Update the service stack with `OriginSecret` from `origin-secret.txt`,
+   `RouterKeyVersion` one higher than now, and every other parameter at
+   its previous value, from a parameters file only you can read.
+4. Wait for CloudFront: `aws cloudfront wait distribution-deployed --id`
+   with the service stack's `DistributionId`. Then open a private app and
+   a web app through their addresses and check that neither answers 403.
+5. Remove `router-key.json`, `origin-secret.txt` and the parameters file.
 
 ## The DNS Firewall's names
 
@@ -290,6 +338,74 @@ refuses a `FirewallConfig` that sets the default and the stack rolls back
   `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` through a function
   URL.
 
+## Alarms
+
+Every alarm of the alarms stack emails `AlarmEmail`. Lambda's `Errors`
+metric counts only errors a function does not handle and timeouts. The
+router, the control API, the admin API and the deploy worker handle every
+error themselves: they answer 502 or 500, or mark the deploy failed, and
+log one JSON line naming it. The alarms stack counts those lines with
+metric filters into the `Leverage/Hosting` namespace and alarms on them:
+
+| Alarm | Counts | Log group |
+| --- | --- | --- |
+| `leverage-hosting-router-failures` | `"event": "router_error"`, 5 in 5 minutes | `/leverage/hosting/router` |
+| `leverage-hosting-control-failures` | `"event": "control_error"` | `/aws/lambda/leverage-hosting-control` |
+| `leverage-hosting-admin-failures` | `"event": "admin_error"` | `/aws/lambda/leverage-hosting-admin` |
+| `leverage-hosting-deploy-failures` | `"event": "deploy_error"`, with the step and the error class | `/aws/lambda/leverage-hosting-deploy` |
+| `leverage-hosting-database-close-failures` | `"event": "database_close_failed"`, with the app | the figures' and the database guard's |
+
+`leverage-hosting-control-5xx` counts the control URL's 5xx answers,
+503 `unavailable` among them, which no line names. Every hosting function
+has an `Errors` alarm, `leverage-hosting-<function>-errors` for the
+admin, site unpacker, warm, figures, database guard and salt functions.
+`leverage-hosting-database-guard-silent` fires when the guard, which runs
+each minute with no retry, ran fewer than 3 times in 5 minutes twice
+running. No alarm sees a guard that runs but leaves the cluster alone
+because CloudWatch's capacity reading was more than 3 minutes old.
+
+The router's 502 for an app's own failure is not a `router_error` and
+raises no alarm: an app's errors are the app's, shown on its admin page.
+
+## Web app places
+
+Each web app reserves 2 concurrent executions from its first deploy until
+it is taken down, whether it is used or not; a static site reserves none.
+Lambda keeps 100 of the account's quota unreserved, and the router and the
+control API reserve `RouterConcurrency` and `ControlConcurrency`, 60 by
+default. The number of web apps is therefore (quota - 100 - 60) / 2: none
+at the default quota of 10, 420 at 1,000, 1,020 at 2,200.
+
+At the cap a new web app's deploy fails at its function step: the Mac
+shows `function_failed`, the app keeps its place and its function, and
+the hosting service gives no answer of its own for the cap. Apps that are
+no longer used keep their places; nothing expires them.
+
+- `leverage-hosting-app-places-near-cap` fires at 80 percent of the places
+  taken, and `leverage-hosting-app-places-full` when none is left. Both
+  compute the reservations as Lambda's `ClaimedAccountConcurrency` less
+  `UnreservedConcurrentExecutions`, against `ConcurrencyQuota`.
+- `leverage-hosting-concurrency-near-quota` fires at 90 percent of the
+  quota claimed, reservations included.
+- When either places alarm fires: request a higher quota (step 4), then
+  update the alarms stack's `ConcurrencyQuota`; until then, take down apps
+  that are no longer used through the admin page.
+
+## The shared cluster's connections
+
+Every app's login may hold 5 connections, and each web app runs in up to 2
+environments, all on the one cluster. When the apps hold every connection
+the cluster allows, every other app's database connection fails. The
+ceiling, the writer's `max_connections`, is not measured: AWS derives it
+from the cluster's 2 ACU maximum, a few hundred, and a minimum capacity of
+0 may set it otherwise. After the first deploy, read it as the
+administrator (`SHOW max_connections` through the Data API) and set the
+alarms stack's `DatabaseConnectionsThreshold` to about 80 percent of it;
+until then it is 300. The alarm `leverage-hosting-database-connections`
+fires at that many connections for 3 minutes in 5. The connection
+arithmetic was never exercised in the spike, whose quota left no room to
+reserve concurrency.
+
 ## Operator checks
 
 Both checks are read only, need `AWS_PROFILE` and `APPS_ACCOUNT_ID`, and
@@ -402,14 +518,30 @@ past the bar is ended by hand:
    get the $800 alert; `AlarmEmail` gets `leverage-hosting-budget-stopped`.
    No later alert comes, so the owner watches Cost Explorer from then on.
    The owner decides each step below.
-2. Find what spends: Cost Explorer by service for the apps account, the
-   alarms `leverage-hosting-waf-rate-blocks`,
-   `leverage-hosting-router-throttles` and
-   `leverage-hosting-cluster-awake-3h`, and the admin page's views and
-   wake-ups per app.
-3. Switch off the app that spends: Make private or Take down on its page
-   in the admin page (AD-7). Make private sends visitors to the gate and
-   takes a shared static site off the edge.
+2. Find what spends: Cost Explorer by service and by usage type for the
+   apps account, then the account behind it.
+   - Visits: the alarms `leverage-hosting-waf-rate-blocks` and
+     `leverage-hosting-router-throttles`, and the admin page's views and
+     wake-ups per app (AD-7).
+   - Stored images (Amazon ECR storage): the admin page shows each app's
+     image size. A repository can hold more than the live image; its total
+     is
+     `aws ecr describe-images --repository-name apps/<app id> --query 'sum(imageDetails[].imageSizeInBytes)'`.
+   - Database work (Amazon RDS): the alarms
+     `leverage-hosting-cluster-awake-3h` and
+     `leverage-hosting-database-connections`, the admin page's database
+     size per app, and the sessions by login, each `app_<app id>`, as the
+     administrator through the Data API:
+     `SELECT usename, count(*), min(query_start) FROM pg_stat_activity GROUP BY usename`.
+3. Switch off the account that spends, not only its app: on the users
+   page, Lock the account that owns the app (AD-12, HA-23), then Take down
+   the app on its page (AD-7). Lock turns Share off on every app of the
+   account, and within a minute the router refuses every request to them,
+   the owner's own included; the control API refuses the account's push
+   grants and deploys, so no new app takes its place. Make private alone
+   does not stop a hostile owner: the owner can still open the app, and
+   after Take down alone the same account can deploy a new app at once.
+   Lock leaves the account's billing as it is.
 4. If one app is not the cause, or it does not stop, switch off every
    app's traffic through the router:
 
@@ -595,6 +727,16 @@ maximum.
 - Whether function URLs need the `lambda:InvokeFunction` permission with
   `InvokedViaFunctionUrl` besides `lambda:InvokeFunctionUrl`; the service
   stack grants both, which is harmless if only the second is needed.
+
+- That Lambda writes the Ruby functions' JSON lines to their log groups
+  as log events of their own, as the metric filters of [Alarms](#alarms)
+  and the figures query assume.
+- That `ClaimedAccountConcurrency` less `UnreservedConcurrentExecutions`
+  is the account's reserved concurrency in all when no provisioned
+  concurrency is set, as AWS's description of the metric says, and that
+  both are published while only the scheduled functions run.
+- The writer's `max_connections` with a 2 ACU maximum and a 0 minimum
+  ([The shared cluster's connections](#the-shared-clusters-connections)).
 
 ## Rollback and teardown
 

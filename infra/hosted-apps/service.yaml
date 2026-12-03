@@ -31,6 +31,14 @@ Parameters:
     NoEcho: true
     AllowedPattern: '[0-9a-f]{64}'
     Description: The origin header value derived from the router's key (README, Router key).
+  # The router reads its key once per execution environment. Raising this
+  # with each new key changes the router's configuration, so Lambda starts
+  # every environment afresh and none keeps the old key (README, Router key).
+  RouterKeyVersion:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    Description: Raised by one at each change of the router's key.
   AbuseAddress:
     Type: String
     AllowedPattern: '[^@\s]+@[^@\s]+'
@@ -182,6 +190,7 @@ Resources:
           RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
           SITES_BUCKET: !ImportValue LeverageHostingSitesBucket
           ROUTER_SECRET_ARN: !ImportValue LeverageHostingRouterSecret
+          ROUTER_KEY_VERSION: !Ref RouterKeyVersion
           ACCOUNTS_URL: !Ref AccountsUrl
           APPS_DOMAIN: !Ref AppsDomain
           ABUSE_ADDRESS: !Ref AbuseAddress
