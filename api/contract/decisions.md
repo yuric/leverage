@@ -477,7 +477,7 @@ Where two inventories chose differently, the decision names the conflict.
   call, and every later report with a spend above zero in that project
   was refused. Alternatives: a lower ceiling, or one set in workspace
   settings; or a total that saturates instead of refusing.
-- **DB-58** `[shape]` Awaiting the owner (question 44 in
+- **DB-58** `[shape]` Awaiting the owner (question 45 in
   `docs/IMPLEMENTATION.md`; pull request #203 is held until it is
   answered). `mention.attempt_ended` gains the ending `failed` as
   version 2, not in place: the public beta-3 build wrote version 1, and a

@@ -131,5 +131,5 @@ This note does not change the decision above. Pull request #203 proposes
 that the runner end a failed or unreadable mention attempt at once with
 `POST /v1/mentions/{id}/fail` (FR-128), instead of leaving it open until
 its 10-minute deadline. The owner has not answered
-[question 44](../IMPLEMENTATION.md#questions-for-the-owner), and the pull
+[question 45](../IMPLEMENTATION.md#questions-for-the-owner), and the pull
 request is held until it is answered.

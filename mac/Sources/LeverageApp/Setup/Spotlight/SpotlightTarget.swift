@@ -26,10 +26,13 @@ struct SpotlightAnchorKey: PreferenceKey {
 
 extension View {
     /// Tells the spotlight where this control is, so it can be lit. A nil
-    /// target publishes nothing.
+    /// target publishes nothing. It adds to what the view's children
+    /// published rather than replacing it, so a control inside another one
+    /// that is marked, such as a card inside the board's lanes, still
+    /// reaches the spotlight.
     func spotlightAnchor(_ target: SpotlightTarget?) -> some View {
-        anchorPreference(key: SpotlightAnchorKey.self, value: .bounds) { anchor in
-            target.map { [$0: anchor] } ?? [:]
+        transformAnchorPreference(key: SpotlightAnchorKey.self, value: .bounds) { anchors, anchor in
+            if let target { anchors[target] = anchor }
         }
     }
 

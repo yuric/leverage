@@ -1255,7 +1255,7 @@ the best-effort isolation the owner accepted for all five harnesses. The state
 table’s `mention_machine` records the state and rearm flag on each
 mention event, including an interrupted, expired or failed attempt. The
 mentioned seat ends its own open attempt as failed with `fail_mention`
-when it cannot answer it (DB-58, awaiting the owner's question 44); the
+when it cannot answer it (DB-58, awaiting the owner's question 45); the
 mention then waits for Ask again, as after expiry. The
 `mention.started` payload carries the run's `credential_id` or null for
 a seat that connects on its own. Replay restores this id and the log
@@ -1349,3 +1349,14 @@ question 36).
   server derives nothing from the harness.
 - `needs_you.json`: the `no_image_tool` item's choices and closing say
   that an agent the app runs on such a harness declares it.
+
+## What the task page's Time in Ideas split added
+
+The task page's Timing section splits Time in Ideas as the analytics read
+does (PRD Rules for steps, rule 7; FR-157).
+
+- `openapi.json`: `TaskStep` gains `ideas_seconds`, optional, the part of
+  the step's `seconds` before the task's first effective `task.promoted`
+  for a task added to Ideas, all of it for an idea never promoted, none
+  for a task added straight to Backlog. A reader that finds it absent
+  counts idea steps as Time in Ideas. No other shape changed.

@@ -115,14 +115,25 @@ struct RunnerLoopTests {
         ])
     }
 
+    /// Whether the blocking tool has started. The first heartbeat comes 20 ms
+    /// after the flow starts, while the flow still acknowledges the briefing
+    /// and starts the criterion. On a loaded machine that takes longer, and a
+    /// refusal then ended the flow before the tool was run, so there was no
+    /// tool to end (`cancelledRuns` 0). A test of a refused heartbeat ending
+    /// the tool refuses only once the tool runs.
+    func toolHasStarted(_ driver: ScriptedDriver) -> Bool { !driver.runs.isEmpty }
+
     @Test("lease_expired on a heartbeat ends the tool and the flow")
     func leaseExpiredHeartbeat() async throws {
         let harness = try Harness()
         let driver = ScriptedDriver { _, _ in .block }
         let loop = builder(harness, driver: driver, timing: .fast(heartbeatEvery: .milliseconds(20)))
+        // Renewed until the tool runs, then refused: see toolHasStarted.
         harness.api.script {
             $0.heartbeatTask = { _, _ in
-                .refused(Refusal(code: .leaseExpired, ruleID: nil, reason: nil), key: "k", command: .heartbeat)
+                toolHasStarted(driver)
+                    ? .refused(Refusal(code: .leaseExpired, ruleID: nil, reason: nil), key: "k", command: .heartbeat)
+                    : Fixture.beat()
             }
         }
         harness.next([NextItem(kind: .task)], then: loop)
@@ -188,9 +199,12 @@ struct RunnerLoopTests {
         let harness = try Harness()
         let driver = ScriptedDriver { _, _ in .block }
         let loop = builder(harness, driver: driver, timing: .fast(heartbeatEvery: .milliseconds(20)))
+        // Renewed until the tool runs, then refused: see toolHasStarted.
         harness.api.script {
             $0.heartbeatTask = { _, _ in
-                .refused(Refusal(code: .taskCancelled, ruleID: nil, reason: nil), key: "k", command: .heartbeat)
+                toolHasStarted(driver)
+                    ? .refused(Refusal(code: .taskCancelled, ruleID: nil, reason: nil), key: "k", command: .heartbeat)
+                    : Fixture.beat()
             }
         }
         harness.next([NextItem(kind: .task)], then: loop)

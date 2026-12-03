@@ -4,7 +4,7 @@ module Admin
     PLAN_UNAVAILABLE = "Stripe didn’t answer, so the plan is unchanged. Try again.".freeze
     before_action :find_user, except: :index
     before_action :select_plan, only: %i[review_plan change_plan]
-    before_action :load_apps, only: %i[show edit]
+    before_action :load_apps, only: %i[show edit apps]
 
     def index
       @total_accounts = User.count
@@ -21,6 +21,13 @@ module Admin
       @page = params[:page].to_s.to_i.clamp(1, last_page)
       @users = matches.with_attached_image.preload(:subscriptions).order(created_at: :desc, id: :desc)
         .offset((@page - 1) * PAGE_SIZE).limit(PAGE_SIZE).to_a
+      load_app_counts
+    end
+
+    # One row's apps, opened under it on the users list (AD-6): the
+    # profile's apps section, without the page around it.
+    def apps
+      render partial: "apps", locals: { apps: @apps, section_id: "apps-#{@user.id}" }
     end
 
     def show
@@ -148,7 +155,8 @@ module Admin
             price.recurring&.interval == "month" && price.recurring.interval_count == 1
           raise Billing::NotConfigured
         end
-        @price = Plan.amount_text(price.unit_amount, price.currency) + " per month"
+        @price = Plan.amount_text(price.unit_amount, price.currency, units: Plan.stripe_units_per_major(price.currency)) +
+          " per month"
       end
       @confirmation = Rails.application.message_verifier(:admin_plan).generate(
         [@admin_session.id, @user.id, @plan, row.stripe_subscription_id, price_id], purpose: :plan_change, expires_in: 15.minutes)
@@ -171,6 +179,16 @@ module Admin
       @apps = admin_api && admin_api.apps(@user.hosting_account_id)["apps"].to_a
     rescue Hosting::Unavailable
       @apps = :unavailable
+    end
+
+    # The page's live app counts in one call to the hosting service (AD-4),
+    # keyed by hosted account ID; nil when hosted apps are not set up or the
+    # hosting service cannot be asked, so the list still opens.
+    def load_app_counts
+      admin_api = Hosting::Admin.client
+      @app_counts = admin_api.app_counts(@users.map(&:hosting_account_id)) if admin_api && @users.any?
+    rescue Hosting::Unavailable
+      @app_counts = nil
     end
 
     def select_plan

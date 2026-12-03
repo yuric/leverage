@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The task page's Timing section: each step's time in order, the total from
 /// the move to Backlog, and the time before the task left Ideas apart, after
-/// the total (RD-28; PRD rule 7).
+/// the total with its steps below it (RD-28; PRD rule 7).
 struct TimingSection: View {
     let timing: TimingContent
 
@@ -18,7 +18,12 @@ struct TimingSection: View {
                 Divider()
                 line(TaskPageCopy.timingTotal.text, time: timing.totalText, open: false, bold: true)
                 if let ideas = timing.beforeIdeas {
-                    line(TaskPageCopy.timingBeforeIdeas.text, time: ideas.durationText, open: false)
+                    line(TaskPageCopy.timingBeforeIdeas.text, time: ideas.durationText, open: ideas.isOpen)
+                    // Each step in Ideas keeps its row, a hold included, outside the total.
+                    ForEach(timing.ideaRows) { row in
+                        line(row.name, time: row.durationText, open: row.isOpen)
+                            .padding(.leading, 12)
+                    }
                 }
             }
         }

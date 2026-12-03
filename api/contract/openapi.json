@@ -21481,6 +21481,11 @@
             "type": "number",
             "minimum": 0
           },
+          "ideas_seconds": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The part of seconds inside the task's Time in Ideas (PRD Rules for steps, rule 7; FR-157), as the analytics read measures it: before the task's first effective task.promoted for a task added to Ideas, all of it for an idea never promoted, none for a task added straight to Backlog. A step open across the promotion is split at its time. Optional: a reader that finds it absent counts idea steps as Time in Ideas."
+          },
           "subject_kind": {
             "type": [
               "string",
@@ -21552,6 +21557,7 @@
             "opened_at": "2026-01-01T00:00:00Z",
             "closed_at": "2026-01-01T00:00:40Z",
             "seconds": 40,
+            "ideas_seconds": 0,
             "subject_kind": "pending_transition",
             "subject_id": "00000000-0000-4000-8000-000000000901",
             "seat_id": null,
@@ -22235,6 +22241,7 @@
                 "opened_at": "2026-01-01T00:00:00Z",
                 "closed_at": "2026-01-01T00:00:40Z",
                 "seconds": 40,
+                "ideas_seconds": 0,
                 "subject_kind": "pending_transition",
                 "subject_id": "00000000-0000-4000-8000-000000000901",
                 "seat_id": null,

@@ -1009,7 +1009,8 @@
   }
 
   .role-cell::before,
-  .plan-cell::before {
+  .plan-cell::before,
+  .live-apps::before {
     color: var(--muted);
     display: block;
     font-size: .8rem;
@@ -1017,6 +1018,18 @@
 
   .role-cell::before { content: "Role"; }
   .plan-cell::before { content: "Plan"; }
+  .live-apps::before { content: "Live apps"; }
+
+  .users-table .apps-row > td {
+    grid-column: 1 / -1;
+  }
+
+  .apps-table td[data-label]::before {
+    color: var(--muted);
+    content: attr(data-label);
+    display: block;
+    font-size: .8rem;
+  }
 
   .users-table :is(.last-sign-in, .sign-in-count) {
     display: none;
