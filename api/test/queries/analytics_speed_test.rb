@@ -71,10 +71,15 @@ class AnalyticsSpeedTest < CommittingTestCase
     return unless FULL
 
     (WARM - 1).times { read.call }
+    # As in the directing reads benchmark, the clock stops when the response
+    # returns; checking and parsing it are not part of the read.
     times = Array.new(TIMED) do
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      read.call
-      Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      call("get_analytics", token: token, query: QUERY)
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      assert_response :ok
+      assert_equal TASKS, response.parsed_body.dig("throughput", "done")
+      elapsed
     end.sort
     p95 = times.fetch((0.95 * TIMED).ceil - 1)
     puts format("\nanalytics speed over HTTP: %d tasks, %d events; p50 %.3f s, p95 %.3f s, max %.3f s",
