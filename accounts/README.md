@@ -278,9 +278,9 @@ require a native session bearer of a verified, enabled account.
 | --- | --- | --- |
 | `GET /subscription/plans` | None | 200 with the ordered catalog, feature list and No subscription settings |
 | `GET /subscription` | Native session bearer | 200 with `subscription` |
-| `POST /subscription/checkout` | `plan`: an offered catalog key | 201 with `checkout` (`url`, `plan`, `expires_at`) |
-| `GET /subscription/checkout` | `plan` and `expires_at` as the Checkout answer gave them | 200 with `checkout` (`plan`, `expires_at`, `status`: `open`, `complete` or `expired`), or `null` when the account has no such Checkout or more than one matches; it changes nothing |
-| `DELETE /subscription/checkout` | Native session bearer | 204; the open Checkout Session is expired |
+| `POST /subscription/checkout` | `plan`: an offered catalog key | 201 with `checkout` (`id`, `url`, `plan`, `expires_at`); `id` names the Checkout attempt, the same one when the open Checkout is reopened |
+| `GET /subscription/checkout` | `attempt`: the `id` the Checkout answer gave; or, from an app that sends none, `plan` and `expires_at` as that answer gave them | 200 with `checkout` (`id`, `plan`, `expires_at`, `status`: `open`, `complete` or `expired`), or `null` when the account has no such Checkout or the plan and expiry match more than one; it changes nothing |
+| `DELETE /subscription/checkout` | Optional `attempt`: the `id` the Checkout answer gave | 204; with `attempt`, that attempt's session is expired only while it is the open one, and nothing else is ended; without it, the open Checkout Session is expired |
 | `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`) |
 | `GET /subscription/receipts` | Native session bearer | 200 with `receipts` |
 | `POST /subscription/plan` | `plan`: an offered catalog key | 200 with `subscription`, on the new plan |
@@ -289,12 +289,17 @@ require a native session bearer of a verified, enabled account.
 | `GET /subscription/return` | None | The page Stripe sends the browser back to |
 
 The Mac's "Finish paying in your browser" sheet asks
-`GET /subscription/checkout` on each poll about the Checkout it opened. The
-service answers from its Checkout attempt row; a row still open past its
-expiry by the service's clock is read from Stripe, and the webhook or the
-next Checkout call records the result. The sheet closes on its own only
-when the answer is `expired` and the subscription has no plan; on `null` it
-keeps waiting for the payment or the owner's Cancel.
+`GET /subscription/checkout` on each poll about the Checkout it opened,
+named by its attempt `id`, and its Cancel sends the same `attempt`. So a
+sheet whose Checkout a newer one replaced reads `expired`, and its Cancel
+leaves the newer Checkout open. The service answers from its Checkout
+attempt row; a row still open past its expiry by the service's clock is
+read from Stripe, and the webhook or the next Checkout call records the
+result. The sheet closes on its own only when the answer is `expired` and
+the subscription has no plan; on `null` it keeps waiting for the payment or
+the owner's Cancel. An earlier Mac build sends no `attempt`: it names the
+Checkout by plan and expiry, and its Cancel expires whichever session is
+open.
 
 Each catalog entry carries its stable key, name, monthly amount and currency,
 feature lines, included lines, support and offered state. Divide
