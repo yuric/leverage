@@ -11,7 +11,8 @@ import FoundationNetworking
 /// bundled program, a request to the override needs the test token marker,
 /// no redirect is followed, the reply body is capped, the session keeps no
 /// cache, cookies or credentials, and only the provider's allowed response
-/// headers come back. Errors carry only a known host and a code, even when
+/// headers come back. In a test process a request to a real host is refused
+/// before it is sent (`ProviderHTTPTestGuard`, FR-074). Errors carry only a known host and a code, even when
 /// Foundation's error includes details of the original request or provider
 /// reply.
 public struct ProviderHTTP: Sendable {
@@ -85,6 +86,9 @@ public struct ProviderHTTP: Sendable {
             address = api.validityURL
         }
         let host = address.host() ?? ""
+        try ProviderHTTPTestGuard.check(
+            host: host, viaLoopbackOverride: loopbackBase != nil, viaStandIn: !(protocolClasses ?? []).isEmpty,
+            inTestProcess: ProviderHTTPTestGuard.inTestProcess)
         guard timeout > .zero else { throw Failure(host: host, code: .timedOut) }
 
         let (seconds, attoseconds) = timeout.components
