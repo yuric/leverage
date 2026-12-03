@@ -49,6 +49,16 @@ struct LiveTests {
         return (file, snapshot)
     }
 
+    /// A plan list file as a public build leaves it.
+    private func savedPlans(in folder: URL) throws -> (file: URL, list: SubscriptionPlanList) {
+        let list = SubscriptionPlanList(plans: FakeSubscriptionService.samplePlans)
+        let file = folder.appendingPathComponent("subscription-plans.json")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(list).write(to: file)
+        return (file, list)
+    }
+
     #if !LEVERAGE_PUBLIC_RELEASE
     @Test("a build with no subscription service shows no subscription, whatever file a public build left")
     @MainActor func noServiceShowsNoSubscription() throws {
@@ -84,6 +94,25 @@ struct LiveTests {
         try runtime.subscriptionStore.save(SubscriptionSnapshot(.paymentDue(SubscriptionModelTests.declined)))
         #expect(try Data(contentsOf: file) == before)
     }
+
+    @Test("a build with no subscription service shows no plans and leaves the saved plan list as it was")
+    @MainActor func noServiceLeavesThePlanListAlone() async throws {
+        guard Live.servicesAreBuilt else { return }
+        let folder = try TemporaryFolder(prefix: "leverage-live")
+        defer { folder.remove() }
+        let (file, _) = try savedPlans(in: folder.url)
+        let before = try Data(contentsOf: file)
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
+        let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        let model = SubscriptionModel(
+            store: runtime.subscriptionStore, plansStore: runtime.subscriptionPlansStore,
+            service: runtime.subscriptionService, notifier: FakeNotifier())
+        #expect(model.planList == nil)
+        #expect(model.plans.isEmpty)
+        await model.refreshPlans()
+        #expect(try Data(contentsOf: file) == before)
+    }
     #else
     @Test("a build with the subscription service still reads the saved subscription file")
     @MainActor func serviceReadsTheFile() throws {
@@ -95,6 +124,8 @@ struct LiveTests {
         let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
         #expect(runtime.subscriptionStore.load() == saved)
+        let (_, plans) = try savedPlans(in: folder.url)
+        #expect(runtime.subscriptionPlansStore.load() == plans)
     }
     #endif
 
