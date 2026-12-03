@@ -11,7 +11,7 @@ module Billing
   # can record the answer, leaves the request, and the next call sends it
   # again with its key.
   module Checkout
-    Opened = Data.define(:url, :plan, :expires_at)
+    Opened = Data.define(:attempt, :url, :plan, :expires_at)
     # What a step may answer besides a result. Mine is what the step left
     # for the call's next step: the request it committed or claimed, to
     # be sent (placed says which), or the attempt it recorded from a
@@ -61,6 +61,22 @@ module Billing
       def cancel(user)
         claimed = user.with_lock { cancel_open(user) }
         user.with_lock { cancel_request(user, claimed) } if claimed
+      end
+
+      # Cancel of one attempt, named by its id: expires its session while it
+      # is the owner's open attempt. An attempt a newer Checkout replaced,
+      # and a request another call is sending, are left alone: they are
+      # the owner's later choice.
+      def cancel_attempt(user, id)
+        return unless id
+
+        user.with_lock do
+          attempt = CheckoutAttempt.open_for(user)
+          next unless attempt&.id == id
+
+          settle(attempt)
+          expire(attempt) if attempt.status == "open"
+        end
       end
 
       # Expires the owner's open session for account deletion, holding no
@@ -297,7 +313,7 @@ module Billing
       end
 
       def opened(attempt, session)
-        Opened.new(url: session.url, plan: attempt.plan, expires_at: attempt.expires_at)
+        Opened.new(attempt: attempt.id, url: session.url, plan: attempt.plan, expires_at: attempt.expires_at)
       end
 
       # Reads the attempt's session from Stripe and records a completion or

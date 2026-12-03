@@ -29,7 +29,7 @@ class CheckoutStatusTest < ActionDispatch::IntegrationTest
     ask(plan: "plus", expires_at: open.expires_at)
 
     assert_response :ok
-    assert_equal({ "checkout" => { "plan" => "plus", "expires_at" => open.expires_at.utc.iso8601, "status" => "open" } }, response.parsed_body)
+    assert_equal({ "checkout" => { "id" => open.id.to_s, "plan" => "plus", "expires_at" => open.expires_at.utc.iso8601, "status" => "open" } }, response.parsed_body)
     assert_equal "no-store", response.headers["Cache-Control"]
     assert_not_requested :any, /api\.stripe\.com/
   end

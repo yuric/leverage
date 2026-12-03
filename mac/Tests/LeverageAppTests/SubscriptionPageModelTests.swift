@@ -511,6 +511,58 @@ struct SubscriptionPageModelTests {
         #expect(rig.service.cancels.value == 0)
     }
 
+    /// Two Plus Checkouts that share an expiry to the second, told apart
+    /// only by the service's attempt id.
+    nonisolated static func attempt(_ id: String) -> SubscriptionCheckout {
+        SubscriptionCheckout(url: checkoutPage, plan: .plus, expiresAt: expires, attempt: id)
+    }
+
+    @Test("a sheet whose Checkout a newer one of the same plan and expiry replaced reads its own attempt and closes")
+    func tiedCheckoutReplaced() async throws {
+        let rig = Rig()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("7") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        // Another window opened Plus again after this one's Checkout ended:
+        // attempt 8 is open with the same plan and expiry, 7 is expired.
+        rig.service.checkoutStatusAnswer.value = { $0.attempt == "7" ? .expired : .open }
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == nil)
+        #expect(rig.service.checkoutStatusReads.value == [Self.attempt("7")])
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("Cancel names the sheet's own Checkout attempt, and the one reopened after Open checkout again")
+    func cancelNamesItsAttempt() async {
+        let rig = Rig()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("7") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        await rig.page.cancelCheckout()
+        #expect(rig.page.sheet == nil)
+
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("9") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("10") }
+        await rig.page.openCheckoutAgain()
+        await rig.page.cancelCheckout()
+        #expect(rig.service.cancelled.value == [Self.attempt("7"), Self.attempt("10")])
+    }
+
+    @Test("a Checkout with an attempt id and no expiry is still read, and closes once it expired")
+    func attemptWithoutExpiry() async {
+        let rig = Rig()
+        let checkout = SubscriptionCheckout(url: Self.checkoutPage, plan: .plus, attempt: "7")
+        rig.service.checkoutAnswer.value = { _ in checkout }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.checkoutStatusAnswer.value = { _ in .expired }
+        await rig.page.checkWaiting()
+        #expect(rig.service.checkoutStatusReads.value == [checkout])
+        #expect(rig.page.sheet == nil)
+    }
+
     @Test("Open checkout again while a status read is under way: the answer about the earlier Checkout is set aside")
     func reopenedDuringStatusRead() async throws {
         let (rig, _) = await waitingRig()

@@ -40,9 +40,9 @@ struct NoSubscriptionServiceTests {
             return try await inner.openCheckout(for: plan)
         }
 
-        func cancelCheckout() async throws {
+        func cancelCheckout(_ checkout: SubscriptionCheckout?) async throws {
             record("cancelCheckout")
-            try await inner.cancelCheckout()
+            try await inner.cancelCheckout(checkout)
         }
 
         func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {

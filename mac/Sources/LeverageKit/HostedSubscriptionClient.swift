@@ -43,9 +43,10 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
                 let url: URL
                 let plan: SubscriptionPlan
                 let expiresAt: Date?
+                let id: String?
 
                 enum CodingKeys: String, CodingKey {
-                    case url, plan
+                    case url, plan, id
                     case expiresAt = "expires_at"
                 }
             }
@@ -55,26 +56,30 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         let body = try JSONEncoder().encode(["plan": plan.key])
         let data = try await request("POST", path: "subscription/checkout", status: 201, body: body, conflict: .alreadySubscribed)
         let checkout = try decode(Answer.self, from: data).checkout
-        guard checkout.plan == plan else { throw SubscriptionServiceError.invalidResponse }
-        return SubscriptionCheckout(url: try Self.page(checkout.url), plan: checkout.plan, expiresAt: checkout.expiresAt)
+        guard checkout.plan == plan, checkout.id?.isEmpty != true else { throw SubscriptionServiceError.invalidResponse }
+        return SubscriptionCheckout(
+            url: try Self.page(checkout.url), plan: checkout.plan, expiresAt: checkout.expiresAt, attempt: checkout.id)
     }
 
-    public func cancelCheckout() async throws {
-        _ = try await request("DELETE", path: "subscription/checkout", status: 204)
+    /// A DELETE of subscription/checkout, naming the attempt when the
+    /// service gave it an id.
+    public func cancelCheckout(_ checkout: SubscriptionCheckout?) async throws {
+        _ = try await request("DELETE", path: "subscription/checkout", status: 204, query: Self.naming(checkout?.attempt))
     }
 
-    /// A GET of subscription/checkout with the plan and expiry the service
-    /// answered Checkout with. An answer about another Checkout is not
-    /// understood.
+    /// A GET of subscription/checkout naming the attempt by its id, or, from
+    /// a service that gave none, by the plan and expiry it answered Checkout
+    /// with. An answer about another Checkout is not understood.
     public func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
         struct Answer: Decodable {
             struct Checkout: Decodable {
+                let id: String?
                 let plan: SubscriptionPlan
                 let expiresAt: Date
                 let status: String
 
                 enum CodingKeys: String, CodingKey {
-                    case plan, status
+                    case id, plan, status
                     case expiresAt = "expires_at"
                 }
             }
@@ -94,16 +99,28 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
                 checkout = try container.decodeIfPresent(Checkout.self, forKey: .checkout)
             }
         }
-        guard let expiresAt = checkout.expiresAt else { throw SubscriptionServiceError.invalidResponse }
-        let data = try await request("GET", path: "subscription/checkout", status: 200, query: [
-            URLQueryItem(name: "plan", value: checkout.plan.key),
-            URLQueryItem(name: "expires_at", value: expiresAt.formatted(.iso8601)),
-        ])
+        let query: [URLQueryItem]
+        if let attempt = checkout.attempt {
+            query = Self.naming(attempt)
+        } else if let expiresAt = checkout.expiresAt {
+            query = [
+                URLQueryItem(name: "plan", value: checkout.plan.key),
+                URLQueryItem(name: "expires_at", value: expiresAt.formatted(.iso8601)),
+            ]
+        } else {
+            throw SubscriptionServiceError.invalidResponse
+        }
+        let data = try await request("GET", path: "subscription/checkout", status: 200, query: query)
         guard let answer = try decode(Answer.self, from: data).checkout else { return nil }
-        guard answer.plan == checkout.plan, answer.expiresAt == expiresAt,
-              let status = SubscriptionCheckoutStatus(rawValue: answer.status)
+        let same = checkout.attempt.map { answer.id == $0 } ?? (answer.expiresAt == checkout.expiresAt)
+        guard same, answer.plan == checkout.plan, let status = SubscriptionCheckoutStatus(rawValue: answer.status)
         else { throw SubscriptionServiceError.invalidResponse }
         return status
+    }
+
+    /// The query that names a Checkout attempt by its id, or none.
+    private static func naming(_ attempt: String?) -> [URLQueryItem] {
+        attempt.map { [URLQueryItem(name: "attempt", value: $0)] } ?? []
     }
 
     public func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {

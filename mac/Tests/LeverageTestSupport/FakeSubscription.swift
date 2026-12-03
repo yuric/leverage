@@ -94,6 +94,8 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
     /// What `cancelCheckout` throws, if anything.
     public let cancelFailure = Locked<(any Error)?>(nil)
     public let cancels = Locked(0)
+    /// The Checkouts each cancel named, in order.
+    public let cancelled = Locked<[SubscriptionCheckout?]>([])
     /// When set, `cancelCheckout` waits for this stream to finish before it answers.
     public let cancelGate = Locked<AsyncStream<Void>?>(nil)
     /// What `checkoutStatus` answers, given the Checkout; open until a test
@@ -164,8 +166,9 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
         return try checkoutAnswer.value(plan)
     }
 
-    public func cancelCheckout() async throws {
+    public func cancelCheckout(_ checkout: SubscriptionCheckout?) async throws {
         cancels.update { $0 += 1 }
+        cancelled.update { $0.append(checkout) }
         if let gate = cancelGate.value { for await _ in gate {} }
         if let error = cancelFailure.value { throw error }
     }

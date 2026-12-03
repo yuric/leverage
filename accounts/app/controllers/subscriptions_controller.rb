@@ -58,31 +58,45 @@ class SubscriptionsController < ActionController::API
     result = Billing::Checkout.open(@user, plan)
     return problem("You already have a subscription. Change the plan instead.", :conflict) if result == :subscribed
 
-    render json: { checkout: { url: result.url, plan: result.plan, expires_at: result.expires_at&.utc&.iso8601 } }, status: :created
+    render json: { checkout: { id: result.attempt.to_s, url: result.url, plan: result.plan, expires_at: result.expires_at&.utc&.iso8601 } },
+      status: :created
   end
 
-  # Whether one Checkout attempt the app opened is still open, named by the
-  # plan and expiry the service gave it (FR-010). It reads and changes
-  # nothing: a row still open past its expiry by this clock is read from
-  # Stripe, and the webhook or the next Checkout call records it. An
-  # attempt this account has no row for, or two rows share the name of, is
+  # Whether one Checkout attempt the app opened is still open (FR-010). The
+  # app names it by the id Checkout answered; an older build names it by
+  # the plan and expiry instead. It reads and changes nothing: a row still
+  # open past its expiry by this clock is read from Stripe, and the webhook
+  # or the next Checkout call records it. An attempt this account has no
+  # row for, or that a plan and expiry cannot tell from another, is
   # answered as none rather than guessed.
   def checkout
-    plan = params[:plan]
-    expires_at = begin
-      Time.iso8601(params[:expires_at].to_s)
-    rescue ArgumentError
-      nil
-    end
-    return problem("Name the Checkout by its plan and expiry.", :unprocessable_entity) unless plan.is_a?(String) && expires_at
+    if params.key?(:attempt)
+      attempt = named_attempt
+    else
+      plan = params[:plan]
+      expires_at = begin
+        Time.iso8601(params[:expires_at].to_s)
+      rescue ArgumentError
+        nil
+      end
+      return problem("Name the Checkout by its plan and expiry.", :unprocessable_entity) unless plan.is_a?(String) && expires_at
 
-    matches = CheckoutAttempt.current_environment.where(user: @user, plan: plan, expires_at: expires_at).limit(2).to_a
-    attempt = matches.sole if matches.one?
-    render json: { checkout: attempt && { plan: attempt.plan, expires_at: attempt.expires_at.utc.iso8601, status: checkout_status(attempt) } }
+      matches = CheckoutAttempt.current_environment.where(user: @user, plan: plan, expires_at: expires_at).limit(2).to_a
+      attempt = matches.sole if matches.one?
+    end
+    render json: { checkout: attempt && { id: attempt.id.to_s, plan: attempt.plan, expires_at: attempt.expires_at.utc.iso8601,
+      status: checkout_status(attempt) } }
   end
 
+  # Cancel. With the id Checkout answered, it expires that attempt's
+  # session only while it is the open one, so a waiting sheet never ends a
+  # newer Checkout; an older build sends no id and expires whichever is open.
   def destroy_checkout
-    Billing::Checkout.cancel(@user)
+    if params.key?(:attempt)
+      Billing::Checkout.cancel_attempt(@user, named_attempt&.id)
+    else
+      Billing::Checkout.cancel(@user)
+    end
     head :no_content
   end
 
@@ -108,6 +122,14 @@ class SubscriptionsController < ActionController::API
 
     next_payment = Billing::NextPayment.for(@user, row)
     next_payment ? shown.merge(next_payment: next_payment) : shown
+  end
+
+  # The account's attempt the `attempt` parameter names, or nil.
+  def named_attempt
+    id = params[:attempt]
+    return unless id.is_a?(String) && id.match?(/\A[1-9][0-9]{0,18}\z/)
+
+    CheckoutAttempt.current_environment.find_by(user: @user, id: id)
   end
 
   def checkout_status(attempt)

@@ -170,11 +170,63 @@ struct HostedSubscriptionClientTests {
     func cancelCheckout() async throws {
         let host = "cancel.subscription.test"
         let client = client(host, answers: [.init(status: 204, json: "")])
-        try await client.cancelCheckout()
+        try await client.cancelCheckout(nil)
         let sent = try #require(StubURLProtocol.requests(host: host).first)
         #expect(sent.method == "DELETE")
         #expect(sent.url?.path() == "/subscription/checkout")
+        #expect(sent.url?.query() == nil, "with no attempt to name, the service ends the open Checkout, as before")
         #expect(sent.header("Authorization") == "Bearer \(Self.bearer)")
+    }
+
+    @Test("Checkout keeps the attempt id the service answers, and a Checkout from a service that answers none has no id")
+    func checkoutAttempt() async throws {
+        let host = "checkout-attempt.subscription.test"
+        let client = client(host, answers: [
+            Self.json(201, #"{"checkout":{"id":"41","url":"https://checkout.stripe.com/c/pay/cs_test_plus","plan":"plus","expires_at":"2026-12-01T10:00:00Z"}}"#),
+            Self.json(201, #"{"checkout":{"url":"https://checkout.stripe.com/c/pay/cs_test_plus","plan":"plus","expires_at":"2026-12-01T10:00:00Z"}}"#),
+            Self.json(201, #"{"checkout":{"id":"","url":"https://checkout.stripe.com/c/pay/cs_test_plus","plan":"plus"}}"#),
+        ])
+        #expect(try await client.openCheckout(for: .plus).attempt == "41")
+        #expect(try await client.openCheckout(for: .plus).attempt == nil)
+        await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.openCheckout(for: .plus) }
+    }
+
+    @Test("Cancel names the Checkout's attempt, so the service leaves a newer Checkout open")
+    func cancelNamesAttempt() async throws {
+        let host = "cancel-attempt.subscription.test"
+        let client = client(host, answers: [.init(status: 204, json: ""), .init(status: 204, json: "")])
+        let page = URL(string: "https://checkout.stripe.com/c/pay/cs_test_plus")!
+        try await client.cancelCheckout(SubscriptionCheckout(url: page, plan: .plus, expiresAt: Self.utc("2026-12-01T10:00:00Z"), attempt: "41"))
+        try await client.cancelCheckout(SubscriptionCheckout(url: page, plan: .plus, expiresAt: Self.utc("2026-12-01T10:00:00Z")))
+        let sent = StubURLProtocol.requests(host: host)
+        #expect(sent.map(\.method) == ["DELETE", "DELETE"])
+        #expect(sent.map { $0.url?.path() } == ["/subscription/checkout", "/subscription/checkout"])
+        #expect(sent.map { $0.url?.query() } == ["attempt=41", nil])
+    }
+
+    @Test("a Checkout with an attempt id is read by that id alone, also with no expiry, and an answer about another attempt is not understood")
+    func checkoutStatusByAttempt() async throws {
+        let host = "checkout-status-attempt.subscription.test"
+        let client = client(host, answers: [
+            Self.json(200, #"{"checkout":{"id":"41","plan":"plus","expires_at":"2026-12-01T10:00:00Z","status":"expired"}}"#),
+            Self.json(200, #"{"checkout":{"id":"41","plan":"plus","expires_at":"2026-12-01T10:00:00Z","status":"open"}}"#),
+            Self.json(200, #"{"checkout":null}"#),
+            Self.json(200, #"{"checkout":{"id":"42","plan":"plus","expires_at":"2026-12-01T10:00:00Z","status":"open"}}"#),
+            Self.json(200, #"{"checkout":{"plan":"plus","expires_at":"2026-12-01T10:00:00Z","status":"open"}}"#),
+            Self.json(200, #"{"checkout":{"id":"41","plan":"pro","expires_at":"2026-12-01T10:00:00Z","status":"open"}}"#),
+        ])
+        let page = URL(string: "https://checkout.stripe.com/c/pay/cs_test_plus")!
+        let checkout = SubscriptionCheckout(url: page, plan: .plus, expiresAt: Self.utc("2026-12-01T10:00:00Z"), attempt: "41")
+        #expect(try await client.checkoutStatus(of: checkout) == .expired)
+        #expect(try await client.checkoutStatus(of: SubscriptionCheckout(url: page, plan: .plus, attempt: "41")) == .open)
+        #expect(try await client.checkoutStatus(of: checkout) == nil)
+        for _ in 0..<3 {
+            await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.checkoutStatus(of: checkout) }
+        }
+        let sent = StubURLProtocol.requests(host: host)
+        #expect(sent.count == 6)
+        #expect(sent.allSatisfy { $0.method == "GET" && $0.url?.path() == "/subscription/checkout" })
+        #expect(sent.allSatisfy { $0.url?.query() == "attempt=41" })
     }
 
     @Test("a Checkout's status is a GET naming its plan and expiry, and each status the service answers is read")
@@ -417,7 +469,7 @@ struct HostedSubscriptionClientTests {
         let host = "offline.subscription.test"
         let client = client(host, answers: [.failure(.notConnectedToInternet)])
         await #expect(throws: SubscriptionServiceError.unreachable) { _ = try await client.subscription() }
-        await #expect(throws: SubscriptionServiceError.unreachable) { try await client.cancelCheckout() }
+        await #expect(throws: SubscriptionServiceError.unreachable) { try await client.cancelCheckout(nil) }
     }
 
     @Test("the subscription service is reached at the account host")
