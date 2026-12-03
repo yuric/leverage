@@ -74,8 +74,22 @@ issue publicly. We will coordinate the disclosure date with you.
 
 ## Scope
 
-In scope: the code and configuration in this repository.
+In scope, in the code and configuration of this repository and in the
+services it describes:
 
-Out of scope: vulnerabilities in third-party dependencies (report those
-upstream, though we want to know if Leverage is affected), and problems that
-require an already-compromised machine or account.
+- the Mac app, its helper and its MCP server;
+- the local API that runs on the owner's Mac;
+- the account service at `accounts.ageoflever.com`;
+- the hosting service for Hosted apps, once it is deployed;
+- the marketing site at `ageoflever.com`.
+
+Out of scope:
+
+- third-party provider tools (Claude Code, Codex, Gemini, Antigravity, Grok
+  and opencode) and the providers' own services: report those to their
+  makers;
+- what the owner's own agents write or do with their own tools and
+  accounts, including the output of an app an agent built;
+- vulnerabilities in third-party dependencies (report those upstream,
+  though we want to know if Leverage is affected);
+- problems that require an already-compromised machine or account.
