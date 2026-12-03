@@ -5,9 +5,11 @@ Transform: AWS::LanguageExtensions
 Description: >-
   Hosted apps alarms (ADR 0030): the bar's stop of new apps, the owner's 19
   spend alerts to several recipients by email and SMS, the cluster staying
-  awake, hosting function errors, slow routing, Lambda concurrency near the
-  quota and DynamoDB throttling on the tables and their indexes, sent to
-  email topics encrypted with a key of their own.
+  awake and its connections, hosting function errors and the failures the
+  code rescues and logs, the database guard not running, slow routing,
+  Lambda concurrency near the quota, web app places near and at the cap,
+  and DynamoDB throttling on the tables and their indexes, sent to email
+  topics encrypted with a key of their own.
 Parameters:
   AlarmEmail:
     Type: String
@@ -33,10 +35,31 @@ Parameters:
       The apps account's cost bar in US dollars (HA-21), set by the owner to
       800 on 2026-12-02. At all of it spent new apps and new deploys stop; live
       apps keep serving, so it is not a ceiling on spend.
-  ConcurrencyThreshold:
+  # Each web app reserves 2 concurrent executions for as long as it exists,
+  # and Lambda keeps 100 unreserved, so the quota caps the number of web
+  # apps (README, Web app places). No default: a default that is not the
+  # granted quota is an alarm that cannot fire. No minimum beyond 1: a
+  # quota too small for the service stack's reservations leaves no web app
+  # place, which the places alarms report.
+  ConcurrencyQuota:
     Type: Number
-    Default: 1980
-    Description: About 90 percent of the apps account's raised Lambda concurrency quota.
+    MinValue: 1
+    Description: >-
+      The apps account's granted Lambda concurrent executions quota in
+      us-east-1, as Service Quotas shows it. Update the stack when it changes.
+  ServiceReservedConcurrency:
+    Type: Number
+    Default: 60
+    MinValue: 0
+    Description: The service stack's RouterConcurrency plus ControlConcurrency (50 + 10 by default).
+  DatabaseConnectionsThreshold:
+    Type: Number
+    Default: 300
+    MinValue: 1
+    Description: >-
+      Connections to the shared cluster that need a look. Not measured: set
+      it to about 80 percent of the writer's max_connections (README, The
+      shared cluster's connections).
   UnreservedThreshold:
     Type: Number
     Default: 80
@@ -241,6 +264,205 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
       OKActions: [!Ref Topic]
+  # Lambda's Errors counts only unhandled errors and timeouts. The router,
+  # the control API, the admin API and the deploy worker rescue every error
+  # and log one JSON line naming it ("event": "router_error" and so on), so
+  # their Errors alarms stay silent while every call fails. These filters
+  # count the lines (README, Alarms). No line publishes no data, which is
+  # no failure: notBreaching.
+  RouterFailuresMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !ImportValue LeverageHostingRouterLogGroup
+      FilterName: leverage-hosting-router-failures
+      FilterPattern: '{ $.event = "router_error" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: RouterFailures, MetricValue: '1', Unit: Count}
+  ControlFailuresMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-control
+      FilterName: leverage-hosting-control-failures
+      FilterPattern: '{ $.event = "control_error" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: ControlFailures, MetricValue: '1', Unit: Count}
+  AdminFailuresMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-admin
+      FilterName: leverage-hosting-admin-failures
+      FilterPattern: '{ $.event = "admin_error" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: AdminFailures, MetricValue: '1', Unit: Count}
+  # A deploy step that raised: the deploy is marked failed with the
+  # step's code (function_failed, for one), which Errors never sees.
+  DeployFailuresMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-deploy
+      FilterName: leverage-hosting-deploy-failures
+      FilterPattern: '{ $.event = "deploy_error" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: DeployFailures, MetricValue: '1', Unit: Count}
+  # A database over the size cap that could not be closed, by the hourly
+  # figures or by the guard; both count into one metric.
+  FiguresCloseFailuresMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-figures
+      FilterName: leverage-hosting-figures-close-failures
+      FilterPattern: '{ $.event = "database_close_failed" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: DatabaseCloseFailures, MetricValue: '1', Unit: Count}
+  GuardCloseFailuresMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-database-guard
+      FilterName: leverage-hosting-guard-close-failures
+      FilterPattern: '{ $.event = "database_close_failed" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: DatabaseCloseFailures, MetricValue: '1', Unit: Count}
+  # The hourly repair of the edge failed: a site made private, or of a
+  # locked account, can stay at the edge until a repair succeeds.
+  EdgeReconcileFailuresMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-figures
+      FilterName: leverage-hosting-edge-reconcile-failures
+      FilterPattern: '{ $.event = "edge_reconcile_failed" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: EdgeReconcileFailures, MetricValue: '1', Unit: Count}
+  # A deploy whose record does not match its grant: it fails as internal,
+  # and no deploy_error line is written.
+  DeployBindingMismatchesMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-deploy
+      FilterName: leverage-hosting-deploy-binding-mismatches
+      FilterPattern: '{ $.event = "deploy_binding_mismatch" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: DeployBindingMismatches, MetricValue: '1', Unit: Count}
+  EdgeReconcileFailures:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: EdgeReconcileFailuresMetric
+    Properties:
+      AlarmName: leverage-hosting-edge-reconcile-failures
+      AlarmDescription: The hourly repair of the edge failed (edge_reconcile_failed); a site that is no longer shared may still be served from the edge.
+      Namespace: Leverage/Hosting
+      MetricName: EdgeReconcileFailures
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  DeployBindingMismatches:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: DeployBindingMismatchesMetric
+    Properties:
+      AlarmName: leverage-hosting-deploy-binding-mismatches
+      AlarmDescription: A deploy did not match its grant and failed as internal (deploy_binding_mismatch).
+      Namespace: Leverage/Hosting
+      MetricName: DeployBindingMismatches
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  RouterFailures:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: RouterFailuresMetric
+    Properties:
+      AlarmName: leverage-hosting-router-failures
+      AlarmDescription: The router answered 502 after an error of its own (router_error in /leverage/hosting/router).
+      Namespace: Leverage/Hosting
+      MetricName: RouterFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  ControlFailures:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ControlFailuresMetric
+    Properties:
+      AlarmName: leverage-hosting-control-failures
+      AlarmDescription: The control API answered 500 internal after an error of its own (control_error).
+      Namespace: Leverage/Hosting
+      MetricName: ControlFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  AdminFailures:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: AdminFailuresMetric
+    Properties:
+      AlarmName: leverage-hosting-admin-failures
+      AlarmDescription: The admin API answered 500 after an error of its own (admin_error).
+      Namespace: Leverage/Hosting
+      MetricName: AdminFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  DeployFailures:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: DeployFailuresMetric
+    Properties:
+      AlarmName: leverage-hosting-deploy-failures
+      AlarmDescription: A deploy step raised and the deploy failed; deploy_error names the step and the error class.
+      Namespace: Leverage/Hosting
+      MetricName: DeployFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  DatabaseCloseFailures:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: [FiguresCloseFailuresMetric, GuardCloseFailuresMetric]
+    Properties:
+      AlarmName: leverage-hosting-database-close-failures
+      AlarmDescription: A database over the 1 GB cap could not be closed; database_close_failed names the app.
+      Namespace: Leverage/Hosting
+      MetricName: DatabaseCloseFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  # The control API's 5xx answers: its own 500, and also 503 unavailable
+  # (no token key set), which control_error does not log.
+  ControlUrl5xx:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-control-5xx
+      Namespace: AWS/Lambda
+      MetricName: Url5xxCount
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-control}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
   RouterErrors:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -297,6 +519,118 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
+  AdminErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-admin-errors
+      AlarmDescription: The admin API failed outside its own rescue, or timed out.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-admin}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  SiteUnpackErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-site-unpack-errors
+      AlarmDescription: The site unpacker failed or timed out; the deploy waiting on it fails.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-site-unpack}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  WarmErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-warm-errors
+      AlarmDescription: The weekly warm invoke failed or timed out.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-warm}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  FiguresErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-figures-errors
+      AlarmDescription: The hourly figures failed or timed out; the size cap and the edge reconcile wait an hour more.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-figures}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  DatabaseGuardErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-database-guard-errors
+      AlarmDescription: The database guard failed or timed out; it runs with no retry.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-database-guard}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  RotateSaltErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-rotate-salt-errors
+      AlarmDescription: The weekly visitor salt was not written.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-rotate-salt}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  # The guard runs each minute, awake or not, and is the only enforcement
+  # of the statement limit between hourly figures. Fewer than 3 invocations
+  # in 5 minutes means its schedule or its function stopped; no data is
+  # exactly that failure: breaching. It does not see a guard that runs but
+  # leaves the cluster alone because the capacity reading was stale.
+  DatabaseGuardSilent:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-database-guard-silent
+      AlarmDescription: The database guard has not run each minute (README, Alarms).
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-database-guard}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 3
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Topic]
+      OKActions: [!Ref Topic]
   RouterSlow:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -392,20 +726,92 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
+  # Lambda judges what is left for on-demand invocations by
+  # ClaimedAccountConcurrency: running unreserved executions plus every
+  # function's reserved concurrency, an app's 2 included whether it runs or
+  # not. ConcurrentExecutions counts only what runs, so it never showed the
+  # reservations that use the quota up.
+  # The deploy worker waits on the site unpacker; a throttled invoke fails
+  # the deploy as function_failed with no log line, and the unpacker never
+  # runs, so its Errors alarm stays quiet.
+  SiteUnpackThrottles:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-site-unpack-throttles
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions: [{Name: FunctionName, Value: leverage-hosting-site-unpack}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
   AccountConcurrency:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: leverage-hosting-concurrency-near-quota
-      Namespace: AWS/Lambda
-      MetricName: ConcurrentExecutions
-      Statistic: Maximum
-      Period: 60
+      AlarmDescription: Claimed concurrency, reservations included, is at 90 percent of the quota or more.
+      Metrics:
+        - Id: over
+          Expression: !Sub 'claimed - 0.9 * ${ConcurrencyQuota}'
+          Label: Claimed beyond 90 percent of the quota
+          ReturnData: true
+        - {Id: claimed, ReturnData: false, MetricStat: {Stat: Maximum, Period: 60, Metric: {Namespace: AWS/Lambda, MetricName: ClaimedAccountConcurrency}}}
       EvaluationPeriods: 5
       DatapointsToAlarm: 3
-      Threshold: !Ref ConcurrencyThreshold
+      Threshold: 0
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
+  # The web app places (README, Web app places). Reserved concurrency in
+  # all is claimed less running unreserved; a new web app's reservation
+  # needs 2 above Lambda's 100 unreserved. Averages over 5 minutes: the
+  # reservations stay the same between samples and the running count
+  # does not. The expressions compare differences, never a share, so a
+  # quota that leaves no place at all still alarms instead of dividing by
+  # zero. The places are whole: FLOOR of half what the quota leaves, taken
+  # over a series (0 * claimed) because metric math's FLOOR takes one.
+  AppPlacesNearCap:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-app-places-near-cap
+      AlarmDescription: 80 percent or more of the web app places the quota allows are taken (README, Web app places).
+      Metrics:
+        - Id: over
+          Expression: !Sub '(claimed - unreserved - ${ServiceReservedConcurrency}) * 0.5 - 0.8 * FLOOR(0 * claimed + (${ConcurrencyQuota} - 100 - ${ServiceReservedConcurrency}) * 0.5)'
+          Label: Web app places taken beyond 80 percent of the whole places
+          ReturnData: true
+        - {Id: claimed, ReturnData: false, MetricStat: {Stat: Average, Period: 300, Metric: {Namespace: AWS/Lambda, MetricName: ClaimedAccountConcurrency}}}
+        - {Id: unreserved, ReturnData: false, MetricStat: {Stat: Average, Period: 300, Metric: {Namespace: AWS/Lambda, MetricName: UnreservedConcurrentExecutions}}}
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+      OKActions: [!Ref Topic]
+  # Fewer than 2 reservable executions left: the next new web app's deploy
+  # fails at its function step with function_failed (README, Web app
+  # places).
+  AppPlacesFull:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-app-places-full
+      AlarmDescription: No web app place is left; each new web app fails with function_failed until places are freed or the quota is raised (README, Web app places).
+      Metrics:
+        - Id: left
+          Expression: !Sub '(${ConcurrencyQuota} - 100 - (claimed - unreserved)) * 0.5'
+          Label: Web app places left
+          ReturnData: true
+        - {Id: claimed, ReturnData: false, MetricStat: {Stat: Average, Period: 300, Metric: {Namespace: AWS/Lambda, MetricName: ClaimedAccountConcurrency}}}
+        - {Id: unreserved, ReturnData: false, MetricStat: {Stat: Average, Period: 300, Metric: {Namespace: AWS/Lambda, MetricName: UnreservedConcurrentExecutions}}}
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+      OKActions: [!Ref Topic]
   UnreservedConcurrency:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -421,6 +827,27 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
+  # Each app's login may hold 5 connections and each web app runs up to 2
+  # environments, all on one cluster; when they take every connection,
+  # every other app's database fails. The ceiling is unmeasured (README,
+  # The shared cluster's connections).
+  DatabaseConnections:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-hosting-database-connections
+      AlarmDescription: Connections to the shared apps cluster are near its max_connections (README, The shared cluster's connections).
+      Namespace: AWS/RDS
+      MetricName: DatabaseConnections
+      Dimensions: [{Name: DBClusterIdentifier, Value: !ImportValue LeverageHostingClusterId}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      DatapointsToAlarm: 3
+      Threshold: !Ref DatabaseConnectionsThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+      OKActions: [!Ref Topic]
   TableThrottles:
     Type: AWS::CloudWatch::Alarm
     Properties:

@@ -90,8 +90,10 @@ module Leverage
         # promoted, -infinity for a task added straight to Backlog; and
         # start_at, where its time to Done starts (task.promoted, or
         # task.created for a task added to Backlog), null for an idea never
-        # promoted.
+        # promoted. The task page's Timing section splits its steps at the
+        # same instant (TaskTimeline.ideas_end), from the same states.
         def tasks_cte
+          ideas_states = TaskTimeline::IDEAS_STATES.map { |state| "'#{state}'" }.join(", ")
           <<~SQL
             ftasks AS (
               SELECT t.id AS task_id, t.project_id, t.state,
@@ -101,7 +103,7 @@ module Leverage
                 COALESCE(c.in_ideas, FALSE) AS in_ideas, c.created_at, p.promoted_at
               FROM tasks t
               LEFT JOIN (
-                SELECT task_id, bool_or(payload->>'state' IN ('ideas', 'imaginarium')) AS in_ideas,
+                SELECT task_id, bool_or(payload->>'state' IN (#{ideas_states})) AS in_ideas,
                   min(effective_at) AS created_at
                 FROM events WHERE workspace_id = :w AND type = 'task.created' GROUP BY task_id
               ) c ON c.task_id = t.id

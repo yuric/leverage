@@ -85,6 +85,12 @@ jobs:
         run: python3 -I scripts/check_provider_ids.py
       - name: Self-test of the provider and harness ID check
         run: python3 -I scripts/test_check_provider_ids.py
+      # The network scan: no tracked file outside the contract, its
+      # generated copies, tests and documents names a provider's API host.
+      - name: No provider host outside the descriptors
+        run: python3 -I scripts/check_provider_hosts.py
+      - name: Self-test of the provider host check
+        run: python3 -I scripts/test_check_provider_hosts.py
       # The model catalog (api/contract/models.json) lists only evidenced
       # entries; a probe or a help reading cites a file in the repository,
       # which the Ruby tests cannot see (contract decision UX-5).

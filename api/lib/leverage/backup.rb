@@ -15,8 +15,10 @@ module Leverage
   # A backup (bin/backup) runs pg_dump in custom format, with no grant
   # (--no-privileges), into leverage-<UTC time>.dump.partial, opened with mode 0600,
   # renames the finished file to .dump, writes one backup_runs row for it
-  # and prunes: only the files this database's rows name, beyond the newest
-  # KEEP, each with its row. A file no row names is never touched. A failed
+  # and, in the daily run only (bin/backup --once never prunes), prunes: only
+  # the files this database's rows name, beyond the newest KEEP, each with
+  # its row. A file no row names, as a before-upgrade-*.dump, is never
+  # touched. A failed
   # dump removes its partial file, writes no row and logs one line naming
   # the folder; the loop tries again at its next look.
   #
@@ -50,7 +52,12 @@ module Leverage
     FOLDER = "/backups".freeze
     LOG = "leverage.backup".freeze
     # The only names a backup writes, and so the only files pruning removes.
-    NAME = /\Aleverage-\d{8}T\d{9}Z\.dump\z/
+    # A dump taken by bin/backup --once has -once before the extension. It
+    # has a row like any dump and is pruned with the others, but it does not
+    # make the daily backup wait (due?) nor count for the daily backup's
+    # health (daily_rows).
+    ONCE_MARK = "-once".freeze
+    NAME = /\Aleverage-\d{8}T\d{9}Z(?:#{ONCE_MARK})?\.dump\z/
     PARTIAL = ".partial".freeze
     MAINTENANCE_DATABASE = "postgres".freeze
     DUMP_FLAGS = %w[--format=custom --no-owner --no-privileges].freeze
@@ -148,13 +155,16 @@ module Leverage
       versions.any? && (known - versions).any?
     end
 
-    # Whether the database holds something to keep and no backup_runs row
+    # The rows of the daily backup: every row but a one-off dump's.
+    def daily_rows = BackupRun.where.not("file_name LIKE ?", "%#{ONCE_MARK}.dump")
+
+    # Whether the database holds something to keep and no daily backup_runs row
     # is newer than every_hours, by the database's clock. A database with
     # no workspace (a new one, as after the volume was lost) is never
     # dumped: its dump would become the newest file in the folder, beside
     # the dumps of the log that was lost.
     def due?(every_hours: EVERY_HOURS)
-      !empty? && !BackupRun.where("ran_at > ?", database_now - every_hours.to_f.hours).exists?
+      !empty? && !daily_rows.where("ran_at > ?", database_now - every_hours.to_f.hours).exists?
     end
 
     # Whether the database holds no workspace yet: no owner has signed up.
@@ -169,26 +179,36 @@ module Leverage
     end
 
     # One backup. Returns its BackupRun, or raises Failed with nothing left
-    # behind: no partial file, no row.
-    def run!(folder: FOLDER, keep: KEEP, target: nil, spawner: SPAWN)
+    # behind: no partial file, no row. pg_dump writes a temporary file of
+    # this invocation alone (unique name, mode 0600), and the finished file
+    # is published under its final name with link(2), which refuses an
+    # existing destination: a dump already there is never overwritten (that
+    # backup fails), a reader never sees an unfinished .dump, a killed run
+    # leaves no .dump, and an invocation removes only the file it made. The
+    # daily run prunes (to the newest keep of all rows, a one-off dump's
+    # included). A one-off dump (bin/backup --once) is named with -once
+    # before the extension, only so that it does not postpone the daily run
+    # (due?); it never prunes.
+    def run!(folder: FOLDER, keep: KEEP, target: nil, spawner: SPAWN, once: false)
       target ||= Target.current
       at = database_now
-      name = "leverage-#{at.utc.strftime("%Y%m%dT%H%M%S%LZ")}.dump"
+      name = "leverage-#{at.utc.strftime("%Y%m%dT%H%M%S%LZ")}#{ONCE_MARK if once}.dump"
       path = File.join(folder, name)
-      partial = path + PARTIAL
+      partial = File.join(folder, "#{name.delete_suffix(".dump")}.#{SecureRandom.hex(6)}.dump#{PARTIAL}")
       dump(target, partial, spawner)
       File.chmod(0o600, partial)
-      File.rename(partial, path)
-      record(path, name, at).tap { prune(folder, keep: keep) }
+      File.link(partial, path)
+      File.delete(partial)
+      record(path, name, at).tap { prune(folder, keep: keep) unless once }
     rescue SystemCallError => error
       raise Failed, "#{error.class.name.demodulize}: #{error.message}"
     ensure
       remove_quietly(partial) if partial
     end
 
-    # Removes the files of the rows beyond the newest keep, each with its
-    # row. A row whose file cannot be removed is kept, to be tried again.
-    # Returns the file names removed.
+    # Removes the files of the rows beyond the newest keep, one-off dumps
+    # included, each with its row. A row whose file cannot be removed is
+    # kept, to be tried again. Returns the file names removed.
     def prune(folder, keep: KEEP)
       BackupRun.order(ran_at: :desc, id: :desc).offset(keep).filter_map do |row|
         path = File.join(folder, row.file_name)
@@ -470,7 +490,7 @@ module Leverage
     end
 
     def database_now
-      ActiveRecord::Base.lease_connection.select_value("SELECT clock_timestamp()")
+      ActiveRecord::Base.uncached { ActiveRecord::Base.lease_connection.select_value("SELECT clock_timestamp()") }
     end
 
     def remove_quietly(path)

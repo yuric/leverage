@@ -30,6 +30,7 @@
         <th scope="col" role="columnheader">Account</th>
         <th scope="col" role="columnheader">Role</th>
         <th scope="col" role="columnheader">Plan</th>
+        <th scope="col" role="columnheader">Live apps</th>
         <th scope="col" role="columnheader">Last sign-in</th>
         <th scope="col" role="columnheader">Sign-ins</th>
         <th scope="col" role="columnheader">Actions</th>
@@ -61,6 +62,7 @@
             <% end %>
           </td>
           <td class="plan-cell" role="cell"><%= render "plan", user: user, row: true %></td>
+          <td class="live-apps tabular" role="cell"><%= admin_live_apps(@app_counts, user) %></td>
           <td class="last-sign-in tabular" role="cell"><%= admin_sign_in_time(user.last_sign_in_at) %></td>
           <td class="sign-in-count tabular" role="cell"><%= number_with_delimiter(user.sign_in_count) %></td>
           <td class="actions-cell" role="cell"><%= render "actions", user: user, profile: false %></td>
