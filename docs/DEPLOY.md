@@ -1453,7 +1453,7 @@ maintainer's real diagnostic is skipped in CI.
 | --- | --- |
 | `LEVERAGE_TOKEN_STORE=memory` | The helper uses a process-local vault. Smoke and stand-in runs set this. Unbundled developer helpers use memory by default. |
 | `LEVERAGE_READ_TIMEOUT_SECONDS` | One usage read's ceiling, from 1 to 15 seconds. Invalid or absent values use 15. |
-| `LEVERAGE_PROVIDER_API_BASE` | Test-only provider endpoint on IPv4 loopback. The unbundled helper accepts only marked stand-in tokens through this override. The bundled helper refuses it. |
+| `LEVERAGE_PROVIDER_API_BASE` | Test-only provider endpoint on IPv4 loopback. The unbundled helper accepts only marked stand-in tokens through this override. The bundled helper refuses it. A development helper hands the override it accepted to the runner, which validates it again; a bundled program refuses one. |
 
 A developer launch of the app bundle uses `LEVERAGE_TOKEN_STORE=memory`
 to exercise the same local channel without storing tokens. The app passes
