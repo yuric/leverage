@@ -560,6 +560,15 @@ them.
   - Eval results and the prompt frame: "Yes, bind them (Recommended)".
     Eval results are bound to the rendered check and approval prompt
     frame.
+    Built: each suite's `prompt-frame.txt` is the prompt `JobPrompts`
+    renders with the case text and shipped wording as placeholders
+    (`LeverageRunner eval frame`, no model call). Each run records its
+    hash as `prompt_frame_sha256`; `EvalFrameTests`, `check_evals.py` and
+    `eval_rule.sh` fail or refuse on a mismatch, and a mismatched result is
+    stale until rerun. The eight recorded runs of 2026-11-24 were stamped
+    after the frame, rendered with the code of four commits in their span,
+    matched the committed file. The parser and a tool's flags stay outside
+    the check ([ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md#2026-12-03-prompt-frame-update)).
   - A seat with Work on tasks off: "Finish what it holds (Recommended)". It
     cannot claim new work or create tasks while off, but may finish a job
     or review it holds.

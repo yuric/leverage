@@ -228,7 +228,12 @@ research, and the following code and checks.
   current cases of both suites, Codex and Antigravity met the bar in
   Orchestrator and General mode, and Claude Code was not run, so it is
   recorded as not meeting it; results on the earlier cases are in each
-  suite's `history/`;
+  suite's `history/`. Each suite's `prompt-frame.txt` is the check or
+  approval prompt the runner renders with the case text as placeholders
+  (`LeverageRunner eval frame --suite <suite>`); each run records its hash
+  as `prompt_frame_sha256`, and a run made with another frame is stale and
+  counts as not meeting the bar until rerun (`EvalFrameTests`,
+  `scripts/check_evals.py`, `scripts/eval_rule.sh`);
 - `compose.yaml` (the API, the sweep, the daily backup and PostgreSQL in
   Docker containers on the owner's Mac, the one environment in
   [docs/DEPLOY.md](docs/DEPLOY.md)), `compose.test.yaml` (lets Docker pick

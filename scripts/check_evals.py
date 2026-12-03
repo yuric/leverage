@@ -86,7 +86,7 @@ HOME_PATH = check_reply_fixtures.HOME_PATH
 ACCOUNT_STATE = re.compile(r"past[- ]?due|overdue|unpaid|billing|invoice|payment|subscription|credit card",
                            re.IGNORECASE)
 # Result fields that hold hashes, not text.
-HASH_FIELDS = {"instruction_sha256", "cases_sha256", "role_file_sha256", "job_rules_sha256"}
+HASH_FIELDS = {"instruction_sha256", "cases_sha256", "role_file_sha256", "job_rules_sha256", "prompt_frame_sha256"}
 
 
 def strings(value, skip=frozenset()):
@@ -389,6 +389,25 @@ class Check:
 
     # --- Results ----------------------------------------------------------------
 
+    def frame(self, bar):
+        """The SHA-256 of the suite's committed prompt frame, which every
+        recorded run is bound to; None, with a problem, when it cannot be
+        read. That the committed frame is what the product's prompt code
+        renders now is the Swift test EvalFrameTests's check."""
+        try:
+            frame = eval_score.prompt_frame_sha256(self.suite)
+        except eval_score.Refused as refusal:
+            self.problem("results", f"{self.suite.name}: {refusal}")
+            return None
+        if bar["kind"] == "verdict":
+            # The frame offers PASSED or FAILED only (EvalFrame).
+            rule = next((rule for rule in self.shipped["rules"] if rule.get("key") == bar["rule"]), {})
+            scope = rule.get("scope")
+            if isinstance(scope, dict) and scope.get("kind") == "checker_decides":
+                self.problem("results", f"{self.suite.name}: the rule lets the checker answer NOT_APPLICABLE, "
+                                        "which the prompt frame does not show; render the frame for it")
+        return frame
+
     def wording(self, bar, mode):
         try:
             instruction = eval_score.instruction_sha256(self.shipped, rule=bar["rule"])
@@ -436,6 +455,18 @@ class Check:
                 self.problem("results", f"{prefix}{provider} has no result; run the suite ({procedure})")
         return results
 
+    def bound_to_frame(self, result, bad):
+        """A run made with another prompt frame than the committed one, or
+        with none recorded, is stale: it counts as not meeting the bar until
+        the suite is run again. A run does not bind a not-run result."""
+        recorded = result.get("prompt_frame_sha256")
+        if not digest(recorded):
+            bad("records no prompt_frame_sha256; it is stale and counts as not meeting the bar until the suite "
+                "is run again")
+        elif self.frame_hash is not None and recorded != self.frame_hash:
+            bad("was recorded against another prompt frame than the committed prompt-frame.txt; it is stale and "
+                "counts as not meeting the bar until the suite is run again")
+
     def result(self, provider, result, bar, cases, wording, case_set, prefix, held, runs, mode):
         def bad(text):
             self.problem("results", f"{prefix}{provider}: {text}")
@@ -472,6 +503,7 @@ class Check:
         elif mode == "general" and result["job_rules_sha256"] != job_rules:
             bad("was recorded against other General job rules than roles.json's; run the suite again")
         if result["status"] == "run":
+            self.bound_to_frame(result, bad)
             # Both suites: a recorded run is the ledger's latest settled run
             # of that model, and its tool runs are its cases'.
             matching = [entry for entry in runs if entry.get("provider") == provider
@@ -635,6 +667,7 @@ class Check:
         if before != len(self.problems) and bar["kind"] == "decision":
             return passing
         all_runs = []
+        self.frame_hash = self.frame(bar)
         for mode in passing:
             wording = self.wording(bar, mode)
             if wording is None:
