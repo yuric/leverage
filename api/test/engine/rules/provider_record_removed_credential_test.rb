@@ -211,7 +211,8 @@ class ProviderRecordRemovedCredentialTest < ActiveSupport::TestCase
     codex = Credential.find(id)
     gemini = add_login("gemini", "Made-up Gemini")
     task = built(scenario.seat(credential: claude), [ claude, codex, gemini ])
-    assert_equal [ codex.id ], Credential.where(provider: %w[codex openai_api]).pluck(:id), "the task's only OpenAI record"
+    openai = Credential.where(workspace_id: scenario.workspace_id, provider: %w[codex openai_api])
+    assert_equal [ codex.id ], openai.pluck(:id), "the task's only OpenAI record"
 
     assert_completed remove(codex)
 
