@@ -84,9 +84,15 @@ class SubscriptionPlansTest < ActionDispatch::IntegrationTest
   test "a new plan answers the features of No subscription and the answer reads the features once" do
     Plan.create!(key: "team", name: "Team", amount_cents: 4900, currency: "usd", interval: "month", support: "Email", position: 9)
     queries = []
-    callback = ->(*, payload) { queries << payload[:sql] if payload[:sql].include?("plan_features") }
+    all = []
+    callback = lambda do |*, payload|
+      all << payload[:sql]
+      queries << payload[:sql] if payload[:sql].include?("plan_features")
+    end
     ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { get "/subscription/plans" }
     assert_equal 1, queries.size
+    assert_operator all.index { |sql| sql.include?('FROM "plans"') }, :<, all.index(queries.first),
+      "the plans are read before their features, so a plan created in between has its rows"
     team = plans.find { |plan| plan["key"] == "team" }
     assert_equal response.parsed_body["no_subscription"]["features"], team["features"]
   end

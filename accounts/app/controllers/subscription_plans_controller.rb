@@ -7,11 +7,14 @@
 class SubscriptionPlansController < ActionController::API
   def index
     response.set_header("Cache-Control", "no-cache")
+    # The plans first: a plan created after this read is not listed, and
+    # one created before it has its feature rows in the read that follows.
+    plans = Plan.ordered.to_a
     table = PlanFeature.table
     render json: {
       features: PlanFeature::CATALOG.map { |entry| { key: entry.key, name: entry.name, counted: entry.counted? } },
       no_subscription: features_for(nil, table),
-      plans: Plan.ordered.map { |plan| plan.public_attributes.merge(features_for(plan.key, table)) }
+      plans: plans.map { |plan| plan.public_attributes.merge(features_for(plan.key, table)) }
     }
   end
 

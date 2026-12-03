@@ -18,15 +18,15 @@ module Admin
 
     def update
       input = params[:features]
-      return head :bad_request unless input.is_a?(ActionController::Parameters)
+      return head :bad_request unless well_formed?(input)
 
       @errors = {}
       @cells = current_cells
       submitted = {}
       @columns.each do |column|
         PlanFeature::CATALOG.each do |entry|
-          cell = input.dig(column[:id], entry.key)
-          next unless cell.is_a?(ActionController::Parameters)
+          cell = input[column[:id]]&.[](entry.key)
+          next if cell.nil?
 
           submitted[[column[:id], entry.key]] = read_cell(column, entry, cell)
         end
@@ -39,6 +39,20 @@ module Admin
     end
 
     private
+
+    # The grid is a hash of columns, each a hash of cells, each a hash: a
+    # known column or cell in any other shape refuses the whole save.
+    def well_formed?(input)
+      return false unless input.is_a?(ActionController::Parameters)
+
+      @columns.all? do |column|
+        cells = input[column[:id]]
+        next true if cells.nil?
+        next false unless cells.is_a?(ActionController::Parameters)
+
+        PlanFeature::KEYS.all? { |key| cells[key].nil? || cells[key].is_a?(ActionController::Parameters) }
+      end
+    end
 
     def load_columns
       @columns = [{ id: NONE, key: nil, name: "No subscription", retired: false }] +

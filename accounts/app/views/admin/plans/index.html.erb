@@ -27,7 +27,7 @@
         <td class="tabular" role="cell"><%= plan.price_text %></td>
         <td role="cell">
           <ul class="plan-lines">
-            <% (@feature_lines.fetch(plan.key) + plan.includes.to_a).each do |line| %>
+            <% (@feature_lines[plan.key] + plan.includes.to_a).each do |line| %>
               <li><%= line %></li>
             <% end %>
           </ul>

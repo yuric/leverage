@@ -132,6 +132,12 @@ class AdminPlanFeaturesTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
     admin_patch "/admin/settings"
     assert_response :bad_request
+    admin_patch "/admin/settings", features: { "plus" => "x" }
+    assert_response :bad_request
+    admin_patch "/admin/settings", features: { "plus" => { "agents" => "x", "chat" => { "enabled" => "0" } } }
+    assert_response :bad_request
+    assert PlanFeature.find_by!(plan_key: "plus", feature: "chat").enabled, "nothing of a malformed grid is saved"
+    assert_empty feature_changes
   end
 
   test "the page and its save refuse an account that is not an admin" do

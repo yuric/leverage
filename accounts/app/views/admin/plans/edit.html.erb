@@ -8,7 +8,7 @@
 <section class="admin-panel plan-features-lines" aria-labelledby="plan-features-heading">
   <h2 id="plan-features-heading">Features</h2>
   <ul class="plan-lines">
-    <% @feature_lines.fetch(@plan.key).each do |line| %>
+    <% @feature_lines[@plan.key].each do |line| %>
       <li><%= line %></li>
     <% end %>
   </ul>
