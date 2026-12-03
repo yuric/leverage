@@ -1685,7 +1685,7 @@ Version 1 is done when every line below is shown to hold.
 - [ ] A login found signed out during a run hands off to the next available credential. With none available, the task is held with `credential_signed_out`, a Needs you item asks the owner to sign in again, and the work continues once a login is verified.
 - [ ] One account reaches its limit while the next one in the order is signed out: the task is held, the Mac app notifies the owner, and after the owner signs in again the work continues with its passed criteria and evidence intact.
 - [ ] In each of the four interrupted runs above, the recovery time is recorded and is no longer than the recovery time ceiling, and the app tells the owner what happened in plain language.
-- [ ] With the acceptance-criteria rule on, no call can move a task without criteria into Ready. With it off, the same call succeeds.
+- [ ] With the acceptance-criteria rule on, no call can move a task with only the review criterion into Ready. With it off, the same call with only the review criterion succeeds.
 - [ ] A model-checked rule blocks a submit. The reason reaches the builder and the check's attempts show queue time and run time.
 - [ ] Stopping the orchestrator seat the app runs, while no General seat counts for the orchestrator, opens one workspace-level Needs you item within 120 seconds. Starting it again queues the waiting checks without any click.
 - [ ] An override on a failed check is recorded with who, when and why, and lets the task proceed: for a refused submit, claim or move to Ready, on the seat's next request.
