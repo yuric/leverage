@@ -2548,6 +2548,20 @@ skeleton's pull request description, as rule AR-004 asks.
     Alternative: limit claims of picture tasks to image-tool seats, offer
     "Send anyway", or read image tools from the harness descriptors.
 
+37. **Docker-free runtime, 2026-12-03.** The owner approved a separate Docker-free
+    development milestone and shipping the six onboarding fixes as ready.
+    Docker is allowed in the development and release build pipeline. The
+    person who downloads Leverage must be able to run their workspace
+    and build a live app without Docker on that Mac. Diagnose forced-stop
+    durability, measure the beta and then evaluate the shared builder
+    and pusher before comparing signed workspace candidates.
+    Confirm the minimum macOS and RAM to qualify, whether workspace
+    services should continue after app quit as the beta's do, and
+    whether to offer guided Docker download meanwhile. Stop a
+    candidate on unrecoverable writes, an unsafe cutover, a boundary
+    leak, or an unsupported minimum Mac. Item 1 remains open.
+    [ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md)
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner
