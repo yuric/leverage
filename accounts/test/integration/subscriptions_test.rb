@@ -208,11 +208,11 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_equal({ "status" => "cancelled", "plan" => "plus", "ends_on" => "2027-01-15T10:30:00Z" },
       response.parsed_body.fetch("subscription").except("payment_method"))
 
-    row.update!(failed_invoice_id: "in_test_1", failed_amount_cents: 2000, first_failed_at: Time.utc(2026, 12, 15, 8, 0, 0),
+    row.update!(failed_invoice_id: "in_test_1", failed_amount_cents: 2000, failed_currency: "usd", first_failed_at: Time.utc(2026, 12, 15, 8, 0, 0),
       payment_due_by: Time.utc(2026, 12, 29, 8, 0, 0))
     get "/subscription", headers: auth
     assert_equal({ "status" => "payment_due", "payment_due" => { "plan" => "plus", "amount_cents" => 2000,
-      "declined_on" => "2026-12-15T08:00:00Z", "pay_by" => "2026-12-29T08:00:00Z", "period_ends_on" => "2027-01-15T10:30:00Z" } },
+      "currency" => "usd", "declined_on" => "2026-12-15T08:00:00Z", "pay_by" => "2026-12-29T08:00:00Z", "period_ends_on" => "2027-01-15T10:30:00Z" } },
       response.parsed_body.fetch("subscription").except("payment_method"))
 
     row.update!(status: "canceled")
@@ -266,6 +266,82 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     json_post "/subscription/checkout", { plan: "plus" }
     assert_response :bad_gateway
     assert_equal 0, CheckoutAttempt.count
+  end
+
+  test "a Checkout whose reply Stripe lost is created again with the same key, so Stripe answers the one session" do
+    stub_stripe(:post, "/customers", customer_object)
+    create = stub_request(:post, "#{StripeStub::API}/checkout/sessions").to_timeout
+      .then.to_return(stripe_json(checkout_object("cs_test_1")))
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
+    attempt = CheckoutAttempt.sole
+    assert_requested create, times: 2
+    assert_requested :post, "#{StripeStub::API}/checkout/sessions", times: 2,
+      headers: { "Idempotency-Key" => "checkout-attempt-#{attempt.id}-create" }
+  end
+
+  test "reopening a Checkout that was paid without its webhook records the subscription and refuses another" do
+    stub_checkout_creation
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1"))
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :conflict
+    assert_requested :post, "#{StripeStub::API}/checkout/sessions", times: 1
+    assert_equal "complete", CheckoutAttempt.sole.status
+    get "/subscription", headers: auth
+    assert_equal ["active", "plus"], response.parsed_body.fetch("subscription").values_at("status", "plan")
+  end
+
+  test "an expired native session is refused by every billing call" do
+    UserSession.where(user: @user).update_all(expires_at: 1.second.ago)
+    get "/subscription", headers: auth
+    assert_response :unauthorized
+    get "/subscription/receipts", headers: auth
+    assert_response :unauthorized
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :unauthorized
+    json_post "/subscription/portal"
+    assert_response :unauthorized
+    json_post "/subscription/plan", { plan: "pro" }
+    assert_response :unauthorized
+    json_post "/subscription/cancel"
+    assert_response :unauthorized
+    delete "/subscription/checkout", headers: auth
+    assert_response :unauthorized
+    assert_not_requested :any, /api\.stripe\.com/
+  end
+
+  test "another owner's calls never reach this owner's Customer, subscription or Checkout" do
+    subscribe
+    CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_mine", expires_at: 1.day.from_now)
+    other = User.create!(email_address: "other@example.test", password: "example secure passphrase", verified_at: Time.current)
+    token = UserSession.issue(other, "native")
+
+    json_post "/subscription/portal", {}, token: token
+    assert_response :conflict
+    json_post "/subscription/plan", { plan: "pro" }, token: token
+    assert_response :conflict
+    json_post "/subscription/cancel", {}, token: token
+    assert_response :conflict
+    delete "/subscription/checkout", headers: auth(token)
+    assert_response :no_content
+    assert_not_requested :any, /api\.stripe\.com/
+
+    stub_stripe(:post, "/customers", customer_object("cus_test_2"))
+    create = stub_stripe(:post, "/checkout/sessions") do |request|
+      assert_equal ["cus_test_2", other.id], stripe_form(request).values_at("customer", "client_reference_id")
+      checkout_object("cs_test_theirs")
+    end
+    json_post "/subscription/checkout", { plan: "plus" }, token: token
+    assert_response :created
+    assert_requested create, times: 1
+    assert_equal ["open", "pro", "cs_test_mine"], CheckoutAttempt.find_by!(user: @user).then { |a| [a.status, a.plan, a.stripe_session_id] }
+    assert_equal ["active", "plus", "sub_test_1"], Subscription.sole.then { |s| [s.status, s.plan, s.stripe_subscription_id] }
   end
 
   test "the return page tells the owner to go back to the app" do

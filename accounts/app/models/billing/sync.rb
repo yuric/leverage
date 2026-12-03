@@ -5,6 +5,8 @@ module Billing
   module Sync
     EXPAND = %w[default_payment_method customer.invoice_settings.default_payment_method].freeze
     SETTLED_INVOICE = %w[paid void uncollectible].freeze
+    READS = 3
+    UNCHECKED = Object.new.freeze
 
     class << self
       def checkout_session!(session_id)
@@ -14,17 +16,30 @@ module Billing
         subscription!(id_of(session.subscription)) if session.subscription
       end
 
+      # Two deliveries at once may read Stripe in one order and write in the
+      # other. A read is written only if the snapshot of that subscription
+      # did not change since just before it, else it is read again, so an
+      # earlier read never replaces a later one. No lock is held while
+      # Stripe answers.
       def subscription!(subscription_id)
-        apply!(Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND }))
+        READS.times do
+          seen = changed_at(subscription_id)
+          remote = Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
+          return if apply!(remote, unless_changed_since: seen) != :stale
+        end
       end
 
       # Replaces the snapshot with a subscription Stripe answered with,
       # expanded with EXPAND: one it was asked for, or the result of a change.
-      def apply!(remote)
+      # Returns :stale, writing nothing, when the snapshot of that
+      # subscription changed since `unless_changed_since`.
+      def apply!(remote, unless_changed_since: UNCHECKED)
         binding = binding_for(remote.customer)
         return unless binding
 
         binding.user.with_lock do
+          next :stale unless unless_changed_since.equal?(UNCHECKED) || changed_at(remote.id) == unless_changed_since
+
           row = Subscription.find_or_initialize_by(user: binding.user, livemode: binding.livemode)
           next unless replaces?(row, remote)
 
@@ -70,6 +85,16 @@ module Billing
       end
 
       private
+
+      # When the snapshot of this subscription last changed, nil without
+      # one, read past the query cache. A save that changes nothing leaves
+      # it, which is enough: a read that starts after the last change is at
+      # least as new as the read that made it.
+      def changed_at(subscription_id)
+        Subscription.uncached do
+          Subscription.where(stripe_subscription_id: subscription_id, livemode: Billing.livemode?).pick(:updated_at)
+        end
+      end
 
       def binding_for(customer)
         StripeCustomer.includes(:user).find_by(customer_id: id_of(customer), livemode: Billing.livemode?)

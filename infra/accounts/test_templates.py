@@ -145,6 +145,38 @@ class AlarmsTest(unittest.TestCase):
         model = (HERE.parent.parent / "accounts/app/models/account_mail_request.rb").read_text()
         self.assertIn('"Account mail delivery failed (', model)
 
+class BillingTest(unittest.TestCase):
+    """The web task gets the portal configuration the code reads, and
+    billing cannot be turned on without both secrets and all three Prices."""
+
+    def setUp(self):
+        self.text = SERVICE.read_text()
+
+    def test_the_portal_configuration_is_a_parameter_the_web_task_reads(self):
+        parameter = joined(blocks(self.text, "Parameters")["StripePortalConfiguration"])
+        self.assertIn("Default: ''", parameter)
+        self.assertIn("AllowedPattern: '(bpc_[A-Za-z0-9]+)?'", parameter)
+        web = joined(blocks(self.text, "Resources")["WebTask"])
+        self.assertIn("{Name: STRIPE_PORTAL_CONFIGURATION, Value: !Ref StripePortalConfiguration}", web)
+        billing = (HERE.parent.parent / "accounts/app/models/billing.rb").read_text()
+        self.assertIn('ENV["STRIPE_PORTAL_CONFIGURATION"]', billing)
+
+    def test_billing_on_requires_both_secrets_and_every_price(self):
+        rule = joined(blocks(self.text, "Rules")["BillingNeedsPrices"])
+        self.assertIn("RuleCondition: !Equals [!Ref EnableBilling, 'true']", rule)
+        for parameter in ("StripeApiKeySecretArn", "StripeWebhookSecretArn",
+                          "StripePriceStarter", "StripePricePlus", "StripePricePro"):
+            with self.subTest(parameter=parameter):
+                self.assertIn(f"- Assert: !Not [!Equals [!Ref {parameter}, '']]", rule)
+
+    def test_each_price_parameter_reaches_the_web_task(self):
+        web = joined(blocks(self.text, "Resources")["WebTask"])
+        for plan in ("Starter", "Plus", "Pro"):
+            with self.subTest(plan=plan):
+                self.assertIn(f"{{Name: STRIPE_PRICE_{plan.upper()}, Value: !Ref StripePrice{plan}}}", web)
+
+
+class ParserTest(unittest.TestCase):
     def test_the_parser_reads_resources(self):
         text = "Resources:\n  A:\n    Type: X\n  # note\n  B:\n    Type: Y\nOutputs:\n  C: {}\n"
         self.assertEqual({"A": ["  A:", "    Type: X"], "B": ["  B:", "    Type: Y"]},

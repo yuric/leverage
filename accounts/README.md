@@ -305,9 +305,11 @@ dates in ISO 8601 UTC whole seconds:
 - `{"status": "cancelled", "plan": "plus", "ends_on": "…"}`, when the
   subscription is set to end;
 - `{"status": "payment_due", "payment_due": {"plan", "amount_cents",
-  "declined_on", "pay_by", "period_ends_on"}}`, where `declined_on` is the
-  first failed attempt, `pay_by` is 14 days later, and `period_ends_on` is
-  the end of the paid period, the day a cancellation would take effect.
+  "currency", "declined_on", "pay_by", "period_ends_on"}}`, where
+  `amount_cents` is the failed invoice's amount in the minor unit of its
+  `currency`, as Stripe reports it, `declined_on` is the first failed
+  attempt, `pay_by` is 14 days later, and `period_ends_on` is the end of
+  the paid period, the day a cancellation would take effect.
 
 A state other than none also has `payment_method` when Stripe reports one:
 `kind` (`card`, `apple_pay`, `link` or another Stripe type) and, for a card,
@@ -336,7 +338,9 @@ cancellation's from the subscription row and the moment it last changed,
 and each portal session has its own. The webhook verifies the signature with a 300-second tolerance,
 refuses the other Stripe environment, records the event id before handling
 it, and settles to the Customer, subscription and invoice it fetches from
-Stripe. It handles `checkout.session.completed` and `.expired`,
+Stripe. A subscription read is written only if its snapshot did not change
+while Stripe answered, else it is read again, so two events handled at once
+never leave the earlier read. It handles `checkout.session.completed` and `.expired`,
 `customer.subscription.created`, `.updated` and `.deleted`, `invoice.paid`,
 `invoice.payment_failed` and `customer.updated`. The mail worker prunes
 event ids after 30 days. A Stripe failure answers 502 to the app and 503 to
