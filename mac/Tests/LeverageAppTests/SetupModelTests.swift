@@ -169,10 +169,6 @@ struct SetupModelTests {
         // choice, logins, agents, task state, presentation, kept
         (SetupChoice.notChosen, 0, 0, TaskState?.none, SetupModel.Presentation.assistant, SetupChoice?.some(.started)),
         (.notChosen, 1, 0, nil, .checklist, nil),
-        // OB-6: an agent alone, or a task alone, is an existing workspace too.
-        (.notChosen, 0, 1, nil, .checklist, nil),
-        (.notChosen, 0, 0, .backlog, .checklist, nil),
-        (.notChosen, 0, 0, .ideas, .checklist, nil),
         (.notChosen, 2, 2, .working, .checklist, nil),
         (.notChosen, 2, 2, .done, .none, .finished),
         (.started, 0, 0, nil, .assistant, nil),

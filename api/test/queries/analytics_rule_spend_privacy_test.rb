@@ -3,8 +3,8 @@ require_relative "../support/analytics_world"
 
 # Two Done when lines of docs/analytics/PRD.md on hand-built logs, with a
 # fixture each that the line's failure would show in: two rules whose
-# checks cost different amounts, so a rule credited with another's spend
-# (or with all of it) reads wrong; and a model rule with a marked
+# checks on one task cost different amounts, so a rule credited with another's
+# spend (or with all of its task's) reads wrong; and a model rule with a marked
 # instruction whose check, failed review and spend all appear in the read,
 # so a read that carried the prompt or a secret out would be caught.
 # The read runs at AnalyticsQueryTest's as_of.
@@ -40,12 +40,12 @@ class AnalyticsRuleSpendPrivacyTest < ActiveSupport::TestCase
   test "over All time each rule's spend is its own checks' reports, and together they are Spend's rule_check work" do
     cheap = world.scenario.rule(name: "Cheap rule")
     dear = world.scenario.rule(name: "Dear rule")
-    first = world.task(at: t("2027-03-01T00:00:00Z"))
-    second = world.task(at: t("2027-03-02T00:00:00Z"))
-    priced_check(cheap, first, t("2027-03-05T00:00:00Z"), [ [ t("2027-03-05T00:00:02Z"), 300, 0.25 ], [ t("2027-03-12T00:00:00Z"), 100, 0.05 ] ])
-    priced_check(dear, second, t("2027-03-06T00:00:00Z"), [ [ t("2027-03-06T00:00:02Z"), 2000, 1.5 ] ])
+    # Both rules check one task, so a rule charged its task's rule_check spend reads wrong.
+    task = world.task(at: t("2027-03-01T00:00:00Z"))
+    priced_check(cheap, task, t("2027-03-05T00:00:00Z"), [ [ t("2027-03-05T00:00:02Z"), 300, 0.25 ], [ t("2027-03-12T00:00:00Z"), 100, 0.05 ] ])
+    priced_check(dear, task, t("2027-03-06T00:00:00Z"), [ [ t("2027-03-06T00:00:02Z"), 2000, 1.5 ] ])
     # A building report on the same task is not rule_check work.
-    world.cost(at: t("2027-03-06T01:00:00Z"), task: second, tokens: 9000, spend: 4.0)
+    world.cost(at: t("2027-03-06T01:00:00Z"), task: task, tokens: 9000, spend: 4.0)
 
     answer = read
     by_rule = answer.dig(:rule_checks, :rules).to_h { |row| [ row.dig(:rule, :rule_id), row.values_at(:tokens, :spend) ] }

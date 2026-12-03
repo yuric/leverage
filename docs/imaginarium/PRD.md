@@ -115,7 +115,7 @@ requirements and the [catalog publishing procedure](../DEPLOY.md#publishing-an-i
 1. No task state, effect or label named `imaginarium` is left, an old event
    log still replays, and every test passes (IM-1 to IM-4).
    (Proven: `api/test/contract/state_machine_test.rb`
-   `test_no_task_state_or_guard_is_named_imaginarium`;
+   `test_the_retired_imaginarium_state_and_guard_are_gone`;
    `mac/Tests/LeverageAppTests/BoardLaneTests.swift` "each lane has the
    heading the mockup gives it"; `api/test/engine/stored_events_test.rb` "a
    log with a stored imaginarium task.created replays with the task in ideas";
