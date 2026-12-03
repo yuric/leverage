@@ -947,7 +947,7 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
 - [ ] A Codex account shows the same number of resets as the Codex tool reports for it.
 - [ ] A Claude account with a reset grant shows its count and kind. This needs an account that has one.
 - [x] A saved token is not returned by any interface, appears only masked, and is never sent to the server.
-- [ ] No login, sign-in token, sign-in link, code or API token appears in any request to the server, any log, any event, any test fixture or any screenshot in the repository.
+- [ ] No login, sign-in token, sign-in link, code or API token appears in any request to the server, any log, any event, any test fixture or any screenshot in the repository. The end-to-end runs' secret scans show it for the server's and the helper's logs, the stand-ins' records of their calls and the database dump with its events; `scripts/check_reply_fixtures.py` for the recorded replies. No scan reads a request in flight or a screenshot's pixels, so those, and the other test fixtures, are checked by reading them.
 - [x] One account whose usage read times out shows "unavailable" while the others still show their figures.
 - [x] When a run hits a limit, the next available credential in the order takes over, whatever its provider, and the log records the switch.
 - [x] With every candidate limited, the task is held with `credential_limit` and resumes after the earliest candidate reset, or returns to Ready when the seat's lease ends first.
@@ -1020,7 +1020,7 @@ The owner chose how a token carries out a task: through a command-line harness t
 Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
 
 - [x] The contract tests fail when a registry provider has no provider file, or when a provider file or a harness's accepted list names no registry provider. The generator refuses an unknown schema version, and `scripts/generate_swift_contract.py --check` fails when a generated file disagrees with the contract.
-- [ ] `scripts/check_provider_ids.py` fails on a provider name in Ruby under `api/lib/` or `api/app/` outside `Leverage::Providers`, and on `== .gemini`, `oneForTheMac` or a comparison with a provider case in Swift outside the allowed paths. Its self-test proves both. The two ways the server treats an unknown provider's group, and its two review questions, keep their answers. The golden traces are unchanged, and so is the app's Gemini copy.
+- [ ] `scripts/check_provider_ids.py` fails on a provider name in Ruby under `api/lib/` or `api/app/` outside `Leverage::Providers`, and on `== .gemini`, `oneForTheMac` or a comparison with a provider case in Swift outside the allowed paths. Its self-test proves both. The two ways the server treats an unknown provider's group, and its two review questions, keep their answers. The pull requests that moved provider facts into the descriptors, [#70](https://github.com/yuric/leverage/pull/70) and [#71](https://github.com/yuric/leverage/pull/71), changed no golden trace under `api/contract/traces/` and no `*Copy.swift` file of the app, which holds its Gemini copy: the diff of each against its parent shows it.
 - [x] The tests of Sign in again, the handoff order and the single-login rule pass unchanged. A test descriptor for a token that carries out work is offered by Connect and still has no Sign in again.
 - [x] The existing Gemini review tests pass, and a test harness that cannot review gets the same treatment with no code.
 - [x] The database refuses a second Grok login. The migration that adds the single-login column reports a workspace with two such logins and stops. The restore drill passes.
@@ -1031,19 +1031,19 @@ Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
 - [x] A stand-in run finds the token in no argument, not in the runner's environment, in no file and no log line, and in no child environment except the command-line harness's key variable. No settings folder made for a run remains after the run or the next helper start. The secret scan passes.
 - [x] `scripts/check_model_catalog.py` rejects a model with no evidence, no price or, where it is required, no tool support. The server refuses a model the snapshot does not list. `scripts/refresh_models.py` is run only by the maintainer, never in continuous integration.
 - [x] While every token provider says it does not carry out work, no token is an available candidate.
-- [ ] The Candidates and Eligibility tests cover a harness that cannot act and one that cannot run commands.
-- [ ] Own loop: a stand-in model that reaches outside the work folder by a path or a symbolic link, or writes during a review, is refused. A loop past its turn cap ends as a failure. Connect does not offer a build on the loop.
-- [ ] The network scan in continuous integration finds no provider host.
-- [ ] The provider rule's tests cover both answers to the aggregator decision.
+- [ ] The Candidates tests cover a harness that cannot act and one that cannot run commands. Eligibility reads neither fact itself: it places a seat only on the first credential `Candidates.first_available` keeps for the task, which passes over such a harness.
+- [ ] Own loop: a stand-in model that reaches outside the work folder by a path or a symbolic link, or writes during a review, is refused. A loop past its turn cap ends as a failure. Connect does not offer a build on the loop. (Not applicable while tokens carry out work through opencode, [ADR 0024](adr/0024-tokens-through-opencode.md).)
+- [ ] A scan of the network traffic of the automated tests in continuous integration finds no request to a provider host (FR-074). A scan of the tracked files for provider host names, which allows the tests' own folders, does not show it.
+- [ ] The provider rule's tests cover the decided answer to the aggregator decision: an OpenRouter token counts as its own provider, so it may review work a Claude login built (FR-075).
 - [x] A test in continuous integration adds a made-up provider to a copy of the contract, regenerates, builds the runner on Linux, and runs the conformance suite and the chosen way of carrying out a token's work against the stand-in to an answer.
 - [x] A stand-in token run reports spend before it ends. A run that crosses the task's cap is held with `budget`. A run on a model with no price never starts.
 - [x] The generator and the contract tests refuse a base address whose host is off the allow-list, and a loopback host.
 - [x] The helper's `ProviderHTTP` tests are moved first and pass unchanged. A test shows that a bundled runner refuses the loopback override.
-- [ ] Own loop: a conformance test for each wire family carries a reasoning block byte for byte through a tool call.
-- [ ] `report_limit` from a run with no command-line tool carries the runner's version, the wire family and its reply revision, and the reply-file check knows each wire family's revision.
+- [ ] Own loop: a conformance test for each wire family carries a reasoning block byte for byte through a tool call. (Not applicable while tokens carry out work through opencode, [ADR 0024](adr/0024-tokens-through-opencode.md).)
+- [ ] `report_limit` from a run with no command-line tool carries the runner's version, the wire family and its reply revision, and the reply-file check knows each wire family's revision. (Not applicable while tokens carry out work through opencode, [ADR 0024](adr/0024-tokens-through-opencode.md): every harness is a command-line tool, and the helper and the runner refuse one on Leverage's own loop.)
 - [x] An end-to-end case moves a seat on a Claude login, on a model the Claude API's catalog does not list, onto a Claude API token, and the run uses the token's model.
 - [x] `scripts/check_contract_tables.py` fails on a row of the Credentials tables that names no provider or leaves one out. Its self-test proves it on a planted row.
-- [ ] `api/contract/providers/README.md` exists from the first pull request that creates `api/contract/providers/`. The made-up provider test adds its provider by the guide's data-only steps, so a step the test needs that the guide does not name is a defect. A pull request that changes a descriptor schema or adds a kind of harness updates the guide.
+- [ ] `api/contract/providers/README.md` exists from the first pull request that creates `api/contract/providers/`. The made-up provider test adds its provider by the guide's data-only steps, so a step the test needs that the guide does not name is a defect. Every pull request that changed a descriptor schema under `api/contract/meta/` or added a harness also changed the guide, as the history of those files shows; no check enforces it, so review does (FR-084).
 
 ## Subscription
 
