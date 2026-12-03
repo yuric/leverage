@@ -61,7 +61,33 @@ extension TaskPageModel {
         let beforeIdeas = ideaIndex.map { Self.timingRow($0, .idea, ideaSeconds, open: false) }
         let total = max(page.lifetimeSeconds - ideaSeconds, 0)
         return TimingContent(
-            rows: rows, beforeIdeas: beforeIdeas, totalSeconds: total, totalText: Self.duration(total))
+            rows: Self.addingUp(rows, to: total), beforeIdeas: beforeIdeas, totalSeconds: total,
+            totalText: Self.duration(total))
+    }
+
+    /// The rows with whole seconds that sum to the total's whole seconds, so
+    /// what the owner reads adds up (Release acceptance: steps sum to the
+    /// lifetime within one second). Each row is floored and the seconds left
+    /// go to the rows with the largest fractions. Rows that do not add up to
+    /// the total in the first place are left as they were rounded.
+    private static func addingUp(_ rows: [TimingRow], to total: Double) -> [TimingRow] {
+        let listed = rows.reduce(0) { $0 + $1.seconds }
+        guard !rows.isEmpty, abs(listed - total) < 1 else { return rows }
+        var whole = rows.map { Int($0.seconds.rounded(.down)) }
+        var left = Int(total.rounded()) - whole.reduce(0, +)
+        let byFraction = rows.indices.sorted {
+            rows[$0].seconds - Double(whole[$0]) > rows[$1].seconds - Double(whole[$1])
+        }
+        for index in byFraction where left > 0 {
+            whole[index] += 1
+            left -= 1
+        }
+        guard left == 0 else { return rows }
+        return zip(rows, whole).map {
+            TimingRow(
+                id: $0.id, kind: $0.kind, name: $0.name, seconds: $0.seconds,
+                durationText: DurationWords.text(seconds: $1, showingSeconds: true), isOpen: $0.isOpen)
+        }
     }
 
     private static func timingRow(_ index: Int, _ kind: StepKind, _ seconds: Double, open: Bool) -> TimingRow {
@@ -71,7 +97,7 @@ extension TaskPageModel {
     }
 
     private static func duration(_ seconds: Double) -> String {
-        DurationWords.text(seconds: Int(seconds.rounded()))
+        DurationWords.text(seconds: Int(seconds.rounded()), showingSeconds: true)
     }
 
     /// The checklist, one line for each check in order of creation, those that
@@ -81,7 +107,7 @@ extension TaskPageModel {
         return page.ruleChecks.map { row in
             let overridden = row.overriddenAt != nil
             let time: String? = (row.queueSeconds == nil && row.runSeconds == nil)
-                ? nil : Self.duration((row.queueSeconds ?? 0) + (row.runSeconds ?? 0))
+                ? nil : DurationWords.text(seconds: Int(((row.queueSeconds ?? 0) + (row.runSeconds ?? 0)).rounded()))
             let onFail: String? = switch row.onFail {
             case .block: TaskPageCopy.onFailBlock.text
             case .warn: TaskPageCopy.onFailWarn.text
