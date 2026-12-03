@@ -161,7 +161,7 @@ If the call answers pending, the task already exists. Read the outcome with `get
 <% end -%>
 - `mention`: read and answer the offered mention in its own attempt.
 <% if works_on_jobs? -%>
-- `job`: <% if may_work? %>claim the job with `claim_next_job`, or continue it if you already hold it.<% else %>continue the job you hold.<% end %> Read its material, do the work and submit the result with `submit_job_result`.
+- `job`: <% if may_work? %>claim the job with `claim_next_job`, or continue it if you already hold it.<% elsif operations.include?("claim_next_job") %>continue the job you hold: `claim_next_job` gives it to you again, never a new one.<% else %>continue the job you hold.<% end %> Read its material, do the work and submit the result with `submit_job_result`.
 <% end -%>
 <% if reviews? && may_work? -%>
 - `review`: claim the review with `claim_next_review`.
