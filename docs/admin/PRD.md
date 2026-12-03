@@ -11,7 +11,8 @@ from `accounts.ageoflever.com/admin`. It lives in the account service
 (`accounts/`, [ADR 0020](../adr/0020-hosted-leverage-accounts.md),
 [ADR 0021](../adr/0021-host-the-account-service-on-aws.md)) and is open only to
 users with the admin role. It comes before hosted apps, which reads its
-setting for the number of free apps per account.
+Hosted apps count of each plan's features for the live apps limit of an
+account (AD-16).
 
 ## Design reference
 
@@ -70,8 +71,9 @@ Decided in the design review on 1 December 2026.
 
 - **Layout and navigation.** The admin layout is up to 72rem wide. Its
   primary navigation provides Users and Settings. Detail pages show a
-  back trail, such as Users › Ada Lane › Pocket to-do. The live apps
-  setting has its own Settings page.
+  back trail, such as Users › Ada Lane › Pocket to-do. The Plan
+  features grid, which replaced the live apps setting, has its own
+  Settings page.
 - **Visual system.** The admin layout follows the Mac app's glass design,
   with a blue and lavender backdrop, a frosted toolbar, and nearly opaque
   surfaces for lists, forms, and dialogs. Its floating segmented control
@@ -121,7 +123,9 @@ Decided in the design review on 1 December 2026.
 
 Version 1 of the admin page ships before hosted apps: the users list
 without its Apps column, the profile without its apps, roles, Lock, Unlock,
-Delete, the plan change and the live apps setting. AD-6, AD-7, the apps on
+Delete, the plan change and a live apps setting, which plan features
+(AD-16) later replaced; the setting's value is not carried into the grid,
+which an operator sets with each change logged. AD-6, AD-7, the apps on
 the profile, Lock's Share off and Delete's take-down land with hosted apps,
 which own the app records and offer the account service an admin API
 ([HA-19](../hosted-apps/PRD.md#requirements)).

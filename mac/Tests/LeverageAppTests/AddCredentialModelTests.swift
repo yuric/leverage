@@ -465,8 +465,14 @@ struct AddCredentialModelTests {
 
     /// An Add which already stopped on a missing executable. The first Install is
     /// slow. Tests can advance its status between clicks, as the helper would.
+    /// `giveUpAfter` is how long a status wait runs before it gives up; a test
+    /// whose later steps must each finish inside it asks for a longer one,
+    /// scaled by the run's patience. A longer window reduces the chance that
+    /// a busy main actor, as with the tests in parallel, ends a wait early;
+    /// it does not remove it.
     private func slowInstall(
-        api: FakeOwnerAPI, status: Locked<HelperRequestStatus>, replacement: UUID
+        api: FakeOwnerAPI, status: Locked<HelperRequestStatus>, replacement: UUID,
+        giveUpAfter: Duration = .milliseconds(100)
     ) async -> AddCredentialModel {
         let original = installRequestID
         let submissions = Locked(0)
@@ -490,7 +496,7 @@ struct AddCredentialModelTests {
         let model = AddCredentialModel(
             api: api, credentialID: credentialID, onAdded: {}, timing: .init(
                 waitSeconds: 1, idleDelay: .milliseconds(2), retryDelay: .milliseconds(1),
-                giveUpAfter: .milliseconds(100)), helper: FakeAppRuntime().helper)
+                giveUpAfter: giveUpAfter), helper: FakeAppRuntime().helper)
         await start(model)
         await model.signIn()
         await model.install()
@@ -523,7 +529,7 @@ struct AddCredentialModelTests {
         let id = installRequestID
         let status = Locked(Fixtures.request(id, kind: .installTool, state: .queued))
         let replacement = UUID()
-        let model = await slowInstall(api: api, status: status, replacement: replacement)
+        let model = await slowInstall(api: api, status: status, replacement: replacement, giveUpAfter: Patience.scaled(.seconds(1)))
         #expect(model.installFailure == CredentialsCopy.installQueuedCheckStatus.text)
         await model.install()
         #expect(model.installFailure == CredentialsCopy.installQueuedRetry.text)
@@ -581,7 +587,7 @@ struct AddCredentialModelTests {
         let replacement = UUID()
         let api = owner(answers: [failing(.toolInstalled, .notInstalled, install: offer), passing()])
         let status = Locked(Fixtures.request(id, kind: .installTool, state: .pickedUp))
-        let model = await slowInstall(api: api, status: status, replacement: replacement)
+        let model = await slowInstall(api: api, status: status, replacement: replacement, giveUpAfter: Patience.scaled(.seconds(1)))
         await model.install()
         let loseAnswer = Locked(true)
         api.script {
