@@ -213,16 +213,9 @@ enum HelperMain {
             vault: vault, http: configuration.providerHTTP)
 
         let stopping = Stopping(runtime: runtime)
-        var signals: [any DispatchSourceSignal] = []
-        for number in [SIGTERM, SIGINT] {
-            signal(number, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-            source.setEventHandler {
-                log.info("asked to stop")
-                stopping.begin()
-            }
-            source.resume()
-            signals.append(source)
+        let signals = StopSignals.install([SIGTERM, SIGINT], log: log) {
+            log.info("asked to stop")
+            stopping.begin()
         }
         let watch = HelperParent.watch {
             log.warning("the app that started the helper is gone; stopping")

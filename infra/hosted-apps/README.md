@@ -82,9 +82,9 @@ fixed, so the roles stack can name them before they exist.
 5. For now the apps domain is `ageoflever.com`, by the owner's decision of
    2026-12-03: apps live at `<name>.ageoflever.com`, and no domain is
    bought or submitted to the Public Suffix List, which is deferred, not
-   ruled out. The cookie and safe-browsing risks of that wait for the owner
-   ([ADR 0030's second amendment][amendment-domain]). Request a DNS-validated ACM certificate
-   for `*.ageoflever.com` in us-east-1. Where its hosted zone and the
+   ruled out. The cookie and safe-browsing risks of that are accepted for
+   launch (question 39; [ADR 0030's second amendment][amendment-domain]).
+   Request a DNS-validated ACM certificate for `*.ageoflever.com` in us-east-1. Where its hosted zone and the
    records already in that domain are managed is not decided here: settle
    it before this step, so that no existing record is overwritten. List
    the names already in the live `ageoflever.com` zone: an app name is the
