@@ -215,24 +215,24 @@ enum SubscriptionCopy: OwnerFacingCopy {
         money(cents: cents, currency: "usd", clock: clock)
     }
 
-    /// An amount in the minor unit of a lowercase ISO currency, as Stripe
-    /// reports it: divided by the currency's own digits, so 1500 is "¥1,500"
-    /// in yen, "$15.00" in dollars and 1.500 in Kuwaiti dinars.
-    static func money(cents: Int, currency: String, clock: SubscriptionClock) -> String {
-        let code = currency.uppercased()
-        let digits = minorUnitDigits(code, locale: clock.locale)
-        let major = Decimal(sign: cents < 0 ? .minus : .plus, exponent: -digits, significand: Decimal(abs(cents)))
-        return major.formatted(.currency(code: code).locale(clock.locale))
-    }
+    /// Currencies Stripe bills without minor units. This mirrors
+    /// `Plan::ZERO_DECIMAL` in the account service, and a test pins the two.
+    static let zeroDecimalCurrencies: Set<String> = [
+        "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf",
+    ]
 
-    /// How many digits follow the decimal point in the currency's amounts:
-    /// 0 for yen, 2 for dollars, 3 for Kuwaiti dinars. Foundation knows them.
-    private static func minorUnitDigits(_ code: String, locale: Locale) -> Int {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.locale = locale
-        formatter.currencyCode = code
-        return formatter.maximumFractionDigits
+    /// Currencies Stripe bills in thousandths.
+    private static let threeDecimalCurrencies: Set<String> = ["bhd", "jod", "kwd", "omr", "tnd"]
+
+    /// An amount in the minor unit of a lowercase ISO currency, as Stripe
+    /// bills it: 1500 is "¥1,500" in yen, "$15.00" in dollars and 1.500 in
+    /// Kuwaiti dinars. The scale is Stripe's, not the locale's display digits
+    /// (Foundation shows krona without decimals, yet Stripe bills 5 ISK as 500).
+    static func money(cents: Int, currency: String, clock: SubscriptionClock) -> String {
+        let code = currency.lowercased()
+        let exponent = zeroDecimalCurrencies.contains(code) ? 0 : threeDecimalCurrencies.contains(code) ? -3 : -2
+        let major = Decimal(sign: cents < 0 ? .minus : .plus, exponent: exponent, significand: Decimal(cents.magnitude))
+        return major.formatted(.currency(code: code.uppercased()).locale(clock.locale))
     }
 
     static func date(_ date: Date, clock: SubscriptionClock) -> String {
@@ -243,15 +243,15 @@ enum SubscriptionCopy: OwnerFacingCopy {
     }
 
     /// "$21.63 on January 15, 2027": the amount Stripe will charge, with tax,
-    /// proration and credit, when the service reports it in US dollars;
-    /// otherwise the plan's price from the list; with neither, the day alone.
+    /// proration and credit, in the currency the service reports it in;
+    /// without one, the plan's price from the list; with neither, the day alone.
     static func nextPaymentLine(
         _ plan: SubscriptionPlan, plans: [SubscriptionPlanDetails], payment: SubscriptionNextPayment?, on day: Date,
         clock: SubscriptionClock
     ) -> String {
         let amount: String?
-        if let payment, payment.currency.lowercased() == "usd" {
-            amount = money(cents: payment.amountCents, clock: clock)
+        if let payment {
+            amount = money(cents: payment.amountCents, currency: payment.currency, clock: clock)
         } else if let details = plans.details(for: plan) {
             let digits = details.minorUnitsPerMajor == 1 ? 0 : 2
             let style = Decimal.FormatStyle.Currency(code: details.currency.uppercased(), locale: clock.locale)

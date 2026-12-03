@@ -72,4 +72,47 @@ struct SubscriptionAmountTests {
         let stored = try JSONEncoder.subscription.encode(SubscriptionState.paymentDue(a))
         #expect(try JSONDecoder.subscription.decode(SubscriptionState.self, from: stored) == .paymentDue(a))
     }
+
+    @Test("Stripe's billing unit, not the locale's display digits, scales an amount")
+    func billingUnits() {
+        let clock = Fixture.clock
+        // Foundation shows ISK without decimals, but Stripe bills 5 ISK as 500.
+        let krona = SubscriptionCopy.money(cents: 500, currency: "isk", clock: clock)
+        #expect(krona.contains("5") && !krona.contains("500"), "\(krona)")
+        #expect(SubscriptionCopy.money(cents: 1500, currency: "krw", clock: clock) == "₩1,500")
+        #expect(SubscriptionCopy.money(cents: 1500, currency: "bhd", clock: clock).hasSuffix("1.500"))
+    }
+
+    @Test("the zero-decimal list is the account service's, and reads from it when the source is at hand")
+    func zeroDecimalMirror() throws {
+        let expected = ["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf"]
+        #expect(SubscriptionCopy.zeroDecimalCurrencies == Set(expected))
+        let plan = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("accounts/app/models/plan.rb")
+        guard let source = try? String(contentsOf: plan, encoding: .utf8) else { return }
+        let line = try #require(source.split(separator: "\n").first { $0.contains("ZERO_DECIMAL =") })
+        let listed = line.split(whereSeparator: { !$0.isLetter }).map(String.init).filter { $0.count == 3 && $0 == $0.lowercased() }
+        #expect(Set(listed) == Set(expected))
+    }
+
+    @Test("the smallest and largest amounts a payment can hold are shown, not trapped on")
+    func extremes() {
+        let clock = Fixture.clock
+        #expect(!SubscriptionCopy.money(cents: Int.min, currency: "usd", clock: clock).isEmpty)
+        #expect(!SubscriptionCopy.money(cents: Int.max, currency: "jpy", clock: clock).isEmpty)
+    }
+
+    @Test("the next payment shows every preview the service supplies, in its own currency (FR-012)")
+    func nextPaymentCurrencies() {
+        let clock = Fixture.clock
+        let yen = SubscriptionPlanDetails(key: "plus", name: "Plus", amountCents: 1500, currency: "jpy", minorUnitsPerMajor: 1)
+        let day = Fixture.day("2027-02-15")
+        func line(_ payment: SubscriptionNextPayment?) -> String {
+            SubscriptionCopy.nextPaymentLine(.plus, plans: [yen], payment: payment, on: day, clock: clock)
+        }
+        #expect(line(SubscriptionNextPayment(amountCents: 1650, currency: "jpy")) == "¥1,650 on February 15, 2027")
+        #expect(line(SubscriptionNextPayment(amountCents: 1999, currency: "eur")) == "€19.99 on February 15, 2027")
+        #expect(line(nil) == "¥1,500 on February 15, 2027")
+    }
 }
