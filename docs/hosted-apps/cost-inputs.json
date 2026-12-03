@@ -3,9 +3,9 @@
   "region": "us-east-1",
   "read_on": "2026-12-03",
   "bars": {
-    "idle_1000_usd": {
+    "former_idle_1000_usd": {
       "value": 50,
-      "source": "ADR 0030, Context: the first cost bar, 1,000 idle apps under $50 a month"
+      "source": "ADR 0030, Context: the first cost bar, 1,000 idle apps under $50 a month, since replaced by HA-21; reported, not enforced"
     },
     "month_usd": {
       "value": 800,
@@ -67,6 +67,7 @@
     "secrets": {"value": 2, "unit": "secrets", "provenance": "set in the templates, database.yaml AdminSecret and data.yaml RouterKey"},
     "waf_rules": {"value": 1, "unit": "rules", "provenance": "set in the templates, service.yaml, WebAcl rate-per-address"},
     "dns_firewall_domains": {"value": 3, "unit": "listed domains", "provenance": "set in the templates, network.yaml: the cluster's two endpoint names and the '*' of EveryName"},
+    "records_index_copies": {"value": 1, "unit": "index copies of an app item", "provenance": "set in the templates, data.yaml: the records table's by-account index projects every attribute (ProjectionType ALL), and app items carry its key (hosting Store#create_app), so each write of an app item, and its storage, is repeated once"},
     "budgets": {"value": 5, "unit": "budgets", "provenance": "set in the templates, alarms.yaml, MonthlyCost and Alerts1 to Alerts4"},
 
     "image_bytes": {"value": 81784006, "unit": "bytes", "provenance": "measured in the spike, item 10: the to-do app's compressed image in ECR, built from the HA-2 generated Dockerfile"},
@@ -81,6 +82,7 @@
     "app_database_gb": {"value": 0.01, "unit": "GB", "provenance": "assumed, an empty PostgreSQL database is a copy of template1, about 8 MB, and a small app adds little; the spike read only the whole cluster"},
     "idle_awake_hours": {"value": 0, "unit": "hours a month", "provenance": "assumed, the spike saw warm invokes (item 12) and Data API statements (item 3) leave the cluster paused; whether anything else wakes it, such as maintenance, was not measured"},
     "acu_awake": {"value": 0.75, "unit": "ACU", "provenance": "assumed, the average while awake from answer 10: at least 0.5 ACU and more just after a resume; the spike measured no average"},
+    "cluster_window_hours": {"value": 12, "unit": "hours a day", "provenance": "assumed, the apps in use share one window of use a day, so the shared cluster is awake for 12 hours plus the pause delay; the 7-day sample of Done when 7 replaces it with measured awake hours"},
     "wakes_per_day": {"value": 1, "unit": "wakes a day", "provenance": "assumed, the apps in use share one 12-hour window, so the cluster wakes once a day and pauses after it"},
     "requests_per_hour": {"value": 60, "unit": "requests per app per hour in use", "provenance": "assumed, one person using a small app: about one page or API call a minute"},
     "response_kb": {"value": 30, "unit": "KB per answer", "provenance": "assumed, a small HTML page or JSON answer"},

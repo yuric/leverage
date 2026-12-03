@@ -20,16 +20,19 @@ Usage:
       [--hours H] [--set NAME=VALUE ...] [--markdown] [--sensitivity]
   python3 -I scripts/hosted_apps_cost_model.py --check
 
---check prices the file's own scenario and exits 1 when an input lacks a
-value, a unit or a provenance of a known kind, when 1,000 idle apps cost
-more than the idle bar, or when either case costs more than the monthly
-bar (both bars are in the file). --sensitivity prints, for every assumed
-input, both totals with that input halved and doubled. Standard library
-only.
+--check prices the PRD's scenario of Done when 7 (1,000 apps, 10 in use
+12 hours a day), after any --set, and exits 1 when the file's scenario is
+another, when an input lacks a value, a unit or a provenance of a known
+kind, when an input is negative or not finite, or when either case costs
+$800 a month or more (HA-21; the bar is in the file). It also says whether
+1,000 idle apps cost more than ADR 0030's former bar of $50, without
+failing. --sensitivity prints, for every assumed input, both totals with
+that input halved and doubled. Standard library only.
 """
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -45,6 +48,7 @@ GIB = 2 ** 30              # AWS bills storage in binary gigabytes
 PROVENANCE_KINDS = ("published price, ", "measured in the spike, ", "assumed, ",
                     "set in the templates, ", "set in the hosting code, ", "set in the PRD, ")
 READ_DATE = re.compile(r"read \d{4}-\d{2}-\d{2}")
+PRD_SCENARIO = {"apps": 1000, "apps_in_use": 10, "hours_in_use_per_day": 12}   # Done when 7
 SWING_DOLLARS = 1.0        # an assumed input "swings" the answer when halving or
 SWING_SHARE = 0.05         # doubling it moves a total by this much or more
 
@@ -74,8 +78,11 @@ def problems(data):
     found = []
     entries = list(data.get("inputs", {}).items()) + list(data.get("scenario", {}).items())
     for name, entry in entries:
-        if not isinstance(entry.get("value"), (int, float)) or isinstance(entry.get("value"), bool):
+        value = entry.get("value")
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
             found.append(f"{name}: no numeric value")
+        elif not math.isfinite(value) or value < 0:
+            found.append(f"{name}: needs a finite value of 0 or more, not {value}")
         if not str(entry.get("unit", "")).strip():
             found.append(f"{name}: no unit")
         provenance = str(entry.get("provenance", ""))
@@ -89,11 +96,12 @@ def problems(data):
 
 def lines(v, apps, in_use, hours):
     """[(service, line, monthly USD)] for `apps` apps, `in_use` of them used `hours` a day."""
-    # The cluster is shared: apps in use keep it awake through their hours
-    # (assumed to be one window) and the pause delay after each wake.
-    awake_hours = v.idle_awake_hours if in_use == 0 else min(
-        HOURS, max(v.idle_awake_hours, DAYS * (hours + v.wakes_per_day * v.pause_delay_minutes / 60)))
-    awake_minutes = awake_hours * 60
+    # The cluster is shared: while any app is in use it is awake through its
+    # own window (cluster_window_hours, which the 7-day sample replaces), not
+    # through each app's hours, and for the pause delay after each wake.
+    awake_hours = v.idle_awake_hours if in_use == 0 else min(HOURS, max(
+        v.idle_awake_hours, DAYS * (v.cluster_window_hours + v.wakes_per_day * v.pause_delay_minutes / 60)))
+    guard_awake_runs = awake_hours * v.guard_runs_per_hour
     requests = in_use * v.requests_per_hour * hours * DAYS
     cold_starts = in_use * v.cold_starts_per_hour * hours * DAYS
     app_wakes = in_use * v.wakes_per_day * DAYS
@@ -112,12 +120,12 @@ def lines(v, apps, in_use, hours):
                                         + app_wakes * v.wake_app_seconds + warm_invokes * v.app_cold_start_seconds)
     router_gb_seconds = v.router_memory_gb * (requests * (v.request_seconds + v.router_overhead_seconds)
                                               + app_wakes * v.wake_seconds)
-    job_gb_seconds = (v.job_memory_gb * ((guard_runs - awake_minutes) * v.guard_asleep_seconds
-                                         + awake_minutes * v.guard_awake_seconds
+    job_gb_seconds = (v.job_memory_gb * ((guard_runs - guard_awake_runs) * v.guard_asleep_seconds
+                                         + guard_awake_runs * v.guard_awake_seconds
                                          + warm_invokes * v.warm_seconds_per_app)
                       + v.figures_memory_gb * figures_runs * apps * v.figures_seconds_per_app
                       + v.deploy_memory_gb * deploys * v.deploy_seconds)
-    data_api_statements = (awake_minutes * v.guard_statements_per_awake_run + awake_hours
+    data_api_statements = (guard_awake_runs * v.guard_statements_per_awake_run + awake_hours
                            + deploys * v.deploy_statements)
     logs = ((router_bytes + job_bytes) / GIB * v.logs_ingest_gb_usd
             + (router_bytes * v.router_log_retention_days + job_bytes * v.job_log_retention_days)
@@ -158,8 +166,10 @@ def lines(v, apps, in_use, hours):
         ("DynamoDB", "Figures, name reads and storage",
          (apps * HOURS * v.figures_reads_per_app_hour + requests * v.name_reads_per_request)
          * v.dynamodb_read_unit_usd
-         + apps * HOURS * v.figures_writes_per_app_hour * v.dynamodb_write_unit_usd
-         + apps * v.dynamodb_gb_per_app * v.dynamodb_storage_gb_month_usd),
+         # The records table projects every attribute into its by-account
+         # index, so each write of an app item, and its storage, is repeated.
+         + apps * HOURS * v.figures_writes_per_app_hour * (1 + v.records_index_copies) * v.dynamodb_write_unit_usd
+         + apps * v.dynamodb_gb_per_app * (1 + v.records_index_copies) * v.dynamodb_storage_gb_month_usd),
         ("EventBridge Scheduler", "Guard, figures, warm and salt schedules",
          (guard_runs + figures_runs + weekly_runs) * v.scheduler_invocation_usd),
         ("Budgets", "Stop budget and spend alerts", v.budgets * v.budget_month_usd),
@@ -241,22 +251,24 @@ def sensitivity(data, apps, in_use, hours, markdown=False):
     return "\n".join(text) + "\n"
 
 
+def verdict(idle, month, bar):
+    """Reasons the two totals miss the PRD's bar: each must be finite and under it."""
+    return [f"{label} cost {usd:.2f} a month, over the bar of {bar:g} (HA-21, Done when 7)"
+            for label, usd in (("1,000 idle apps", idle), ("10 of 1,000 apps in use 12 hours a day", month))
+            if not math.isfinite(usd) or usd >= bar]
+
+
 def check(data):
-    """Reasons the file's own scenario fails its bars or its inputs' provenance; empty when it passes."""
+    """(reasons, idle, month) for the PRD's scenario; reasons is empty when it passes."""
     reasons = problems(data)
+    scenario = {name: entry.get("value") for name, entry in data["scenario"].items()}
+    if scenario != PRD_SCENARIO:
+        reasons.append(f"the file's scenario {scenario} is not Done when 7's {PRD_SCENARIO}")
     if reasons:
-        return reasons
-    scenario = {name: entry["value"] for name, entry in data["scenario"].items()}
-    apps, in_use, hours = int(scenario["apps"]), int(scenario["apps_in_use"]), scenario["hours_in_use_per_day"]
-    _, idle, _, month = cases(values(data), apps, in_use, hours)
-    idle_bar, month_bar = data["bars"]["idle_1000_usd"]["value"], data["bars"]["month_usd"]["value"]
-    if apps == 1000 and idle > idle_bar:
-        reasons.append(f"1,000 idle apps cost {idle:.2f} a month, over the idle bar of {idle_bar}")
-    if idle > month_bar:
-        reasons.append(f"{apps:,} idle apps cost {idle:.2f} a month, over the monthly bar of {month_bar}")
-    if month > month_bar:
-        reasons.append(f"{in_use} of {apps:,} apps in use cost {month:.2f} a month, over the monthly bar of {month_bar}")
-    return reasons
+        return reasons, None, None
+    _, idle, _, month = cases(values(data), PRD_SCENARIO["apps"], PRD_SCENARIO["apps_in_use"],
+                              PRD_SCENARIO["hours_in_use_per_day"])
+    return verdict(idle, month, data["bars"]["month_usd"]["value"]), idle, month
 
 
 def parse_set(items):
@@ -283,16 +295,26 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     data = load(args.inputs)
+    for name, value in parse_set(args.set).items():
+        if name not in data["inputs"]:
+            print(f"cost model: no input named {name}", file=sys.stderr)
+            return 2
+        data["inputs"][name]["value"] = value
     if args.check:
-        reasons = check(data)
+        if args.apps is not None or args.in_use is not None or args.hours is not None:
+            print("cost model: --check prices Done when 7's scenario; leave out --apps, --in-use and --hours",
+                  file=sys.stderr)
+            return 2
+        reasons, idle, month = check(data)
         for reason in reasons:
             print(f"cost model: {reason}", file=sys.stderr)
-        if not reasons:
-            _, idle, _, month = cases(values(data), int(data["scenario"]["apps"]["value"]),
-                                      int(data["scenario"]["apps_in_use"]["value"]),
-                                      data["scenario"]["hours_in_use_per_day"]["value"])
-            print(f"cost model: 1,000 idle apps {idle:.2f} USD a month (bar {data['bars']['idle_1000_usd']['value']}), "
-                  f"10 in use {month:.2f} (bar {data['bars']['month_usd']['value']})")
+        if idle is not None:
+            bar = data["bars"]["month_usd"]["value"]
+            former = data["bars"]["former_idle_1000_usd"]["value"]
+            print(f"cost model: 1,000 idle apps {idle:.2f} USD a month, 10 of them in use 12 hours a day "
+                  f"{month:.2f}; the bar is under {bar:g} each")
+            side = "over" if idle > former else "under"
+            print(f"cost model: 1,000 idle apps are {side} ADR 0030's former ${former:g} bar, which is not enforced")
         return 1 if reasons else 0
 
     bad = problems(data)
@@ -307,13 +329,6 @@ def main(argv=None):
     if not 0 <= in_use <= apps or not 0 < hours <= 24:
         print("cost model: need 0 <= --in-use <= --apps and 0 < --hours <= 24", file=sys.stderr)
         return 2
-    overrides = parse_set(args.set)
-    if overrides:
-        for name, value in overrides.items():
-            if name not in data["inputs"]:
-                print(f"cost model: no input named {name}", file=sys.stderr)
-                return 2
-            data["inputs"][name]["value"] = value
     if args.sensitivity:
         sys.stdout.write(sensitivity(data, apps, in_use, hours, markdown=args.markdown))
     else:

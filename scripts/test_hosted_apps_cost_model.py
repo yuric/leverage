@@ -62,18 +62,37 @@ class Arithmetic(unittest.TestCase):
         v = zero(acu_awake=0.75, aurora_acu_hour_usd=0.12, pause_delay_minutes=6.9, wakes_per_day=1)
         self.assertEqual(line(v, "Shared cluster compute (paused: none)", apps=1000), 0)
 
-    def test_cluster_awake_through_the_hours_in_use_and_the_pause_delay(self):
-        # 730/24 days x (12 h + 1 wake x 6 min) = 30.41666 x 12.1 = 368.041666 h
+    def test_cluster_awake_through_its_window_and_the_pause_delay(self):
+        # 730/24 days x (12 h window + 1 wake x 6 min) = 30.41666 x 12.1 = 368.041666 h
         # 368.041666 h x 0.5 ACU x $0.12 = $22.0825
-        v = zero(acu_awake=0.5, aurora_acu_hour_usd=0.12, pause_delay_minutes=6, wakes_per_day=1)
+        v = zero(acu_awake=0.5, aurora_acu_hour_usd=0.12, pause_delay_minutes=6, wakes_per_day=1,
+                 cluster_window_hours=12)
         self.assertAlmostEqual(line(v, "Shared cluster compute (paused: none)", in_use=1), 22.0825, places=9)
         # The cluster is shared: ten apps in the same window cost the same.
         self.assertAlmostEqual(line(v, "Shared cluster compute (paused: none)", in_use=10), 22.0825, places=9)
 
+    def test_cluster_hours_and_app_hours_are_separate(self):
+        # Finding 4: the cluster's window is its own input. Changing it leaves
+        # each app's traffic alone; changing the apps' hours leaves the cluster.
+        v = model.values(DATA)
+        base = {label: usd for _, label, usd in model.lines(v, 1000, 10, 12)}
+        v.cluster_window_hours = 24
+        wide = {label: usd for _, label, usd in model.lines(v, 1000, 10, 12)}
+        for label in ("App functions: requests and GB-seconds", "Router: requests and GB-seconds",
+                      "Requests, viewer function, key value store, data out", "I/O requests"):
+            self.assertEqual(base[label], wide[label], label)
+        self.assertGreater(wide["Shared cluster compute (paused: none)"], base["Shared cluster compute (paused: none)"])
+        # Awake all month at 0.75 ACU x $0.12 = $65.70
+        self.assertAlmostEqual(wide["Shared cluster compute (paused: none)"], 65.70, places=9)
+        v.cluster_window_hours = 12
+        short = {label: usd for _, label, usd in model.lines(v, 1000, 10, 4)}
+        self.assertEqual(short["Shared cluster compute (paused: none)"], base["Shared cluster compute (paused: none)"])
+
     def test_cluster_never_awake_more_than_the_month(self):
         # 730 h x 1 ACU x $0.10 = $73.00
-        v = zero(acu_awake=1, aurora_acu_hour_usd=0.10, pause_delay_minutes=600, wakes_per_day=10)
-        self.assertAlmostEqual(line(v, "Shared cluster compute (paused: none)", in_use=1, hours=24), 73.0, places=9)
+        v = zero(acu_awake=1, aurora_acu_hour_usd=0.10, pause_delay_minutes=600, wakes_per_day=10,
+                 cluster_window_hours=24)
+        self.assertAlmostEqual(line(v, "Shared cluster compute (paused: none)", in_use=1), 73.0, places=9)
 
     def test_app_function_requests_and_gb_seconds(self):
         # requests: 100 an hour x 10 h x 30.41666 days = 30,416.666
@@ -106,6 +125,21 @@ class Arithmetic(unittest.TestCase):
         # Awake all month (idle_awake_hours 730): 43,800 x 41 s x 0.25 GB x $0.00001 = $4.4895
         v.idle_awake_hours = 730
         self.assertAlmostEqual(line(v, "Hosting jobs and deploys", apps=1000), 4.4895, places=9)
+
+    def test_guard_work_follows_its_schedule(self):
+        # Finding 6: with no guard runs there is no guard time and no guard
+        # statement, awake or asleep.
+        v = zero(guard_runs_per_hour=0, guard_asleep_seconds=1, guard_awake_seconds=41, job_memory_gb=0.25,
+                 lambda_gb_second_usd=0.00001, guard_statements_per_awake_run=5, data_api_request_usd=0.001,
+                 idle_awake_hours=730)
+        self.assertEqual(line(v, "Hosting jobs and deploys", apps=1000), 0)
+        # Only the figures job's hourly size read is left: 730 x $0.001 = $0.73
+        self.assertAlmostEqual(line(v, "Data API: the guard, sizes and grant scripts", apps=1000), 0.73, places=9)
+        # Every 2 minutes (30 an hour), awake all month: 21,900 runs x 41 s x 0.25 GB
+        # x $0.00001 = $2.24475; statements 21,900 x 5 + 730 = 110,230 x $0.001 = $110.23
+        v.guard_runs_per_hour = 30
+        self.assertAlmostEqual(line(v, "Hosting jobs and deploys", apps=1000), 2.24475, places=9)
+        self.assertAlmostEqual(line(v, "Data API: the guard, sizes and grant scripts", apps=1000), 110.23, places=9)
 
     def test_logs_ingest_storage_and_insights(self):
         # 730 requests a month whose lines make exactly 1 GiB:
@@ -141,13 +175,18 @@ class Arithmetic(unittest.TestCase):
 
     def test_storage_lines_scale_with_apps(self):
         # Aurora: (0.1 + 1,000 x 0.01) GB x $0.10 = $1.01
-        # DynamoDB: 1,000 apps x 730 h x 2 units x $0.000000125 = $0.1825 reads,
-        # the same at $0.000000625 for writes = $0.9125, and 1,000 x 0.0001 GB
-        # x $0.45 = $0.045; sum $1.14
+        # DynamoDB: 1,000 apps x 730 h x 2 units x $0.000000125 = $0.1825 reads;
+        # writes to the records table and, finding 7, its by-account index
+        # (every attribute projected): 1,000 x 730 x 2 units x (1 + 1 copy)
+        # x $0.000000625 = $1.825; and 1,000 x 0.0001 GB x $0.45 = $0.045
+        # (the index holds a second copy: x 2 = $0.09); sum $2.0975
         v = zero(cluster_base_storage_gb=0.1, app_database_gb=0.01, aurora_storage_gb_month_usd=0.10,
                  figures_reads_per_app_hour=2, figures_writes_per_app_hour=2, dynamodb_read_unit_usd=0.000000125,
-                 dynamodb_write_unit_usd=0.000000625, dynamodb_gb_per_app=0.0001, dynamodb_storage_gb_month_usd=0.45)
+                 dynamodb_write_unit_usd=0.000000625, dynamodb_gb_per_app=0.0001, dynamodb_storage_gb_month_usd=0.45,
+                 records_index_copies=1)
         self.assertAlmostEqual(line(v, "Storage: cluster and one database per app", apps=1000), 1.01, places=9)
+        self.assertAlmostEqual(line(v, "Figures, name reads and storage", apps=1000), 2.0975, places=9)
+        v.records_index_copies = 0
         self.assertAlmostEqual(line(v, "Figures, name reads and storage", apps=1000), 1.14, places=9)
 
     def test_one_in_use_is_the_difference_from_idle(self):
@@ -195,13 +234,53 @@ class Check(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("1,000 idle apps", result.stdout)
 
-    def test_idle_over_the_idle_bar_fails(self):
+    def test_idle_over_the_former_50_dollar_bar_passes(self):
+        # Finding 2: the bar is the PRD's $800 for both cases; $50 is only reported.
         data = copy.deepcopy(DATA)
         data["inputs"]["image_bytes"]["value"] = 2 ** 30   # $100 of ECR for 1,000 apps
         with tempfile.TemporaryDirectory() as folder:
             result = run("--check", inputs=self.write(folder, data))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("over ADR 0030's former $50", result.stdout)
+
+    def test_the_bar_is_strictly_under_800(self):
+        self.assertEqual(model.verdict(799.99, 799.99, 800), [])
+        self.assertEqual(len(model.verdict(800.0, 10.0, 800)), 1)
+        self.assertEqual(len(model.verdict(10.0, 800.0, 800)), 1)
+        self.assertEqual(model.verdict(115.67, 155.0, 800), [])
+
+    def test_check_prices_the_prd_scenario_not_the_files(self):
+        # Finding 1: a file whose scenario is not 1,000 apps, 10 in use, 12 h is refused.
+        for name, value in (("apps_in_use", 0), ("apps", 10), ("hours_in_use_per_day", 1)):
+            data = copy.deepcopy(DATA)
+            data["inputs"]["aurora_acu_hour_usd"]["value"] = 12.0
+            data["scenario"][name]["value"] = value
+            with tempfile.TemporaryDirectory() as folder:
+                result = run("--check", inputs=self.write(folder, data))
+            self.assertEqual(result.returncode, 1, name)
+            self.assertIn("Done when 7", result.stderr, name)
+
+    def test_check_applies_set(self):
+        # Finding 5
+        result = run("--check", "--set", "aurora_acu_hour_usd=12")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("over the idle bar of 50", result.stderr)
+        self.assertIn("over the bar of 800", result.stderr)
+
+    def test_negative_and_non_finite_inputs_are_refused(self):
+        # Finding 3
+        for value in (float("nan"), float("inf"), -(2 ** 30)):
+            data = copy.deepcopy(DATA)
+            data["inputs"]["image_bytes"]["value"] = value
+            with tempfile.TemporaryDirectory() as folder:
+                path = self.write(folder, data)
+                for args in (("--check",), ()):
+                    result = run(*args, inputs=path)
+                    self.assertEqual(result.returncode, 1, (value, args))
+                    self.assertIn("image_bytes: needs a finite value of 0 or more", result.stderr)
+        for args in (("--check",), ()):
+            result = run(*args, "--set", "acu_awake=-1")
+            self.assertEqual(result.returncode, 1, args)
+            self.assertIn("acu_awake: needs a finite value of 0 or more", result.stderr)
 
     def test_month_over_the_monthly_bar_fails(self):
         data = copy.deepcopy(DATA)
@@ -209,7 +288,7 @@ class Check(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             result = run("--check", inputs=self.write(folder, data))
         self.assertEqual(result.returncode, 1)
-        self.assertIn("over the monthly bar of 800", result.stderr)
+        self.assertIn("over the bar of 800", result.stderr)
 
     def test_missing_provenance_fails(self):
         data = copy.deepcopy(DATA)

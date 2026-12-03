@@ -15,19 +15,21 @@ figure here is a bill.
 
 ```bash
 python3 -I scripts/hosted_apps_cost_model.py                 # the table
-python3 -I scripts/hosted_apps_cost_model.py --check         # inputs and bars
+python3 -I scripts/hosted_apps_cost_model.py --check         # inputs and the bar
 python3 -I scripts/hosted_apps_cost_model.py --sensitivity   # each assumption halved and doubled
 python3 -I scripts/hosted_apps_cost_model.py --apps 2000 --in-use 25 --hours 8
 python3 -I scripts/hosted_apps_cost_model.py --set acu_awake=1.5
 python3 -I scripts/test_hosted_apps_cost_model.py            # its self-test
 ```
 
-`--markdown` prints the tables below. `--check` exits 1 when an input
-lacks a value, a unit or a provenance, when 1,000 idle apps cost more than
-$50 a month (the first bar, in ADR 0030's context), or when either case
-costs more than $800 a month (HA-21, the bar Done when 7 names). The
-self-test fails when the tables here differ from what the script prints,
-so a change of an input comes with its new tables.
+`--markdown` prints the tables below. `--check` prices Done when 7's
+scenario, 1,000 apps with 10 in use 12 hours a day, after any `--set`. It
+exits 1 when the file's scenario is another, when an input lacks a value,
+a unit or a provenance, when an input is negative or not finite, or when
+either case costs $800 a month or more (HA-21). It also says whether 1,000
+idle apps cost more than $50, the first bar in ADR 0030's context, without
+failing on it. The self-test fails when the tables here differ from what
+the script prints, so a change of an input comes with its new tables.
 
 ## The result today
 
@@ -54,22 +56,25 @@ account shares them with the whole Organization.
 | CloudWatch | Logs: ingest, storage and Logs Insights | 0.01 | 0.02 | 0.20 |
 | CloudWatch | Alarms and metric reads | 2.75 | 0.00 | 2.75 |
 | Route 53 | Hosted zone, DNS Firewall lists and queries | 0.50 | 0.00 | 0.51 |
-| DynamoDB | Figures, name reads and storage | 1.14 | 0.00 | 1.17 |
+| DynamoDB | Figures, name reads and storage | 2.10 | 0.00 | 2.12 |
 | EventBridge Scheduler | Guard, figures, warm and salt schedules | 0.04 | 0.00 | 0.04 |
 | Budgets | Stop budget and spend alerts | 0.00 | 0.00 | 0.00 |
-| **Total** | US dollars a month | **23.29** | **36.67** | **63.51** |
+| **Total** | US dollars a month | **24.24** | **36.67** | **64.47** |
 <!-- /cost-model:table -->
 
-1,000 idle apps cost about $23 a month, under the $50 bar. A month with 10
-of them in use costs about $64, under the $800 bar. Answer 10 of the PRD
-priced the same cases at about $20 and $55 to $65 by hand.
+1,000 idle apps cost about $24 a month, and a month with 10 of them in use
+about $64: both under the $800 bar. The idle month is also under the former
+$50 bar. Answer 10 of the PRD priced the same cases at about $20 and $55 to
+$65 by hand.
 
 The first app in use costs the most: it wakes the shared cluster, about $33
-a month at 0.75 ACU for 12 hours a day and the pause after, and keeps the
-database guard running 42 seconds a minute (about $3). Ten apps in the same
-hours share that. Idle, the fixed lines dominate: the WAF ($6), three KMS
-keys ($3), 23 alarm metrics ($2.30) and the secrets, about $13 in all; the
-1,000 images in ECR are the largest line that grows with the number of apps.
+a month at 0.75 ACU for a 12-hour window and the pause after, and keeps
+the database guard running 42 seconds of each run (about $3). Ten apps in
+the same window share that. Idle, the fixed lines dominate: the WAF ($6),
+three KMS keys ($3), 23 alarm metrics ($2.30) and the secrets, about $13 in
+all; the 1,000 images in ECR are the largest line that grows with the
+number of apps, then the hourly figures' writes to the records table and
+its index.
 
 ## Where the inputs come from
 
@@ -81,8 +86,9 @@ keys ($3), 23 alarm metrics ($2.30) and the secrets, about $13 in all; the
   actions, from its pricing page.
 - **Set in the templates, the hosting code or the PRD**: memory sizes,
   schedules, log retention, the number of alarm metrics, keys, secrets, WAF
-  rules and DNS Firewall names, the guard's four passes 14 seconds apart,
-  and the scenario of 1,000 apps with 10 in use 12 hours a day.
+  rules and DNS Firewall names, the records table's index, which copies
+  every attribute, the guard's four passes 14 seconds apart, and the
+  scenario of 1,000 apps with 10 in use 12 hours a day.
 - **Measured in the spike** (eight inputs): the image's compressed size in
   ECR (81,784,006 bytes), the paused cluster's storage (about 0.1 GB), the
   delay from the last request to the pause (mean 6.9 minutes, from 5.4 to
@@ -90,42 +96,45 @@ keys ($3), 23 alarm metrics ($2.30) and the secrets, about $13 in all; the
   first byte (mean 17.6 seconds), the longest app invocation during a wake
   (15.7 seconds), warm visits end to end (mean 0.56 seconds, used as an
   upper bound of an app's billed time) and an update deploy (23.9 seconds).
-- **Assumed** (23 inputs), each with its reason in the file: how heavily an
+- **Assumed** (24 inputs), each with its reason in the file: how heavily an
   app in use is used (`requests_per_hour`, `response_kb`,
-  `cold_starts_per_hour`, `io_per_request`, `deploys_per_app_in_use`), the
-  cluster's average ACU while awake (`acu_awake`), one shared window of use
-  (`wakes_per_day`), how long nothing wakes a paused cluster
-  (`idle_awake_hours`, 0), an app database's size (`app_database_gb`), and
-  small figures for the hosting jobs, logs, DynamoDB and DNS.
+  `cold_starts_per_hour`, `io_per_request`, `deploys_per_app_in_use`), how
+  long the shared cluster is awake while apps are in use
+  (`cluster_window_hours`, separate from each app's hours of use) and at
+  what average ACU (`acu_awake`), one wake a day (`wakes_per_day`), how
+  long nothing wakes a paused cluster (`idle_awake_hours`, 0), an app
+  database's size (`app_database_gb`), and small figures for the hosting
+  jobs, logs, DynamoDB and DNS.
 
 ## What would change the answer
 
-Halving or doubling each assumed input, these two move a total by $1 and 5
+Halving or doubling each assumed input, these move a total by $1 and 5
 percent or more; every other assumed input moves either total by less than
 $1.50 (`--sensitivity` prints them all):
 
 <!-- cost-model:sensitivity -->
 | Assumed input | Value | 1,000 idle apps: at 0.5× | at 2× | 10 of 1,000 in use 12 h a day: at 0.5× | at 2× |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `acu_awake` | 0.75 ACU | 23.29 | 23.29 | 46.93 | 96.68 |
-| `requests_per_hour` | 60 requests per app per hour in use | 23.29 | 23.29 | 61.61 | 67.32 |
+| `cluster_window_hours` | 12 hours a day | 24.24 | 24.24 | 46.51 | 100.06 |
+| `acu_awake` | 0.75 ACU | 24.24 | 24.24 | 47.89 | 97.64 |
+| `requests_per_hour` | 60 requests per app per hour in use | 24.24 | 24.24 | 62.57 | 68.28 |
+| `figures_writes_per_app_hour` | 2 write request units | 23.33 | 26.07 | 63.56 | 66.30 |
 <!-- /cost-model:sensitivity -->
 
-Three more assumptions matter, and halving cannot show them:
+`cluster_window_hours` at 24 is the case where the apps in use do not share
+their hours and the cluster is awake all month: $100.06 for the month with
+10 in use, each app's traffic unchanged. At the 2 ACU cap all the time it
+is awake, that month is $119.75 (`--set acu_awake=2`).
 
-- **The cluster stays paused while every app is idle** (`idle_awake_hours`
-  of 0). If something kept it awake all month, 1,000 idle apps would cost
-  $95.15 at 0.75 ACU (`--set idle_awake_hours=730`) or $73.25 at 0.5 ACU:
-  over the $50 bar, under the $800 one. The guard issues Data API
-  statements every minute while the cluster is awake; the spike saw Data
-  API statements leave the cluster to pause, but never ran the guard. If
-  the wake after more than 24 hours needs ADR 0030's daily connection, the
-  idle month is $23.63 (`--set idle_awake_hours=3.5`).
-- **The apps in use share one 12-hour window.** If their hours do not
-  overlap and the cluster is awake all day, the month with 10 in use is
-  $102.97 (`--hours 24`).
-- **The cluster's ACU while awake.** At the 2 ACU cap all the time it is
-  awake, the month with 10 in use is $118.79 (`--set acu_awake=2`).
+One more assumption matters, and halving cannot show it: **the cluster
+stays paused while every app is idle** (`idle_awake_hours` of 0). If
+something kept it awake all month, 1,000 idle apps would cost $96.11 at
+0.75 ACU (`--set idle_awake_hours=730`) or $74.21 at 0.5 ACU: under the
+$800 bar, over the former $50 one. The guard issues Data API statements on
+each run while the cluster is awake; the spike saw Data API statements
+leave the cluster to pause, but never ran the guard. If the wake after more
+than 24 hours needs ADR 0030's daily connection, the idle month is $24.59
+(`--set idle_awake_hours=3.5`).
 
 The measured inputs can move too: whether ECR bills layers that images in
 different repositories share once is not known, so the ECR line may be
@@ -140,8 +149,9 @@ against a bill.
   sample: 20 idle apps deployed for 7 days with cost allocation tags, their
   costs read from Cost Explorer and scaled to 1,000, and 7 days of 10 apps
   given scripted visits 12 hours a day, from which the cluster's awake
-  hours and average ACU replace the assumptions. Neither has been run; the
-  spike measured single wakes, pauses and sizes, not a week of cost.
+  hours (`cluster_window_hours`) and average ACU (`acu_awake`) replace the
+  assumptions. Neither has been run; the spike measured single wakes,
+  pauses and sizes, not a week of cost.
 - The usage of an app in use is assumed, not observed: real apps may draw
   more requests, larger answers and more database work.
 - The service stack was not deployed in the spike, so the router, the

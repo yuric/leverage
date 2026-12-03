@@ -75,9 +75,6 @@ jobs:
       - run: python3 -I ../infra/hosted-apps/test_check_guardrails.py
       # The account service's alarms and its HTTP redirect (issue #138).
       - run: python3 -I ../infra/accounts/test_templates.py
-      # The Hosted apps cost model: its arithmetic, its inputs' provenance,
-      # both cost bars and the tables in docs/hosted-apps/cost-model.md.
-      - run: python3 -I ../scripts/test_hosted_apps_cost_model.py
       - if: always()
         run: docker compose -f compose.test.yaml down --volumes
 
@@ -387,3 +384,7 @@ jobs:
         run: python3 -I scripts/check_home_paths.py
       - name: Self-test of the home folder check
         run: python3 -I scripts/test_check_home_paths.py
+      # The Hosted apps cost model: its arithmetic, its inputs' provenance,
+      # the $800 bar of Done when 7 and the tables in docs/hosted-apps/cost-model.md.
+      - name: Self-test of the Hosted apps cost model
+        run: python3 -I scripts/test_hosted_apps_cost_model.py
