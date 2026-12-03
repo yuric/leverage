@@ -49,7 +49,7 @@ instance=workspace
 if [[ "$mode" == core-loop ]]; then
   # Keep only Lima and the system tools on the runtime path, including Swift.
   lima_executable=$(command -v limactl)
-  mkdir "$run_dir/bin" "$run_dir/swift-home"
+  mkdir "$run_dir/bin" "$run_dir/swift-home" "$run_dir/tmp"
   ln -s "$lima_executable" "$run_dir/bin/limactl"
   export PATH="$run_dir/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   command -v swift >/dev/null
@@ -391,18 +391,18 @@ start_services initial
 if [[ "$mode" == core-loop ]]; then
   # The existing test creates the only owner and task in this fresh guest.
   # Its helper uses a private home, memory token store and stand-in tools.
-  (
-    cd "$script_dir/../../mac"
-    git rev-parse HEAD
-    git status --short
-    swift --version
-    isolated=(env -i PATH="$PATH" HOME="$run_dir/swift-home" TMPDIR=/tmp
-      LANG=en_US.UTF-8 LEVERAGE_ONLY=e2e LEVERAGE_E2E=1 LEVERAGE_E2E_DIR="$run_dir/tests"
-      LEVERAGE_API_URL="http://127.0.0.1:$port")
-    scratch=${LEVERAGE_E2E_SCRATCH:-"$run_dir/swift-build"}
-    "${isolated[@]}" swift build --build-tests --scratch-path "$scratch"
-    "${isolated[@]}" swift test --skip-build --scratch-path "$scratch" --filter 'CoreLoopEndToEndTests/coreLoop'
-  )
+  mac_dir="$script_dir/../../mac"
+  git -C "$mac_dir" rev-parse HEAD > "$run_dir/source-commit"
+  git -C "$mac_dir" status --short > "$run_dir/source-status"
+  cat "$run_dir/source-commit" "$run_dir/source-status"
+  isolated=(env -i PATH="$PATH" HOME="$run_dir/swift-home" CFFIXED_USER_HOME="$run_dir/swift-home"
+    TMPDIR="$run_dir/tmp" LANG=en_US.UTF-8 LEVERAGE_ONLY=e2e LEVERAGE_E2E=1
+    LEVERAGE_E2E_DIR="$run_dir/tests" LEVERAGE_API_URL="http://127.0.0.1:$port")
+  scratch=${LEVERAGE_E2E_SCRATCH:-"$run_dir/swift-build"}
+  "${isolated[@]}" swift --version
+  "${isolated[@]}" swift build --package-path "$mac_dir" --build-tests --scratch-path "$scratch"
+  "${isolated[@]}" swift test --package-path "$mac_dir" --skip-build --scratch-path "$scratch" \
+    --filter 'CoreLoopEndToEndTests/coreLoop'
 fi
 check_board initial
 verify_services initial
