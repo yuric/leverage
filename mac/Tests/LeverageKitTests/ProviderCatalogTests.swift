@@ -140,7 +140,7 @@ struct ProviderCatalogTests {
             .help))
         #expect(claude.installer == Evidenced(
             Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!,
-                      allowedHosts: ["claude.ai"]),
+                      allowedHosts: ["claude.ai", "downloads.claude.ai"]),
             .documented))
     }
 
@@ -155,7 +155,7 @@ struct ProviderCatalogTests {
         #expect(codex.signIn.evidence == .help)
         #expect(codex.installer == Evidenced(
             Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!,
-                      allowedHosts: ["chatgpt.com"]),
+                      allowedHosts: ["chatgpt.com", "releases.openai.com"]),
             .documented))
     }
 

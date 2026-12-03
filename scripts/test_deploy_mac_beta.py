@@ -1,6 +1,10 @@
 """Exercise the ordering of the public beta gates with isolated release fixtures."""
+import contextlib
+import copy
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -38,14 +42,28 @@ class MacBetaReleaseTest(unittest.TestCase):
     def exercise(self, stop=None, wrong_bytes=False, unfinished_cleanup=False, *,
                  stamped=False, existing_feed=False, published=False, empty=False, starter=False,
                  anonymous=FEED, invalid_revision=False, changed_asset=False, bad_starter=False,
-                 missing_release=False, corrupt_remote=False, wrong_sidecar=False, lost_checkpoint=False):
+                 missing_release=False, corrupt_remote=False, wrong_sidecar=False, lost_checkpoint=False,
+                 receipt=None, record=None, channel=None, state=None, say=None, fails=None,
+                 drop_feed_after=None, replace_receipt_after=None, channel_after=None, withdraw_after=None,
+                 remove_dmg=False):
+        """Run deploy() on fixtures. `receipt` and `record` are a public receipt and a
+        completion record left by an earlier run; `channel` is what the release channel's
+        status command prints; `state` reuses a release state folder across runs.
+        `replace_receipt_after` names the step after which the release's build.json is replaced.
+        After `promote` the channel serves this build, or reads `channel_after`; after the step
+        `withdraw_after` names, the channel has withdrawn it. `remove_dmg` takes the installer off
+        the release."""
         events = []
+        channel = copy.deepcopy(channel) if channel else dict(active=None, pending=None, builds={})
+        channel.setdefault("tags", {key: TAG for key in channel["builds"]})
         refs = f"{SHA}\trefs/tags/{TAG}"
         assets = [asset(name, data, index + 20) for index, (name, data) in enumerate(BASE_FILES.items())]
         if wrong_sidecar:
             assets[-1]["digest"] = "sha256:" + "f" * 64
         if existing_feed:
             assets.append(asset(APPCAST, FEED, 99))
+        if remove_dmg:
+            assets[:] = [item for item in assets if item["name"] != DMG]
         if starter:
             assets.append(dict(name=APPCAST, id=98, state="starter", digest=None,
                                size=4 if bad_starter else 0, label=None))
@@ -82,6 +100,9 @@ class MacBetaReleaseTest(unittest.TestCase):
                 return json.dumps(api_release)
             if "--probe-only" in args:
                 return json.dumps(dict(source_commit=SHA, source_revision=100 if stamped else None))
+            if "scripts/mac_release_channel.py" in args and args[-1] == "status":
+                events.append("status")
+                return json.dumps(channel)
             if any(str(a).endswith("source_revision.py") for a in args):
                 return "101" if invalid_revision else "100"
             if "scripts/sparkle_appcast.py" in args:
@@ -141,9 +162,24 @@ class MacBetaReleaseTest(unittest.TestCase):
                 event = "CAIO-" + args[1]
             elif args[0] == "scripts/verify_public_mac_download.sh":
                 event = "anonymous"
+            elif "scripts/check_migration_versions.py" in args:
+                self.assertEqual(["--history", SHA], list(args[-2:]))
+                event = "migration-history"
             else:
                 self.fail(args)
             events.append(event)
+            if event == drop_feed_after:
+                assets[:] = [item for item in assets if item["name"] != APPCAST]
+            if event == replace_receipt_after:
+                receipt_asset = next(item for item in assets if item["name"] == "build.json")
+                receipt_asset.update(asset("build.json", RECEIPT + b" ", receipt_asset["id"]))
+            if event == "promote":
+                channel.update(copy.deepcopy(channel_after) if channel_after else dict(
+                    active=dict(id=BUILD, tag=TAG, sha256=DIGEST), pending=None,
+                    builds=dict(channel["builds"], **{BUILD: "approved"}), tags=dict(channel["tags"], **{BUILD: TAG})))
+            if event == withdraw_after:
+                channel["builds"][BUILD] = "withdrawn"
+                channel["tags"][BUILD] = TAG
             if event == stop:
                 raise ValueError("fixture failure")
 
@@ -152,27 +188,38 @@ class MacBetaReleaseTest(unittest.TestCase):
             initial["assets"] = []
         if unfinished_cleanup:
             initial["assets"] = [*initial["assets"], dict(name="Leverage-signed-candidate.dmg")]
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(deploy.__globals__, dict(
+        with (contextlib.nullcontext(state) if state else tempfile.TemporaryDirectory()) as tmp, \
+                patch.dict(deploy.__globals__, dict(
                 run=run, output=output, require_main=Mock(), verify_entry_points=lambda _: events.append("buttons"), STATE=Path(tmp),
                 subprocess=Mock(check_output=check_output, run=Mock(return_value=subprocess.CompletedProcess(
                     [], 1 if missing_release else 0, json.dumps(initial), "release not found" if missing_release else ""))))):
+            if receipt:
+                (Path(tmp) / f"{BUILD}-public.json").write_text(json.dumps(receipt))
+            if record:
+                (Path(tmp) / f"{BUILD}-complete.json").write_text(json.dumps(record))
             if starter and not lost_checkpoint:
                 release["checkpoint"](commit=SHA, tag=TAG, build_id=BUILD, sha256=DIGEST, appcast_sha256=FEED_SHA)
                 private_feed = Path(tmp) / BUILD / APPCAST
                 private_feed.parent.mkdir()
                 private_feed.write_bytes(FEED)
-            expect_failure = (stop or wrong_bytes or anonymous != FEED or invalid_revision or changed_asset
+            expect_failure = fails if fails is not None else (stop or wrong_bytes or anonymous != FEED or invalid_revision or changed_asset
                               or bad_starter or corrupt_remote or wrong_sidecar or lost_checkpoint
                               or (stamped and published and not existing_feed) or (existing_feed and not stamped))
             if expect_failure:
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ValueError) as failure:
                     deploy(SHA)
+                if say is not None:
+                    say.append(str(failure.exception))
             else:
-                deploy(SHA)
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    deploy(SHA)
+                if say is not None:
+                    say.append(printed.getvalue())
         return events
 
     def test_full_rehearsal_precedes_public_release_and_promotion(self):
-        self.assertEqual(["init", "download", "candidate", "CAIO-stage", "publish", "anonymous", "buttons", "promote", "CAIO-public"],
+        self.assertEqual(["migration-history", "init", "status", "download", "status", "candidate", "CAIO-stage",
+                          "publish", "anonymous", "buttons", "promote", "CAIO-public", "status"],
                          self.exercise())
 
     def test_interrupted_draft_cleanup_finishes_before_rehearsal(self):
@@ -248,11 +295,375 @@ class MacBetaReleaseTest(unittest.TestCase):
                 require(SHA)
 
     def test_artifact_mismatch_or_caio_failure_stops_before_publish(self):
-        self.assertEqual(["init", "download"], self.exercise(wrong_bytes=True))
+        self.assertEqual(["migration-history", "init", "status", "download"], self.exercise(wrong_bytes=True))
         self.assertNotIn("publish", self.exercise(stop="CAIO-stage"))
 
     def test_anonymous_mismatch_stops_before_promotion(self):
         self.assertNotIn("promote", self.exercise(stop="anonymous"))
+
+
+    def finished(self, **changes):
+        """The completion record deploy() writes for the stamped fixture release."""
+        assets = {name: hashlib.sha256(data).hexdigest() for name, data in {**BASE_FILES, APPCAST: FEED}.items()}
+        return dict(dict(tag=TAG, source_commit=SHA, build_id=BUILD, sha256=DIGEST, release_id=13,
+                         source_revision=100, assets=assets), **changes)
+
+    ACTIVE = dict(active=dict(id=BUILD, tag=TAG, sha256=DIGEST), pending=None, builds={BUILD: "approved"},
+                  tags={BUILD: TAG})
+
+    def test_a_finished_release_writes_its_record_and_a_rerun_skips_every_step(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.exercise(stamped=True, state=tmp)
+            self.assertEqual(self.finished(), json.loads((Path(tmp) / f"{BUILD}-complete.json").read_text()))
+            said = []
+            events = self.exercise(stamped=True, existing_feed=True, published=True, channel=self.ACTIVE,
+                                   state=tmp, say=said)
+        self.assertEqual(["migration-history", "init", "status"], events)
+        self.assertIn(f"release {TAG} is complete", said[0])
+
+    def test_a_legacy_release_records_its_three_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.exercise(state=tmp)
+            record = json.loads((Path(tmp) / f"{BUILD}-complete.json").read_text())
+        self.assertEqual(set(BASE_FILES), set(record["assets"]))
+        self.assertIsNone(record["source_revision"])
+        self.assertEqual(SHA, record["source_commit"])
+
+    def test_no_record_is_written_when_the_verified_appcast_is_gone_at_the_end(self):
+        # Second review, finding 1: the last read must match every asset already verified.
+        with tempfile.TemporaryDirectory() as tmp:
+            said = []
+            events = self.exercise(stamped=True, state=tmp, drop_feed_after="CAIO-public", fails=True, say=said)
+            self.assertIn("CAIO-public", events)
+            self.assertIn("differs from the verified assets", said[0])
+            self.assertEqual([], list(Path(tmp).glob("*-complete.json")))
+
+    def test_a_stamped_record_without_its_appcast_never_completes(self):
+        legacy_assets = {name: hashlib.sha256(data).hexdigest() for name, data in BASE_FILES.items()}
+        step = release["last_verified_step"]
+        files = [asset(name, data, n) for n, (name, data) in enumerate(BASE_FILES.items())]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / f"{BUILD}-complete.json").write_text(json.dumps(self.finished(assets=legacy_assets)))
+            info = dict(assets=files, databaseId=13, isDraft=False, isPrerelease=True)
+            self.assertEqual("release published", step(TAG, SHA, info, lambda: self.ACTIVE, tmp))
+            (Path(tmp) / f"{BUILD}-complete.json").write_text(
+                json.dumps(self.finished(assets=legacy_assets, source_revision=None)))
+            self.assertIsNone(step(TAG, SHA, info, lambda: self.ACTIVE, tmp))
+
+    def test_a_tag_moved_to_another_commit_is_never_complete(self):
+        # Second review, finding 2: the record names the source commit it verified.
+        for record in (self.finished(source_commit="b" * 40),
+                       {k: v for k, v in self.finished().items() if k != "source_commit"}):
+            said = []
+            events = self.exercise(stamped=True, existing_feed=True, published=True, record=record,
+                                   channel=self.ACTIVE, say=said)
+            self.assertIn("last verified step: release published", said[0])
+            self.assertIn("CAIO-stage", events)
+
+    def test_a_published_release_that_lost_or_changed_its_appcast_is_not_complete(self):
+        said = []
+        events = self.exercise(stamped=True, published=True, record=self.finished(), channel=self.ACTIVE, say=said)
+        self.assertIn("missing its signed appcast", said[0])
+        self.assertNotIn("promote", events)
+        for record in (self.finished(assets=dict(self.finished()["assets"], **{APPCAST: "0" * 64})),
+                       self.finished(release_id=12), self.finished(tag="v0.1.0-beta.1")):
+            said = []
+            events = self.exercise(stamped=True, existing_feed=True, published=True, record=record,
+                                   channel=self.ACTIVE, say=said)
+            self.assertIn(f"release {TAG} is not complete; last verified step: release published", said[0])
+            self.assertLess(events.index("verify-feed"), events.index("promote"))
+
+    def test_an_earlier_public_receipt_alone_runs_the_whole_verification(self):
+        public = dict(stage="public-downloads", tag=TAG, sha256=DIGEST)
+        events = self.exercise(stamped=True, existing_feed=True, published=True, receipt=public, channel=self.ACTIVE)
+        for step in ("CAIO-stage", "verify-feed", "anonymous-feed", "promote", "CAIO-public"):
+            self.assertIn(step, events)
+
+    def test_a_withdrawn_release_is_reported_and_frees_the_next_run(self):
+        # Second review, finding 4: the checkpoint is archived, so main can move on.
+        withdrawn = dict(active=None, pending=None, builds={BUILD: "withdrawn"}, tags={BUILD: TAG})
+        with tempfile.TemporaryDirectory() as tmp:
+            said = []
+            events = self.exercise(stamped=True, existing_feed=True, published=True, record=self.finished(),
+                                   channel=withdrawn, fails=True, say=said, state=tmp)
+            self.assertIn(f"{TAG} was withdrawn from the release channel", said[0])
+            self.assertEqual(["migration-history", "init", "status"], events)
+            self.assertFalse((Path(tmp) / "in-flight.json").exists())
+            self.assertEqual(dict(commit=SHA, tag=TAG),
+                             json.loads((Path(tmp) / f"in-flight-withdrawn-{TAG}.json").read_text()))
+            select = release["select_revision"]
+            with patch.dict(select.__globals__, dict(STATE=Path(tmp), output=Mock(return_value="null"),
+                                                     main_revision=Mock(return_value="c" * 40))):
+                self.assertEqual("c" * 40, select())
+
+    def test_a_withdrawal_with_a_switch_pending_keeps_the_checkpoint(self):
+        withdrawn = dict(active=None, pending="promote", builds={BUILD: "withdrawn"}, tags={BUILD: TAG})
+        with tempfile.TemporaryDirectory() as tmp:
+            self.exercise(stamped=True, existing_feed=True, published=True, record=self.finished(),
+                          channel=withdrawn, fails=True, state=tmp)
+            self.assertTrue((Path(tmp) / "in-flight.json").exists())
+
+    def test_the_whole_migration_history_is_checked_before_any_release_step(self):
+        # Second review, finding 3: an out-of-order migration a later green push hid cannot ship.
+        self.assertEqual(["migration-history"], self.exercise(stop="migration-history"))
+        self.assertEqual(["migration-history"], self.exercise(stop="migration-history", missing_release=True))
+
+    def test_a_release_the_channel_does_not_serve_resumes(self):
+        other = dict(id="00000000-0000-4000-8000-000000000009", tag="v0.1.0-beta.1", sha256="1" * 64)
+        for state in (dict(self.ACTIVE, pending="promote"), dict(self.ACTIVE, active=None),
+                      dict(self.ACTIVE, active=other), dict(self.ACTIVE, active=dict(self.ACTIVE["active"], sha256="2" * 64))):
+            said = []
+            events = self.exercise(stamped=True, existing_feed=True, published=True, record=self.finished(),
+                                   channel=state, say=said)
+            self.assertIn("last verified step: release published", said[0], state)
+            self.assertIn("promote", events)
+
+    def test_a_rerun_of_an_interrupted_release_names_the_last_verified_step(self):
+        # A draft with the staged files has not been rehearsed; an uploaded appcast is not yet
+        # a verified signature (second review, finding 9).
+        for options, step in (
+                (dict(published=True, stamped=True, existing_feed=True), "release published"),
+                (dict(stamped=True, existing_feed=True), "appcast uploaded"),
+                (dict(stamped=True), "installer staged"),
+                (dict(), "installer staged"),
+                (dict(empty=True), "tag created"),
+                (dict(missing_release=True), "none")):
+            said = []
+            events = self.exercise(say=said, **options)
+            self.assertIn(f"release {TAG} is not complete; last verified step: {step}\n", said[0], options)
+            self.assertIn("promote", events)
+
+    # Third review, finding 5: a legacy release binds build.json and SHA256SUMS too.
+    def test_a_legacy_release_whose_metadata_changed_after_rehearsal_is_never_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            said = []
+            events = self.exercise(state=tmp, replace_receipt_after="CAIO-public", fails=True, say=said)
+            self.assertEqual("The published release differs from the verified assets; no completion recorded.",
+                             said[0])
+            self.assertEqual("CAIO-public", events[-1])
+            self.assertEqual([], list(Path(tmp).glob("*-complete.json")))
+
+    def test_a_legacy_draft_whose_metadata_changed_during_rehearsal_is_never_published(self):
+        said = []
+        events = self.exercise(replace_receipt_after="CAIO-stage", fails=True, say=said)
+        self.assertEqual(["build.json differs from the rehearsed release."], said)
+        self.assertEqual("CAIO-stage", events[-1])
+
+    def test_a_legacy_release_records_the_digests_it_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.exercise(state=tmp)
+            record = json.loads((Path(tmp) / f"{BUILD}-complete.json").read_text())
+        self.assertEqual({name: hashlib.sha256(data).hexdigest() for name, data in BASE_FILES.items()},
+                         record["assets"])
+
+    # Third review, finding 6, and fourth review, finding 5: a withdrawal is found by the tag
+    # before anything is staged or required of the release, with or without a record.
+    WITHDRAWN = dict(active=None, pending=None, builds={BUILD: "withdrawn"}, tags={BUILD: TAG})
+    STOPPED = f"Release {TAG} was withdrawn from the release channel. Release a newer main commit instead."
+
+    def test_a_withdrawn_release_stops_before_staging_and_frees_the_next_run(self):
+        for options in (dict(stamped=True, existing_feed=True, published=True), dict(published=True),
+                        dict(stamped=True), dict(), dict(published=True, remove_dmg=True),
+                        dict(stamped=True, existing_feed=True, published=True, remove_dmg=True),
+                        dict(missing_release=True)):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(**options):
+                said = []
+                events = self.exercise(channel=self.WITHDRAWN, fails=True, say=said, state=tmp, **options)
+                self.assertEqual([self.STOPPED], said)
+                self.assertEqual(["migration-history", "init", "status"], events)
+                self.assertFalse((Path(tmp) / "in-flight.json").exists())
+                self.assertEqual(dict(commit=SHA, tag=TAG),
+                                 json.loads((Path(tmp) / f"in-flight-withdrawn-{TAG}.json").read_text()))
+
+    def test_a_build_withdrawn_during_the_run_stops_before_registration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            said = []
+            events = self.exercise(stamped=True, existing_feed=True, published=True, withdraw_after="download",
+                                   fails=True, say=said, state=tmp)
+            self.assertEqual([self.STOPPED], said)
+            self.assertEqual(["migration-history", "init", "status", "download", "status"], events)
+            self.assertEqual(dict(commit=SHA, tag=TAG, build_id=BUILD, sha256=DIGEST),
+                             json.loads((Path(tmp) / f"in-flight-withdrawn-{TAG}.json").read_text()))
+
+    def test_a_withdrawal_with_a_switch_pending_keeps_the_checkpoint_before_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.exercise(published=True, remove_dmg=True, channel=dict(self.WITHDRAWN, pending="abort"),
+                          fails=True, state=tmp)
+            self.assertEqual(dict(commit=SHA, tag=TAG), json.loads((Path(tmp) / "in-flight.json").read_text()))
+
+    # Fourth review, finding 4: completion needs the channel serving the build, no switch pending.
+    def test_no_completion_is_recorded_unless_the_channel_serves_the_build_with_no_switch_pending(self):
+        ours = dict(id=BUILD, tag=TAG, sha256=DIGEST)
+        other = dict(id="00000000-0000-4000-8000-000000000009", tag="v0.1.0-beta.1", sha256="1" * 64)
+        for after in (dict(active=ours, pending="withdraw", builds={BUILD: "approved"}, tags={BUILD: TAG}),
+                      dict(active=other, pending=None, builds={BUILD: "approved"}, tags={BUILD: TAG}),
+                      dict(active=None, pending=None, builds={BUILD: "approved"}, tags={BUILD: TAG})):
+            for stamped in (True, False):
+                with tempfile.TemporaryDirectory() as tmp, self.subTest(after=after, stamped=stamped):
+                    said = []
+                    events = self.exercise(stamped=stamped, channel_after=after, fails=True, say=said, state=tmp)
+                    self.assertEqual(["The release channel does not serve the verified build with no switch "
+                                      "pending; no completion recorded."], said)
+                    self.assertEqual(["promote", "CAIO-public", "status"], events[-3:])
+                    self.assertEqual([], list(Path(tmp).glob("*-complete.json")))
+                    self.assertTrue((Path(tmp) / "in-flight.json").exists())
+
+    # Third review, finding 4: only a checkpoint with a tag pins the next run.
+    def start(self, tmp, main, child_fails):
+        """Run start() with stand-ins: main is at `main`; the release child fails or passes."""
+        child = Mock(side_effect=subprocess.CalledProcessError(1, "deploy_mac_beta.py --checked")
+                     if child_fails else None)
+
+        def output(*args):
+            if "scripts/mac_release_channel.py" in args and args[-1] == "pending":
+                return "null"
+            if args[:2] == ("git", "-C") and args[3:] == ("rev-parse", "HEAD"):
+                return main
+            if args[:2] == ("git", "-C") and args[3:] == ("status", "--porcelain"):
+                return ""
+            self.fail(args)
+
+        start = release["start"]
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        with patch.dict(os.environ), patch.dict(start.__globals__, dict(
+                STATE=Path(tmp), output=output, run=Mock(), wait_for_checks=Mock(),
+                main_revision=Mock(return_value=main),
+                subprocess=Mock(run=child, CalledProcessError=subprocess.CalledProcessError))):
+            if child_fails:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    start()
+            else:
+                start()
+        return child
+
+    def test_a_commit_the_release_rejects_never_pins_the_next_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            child = self.start(tmp, SHA, child_fails=True)
+            self.assertEqual(SHA, child.call_args.args[0][-1])
+            self.assertFalse((Path(tmp) / "in-flight.json").exists())
+            child = self.start(tmp, "c" * 40, child_fails=False)
+            self.assertEqual("c" * 40, child.call_args.args[0][-1])
+
+    def test_a_commit_only_checkpoint_left_by_an_earlier_run_pins_nothing(self):
+        select = release["select_revision"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(select.__globals__, dict(
+                STATE=Path(tmp), output=Mock(return_value="null"), main_revision=Mock(return_value="c" * 40))):
+            (Path(tmp) / "in-flight.json").write_text(json.dumps(dict(commit=SHA)))
+            self.assertEqual("c" * 40, select())
+            self.assertFalse((Path(tmp) / "in-flight.json").exists())
+            # A checkpoint with a tag names a release that may exist: it still pins.
+            (Path(tmp) / "in-flight.json").write_text(json.dumps(dict(commit=SHA, tag=TAG)))
+            self.assertEqual(SHA, select())
+
+    def test_completion_table(self):
+        """Every row of last_verified_step's table: release, tag and commit, assets, channel."""
+        step = release["last_verified_step"]
+        files = [asset(name, data, n) for n, (name, data) in enumerate(BASE_FILES.items())]
+        feed = asset(APPCAST, FEED, 9)
+        published = dict(assets=[*files, feed], databaseId=13, isDraft=False, isPrerelease=True)
+        stray = dict(name="stray.dmg", state="uploaded", digest="sha256:" + "e" * 64)
+        changed = dict(feed, digest="sha256:" + "0" * 64)
+        withdrawn = dict(active=None, pending=None, builds={BUILD: "withdrawn"}, tags={BUILD: TAG})
+        other = dict(self.ACTIVE, active=dict(id="00000000-0000-4000-8000-000000000009", tag=TAG, sha256=DIGEST))
+        rows = (
+            (None, SHA, self.finished(), self.ACTIVE, "none"),
+            (dict(published, assets=files[:2], isDraft=True), SHA, None, self.ACTIVE, "tag created"),
+            (dict(published, assets=[*files, stray]), SHA, self.finished(), self.ACTIVE, "tag created"),
+            (dict(published, assets=[*files, dict(feed, state="starter", digest=None)], isDraft=True),
+             SHA, None, self.ACTIVE, "tag created"),
+            (dict(published, assets=files, isDraft=True), SHA, None, self.ACTIVE, "installer staged"),
+            (dict(published, isDraft=True), SHA, self.finished(), self.ACTIVE, "appcast uploaded"),
+            (published, SHA, None, self.ACTIVE, "release published"),
+            (published, "b" * 40, self.finished(), self.ACTIVE, "release published"),
+            (published, SHA, self.finished(tag="v0.1.0-beta.1"), self.ACTIVE, "release published"),
+            (published, SHA, self.finished(release_id=12), self.ACTIVE, "release published"),
+            (dict(published, assets=[*files, changed]), SHA, self.finished(), self.ACTIVE, "release published"),
+            (dict(published, assets=files), SHA, self.finished(), self.ACTIVE, "release published"),
+            (published, SHA, self.finished(), dict(self.ACTIVE, pending="promote"), "release published"),
+            (published, SHA, self.finished(), other, "release published"),
+            (published, SHA, self.finished(), dict(self.ACTIVE, active=None), "release published"),
+            (published, SHA, self.finished(), withdrawn, ValueError),
+            (published, SHA, self.finished(), self.ACTIVE, None),
+        )
+        for info, commit, record, channel, expected in rows:
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(info=info, commit=commit, record=record,
+                                                                    channel=channel):
+                if record:
+                    (Path(tmp) / f"{BUILD}-complete.json").write_text(json.dumps(record))
+                if expected is ValueError:
+                    with self.assertRaisesRegex(ValueError, "withdrawn"):
+                        step(TAG, commit, info, lambda: channel, tmp)
+                else:
+                    self.assertEqual(expected, step(TAG, commit, info, lambda: channel, tmp))
+
+
+class WorkflowRunLookupTest(unittest.TestCase):
+    """scripts/wait_workflow_run.sh against a stand-in gh: no network, no sleeping.
+
+    Each line the stand-in reads is one answer to `gh run watch`, in order: an exit
+    status and what it writes to standard error. Past the last line it exits 0.
+    """
+    SCRIPT = Path(__file__).with_name("wait_workflow_run.sh")
+    MISSING = "1 failed to get run: HTTP 404: Not Found (https://api.github.com/repos/yuric/leverage/actions/runs/123)"
+
+    def watch(self, answers):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "answers").write_text("".join(f"{line}\n" for line in answers))
+            gh = folder / "gh"
+            gh.write_text('''#!/bin/sh
+echo "$*" >> "$STANDIN/calls"
+[ "$1 $2" = "run watch" ] || exit 9
+line=$(sed -n "$(grep -c "run watch" "$STANDIN/calls")p" "$STANDIN/answers")
+if [ -n "$line" ]; then echo "${line#* }" >&2; exit "${line%% *}"; fi
+exit 0
+''')
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=f"{folder}:{os.environ['PATH']}", STANDIN=tmp, LEVERAGE_RUN_LOOKUP_DELAY="0")
+            result = subprocess.run(["bash", str(self.SCRIPT), "yuric/leverage", "123"], env=env,
+                                    capture_output=True, text=True, timeout=60)
+            calls = (folder / "calls").read_text().splitlines()
+            for call in calls:
+                self.assertEqual("run watch 123 -R yuric/leverage --exit-status --compact", call)
+            return result, len(calls)
+
+    def test_the_first_watches_may_miss_the_new_run(self):
+        result, watches = self.watch([self.MISSING, self.MISSING])
+        self.assertEqual((0, 3), (result.returncode, watches), result.stderr)
+
+    def test_a_404_after_the_run_was_found_is_retried(self):
+        # The review's case: `gh run view` answered, then `gh run watch` met a 404.
+        result, watches = self.watch([self.MISSING])
+        self.assertEqual((0, 2), (result.returncode, watches), result.stderr)
+
+    def test_a_run_found_at_once_is_watched_once(self):
+        result, watches = self.watch([])
+        self.assertEqual((0, 1), (result.returncode, watches), result.stderr)
+
+    def test_the_retries_are_bounded(self):
+        result, watches = self.watch([self.MISSING] * 9)
+        self.assertEqual((1, 5), (result.returncode, watches))
+        self.assertIn("no run 123", result.stderr)
+
+    def test_a_failed_workflow_keeps_its_exit_status_and_is_not_retried(self):
+        result, watches = self.watch(["3 run 123 failed"])
+        self.assertEqual((3, 1), (result.returncode, watches))
+        self.assertIn("run 123 failed", result.stderr)
+
+    def test_a_404_inside_another_error_is_not_a_missing_run(self):
+        # Second review, finding 7: only the HTTP status field counts.
+        for answer in ("4 HTTP 500: Server Error (https://api.github.com/repos/yuric/leverage/actions/runs/1404123)",
+                       "1 job Not Found in the log"):
+            result, watches = self.watch([answer] * 9)
+            self.assertEqual((int(answer[0]), 1), (result.returncode, watches), answer)
+            self.assertIn(answer[2:], result.stderr)
+            self.assertNotIn("no run 123", result.stderr)
+
+    def test_other_errors_are_not_retried(self):
+        result, watches = self.watch(["1 HTTP 500: Server Error"] * 9)
+        self.assertEqual((1, 1), (result.returncode, watches))
+        self.assertIn("HTTP 500", result.stderr)
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ EMPTY = b"""<!doctype html><html lang="en"><meta charset="utf-8">
 EMPTY_SHA = hashlib.sha256(EMPTY).hexdigest()
 STATE = Path.home() / "Library/Application Support/LeverageRelease"
 VERIFY = Path(__file__).with_name("verify_public_mac_download.sh")
+WAIT_RUN = Path(__file__).with_name("wait_workflow_run.sh")
 
 
 def known_download_digest(row, digest):
@@ -198,8 +199,8 @@ class Storage:
             match = re.fullmatch(r"https://github\.com/yuric/leverage/actions/runs/([0-9]+)", url)
             if not match:
                 raise RuntimeError("GitHub did not return the cache refresh run URL.")
-            subprocess.run(["gh", "run", "watch", match[1], "-R", "yuric/leverage",
-                            "--compact", "--exit-status"], check=True)
+            # A just dispatched run can answer 404 for a few seconds; this retries it.
+            subprocess.run([str(WAIT_RUN), "yuric/leverage", match[1]], check=True)
 
     def invalidate_with_profile(self, key):
         propagation = self.aws("cloudfront", "create-invalidation", "--distribution-id", DISTRIBUTION,
@@ -235,6 +236,9 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None, source_re
     if catalog is None and action == "pending":
         print("null")
         return
+    if catalog is None and action == "status":
+        print(json.dumps(dict(active=None, pending=None, builds={}, tags={})))
+        return
     if catalog is None:
         raise ValueError("Initialize the release channel first")
     rows = validate(catalog)
@@ -247,6 +251,14 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None, source_re
             if pending["action"] == "promote":
                 receipt.update({field: rows[pending["target"]][field] for field in ("tag", "sha256")})
         print(json.dumps(receipt))
+        return
+    if action == "status":
+        # Read-only: the served build, any pending switch and every build's status.
+        served = rows.get(active)
+        print(json.dumps(dict(active={field: served[field] for field in ("id", "tag", "sha256")} if served else None,
+                              pending=pending["action"] if pending else None,
+                              builds={key: row["status"] for key, row in rows.items()},
+                              tags={key: row["tag"] for key, row in rows.items()})))
         return
     if action == "init":
         if pending:
@@ -432,6 +444,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init")
     commands.add_parser("pending")
+    commands.add_parser("status")
     for name in ("candidate", "promote", "withdraw", "abort"):
         command = commands.add_parser(name)
         command.add_argument("--build-id", required=True)

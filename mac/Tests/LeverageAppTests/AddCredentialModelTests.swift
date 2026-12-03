@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LeverageKit
 import LeverageTestSupport
@@ -313,7 +314,7 @@ struct AddCredentialModelTests {
         await start(model)
         let task = Task { await model.signIn() }
         #expect(await ShellFixtures.eventually { model.installAsk != nil })
-        #expect(model.installAsk?.text == "Claude Code is not installed. Leverage can install Claude Code from https://example.invalid/install.sh.")
+        #expect(model.installAsk?.text == "Claude Code is not installed. Leverage can install it from claude.ai.")
         #expect(model.installAsk?.canInstall == true)
         model.cancel()
         await task.value
@@ -331,7 +332,7 @@ struct AddCredentialModelTests {
         model.token = Self.madeUpToken
         let task = Task { await model.addToken() }
         #expect(await ShellFixtures.eventually { model.installAsk != nil })
-        #expect(model.installAsk?.text == "OpenCode is not installed. Leverage can install OpenCode from https://opencode.ai/v2/install.")
+        #expect(model.installAsk?.text == "OpenCode is not installed. Leverage can install it from opencode.ai.")
         #expect(model.installAsk?.canInstall == true)
         model.cancel()
         await task.value
@@ -354,10 +355,15 @@ struct AddCredentialModelTests {
             Fixtures.request(requestID, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)], updated: 1)
         ])
         let install = installRequestID
+        let finished = Locked(false)
         owner.script { answers in
             let before = answers.helperRequest
             answers.helperRequest = { id, wait, after in
-                if id == install { return Fixtures.request(install, kind: .installTool, state: .finished, result: Fixtures.finished()) }
+                if id == install {
+                    return finished.value
+                        ? Fixtures.request(install, kind: .installTool, state: .finished, result: Fixtures.finished())
+                        : Fixtures.request(install, kind: .installTool, state: .pickedUp)
+                }
                 return try await before(id, wait, after)
             }
             answers.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: install) }
@@ -366,13 +372,17 @@ struct AddCredentialModelTests {
         await start(model)
         let task = Task { await model.signIn() }
         #expect(await ShellFixtures.eventually { model.installAsk != nil })
-        await model.install()
+        let installTask = Task { await model.install() }
+        #expect(await ShellFixtures.eventually { model.isInstalling })
+        #expect(model.installNote == "Installing Claude Code…")
+        finished.value = true
+        await installTask.value
         let sent = Fixtures.calls(owner, .installTool)
         #expect(sent.count == 1)
         #expect(sent.first?.path["provider"] == "claude")
         #expect(sent.first?.key != nil)
-        #expect(model.isInstalling)
-        #expect(model.installNote == "Installing Claude Code…")
+        #expect(!model.isInstalling)
+        #expect(model.installNote == "Checking for Claude Code…")
         model.cancel()
         await task.value
     }
@@ -407,6 +417,435 @@ struct AddCredentialModelTests {
         await task.value
     }
 
+    @Test("a timed-out install keeps its request and retry does not submit a duplicate")
+    func installFollowerExpires() async {
+        let add = requestID
+        let install = installRequestID
+        let waiting = Fixtures.request(
+            add, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)], updated: 1)
+        let passed = passing()
+        let reached = Locked(false)
+        let installWaits = Locked([Int?]())
+        let api = owner(answers: [waiting])
+        api.script {
+            $0.helperRequest = { id, wait, _ in
+                if id == install {
+                    installWaits.update { $0.append(wait) }
+                    return reached.value
+                        ? Fixtures.request(install, kind: .installTool, state: .finished, result: Fixtures.finished())
+                        : Fixtures.request(install, kind: .installTool, state: .pickedUp)
+                }
+                return reached.value ? passed : waiting
+            }
+            $0.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: install) }
+        }
+        let model = AddCredentialModel(
+            api: api, credentialID: credentialID, onAdded: {}, timing: .init(
+                waitSeconds: 1, idleDelay: .milliseconds(1), retryDelay: .milliseconds(1),
+                giveUpAfter: .milliseconds(120)), helper: FakeAppRuntime().helper)
+        await start(model)
+        let addTask = Task { await model.signIn() }
+        #expect(await ShellFixtures.eventually { model.installAsk != nil })
+        await model.install()
+        #expect(!model.isInstalling)
+        #expect(model.installFailure == "Leverage stopped waiting for the installer. You can check its status.")
+        #expect(model.installButton == .installCheckStatus)
+        await addTask.value
+        #expect(model.canRetry)
+        reached.value = true
+        await model.install()
+        #expect(model.installFailure == nil)
+        #expect(model.step == .done)
+        #expect(Fixtures.calls(api, .addCredential).count == 2)
+        #expect(Fixtures.calls(api, .installTool).count == 1)
+        #expect(installWaits.value.last == 0)
+        model.cancel()
+        await addTask.value
+    }
+
+    /// An Add which already stopped on a missing executable. The first Install is
+    /// slow. Tests can advance its status between clicks, as the helper would.
+    private func slowInstall(
+        api: FakeOwnerAPI, status: Locked<HelperRequestStatus>, replacement: UUID
+    ) async -> AddCredentialModel {
+        let original = installRequestID
+        let submissions = Locked(0)
+        let replacementReads = Locked(0)
+        api.script { answers in
+            let addStatus = answers.helperRequest
+            answers.helperRequest = { id, wait, after in
+                if id == original { return status.value }
+                if id == replacement {
+                    let first = replacementReads.update { $0 += 1; return $0 == 1 }
+                    return first ? Fixtures.request(id, kind: .installTool, state: .queued)
+                        : Fixtures.request(id, kind: .installTool, state: .finished, result: Fixtures.finished())
+                }
+                return try await addStatus(id, wait, after)
+            }
+            answers.installTool = { _, key in
+                let first = submissions.update { $0 += 1; return $0 == 1 }
+                return Fixtures.plain(.installTool, key: key, helperRequest: first ? original : replacement)
+            }
+        }
+        let model = AddCredentialModel(
+            api: api, credentialID: credentialID, onAdded: {}, timing: .init(
+                waitSeconds: 1, idleDelay: .milliseconds(2), retryDelay: .milliseconds(1),
+                giveUpAfter: .milliseconds(100)), helper: FakeAppRuntime().helper)
+        await start(model)
+        await model.signIn()
+        await model.install()
+        #expect(model.installButton == .installCheckStatus)
+        return model
+    }
+
+    @Test("Retry reads a slow install's terminal result before submitting another", arguments: [true, false])
+    func retryReadsLateInstall(passed: Bool) async {
+        let api = owner(answers: [failing(.toolInstalled, .notInstalled, install: offer), passing()])
+        let id = installRequestID
+        let status = Locked(Fixtures.request(id, kind: .installTool, state: .pickedUp))
+        let model = await slowInstall(api: api, status: status, replacement: UUID())
+        await model.install() // Check status while the original installer is running.
+        #expect(model.installFailure == CredentialsCopy.installPendingRetry.text)
+        #expect(model.installButton == .installRetry)
+        status.value = passed ? Fixtures.request(id, kind: .installTool, state: .finished, result: Fixtures.finished())
+            : Fixtures.request(id, kind: .installTool, state: .failed, result: Fixtures.finished(.failed,
+                failing: [.init(check: .toolInstalled, passed: false, failure: .noAnswer)]))
+        await model.install() // Retry after the helper reported its outcome.
+        #expect(Fixtures.calls(api, .installTool).count == 1)
+        #expect(model.step == (passed ? .done : .checking))
+        #expect(model.installFailure == (passed ? nil : CredentialsCopy.installVersionFailed.text))
+        #expect(Fixtures.calls(api, .addCredential).count == (passed ? 2 : 1))
+    }
+
+    @Test("Retry follows a replacement install to completion")
+    func retryFollowsReplacement() async {
+        let api = owner(answers: [failing(.toolInstalled, .notInstalled, install: offer), passing()])
+        let id = installRequestID
+        let status = Locked(Fixtures.request(id, kind: .installTool, state: .queued))
+        let replacement = UUID()
+        let model = await slowInstall(api: api, status: status, replacement: replacement)
+        #expect(model.installFailure == CredentialsCopy.installQueuedCheckStatus.text)
+        await model.install()
+        #expect(model.installFailure == CredentialsCopy.installQueuedRetry.text)
+        status.value = Fixtures.request(id, kind: .installTool, state: .pickedUp)
+        let replacementWaits = Locked([Int?]())
+        api.script {
+            let before = $0.helperRequest
+            $0.helperRequest = { request, wait, after in
+                if request == replacement { replacementWaits.update { $0.append(wait) } }
+                return try await before(request, wait, after)
+            }
+        }
+        await model.install()
+        #expect(replacementWaits.value == [1, 1])
+        #expect(Fixtures.calls(api, .installTool).count == 2)
+        #expect(model.step == .done)
+        #expect(model.installFailure == nil)
+    }
+
+    @Test("failed status reads preserve the install; a missing request permits a fresh Install")
+    func installStatusErrors() async {
+        let id = installRequestID
+        let api = owner(answers: [failing(.toolInstalled, .notInstalled, install: offer)])
+        let errorCode = Locked(TransportErrorCode.serviceUnavailable)
+        api.script {
+            let add = $0.helperRequest
+            $0.helperRequest = { request, wait, after in
+                if request == id { throw TransportError(code: errorCode.value, message: "unavailable") }
+                return try await add(request, wait, after)
+            }
+            $0.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: id) }
+        }
+        let model = makeModel(api)
+        await start(model)
+        await model.signIn()
+        await model.install()
+        #expect(model.installFailure == CredentialsCopy.installStatusUnavailable.text)
+        #expect(model.installButton == .installCheckStatus)
+        await model.install()
+        #expect(model.installFailure == CredentialsCopy.installStatusRetry.text)
+        #expect(model.installButton == .installRetry)
+        await model.install() // Even an explicit Retry needs a readable prior status.
+        #expect(Fixtures.calls(api, .installTool).count == 1)
+        errorCode.value = .notFound
+        await model.install()
+        #expect(model.installFailure == CredentialsCopy.installRequestMissing.text)
+        #expect(Fixtures.calls(api, .installTool).count == 1)
+        await model.install()
+        #expect(Fixtures.calls(api, .installTool).count == 2)
+    }
+
+    @Test("an unanswered replacement is recovered with the original key and body")
+    func retryLostReplacementAnswer() async {
+        let id = installRequestID
+        let replacement = UUID()
+        let api = owner(answers: [failing(.toolInstalled, .notInstalled, install: offer), passing()])
+        let status = Locked(Fixtures.request(id, kind: .installTool, state: .pickedUp))
+        let model = await slowInstall(api: api, status: status, replacement: replacement)
+        await model.install()
+        let loseAnswer = Locked(true)
+        api.script {
+            $0.installTool = { _, key in
+                if loseAnswer.value { throw URLError(.networkConnectionLost) }
+                return Fixtures.plain(.installTool, key: key, helperRequest: replacement)
+            }
+        }
+        await model.install()
+        status.value = Fixtures.request(id, kind: .installTool, state: .failed, result: Fixtures.finished(.failed))
+        loseAnswer.value = false
+        await model.install()
+        let calls = Fixtures.calls(api, .installTool)
+        #expect(calls.count == 3)
+        #expect(calls.first?.body == .object(["confirmed": .bool(true)]))
+        #expect(calls.last?.body == .object(["confirmed": .bool(true), "previous_request_id": .string(id.contractString)]))
+        #expect(calls.dropFirst().first?.key == calls.last?.key && calls.dropFirst().first?.body == calls.last?.body)
+        #expect(model.step == .done)
+    }
+
+    @Test("a successful install restarts an Add that reports missing just after the install")
+    func installBeforeAddEnds() async {
+        let id = installRequestID
+        let waiting = Fixtures.request(requestID, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)])
+        let missing = failing(.toolInstalled, .notInstalled, install: offer)
+        let passed = passing()
+        let endOriginalAdd = Locked(false)
+        let missingReported = Locked(false)
+        let api = owner(answers: [waiting])
+        api.script {
+            $0.helperRequest = { request, _, _ in
+                if request == id { return Fixtures.request(id, kind: .installTool, state: .finished, result: Fixtures.finished()) }
+                if !endOriginalAdd.value { return waiting }
+                return missingReported.update { reported in
+                    defer { reported = true }
+                    return reported ? passed : missing
+                }
+            }
+            $0.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: id) }
+        }
+        let model = makeModel(api)
+        await start(model)
+        let add = Task { await model.signIn() }
+        #expect(await ShellFixtures.eventually { model.installAsk != nil })
+        await model.install()
+        #expect(model.installNote == "Checking for Claude Code…")
+        endOriginalAdd.value = true
+        await add.value
+        #expect(model.step == .done)
+        #expect(Fixtures.calls(api, .addCredential).count == 2)
+        #expect(Fixtures.calls(api, .installTool).count == 1)
+    }
+
+    @Test("switching providers after a refused Add does not recover the prior provider's installer",
+          arguments: [false, true])
+    func newProviderInstall(unanswered: Bool) async throws {
+        let api = owner(answers: [failing(.toolInstalled, .notInstalled, install: offer)])
+        let first = installRequestID, second = UUID(), check = requestID
+        let status = Locked(Fixtures.request(first, kind: .installTool, state: .pickedUp))
+        let model: AddCredentialModel
+        if unanswered {
+            api.script { $0.installTool = { _, _ in throw URLError(.networkConnectionLost) } }
+            model = makeModel(api)
+            await start(model)
+            await model.signIn()
+            await model.install()
+        } else {
+            model = await slowInstall(api: api, status: status, replacement: second)
+            await model.install() // The old request has been picked up and offers Retry.
+        }
+        let oldReads = Locked(0)
+        api.script { answers in
+            answers.addCredential = { request, key in
+                if request.provider == .claude {
+                    return .refused(.init(code: .duplicateName, ruleID: nil, reason: nil), key: key.value, command: .addCredential)
+                }
+                return .completed(.init(credentialID: request.credentialID, helperRequestID: check), key: key.value, command: .addCredential)
+            }
+            let prior = answers.helperRequest
+            answers.helperRequest = { id, wait, after in
+                if id == first { oldReads.update { $0 += 1 }; return status.value }
+                if id == second { return Fixtures.request(second, kind: .installTool, state: .finished, result: Fixtures.finished()) }
+                return try await prior(id, wait, after)
+            }
+            answers.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: second) }
+        }
+        await model.retry()
+        try #require(model.step == .nameIt)
+        model.back()
+        model.pick(.codex)
+        await model.signIn()
+        #expect(model.installButton == .installButton)
+        await model.install()
+        let commands = Fixtures.calls(api, .installTool)
+        try #require(commands.count == 2)
+        #expect(oldReads.value == 0)
+        #expect(commands[0].key != commands[1].key)
+        #expect(commands[1].path["provider"] == "codex")
+        #expect(commands[1].body == .object(["confirmed": .bool(true)]))
+    }
+
+    @Test("Copy uses the trusted catalog's exact command for each installable tool", arguments: [
+        (Provider.claude, "curl -fsSL https://claude.ai/install.sh | bash"),
+        (.codex, "curl -fsSL https://chatgpt.com/codex/install.sh | sh"),
+        (.gemini, "curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+        (.openaiApi, "curl -fsSL https://opencode.ai/v2/install | bash"),
+    ])
+    func copiesManualCommand(provider: Provider, expected: String) async throws {
+        let waiting = Fixtures.request(
+            requestID, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)], updated: 1)
+        let model = makeModel(owner(answers: [waiting]))
+        await start(model, provider)
+        model.token = "synthetic-token-that-must-not-be-copied"
+        let task = Task { if model.isToken { await model.addToken() } else { await model.signIn() } }
+        #expect(await ShellFixtures.eventually { model.installAsk != nil })
+        let manual = try #require(model.installAsk?.manual)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        #expect(manual.copy(to: board))
+        #expect(manual.text == expected)
+        #expect(board.string(forType: .string) == expected)
+        model.cancel()
+        await task.value
+    }
+
+    @Test("every catalog installer has a pinned documented manual command")
+    func manualInstallerCatalogCoverage() {
+        let expected: Set = [
+            "curl -fsSL https://claude.ai/install.sh | bash",
+            "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+            "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            "curl -fsSL https://opencode.ai/v2/install | bash",
+        ]
+        let manuals = (ProviderCatalog.entries + ProviderCatalog.tokenEntries).compactMap { entry in
+            entry.installer.value.map { AddCredentialModel.ManualInstall(installer: $0, executable: entry.toolName) }
+        }
+        #expect(Set(manuals.map(\.text)) == expected)
+        #expect(manuals.allSatisfy { $0.copyLabel == .copyCommand })
+    }
+
+    @Test("the clipboard command quotes URL metacharacters for zsh and sh without running the installer")
+    func manualCommandShellSyntax() async throws {
+        let url = try #require(URL(string: "https://download.example.invalid/install?channel=it's-safe&cpu=arm64"))
+        let installer = Installer(kind: .script(shell: "/bin/sh"), url: url, allowedHosts: ["download.example.invalid"])
+        let manual = AddCredentialModel.ManualInstall(installer: installer, executable: "tool")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        #expect(manual.copy(to: board))
+        let copied = try #require(board.string(forType: .string))
+        #expect(copied == "curl -fsSL 'https://download.example.invalid/install?channel=it'\\''s-safe&cpu=arm64' | sh")
+        // Replace both programs before evaluating the pasted text. curl prints its
+        // single URL argument, and sh copies the pipe through without executing it.
+        let rehearsal = """
+            curl() { [ "$#" = 2 ] && [ "$1" = '-fsSL' ] && printf '%s' "$2"; }
+            sh() { /bin/cat; }
+            \(copied)
+            """
+        for shell in ["/bin/zsh", "/bin/sh"] {
+            let arguments = (shell == "/bin/zsh" ? ["-f"] : []) + ["-c", rehearsal]
+            let status = try await Subprocess.run(.init(executable: shell, arguments: arguments,
+                environment: [:], timeLimit: .seconds(5)))
+            #expect(status.succeeded)
+            #expect(String(decoding: status.standardOutput, as: UTF8.self) == url.absoluteString)
+        }
+    }
+
+    @Test("a final missing-tool result keeps manual install available and Retry checks again")
+    func manualInstallAfterAddDeadline() async throws {
+        let model = makeModel(owner(answers: [failing(.toolInstalled, .notInstalled, install: offer), passing()]))
+        await start(model)
+        await model.signIn()
+        #expect(model.canRetry)
+        #expect(model.installAsk?.manual?.copyLabel == .copyCommand)
+        await model.retry()
+        #expect(model.step == .done)
+        #expect(model.installAsk == nil)
+    }
+
+    @Test("the install outcome uses bounded copy for each failed stage", arguments: [
+        (HelperCheckFailure?.some(.rejected), CredentialsCopy.installAddressRejected),
+        (.unreachable, .installDownloadFailed), (.notInstalled, .installExecutableMissing),
+        (.noAnswer, .installVersionFailed), (.timedOut, .installExecutionTimedOut), (nil, .installExecutionFailed),
+    ])
+    func installResultCopy(failure: HelperCheckFailure?, expected: CredentialsCopy) async {
+        let install = installRequestID
+        let waiting = Fixtures.request(
+            requestID, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)], updated: 1)
+        let api = owner(answers: [waiting])
+        api.script {
+            $0.helperRequest = { id, _, _ in
+                if id == install {
+                    return Fixtures.request(install, kind: .installTool, state: .failed, result: Fixtures.finished(
+                        .failed, failing: [.init(check: .toolInstalled, passed: false, failure: failure)]))
+                }
+                return waiting
+            }
+            $0.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: install) }
+        }
+        let model = makeModel(api)
+        await start(model)
+        let task = Task { await model.signIn() }
+        #expect(await ShellFixtures.eventually { model.installAsk != nil })
+        await model.install()
+        #expect(model.installFailure == expected.text)
+        #expect(model.installAsk?.manual != nil)
+        model.cancel()
+        await task.value
+    }
+
+    @Test("after an automatic install fails, manual installation continues the same Add")
+    func manualInstallContinues() async throws {
+        let add = requestID
+        let install = installRequestID
+        let waitingProgress = Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)
+        let waiting = Fixtures.request(add, progress: [waitingProgress], updated: 1)
+        let passed = Fixtures.request(
+            add, state: .finished, progress: [
+                waitingProgress, Fixtures.progress(.toolInstalled, .passed),
+                Fixtures.progress(.signedIn, .passed), Fixtures.progress(.testPrompt, .passed),
+            ], result: Fixtures.finished(), updated: 2)
+        let manualInstalled = Locked(false)
+        let api = owner(answers: [waiting])
+        api.script {
+            $0.helperRequest = { id, _, _ in
+                if id == install {
+                    return Fixtures.request(install, kind: .installTool, state: .failed, result: Fixtures.finished(
+                        .failed, failing: [.init(check: .toolInstalled, passed: false, failure: .rejected)]))
+                }
+                return manualInstalled.value ? passed : waiting
+            }
+            $0.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: install) }
+        }
+        let model = makeModel(api)
+        await start(model)
+        let task = Task { await model.signIn() }
+        #expect(await ShellFixtures.eventually { model.installAsk != nil })
+        await model.install()
+        #expect(model.installFailure == "Leverage refused the installer download address.")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let manual = try #require(model.installAsk?.manual)
+        #expect(manual.copy(to: board))
+        #expect(board.string(forType: .string) == "curl -fsSL https://claude.ai/install.sh | bash")
+        manualInstalled.value = true
+        await task.value
+        #expect(model.step == .done)
+        #expect(model.installAsk == nil)
+        #expect(Fixtures.calls(api, .addCredential).count == 1)
+    }
+
+    @Test("manual archive instructions copy a download URL")
+    func copiesArchiveLink() {
+        let url = URL(string: "https://archive.example.invalid/tool.tar.gz")!
+        let archive = Installer(kind: .archive(program: "tool"), url: url, allowedHosts: ["archive.example.invalid"])
+        let manual = AddCredentialModel.ManualInstall(installer: archive, executable: "tool")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        #expect(manual.copy(to: board))
+        #expect(manual == .archive(url, program: "tool", executable: "tool"))
+        #expect(manual.copyLabel.text == "Copy link")
+        #expect(manual.instructions.contains("Download and unpack the archive"))
+        #expect(board.string(forType: .string) == url.absoluteString)
+    }
+
     @Test("a tool Leverage cannot install gets the plain sentence, and no Install button")
     func cannotInstall() async {
         let none = InstallOffer(installable: false, what: "Grok Build", sourceURL: nil)
@@ -419,6 +858,7 @@ struct AddCredentialModelTests {
         #expect(await ShellFixtures.eventually { model.installAsk != nil })
         #expect(model.installAsk?.text == "Leverage can't install Grok Build yet. Install it, and Leverage continues on its own.")
         #expect(model.installAsk?.canInstall == false)
+        #expect(model.installAsk?.manual == nil)
         await model.install()
         #expect(Fixtures.calls(owner, .installTool).isEmpty)
         model.cancel()
@@ -505,6 +945,39 @@ struct AddCredentialModelTests {
         #expect(reopened.step == .done)
         #expect(Fixtures.calls(owner, .addCredential).count == 1)
         #expect(Fixtures.calls(owner, .getHelperRequest).allSatisfy { $0.path["id"] == requestID.contractString })
+    }
+
+    @Test("installing while resuming an unfinished login keeps its original check")
+    func installDuringResume() async throws {
+        let waiting = Fixtures.request(requestID, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)])
+        let login = PendingLogin(id: credentialID, provider: .claude, name: "Example",
+                                 helperRequestID: requestID, state: .waitingForInstall)
+        let owner = owner(answers: [waiting])
+        let installed = installRequestID
+        let passed = passing()
+        let canSignIn = Locked(false)
+        owner.script {
+            $0.credentials = { CredentialsList(credentials: [], pendingLogins: [login], asOfSeq: 4) }
+            $0.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: installed) }
+            $0.helperRequest = { id, _, _ in
+                if id == installed {
+                    return Fixtures.request(id, kind: .installTool, state: .finished, result: Fixtures.finished())
+                }
+                return canSignIn.value ? passed : waiting
+            }
+        }
+        let model = makeModel(owner)
+        await model.load()
+        let resumed = Task { await model.resume(login) }
+        defer { model.cancel() }
+        try #require(await ShellFixtures.eventually { model.installAsk != nil && model.canRetry })
+        let installation = Task { await model.install() }
+        #expect(await ShellFixtures.eventually { model.installNote == "Checking for Claude Code…" })
+        canSignIn.value = true
+        await installation.value
+        await resumed.value
+        #expect(model.step == .done)
+        #expect(Fixtures.calls(owner, .addCredential).isEmpty)
     }
 
     @Test("Resume after a local wait expires follows the same check")

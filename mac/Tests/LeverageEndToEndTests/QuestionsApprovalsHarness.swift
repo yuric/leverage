@@ -15,6 +15,7 @@ struct QuestionsApprovalsScenario: Encodable {
     var checkReasonFromFile: String?
     var builderRequiredAnswer: String?
     var builderCannotReason: String?
+    var solutionsGateFile: String?
 }
 
 final class QuestionsApprovalsWorld {

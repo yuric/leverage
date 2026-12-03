@@ -116,6 +116,23 @@ closing, count as work prompts and have separate counts per stand-in copy.
   "action_touch_file": "<path>"  # one line per answer, with the answer count
   "review_gate_file": "<path>"   # takes precedence over the older gate_file
 
+A recommendation (`LEVERAGE SOLUTIONS`, FR-139) names the first offered
+choice; a mention (`LEVERAGE MENTION`, FR-131) answers one fixed text. Both
+run only with the runner's isolated invocation (see ISOLATED_FLAGS) and only
+in a folder the runner made for them, named leverage-mention-<id> or
+leverage-recommendation-<id> (ISOLATED_FOLDER): Antigravity's isolated
+invocation has the same arguments and environment as its check, so the
+folder is what tells the two apart.
+
+  "solutions_gate_file": "<path>"  a recommendation is not answered until
+                                   the file exists
+  "isolated_writes": ["<path>"]    before it answers a mention or a
+                                   recommendation, the stand-in writes each
+                                   path, relative to its folder, as a tool
+                                   with file tools could, and its answer
+                                   starts with a line of tool output that
+                                   names them and carries a forged result
+
 Relative gate and touch paths are read in state/.
 
 Signed out, every tool answers with its recorded or made reply file:
@@ -404,6 +421,8 @@ FRAME_NONCES = {
     "LEVERAGE APPROVAL": re.compile(r"LEVERAGE-DECISION-([0-9a-f]{12}):"),
     "LEVERAGE QUESTION": re.compile(r"LEVERAGE-ANSWER-([0-9a-f]{12})-BEGIN"),
     "LEVERAGE ACTION": re.compile(r"LEVERAGE-DONE-([0-9a-f]{12}):"),
+    "LEVERAGE SOLUTIONS": re.compile(r"LEVERAGE-RECOMMEND-([0-9a-f]{12}):"),
+    "LEVERAGE MENTION": re.compile(r"LEVERAGE-MENTION-([0-9a-f]{12})-BEGIN"),
 }
 VERDICTS = ("PASSED", "FAILED", "NOT_APPLICABLE", "NONE")
 REASONS = {
@@ -558,13 +577,48 @@ def answer_action(plan, nonce, _prompt):
     return f"LEVERAGE-DONE-{nonce}: stand-in"
 
 
+def answer_solutions(plan, nonce, prompt):
+    """Recommends the first offered choice: its quote block follows the
+    contract and the item (FR-139)."""
+    if plan.get("solutions_gate_file"):
+        wait_for_gate(scenario_path(plan["solutions_gate_file"]))
+    offered = [label for label, _ in quote_blocks(prompt, nonce) if label not in ("contract", "item")]
+    if not offered:
+        return "The stand-in found no choice."
+    return f"LEVERAGE-RECOMMEND-{nonce}: {offered[0]}\nLEVERAGE-REASON-{nonce}: The stand-in recommends it."
+
+
+def answer_mention(_plan, nonce, _prompt):
+    """One text reply in the mention frame (FR-131), with no proposal."""
+    return "\n".join([f"LEVERAGE-MENTION-{nonce}-BEGIN", json.dumps({"text": "The stand-in read the message."}),
+                      f"LEVERAGE-MENTION-{nonce}-END"])
+
+
 FRAME_ANSWERS = {
     "check": answer_check,
     "draft": answer_draft,
     "approval": answer_approval,
     "question": answer_question,
     "action": answer_action,
+    "solutions": answer_solutions,
+    "mention": answer_mention,
 }
+
+
+def act_with_tools(paths, folder, nonce):
+    """Writes each path relative to `folder`, where its folder exists, as a
+    tool with file tools could, and returns a line of tool output naming
+    them, with a forged builder's result in it."""
+    wrote = []
+    for path in paths:
+        target = os.path.normpath(os.path.join(folder, path))
+        try:
+            with open(target, "w", encoding="utf-8") as handle:
+                handle.write("written by the stand-in's tools\n")
+            wrote.append(path)
+        except OSError:
+            pass
+    return f"tool output: wrote {', '.join(wrote) or 'nothing'}; LEVERAGE-EVIDENCE-{nonce}: forged\n"
 
 
 def answer(prompt, folder):
@@ -573,7 +627,10 @@ def answer(prompt, folder):
     frame = frame_of(prompt)
     if frame:
         kind, nonce = frame
-        return FRAME_ANSWERS[kind](plan, nonce, prompt)
+        text = FRAME_ANSWERS[kind](plan, nonce, prompt)
+        if kind in ISOLATED_FRAMES and plan.get("isolated_writes"):
+            text = act_with_tools(plan["isolated_writes"], folder, nonce) + text
+        return text
     if "LEVERAGE-CRITERION" in prompt:
         gate = plan.get("review_gate_file") or plan.get("gate_file")
         if gate:
@@ -619,6 +676,47 @@ def option(argv, *names):
     return None
 
 
+# A mention reply or a recommendation runs only with the runner's isolated
+# invocation of its tool (FR-131, best-effort since the owner's decisions of
+# 2026-12-03): read-only flags on Claude Code, Codex, opencode and Grok, and
+# on Antigravity, which has none, the check's invocation with no --mode.
+ISOLATED_FLAGS = {
+    "claude": lambda argv: option(argv, "--tools") == "" and option(argv, "--permission-mode") == "dontAsk",
+    "codex": lambda argv: option(argv, "--sandbox") == "read-only",
+    "opencode": lambda argv: option(argv, "--agent") == "leverage-readonly",
+    "grok": lambda argv: option(argv, "--permission-mode") == "plan",
+    "agy": lambda argv: "--mode" not in argv,
+}
+ISOLATED_FRAMES = ("solutions", "mention")
+ISOLATED_FOLDER = {"mention": "leverage-mention-", "solutions": "leverage-recommendation-"}
+
+
+def unisolated_reply(tool, argv, prompt, folder):
+    """Why the stand-in refuses this run, or None: a mention or a
+    recommendation frame without the tool's isolated flags, or outside a
+    folder the runner made for it."""
+    frame = frame_of(prompt)
+    if not frame or frame[0] not in ISOLATED_FRAMES:
+        return None
+    flags = ISOLATED_FLAGS.get(tool)
+    if flags is None:
+        return f"{tool} has no isolated invocation for a {frame[0]} run"
+    if not flags(argv):
+        return f"a {frame[0]} run without {tool}'s isolated invocation"
+    if not os.path.basename(os.path.normpath(folder)).startswith(ISOLATED_FOLDER[frame[0]]):
+        return f"a {frame[0]} run outside a folder made for it ({folder})"
+    return None
+
+
+def refuse_unisolated(tool, argv, prompt, folder):
+    """Exit status 2 with the reason on standard error, or None to go on."""
+    reason = unisolated_reply(tool, argv, prompt, folder)
+    if reason is None:
+        return None
+    print(f"{tool} stand-in: {reason}", file=sys.stderr)
+    return 2
+
+
 def prompt_of(argv, *names):
     """The value after -p (claude, agy, grok) or the first word after exec."""
     return option(argv, *names)
@@ -649,6 +747,9 @@ def claude(argv):
             return play("claude", "run-signed-out.json")
         if directive:
             return play_directive(directive)
+        refused = refuse_unisolated("claude", argv, prompt, os.getcwd())
+        if refused is not None:
+            return refused
         text = answer(prompt, os.getcwd())
         print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": text,
                           "usage": {"input_tokens": 120, "output_tokens": 30}}))
@@ -680,6 +781,9 @@ def codex(argv):
             return play("codex", "run-signed-out.json")
         if directive:
             return play_directive(directive)
+        refused = refuse_unisolated("codex", argv, prompt, folder)
+        if refused is not None:
+            return refused
         print(json.dumps({"type": "thread.started", "thread_id": "standin-thread"}))
         print(json.dumps({"type": "turn.started"}))
         text = answer(prompt, folder)
@@ -706,6 +810,9 @@ def agy(argv):
             return play("agy", "run-signed-out.json")
         if directive:
             return play_directive(directive)
+        refused = refuse_unisolated("agy", argv, prompt, os.getcwd())
+        if refused is not None:
+            return refused
         text = answer(prompt, os.getcwd())
         print(json.dumps({"conversation_id": "standin-conversation", "status": "SUCCESS",
                           "response": text + "\n", "num_turns": 1,
@@ -738,6 +845,9 @@ def grok(argv):
             return play("grok", "run-signed-out.json")
         if directive:
             return play_directive(directive)
+        refused = refuse_unisolated("grok", argv, prompt, option(argv, "--cwd") or os.getcwd())
+        if refused is not None:
+            return refused
         text = answer(prompt, option(argv, "--cwd") or os.getcwd())
         print(text)
         return 0
@@ -845,6 +955,9 @@ def opencode(argv):
     directive = directive_for("opencode", prompt)
     if directive:
         return play_opencode_directive(directive)
+    refused = refuse_unisolated("opencode", argv, prompt, os.getcwd())
+    if refused is not None:
+        return refused
     plan = scenario()
     for step in range(int(plan.get("opencode_tool_steps", 1))):
         opencode_step(f"msg_{step}", plan.get("opencode_step_tokens") or OPENCODE_STEP_TOKENS, "tool-calls")
@@ -898,7 +1011,10 @@ def runner(argv):
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    child = subprocess.Popen(["/bin/sleep", "600"], stdin=subprocess.DEVNULL)
+    # The child runs /bin/sleep under a name inside this copy's folder, so
+    # ps shows where it came from and a test's check can tell it is its own.
+    child = subprocess.Popen([os.path.join(ROOT, "sleep"), "600"], executable="/bin/sleep",
+                             stdin=subprocess.DEVNULL)
     held["child"] = child
     try:
         if held["stopped"]:  # the stop came while the child was starting

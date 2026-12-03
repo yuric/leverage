@@ -647,8 +647,8 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         return try await answer(credentialID, ceiling, key)
     }
 
-    public func installTool(provider: Provider, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await record(.installTool, ["provider": provider.rawValue], key: key, body: InstallToolRequest())
+    public func installTool(provider: Provider, previousRequestID: UUID?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.installTool, ["provider": provider.rawValue], key: key, body: InstallToolRequest(previousRequestID: previousRequestID))
             .installTool(provider, key)
     }
 

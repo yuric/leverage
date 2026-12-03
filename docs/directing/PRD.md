@@ -7,13 +7,14 @@ PRD. Those requirements, FR-121 to FR-154, are what gets built.
 Status: built and merged in
 [#107](https://github.com/yuric/leverage/pull/107) on 2026-12-02, after
 Claude approved its six checkpoints. On 2026-12-01 the owner accepted six
-features out of eleven proposals. The proposals were drawn from Linear and from Grok Build,
-the desktop app that was called Cursor until a rename reported on 30 November
-2026
+features out of eleven proposals. The proposals were drawn from Linear and
+from Grok Build, the desktop app that was called Cursor until a rename
+reported on 30 November 2026
 ([Startup Fortune](https://startupfortune.com/cursor-is-now-grok-build-as-spacex-folds-its-coding-app-into-grok/)).
-The six are the live agent floor, delegation in a chat, suggested solutions in
-Needs you, Blocked and Warning tags, the command menu, and views with labels. Triage,
-cycles, project updates, a morning brief and teammates were declined for now.
+The six are the live agent floor, delegation in a chat, suggested solutions
+in Needs you, Blocked and Warning tags, the command menu, and views with
+labels. Triage, cycles, project updates, a morning brief and teammates were
+declined for now.
 The owner kept every choice made while writing the requirements, as the main
 PRD's Open decisions record.
 
@@ -251,7 +252,8 @@ transition.
 1. **Contract.** Everything the main PRD lists under "What step 1 of
    milestone 8 adds to the contract". It includes the read queries of the
    floor, the search and the views, migrations, and golden traces for
-   delegation, a mention, a task request, a Blocked tag resolved and a solution pick.
+   delegation, a mention, a task request, a Blocked tag resolved and a
+   solution pick.
 2. **Floor and menu, read side.** FR-121 to FR-124 without inline solutions
    or the Replying in chat state, and FR-146 and FR-148 with navigation and
    the actions that exist today.
@@ -259,8 +261,8 @@ transition.
    the capability call for `propose_solutions`, the job, and the runner and
    MCP server supplying solutions. Inline solutions on the floor follow.
 4. **Tags.** FR-142 to FR-145, and the tag menu actions.
-5. **Chat and delegation.** FR-125 to FR-136 and FR-154, with the runner's mention
-   reply and task proposal, `mention` in the capability call, the join
+5. **Chat and delegation.** FR-125 to FR-136 and FR-154, with the runner's
+   mention reply and task proposal, `mention` in the capability call, the join
    instructions, the floor's Replying in chat state, and the delegate menu
    actions.
 6. **Views and labels.** FR-149 to FR-153, and the label menu action.
@@ -283,6 +285,21 @@ step 3.
   that best-effort isolation is accepted and that the briefing says so
   ([IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner),
   question 31, Q10).
+
+  Note added by Claude when carrying it out: "Today" above describes the
+  PRD before that pull request.
+  [ADR 0033](../adr/0033-best-effort-isolation-for-app-run-replies.md)
+  records it. Asked the same day whether Antigravity and Grok should stay
+  off, the owner said: "I want anti-gravity and grok to work." So
+  best-effort isolation is on for all five harnesses and is not verified.
+  Claude Code, Codex and opencode pass read-only flags; Grok passes its
+  plan mode, which answered a plain prompt in one maintainer run on
+  2026-12-03, though whether it turns every tool off is not verified; no
+  flag turns off
+  Antigravity's file and shell tools, so it replies with full tools under
+  the owner's own Antigravity settings
+  ([IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner),
+  question 38).
 
 ## Open questions
 

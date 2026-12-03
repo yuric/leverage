@@ -32,9 +32,23 @@ import LeverageKit
 /// authentication failure, are never read. A `retry` line whose status is
 /// 429 or 402 stops the tool at once, so a Handoff is not delayed by its
 /// own retries. A failure with no such line is `failed`.
-struct OpenCodeTranslation: HarnessTranslation {
+///
+/// A mention reply or a recommendation (FR-131) runs `leverage-readonly`
+/// with this translation's whole environment, its own state folders, the
+/// switches and the inline configuration: best-effort isolation, which the
+/// owner accepted on 2026-12-03. System configuration, managed settings,
+/// plugins and hooks still load; isolation is not verified.
+struct OpenCodeTranslation: IsolatedHarnessTranslation {
     /// The credential's provider, whose rules judge a failed request.
     let provider: Provider?
+
+    func isolatedArguments(_ input: TranslationInput) -> [String] {
+        arguments(input.with(purpose: .check))
+    }
+
+    func isolatedEnvironment(_ input: TranslationInput, tool: ToolSettings) -> [String: String] {
+        environment(input, tool: tool)
+    }
 
     /// The model's provider name in opencode's configuration.
     static let providerName = "leverage"

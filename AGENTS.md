@@ -21,8 +21,18 @@ receipt that finishes the named task also resolves its dependents.
 Chat shows the workspace conversation. The owner can mention agents there
 or in task comments, delegate a task, and ask an agent to create one.
 Mentions keep their own attempts and charges. Agents that connect through
-MCP can reply. All five shipping harnesses still lack verified isolation
-for an app-run reply. The delegating owner can choose Any agent again.
+MCP can reply. Agents the app runs on all five harnesses reply in chat and
+recommend solutions under best-effort isolation, which the owner accepted
+on 2026-12-03, in a new folder, with the seat token kept out of the
+tool's environment but still held by the runner
+([ADR 0033](docs/adr/0033-best-effort-isolation-for-app-run-replies.md)).
+Claude Code, Codex and opencode pass read-only flags, and Grok its plan
+mode, which answered a plain prompt in one maintainer run on 2026-12-03
+(grok 1.0.100); whether it turns every tool off is not verified. No flag
+turns off
+Antigravity's file and shell tools, so it replies with full tools under
+the owner's own Antigravity settings. No harness's isolation is verified.
+The delegating owner can choose Any agent again.
 Task board has Board and List layouts with grouped rows, priority marks,
 labels and saved views. A task's agent is its holder, builder or delegate,
 in that order. The Views heading shows distinct task counts. Saved views
@@ -62,7 +72,9 @@ roster. Remove ends the token. Connect and Change have Work on tasks,
 Deliver tasks and Create tasks; with Work on tasks off a seat finishes
 what it holds and takes no new work. A Prompt agent with Create tasks can add
 a task with criteria, and the task log and Activity name the creating
-seat. Unfinished provider logins can be resumed, retried, renamed or removed from Credentials.
+seat. The missing-tool sheet offers the vendor command to copy and lets the owner
+check the status of an outstanding install.
+Unfinished provider logins can be resumed, retried, renamed or removed from Credentials.
 Credentials lists both kinds of
 credential, with token Add, Refresh, Verify all,
 Rename and Remove. Add token asks for the model the token runs and its
@@ -139,15 +151,20 @@ an Imaginarium badge on the board. A task sent to Ready builds in
 `~/Leverage/Imaginarium/<task id>`, which the app makes. "Every task needs
 specific details" does not judge a gallery task whose prompt the owner has
 not edited. A picture prompt sent while no enabled agent has declared
-`image_tool` waits in Blocked with a Needs you item until one does; only
-an agent that connects by HTTP calls can declare it. A gallery task can
-carry a deploy
+`image_tool` waits in Blocked with a Needs you item until one does. An
+agent the app runs declares it when its run starts on a harness whose
+descriptor says `has_image_tool` (Codex and Antigravity, one real run
+each); an agent that connects by HTTP calls declares it itself. A gallery
+task can carry a deploy
 action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
 local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
 service and records a signed receipt; the task page's Live app card shows
-the app, Share and Remove app. Everything is tested against stand-ins;
-nothing has run on AWS ([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)).
+the app, Share and Remove app. Everything is tested against stand-ins,
+and the hosting service has not run on AWS
+([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)). The spike ran in the
+apps member account
+([its status](docs/IMPLEMENTATION.md#hosted-apps-what-waits-for-the-owner)).
 The twelve gates set before the first Hosted apps deploy are closed, except
 what only the spike can prove
 ([docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)).
@@ -213,7 +230,9 @@ research, and the following code and checks.
   events, tested with Stripe stubbed and off until its Stripe secrets and
   Prices are set. The public Mac build calls it.
 - `infra/accounts/`: the CloudFormation templates and operator checks for
-  the [production account service](infra/accounts/README.md).
+  the [production account service](infra/accounts/README.md), including
+  its alarms to the operator and the HTTP to HTTPS redirect, checked in CI
+  by `test_templates.py`.
 - `hosting/`: the hosting service of Hosted apps, Ruby for Lambda, with
   its Minitest tests on in-memory fakes and stubbed AWS clients (run by
   `hosting/compose.test.yaml`, and by CI). Its HTTP interface is
@@ -292,8 +311,8 @@ research, and the following code and checks.
   `eval_rule.sh` (both suites, scored by `eval_score.py`),
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
-  migrations-from-zero check, the import check, the home folder check, the
-  reply-file check, the capture self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
+  migrations-from-zero check, the import check, the home folder check, the image secret
+  check, the reply-file check, the capture self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
   `e2e_handoff.sh`, `e2e_rule_checks.sh`, `e2e_questions_approvals.sh`, `e2e_credentials.sh`,
   `e2e_tokens.sh`)
   and the restore drill, on Linux the made-up provider check, and the
@@ -301,12 +320,19 @@ research, and the following code and checks.
   scripts), the marketing page and deployment tests, and the subscription
   preview's mock model tests, on every pull request;
   `.github/workflows/docs.yml`: the Markdown, link, PRD, rules, changelog
-  fragment and title checks, the provider and harness ID check, and the comparison of the PRD's
+  fragment and title checks, the provider and harness ID and provider host checks, and the comparison of the PRD's
   tables with the contract;
 - `.github/workflows/deploy-marketing.yml`: publishes the checked marketing
   page from `main`, as described in [Deployment](docs/DEPLOY.md#marketing-page).
 
-Update this file in the same pull request that changes any of that.
+## Maintaining this file
+
+Update this file in the same pull request that changes any of what it
+describes: the code map (the list of folders and scripts under Current
+state), the invariants ([Architecture rules](#architecture-rules) and
+[Working rules](#working-rules)) and the commands ([Checks](#checks) and
+[Build, test, and run](#build-test-and-run)). A statement here is true now,
+so remove one that stops being true instead of adding a correction.
 
 ## Start here
 
@@ -437,6 +463,10 @@ python3 scripts/check_registry.py                    # PRD lists vs the registry
 python3 scripts/test_check_registry.py               # self-test of that check
 python3 -I scripts/check_provider_ids.py             # provider IDs in the contract, provider names in code
 python3 -I scripts/test_check_provider_ids.py        # self-test of that check
+python3 -I scripts/check_provider_hosts.py           # no provider host outside the descriptors, their copies, tests and docs
+python3 -I scripts/test_check_provider_hosts.py      # self-test of that check
+python3 -I scripts/check_image_secrets.py            # secret shapes in tracked images' bytes and metadata (pixels are not read)
+python3 -I scripts/test_check_image_secrets.py       # self-test of that check
 python3 scripts/check_contract_tables.py             # PRD tables vs the contract
 python3 scripts/test_check_contract_tables.py        # self-test of that check
 python3 -I scripts/generate_swift_contract.py --check  # Swift copy of the contract is current
@@ -451,6 +481,8 @@ python3 -I scripts/test_make_env.py                  # the .env generator, and t
 python3 -I scripts/check_reply_fixtures.py           # reply files hold no account detail
 python3 -I scripts/test_capture_reader_reply.py      # capture guard and scrub self-test
 python3 -I scripts/test_check_reply_fixtures.py      # self-test of that check
+python3 -I scripts/check_migration_versions.py --base origin/main  # unique versions; the branch adds only above main and keeps its files
+python3 -I scripts/test_check_migration_versions.py  # self-test of that check
 python3 -I scripts/check_home_paths.py               # no tracked file names a home folder
 python3 -I scripts/test_check_home_paths.py          # self-test of that check
 python3 -I scripts/test_e2e_core_loop.py             # the end-to-end script's plumbing, CI's steps
@@ -469,8 +501,10 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 node --test infra/hosted-apps/test_viewer_function.mjs  # the CloudFront viewer function, from service.yaml
+node --test accounts/test/javascript/admin_confirm_email_test.mjs  # the admin Delete confirmation's typed-email guard
 python3 -I infra/hosted-apps/test_templates.py       # what CloudFormation refuses in the Hosted apps templates
 python3 -I infra/hosted-apps/test_check_guardrails.py  # check-guardrails.sh against a stand-in aws
+python3 -I infra/accounts/test_templates.py          # the account service's alarms and HTTP redirect
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
 bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
 python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs
@@ -594,7 +628,7 @@ The whole product, from the repository root (Docker and Swift, nothing
 else):
 
 ```bash
-scripts/e2e_core_loop.sh                             # 11 cases including mentions over HTTP and MCP and a delegated claim
+scripts/e2e_core_loop.sh                             # 15 cases including mentions over HTTP, MCP and four app-run seats, and a delegated claim
 scripts/e2e_workspace_export_erasure.sh              # Mac only: erase content and inspect both real export files
 scripts/e2e_workspace_export_erasure.sh --saved-view-refresh  # Mac only: time the saved list and count on the local API
 scripts/e2e_handoff.sh                               # six interrupted runs and a restart case, one compose project each

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_000004) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_120003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -77,10 +77,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000004) do
     t.datetime "expires_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "stripe_price_id", limit: 255
     t.index ["stripe_session_id"], name: "index_checkout_attempts_on_stripe_session_id", unique: true
     t.index ["user_id", "livemode"], name: "index_checkout_attempts_one_open", unique: true, where: "((status)::text = 'open'::text)"
     t.index ["user_id"], name: "index_checkout_attempts_on_user_id"
     t.check_constraint "status::text = ANY (ARRAY['open'::character varying::text, 'complete'::character varying::text, 'expired'::character varying::text])", name: "valid_checkout_status"
+  end
+
+  create_table "checkout_requests", id: :uuid, default: nil, force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.boolean "livemode", null: false
+    t.string "plan", null: false
+    t.jsonb "params", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["user_id", "livemode"], name: "index_checkout_requests_on_user_id_and_livemode", unique: true
   end
 
   create_table "email_change_notices", force: :cascade do |t|
@@ -205,6 +216,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000004) do
     t.integer "card_exp_year"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "sync_version", default: 0, null: false
     t.index ["stripe_subscription_id"], name: "index_subscriptions_on_stripe_subscription_id", unique: true
     t.index ["user_id", "livemode"], name: "index_subscriptions_on_user_id_and_livemode", unique: true
   end
@@ -257,6 +269,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000004) do
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "checkout_attempts", "plans", column: "plan", primary_key: "key"
   add_foreign_key "checkout_attempts", "users"
+  add_foreign_key "checkout_requests", "plans", column: "plan", primary_key: "key"
+  add_foreign_key "checkout_requests", "users", on_delete: :cascade
   add_foreign_key "gate_codes", "users", on_delete: :cascade
   add_foreign_key "plan_features", "plans", column: "plan_key", primary_key: "key"
   add_foreign_key "stripe_customers", "users"

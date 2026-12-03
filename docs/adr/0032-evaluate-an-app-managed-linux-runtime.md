@@ -1,0 +1,148 @@
+# 0032. Evaluate an app-managed Linux runtime
+
+Status: Proposed
+
+## Context
+
+The beta owner wants the workspace and live-app builds to work on a Mac
+without Docker Desktop, its CLI or its engine. The owner approved this
+as a separate milestone on December 3. Developers and CI may use Docker
+to build or package Leverage. Today Compose starts the
+workspace services and the helper builds and pushes the image the owner
+approves. The current release uses [ADR 0004](0004-one-app-bundle-for-the-first-run.md)
+and [ADR 0019](0019-mac-release-disk-images.md).
+
+## Proposed decision
+
+Compare a signed managed Linux workspace guest with a signed native
+Ruby/Rails/PostgreSQL workspace. Both candidates use a separate,
+on-demand Linux builder and a trusted pusher. Keep the OCI artifact
+through approval, isolate the builder from the workspace and keep
+backups outside the workspace guest. Neither candidate has passed the
+full criteria. The shipping default stays in place.
+[Measurement record](../beta-setup/runtime-evaluation.md)
+
+## Comparison
+
+The beta and candidates lack comparable budgets. First launch means public
+sign-in to interactive board. Peak and steady idle include all host and
+guest processes. Component timings below use different endpoints.
+
+| Option | Measured size | First launch | Peak | Idle | Runtimes and updates | Workspace / live-app rehearsal |
+| --- | --- | --- | --- | --- | --- | --- |
+| Shipping Compose or interim guided Docker download | App 208.6 MiB; Desktop 2.10 GiB excluding VM | Not measured; development health 9.67 s | Not measured | Not measured; containers sampled at 372.31 MiB | 1 runtime: Desktop supplies the workspace, builder and pusher. Docker maintains Desktop; Leverage pins its images | Docker-free gate does not apply; shipped live-app path uses Docker |
+| Native workspace with builder guest | PG 17.10 keg 78,480 KiB excluding dependency closure | Not measured; cluster init 0.90 s, server start 0.12 s | Not measured | Not measured; postmaster alone 24,112 KiB RSS | 2 runtimes: native workspace and Linux builder. Maintain Ruby, gems and PostgreSQL plus guest, BuildKit, runc and pusher | PostgreSQL restore only; signed workspace and scoped live-app runs unattempted |
+| Managed Linux workspace and isolated builder | Guest download 223,870,976 bytes; allocated disk 610.3 MiB fresh, 769,812 KiB after build | Public first launch unmeasured. Cold SSH 8.29–14.73 s. One-off direct VZ lifecycle 157.21 s from launch through checks and exit, with no stage timings | Not measured | Not measured; bare guest sampled at 231 MiB | 2 guest instances can share one pinned Linux base. Ubuntu superseded the pinned nftables build during rehearsal. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | Synthetic two-task restore and rollback before target writes. Target ran PostgreSQL and API with fresh secrets. Target sweep, backup and restoration of signed, sealed or hosted state untested. One-off local approval and digest refusals observed. Signed public workspace and production scoped push remain open |
+| Apple container tools | Not measured | Not measured | Not measured | Not measured | VM per container; count depends on service layout. Maintain the CLI, library, kernel and images | Desk evaluation; integration unattempted |
+| Hosted image building | Not measured | Not measured | Not measured | Not measured | At least 2 runtimes: local workspace and remote builder. Update both and the pusher | Desk evaluation; integration unattempted |
+
+Establish patch cadence, image rebuild, signing and rollback effort for
+each maintained component during prototyping. Measure updater work before
+choosing either candidate. Guided download is interim only. Redistribution requires verified rights
+and user acceptance. Hosted building sends owner context to a service and
+requires a separate owner decision. The Apple tools exceed the macOS 14
+floor. [Docker terms](https://www.docker.com/legal/docker-subscription-service-agreement/)
+and [component measurements and platform sources](../beta-setup/runtime-evaluation.md).
+
+## Durability and rollback
+
+After a forced stop one guest failed to answer SSH within 70 s. Its cause
+and recovery remain unknown. A fresh-instance retry preserved a flushed
+marker. [Follow-up](../beta-setup/runtime-evaluation.md#forced-restart-follow-up)
+Restart cleared the first staged layout in
+`/tmp`. Another layout in `/var/tmp` survived a graceful restart only.
+Rebuilding produced a different digest. One cached static image matched
+after push to a local unauthenticated registry. Its initial 404 showed
+absence only. A separate one-off local-adapter probe observed no workspace
+deploy request before approval. The local registry refused an anonymous
+push with 401 and accepted both artifacts using its password. The hosting
+controller refused deployment of the alternate digest. Grant issuance
+before approval, ECR and scoped credentials remain untested. Neither the
+local approval harness nor the direct VZ launcher is available in the
+checkout. [Developer observations](../beta-setup/runtime-evaluation.md)
+
+Prototype a durable workspace data disk and external backups. Keep pending
+OCI layouts and their digests in private, atomically written host storage.
+Require a fresh approval if the retained artifact is lost.
+
+Cut over in a same-schema release. Freeze old writes, verify the final
+dump, and stop and remove the old Compose project's API, sweep, backup
+and database containers while keeping the volume. Fence the retired
+startup path before enabling the staged target. The old project cannot
+bind the port, sweep, or write or prune target dumps, even when Docker
+or the old app restarts. Give source and target separate backup
+directories and retain source backups. Only the owner can remove
+the source volume.
+
+A dated backup can be restored for read-only inspection while Docker is
+unavailable. Defer writable cutover until the source can be fenced.
+A new flag ignored by an older beta is insufficient. Reopen a retired
+beta against its original data, restart Docker after backup-based staging,
+and have the new client verify the expected server identity before use.
+Keep the target locked if exclusive ownership cannot be proved.
+
+Rehearse a crash or disk-full error during dump, restore, verification,
+fencing and enablement. On relaunch, resume from a durable checkpoint;
+the source data survives and exactly one verified runtime can accept
+writes. Hold API writes, sweep and backup on the target until its event
+high-water mark matches the last verified dump and the source is fenced.
+After any target writer is enabled, use reverse restore for rollback.
+The candidate's recovery tool maps a separately restored, checked data
+volume into a dedicated Compose project. This recovery path still needs
+the retained Compose runtime. Never point the retired beta at a staging
+volume it cannot identify.
+
+Before new writes, rollback can restart the source after stopping
+the target. After new writes, freeze and stop the target, dump and verify
+the latest workspace, and restore it to a separate compatible Compose
+staging volume. Replay and audit that copy before reopening the source
+endpoint. Keep both original volumes intact. Refuse reverse restore if
+schema compatibility, replay, backup provenance or single-writer
+ownership cannot be proved. Keep the target recoverable and roll forward
+under those conditions. Rehearse a Docker restart after cutover and
+after rollback. [Migration cases and evidence](../beta-setup/runtime-evaluation.md#remaining-rehearsal-cases)
+
+## Acceptance before a default changes
+
+**Evaluation acceptance.** The ADR compares measured costs and records
+which options passed both workspace and live-app rehearsals. If none
+passes, return the measured trade-offs to the owner. A guided Docker
+download is an interim option only.
+
+**Docker-free release acceptance.** On a supported Mac without Docker, open the public build,
+sign in, open the board, complete a stand-in task, quit and relaunch with
+the task intact. On the same Mac, build a live app with Docker Desktop,
+Docker CLI and Docker Engine absent. Verify that pushing before approval is refused, the registry
+manifest digest matches the digest the owner approved, and a different
+digest is refused on the disposable rehearsal target. Include this result in the runtime decision.
+
+Run the signed and notarized public build on clean Apple Silicon Macs
+with macOS 14.x and macOS 26.5.1 (25F80). Record the exact 14.x build.
+Include an 8 GB M1 test configuration.
+The deployment instructions specify no RAM minimum. Confirm the supported
+minimum with the owner. Existing measurements cover only 96 GiB on
+macOS 26.5.1. Measure the exact beta and each signed candidate on the
+same idle hardware, including Desktop VM overhead, cold/warm launch,
+peak and steady memory/CPU, download, installed size and disk growth.
+
+Verify Docker Desktop, its CLI, engines, contexts and sockets are absent
+on a fresh machine. Use the [Docker call-site inventory](../beta-setup/runtime-evaluation.md#docker-call-site-inventory)
+to prove every shipped and operator path with the replacement runtime.
+Test these source states separately:
+
+- **No Docker installation.** Start the signed public candidate from a
+  clean supported Mac and complete both workspace and live-app acceptance.
+- **Beta with Docker running.** Upgrade a populated workspace and exercise
+  the same-schema cutover and rollback above.
+- **Beta with Docker stopped or removed.** Recover the source via restart
+  and Retry or a verified dated backup acknowledged by the owner.
+  A backup alone permits read-only staging. Defer writable cutover until
+  the original engine and older app startup can be fenced and rechecked.
+- **Upgraded Mac after Docker starts again.** Confirm only the target
+  serves the endpoint, runs sweep and backs up. Confirm the same
+  exclusivity in the opposite direction after rollback.
+
+Also exercise release permits, hosted binding, offline unlock and expiry,
+a restricted database role, restore, replay, forced stop, and builder
+storage and network isolation. Use the production approval protocol
+with a disposable registry and deployment target. Item 1 remains open.

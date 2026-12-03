@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LeverageKit
 import Observation
@@ -52,6 +53,57 @@ final class AddCredentialModel {
     struct InstallAsk: Equatable, Sendable {
         let text: String
         let canInstall: Bool
+        let manual: ManualInstall?
+    }
+
+    enum ManualInstall: Equatable, Sendable {
+        case command(String)
+        case archive(URL, program: String, executable: String)
+
+        init(installer: Installer, executable: String) {
+            switch installer.kind {
+            case .script(let shell):
+                let interpreter = Self.shellWord(URL(fileURLWithPath: shell).lastPathComponent)
+                let url = Self.shellWord(installer.url.absoluteString)
+                self = .command("curl -fsSL \(url) | \(interpreter)")
+            case .archive(let program):
+                self = .archive(installer.url, program: program, executable: executable)
+            }
+        }
+
+        private static func shellWord(_ value: String) -> String {
+            let safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/._-~"
+            if value.allSatisfy({ safe.contains($0) }) { return value }
+            return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+
+        var text: String {
+            switch self {
+            case .command(let command): command
+            case .archive(let url, _, _): url.absoluteString
+            }
+        }
+
+        var copyLabel: CredentialsCopy {
+            switch self {
+            case .command: .copyCommand
+            case .archive: .copyLink
+            }
+        }
+
+        var instructions: String {
+            switch self {
+            case .command: CredentialsCopy.manualCommand.text
+            case .archive(_, let program, let executable):
+                CredentialsCopy.manualArchive.filled(["program": program, "executable": executable])
+            }
+        }
+
+        @MainActor
+        @discardableResult
+        func copy(to board: NSPasteboard = .general) -> Bool {
+            Pasteboard.copy(text, to: board)
+        }
     }
 
     private(set) var step: Step = .pickProvider
@@ -76,6 +128,10 @@ final class AddCredentialModel {
     private(set) var signInNote: String?
     private(set) var installAsk: InstallAsk?
     private(set) var isInstalling = false
+    private var isCheckingInstallStatus = false
+    private var installQueued = false
+    private var offerInstallRetry = false
+    private var installFinished = false
     private(set) var installFailure: String?
     /// The one line a failed try leaves, shown with Retry.
     private(set) var failure: String?
@@ -100,8 +156,10 @@ final class AddCredentialModel {
     @ObservationIgnored private var replacementID: UUID?
     @ObservationIgnored private var pendingTokenCheck: UUID?
     @ObservationIgnored private var installKey: IdempotencyKey?
+    /// Retained after the app stops polling, until the helper reports an outcome.
+    private var pendingInstall: UUID?
     @ObservationIgnored private var checkTask: Task<Void, Never>?
-    @ObservationIgnored private var installTask: Task<Void, Never>?
+    @ObservationIgnored private var installTask: Task<Bool, Never>?
 
     @ObservationIgnored private let tables: ProviderTables
     @ObservationIgnored private let locale: Locale
@@ -109,6 +167,9 @@ final class AddCredentialModel {
     /// Reads the plans and the subscription again and answers what the plan
     /// allows; nothing is limited where no check is given.
     @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements
+    /// The token Adds this app started whose checks have not ended, shared
+    /// by every pop-up, and the one-at-a-time count (FR-193).
+    @ObservationIgnored private let tokenAdds: UnfinishedTokenAdds
 
     /// The ceiling Add offers (ADR 0024 item 17).
     static let offeredCeiling: Decimal = 2
@@ -120,10 +181,12 @@ final class AddCredentialModel {
         tokenModels: @escaping @Sendable (Provider) -> [CatalogTokenModel] = {
             ModelCatalog.tokenEntry(for: $0)?.models ?? []
         },
-        planCheck: @escaping @MainActor () async -> PlanEntitlements = { .unlimited }
+        planCheck: @escaping @MainActor () async -> PlanEntitlements = { .unlimited },
+        tokenAdds: UnfinishedTokenAdds? = nil
     ) {
         self.api = api
         self.planCheck = planCheck
+        self.tokenAdds = tokenAdds ?? UnfinishedTokenAdds()
         self.tables = tables
         self.locale = locale
         self.catalogModels = tokenModels
@@ -163,6 +226,11 @@ final class AddCredentialModel {
     func pick(_ choice: Provider) {
         guard step == .pickProvider,
               let selected = providers.first(where: { $0.provider == choice }), !selected.isAdded else { return }
+        if selection?.provider != selected.provider {
+            pendingInstall = nil
+            installKey = nil
+            offerInstallRetry = false
+        }
         selection = selected
         failure = nil
         planRefusal = nil
@@ -240,14 +308,24 @@ final class AddCredentialModel {
 
     /// A failed check can be retried. An adopted live login may also be explicitly replaced.
     var canRetry: Bool {
-        guard step == .checking else { return false }
-        if isWorking { return followingAdoptedLogin && !isInstalling && currentLoginCheck != nil }
+        guard step == .checking, !isInstalling, !isCheckingInstallStatus else { return false }
+        if isWorking { return followingAdoptedLogin && currentLoginCheck != nil }
         return failure != nil && (!isToken || !trimmedToken.isEmpty)
     }
 
     var installNote: String? {
-        guard isInstalling, let provider else { return nil }
-        return CredentialsCopy.installing.filled(["tool": ProviderNames.tool(provider)])
+        if isCheckingInstallStatus { return CredentialsCopy.installCheckingStatus.text }
+        guard let provider else { return nil }
+        if isInstalling {
+            return installQueued ? CredentialsCopy.installQueued.text
+                : CredentialsCopy.installing.filled(["tool": ProviderNames.tool(provider)])
+        }
+        return installFinished ? CredentialsCopy.installRechecking.filled(["tool": ProviderNames.tool(provider)]) : nil
+    }
+
+    var installButton: CredentialsCopy {
+        if pendingInstall != nil { return offerInstallRetry ? .installRetry : .installCheckStatus }
+        return installFailure == nil ? .installButton : .installRetry
     }
 
     private func resetChecks() {
@@ -272,7 +350,7 @@ final class AddCredentialModel {
         }
         signInNote = nil
         installAsk = nil
-        isInstalling = false
+        installFinished = false
         installFailure = nil
     }
 
@@ -312,37 +390,52 @@ final class AddCredentialModel {
         // A token the server already took is following its check, and is
         // not counted again.
         if pendingTokenCheck == nil {
-            let typed = (name: name, token: token, step: step)
+            let typed = (name: name, token: token, step: step, model: tokenModel, ceiling: ceiling)
             isWorking = true
             planRefusal = nil
-            let refusal = await refusalByPlan()
-            isWorking = false
-            if let refusal {
-                planRefusal = refusal
-                return
+            // Counted one token at a time: the slot is held before the next
+            // pop-up counts (FR-193).
+            let admitted = await tokenAdds.oneAtATime { () async -> Bool in
+                if let refusal = await refusalByPlan() {
+                    planRefusal = refusal
+                    return false
+                }
+                // What was checked is what is sent: a field changed, or the
+                // pop-up cancelled, while the count was read sends nothing.
+                guard name == typed.name, token == typed.token, self.provider == provider, step == typed.step,
+                      tokenModel == typed.model, ceiling == typed.ceiling, !cancelled, !Task.isCancelled else { return false }
+                tokenAdds.reserve(credentialID)
+                return true
             }
-            // What was checked is what is sent: a field changed, or the
-            // pop-up cancelled, while the count was read sends nothing.
-            guard name == typed.name, token == typed.token, self.provider == provider, step == typed.step else { return }
+            isWorking = false
+            guard admitted else { return }
         }
         await startChecks(request)
     }
 
-    /// The plan's refusal when the API tokens of every provider already
+    /// The plan's refusal when the API tokens of every provider, with the
+    /// ones this app started to add whose checks have not ended, already
     /// reach its count (FR-193). This pop-up's own credential, there after a
     /// failed check, is not counted. A list that cannot be read refuses
     /// nothing: Add says what failed.
     private func refusalByPlan() async -> String? {
         let plan = await planCheck()
         guard let limit = plan.limit(.apiTokens) else { return nil }
+        // The unfinished Adds are read first: one whose check passes before
+        // the list is read is in the list.
+        let checking = await tokenAdds.unfinished(excluding: credentialID, api: api)
         guard let list = try? await api.credentials() else { return nil }
-        let current = list.credentials.filter { $0.credential.kind == .apiToken && $0.credential.id != credentialID }.count
+        let added = Set(list.credentials.filter { $0.credential.kind == .apiToken }.map(\.credential.id))
+        let current = added.union(checking).subtracting([credentialID]).count
         guard !plan.allowsAdding(.apiTokens, current: current) else { return nil }
         return SubscriptionCopy.countRefusal(.apiTokens, limit: limit, planName: plan.planName)
     }
 
     private func startChecks(_ request: AddCredentialRequest) async {
-        guard !cancelled, !Task.isCancelled else { return }
+        guard !cancelled, !Task.isCancelled else {
+            if request.kind == .apiToken && pendingTokenCheck == nil { tokenAdds.notTaken(request.credentialID) }
+            return
+        }
         isWorking = true
         failure = nil
         nameLine = nil
@@ -354,12 +447,21 @@ final class AddCredentialModel {
         guard checkTask == task else { return }
         checkTask = nil
         isWorking = false
+        let recheck = installFinished && installAsk != nil && !task.isCancelled && !Task.isCancelled
+        installFinished = false
+        if recheck && canRetry { await retry() }
     }
 
     private func runChecks(_ request: AddCredentialRequest) async {
         let provider = request.provider
         let isToken = request.kind == .apiToken
         let tokenCheck = isToken ? pendingTokenCheck : nil
+        // The slot addToken reserved is given back unless the server may
+        // have taken Add; once it has, the check holds it (FR-193).
+        var holdsReservedSlot = isToken && tokenCheck == nil
+        defer { if holdsReservedSlot { tokenAdds.notTaken(request.credentialID) } }
+        // Retry sends the same Add under the same key while it is unsettled.
+        var addUnsettled = false
         if isToken && tokenCheck == nil {
             do {
                 try Task.checkCancellation()
@@ -384,12 +486,38 @@ final class AddCredentialModel {
                 let key = (addedRequest == request ? addKey : nil) ?? IdempotencyKey()
                 addKey = key
                 addedRequest = request
-                let outcome = try await api.addCredential(request, key: key)
-                guard let result = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
+                let result: AddCredentialResult
+                if isToken {
+                    // A token's Add, once sent, is answered even if the
+                    // pop-up closes, so that its slot is known.
+                    let api = self.api
+                    do {
+                        let outcome = try await Task { try await api.addCredential(request, key: key) }.value
+                        guard let answered = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
+                        result = answered
+                    } catch {
+                        // An Add whose answer does not say whether the server
+                        // took it keeps its key and its slot until a count
+                        // settles it (UnfinishedTokenAdds).
+                        if !UnfinishedTokenAdds.notTaken(by: error) {
+                            tokenAdds.unsettled(request, key: key)
+                            holdsReservedSlot = false
+                            addUnsettled = true
+                        }
+                        throw error
+                    }
+                } else {
+                    guard let answered = try await api.addCredential(request, key: key).completedResult() else {
+                        throw LeverageClientError.invalidBody
+                    }
+                    result = answered
+                }
                 addKey = nil
                 requestID = result.helperRequestID
                 if isToken {
                     pendingTokenCheck = requestID
+                    tokenAdds.checking(request.credentialID, check: requestID)
+                    holdsReservedSlot = false
                 } else {
                     if let retired = request.retryLoginID, retired != result.credentialID {
                         // Confirmed supersession makes the old id safe to forget.
@@ -414,7 +542,13 @@ final class AddCredentialModel {
                     : CredentialsCopy.failTimedOut.filled(["tool": ProviderNames.tool(provider)])
                 return
             }
-            if isToken { pendingTokenCheck = nil } else { currentLoginCheck = nil }
+            if isToken {
+                pendingTokenCheck = nil
+                // Added, it is in the credential list; failed, its slot is free.
+                tokenAdds.release(request.credentialID)
+            } else {
+                currentLoginCheck = nil
+            }
             if end.succeeded {
                 if isToken { discardTokenInput() }
                 step = .done
@@ -428,7 +562,7 @@ final class AddCredentialModel {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            if CommandKey.wasAnswered(error) { addKey = nil }
+            if CommandKey.wasAnswered(error) && !addUnsettled { addKey = nil }
             if let retired = request.retryLoginID, retryLoginID == retired,
                let transport = error as? TransportError, transport.code == .notFound {
                 await recoverChangedLogin(request, retired: retired)
@@ -556,58 +690,140 @@ final class AddCredentialModel {
                 : nil
         }
 
-        if let waiting = request.progress.last(where: { $0.state == .waitingForInstall }) {
-            let tool = ProviderNames.tool(provider)
-            if let offer = waiting.install, offer.installable {
-                installAsk = InstallAsk(
-                    text: CredentialsCopy.installAsk.filled([
-                        "tool": tool, "what": offer.what ?? tool,
-                        "source": offer.sourceURL?.absoluteString ?? "",
-                    ]),
-                    canInstall: true)
-            } else {
-                installAsk = InstallAsk(text: CredentialsCopy.installCant.filled(["tool": tool]), canInstall: false)
-            }
-        } else {
+        guard let installed = request.progress.last(where: { $0.check == .toolInstalled }) else { return }
+        if installed.state == .passed { installFinished = false }
+        guard installed.state == .waitingForInstall ||
+                (installed.state == .failed && installed.failure == .notInstalled) else {
             installAsk = nil
-            isInstalling = false
+            return
+        }
+        let tool = ProviderNames.tool(provider)
+        let cannotInstall: CredentialsCopy = installed.state == .failed ? .installCantAfterFailure : .installCant
+        if let entry = ProviderCatalog.entry(for: provider.rawValue), let installer = entry.installer.value,
+           installer.permits(installer.url) {
+            let canInstall = installed.install?.installable == true
+            let text = canInstall
+                ? CredentialsCopy.installAsk.filled(["tool": tool, "source": installer.url.host ?? ""])
+                : cannotInstall.filled(["tool": tool])
+            installAsk = InstallAsk(
+                text: text, canInstall: canInstall, manual: ManualInstall(installer: installer, executable: entry.toolName))
+        } else {
+            installAsk = InstallAsk(
+                text: cannotInstall.filled(["tool": tool]), canInstall: false, manual: nil)
         }
     }
 
     // MARK: install
 
-    /// Install, after the owner confirmed what and from where.
+    /// Start a confirmed install, or check the existing request without a long poll.
     func install() async {
-        guard let provider, installAsk?.canInstall == true, !isInstalling else { return }
+        guard let provider, installAsk?.canInstall == true, installTask == nil, !installFinished else { return }
+        let retryPending = offerInstallRetry
         installFailure = nil
-        isInstalling = true
-        let task = Task { await self.runInstall(provider: provider) }
+        offerInstallRetry = false
+        installQueued = false
+        isCheckingInstallStatus = pendingInstall != nil
+        isInstalling = !isCheckingInstallStatus
+        let task = Task { await self.runInstall(provider: provider, retryPending: retryPending) }
         installTask = task
-        await task.value
+        let installed = await task.value
         installTask = nil
+        isInstalling = false
+        isCheckingInstallStatus = false
+        guard installed, !task.isCancelled, !Task.isCancelled else { return }
+        if !isWorking, canRetry {
+            await retry()
+        } else {
+            installFinished = isWorking && installAsk != nil
+        }
     }
 
-    private func runInstall(provider: Provider) async {
-        let key = installKey ?? IdempotencyKey()
-        installKey = key
+    private func runInstall(provider: Provider, retryPending: Bool) async -> Bool {
+        let previous = pendingInstall
         do {
-            let outcome = try await api.installTool(provider: provider, key: key)
-            _ = try outcome.completedResult()
-            installKey = nil
-            if let requestID = outcome.helperRequestID {
-                let follower = HelperRequestFollower(api: api, timing: timing)
-                if let request = try await follower.follow(requestID, giveUpAfter: timing.giveUpAfter),
-                   !request.succeeded {
-                    isInstalling = false
-                    installFailure = CredentialsCopy.installFailed.text
+            try Task.checkCancellation()
+            // Replay an unanswered submission with its original key and body. A
+            // replacement may already exist even if the old request has ended.
+            if let previous, installKey == nil {
+                let request = try await api.helperRequest(id: previous, wait: 0, changedAfter: nil).request
+                try Task.checkCancellation()
+                if !retryPending || request.state == .finished || request.state == .failed {
+                    return showInstallResult(request)
                 }
             }
+            let key = installKey ?? IdempotencyKey()
+            installKey = key
+            let id: UUID
+            do {
+                let outcome = try await api.installTool(provider: provider, previousRequestID: previous, key: key)
+                _ = try outcome.completedResult()
+                guard let requestID = outcome.helperRequestID else { throw LeverageClientError.invalidBody }
+                id = requestID
+                installKey = nil
+            } catch {
+                if CommandKey.wasAnswered(error) { installKey = nil }
+                throw error
+            }
+            try Task.checkCancellation()
+            pendingInstall = id
+            if id == previous {
+                let request = try await api.helperRequest(id: id, wait: 0, changedAfter: nil).request
+                try Task.checkCancellation()
+                return showInstallResult(request)
+            }
+
+            isCheckingInstallStatus = false
+            isInstalling = true
+            let follower = HelperRequestFollower(api: api, timing: timing)
+            let answer = try await follower.follow(id, giveUpAfter: timing.quickGiveUpAfter) { [weak self] request in
+                if !Task.isCancelled { self?.installQueued = request.state == .queued }
+            }
+            try Task.checkCancellation()
+            guard let answer else {
+                installFailure = (installQueued ? CredentialsCopy.installQueuedCheckStatus : .installStillWaiting).text
+                return false
+            }
+            return showInstallResult(answer)
         } catch is CancellationError {
-            return
+            return false
         } catch {
-            if CommandKey.wasAnswered(error) { installKey = nil }
-            isInstalling = false
-            installFailure = ShellCopy.sentence(for: error).text
+            guard !Task.isCancelled else { return false }
+            if let transport = error as? TransportError, transport.code == .notFound, pendingInstall != nil {
+                pendingInstall = nil
+                installFailure = CredentialsCopy.installRequestMissing.text
+            } else {
+                offerInstallRetry = isCheckingInstallStatus && pendingInstall != nil
+                installFailure = pendingInstall == nil
+                    ? ShellCopy.sentence(for: error).text
+                    : (offerInstallRetry ? CredentialsCopy.installStatusRetry : .installStatusUnavailable).text
+            }
+            return false
+        }
+    }
+
+    private func showInstallResult(_ request: HelperRequest) -> Bool {
+        switch request.state {
+        case .queued, .pickedUp:
+            offerInstallRetry = true
+            installFailure = (request.state == .queued ? CredentialsCopy.installQueuedRetry : .installPendingRetry).text
+            return false
+        case .finished, .failed:
+            pendingInstall = nil
+            if request.succeeded { return true }
+            installFailure = Self.installFailureLine(for: request)
+            return false
+        }
+    }
+
+    private static func installFailureLine(for request: HelperRequest) -> String {
+        switch request.failedCheck?.failure {
+        case .rejected: CredentialsCopy.installAddressRejected.text
+        case .unreachable: CredentialsCopy.installDownloadFailed.text
+        case .notInstalled: CredentialsCopy.installExecutableMissing.text
+        case .noAnswer: CredentialsCopy.installVersionFailed.text
+        case .timedOut: CredentialsCopy.installExecutionTimedOut.text
+        case nil where request.failedCheck != nil: CredentialsCopy.installExecutionFailed.text
+        default: CredentialsCopy.installFailed.text
         }
     }
 

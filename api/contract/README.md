@@ -1247,7 +1247,9 @@ an attempt id, and the optional chat cursor pages back from a message.
 The agent tool generator carries query parameters into the MCP schema
 and transport. The roles table defines the material permitted for each
 source of a mention. [ADR 0029](../../docs/adr/0029-bind-a-mention-reply-to-one-attempt.md)
-records the attempt protocol and harness isolation field. The state
+records the attempt protocol and harness isolation field, and
+[ADR 0033](../../docs/adr/0033-best-effort-isolation-for-app-run-replies.md)
+the best-effort isolation the owner accepted for all five harnesses. The state
 table’s `mention_machine` records the state and rearm flag on each
 mention event, including an interrupted or expired attempt. The
 `mention.started` payload carries the run's `credential_id` or null for
@@ -1327,3 +1329,29 @@ IMPLEMENTATION.md questions 28 and 35).
   capability enums; `CapabilitiesRequest` takes up to three capabilities.
 - Migration `AllowImageToolCapability` widens the `seat_capabilities`
   check.
+
+## What the per-harness image tool added
+
+The owner's answer "Per harness, automatic" (FR-038; IMPLEMENTATION.md
+question 36).
+
+- `harnesses/<harness>.json`: the required fact `has_image_tool`, in
+  `meta/harnesses.schema.json`, with its source: true for `codex` and
+  `agy`, false for `grok`, `claude_code` and `opencode`.
+- `Contract.swift`: `HarnessDescriptor.hasImageTool`. The reference
+  runner adds `image_tool` to the declaration it makes when its run
+  starts on such a harness; nothing else in the contract changed, and the
+  server derives nothing from the harness.
+- `needs_you.json`: the `no_image_tool` item's choices and closing say
+  that an agent the app runs on such a harness declares it.
+
+## What the task page's Time in Ideas split added
+
+The task page's Timing section splits Time in Ideas as the analytics read
+does (PRD Rules for steps, rule 7; FR-157).
+
+- `openapi.json`: `TaskStep` gains `ideas_seconds`, optional, the part of
+  the step's `seconds` before the task's first effective `task.promoted`
+  for a task added to Ideas, all of it for an idea never promoted, none
+  for a task added straight to Backlog. A reader that finds it absent
+  counts idea steps as Time in Ideas. No other shape changed.

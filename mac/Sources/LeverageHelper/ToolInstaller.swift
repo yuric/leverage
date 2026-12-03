@@ -28,6 +28,7 @@ struct ToolInstaller: Sendable {
     /// Fetches `address` into the folder given and returns the local file.
     typealias Fetch = @Sendable (_ address: URL, _ folder: URL) async throws -> URL
 
+    private let log = Log(component: "helper")
     let settings: HelperSettings
     let timings: HelperTimings
     /// Nil: the real download over HTTPS.
@@ -47,6 +48,7 @@ struct ToolInstaller: Sendable {
         try files.createDirectory(at: downloads, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: downloads) }
 
+        log.info("Downloading installer for \(entry.id)")
         let file: URL
         do {
             if let fetch {
@@ -60,6 +62,7 @@ struct ToolInstaller: Sendable {
             throw Failure.unreachable
         }
 
+        log.info("Running installer for \(entry.id)")
         switch installer.kind {
         case .script(let shell):
             try await run(scriptRequest(shell: shell, script: file))
@@ -84,11 +87,19 @@ struct ToolInstaller: Sendable {
         let result: SubprocessResult
         do {
             result = try await Subprocess.run(request)
+        } catch SubprocessError.startFailed(let call, let errno) {
+            log.warning("Installer subprocess could not start: \(call), errno \(errno)")
+            throw Failure.failed
         } catch {
+            log.warning("Installer subprocess could not start")
             throw Failure.failed
         }
         if result.endedBy == .timeLimit { throw Failure.timedOut }
-        guard result.succeeded else { throw Failure.failed }
+        guard result.succeeded else {
+            // Vendor output may contain configuration, paths or credentials. Log only process metadata.
+            log.warning("Installer subprocess \(result.termination), stderr bytes \(result.standardError.count)")
+            throw Failure.failed
+        }
     }
 
     /// Unpacks the archive into the provider's tools folder and names its
@@ -125,7 +136,7 @@ struct ToolInstaller: Sendable {
     /// An `install_tool` request (IN-23): installs the provider's tool and
     /// reports it installed with its version, or the reason it is not.
     func handle(_ request: HelperRequest) async -> HelperRequestResult {
-        func failed(_ failure: HelperCheckFailure) -> HelperRequestResult {
+        func failed(_ failure: HelperCheckFailure?) -> HelperRequestResult {
             HelperRequestResult(
                 outcome: .failed, checks: [HelperCheckResult(check: .toolInstalled, passed: false, failure: failure)],
                 toolVersion: nil)
@@ -133,24 +144,43 @@ struct ToolInstaller: Sendable {
         guard let provider = request.params.provider, let entry = ProviderCatalog.entry(for: provider.rawValue),
               let installer = entry.installer.value
         else { return failed(.notInstalled) }
+        func installed(_ tool: LocatedTool) -> HelperRequestResult {
+            HelperRequestResult(outcome: .finished, checks: [HelperCheckResult(check: .toolInstalled, passed: true)],
+                                toolVersion: tool.version)
+        }
+        // The owner may have installed manually after this request was queued.
+        let locator = ToolLocator(settings: settings, timings: timings)
+        if let existing = await locator.locate(entry) {
+            log.info("Existing executable for \(entry.id) passed its version check")
+            return installed(existing)
+        }
         do {
             try await install(entry, from: installer)
         } catch let failure as Failure {
+            log.warning("Installer for \(entry.id) failed: \(failure)")
             switch failure {
             case .refusedAddress: return failed(.rejected)
             case .unreachable: return failed(.unreachable)
-            case .failed: return failed(.notInstalled)
+            case .failed: return failed(nil)
             case .timedOut: return failed(.timedOut)
             }
         } catch {
+            log.warning("Could not prepare or unpack installer files for \(entry.id)")
+            return failed(nil)
+        }
+        log.info("Finding the executable for \(entry.id)")
+        guard let path = locator.find(entry) else {
+            log.warning("Installer finished but \(entry.id)'s executable was not found")
             return failed(.notInstalled)
         }
-        guard let tool = await ToolLocator(settings: settings, timings: timings).locate(entry) else {
-            return failed(.notInstalled)
+        log.info("Checking the installed version for \(entry.id)")
+        guard let tool = await locator.locate(entry, at: path) else {
+            log.warning("Installed tool for \(entry.id) failed its version check")
+            return failed(.noAnswer)
         }
-        return HelperRequestResult(
-            outcome: .finished, checks: [HelperCheckResult(check: .toolInstalled, passed: true)],
-            toolVersion: tool.version)
+        // The executable path and its version output can contain account data.
+        log.info("Installed executable for \(entry.id) passed its version check")
+        return installed(tool)
     }
 }
 
@@ -159,10 +189,18 @@ struct ToolInstaller: Sendable {
 /// session that keeps nothing, as the API's clients do, so that no program
 /// of Leverage's has a URL cache on disk.
 struct HTTPSDownload: Sendable {
+    static let downloadTimeout: TimeInterval = 120
+    static let boundedSession: URLSession = {
+        let configuration = HTTPTransport.uncachedConfiguration()
+        configuration.timeoutIntervalForResource = downloadTimeout
+        return URLSession(configuration: configuration)
+    }()
+
     let installer: Installer
     let session: URLSession
+    private let log = Log(component: "helper")
 
-    init(installer: Installer, session: URLSession = HTTPTransport.uncachedSession) {
+    init(installer: Installer, session: URLSession = Self.boundedSession) {
         self.installer = installer
         self.session = session
     }
@@ -174,22 +212,60 @@ struct HTTPSDownload: Sendable {
     func fetch(_ address: URL, into folder: URL) async throws -> URL {
         guard installer.permits(address) else { throw ToolInstaller.Failure.refusedAddress }
         var request = URLRequest(url: address)
-        request.timeoutInterval = 120
-        let (data, response): (Data, URLResponse) = try await withCheckedThrowingContinuation { continuation in
-            let task = session.dataTask(with: request) { data, response, error in
-                if let data, let response {
-                    continuation.resume(returning: (data, response))
-                } else {
-                    continuation.resume(throwing: error ?? ToolInstaller.Failure.unreachable)
-                }
-            }
-            task.resume()
+        request.timeoutInterval = Self.downloadTimeout
+        let redirects = InstallerRedirects(installer: installer)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request, delegate: redirects)
+        } catch let error as URLError {
+            if redirects.refused { throw ToolInstaller.Failure.refusedAddress }
+            log.warning("Installer download network error \(error.code.rawValue)")
+            throw ToolInstaller.Failure.unreachable
         }
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let final = http.url, Self.accepts(finalURL: final, for: installer)
-        else { throw ToolInstaller.Failure.unreachable }
+        if redirects.refused { throw ToolInstaller.Failure.refusedAddress }
+        try validate(response)
         let file = folder.appendingPathComponent(address.lastPathComponent.isEmpty ? "download" : address.lastPathComponent)
-        try data.write(to: file)
+        do {
+            try data.write(to: file)
+        } catch {
+            log.warning("Could not write installer download; filesystem error \((error as NSError).code)")
+            throw ToolInstaller.Failure.failed
+        }
         return file
+    }
+
+    func validate(_ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse, let url = http.url else {
+            throw ToolInstaller.Failure.unreachable
+        }
+        guard Self.accepts(finalURL: url, for: installer) else { throw ToolInstaller.Failure.refusedAddress }
+        guard http.statusCode == 200 else {
+            log.warning("Installer download answered HTTP \(http.statusCode)")
+            throw ToolInstaller.Failure.unreachable
+        }
+    }
+}
+
+/// Refuse a redirect before sending a request to an unapproved endpoint.
+final class InstallerRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let installer: Installer
+    private let lock = NSLock()
+    private var rejected = false
+    var refused: Bool { lock.withLock { rejected } }
+
+    init(installer: Installer) { self.installer = installer }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        guard let url = request.url, HTTPSDownload.accepts(finalURL: url, for: installer) else {
+            Log(component: "helper").warning("Installer redirect address refused")
+            lock.withLock { rejected = true }
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
     }
 }

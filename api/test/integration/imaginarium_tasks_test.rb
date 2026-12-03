@@ -180,6 +180,68 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
   end
 
+  # FR-038, the owner's answer of 2026-12-03 ("Per harness, automatic"): an
+  # agent the app runs declares image_tool when its run starts on a harness
+  # whose descriptor says it has an image tool, with the same call a
+  # self-connected agent makes, so the hold closes through the same path.
+  test "FR-038: a run of an app-run agent on a harness with an image tool lets a waiting picture prompt go on" do
+    codex = @scenario.credential(provider: "codex")
+    assert image_tool_harness?("codex")
+    agent = @scenario.seat(role: "builder", credential: codex, model: "")
+    setup = @scenario.workspace.reload.last_seq
+    task_id = add(picture)
+    complete(task_id, picture.slice("title", "details"))
+    hold = Hold.find_by!(task_id: task_id, reason: "no_image_tool", closed_at: nil)
+
+    declare(agent, [ "image_tool" ])
+    assert hold.reload.closed_at
+    refute Leverage::Holds.held?(Task.find(task_id))
+    later = add(picture)
+    complete(later, picture.slice("title", "details"))
+    assert_empty Hold.where(task_id: later), "a new picture prompt is not held while that agent is on"
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
+  end
+
+  # Change moves the agent to another login; its next run, on the new
+  # harness, declares again and replaces the list, so the image tool
+  # follows the harness: off on Grok Build, back on with Codex.
+  test "FR-038: changing an app-run agent to another harness carries its image tool with the new run" do
+    codex = @scenario.credential(provider: "codex")
+    grok = @scenario.credential(provider: "grok")
+    refute image_tool_harness?("grok")
+    agent = @scenario.seat(role: "builder", credential: codex, model: "")
+    setup = @scenario.workspace.reload.last_seq
+    declare(agent, [ "image_tool" ])
+
+    change_login(agent, grok)
+    @scenario.run(agent.reload, on: grok)
+    declare(agent, [])
+    first = add(picture)
+    complete(first, picture.slice("title", "details"))
+    hold = Hold.find_by!(task_id: first, reason: "no_image_tool", closed_at: nil)
+
+    change_login(agent, codex)
+    @scenario.run(agent.reload, on: codex)
+    declare(agent, [ "image_tool" ])
+    assert hold.reload.closed_at
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
+  end
+
+  # Nothing is derived on the server: an agent that connects on its own
+  # with a harness's provider, and an app-run agent whose run has not
+  # declared yet, have no image tool until a declaration says so.
+  test "FR-038: no agent has an image tool until a declaration says so" do
+    @scenario.seat(role: "builder", provider: "codex", model: "")
+    @scenario.seat(role: "builder", credential: @scenario.credential(provider: "codex"), model: "")
+    task_id = add(picture)
+    complete(task_id, picture.slice("title", "details"))
+
+    assert Hold.find_by(task_id: task_id, reason: "no_image_tool", closed_at: nil)
+    assert_empty SeatCapability.where(workspace_id: @scenario.workspace_id)
+  end
+
   test "FR-038: a prompt that needs no image tool never waits for one" do
     task_id = add(source)
     complete(task_id)
@@ -273,6 +335,17 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     call("declare_capabilities", token: @scenario.token_for(seat), key: new_key, body: { "capabilities" => capabilities })
     assert_response :ok
     assert_response_matches_contract
+  end
+
+  def change_login(seat, credential)
+    call("change_seat", token: @token, key: new_key, ids: { "id" => seat.id }, body: { "credential_id" => credential.id })
+    assert_response :ok
+    assert_equal "completed", response.parsed_body.fetch("outcome")
+  end
+
+  # The has_image_tool fact of the harness that runs the provider's login.
+  def image_tool_harness?(provider)
+    Leverage::Contract.load("harnesses/#{Leverage::Providers.harness_for(provider)}.json").fetch("has_image_tool")
   end
 
   def turn(seat, enabled:)

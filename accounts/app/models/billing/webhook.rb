@@ -24,7 +24,9 @@ module Billing
       object_id = event.data.object.id
       case event.type
       when /\Acheckout\.session\./ then Sync.checkout_session!(object_id)
-      when /\Acustomer\.subscription\./ then Sync.subscription!(object_id)
+      # The event names the subscription's Customer, which never changes;
+      # the subscription itself is still read from Stripe.
+      when /\Acustomer\.subscription\./ then Sync.subscription!(object_id, customer: event.data.object[:customer])
       when "invoice.payment_failed" then Sync.invoice!(object_id, failed_at: Time.zone.at(event.created))
       when "invoice.paid" then Sync.invoice!(object_id)
       when "customer.updated" then Sync.customer!(object_id)

@@ -2,6 +2,17 @@
 
 Status: Accepted
 
+Superseded in part by
+[ADR 0033](0033-best-effort-isolation-for-app-run-replies.md), the
+owner's decision of 2026-12-03 to accept best-effort isolation for app-run
+replies and recommendations. Two passages no longer hold: "The runner
+declares the capability only when this field is true" (under Decision),
+and the consequence that an app-run agent "can take a mention through the
+reference runner once the maintainer verifies the isolated invocation".
+The runner now also declares it under best-effort isolation, on every
+shipping harness. The attempt protocol and the rest of this
+decision stand.
+
 ## Context
 
 FR-128 and FR-129 give a seat ten minutes to answer a mention. It may

@@ -1,8 +1,10 @@
 require "test_helper"
 require_relative "entries/gated_flow_support"
+require_relative "reply_isolation_off"
 
 class MentionFlowTest < ActiveSupport::TestCase
   include GatedFlowSupport
+  include ReplyIsolationOff
 
   setup do
     use_scenario
@@ -57,6 +59,42 @@ class MentionFlowTest < ActiveSupport::TestCase
     assert_completed owner_command("pause_project", { "id" => project.id })
     refute_equal "mention", Leverage::Reads::NextItem.call(@seat).fetch("kind")
     assert_refused "invalid_state", seat_command(@seat, "start_mention", { "id" => id })
+  end
+
+  # FR-131: an app-run seat replies only on a harness with reply isolation.
+  # Every shipping harness is best-effort, so the refusal is tested on a copy
+  # of the contract that takes it from Antigravity and Grok: the server then
+  # neither offers nor starts a mention for an app-run seat on them, even one
+  # that declared mention. A seat that connects on its own answers through
+  # its own client.
+  test "FR-131: an app-run seat on a harness without reply isolation is neither offered nor started a mention" do
+    gemini = scenario.seat(credential: scenario.credential(provider: "gemini"))
+    grok = scenario.seat(credential: scenario.credential(provider: "grok"))
+    claude = scenario.seat(credential: scenario.credential(provider: "claude", name: "Second"))
+    own = scenario.seat(provider: "gemini")
+    seats = [ gemini, grok, claude, own ]
+    seats.each { |seat| declare(seat) }
+    assert seats.all? { |seat| Leverage::Mentions.capable?(seat) }, "all five shipping harnesses are best-effort"
+    ids = post("Please check.", *seats).result.fetch("mention_ids")
+    without_reply_isolation("agy", "grok") { refused_and_allowed(seats, ids) }
+  end
+
+  def refused_and_allowed(seats, ids)
+    gemini, grok, claude, own = seats
+    [ gemini, grok ].zip(ids).each do |seat, id|
+      assert_not Leverage::Mentions.capable?(seat), seat.provider
+      assert_nil Leverage::Mentions.offer(seat), seat.provider
+      assert_refused "invalid_state", seat_command(seat, "start_mention", { "id" => id })
+    end
+    [ claude, own ].zip(ids.last(2)).each do |seat, id|
+      assert Leverage::Mentions.capable?(seat), seat.provider
+      assert_equal id, Leverage::Mentions.offer(seat)
+      start(seat, id)
+    end
+    mentions = Mention.where(id: ids).to_a
+    rows = Leverage::Reads::MentionStatuses.new(scenario.workspace_id, mentions).rows(mentions)
+    replies = rows.to_h { |row| [ row.fetch(:seat_id), row.fetch(:can_reply) ] }
+    assert_equal({ gemini.id => false, grok.id => false, claude.id => true, own.id => true }, replies)
   end
 
   test "late usage charges the original project once, runs its budget policy and appears as replying in Analytics" do

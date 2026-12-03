@@ -86,7 +86,7 @@ final class RunnerLoop: @unchecked Sendable {
     init(
         role: SeatRole, api: any AgentAPI, driver: any ToolDriver, workRoot: URL, home: String,
         supportFolder: String, timing: RunnerTiming = .standard, interruption: Interruption? = nil, continuing: WorkToContinue? = nil,
-        providerTables: ProviderTables = .generated, log: Log
+        providerTables: ProviderTables = .generated, isolatedRoot: URL? = nil, log: Log
     ) {
         self.providerTables = providerTables
         self.role = role
@@ -94,7 +94,8 @@ final class RunnerLoop: @unchecked Sendable {
         context = FlowContext(
             api: api, driver: driver, timing: timing, log: log, state: RunnerState(), workRoot: workRoot, home: home,
             supportFolder: supportFolder,
-            interruption: interruption ?? Interruption(provider: .claude, hasCredential: false))
+            interruption: interruption ?? Interruption(provider: .claude, hasCredential: false),
+            isolatedRoot: isolatedRoot ?? FileManager.default.temporaryDirectory)
     }
 
     /// The report of the account that stopped, when `run()` returned 5.
@@ -141,12 +142,17 @@ final class RunnerLoop: @unchecked Sendable {
     private func loop() async -> RunnerExit {
         let api = context.api
         if Task.isCancelled || lock.withLock({ stopping }) { return .stopped }
-        let verified = providerTables.harness(for: context.interruption.provider)?.canDisableFileAndShellTools == true
-        let isolatedDriver = verified ? context.driver as? any IsolatedToolDriver : nil
+        // Verified or best-effort (FR-131, the owner's decision of 2026-12-03).
+        let harness = providerTables.harness(for: context.interruption.provider)
+        let isolation = harness?.replyIsolation ?? .none
+        let isolatedDriver = isolation != .none ? context.driver as? any IsolatedToolDriver : nil
         let recommendationDriver = role.actsAs(.orchestrator) ? isolatedDriver : nil
         var capabilities: [SeatCapability] = []
         if isolatedDriver != nil { capabilities.append(.mention) }
         if recommendationDriver != nil { capabilities.append(.proposeSolutions) }
+        // The run's harness has an image tool (FR-038, its descriptor's
+        // has_image_tool): a waiting picture prompt can go on.
+        if harness?.hasImageTool == true { capabilities.append(.imageTool) }
         do {
             let declaration = CapabilityDeclaration(capabilities)
             guard case .completed = try await context.command("declare_capabilities", {
@@ -335,13 +341,9 @@ extension RunnerLoop {
     /// top level is the main actor's, and a handler isolated to it would
     /// trap when the queue calls it). Keep the sources for as long as the
     /// loop runs.
+    ///
+    /// Returns once every source is registered (`StopSignals.install`).
     func stopOnSignals(_ numbers: [Int32]) -> [any DispatchSourceSignal] {
-        numbers.map { number in
-            signal(number, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-            source.setEventHandler { [self] in stop() }
-            source.resume()
-            return source
-        }
+        StopSignals.install(numbers, log: context.log) { [self] in stop() }
     }
 }

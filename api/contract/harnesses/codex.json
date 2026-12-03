@@ -13,6 +13,9 @@
   "can_act": true,
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
+  "best_effort_isolation": true,
+  "reply_restricts_tools": true,
+  "has_image_tool": true,
   "tool": {
     "name": "codex",
     "version_arguments": [
@@ -39,7 +42,8 @@
       "shell": "/bin/sh",
       "url": "https://chatgpt.com/codex/install.sh",
       "allowed_hosts": [
-        "chatgpt.com"
+        "chatgpt.com",
+        "releases.openai.com"
       ]
     },
     "environment": [],
@@ -103,9 +107,9 @@
       "note": "`codex login --help` lists --device-auth, and --with-api-key and --with-access-token, which read standard input; not what the plain command does."
     },
     "tool.installer": {
-      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L315-L322",
+      "source": "https://learn.chatgpt.com/docs/codex/cli",
       "evidence": "documented",
-      "note": "OpenAI's README and CLI page: `curl -fsSL https://chatgpt.com/codex/install.sh | sh`. The script downloads from releases.openai.com, falling back to GitHub Releases."
+      "note": "OpenAI's README and CLI page: `curl -fsSL https://chatgpt.com/codex/install.sh | sh`. The script downloads from releases.openai.com, falling back to GitHub Releases. A read-only macOS URLSession GET of the documented installer on 2026-12-02 returned its bootstrap script from releases.openai.com."
     },
     "tool.environment": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L323",
@@ -120,6 +124,21 @@
       "source": "https://developers.openai.com/codex/cli/reference/",
       "evidence": "unverified",
       "note": "Codex CLI 0.169.0 exec help documents a read-only filesystem sandbox. Its feature switches do not establish a run with every file and shell tool unavailable."
+    },
+    "best_effort_isolation": {
+      "source": "https://github.com/yuric/leverage/blob/5167fb39b55e9b3ac7385a3a8068e99a8adeeffe/docs/directing/PRD.md?plain=1#L274-L285",
+      "evidence": "PRD",
+      "note": "The owner allowed best-effort isolation on 2026-12-03. A reply or recommendation runs exec with --sandbox read-only, --ephemeral and --skip-git-repo-check, -C on a new empty folder. The shell and the MCP servers in the account's configuration are not turned off; the sandbox only keeps writes out. Isolation is not verified."
+    },
+    "reply_restricts_tools": {
+      "source": "https://github.com/yuric/leverage/blob/f44b6e75f17c6db0ac1d55c4b2712954decf9cb7/mac/Sources/LeverageRunner/Harnesses/Codex/CodexTranslation.swift#L36-L48",
+      "evidence": "help",
+      "note": "A reply or recommendation passes --sandbox read-only. The shell and the account's MCP servers stay on; the sandbox keeps writes out. That it holds is not verified."
+    },
+    "has_image_tool": {
+      "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",
+      "evidence": "probe",
+      "note": "One real run on 2026-12-03, with the runner's flags, wrote a PNG in the work folder (one prompt; IMPLEMENTATION.md question 36)."
     }
   }
 }

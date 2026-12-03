@@ -115,14 +115,25 @@ struct RunnerLoopTests {
         ])
     }
 
+    /// Whether the blocking tool has started. The first heartbeat comes 20 ms
+    /// after the flow starts, while the flow still acknowledges the briefing
+    /// and starts the criterion. On a loaded machine that takes longer, and a
+    /// refusal then ended the flow before the tool was run, so there was no
+    /// tool to end (`cancelledRuns` 0). A test of a refused heartbeat ending
+    /// the tool refuses only once the tool runs.
+    func toolHasStarted(_ driver: ScriptedDriver) -> Bool { !driver.runs.isEmpty }
+
     @Test("lease_expired on a heartbeat ends the tool and the flow")
     func leaseExpiredHeartbeat() async throws {
         let harness = try Harness()
         let driver = ScriptedDriver { _, _ in .block }
         let loop = builder(harness, driver: driver, timing: .fast(heartbeatEvery: .milliseconds(20)))
+        // Renewed until the tool runs, then refused: see toolHasStarted.
         harness.api.script {
             $0.heartbeatTask = { _, _ in
-                .refused(Refusal(code: .leaseExpired, ruleID: nil, reason: nil), key: "k", command: .heartbeat)
+                toolHasStarted(driver)
+                    ? .refused(Refusal(code: .leaseExpired, ruleID: nil, reason: nil), key: "k", command: .heartbeat)
+                    : Fixture.beat()
             }
         }
         harness.next([NextItem(kind: .task)], then: loop)
@@ -188,9 +199,12 @@ struct RunnerLoopTests {
         let harness = try Harness()
         let driver = ScriptedDriver { _, _ in .block }
         let loop = builder(harness, driver: driver, timing: .fast(heartbeatEvery: .milliseconds(20)))
+        // Renewed until the tool runs, then refused: see toolHasStarted.
         harness.api.script {
             $0.heartbeatTask = { _, _ in
-                .refused(Refusal(code: .taskCancelled, ruleID: nil, reason: nil), key: "k", command: .heartbeat)
+                toolHasStarted(driver)
+                    ? .refused(Refusal(code: .taskCancelled, ruleID: nil, reason: nil), key: "k", command: .heartbeat)
+                    : Fixture.beat()
             }
         }
         harness.next([NextItem(kind: .task)], then: loop)
@@ -230,6 +244,29 @@ struct RunnerLoopTests {
         #expect(releases.first?.id == taskID.contractString)
     }
 
+    /// The signal is ignored until its source is registered, which happens
+    /// on another thread after `resume()` returns: a stop signal sent in
+    /// between was lost, and the runner ran on (#136). SIGUSR2, which
+    /// nothing else in this process uses, stands in for SIGTERM.
+    @Test("a stop signal sent as soon as stopOnSignals returns stops the loop (CL-23)")
+    func signalRightAfterSetup() async throws {
+        let harness = try Harness()
+        let driver = ScriptedDriver { _, _ in .block }
+        let loop = builder(harness, driver: driver)
+        harness.api.script { $0.next = { _ in NextItem(kind: .task) } }
+        let run = Task { await runToEnd(loop) }
+        #expect(await eventually { driver.runs.count == 1 })
+
+        let sources = loop.stopOnSignals([SIGUSR2])
+        defer { sources.forEach { $0.cancel() } }
+        kill(getpid(), SIGUSR2)
+
+        #expect(await eventually(within: .seconds(10)) { driver.cancelledRuns == 1 },
+                "the signal sent right after stopOnSignals returned did not stop the loop")
+        loop.stop()
+        #expect(await run.value == 0)
+    }
+
     @Test("an access answer reads the named request even with no task held, without reading a question")
     func accessAnswerNamesItsTask() async throws {
         let harness = try Harness()
@@ -260,6 +297,24 @@ struct RunnerLoopTests {
         let calls = harness.calls(.declareCapabilities)
         #expect(calls.count == 1)
         #expect(calls.first?.body == .object(["capabilities": .array([])]))
+    }
+
+    // FR-038, the owner's answer of 2026-12-03 ("Per harness, automatic"):
+    // each run declares image_tool exactly when its credential's harness
+    // has one, so a run the owner's Change moves to another login declares
+    // for the new harness.
+    @Test("each run declares image_tool exactly when its harness has an image tool",
+          arguments: [(Provider.codex, true), (.gemini, true), (.grok, false), (.claude, false), (.claudeApi, false)])
+    func imageToolFollowsTheHarness(provider: Provider, expected: Bool) async throws {
+        #expect(ProviderTables.generated.harness(for: provider)?.hasImageTool == expected)
+        let harness = try Harness()
+        let loop = harness.loop(.builder, driver: ScriptedDriver.agreeable(),
+                                interruption: Interruption(provider: provider, hasCredential: true))
+        harness.next([NextItem(kind: .none)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        let declared = harness.calls(.declareCapabilities).first?.body?["capabilities"]
+        #expect(declared == .array(expected ? [.string("image_tool")] : []))
     }
 
     @Test("an answer for a known task is read once before the next poll")

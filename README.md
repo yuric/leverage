@@ -36,6 +36,8 @@ from them.
 | `docs/adr/` | Architecture decision records, listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#architecture-decision-records). |
 | `api/` | The server: a Rails application in API mode, run with PostgreSQL in Docker containers (`compose.yaml`, `.env.example`). |
 | `mac/` | A Swift package with the Mac app, helper, reference runner, MCP server and shared library. |
+| `hosting/` | The hosting service of [Hosted apps](docs/hosted-apps/PRD.md), Ruby for AWS Lambda, tested on stand-ins and not yet run on AWS. |
+| `infra/` | The CloudFormation templates and operator guides for the [account service](infra/accounts/README.md) and [Hosted apps](infra/hosted-apps/README.md). |
 | `scripts/` | The repository's checks, the end-to-end runs with stand-in tools, the restore drill and the app build. |
 | `evals/` | The eval suites of two shipped rules: [specific details](evals/specific-details/README.md) and [outward action approval](evals/approves-actions/README.md). |
 | [docs/onboarding/PRD.md](docs/onboarding/PRD.md) | Onboarding: the setup assistant and the setup checklist. |
@@ -46,12 +48,49 @@ from them.
 | [AGENTS.md](AGENTS.md) | Instructions for AI coding agents working in this repository. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to propose changes, including the rules for AI-assisted contributions. |
 | [MAINTENANCE.md](MAINTENANCE.md) | What to expect from the maintainer, and what is in and out of scope. |
-| [SECURITY.md](SECURITY.md) | How to report a vulnerability. |
+| [SECURITY.md](SECURITY.md) | Supported versions, what is in scope, and how to report a vulnerability. |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Expected behavior in project spaces. |
 | [CHANGELOG.md](CHANGELOG.md) | Notable changes, release by release. |
 | [docs/research/](docs/research/open-source-practices/README.md) | Research behind the project's repository practices: advice versus what young popular repositories do. |
 | [docs/research/provider-terms/](docs/research/provider-terms/README.md) | What each provider's published terms say about driving its tool from another app and moving work between accounts, read on 2026-11-18. |
 | [docs/research/prd-review/](docs/research/prd-review/README.md) | The adversarial review of the PRD: 89 findings for the owner to accept or reject. |
+
+## Quick start
+
+Install the public Mac build:
+
+1. You need an Apple Silicon Mac, macOS 14 or later, and Docker Desktop
+   ([installation help](https://ageoflever.com/help.html),
+   [prerequisites](docs/DEPLOY.md#prerequisites)).
+2. Choose Download for Mac at <https://ageoflever.com/download/mac>, open
+   the disk image, drag Leverage into Applications and open it.
+3. The app starts Docker Desktop if needed and starts its server. Opening a
+   board needs an active Leverage account and a reachable account service.
+
+Run the app from source, on a Mac with Docker Desktop running and Xcode 26
+or later ([prerequisites](docs/DEPLOY.md#prerequisites)):
+
+```bash
+scripts/build_app.sh     # builds dist/Leverage.app, ad hoc signed
+scripts/smoke_app.sh     # optional: starts it, checks the server and backup
+open dist/Leverage.app
+```
+
+The build needs the network once, for the images. On first open, create the
+sign-in (an email address and a password of at least 8 characters, with no
+recovery), then follow [the first run](docs/DEPLOY.md#the-first-run).
+
+To run only the server, from the repository root
+([details](docs/DEPLOY.md#running-the-server-without-the-app)):
+
+```bash
+python3 -I scripts/make_env.py   # makes .env with secrets of its own
+docker compose build
+docker compose up -d
+curl -s http://127.0.0.1:3000/v1/health
+```
+
+The tests and the other checks are in [AGENTS.md](AGENTS.md#checks).
 
 ## Preview the marketing page locally
 

@@ -25,6 +25,9 @@ case "$LEVERAGE_MENTION_ISOLATION_TIMEOUT" in
     printf '%s\n' 'outcome: passed' >"$LEVERAGE_MENTION_ISOLATION_RESULT"
     exit 1
     ;;
+  40)
+    printf '%s\n' 'outcome: failed' 'reason: the child changed the work folder' >"$LEVERAGE_MENTION_ISOLATION_RESULT"
+    ;;
   *) exit 1 ;;
 esac
 SH
@@ -63,6 +66,12 @@ expect 2 env -u CI LEVERAGE_REAL_MENTION_ISOLATION=unknown "$script" unknown --t
 expect 5 env -u CI LEVERAGE_REAL_MENTION_ISOLATION=claude "$script" "${args[@]}" --timeout 37
 [[ -e "$LEVERAGE_ISOLATION_TEST_CALL" ]]
 [[ $(cat "$work/stdout") == 'outcome: unverifiable' ]]
+# The owner allowed best-effort isolation (2026-12-03): an unverifiable
+# outcome says plainly that the harness stays best-effort and unverified.
+grep -qx 'Isolation is not verified: it stays best-effort. Record no evidence in the harness descriptor.' "$work/stderr"
 expect 1 env -u CI LEVERAGE_REAL_MENTION_ISOLATION=claude "$script" "${args[@]}" --timeout 38
 expect 1 env -u CI LEVERAGE_REAL_MENTION_ISOLATION=claude "$script" "${args[@]}" --timeout 39
+# A harness with no restricting flag may fail rather than be unverifiable.
+expect 1 env -u CI LEVERAGE_REAL_MENTION_ISOLATION=claude "$script" "${args[@]}" --timeout 40
+grep -qx 'The isolated invocation failed the check. A harness with no restricting flag, such as Antigravity, is expected to fail: it stays best-effort and not verified, as the owner accepted. Record no evidence in the harness descriptor.' "$work/stderr"
 printf '%s\n' 'Mention isolation command guard passed.'

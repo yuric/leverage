@@ -178,6 +178,17 @@ Decided in the design review on 1 December 2026, for HA-16.
    (HA-23, HA-24).
 10. Each guard of HA-25 refuses an attempt to break it.
 
+None of the ten has been shown on AWS with the hosting service: the
+service has never run there. Item 2 relies on the edge's cache behaviour
+and propagation (checklist item 15) and on the signed-out visit and the
+second account's attempt, which only a deployed service can show; item 6
+on the same edge (item 15); item 3 on a measured wake after 24 hours and
+on the cluster pausing with the database guard running; item 7 on the
+measured sample of answer 10; and item 9 on a lock and a teardown after an
+outage run end to end. The WAF rule (checklist item 16) belongs to the
+cost gate, not to item 2 or 6. A box ticked in the spike's checklist does
+not meet one of these on its own.
+
 ## Build order
 
 1. The spike in [The spike](#the-spike). The bar is a wake under 30
@@ -365,9 +376,12 @@ full.
    `<name>.ageoflever.com`, with no separate domain and no Public Suffix
    List entry. This sets aside Claude's ruling of 2026-12-01, which chose a
    domain bought for apps alone; buying one is deferred, not ruled out. The
-   cookie and safe-browsing risks stay open and wait for the owner: see
-   [ADR 0030's amendment of 2026-12-03][adr-domain-amend] and the four
-   reasons in [ADR 0030, Domain][adr-domain]. HA-13, HA-14 and the decision "Where it runs" name it.
+   cookie and safe-browsing risks are accepted for launch, with no Public
+   Suffix List entry (the owner, 2026-12-03; question 39 of
+   [the implementation record](../IMPLEMENTATION.md#questions-for-the-owner)):
+   see [ADR 0030's amendments of 2026-12-03][adr-domain-amend] and the four
+   reasons in [ADR 0030, Domain][adr-domain]. HA-13, HA-14 and the decision
+   "Where it runs" name it.
 
 5. **Abuse.** Is an abuse report channel needed at launch?
 

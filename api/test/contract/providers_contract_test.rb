@@ -69,6 +69,24 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
+  # FR-038, the owner's answer of 2026-12-03 ("Per harness, automatic"):
+  # whether an agent the app runs on the harness has an image tool is a
+  # fact of the harness. Each value is what one real run on 2026-12-03
+  # showed, and a harness never run says false (IMPLEMENTATION.md
+  # question 36).
+  def test_image_tool_is_explicit_and_sourced_for_each_harness
+    field = "has_image_tool"
+    shown = { "agy" => true, "claude_code" => false, "codex" => true, "grok" => false, "opencode" => false }
+    assert_equal shown, harnesses.transform_values { |descriptor| descriptor[field] }
+    harnesses.each do |name, descriptor|
+      refute_empty meta_errors("harnesses", descriptor.except(field)), name
+      fact = descriptor.fetch("sources").fetch(field)
+      assert_match(/2026-12-03|never run/, fact.fetch("note"), name)
+      assert_equal "probe", fact.fetch("evidence"), name if descriptor.fetch(field)
+    end
+    assert_equal "unverified", harnesses.dig("opencode", "sources", field, "evidence")
+  end
+
   def test_account_hooks_and_plugins_must_be_isolated_to_offer_mentions
     # These inspected releases still load settings outside the per-run tool policy.
     %w[claude_code agy opencode].each do |name|
@@ -78,6 +96,53 @@ class ProvidersContractTest < Minitest::Test
       assert_equal "unverified", fact.fetch("evidence"), name
       assert_match(/hook|plugin/i, fact.fetch("note"), name)
     end
+  end
+
+  # The owner's decision of 2026-12-03 ("Allow best-effort", Directing
+  # PRD, Decided questions) and "I want anti-gravity and grok to work" (the
+  # same day): every shipping harness runs a mention reply or a
+  # recommendation with what its tool offers, and the fact says plainly that
+  # the isolation is not verified. Antigravity's and Grok's notes quote the
+  # owner and say what is not turned off.
+  def test_best_effort_isolation_is_explicit_and_cites_the_owners_decision
+    field = "best_effort_isolation"
+    harnesses.each do |name, descriptor|
+      assert_includes [ true, false ], descriptor[field], name
+      refute_empty meta_errors("harnesses", descriptor.except(field)), name
+      fact = descriptor.fetch("sources").fetch(field)
+      assert_equal "PRD", fact.fetch("evidence"), name
+      assert_match(%r{docs/directing/PRD\.md}, fact.fetch("source"), name)
+      next unless descriptor.fetch(field)
+
+      assert_match(/best-effort/i, fact.fetch("note"), name)
+      assert_match(/not verified/i, fact.fetch("note"), name)
+    end
+    %w[agy claude_code codex grok opencode].each do |name|
+      assert harnesses.fetch(name).fetch(field), "#{name}: the owner allowed best-effort isolation"
+    end
+    %w[agy grok].each do |name|
+      assert_includes harnesses.fetch(name).fetch("sources").fetch(field).fetch("note"),
+        "I want anti-gravity and grok to work", name
+    end
+    assert_match(/no flag turns off/i, harnesses.fetch("agy").fetch("sources").fetch(field).fetch("note"))
+    assert_match(/answered a plain prompt in one maintainer run on 2026-12-03, grok 1\.0\.100/i, harnesses.fetch("grok").fetch("sources").fetch(field).fetch("note"))
+  end
+
+  # Whether a reply's isolated invocation passes a flag meant to restrict
+  # the tool (FR-131): read-only flags, a read-only agent or plan mode. Only
+  # Antigravity's runs with full tools. The fact says what is passed, not
+  # that it holds; the orchestrator alias prefers a harness that sets it.
+  def test_reply_restricts_tools_is_explicit_and_sourced_to_the_isolated_invocation
+    field = "reply_restricts_tools"
+    harnesses.each do |name, descriptor|
+      assert_includes [ true, false ], descriptor[field], name
+      refute_empty meta_errors("harnesses", descriptor.except(field)), name
+      fact = descriptor.fetch("sources").fetch(field)
+      assert_match(%r{mac/Sources/LeverageRunner/Harnesses/}, fact.fetch("source"), name)
+      assert_match(/not verified/i, fact.fetch("note"), name)
+    end
+    assert_equal({ "agy" => false, "claude_code" => true, "codex" => true, "grok" => true, "opencode" => true },
+      harnesses.transform_values { |descriptor| descriptor.fetch(field) })
   end
 
   def test_a_file_is_named_after_what_it_describes
@@ -235,6 +300,22 @@ class ProvidersContractTest < Minitest::Test
   def test_a_cli_tool_harness_names_its_tool_and_no_other_does
     harnesses.each do |name, harness|
       assert_equal harness["runtime"] == "cli_tool", harness.key?("tool"), name
+    end
+  end
+
+  def test_installers_allow_the_vendors_bootstrap_download_hosts
+    { "claude_code" => "downloads.claude.ai", "codex" => "releases.openai.com" }.each do |harness, host|
+      assert_includes harnesses.fetch(harness).dig("tool", "installer", "allowed_hosts"), host
+    end
+  end
+
+  def test_a_script_installers_documentation_names_its_catalog_command
+    harnesses.each_value do |harness|
+      installer = harness.dig("tool", "installer")
+      next unless installer && installer["kind"] == "script"
+
+      command = "curl -fsSL #{installer.fetch('url')} | #{File.basename(installer.fetch('shell'))}"
+      assert_includes harness.dig("sources", "tool.installer", "note"), command
     end
   end
 

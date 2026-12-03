@@ -96,6 +96,10 @@ struct FlowContext: Sendable {
     let supportFolder: String
     /// What a failed tool run means for the account (HD-5).
     let interruption: Interruption
+    /// Where a mention reply's or a recommendation's run gets a new folder
+    /// of its own, outside the work root: the system's temporary folder
+    /// (FR-131, FR-139).
+    var isolatedRoot: URL = FileManager.default.temporaryDirectory
 
     /// What decides where a tool may be run.
     var places: WorkFolder.Places {

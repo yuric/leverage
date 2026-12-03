@@ -199,12 +199,17 @@ struct Harness {
     let workRoot: URL
     /// An existing folder a task's "Where the work is" can name.
     let existingWork: URL
+    /// Where a mention reply or a recommendation gets its own folder, two
+    /// levels down in the test's folder, so that a tool's `../..` stays in it.
+    let isolatedRoot: URL
 
     init() throws {
         api.script { $0.reportCost = { _, _, _ in Fixture.done(.reportCost) } }
         folder = try TemporaryFolder(prefix: "leverage-runner")
         workRoot = folder.path("work-root")
         existingWork = try folder.folder("pricing-page")
+        isolatedRoot = folder.path("isolated").appendingPathComponent("runs", isDirectory: true)
+        try FileManager.default.createDirectory(at: isolatedRoot, withIntermediateDirectories: true)
     }
 
     func loop(
@@ -214,7 +219,7 @@ struct Harness {
         RunnerLoop(
             role: role, api: api, driver: driver, workRoot: workRoot, home: folder.url.path,
             supportFolder: folder.path("support").path, timing: timing,
-            interruption: interruption, continuing: continuing, log: log)
+            interruption: interruption, continuing: continuing, isolatedRoot: isolatedRoot, log: log)
     }
 
     /// `GET /v1/next` answers `items` in order and then stops the loop.

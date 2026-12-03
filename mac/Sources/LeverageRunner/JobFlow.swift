@@ -123,7 +123,7 @@ extension JobToolRun {
             api: context.api, driver: context.driver, timing: context.timing, log: context.log,
             state: context.state, workRoot: context.workRoot, home: context.home,
             supportFolder: context.supportFolder,
-            interruption: context.interruption.withoutInPlaceRetries)
+            interruption: context.interruption.withoutInPlaceRetries, isolatedRoot: context.isolatedRoot)
         var tokens = 0
         var spend = Decimal(0)
         attempts: for attempt in 1...attempts {

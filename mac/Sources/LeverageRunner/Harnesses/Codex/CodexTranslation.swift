@@ -24,8 +24,18 @@ import LeverageKit
 /// no login; every limit and rate limit reply is invented, because none has
 /// been seen, among them the structured field `limit` with `window` and
 /// `resets_at` (seconds since 1970).
-struct CodexTranslation: HarnessTranslation {
+///
+/// A mention reply or a recommendation (FR-131) runs the check's arguments,
+/// `--sandbox read-only` and `--ephemeral` in the new folder: best-effort
+/// isolation, which the owner accepted on 2026-12-03. Its shell and the MCP
+/// servers in the account's configuration are not turned off; isolation is
+/// not verified.
+struct CodexTranslation: IsolatedHarnessTranslation {
     var usesOutputFile: Bool { true }
+
+    func isolatedArguments(_ input: TranslationInput) -> [String] {
+        arguments(input.with(purpose: .check))
+    }
 
     func arguments(_ input: TranslationInput) -> [String] {
         let sandbox = input.purpose == .build ? "workspace-write" : "read-only"

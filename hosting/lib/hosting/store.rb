@@ -96,6 +96,14 @@ module Hosting
          .select { |item| item["sk"] == "APP" }
     end
 
+    # The account's number of apps in the live state, counted on the
+    # by-account index when asked (AD-4), within timeout seconds; nil when
+    # the count did not finish in time. Nothing keeps a running count.
+    def live_app_count(account_id, timeout:)
+      @kv.count(:records, index: "by-account", key: { "gsi1pk" => "ACCOUNT##{account_id}" }, equals: { "state" => "live" },
+                          timeout: timeout)
+    end
+
     def all_apps
       @kv.scan(:records).select { |item| item["sk"] == "APP" }
     end

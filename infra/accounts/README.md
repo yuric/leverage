@@ -20,7 +20,7 @@ installation, inspect replacements before updating any stateful resource.
 | `leverage-accounts-registry` | [Registry](registry.yaml) | Retained ECR image repository with scanning and immutable tags. |
 | `leverage-accounts-certificate` | [Certificate](certificate.yaml) | DNS validation for the account host in the authoritative public zone. |
 | `leverage-accounts-data` | [Data](data.yaml) | Private subnets, isolated routes, security groups, generated secrets, the protected RDS instance and the retained profile image bucket. |
-| `leverage-accounts-production` | [Service](service.yaml) | Web and worker services, database bootstrap task, HTTPS listener, host rule, conditional DNS alias, the web task's optional Stripe configuration and, with Hosted apps, the hosting request backlog alarm. |
+| `leverage-accounts-production` | [Service](service.yaml) | Web and worker services, database bootstrap task, HTTPS listener, the HTTP listener that redirects to it, host rule, conditional DNS alias, the web task's optional Stripe configuration, and the [alarms](#alarms) with their encrypted topic. |
 
 1. Confirm `ageoflever.com` is an SES verified sender with successful DKIM and
    production access in us-east-1. The permitted From address is
@@ -33,8 +33,21 @@ installation, inspect replacements before updating any stateful resource.
    and deleting objects in the profile image bucket.
 3. Provision the registry and certificate. Build the accounts Dockerfile for
    `linux/arm64` from the reviewed commit, label it with the Git revision, and
-   tag it with the full commit SHA. Push to the dedicated ECR repository.
-   Record its immutable digest. Inspect scan findings for the ARM64 manifest.
+   tag it with the full commit SHA. For a release image, build with
+   `docker buildx build --pull --no-cache-filter base --platform linux/arm64`,
+   so the Debian package layer is fetched again and a cached one cannot
+   carry old versions; CI's test builds keep their cache. Push to the
+   dedicated ECR repository. Record its immutable digest and run
+   `dpkg-query -W libc6 libzstd1 login.defs passwd` in the image to see the
+   versions it holds. Inspect scan findings for the ARM64 manifest.
+   The Dockerfile upgrades `libc6`, `libc-bin`, `libzstd1`, `login.defs` and
+   `passwd` to the versions Debian currently offers; the pinned Ruby base
+   digest was the newest for its tag on 2026-12-03. The registry scan of the
+   next pushed image decides which findings remain. On that date Debian's
+   security tracker data showed these issues open for Debian 13, with no
+   fixed version, in `util-linux` (CVE-2026-78410,
+   CVE-2026-78409, CVE-2026-78408, CVE-2026-76642, CVE-2026-3184),
+   `shadow` (CVE-2024-56433) and `dpkg` (CVE-2026-91094), besides issues it rates unimportant. A rebuild leaves them until Debian ships a fix; investigate any other finding in those packages.
 4. Confirm the two private CIDRs and existing public subnet IDs in the templates
    are available in the designated VPC. Create the data stack with
    `PostgresVersion` set to a supported 17.x minor release orderable for
@@ -44,9 +57,12 @@ installation, inspect replacements before updating any stateful resource.
    protection. The generated passwords stay in Secrets Manager. Confirm the
    retained profile image bucket blocks public access and requires HTTPS.
 5. Create the service stack with the image digest, `DesiredCount=0`,
-   `Publish=false` and `EnableDownload=false`. ALB and tasks use existing public
-   subnets. The tasks' inbound port accepts the ALB security group. Public IPs
-   give tasks access to ECR, CloudWatch Logs, Secrets Manager, S3 and SES.
+   `Publish=false`, `EnableDownload=false` and `AlarmEmail` set to the
+   operator's address, which is never written in the repository. Confirm the
+   SNS subscription email that address receives; until then no alarm reaches
+   it. ALB and tasks use existing public subnets. The tasks' inbound port
+   accepts the ALB security group. Public IPs give tasks access to ECR,
+   CloudWatch Logs, Secrets Manager, S3 and SES.
 6. From the repository root, run these release tasks in order.
 
    ```sh
@@ -81,7 +97,48 @@ installation, inspect replacements before updating any stateful resource.
    Update the service stack after migration and promote the first admin as
    described below. Roll back the services to their previous digest if health
    fails. A database change incompatible with the previous version needs its
-   own migration and rollback plan.
+   own migration and rollback plan. A release that changes how billing rows
+   are written, and a rollback across one, follows
+   [Releases that change billing writes](#releases-that-change-billing-writes)
+   instead.
+
+## Alarms
+
+The service stack sends every alarm, and its return to OK, to the SNS topic
+`leverage-accounts-alarms`, encrypted with a KMS key of its own that lets
+CloudWatch in this account publish. The topic emails `AlarmEmail`, which
+must confirm its subscription. The availability alarms exist only while
+`DesiredCount=1`, so a stack at `DesiredCount=0` pages nobody about tasks
+it is not meant to run. Each alarm's description points here.
+
+| Alarm | Fires when | Missing data | What to do |
+| --- | --- | --- | --- |
+| `leverage-accounts-web-5xx` | The web task answered 5xx five times or more in five minutes. | No error: the count is published only when there is one. | Read the `web` log streams in `/leverage/accounts/production` for the exceptions. A database or Secrets Manager error points at the data stack; a new error after a release, at rolling back to the previous digest (step 9). |
+| `leverage-accounts-load-balancer-5xx` | The load balancer answered 5xx itself five times or more in five minutes: 503 with no healthy target, 502 or 504 when the task fails or times out. | No error. | Check the target's health and the web service's events and stopped tasks. Usually paired with the next two alarms. |
+| `leverage-accounts-no-healthy-target` | No web task has passed `/up` for three minutes. | Breaching: the load balancer reports nothing it can serve. | The site is down. Read the ECS service events and the stopped task's reason, then the `web` log streams. Roll back to the previous digest if a release caused it. |
+| `leverage-accounts-web-not-running` | The web service has run fewer tasks than desired for five minutes, counted as the sample count of its `CPUUtilization`. | Breaching: no running task reports at all. | Read the service events and the stopped reason (image pull, secret, out of memory). A deployment the circuit breaker rolled back also shows here. |
+| `leverage-accounts-worker-not-running` | The same, for the mail worker service. | Breaching. | As above, with the `worker` log streams. While it is down, account mail and hosting requests wait in the database. |
+| `leverage-accounts-worker-silent` | The worker has written no once-a-minute report for 15 minutes, counted by the metric filter `leverage-accounts-worker-reports` as `Leverage/Accounts` `WorkerReports`. | Breaching: silence is the failure. | The worker is stuck or cannot read the database, even if its task runs. Read the `worker` log streams, check the database in the data stack, and stop the task so ECS starts a new one. |
+| `leverage-accounts-mail-failing` | `Account mail delivery failed` was logged three times or more in 15 minutes, counted by the metric filter `leverage-accounts-mail-failures` as `Leverage/Accounts` `AccountMailFailures`. | No failure: the filter publishes only on a matching line. | The line names the error class. `AccessDenied` points at the worker role's SES permission (IAM bootstrap stack), a throttling or sending error at SES and the verified sender (step 1). Messages are retried with backoff up to every 15 minutes and never dropped. |
+| `leverage-accounts-hosting-request-backlog` | With Hosted apps on, see [Hosted apps](#hosted-apps). | Breaching. | See [Hosted apps](#hosted-apps). |
+
+The database belongs to the data stack, which has no alarms of its own; a
+database that cannot be reached shows here as web 5xx, an unhealthy target
+and a silent worker.
+
+## Plain HTTP
+
+The load balancer's security group admits port 80 for one listener, whose
+only action is a 301 to the same host, path and query over `https://`. No
+rule forwards from it, so nothing is served over HTTP. After a stack update,
+check it:
+
+```sh
+curl -sI http://accounts.ageoflever.com/up
+```
+
+It answers `301 Moved Permanently` with a `Location` of
+`https://accounts.ageoflever.com/up`.
 
 ## First admin
 
@@ -168,7 +225,9 @@ and never put a live key in a test.
    [billing handoff](../../docs/subscription/billing-handoff.md#owner-decisions-and-sandbox-acceptance).
 
 To turn billing off, update the stack with `EnableBilling=false`. Stored
-subscription rows stay.
+subscription rows stay. Do not do this once the service runs on a live
+key: without the key it reads as the sandbox, so a live subscription and
+a live open Checkout are out of its sight.
 
 Two more service stack parameters belong to billing, both empty by
 default:
@@ -208,6 +267,112 @@ existing subscriber can still change plans there, so point
 `StripePortalConfiguration` at a configuration without plan switching for
 as long as the pause must cover plan changes too.
 
+### Releases that change billing writes
+
+Step 9 of the provisioning order runs the previous release's web task
+beside the new one until the new one is healthy (`MinimumHealthyPercent`
+100). The release that adds `subscriptions.sync_version`,
+`checkout_requests` and `checkout_attempts.stripe_price_id` must not be
+deployed that way, and neither must a
+rollback from it to the release before. That earlier release saves
+whatever it read from Stripe without looking at what was written since,
+so its task, beside a new one, can put back a subscription state the new
+one has just replaced, such as active over a cancellation. Nothing in the
+database can stop that code, and it has no pause it honors:
+`EnableBilling=false` is not one, because without the Stripe key it
+reads as the sandbox, deletes an account that has a live Checkout open,
+and answers `none` for a live subscription, which the Mac app keeps as
+the truth. So for these two moves the account service is stopped: no
+task of one release runs while a task of the other does. Use the steps
+below for that release, for a rollback from it to a release before it,
+and for any later release whose notes say it changes how
+`subscriptions`, `checkout_attempts` or `checkout_requests` are written.
+Two releases that both have `sync_version` and `checkout_requests`
+deploy as in step 9.
+
+This is a full outage of the account service, of several minutes: three
+stack updates and the migration, or on a rollback three updates and the
+step that closes Checkout requests. The website, sign-in, account pages,
+the admin page and every billing call answer 503 from the load balancer,
+and account mail waits for the worker. A Mac that is signed in keeps working
+within its offline lease, and it keeps the subscription it last read,
+since a read that fails changes nothing on the Mac. Stripe gets 503 for
+its events and delivers each again. Nothing is lost: a payment made in
+that time is recorded when its event is delivered again. The
+availability alarms do not exist at `DesiredCount=0`;
+`leverage-accounts-load-balancer-5xx` may fire and clears afterwards.
+
+The check named in the steps is:
+
+```sh
+aws --profile "$AWS_PROFILE" --region us-east-1 ecs describe-services \
+  --cluster leverage-accounts-production \
+  --services leverage-accounts-web leverage-accounts-worker \
+  --query 'services[].[serviceName, length(deployments), runningCount]' --output text
+```
+
+To deploy:
+
+1. Update the service stack with `DesiredCount=0`, every other parameter
+   as it is, the image digest included. Wait for the update to complete.
+   Run the check: both services show `1 0`, one deployment and no running
+   task. Then wait one minute: a task that is stopping may still finish a
+   request until its stop timeout, which the template leaves at the
+   default of 30 seconds.
+2. Run `infra/accounts/run-job.sh migrate "$candidate_digest"` and then
+   `infra/accounts/run-job.sh check "$candidate_digest"`. The migrations
+   only add two columns and a table, which the previous release ignores.
+3. Update the service stack with the candidate digest and the count
+   still zero. Wait for the update to complete, and run the check: both
+   services show `1 0`. No task starts in this step. It makes the
+   candidate the only revision the services hold, so that nothing the
+   next step does can start the previous one.
+4. Update the service stack with `DesiredCount=1` and nothing else. Wait
+   for the update to complete. Run the check: both services show `1 1`.
+   Check `https://accounts.ageoflever.com/up`. If the new task fails its
+   health check, the update fails and the stack returns to step 3's
+   state, the candidate at zero: the ECS rollback the template enables
+   has only the candidate's deployment to return to, and CloudFormation
+   returns to the parameters of step 3. Run the check before anything
+   else: it must show `1 0`. Then repair the candidate and repeat from
+   step 2, or roll back with the steps below. Never go from here to the
+   previous digest in one update.
+5. In the Stripe dashboard, open the webhook endpoint's deliveries. Each
+   event that got a 503 is one Stripe delivers again by itself; resend it
+   now instead of waiting. Check that none is left failed.
+
+To roll back to a release from before `sync_version`:
+
+1. Update the service stack with `DesiredCount=0`, the digest as it is.
+   Wait, run the check (`1 0` for both), and wait one minute.
+2. Run `infra/accounts/run-job.sh close-checkout-requests`. It runs
+   `bin/rails accounts:close_checkout_requests` in this release's web
+   task, which is the one the stack still names. For every Checkout
+   request it asks Stripe for the Customer's sessions, expires the
+   request's session if there is one, and removes the request; it asks
+   Stripe to create nothing. It fails while a request is left: one made
+   or sent in the last five minutes, of which Stripe lists no session
+   yet, is kept until no create of it can still be running. Run it
+   again after five minutes. Go on only once it has succeeded: the
+   previous release reads no request, and would delete an account whose
+   request still has an open session in Stripe. The step needs the
+   Stripe key, so leave `EnableBilling` as it is.
+3. Update the service stack with the previous digest and the count still
+   zero. Wait, and run the check (`1 0` for both). Run no migration and
+   no `db:rollback`: the columns and the table stay, and the previous
+   release ignores them.
+4. Update the service stack with `DesiredCount=1` and nothing else. Wait,
+   and run the check (`1 1` for both). A failed start returns the stack
+   to step 3's state.
+5. Resend the failed events as in step 5 above.
+
+A rollback leaves purchases in flight like this. A Checkout whose page
+the owner has is an open attempt, which the previous release reopens,
+records and expires as it always did. No Checkout request is left: step
+2 closed each one, and its owner's open attempt with it, so that owner
+chooses the plan again
+([Checkout and subscription state](../../accounts/README.md#checkout-and-subscription-state)).
+
 Deleting a hosted account is refused while Stripe would still bill the
 account's subscription. Otherwise it expires any open Checkout Session in
 Stripe (refusing, retryably, if that fails), the account's billing rows go
@@ -235,11 +400,10 @@ wait in the database.
    outputs both roles' ARNs and the function's ARN.
 3. Make the hosting token signing key ([Hosting tokens](#hosting-tokens)).
    Update the service stack with `HostingAdminUrl`, `HostingAccountId`,
-   `HostingAppsDomain`, `HostingAbuseAddress`, `HostingAlarmEmail`,
+   `HostingAppsDomain`, `HostingAbuseAddress`,
    `HostingTokenKeySecretArn` and `HostingTokenKeyId`. The URL may keep
    the trailing `/` the function URL output has. The stack refuses the URL
-   without the next five. Confirm the alarm email's SNS
-   subscription. Wait for both services to stabilize.
+   without the next four. Wait for both services to stabilize.
 4. Open an account's profile under `/admin` and check that its Apps panel
    loads. Lock and unlock a test account and check that the worker
    delivers both states: the `hosting_requests` table empties.
@@ -251,7 +415,8 @@ after it. Once a minute the worker logs how long the oldest undelivered
 request has waited, and the metric filter
 `leverage-accounts-hosting-request-backlog` turns that line into
 `Leverage/Accounts` `HostingRequestOldestSeconds`. The alarm
-`leverage-accounts-hosting-request-backlog` emails `HostingAlarmEmail`
+`leverage-accounts-hosting-request-backlog` emails `AlarmEmail`
+([Alarms](#alarms))
 when a request has waited 30 minutes, or when the worker has written no
 report for 15 minutes, which includes a worker scaled to zero. Find the
 request with:

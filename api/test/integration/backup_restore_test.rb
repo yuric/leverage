@@ -169,6 +169,23 @@ class BackupRestoreTest < CommittingTestCase
     refute_match(/\bGRANT\b/, restored)
   end
 
+  test "a one-off dump (-once) restores, as bin/restore does, and passes the replay test" do
+    walk = Walk.new(seed: 909).run
+    walked = events_of(walk.workspace_id)
+
+    run = B.run!(folder: @folder, keep: 14, once: true)
+    path = File.join(@folder, run.file_name)
+
+    assert_match(/-once\.dump\z/, run.file_name)
+    assert BackupRun.exists?(file_name: run.file_name), "a one-off dump has its row, like any dump"
+    out, = capture_io { B.restore(path, target: target(@scratch), workspace_id: walk.workspace_id) }
+    assert_match(/workspace #{walk.workspace_id}: #{walked.size} events, replay ok, audit ok/, out)
+    on_database(@scratch) do
+      assert_equal without_xact_id(walked), without_xact_id(events_of(walk.workspace_id))
+      assert_empty Leverage::Replay.diff(walk.workspace_id)
+    end
+  end
+
   def psql!(database, statement)
     out, status = Open3.capture2e(tool_env, "psql", *tool_args, "--dbname", database, "--quiet", "--set",
       "ON_ERROR_STOP=1", "--command", statement)
