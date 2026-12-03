@@ -125,9 +125,9 @@
       "note": "A key from the environment needs no sign-in."
     },
     "tool.installer": {
-      "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/install#L24-L25",
-      "evidence": "unverified",
-      "note": "The repository's script fetches from opencode.ai and registry.npmjs.org (L179-L212) and installs to ~/.opencode/bin (L69). That the URL serves this file is not checked."
+      "source": "https://opencode.ai/product",
+      "evidence": "documented",
+      "note": "The current OpenCode Terminal instructions use `curl -fsSL https://opencode.ai/v2/install | bash`. A read-only macOS URLSession GET on 2026-12-02 returned the installer. The script installs to ~/.opencode/bin."
     },
     "tool.environment": {
       "source": "https://github.com/anomalyco/opencode/blob/133aa055681f01e07fc1f497df3fb66bee2b91bd/packages/cli/src/server-process.ts#L114-L140",

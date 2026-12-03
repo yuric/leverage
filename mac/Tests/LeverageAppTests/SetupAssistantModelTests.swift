@@ -208,6 +208,37 @@ struct SetupAssistantModelTests {
         #expect(keys.count == 2 && keys[0] != keys[1])
     }
 
+    @Test("setup resumes a timed-out Add after installing and shows the login")
+    func installedToolResumesSetup() async {
+        let rig = await AssistantRig.make()
+        let offer = InstallOffer(installable: true, what: "Claude Code", sourceURL: URL(string: "https://claude.ai/install.sh"))
+        let stopped = Fixtures.request(
+            helperRequestID, state: .failed,
+            progress: [Fixtures.progress(.toolInstalled, .failed, failure: .notInstalled, install: offer)],
+            result: Fixtures.finished(.failed, failing: [.init(check: .toolInstalled, passed: false, failure: .notInstalled)]))
+        scriptLogin(rig.owner, answers: [stopped, passing()], after: SetupFixtures.oneLogin)
+        let installID = UUID()
+        rig.owner.script { scripts in
+            let addStatus = scripts.helperRequest
+            scripts.helperRequest = { id, wait, changedAfter in
+                if id == installID {
+                    return Fixtures.request(installID, kind: .installTool, state: .finished, result: Fixtures.finished())
+                }
+                return try await addStatus(id, wait, changedAfter)
+            }
+            scripts.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: installID) }
+        }
+        rig.model.next()
+        rig.model.pick(.claude)
+        rig.model.attempt?.name = "Personal"
+        await rig.model.signIn()
+        #expect(rig.model.attempt?.installAsk?.manual?.copyLabel == .copyCommand)
+        await rig.model.install()
+        #expect(rig.model.attempt == nil)
+        #expect(rig.model.canContinue)
+        #expect(Fixtures.calls(rig.owner, .addCredential).count == 2)
+    }
+
     @Test("Cancel while the checks run goes back to the tiles, and a new pick starts a new attempt")
     func cancelSignIn() async {
         let rig = await AssistantRig.make()

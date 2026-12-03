@@ -153,6 +153,11 @@ The operator command records a candidate, installs the exact disk image on
 the designated physical test Mac, and checks Gatekeeper and first launch.
 For the installer beta, first launch must reach the hosted sign-in screen.
 Public signup has separate [acceptance criteria](first-public-release.md).
+During the beta rehearsal, make a read-only GET of each installer catalog
+URL and record the final HTTPS destination and status. Compare the
+destination against that harness's exact allow-list. Then rehearse the
+actual installer in a clean helper environment and record the executable
+location and version.
 Keep [CAIO available for the release rehearsal](mac-release-rehearsal.md). Run the same command after
 resolving a failed prerequisite.
 

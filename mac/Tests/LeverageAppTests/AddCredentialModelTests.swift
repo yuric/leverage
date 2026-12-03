@@ -423,16 +423,19 @@ struct AddCredentialModelTests {
         let install = installRequestID
         let waiting = Fixtures.request(
             add, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)], updated: 1)
+        let passed = passing()
         let reached = Locked(false)
+        let installWaits = Locked([Int?]())
         let api = owner(answers: [waiting])
         api.script {
-            $0.helperRequest = { id, _, _ in
+            $0.helperRequest = { id, wait, _ in
                 if id == install {
+                    installWaits.update { $0.append(wait) }
                     return reached.value
                         ? Fixtures.request(install, kind: .installTool, state: .finished, result: Fixtures.finished())
                         : Fixtures.request(install, kind: .installTool, state: .pickedUp)
                 }
-                return waiting
+                return reached.value ? passed : waiting
             }
             $0.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: install) }
         }
@@ -447,10 +450,15 @@ struct AddCredentialModelTests {
         #expect(!model.isInstalling)
         #expect(model.installFailure == "Leverage stopped waiting for the installer. Check its status to continue.")
         #expect(model.installButton == .installCheckStatus)
+        await addTask.value
+        #expect(model.canRetry)
         reached.value = true
         await model.install()
         #expect(model.installFailure == nil)
+        #expect(model.step == .done)
+        #expect(Fixtures.calls(api, .addCredential).count == 2)
         #expect(Fixtures.calls(api, .installTool).count == 1)
+        #expect(installWaits.value.last == 0)
         model.cancel()
         await addTask.value
     }
@@ -475,6 +483,81 @@ struct AddCredentialModelTests {
         manual.copy(to: board)
         #expect(manual.text == expected)
         #expect(board.string(forType: .string) == expected)
+        model.cancel()
+        await task.value
+    }
+
+    @Test("every catalog installer has a pinned documented manual command")
+    func manualInstallerCatalogCoverage() {
+        let expected: Set = [
+            "curl -fsSL https://claude.ai/install.sh | bash",
+            "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+            "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            "curl -fsSL https://opencode.ai/v2/install | bash",
+        ]
+        let manuals = (ProviderCatalog.entries + ProviderCatalog.tokenEntries).compactMap { entry in
+            entry.installer.value.map { AddCredentialModel.ManualInstall(installer: $0, executable: entry.toolName) }
+        }
+        #expect(Set(manuals.map(\.text)) == expected)
+        #expect(manuals.allSatisfy { $0.copyLabel == .copyCommand })
+    }
+
+    @Test("the clipboard command quotes URL metacharacters for zsh and sh without running the installer")
+    func manualCommandShellSyntax() async throws {
+        let url = try #require(URL(string: "https://download.example.invalid/install?channel=it's-safe&cpu=arm64"))
+        let installer = Installer(kind: .script(shell: "/bin/sh"), url: url, allowedHosts: ["download.example.invalid"])
+        let manual = AddCredentialModel.ManualInstall(installer: installer, executable: "tool")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        manual.copy(to: board)
+        let copied = try #require(board.string(forType: .string))
+        #expect(copied == "curl -fsSL 'https://download.example.invalid/install?channel=it'\\''s-safe&cpu=arm64' | sh")
+        for shell in ["/bin/zsh", "/bin/sh"] {
+            let status = try await Subprocess.run(.init(executable: shell, arguments: ["-n", "-c", copied],
+                environment: [:], timeLimit: .seconds(5)))
+            #expect(status.succeeded)
+        }
+    }
+
+    @Test("a final missing-tool result keeps manual install available and Retry checks again")
+    func manualInstallAfterAddDeadline() async throws {
+        let model = makeModel(owner(answers: [failing(.toolInstalled, .notInstalled, install: offer), passing()]))
+        await start(model)
+        await model.signIn()
+        #expect(model.canRetry)
+        #expect(model.installAsk?.manual?.copyLabel == .copyCommand)
+        await model.retry()
+        #expect(model.step == .done)
+        #expect(model.installAsk == nil)
+    }
+
+    @Test("the install outcome uses bounded copy for each failed stage", arguments: [
+        (HelperCheckFailure?.some(.rejected), CredentialsCopy.installAddressRejected),
+        (.unreachable, .installDownloadFailed), (.notInstalled, .installExecutableMissing),
+        (.noAnswer, .installVersionFailed), (.timedOut, .installExecutionTimedOut), (nil, .installExecutionFailed),
+    ])
+    func installResultCopy(failure: HelperCheckFailure?, expected: CredentialsCopy) async {
+        let install = installRequestID
+        let waiting = Fixtures.request(
+            requestID, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)], updated: 1)
+        let api = owner(answers: [waiting])
+        api.script {
+            $0.helperRequest = { id, _, _ in
+                if id == install {
+                    return Fixtures.request(install, kind: .installTool, state: .failed, result: Fixtures.finished(
+                        .failed, failing: [.init(check: .toolInstalled, passed: false, failure: failure)]))
+                }
+                return waiting
+            }
+            $0.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: install) }
+        }
+        let model = makeModel(api)
+        await start(model)
+        let task = Task { await model.signIn() }
+        #expect(await ShellFixtures.eventually { model.installAsk != nil })
+        await model.install()
+        #expect(model.installFailure == expected.text)
+        #expect(model.installAsk?.manual != nil)
         model.cancel()
         await task.value
     }
@@ -529,6 +612,8 @@ struct AddCredentialModelTests {
         defer { board.releaseGlobally() }
         manual.copy(to: board)
         #expect(manual == .archive(url, program: "tool", executable: "tool"))
+        #expect(manual.copyLabel.text == "Copy link")
+        #expect(manual.instructions.contains("Download and unpack the archive"))
         #expect(board.string(forType: .string) == url.absoluteString)
     }
 

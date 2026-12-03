@@ -142,6 +142,60 @@ struct ToolInstallerTests {
         #expect(HTTPSDownload.accepts(finalURL: allowed.url, for: allowed))
     }
 
+    @Test("the URLSession install delegate declines a 302 to an unlisted host before fetching it")
+    func refusesRedirectDuringFetch() throws {
+        let source = URL(string: "https://first-download.example.test/install.sh")!
+        let destination = URL(string: "https://blocked-download.example.test/install.sh")!
+        let installer = Installer(kind: .script(shell: "/bin/sh"), url: source, allowedHosts: ["first-download.example.test"])
+        let response = try #require(HTTPURLResponse(url: source, statusCode: 302,
+            httpVersion: "HTTP/1.1", headerFields: ["Location": destination.absoluteString]))
+        let delegate = InstallerRedirects(installer: installer)
+        let session = HTTPTransport.uncachedSession
+        let task = session.dataTask(with: source)
+        defer { task.cancel() } // Never started.
+        let decisions = Locked([URLRequest?]())
+        delegate.urlSession(session, task: task, willPerformHTTPRedirection: response,
+            newRequest: URLRequest(url: destination)) { proposed in decisions.update { $0.append(proposed) } }
+        #expect(decisions.value.count == 1)
+        #expect(decisions.value.first! == nil)
+        #expect(delegate.refused)
+    }
+
+    @Test("installer request results distinguish download address refusal and a network failure", arguments: [
+        (ToolInstaller.Failure.refusedAddress, HelperCheckFailure.rejected), (.unreachable, .unreachable),
+    ])
+    func installDownloadFailures(failure: ToolInstaller.Failure, expected: HelperCheckFailure) async throws {
+        let rig = try HelperRig()
+        let installer = ToolInstaller(settings: rig.settings, timings: fastTimings, fetch: { _, _ in throw failure })
+        let result = await installer.handle(helperRequest(.installTool, params: .init(provider: .claude)))
+        #expect(result.outcome == .failed)
+        #expect(result.checks == [.init(check: .toolInstalled, passed: false, failure: expected)])
+    }
+
+    @Test("a transport failure from URLSession is an unreachable installer")
+    func downloadNetworkError() async throws {
+        let rig = try HelperRig()
+        let installer = Installer(kind: .script(shell: "/bin/sh"),
+            url: URL(string: "https://offline-download.example.test/install.sh")!, allowedHosts: ["offline-download.example.test"])
+        let session = StubURLProtocol.session(host: "offline-download.example.test", answer: .failure(.notConnectedToInternet))
+        let download = HTTPSDownload(installer: installer, session: session)
+        await #expect(throws: ToolInstaller.Failure.unreachable) {
+            _ = try await download.fetch(installer.url, into: rig.folder.folder("downloads"))
+        }
+    }
+
+    @Test("an installer exceeding its execution limit reports timed out")
+    func installExecutionLimit() async throws {
+        let rig = try HelperRig()
+        let script = rig.folder.path("slow-installer.sh")
+        try Data("/bin/sleep 5\n".utf8).write(to: script)
+        var timings = fastTimings
+        timings.installLimit = .milliseconds(25)
+        let installer = ToolInstaller(settings: rig.settings, timings: timings, fetch: Downloads(file: script).fetch)
+        let result = await installer.handle(helperRequest(.installTool, params: .init(provider: .claude)))
+        #expect(result.checks == [.init(check: .toolInstalled, passed: false, failure: .timedOut)])
+    }
+
     @Test("an unapproved final URL is rejected even if its server answers 200")
     func rejectsFinalAddress() throws {
         let installer = try #require(claude.installer.value)
@@ -158,6 +212,10 @@ struct ToolInstallerTests {
         ("claude", "https://releases.openai.com/codex/install.sh", false),
         ("codex", "https://downloads.claude.ai/claude-code-releases/bootstrap.sh", false),
         ("codex", "https://elsewhere.example.test/install.sh", false),
+        ("codex", "http://releases.openai.com/codex/install.sh", false),
+        ("codex", "https://releases.openai.com.example.test/codex/install.sh", false),
+        ("claude", "http://downloads.claude.ai/install.sh", false),
+        ("claude", "https://cdn.downloads.claude.ai/install.sh", false),
     ])
     func catalogRedirect(provider: String, destination: String, permitted: Bool) throws {
         let installer = try #require(ProviderCatalog.entry(for: provider)?.installer.value)

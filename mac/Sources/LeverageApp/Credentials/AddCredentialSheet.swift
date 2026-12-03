@@ -303,8 +303,12 @@ struct CredentialInstallActions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let manual = ask.manual {
-                Text(verbatim: instructions(for: manual))
+                Text(verbatim: manual.instructions)
                     .font(.system(size: Tokens.FontSize.small))
+                if model.canRetry {
+                    Text(CredentialsCopy.manualRecheck.text)
+                        .font(.system(size: Tokens.FontSize.small))
+                }
                 Text(verbatim: manual.text)
                     .font(.system(size: Tokens.FontSize.small, design: .monospaced))
                     .textSelection(.enabled)
@@ -321,12 +325,13 @@ struct CredentialInstallActions: View {
                     }
                 }
                 if let manual = ask.manual {
-                    Button(copyLabel(for: manual).text) {
+                    Button(manual.copyLabel.text) {
                         manual.copy()
                         copied = true
                         copyCount += 1
                         AccessibilityNotification.Announcement(CredentialsCopy.installCopied.text).post()
                     }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
                     if copied {
                         Text(CredentialsCopy.installCopied.text)
                             .font(.system(size: Tokens.FontSize.small))
@@ -342,21 +347,6 @@ struct CredentialInstallActions: View {
             } catch {
                 // A new copy restarts the confirmation, or the panel closed.
             }
-        }
-    }
-
-    private func instructions(for manual: AddCredentialModel.ManualInstall) -> String {
-        switch manual {
-        case .command: CredentialsCopy.manualCommand.text
-        case .archive(_, let program, let executable):
-            CredentialsCopy.manualArchive.filled(["program": program, "executable": executable])
-        }
-    }
-
-    private func copyLabel(for manual: AddCredentialModel.ManualInstall) -> CredentialsCopy {
-        switch manual {
-        case .command: .copyCommand
-        case .archive: .copyLink
         }
     }
 }

@@ -33,8 +33,10 @@ enum CredentialsCopy: OwnerFacingCopy {
     case waitingSignIn, waitingGemini
     case installAsk, installCant, installButton, installing, installRechecking, installFailed, installRetry, installCheckStatus
     case installStillWaiting, installStatusUnavailable, installAddressRejected, installDownloadFailed
+    case installCheckingStatus, installQueued, installQueuedCheckStatus, installQueuedRetry, installPendingRetry
+    case installStatusRetry, installRequestMissing, installCantAfterFailure
     case installExecutableMissing, installVersionFailed, installExecutionFailed, installExecutionTimedOut
-    case manualCommand, manualArchive, copyCommand, copyLink, installCopied
+    case manualCommand, manualArchive, manualRecheck, copyCommand, copyLink, installCopied
 
     // One line for a check that failed.
     case failNotInstalled, failNotSignedIn, failNoAnswer, failRejected, failUnreachable, failTimedOut, failedGeneric
@@ -119,12 +121,20 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .waitingGemini: "Sign in to Antigravity on this Mac. Leverage continues on its own."
         case .installAsk: "{tool} is not installed. Leverage can install it from {source}."
         case .installCant: "Leverage can't install {tool} yet. Install it, and Leverage continues on its own."
+        case .installCantAfterFailure: "Install {tool} manually, then choose Retry to check it again."
         case .installButton: "Install"
         case .installing: "Installing {tool}…"
         case .installRechecking: "Checking for {tool}…"
         case .installFailed: "The install did not finish. Try again."
         case .installRetry: "Retry install"
         case .installCheckStatus: "Check install status"
+        case .installCheckingStatus: "Checking install status…"
+        case .installQueued: "Waiting for the helper to start the installer…"
+        case .installQueuedCheckStatus: "The helper hasn’t started the installer. Check its status or install manually."
+        case .installQueuedRetry: "The helper hasn’t started the installer. Restart Leverage or install manually."
+        case .installPendingRetry: "The installer hasn’t reported a result. Retry install checks for an active request before starting another."
+        case .installStatusRetry: "Leverage couldn’t read the install status. Retry install or use the manual command."
+        case .installRequestMissing: "The install request is no longer available. Retry install."
         case .installStillWaiting: "Leverage stopped waiting for the installer. Check its status to continue."
         case .installStatusUnavailable: "Leverage couldn’t check the installer. Check its status to try again."
         case .installAddressRejected: "Leverage refused the installer download address."
@@ -134,7 +144,8 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .installExecutionFailed: "The installer didn’t run successfully."
         case .installExecutionTimedOut: "The installer took too long to run."
         case .manualCommand: "Or paste this command into Terminal."
-        case .manualArchive: "Or unpack the archive, then put {program} in ~/.local/bin as {executable} and make it executable."
+        case .manualRecheck: "After installing, choose Retry to check the tool again."
+        case .manualArchive: "Download and unpack the archive, then put {program} in ~/.local/bin as {executable} and make it executable."
         case .copyCommand: "Copy command"
         case .copyLink: "Copy link"
         case .installCopied: "Copied"

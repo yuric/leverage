@@ -44,6 +44,26 @@ class CredentialsTest < ActionDispatch::IntegrationTest
     assert_equal 1, CredentialReading.where(credential_id: id).count
   end
 
+  test "installer execution and version failures round-trip without provider text" do
+    @helper = complete("issue_helper_token", body: { "name" => "Made-up helper" }).fetch("helper_token")
+    [nil, "no_answer"].each do |failure|
+      id = complete("install_tool", ids: { "provider" => "codex" },
+        body: { "confirmed" => true }).fetch("helper_request_id")
+      assert_equal id, pickup("install_tool").fetch("id")
+      result = { "outcome" => "failed", "tool_version" => nil, "plan" => nil, "account_email" => nil,
+                 "checks" => [ { "check" => "tool_installed", "passed" => false, "failure" => failure } ] }
+      key = new_key("installer-execution-failed")
+      complete("report_request_result", token: @helper, ids: id_path(id), key: key, body: { "result" => result })
+      call("get_helper_request", token: @owner, ids: id_path(id))
+      assert_response :ok
+      assert_response_matches_contract
+      request = response.parsed_body.fetch("request")
+      assert_equal "failed", request.fetch("state")
+      assert_equal result, request.fetch("result")
+      assert_empty events(key)
+    end
+  end
+
   test "credential changes go through all three interfaces and the log replays and passes its audit" do
     @helper = complete("issue_helper_token", body: { "name" => "Made-up helper" }).fetch("helper_token")
     spare = add_account("Spare login", "claude")

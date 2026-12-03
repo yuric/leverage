@@ -27,6 +27,28 @@ class InstallToolTest < ActiveSupport::TestCase
     assert_raises(T::Invalid) { owner_command("install_tool", { "provider" => "made_up", "confirmed" => true }) }
   end
 
+  test "new install commands reuse the same unfinished harness across sheets and providers" do
+    first = assert_completed(owner_command("install_tool", { "provider" => "openai_api", "confirmed" => true }))
+    request = HelperRequest.find(first.result.fetch("helper_request_id"))
+    request.update!(state: "picked_up", picked_up_at: request.requested_at)
+    again = assert_completed(owner_command("install_tool", { "provider" => "claude_api", "confirmed" => true }))
+
+    assert_equal request.id, again.result.fetch("helper_request_id")
+    other = assert_completed(owner_command("install_tool", { "provider" => "codex", "confirmed" => true }))
+    refute_equal request.id, other.result.fetch("helper_request_id")
+  end
+
+  test "an explicit install retry replaces an abandoned pickup after its execution window" do
+    first = assert_completed(owner_command("install_tool", { "provider" => "codex", "confirmed" => true }))
+    request = HelperRequest.find(first.result.fetch("helper_request_id"))
+    request.update!(state: "picked_up", requested_at: 16.minutes.ago, picked_up_at: 16.minutes.ago)
+
+    retry_result = assert_completed(owner_command("install_tool", { "provider" => "codex", "confirmed" => true }))
+    refute_equal request.id, retry_result.result.fetch("helper_request_id")
+    assert_equal "failed", request.reload.state
+    assert_equal "failed", request.result.fetch("outcome")
+  end
+
   test "an install the owner did not confirm is invalid" do
     assert_raises(T::Invalid) { owner_command("install_tool", { "provider" => "codex", "confirmed" => false }) }
   end

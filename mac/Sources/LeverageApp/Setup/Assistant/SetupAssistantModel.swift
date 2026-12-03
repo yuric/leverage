@@ -239,7 +239,9 @@ final class SetupAssistantModel {
     }
 
     func install() async {
-        await attempt?.install()
+        guard let attempt else { return }
+        await attempt.install()
+        await settle(attempt)
     }
 
     /// Cancel: stop following the checks, back to the tiles.

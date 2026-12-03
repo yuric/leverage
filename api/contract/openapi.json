@@ -7669,6 +7669,7 @@
       "post": {
         "operationId": "install_tool",
         "summary": "Installs a provider's tool, after the owner confirms what and from where.",
+        "description": "Queues an install after owner confirmation, or returns the unfinished install for the same harness. An explicit retry replaces an install pickup older than 15 minutes. The result holds helper_request_id.",
         "tags": [
           "owner"
         ],
