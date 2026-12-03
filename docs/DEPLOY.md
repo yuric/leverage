@@ -172,9 +172,12 @@ verify and resumes. It reports the release complete and does nothing more
 only when the tag still names the source commit the finished run
 verified, the release still has the ID and asset digests that run
 recorded, and `scripts/mac_release_channel.py status` shows that build
-served with no switch pending. A rerun of a withdrawn build stops, says
-so, and moves its `in-flight.json` aside as
-`in-flight-withdrawn-<tag>.json`, so the next run selects current `main`.
+served with no switch pending; a finished run records completion only on
+that same read. A run whose tag has a withdrawn build stops before it
+stages or downloads anything, even when the installer or the whole release
+was removed, says so, and, with no switch pending, moves its
+`in-flight.json` aside as `in-flight-withdrawn-<tag>.json`, so the next run
+selects current `main`.
 
 Before it saves any checkpoint or creates a tag, the command runs
 `scripts/check_migration_versions.py --history` on the source commit. A
@@ -187,7 +190,8 @@ step adds migrations only above the newest migration before it, however
 many it adds. A migration file on `main` keeps its path and version. The
 one exception is a late file that repeats a version another file already
 holds. No database can have run it, so it is renamed above the newest, and
-the file that held the version first keeps it. CI applies the rules to a
+the file that held the version first keeps it. Once one file alone holds
+the version, that file keeps it too. CI applies the rules to a
 pull request's change as one more step on top of its base
 (`--base 'HEAD^1'`), and to the whole history on every push to `main`
 (`--history HEAD`), as the release does.

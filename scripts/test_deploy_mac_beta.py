@@ -1,5 +1,6 @@
 """Exercise the ordering of the public beta gates with isolated release fixtures."""
 import contextlib
+import copy
 import hashlib
 import io
 import json
@@ -43,19 +44,26 @@ class MacBetaReleaseTest(unittest.TestCase):
                  anonymous=FEED, invalid_revision=False, changed_asset=False, bad_starter=False,
                  missing_release=False, corrupt_remote=False, wrong_sidecar=False, lost_checkpoint=False,
                  receipt=None, record=None, channel=None, state=None, say=None, fails=None,
-                 drop_feed_after=None, replace_receipt_after=None):
+                 drop_feed_after=None, replace_receipt_after=None, channel_after=None, withdraw_after=None,
+                 remove_dmg=False):
         """Run deploy() on fixtures. `receipt` and `record` are a public receipt and a
         completion record left by an earlier run; `channel` is what the release channel's
         status command prints; `state` reuses a release state folder across runs.
-        `replace_receipt_after` names the step after which the release's build.json is replaced."""
+        `replace_receipt_after` names the step after which the release's build.json is replaced.
+        After `promote` the channel serves this build, or reads `channel_after`; after the step
+        `withdraw_after` names, the channel has withdrawn it. `remove_dmg` takes the installer off
+        the release."""
         events = []
-        channel = channel or dict(active=None, pending=None, builds={})
+        channel = copy.deepcopy(channel) if channel else dict(active=None, pending=None, builds={})
+        channel.setdefault("tags", {key: TAG for key in channel["builds"]})
         refs = f"{SHA}\trefs/tags/{TAG}"
         assets = [asset(name, data, index + 20) for index, (name, data) in enumerate(BASE_FILES.items())]
         if wrong_sidecar:
             assets[-1]["digest"] = "sha256:" + "f" * 64
         if existing_feed:
             assets.append(asset(APPCAST, FEED, 99))
+        if remove_dmg:
+            assets[:] = [item for item in assets if item["name"] != DMG]
         if starter:
             assets.append(dict(name=APPCAST, id=98, state="starter", digest=None,
                                size=4 if bad_starter else 0, label=None))
@@ -165,6 +173,13 @@ class MacBetaReleaseTest(unittest.TestCase):
             if event == replace_receipt_after:
                 receipt_asset = next(item for item in assets if item["name"] == "build.json")
                 receipt_asset.update(asset("build.json", RECEIPT + b" ", receipt_asset["id"]))
+            if event == "promote":
+                channel.update(copy.deepcopy(channel_after) if channel_after else dict(
+                    active=dict(id=BUILD, tag=TAG, sha256=DIGEST), pending=None,
+                    builds=dict(channel["builds"], **{BUILD: "approved"}), tags=dict(channel["tags"], **{BUILD: TAG})))
+            if event == withdraw_after:
+                channel["builds"][BUILD] = "withdrawn"
+                channel["tags"][BUILD] = TAG
             if event == stop:
                 raise ValueError("fixture failure")
 
@@ -203,7 +218,8 @@ class MacBetaReleaseTest(unittest.TestCase):
         return events
 
     def test_full_rehearsal_precedes_public_release_and_promotion(self):
-        self.assertEqual(["migration-history", "init", "download", "status", "candidate", "CAIO-stage", "publish", "anonymous", "buttons", "promote", "CAIO-public"],
+        self.assertEqual(["migration-history", "init", "status", "download", "status", "candidate", "CAIO-stage",
+                          "publish", "anonymous", "buttons", "promote", "CAIO-public", "status"],
                          self.exercise())
 
     def test_interrupted_draft_cleanup_finishes_before_rehearsal(self):
@@ -279,7 +295,7 @@ class MacBetaReleaseTest(unittest.TestCase):
                 require(SHA)
 
     def test_artifact_mismatch_or_caio_failure_stops_before_publish(self):
-        self.assertEqual(["migration-history", "init", "download"], self.exercise(wrong_bytes=True))
+        self.assertEqual(["migration-history", "init", "status", "download"], self.exercise(wrong_bytes=True))
         self.assertNotIn("publish", self.exercise(stop="CAIO-stage"))
 
     def test_anonymous_mismatch_stops_before_promotion(self):
@@ -292,7 +308,8 @@ class MacBetaReleaseTest(unittest.TestCase):
         return dict(dict(tag=TAG, source_commit=SHA, build_id=BUILD, sha256=DIGEST, release_id=13,
                          source_revision=100, assets=assets), **changes)
 
-    ACTIVE = dict(active=dict(id=BUILD, tag=TAG, sha256=DIGEST), pending=None, builds={BUILD: "approved"})
+    ACTIVE = dict(active=dict(id=BUILD, tag=TAG, sha256=DIGEST), pending=None, builds={BUILD: "approved"},
+                  tags={BUILD: TAG})
 
     def test_a_finished_release_writes_its_record_and_a_rerun_skips_every_step(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -364,7 +381,7 @@ class MacBetaReleaseTest(unittest.TestCase):
 
     def test_a_withdrawn_release_is_reported_and_frees_the_next_run(self):
         # Second review, finding 4: the checkpoint is archived, so main can move on.
-        withdrawn = dict(active=None, pending=None, builds={BUILD: "withdrawn"})
+        withdrawn = dict(active=None, pending=None, builds={BUILD: "withdrawn"}, tags={BUILD: TAG})
         with tempfile.TemporaryDirectory() as tmp:
             said = []
             events = self.exercise(stamped=True, existing_feed=True, published=True, record=self.finished(),
@@ -380,7 +397,7 @@ class MacBetaReleaseTest(unittest.TestCase):
                 self.assertEqual("c" * 40, select())
 
     def test_a_withdrawal_with_a_switch_pending_keeps_the_checkpoint(self):
-        withdrawn = dict(active=None, pending="promote", builds={BUILD: "withdrawn"})
+        withdrawn = dict(active=None, pending="promote", builds={BUILD: "withdrawn"}, tags={BUILD: TAG})
         with tempfile.TemporaryDirectory() as tmp:
             self.exercise(stamped=True, existing_feed=True, published=True, record=self.finished(),
                           channel=withdrawn, fails=True, state=tmp)
@@ -439,29 +456,57 @@ class MacBetaReleaseTest(unittest.TestCase):
         self.assertEqual({name: hashlib.sha256(data).hexdigest() for name, data in BASE_FILES.items()},
                          record["assets"])
 
-    # Third review, finding 6: a withdrawal is found by the build ID, with or without a record.
-    WITHDRAWN = dict(active=None, pending=None, builds={BUILD: "withdrawn"})
+    # Third review, finding 6, and fourth review, finding 5: a withdrawal is found by the tag
+    # before anything is staged or required of the release, with or without a record.
+    WITHDRAWN = dict(active=None, pending=None, builds={BUILD: "withdrawn"}, tags={BUILD: TAG})
+    STOPPED = f"Release {TAG} was withdrawn from the release channel. Release a newer main commit instead."
 
-    def test_a_build_withdrawn_after_an_interrupted_promotion_stops_before_registration(self):
+    def test_a_withdrawn_release_stops_before_staging_and_frees_the_next_run(self):
         for options in (dict(stamped=True, existing_feed=True, published=True), dict(published=True),
-                        dict(stamped=True), dict()):
+                        dict(stamped=True), dict(), dict(published=True, remove_dmg=True),
+                        dict(stamped=True, existing_feed=True, published=True, remove_dmg=True),
+                        dict(missing_release=True)):
             with tempfile.TemporaryDirectory() as tmp, self.subTest(**options):
                 said = []
                 events = self.exercise(channel=self.WITHDRAWN, fails=True, say=said, state=tmp, **options)
-                self.assertEqual([f"Release {TAG} was withdrawn from the release channel. "
-                                  "Release a newer main commit instead."], said)
-                self.assertEqual(["migration-history", "init", "download", "status"],
-                                 [event for event in events if event != "finish-staging"])
+                self.assertEqual([self.STOPPED], said)
+                self.assertEqual(["migration-history", "init", "status"], events)
                 self.assertFalse((Path(tmp) / "in-flight.json").exists())
-                self.assertEqual(dict(commit=SHA, tag=TAG, build_id=BUILD, sha256=DIGEST),
+                self.assertEqual(dict(commit=SHA, tag=TAG),
                                  json.loads((Path(tmp) / f"in-flight-withdrawn-{TAG}.json").read_text()))
 
-    def test_a_build_withdrawn_with_a_switch_pending_keeps_the_checkpoint_at_registration(self):
+    def test_a_build_withdrawn_during_the_run_stops_before_registration(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.exercise(stamped=True, existing_feed=True, published=True, channel=dict(self.WITHDRAWN, pending="abort"),
-                          fails=True, state=tmp)
+            said = []
+            events = self.exercise(stamped=True, existing_feed=True, published=True, withdraw_after="download",
+                                   fails=True, say=said, state=tmp)
+            self.assertEqual([self.STOPPED], said)
+            self.assertEqual(["migration-history", "init", "status", "download", "status"], events)
             self.assertEqual(dict(commit=SHA, tag=TAG, build_id=BUILD, sha256=DIGEST),
-                             json.loads((Path(tmp) / "in-flight.json").read_text()))
+                             json.loads((Path(tmp) / f"in-flight-withdrawn-{TAG}.json").read_text()))
+
+    def test_a_withdrawal_with_a_switch_pending_keeps_the_checkpoint_before_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.exercise(published=True, remove_dmg=True, channel=dict(self.WITHDRAWN, pending="abort"),
+                          fails=True, state=tmp)
+            self.assertEqual(dict(commit=SHA, tag=TAG), json.loads((Path(tmp) / "in-flight.json").read_text()))
+
+    # Fourth review, finding 4: completion needs the channel serving the build, no switch pending.
+    def test_no_completion_is_recorded_unless_the_channel_serves_the_build_with_no_switch_pending(self):
+        ours = dict(id=BUILD, tag=TAG, sha256=DIGEST)
+        other = dict(id="00000000-0000-4000-8000-000000000009", tag="v0.1.0-beta.1", sha256="1" * 64)
+        for after in (dict(active=ours, pending="withdraw", builds={BUILD: "approved"}, tags={BUILD: TAG}),
+                      dict(active=other, pending=None, builds={BUILD: "approved"}, tags={BUILD: TAG}),
+                      dict(active=None, pending=None, builds={BUILD: "approved"}, tags={BUILD: TAG})):
+            for stamped in (True, False):
+                with tempfile.TemporaryDirectory() as tmp, self.subTest(after=after, stamped=stamped):
+                    said = []
+                    events = self.exercise(stamped=stamped, channel_after=after, fails=True, say=said, state=tmp)
+                    self.assertEqual(["The release channel does not serve the verified build with no switch "
+                                      "pending; no completion recorded."], said)
+                    self.assertEqual(["promote", "CAIO-public", "status"], events[-3:])
+                    self.assertEqual([], list(Path(tmp).glob("*-complete.json")))
+                    self.assertTrue((Path(tmp) / "in-flight.json").exists())
 
     # Third review, finding 4: only a checkpoint with a tag pins the next run.
     def start(self, tmp, main, child_fails):
@@ -519,7 +564,7 @@ class MacBetaReleaseTest(unittest.TestCase):
         published = dict(assets=[*files, feed], databaseId=13, isDraft=False, isPrerelease=True)
         stray = dict(name="stray.dmg", state="uploaded", digest="sha256:" + "e" * 64)
         changed = dict(feed, digest="sha256:" + "0" * 64)
-        withdrawn = dict(active=None, pending=None, builds={BUILD: "withdrawn"})
+        withdrawn = dict(active=None, pending=None, builds={BUILD: "withdrawn"}, tags={BUILD: TAG})
         other = dict(self.ACTIVE, active=dict(id="00000000-0000-4000-8000-000000000009", tag=TAG, sha256=DIGEST))
         rows = (
             (None, SHA, self.finished(), self.ACTIVE, "none"),

@@ -329,12 +329,8 @@ def last_verified_step(tag, commit, info, channel_status, state=None):
     record = completion_record(tag, commit, info, state)
     if record is None:
         return "release published"
-    channel = stop_if_withdrawn(tag, record["build_id"], channel_status)
-    active = channel["active"] or {}
-    if channel["pending"] or (active.get("id"), active.get("tag"), active.get("sha256")) != (
-            record["build_id"], tag, record["sha256"]):
-        return "release published"
-    return None
+    channel = stop_if_withdrawn(tag, channel_status, record["build_id"])
+    return None if serves(channel, record["build_id"], tag, record["sha256"]) else "release published"
 
 
 class Withdrawn(ValueError):
@@ -345,13 +341,24 @@ class Withdrawn(ValueError):
         self.pending = pending
 
 
-def stop_if_withdrawn(tag, build, channel_status):
-    """Read the release channel; stop if it has withdrawn this build. Returns the status."""
+def stop_if_withdrawn(tag, channel_status, build=None):
+    """Read the release channel; stop if it has withdrawn this build or any build of this tag.
+
+    The tag finds a withdrawal before the build is known, for example when the withdrawn
+    installer was taken off the release. Returns the status.
+    """
     channel = channel_status()
-    if channel["builds"].get(build) == "withdrawn":
+    if channel["builds"].get(build) == "withdrawn" or any(
+            channel["builds"].get(key) == "withdrawn" for key, named in channel["tags"].items() if named == tag):
         raise Withdrawn(f"Release {tag} was withdrawn from the release channel. "
                         "Release a newer main commit instead.", pending=bool(channel["pending"]))
     return channel
+
+
+def serves(channel, build, tag, digest):
+    """The channel serves exactly this build, tag and digest, with no switch pending."""
+    active = channel["active"] or {}
+    return not channel["pending"] and (active.get("id"), active.get("tag"), active.get("sha256")) == (build, tag, digest)
 
 
 def archive_checkpoint(commit, tag):
@@ -416,6 +423,9 @@ def resume(tag, version, commit, info, channel):
         print(f"release {tag} is complete", flush=True)
         return
     print(f"release {tag} is not complete; last verified step: {step}", flush=True)
+    # Before anything is staged or required of the release: a withdrawn release may have
+    # lost its installer, or the whole release, and must free the next run.
+    stop_if_withdrawn(tag, status)
     names = {asset["name"] for asset in info["assets"]} if info else set()
     if names not in (BASE_ASSETS, APPCAST_ASSETS):
         if info and not info["isDraft"]:
@@ -431,7 +441,7 @@ def resume(tag, version, commit, info, channel):
         checkpoint(commit=commit, tag=tag, build_id=build, sha256=digest)
         # Before registering the candidate: a run interrupted after promotion, with no
         # completion record, may meet a build the channel has since withdrawn.
-        stop_if_withdrawn(tag, build, status)
+        stop_if_withdrawn(tag, status, build)
         # Every staged file the release must keep, legacy or stamped, by digest.
         base_hashes = {DMG: digest, "build.json": hashlib.sha256((folder / "build.json").read_bytes()).hexdigest(),
                        "SHA256SUMS": hashlib.sha256(f"{digest}  {DMG}\n".encode()).hexdigest()}
@@ -479,6 +489,11 @@ def resume(tag, version, commit, info, channel):
         if draft or (verified != signed_assets if revision is not None else
                      {name: checksum for name, (_, checksum) in verified.items()} != base_hashes):
             raise ValueError("The published release differs from the verified assets; no completion recorded.")
+        # As the rerun's completion test: a withdrawal may have reserved the switch while the
+        # public downloads still served this build.
+        if not serves(stop_if_withdrawn(tag, status, build), build, tag, digest):
+            raise ValueError("The release channel does not serve the verified build with no switch pending; "
+                             "no completion recorded.")
         record = dict(tag=tag, source_commit=commit, build_id=build, sha256=digest, release_id=final["databaseId"],
                       source_revision=revision, assets={name: checksum for name, (_, checksum) in verified.items()})
         (STATE / f"{build}-complete.json").write_text(json.dumps(record, indent=2) + "\n")

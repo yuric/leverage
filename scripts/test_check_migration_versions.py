@@ -14,6 +14,7 @@ Usage: python3 -I scripts/test_check_migration_versions.py [-v]
 Standard library and git only; exits 0 when every case behaves as expected.
 """
 
+import ast
 import re
 import subprocess
 import sys
@@ -509,6 +510,79 @@ class MigrationVersionsTest(unittest.TestCase):
     def test_the_pull_request_check_on_the_repository_passes(self):
         code, out = check(ROOT, "--base", "HEAD")
         self.assertEqual(0, code, out)
+
+    # Fourth review, finding 1: the rename allowance ends once a version has one holder.
+    def test_a_repaired_repeat_cannot_be_renumbered_again(self):
+        for together in (True, False):
+            repo = Repository(self)
+            repo.add(API, "20260102000000_a")
+            if not together:
+                repo.commit("a")
+            repo.add(API, "20260102000000_b")
+            repo.commit("b")
+            repo.move(f"{API}/20260102000000_b.rb", f"{API}/20260103000000_b.rb")
+            repo.commit("repair: 102 and 103")
+            self.assertEqual((0, []), problems(repo.root, "--history", "HEAD"), together)
+            repo.branch()
+            repo.move(f"{API}/20260102000000_a.rb", f"{API}/20260104000000_a.rb")
+            repo.commit("renumber the survivor")
+            self.assertEqual((1, [f"{API}: 20260102000000_a.rb was removed or renumbered in this change; a database "
+                                  "that ran version 20260102000000 would not recognize the schema; restore it"]),
+                             problems(repo.root, "--base", "main"), together)
+            renumbered = repo.land("topic", "renumber the survivor")
+            self.assertEqual((1, [f"{API}: 20260102000000_a.rb was removed or renumbered in {renumbered[:8]}; a "
+                                  "database that ran version 20260102000000 would not recognize the schema; review "
+                                  f"it and add ('{API}/20260102000000_a.rb', '{renumbered}') to ACCEPTED_STEPS"]),
+                             problems(repo.root, "--history", "HEAD"), together)
+
+    # Fourth review, finding 6: paths git would quote are read whole.
+    def test_a_late_migration_in_a_non_ascii_subfolder_is_judged(self):
+        repo = Repository(self)
+        repo.add(API, "20260102000000_newer")
+        repo.commit("newer")
+        repo.branch()
+        repo.add(f"{API}/café", "20260101500000_backfill")
+        repo.commit("late, in a folder git quotes")
+        late = f"{API}: 20260101500000_backfill.rb arrived in {{}} at or below 20260102000000, the newest migration before it{{}}"
+        self.assertEqual((1, [late.format("this change", "; give it a version above 20260102000000")]),
+                         problems(repo.root, "--base", "main"))
+        landed = repo.land("topic", "late")
+        self.assertEqual((1, [late.format(landed[:8], "; a database built from main may have run it, so do not "
+                                          "renumber it: review it and add "
+                                          f"('{API}/café/20260101500000_backfill.rb', '{landed}') to ACCEPTED_STEPS")]),
+                         problems(repo.root, "--history", "HEAD"))
+        repo.add(f"{API}/café", "20260101500000_again")
+        self.assertEqual((1, [f"{API}: version 20260101500000 is used by both 20260101500000_again.rb and "
+                              "20260101500000_backfill.rb"]), problems(repo.root))
+
+    # Fourth review, finding 7: a Ruby file without a version is not a migration.
+    def test_an_unnumbered_ruby_file_beside_the_migrations_is_ignored(self):
+        repo = Repository(self)
+        repo.add(API, "helpers")
+        repo.add(f"{API}/support", "shared")
+        repo.add(API, "20260102000000_second")
+        repo.commit("helpers")
+        for args in ((), ("--history", "HEAD"), ("--base", "HEAD~1")):
+            self.assertEqual((0, []), problems(repo.root, *args), args)
+
+    # Fourth review, finding 2: the release starts these with the Mac's own python3.
+    RELEASE_SCRIPTS = ("check_migration_versions.py", "deploy_mac_beta.py", "mac_release_channel.py",
+                       "sparkle_appcast.py", "source_revision.py")
+
+    def test_the_release_scripts_parse_as_python_3_9(self):
+        for name in self.RELEASE_SCRIPTS:
+            ast.parse((HERE / name).read_text(), filename=name, feature_version=(3, 9))
+        # PEP 604 unions in annotations parse as 3.9 but fail there at run time unless postponed.
+        tree = ast.parse(SCRIPT.read_text())
+        self.assertTrue(any(isinstance(node, ast.ImportFrom) and node.module == "__future__"
+                            and any(alias.name == "annotations" for alias in node.names) for node in tree.body))
+
+    @unittest.skipUnless(Path("/usr/bin/python3").exists(), "no /usr/bin/python3 on this machine")
+    def test_the_check_starts_under_the_systems_python(self):
+        result = subprocess.run(["/usr/bin/python3", "-I", str(SCRIPT), "--help"],
+                                capture_output=True, text=True, check=False, timeout=60)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue(result.stdout.startswith("usage: check_migration_versions.py"), result.stdout)
 
     def test_unknown_base_fails(self):
         repo = Repository(self)

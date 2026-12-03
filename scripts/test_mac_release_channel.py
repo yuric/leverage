@@ -304,13 +304,14 @@ class ReleaseTest(unittest.TestCase):
                 channel.run(store, "status")
             return json.loads(out.getvalue())
 
-        self.assertEqual(dict(active=None, pending=None, builds={}), read_status(ChannelFixture()))
+        self.assertEqual(dict(active=None, pending=None, builds={}, tags={}), read_status(ChannelFixture()))
         self.change("candidate", ONE)
         self.change("promote", ONE)
         self.change("candidate", TWO)
         before = copy.deepcopy(self.store.record)
         served = dict(id=ONE, tag=ASSETS[ONE][0], sha256=digest(ASSETS[ONE][1]))
-        self.assertEqual(dict(active=served, pending=None, builds={ONE: "approved", TWO: "candidate"}),
+        self.assertEqual(dict(active=served, pending=None, builds={ONE: "approved", TWO: "candidate"},
+                              tags={ONE: ASSETS[ONE][0], TWO: ASSETS[TWO][0]}),
                          read_status(self.store))
         self.assertEqual(before, self.store.record)
         self.store.interrupt_on = channel.DOWNLOAD
@@ -321,7 +322,8 @@ class ReleaseTest(unittest.TestCase):
         self.store.interrupt_on = None
         self.change("promote", TWO)
         channel.run(self.store, "withdraw", TWO, replacement=ONE)
-        self.assertEqual(dict(active=served, pending=None, builds={ONE: "approved", TWO: "withdrawn"}),
+        self.assertEqual(dict(active=served, pending=None, builds={ONE: "approved", TWO: "withdrawn"},
+                              tags={ONE: ASSETS[ONE][0], TWO: ASSETS[TWO][0]}),
                          read_status(self.store))
 
     def test_wait_checks_both_domains_and_rejects_html_in_place_of_download(self):

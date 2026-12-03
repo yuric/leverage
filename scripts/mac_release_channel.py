@@ -230,7 +230,7 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None, source_re
         print("null")
         return
     if catalog is None and action == "status":
-        print(json.dumps(dict(active=None, pending=None, builds={})))
+        print(json.dumps(dict(active=None, pending=None, builds={}, tags={})))
         return
     if catalog is None:
         raise ValueError("Initialize the release channel first")
@@ -250,7 +250,8 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None, source_re
         served = rows.get(active)
         print(json.dumps(dict(active={field: served[field] for field in ("id", "tag", "sha256")} if served else None,
                               pending=pending["action"] if pending else None,
-                              builds={key: row["status"] for key, row in rows.items()})))
+                              builds={key: row["status"] for key, row in rows.items()},
+                              tags={key: row["tag"] for key, row in rows.items()})))
         return
     if action == "init":
         if pending:
