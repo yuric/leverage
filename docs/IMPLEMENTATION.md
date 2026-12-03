@@ -2961,6 +2961,19 @@ skeleton's pull request description, as rule AR-004 asks.
     - **Keep the sentence** (chosen, smallest to reverse).
     - **Keep the failure message** for every build, as before this change.
 
+<!-- markdownlint-disable-next-line MD029 -->
+51. **How long a Hosted apps grant is kept, and how long an edge publish
+    may take.** The PRD sets neither. Chosen in the hosting lifecycle
+    follow-ups, the smallest reversible options: a grant that started a
+    deploy keeps no expiry, like the deploy record it names, so a Waive
+    finds it however late; a grant that started nothing still goes after
+    30 days, and a Waive naming a grant the app does not know is refused
+    `404 grant_not_found` ([hosting-api.md](hosted-apps/hosting-api.md#remove-app)).
+    The Mac helper treats it as any final refusal. Every edge publish
+    claims its name entry for 30 seconds, and a site's previous files go
+    only after two looks 60 seconds apart with no claim left. The owner
+    can choose an expiry for started grants, or another claim time.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
