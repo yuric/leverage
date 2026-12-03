@@ -25,11 +25,10 @@ module GateSignIn
     post form[:action], params: form[:fields].merge("session[email_address]" => email, "session[password]" => password)
   end
 
-  # Follows the sign-in's answer to the gate's own redirect: the same-origin
-  # continuation page, then the link it starts a fresh navigation with.
+  # The sign-in's answer is itself the continuation page, served from the POST
+  # (so the cutoff is the time of sign-in); its link starts a fresh navigation
+  # to the gate.
   def continue_to_gate
-    assert_response :see_other
-    follow_redirect!
     assert_response :success
     link = Nokogiri::HTML(response.body).at_css("a[href^='/hosting/gate']")
     assert link, "expected the continuation page's link to the gate"

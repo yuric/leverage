@@ -32,7 +32,7 @@ class HostingGatesController < ApplicationController
     user_session = current_session
     unless user_session
       # The sign-in page carries the visit in its own form and comes back
-      # here (SessionsController#continue) within GateVisit::WAIT.
+      # here (SessionsController#create) within GateVisit::WAIT.
       return redirect_to new_session_path(gate: GateVisit.sign(host, path))
     end
 

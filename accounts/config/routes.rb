@@ -5,7 +5,6 @@ Rails.application.routes.draw do
   resource :registration, only: %i[new create]
   get "/signup", to: "registrations#new"
   resource :session, only: %i[new create show destroy]
-  get "/session/continue", to: "sessions#continue", as: :session_continue
   post "/logout", to: "sessions#destroy"
 
   get "/verification/new", to: "verifications#new"

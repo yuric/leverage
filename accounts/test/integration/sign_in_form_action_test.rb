@@ -39,14 +39,11 @@ class SignInFormActionTest < ActionDispatch::IntegrationTest
     assert_equal SERVICE_POLICY, response.headers["Content-Security-Policy"]
   end
 
-  test "the sign-in POST is answered with a same-origin redirect and a page that finishes it" do
+  test "the sign-in POST is answered with a page of this service that starts the navigation to the gate" do
     form = visit_gate_and_capture_form(HOST, "/lists?page=2")
     sign_in_with(form)
-    assert_response :see_other
-    assert_equal "accounts.example.test", URI(response.location).host
-    assert_equal "/session/continue", URI(response.location).path
-    follow_redirect!
     assert_response :success
+    assert_nil response.location
     assert_equal SERVICE_POLICY, response.headers["Content-Security-Policy"]
     gate_path = "/hosting/gate?#{{ host: HOST, return: "/lists?page=2" }.to_query}"
     assert_select "meta[http-equiv=refresh][content='0;url=#{gate_path}']"
@@ -56,6 +53,67 @@ class SignInFormActionTest < ActionDispatch::IntegrationTest
     target = URI(response.location)
     assert_equal [ "https", HOST, "/.leverage/gate" ], [ target.scheme, target.host, target.path ]
     assert_equal "/lists?page=2", Rack::Utils.parse_query(target.query)["return"]
+  end
+
+  test "a sign-in accepted before the deadline keeps its destination when the navigation comes after it" do
+    form = visit_gate_and_capture_form(HOST, "/a")
+    travel 5.minutes - 1.second do
+      sign_in_with(form)
+      assert_response :success
+    end
+    travel 5.minutes + 30.seconds do
+      continue_to_gate
+      target = URI(response.location)
+      assert_equal [ HOST, "/a" ], [ target.host, Rack::Utils.parse_query(target.query)["return"] ]
+    end
+  end
+
+  test "after a failed password the Sign in link keeps the app and a retry reaches it" do
+    form = visit_gate_and_capture_form(HOST, "/lists?page=2")
+    submit_captured_form(form, @owner.email_address, "not the password")
+    assert_response :unauthorized
+    link = Nokogiri::HTML(response.body).at_css("a[href^='/session/new']")
+    assert_equal form[:fields]["gate"], Rack::Utils.parse_query(URI(link["href"]).query)["gate"]
+    get link["href"]
+    assert_response :success
+    retry_form = capture_sign_in_form
+    submit_captured_form(retry_form, @owner.email_address, AdminBrowser::PASSWORD)
+    continue_to_gate
+    target = URI(response.location)
+    assert_equal [ HOST, "/lists?page=2" ], [ target.host, Rack::Utils.parse_query(target.query)["return"] ]
+  end
+
+  test "the Sign in link carries no visit when the form had none or a forged one" do
+    get "/session/new"
+    submit_captured_form(capture_sign_in_form, @owner.email_address, "wrong")
+    assert_select "a[href='/session/new']"
+    form = visit_gate_and_capture_form(HOST, "/")
+    form[:fields]["gate"] = "forged"
+    submit_captured_form(form, @owner.email_address, "wrong")
+    assert_select "a[href='/session/new']"
+  end
+
+  test "the visit's signed value is kept out of the logs of the sign-in form and its answers" do
+    io = StringIO.new
+    logger = ActiveSupport::Logger.new(io)
+    Rails.logger.broadcast_to(logger)
+    begin
+      form = visit_gate_and_capture_form(HOST, "/doc?invite=SECRET123")
+      token = form[:fields]["gate"]
+      assert_predicate token, :present?
+      submit_captured_form(form, @owner.email_address, "wrong")
+      link = Nokogiri::HTML(response.body).at_css("a[href^='/session/new']")
+      get link["href"]
+      submit_captured_form(capture_sign_in_form, @owner.email_address, AdminBrowser::PASSWORD)
+      continue_to_gate
+      log = io.string
+      assert_includes log, "session/new?gate=[FILTERED]"
+      assert_includes log, "/session/new"
+      assert_not_includes log, token
+      assert_not_includes log, CGI.escape(token)
+    ensure
+      Rails.logger.stop_broadcasting_to(logger)
+    end
   end
 
   test "another tab's visit cannot replace the destination of a sign-in form already open" do
@@ -87,15 +145,6 @@ class SignInFormActionTest < ActionDispatch::IntegrationTest
     form = visit_gate_and_capture_form(HOST, "/")
     form[:fields]["gate"] = "forged"
     sign_in_with(form)
-    assert_redirected_to account_path
-  end
-
-  test "the continuation page without a sign-in, or with a visit that is not valid, leads nowhere" do
-    get "/session/continue", params: { gate: "forged" }
-    assert_redirected_to new_session_path
-    form = visit_gate_and_capture_form(HOST, "/")
-    sign_in_with(form)
-    get "/session/continue", params: { gate: "forged" }
     assert_redirected_to account_path
   end
 
