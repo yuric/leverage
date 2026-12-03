@@ -26,30 +26,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # On a pull request this checks out the merge commit, whose first
-          # parent (HEAD^1) is the base branch: the migration versions check
-          # needs it. Two commits are enough.
-          fetch-depth: 2
-      # Two open pull requests that each add a migration must not share a
-      # version or sort before one already on the base. -I keeps the
-      # script's folder, which a pull request controls, off the import path.
+          # The migration checks replay main's first-parent history from
+          # the accepted baseline on: they need all of it. On a pull request
+          # this checks out the merge commit, whose first parent (HEAD^1) is
+          # the base branch.
+          fetch-depth: 0
+      # A pull request's change is judged as one more step on top of its
+      # base: it may add migrations only above the base's newest, and may
+      # not rename or remove one of the base's. -I keeps the script's
+      # folder, which a pull request controls, off the import path.
       - name: Check the migration versions on a pull request
         if: github.event_name == 'pull_request'
         run: python3 -I scripts/check_migration_versions.py --base 'HEAD^1'
-      # A pull request's green check can go stale when another lands first,
-      # so a push to main is checked against the commit before the push: an
-      # older version landing after a newer one fails here, on main.
-      - name: Check the migration versions on a push
+      # Branches need not be up to date and this check is not required to
+      # merge, so two green pull requests can still land out of order. Every
+      # push to main replays the whole history, so main stays red until the
+      # repair in docs/DEPLOY.md lands; the beta release runs the same replay.
+      - name: Check the migration history on a push
         if: github.event_name == 'push'
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          if [[ $BEFORE =~ ^0+$ ]]; then
-            python3 -I scripts/check_migration_versions.py
-          else
-            git fetch --quiet --no-tags --depth=1 origin "$BEFORE"
-            python3 -I scripts/check_migration_versions.py --base "$BEFORE"
-          fi
+        run: python3 -I scripts/check_migration_versions.py --history HEAD
       - name: Check the migration versions
         if: github.event_name == 'workflow_dispatch'
         run: python3 -I scripts/check_migration_versions.py

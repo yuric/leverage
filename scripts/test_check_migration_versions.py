@@ -2,16 +2,19 @@
 """Self-test for check_migration_versions.py.
 
 Each case builds a throwaway git repository in a temporary folder with made-up
-migration files, and runs the check there: unique versions pass, a repeated
-version fails and names both files, and with --base a migration the branch
-adds with a version not above the newest on the base fails, as does a
-migration of the base that is renumbered or removed. One case reads CI's push
-step, one runs the check on the repository itself.
+migration files, and runs the check there. Without options a repeated version
+fails and names both files. --base judges a branch's change as one more step on
+top of the base: it may add migrations only above the base's newest, and may
+not rename or remove one of the base's, except a late arrival that repeats a
+version. --history replays main and applies the same rules to every step after
+the accepted baseline, including the recovery by an ACCEPTED_STEPS entry. One
+case reads CI's steps, two run the check on the repository itself.
 
 Usage: python3 -I scripts/test_check_migration_versions.py [-v]
 Standard library and git only; exits 0 when every case behaves as expected.
 """
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,10 +34,24 @@ def git(root, *args):
                    check=True, capture_output=True, text=True)
 
 
+# Each throwaway repository's first commit stands in for the accepted baseline,
+# which only the real repository holds.
+BASELINES = {}
+
+
 def check(root, *args):
+    if root in BASELINES and "--accepted-through" not in args:
+        args = (*args, "--accepted-through", BASELINES[root])
     result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--root", str(root), *args],
                             capture_output=True, text=True, check=False, timeout=60)
     return result.returncode, result.stdout + result.stderr
+
+
+def problems(root, *args):
+    """The exit status and the exact problem lines, without the script's prefix."""
+    code, out = check(root, *args)
+    prefix = "check_migration_versions: "
+    return code, [line.removeprefix(prefix) for line in out.splitlines() if line.startswith(prefix)]
 
 
 class Repository:
@@ -47,6 +64,7 @@ class Repository:
         self.add(API, "20260101000000_first")
         self.add(ACCOUNTS, "20260101000000_first")
         self.commit("base")
+        BASELINES[self.root] = self.head()
 
     def add(self, folder, name):
         path = self.root / folder / f"{name}.rb"
@@ -57,8 +75,26 @@ class Repository:
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "-m", message)
 
-    def branch(self):
-        git(self.root, "checkout", "-q", "-b", "topic")
+    def branch(self, name="topic", start=None):
+        git(self.root, "checkout", "-q", "-b", name, *([start] if start else []))
+
+    def checkout(self, name):
+        git(self.root, "checkout", "-q", name)
+
+    def move(self, old, new):
+        (self.root / new).parent.mkdir(parents=True, exist_ok=True)
+        git(self.root, "mv", old, new)
+
+    def head(self):
+        return subprocess.run(["git", "-C", str(self.root), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def land(self, branch, message):
+        """Squash-merge a branch onto main, as the repository's pull requests land."""
+        self.checkout("main")
+        git(self.root, "merge", "-q", "--squash", branch)
+        self.commit(message)
+        return self.head()
 
 
 class MigrationVersionsTest(unittest.TestCase):
@@ -232,21 +268,32 @@ class MigrationVersionsTest(unittest.TestCase):
         self.assertEqual(1, code, out)
         self.assertIn("20260101500000_older.rb", out)
 
-    def test_history_of_ordered_additions_passes_and_a_fixed_mistake_passes(self):
+    def test_history_of_ordered_additions_passes(self):
         repo = Repository(self)
         repo.add(API, "20260102000000_second")
         repo.commit("second")
         repo.add(ACCOUNTS, "20260103000000_second")
         repo.commit("accounts")
-        self.assertEqual(0, check(repo.root, "--history", "HEAD")[0])
-        # The out-of-order migration never shipped: renumbering it above the newest repairs history.
+        self.assertEqual((0, []), problems(repo.root, "--history", "HEAD"))
+
+    def test_history_never_accepts_renumbering_a_late_migration_that_repeats_no_version(self):
+        # A database built from main may have run it: renumbering would run it twice.
+        repo = Repository(self)
+        repo.add(API, "20260102000000_second")
+        repo.commit("second")
         repo.add(API, "20260101500000_late")
         repo.commit("late")
-        self.assertEqual(1, check(repo.root, "--history", "HEAD")[0])
-        git(repo.root, "mv", f"{API}/20260101500000_late.rb", f"{API}/20260104000000_late.rb")
+        repo.move(f"{API}/20260101500000_late.rb", f"{API}/20260104000000_late.rb")
         repo.commit("renumber the late one")
-        code, out = check(repo.root, "--history", "HEAD")
-        self.assertEqual(0, code, out)
+        renumbered = repo.head()
+        self.assertEqual((1, [f"{API}: 20260101500000_late.rb was removed or renumbered in {renumbered[:8]}; "
+                              "a database that ran version 20260101500000 would not recognize the schema; "
+                              f"review it and add ('{API}/20260101500000_late.rb', '{renumbered}') "
+                              "to ACCEPTED_STEPS"]),
+                         problems(repo.root, "--history", "HEAD"))
+        # Once it is on main, only a reviewed entry naming that step accepts it.
+        self.assertEqual((0, []), problems(repo.root, "--history", "HEAD",
+                                           "--accept", f"{API}/20260101500000_late.rb@{renumbered}"))
 
     def test_history_fails_when_an_ordered_migration_is_later_removed(self):
         repo = Repository(self)
@@ -291,17 +338,177 @@ class MigrationVersionsTest(unittest.TestCase):
         code, out = check(ROOT, "--history", "HEAD")
         self.assertEqual(0, code, out)
 
-    def test_ci_checks_a_push_to_main_against_the_commit_before_it(self):
-        # The commit before the push reaches the script through env:, never
-        # interpolated into the run: script (AGENTS.md, "GitHub Actions").
+    def test_ci_checks_a_pull_request_against_its_base_and_a_push_by_the_whole_history(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        step = workflow[workflow.index("- name: Check the migration versions on a push"):]
-        step = step[:step.index("\n      - ")]
-        self.assertIn("if: github.event_name == 'push'", step)
-        self.assertIn("BEFORE: ${{ github.event.before }}", step)
-        self.assertIn('--base "$BEFORE"', step)
-        run = step[step.index("run:"):]
-        self.assertNotIn("${{", run)
+
+        def step(name):
+            text = workflow[workflow.index(f"- name: {name}"):]
+            return text[:re.search(r"\n      [-#]", text).start()]
+
+        self.assertEqual("- name: Check the migration versions on a pull request\n"
+                         "        if: github.event_name == 'pull_request'\n"
+                         "        run: python3 -I scripts/check_migration_versions.py --base 'HEAD^1'",
+                         step("Check the migration versions on a pull request"))
+        self.assertEqual("- name: Check the migration history on a push\n"
+                         "        if: github.event_name == 'push'\n"
+                         "        run: python3 -I scripts/check_migration_versions.py --history HEAD",
+                         step("Check the migration history on a push"))
+        # Both replay history: the checkout must hold all of it, the baseline commit included.
+        checkout = workflow[:workflow.index("- name: Check the migration versions on a pull request")]
+        checkout = checkout[checkout.rindex("- uses: actions/checkout@"):]
+        self.assertIn("\n          fetch-depth: 0\n", checkout)
+
+    # Third review, finding 1: the file that first held a version keeps it.
+    def repeated(self):
+        """main holds 102_original; a second pull request then landed 102_late."""
+        repo = Repository(self)
+        repo.add(API, "20260102000000_original")
+        repo.commit("original")
+        repo.add(API, "20260102000000_late")
+        repo.commit("late")
+        return repo
+
+    def test_renumbering_the_file_that_first_held_a_repeated_version_fails(self):
+        repo = self.repeated()
+        late = repo.head()[:8]
+        repo.branch()
+        repo.move(f"{API}/20260102000000_original.rb", f"{API}/20260103000000_original.rb")
+        repo.commit("renumber the original")
+        self.assertEqual((1, [f"{API}: 20260102000000_original.rb was removed or renumbered in this change; "
+                              "a database that ran version 20260102000000 would not recognize the schema; "
+                              "restore it"]),
+                         problems(repo.root, "--base", "main"))
+        fixed = repo.land("topic", "renumber the original")
+        self.assertEqual((1, [f"{API}: 20260102000000_late.rb arrived in {late} at or below 20260102000000, "
+                              "the newest migration before it, and repeats version 20260102000000; "
+                              "rename it above the newest migration",
+                              f"{API}: 20260102000000_original.rb was removed or renumbered in {fixed[:8]}; "
+                              "a database that ran version 20260102000000 would not recognize the schema; "
+                              f"review it and add ('{API}/20260102000000_original.rb', '{fixed}') "
+                              "to ACCEPTED_STEPS"]),
+                         problems(repo.root, "--history", "HEAD"))
+
+    def test_renumbering_the_later_holder_of_a_repeated_version_passes(self):
+        repo = self.repeated()
+        self.assertEqual(1, problems(repo.root, "--history", "HEAD")[0])
+        repo.branch()
+        repo.move(f"{API}/20260102000000_late.rb", f"{API}/20260103000000_late.rb")
+        repo.commit("renumber the late one")
+        self.assertEqual((0, []), problems(repo.root, "--base", "main"))
+        repo.land("topic", "renumber the late one")
+        self.assertEqual((0, []), problems(repo.root, "--history", "HEAD"))
+
+    def test_either_of_two_files_that_arrived_together_with_one_version_may_be_renamed(self):
+        for rename in ("a", "b"):
+            repo = Repository(self)
+            repo.add(API, "20260102000000_a")
+            repo.add(API, "20260102000000_b")
+            repo.commit("both")
+            self.assertEqual((1, [f"{API}: version 20260102000000 is used by both 20260102000000_a.rb "
+                                  "and 20260102000000_b.rb"]), problems(repo.root, "--history", "HEAD"))
+            repo.move(f"{API}/20260102000000_{rename}.rb", f"{API}/20260103000000_{rename}.rb")
+            repo.commit("rename one")
+            self.assertEqual((0, []), problems(repo.root, "--history", "HEAD"), rename)
+
+    # Third review, finding 2: two green pull requests land 102, then 101.
+    def landed_out_of_order(self):
+        repo = Repository(self)
+        repo.branch("newer")
+        repo.add(API, "20260102000000_newer")
+        repo.commit("newer")
+        repo.branch("older", "main")
+        repo.add(API, "20260101500000_older")
+        repo.commit("older")
+        # Each passed against the base it was opened on.
+        for branch in ("newer", "older"):
+            repo.checkout(branch)
+            self.assertEqual((0, []), problems(repo.root, "--base", "main"), branch)
+        repo.land("newer", "newer lands first")
+        return repo, repo.land("older", "older lands second")
+
+    def test_a_late_landing_fails_the_push_and_the_release_until_an_entry_accepts_it(self):
+        repo, landed = self.landed_out_of_order()
+        late = [f"{API}: 20260101500000_older.rb arrived in {landed[:8]} at or below 20260102000000, the newest "
+                "migration before it; a database built from main may have run it, so do not renumber it: review "
+                f"it and add ('{API}/20260101500000_older.rb', '{landed}') to ACCEPTED_STEPS"]
+        self.assertEqual((1, late), problems(repo.root, "--history", "HEAD"))
+        # An unrelated pull request is judged on its own change, so it stays green meanwhile.
+        repo.branch("unrelated")
+        repo.add(ACCOUNTS, "20260105000000_unrelated")
+        repo.commit("unrelated")
+        self.assertEqual((0, []), problems(repo.root, "--base", "main"))
+        # The documented repair: review, then accept it as it is. It passes the pull
+        # request check (nothing on the base changes) and the history replay.
+        accept = ("--accept", f"{API}/20260101500000_older.rb@{landed}")
+        repo.checkout("main")
+        self.assertEqual((0, []), problems(repo.root, "--base", "main", *accept))
+        self.assertEqual((0, []), problems(repo.root, "--history", "HEAD", *accept))
+        # The entry binds the file to the commit it arrived in.
+        self.assertEqual((1, late), problems(repo.root, "--history", "HEAD",
+                                             "--accept", f"{API}/20260101500000_older.rb@{'0' * 40}"))
+
+    def test_renumbering_a_late_landing_fails_the_pull_request_and_the_history(self):
+        repo, _ = self.landed_out_of_order()
+        repo.branch("renumber")
+        repo.move(f"{API}/20260101500000_older.rb", f"{API}/20260103000000_older.rb")
+        repo.commit("renumber")
+        removed = (f"{API}: 20260101500000_older.rb was removed or renumbered in {{}}; a database that ran "
+                   "version 20260101500000 would not recognize the schema; {}")
+        self.assertEqual((1, [removed.format("this change", "restore it")]), problems(repo.root, "--base", "main"))
+        fixed = repo.land("renumber", "renumber")
+        self.assertEqual((1, [removed.format(fixed[:8], f"review it and add ('{API}/20260101500000_older.rb', "
+                                                        f"'{fixed}') to ACCEPTED_STEPS")]),
+                         problems(repo.root, "--history", "HEAD"))
+
+    # Third review, finding 3: additions in one step are compared with the step's parent.
+    def test_one_step_may_add_several_migrations_above_the_parent_in_any_folder(self):
+        repo = Repository(self)
+        repo.branch()
+        repo.add(API, "20260102000000_top")
+        repo.add(f"{API}/backfills", "20260101500000_backfill")
+        repo.commit("two at once")
+        self.assertEqual((0, []), problems(repo.root, "--base", "main"))
+        repo.land("topic", "two at once")
+        self.assertEqual((0, []), problems(repo.root, "--history", "HEAD"))
+
+    def test_moving_a_migration_into_a_subfolder_keeps_it(self):
+        repo = Repository(self)
+        repo.add(API, "20260102000000_newest")
+        repo.commit("newest")
+        repo.branch()
+        repo.move(f"{API}/20260101000000_first.rb", f"{API}/backfills/20260101000000_first.rb")
+        repo.commit("move")
+        self.assertEqual((0, []), problems(repo.root, "--base", "main"))
+        repo.land("topic", "move")
+        self.assertEqual((0, []), problems(repo.root, "--history", "HEAD"))
+
+    def test_a_branch_behind_its_base_is_judged_on_its_own_change(self):
+        # Locally, --base origin/main on a branch that has not merged main yet.
+        repo = Repository(self)
+        repo.branch()
+        repo.add(API, "20260105000000_mine")
+        repo.commit("mine")
+        repo.checkout("main")
+        repo.add(API, "20260102000000_theirs")
+        repo.commit("theirs")
+        repo.checkout("topic")
+        self.assertEqual((0, []), problems(repo.root, "--base", "main"))
+        repo.checkout("main")
+        repo.add(API, "20260106000000_newer_still")
+        repo.commit("newer still")
+        repo.checkout("topic")
+        self.assertEqual((1, [f"{API}: 20260105000000_mine.rb arrived in this change at or below 20260106000000, "
+                              "the newest migration before it; give it a version above 20260106000000"]),
+                         problems(repo.root, "--base", "main"))
+
+    def test_an_unknown_baseline_commit_stops_the_check(self):
+        repo = Repository(self)
+        self.assertEqual((1, "check_migration_versions: unknown commit " + "f" * 40 + "\n"),
+                         check(repo.root, "--history", "HEAD", "--accepted-through", "f" * 40))
+
+    def test_the_pull_request_check_on_the_repository_passes(self):
+        code, out = check(ROOT, "--base", "HEAD")
+        self.assertEqual(0, code, out)
 
     def test_unknown_base_fails(self):
         repo = Repository(self)

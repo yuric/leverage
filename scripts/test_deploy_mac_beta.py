@@ -43,10 +43,11 @@ class MacBetaReleaseTest(unittest.TestCase):
                  anonymous=FEED, invalid_revision=False, changed_asset=False, bad_starter=False,
                  missing_release=False, corrupt_remote=False, wrong_sidecar=False, lost_checkpoint=False,
                  receipt=None, record=None, channel=None, state=None, say=None, fails=None,
-                 drop_feed_after=None):
+                 drop_feed_after=None, replace_receipt_after=None):
         """Run deploy() on fixtures. `receipt` and `record` are a public receipt and a
         completion record left by an earlier run; `channel` is what the release channel's
-        status command prints; `state` reuses a release state folder across runs."""
+        status command prints; `state` reuses a release state folder across runs.
+        `replace_receipt_after` names the step after which the release's build.json is replaced."""
         events = []
         channel = channel or dict(active=None, pending=None, builds={})
         refs = f"{SHA}\trefs/tags/{TAG}"
@@ -161,6 +162,9 @@ class MacBetaReleaseTest(unittest.TestCase):
             events.append(event)
             if event == drop_feed_after:
                 assets[:] = [item for item in assets if item["name"] != APPCAST]
+            if event == replace_receipt_after:
+                receipt_asset = next(item for item in assets if item["name"] == "build.json")
+                receipt_asset.update(asset("build.json", RECEIPT + b" ", receipt_asset["id"]))
             if event == stop:
                 raise ValueError("fixture failure")
 
@@ -199,7 +203,7 @@ class MacBetaReleaseTest(unittest.TestCase):
         return events
 
     def test_full_rehearsal_precedes_public_release_and_promotion(self):
-        self.assertEqual(["migration-history", "init", "download", "candidate", "CAIO-stage", "publish", "anonymous", "buttons", "promote", "CAIO-public"],
+        self.assertEqual(["migration-history", "init", "download", "status", "candidate", "CAIO-stage", "publish", "anonymous", "buttons", "promote", "CAIO-public"],
                          self.exercise())
 
     def test_interrupted_draft_cleanup_finishes_before_rehearsal(self):
@@ -411,6 +415,101 @@ class MacBetaReleaseTest(unittest.TestCase):
             events = self.exercise(say=said, **options)
             self.assertIn(f"release {TAG} is not complete; last verified step: {step}\n", said[0], options)
             self.assertIn("promote", events)
+
+    # Third review, finding 5: a legacy release binds build.json and SHA256SUMS too.
+    def test_a_legacy_release_whose_metadata_changed_after_rehearsal_is_never_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            said = []
+            events = self.exercise(state=tmp, replace_receipt_after="CAIO-public", fails=True, say=said)
+            self.assertEqual("The published release differs from the verified assets; no completion recorded.",
+                             said[0])
+            self.assertEqual("CAIO-public", events[-1])
+            self.assertEqual([], list(Path(tmp).glob("*-complete.json")))
+
+    def test_a_legacy_draft_whose_metadata_changed_during_rehearsal_is_never_published(self):
+        said = []
+        events = self.exercise(replace_receipt_after="CAIO-stage", fails=True, say=said)
+        self.assertEqual(["build.json differs from the rehearsed release."], said)
+        self.assertEqual("CAIO-stage", events[-1])
+
+    def test_a_legacy_release_records_the_digests_it_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.exercise(state=tmp)
+            record = json.loads((Path(tmp) / f"{BUILD}-complete.json").read_text())
+        self.assertEqual({name: hashlib.sha256(data).hexdigest() for name, data in BASE_FILES.items()},
+                         record["assets"])
+
+    # Third review, finding 6: a withdrawal is found by the build ID, with or without a record.
+    WITHDRAWN = dict(active=None, pending=None, builds={BUILD: "withdrawn"})
+
+    def test_a_build_withdrawn_after_an_interrupted_promotion_stops_before_registration(self):
+        for options in (dict(stamped=True, existing_feed=True, published=True), dict(published=True),
+                        dict(stamped=True), dict()):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(**options):
+                said = []
+                events = self.exercise(channel=self.WITHDRAWN, fails=True, say=said, state=tmp, **options)
+                self.assertEqual([f"Release {TAG} was withdrawn from the release channel. "
+                                  "Release a newer main commit instead."], said)
+                self.assertEqual(["migration-history", "init", "download", "status"],
+                                 [event for event in events if event != "finish-staging"])
+                self.assertFalse((Path(tmp) / "in-flight.json").exists())
+                self.assertEqual(dict(commit=SHA, tag=TAG, build_id=BUILD, sha256=DIGEST),
+                                 json.loads((Path(tmp) / f"in-flight-withdrawn-{TAG}.json").read_text()))
+
+    def test_a_build_withdrawn_with_a_switch_pending_keeps_the_checkpoint_at_registration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.exercise(stamped=True, existing_feed=True, published=True, channel=dict(self.WITHDRAWN, pending="abort"),
+                          fails=True, state=tmp)
+            self.assertEqual(dict(commit=SHA, tag=TAG, build_id=BUILD, sha256=DIGEST),
+                             json.loads((Path(tmp) / "in-flight.json").read_text()))
+
+    # Third review, finding 4: only a checkpoint with a tag pins the next run.
+    def start(self, tmp, main, child_fails):
+        """Run start() with stand-ins: main is at `main`; the release child fails or passes."""
+        child = Mock(side_effect=subprocess.CalledProcessError(1, "deploy_mac_beta.py --checked")
+                     if child_fails else None)
+
+        def output(*args):
+            if "scripts/mac_release_channel.py" in args and args[-1] == "pending":
+                return "null"
+            if args[:2] == ("git", "-C") and args[3:] == ("rev-parse", "HEAD"):
+                return main
+            if args[:2] == ("git", "-C") and args[3:] == ("status", "--porcelain"):
+                return ""
+            self.fail(args)
+
+        start = release["start"]
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        with patch.dict(os.environ), patch.dict(start.__globals__, dict(
+                STATE=Path(tmp), output=output, run=Mock(), wait_for_checks=Mock(),
+                main_revision=Mock(return_value=main),
+                subprocess=Mock(run=child, CalledProcessError=subprocess.CalledProcessError))):
+            if child_fails:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    start()
+            else:
+                start()
+        return child
+
+    def test_a_commit_the_release_rejects_never_pins_the_next_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            child = self.start(tmp, SHA, child_fails=True)
+            self.assertEqual(SHA, child.call_args.args[0][-1])
+            self.assertFalse((Path(tmp) / "in-flight.json").exists())
+            child = self.start(tmp, "c" * 40, child_fails=False)
+            self.assertEqual("c" * 40, child.call_args.args[0][-1])
+
+    def test_a_commit_only_checkpoint_left_by_an_earlier_run_pins_nothing(self):
+        select = release["select_revision"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(select.__globals__, dict(
+                STATE=Path(tmp), output=Mock(return_value="null"), main_revision=Mock(return_value="c" * 40))):
+            (Path(tmp) / "in-flight.json").write_text(json.dumps(dict(commit=SHA)))
+            self.assertEqual("c" * 40, select())
+            self.assertFalse((Path(tmp) / "in-flight.json").exists())
+            # A checkpoint with a tag names a release that may exist: it still pins.
+            (Path(tmp) / "in-flight.json").write_text(json.dumps(dict(commit=SHA, tag=TAG)))
+            self.assertEqual(SHA, select())
 
     def test_completion_table(self):
         """Every row of last_verified_step's table: release, tag and commit, assets, channel."""

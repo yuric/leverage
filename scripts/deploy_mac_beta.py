@@ -73,6 +73,11 @@ def select_revision():
         matched = {ref: oid for oid, ref in (line.split() for line in refs.splitlines())}
         commit = matched.get(f"refs/tags/{tag}^{{}}") or matched[f"refs/tags/{tag}"]
         previous = checkpoint(commit=commit, tag=tag, build_id=pending["build_id"], sha256=pending["sha256"])
+    if previous and "tag" not in previous:
+        # A checkpoint without a tag names no release: an earlier run stopped before
+        # allocating one, for example at the migration history check. It pins nothing.
+        local.unlink()
+        previous = {}
     commit = previous["commit"] if previous else main_revision()
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("Invalid in-flight source commit.")
@@ -324,10 +329,7 @@ def last_verified_step(tag, commit, info, channel_status, state=None):
     record = completion_record(tag, commit, info, state)
     if record is None:
         return "release published"
-    channel = channel_status()
-    if channel["builds"].get(record["build_id"]) == "withdrawn":
-        raise Withdrawn(f"Release {tag} was withdrawn from the release channel. "
-                        "Release a newer main commit instead.", pending=bool(channel["pending"]))
+    channel = stop_if_withdrawn(tag, record["build_id"], channel_status)
     active = channel["active"] or {}
     if channel["pending"] or (active.get("id"), active.get("tag"), active.get("sha256")) != (
             record["build_id"], tag, record["sha256"]):
@@ -341,6 +343,15 @@ class Withdrawn(ValueError):
     def __init__(self, message, pending):
         super().__init__(message)
         self.pending = pending
+
+
+def stop_if_withdrawn(tag, build, channel_status):
+    """Read the release channel; stop if it has withdrawn this build. Returns the status."""
+    channel = channel_status()
+    if channel["builds"].get(build) == "withdrawn":
+        raise Withdrawn(f"Release {tag} was withdrawn from the release channel. "
+                        "Release a newer main commit instead.", pending=bool(channel["pending"]))
+    return channel
 
 
 def archive_checkpoint(commit, tag):
@@ -388,11 +399,19 @@ def deploy(commit):
     if info and not info["isPrerelease"]:
         raise ValueError("Refusing to change a stable release from the beta channel.")
     try:
-        step = last_verified_step(tag, commit, info, lambda: json.loads(output(*channel, "status")))
+        resume(tag, version, commit, info, channel)
     except Withdrawn as withdrawn:
+        # Every withdrawal stop, whatever the step, frees the next run unless a switch is pending.
         if not withdrawn.pending:
             archive_checkpoint(commit, tag)
         raise
+
+
+def resume(tag, version, commit, info, channel):
+    def status():
+        return json.loads(output(*channel, "status"))
+
+    step = last_verified_step(tag, commit, info, status)
     if step is None:
         print(f"release {tag} is complete", flush=True)
         return
@@ -410,6 +429,12 @@ def deploy(commit):
         validate_build(data, version, tag, commit, file)
         build, digest = data["id"], data["sha256"]
         checkpoint(commit=commit, tag=tag, build_id=build, sha256=digest)
+        # Before registering the candidate: a run interrupted after promotion, with no
+        # completion record, may meet a build the channel has since withdrawn.
+        stop_if_withdrawn(tag, build, status)
+        # Every staged file the release must keep, legacy or stamped, by digest.
+        base_hashes = {DMG: digest, "build.json": hashlib.sha256((folder / "build.json").read_bytes()).hexdigest(),
+                       "SHA256SUMS": hashlib.sha256(f"{digest}  {DMG}\n".encode()).hexdigest()}
         revision = source_revision(file, commit)
         selection = ["--build-id", build, "--tag", tag, "--sha256", digest]
         candidate_revision = ["--source-revision", str(revision)] if revision is not None else []
@@ -425,9 +450,8 @@ def deploy(commit):
         if revision is None:
             if {asset["name"] for asset in final["assets"]} != BASE_ASSETS:
                 raise ValueError("Unexpected or incomplete legacy release assets.")
+            release_assets(final["databaseId"], tag, base_hashes)
         else:
-            base_hashes = {DMG: digest, "build.json": hashlib.sha256((folder / "build.json").read_bytes()).hexdigest(),
-                           "SHA256SUMS": hashlib.sha256(f"{digest}  {DMG}\n".encode()).hexdigest()}
             signed_assets = stage_appcast(tag, version, commit, revision, file, build, digest,
                                           final["databaseId"], base_hashes)
         if final["isDraft"]:
@@ -449,11 +473,11 @@ def deploy(commit):
             raise ValueError("CAIO did not verify all three public downloads.")
         (STATE / f"{build}-public.json").write_text(json.dumps(public, indent=2) + "\n")
         # The last read must still be exactly what was verified: every asset, by ID and
-        # digest, including the appcast whose signature stage_appcast verified.
-        draft, verified = release_assets(final["databaseId"], tag, {DMG: digest})
-        expected = signed_assets if revision is not None else None
-        if draft or (verified != expected if expected is not None else
-                     (verified.keys() != BASE_ASSETS or verified[DMG][1] != digest)):
+        # digest, including the appcast whose signature stage_appcast verified. A legacy
+        # release keeps its three staged files with the digests downloaded and rehearsed.
+        draft, verified = release_assets(final["databaseId"], tag, {})
+        if draft or (verified != signed_assets if revision is not None else
+                     {name: checksum for name, (_, checksum) in verified.items()} != base_hashes):
             raise ValueError("The published release differs from the verified assets; no completion recorded.")
         record = dict(tag=tag, source_commit=commit, build_id=build, sha256=digest, release_id=final["databaseId"],
                       source_revision=revision, assets={name: checksum for name, (_, checksum) in verified.items()})
@@ -483,7 +507,8 @@ def start():
                 if (STATE / "in-flight.json").exists() or newest == commit:
                     raise
                 commit = newest
-        checkpoint(commit=commit)
+        # deploy() saves the first checkpoint, with the tag, only after the migration
+        # history passes: a rejected commit must never pin the next run.
         checkout = STATE / commit
         if not checkout.exists():
             run("git", "fetch", "--no-tags", REMOTE, commit)
@@ -491,7 +516,7 @@ def start():
         if output("git", "-C", checkout, "rev-parse", "HEAD") != commit or output("git", "-C", checkout, "status", "--porcelain"):
             raise ValueError(f"Inspect the altered release checkout: {checkout}")
         subprocess.run([sys.executable, "-I", "scripts/deploy_mac_beta.py", "--checked", commit], cwd=checkout, check=True)
-        (STATE / "in-flight.json").unlink()
+        (STATE / "in-flight.json").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

@@ -176,19 +176,42 @@ served with no switch pending. A rerun of a withdrawn build stops, says
 so, and moves its `in-flight.json` aside as
 `in-flight-withdrawn-<tag>.json`, so the next run selects current `main`.
 
-Before it creates a tag, the command runs
-`scripts/check_migration_versions.py --history` on the source commit. It
-replays the first-parent history of `main`: each migration still present
-must have arrived above every migration already there, and none that
-arrived in order may have been removed. CI checks each pull request
-against its base and each push against the commit before it, but two pull
-requests can each pass against the same base and both merge, and a later
-push compares against a tree that already holds both. Such a migration
-can therefore reach `main`, and source builds from `main` carry it. No
-beta is released from `main` until a pull request renumbers it above the
-newest migration. Out-of-order arrivals that were already on `main` when
-the check began, up to the commit the script names, are accepted as they
-are, as installed databases may hold them.
+Before it saves any checkpoint or creates a tag, the command runs
+`scripts/check_migration_versions.py --history` on the source commit. A
+commit that fails leaves no checkpoint, so the next run selects current
+`main`; a checkpoint without a tag, left by an earlier version of the
+command, pins nothing and is removed.
+
+The check judges each first-parent step of `main` by one set of rules. A
+step adds migrations only above the newest migration before it, however
+many it adds. A migration file on `main` keeps its path and version. The
+one exception is a late file that repeats a version another file already
+holds. No database can have run it, so it is renamed above the newest, and
+the file that held the version first keeps it. CI applies the rules to a
+pull request's change as one more step on top of its base
+(`--base 'HEAD^1'`), and to the whole history on every push to `main`
+(`--history HEAD`), as the release does.
+
+Only the documentation checks are required to merge, and branches need not
+be up to date, so a red or stale migration check does not stop a merge. Two
+pull requests that each pass against the same base can both land, and the
+second can add a version below the first's. The push check then fails on
+`main`, and stays red, and no beta is released, until a pull request repairs
+it:
+
+- A repeated version: rename the later file above the newest migration.
+  The check names it.
+- A late migration that repeats no version, or a migration removed or
+  renumbered on `main`: do not rename it, as a database built from `main`
+  may have run it. For a late migration, check that the schema comes out
+  the same whichever order the migrations run in; for a removal, check what
+  a database that ran it needs. Then add the path and the commit the check
+  names to `ACCEPTED_STEPS` in the script, in a pull request that says what
+  was checked.
+
+Steps up to `ACCEPTED_THROUGH`, the commit `main` was on when the history
+check began, are accepted as they are, as installed databases may hold
+them. The check needs the whole history, including that commit.
 
 ### Release status and rollback
 
