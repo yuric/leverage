@@ -10,7 +10,7 @@ Mac ReleaseGate checks a local manifest for one fixed synthetic build
 and the guest receives the record it wrote as read-only media. Account
 sign-in, grant issuance, redemption and session revocation use the usual
 hosted service. The VM has no network interface or host mount. Its TLS
-connection to the account authority crosses virtio. The native server
+connection to the account authority crosses virtio. The guest-backed server
 selects an unused loopback port from LeverageKit's workspace range.
 
 ## Build on the development Mac
@@ -54,7 +54,7 @@ scripts/runtime-prototype/hosted/disk-image.sh \
 Use private files for a designated disposable account's address and
 password, and select the expected Developer ID team. The driver submits
 the ordinary sign-in model. The Accessibility observer checks the
-rendered form and the board in the same process. The driver creates one
+rendered form and the synthetic task title inside the app’s windows. The driver creates one
 synthetic Ideas task, verifies it in the API and board model, signs out,
 checks the issued session and waits for a clean guest shutdown.
 
@@ -77,4 +77,14 @@ The toolchain and Accessibility access are for this developer check. The
 private debug app requires an explicit support directory and creates its
 own subdirectory. It keeps fixture state separate from public release
 records. The checker removes the disposable guest disk after the app
-exits. The mounted image and test manifest are private diagnostic inputs.
+exits. The signed app records the clean package source and nested input hashes.
+The checker records the mounted image, signatures and observer hashes in
+its evidence directory. Quit lets an in-flight sign-in finish and revokes
+its session before stopping the guest. A timed-out process records that
+revocation could not be confirmed.
+
+The build uses a one-time permit snapshot for a synthetic manifest,
+memory-only sessions, and the debug account and board models without a
+subscription or hosting client. The checker deletes the single-boot
+guest disk. See [ADR 0032](../../../docs/adr/0032-evaluate-an-app-managed-linux-runtime.md)
+for the remaining customer acceptance.

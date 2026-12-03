@@ -533,10 +533,18 @@ shutdown. A separate preparation of the mask on that Mac
 measured 89 s through shutdown (94.87 s including observer compilation).
 These are debug-process lifecycles on a development Mac.
 
-This run exercised the hosted account's workspace grant. Production
-hosted-app registry grant issuance was disabled in this configuration.
+This run exercised the hosted account's workspace grant. The private
+app has no hosting client and requested no registry grant.
 A customer build still needs public release authorization, notarization,
 a supported Mac without Docker, restart and installed-workspace upgrade
 coverage, and an approved live-app build and push. The [private
 procedure](../../scripts/runtime-prototype/hosted/README.md) uses a
 compile-time choice and leaves the shipped runtime selection in place.
+
+The signed private debug app uses a compiled-in manifest and a one-time
+permit snapshot. The sign-in model uses memory-backed sessions, with no
+subscription or hosting client, and the checker deletes the single-boot
+guest disk. The earlier external observers confirmed the form and board
+labels. The API and board model verified the task title at that stage.
+[ADR 0032](../adr/0032-evaluate-an-app-managed-linux-runtime.md) lists
+the complete remaining evaluation and release requirements.

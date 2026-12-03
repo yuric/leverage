@@ -16,6 +16,10 @@ fi
 : "${LEVERAGE_POSTGRES_SHA256:?Supply the expected SHA-256 of the PostgreSQL archive}"
 : "${LEVERAGE_API_SHA256:?Supply the expected SHA-256 of the clean API build archive}"
 source_dir=$(cd "$(dirname "$0")" && pwd)
+if $hosted && [[ -n "$(git -C "$source_dir" status --porcelain --untracked-files=all)" ]]; then
+  echo 'Commit the private guest source before packaging.' >&2
+  exit 1
+fi
 base=$1
 pg=$2
 api=$3
@@ -82,6 +86,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
 PLIST
+if $hosted; then
+  plutil -insert LVRehearsalSource -string "$(git -C "$source_dir" rev-parse HEAD)" "$app/Contents/Info.plist"
+fi
 xcrun swiftc -O -target arm64-apple-macos14.0 -framework Virtualization \
   "${swift_sources[@]}" -o "$app/Contents/MacOS/WorkspaceProbe"
 # The staging folder is private. Installed app contents must be readable by
