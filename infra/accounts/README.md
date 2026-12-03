@@ -44,10 +44,10 @@ installation, inspect replacements before updating any stateful resource.
    `passwd` to the versions Debian currently offers; the pinned Ruby base
    digest was the newest for its tag on 2026-12-03. The registry scan of the
    next pushed image decides which findings remain. On that date Debian's
-   security tracker listed no fix for open issues in `util-linux` (CVE-2026-78410,
+   security tracker data showed these issues open for Debian 13, with no
+   fixed version, in `util-linux` (CVE-2026-78410,
    CVE-2026-78409, CVE-2026-78408, CVE-2026-76642, CVE-2026-3184),
-   `shadow` (CVE-2024-56433) and `dpkg` (CVE-2026-91094), which a rebuild
-   cannot change; investigate any other finding in those packages.
+   `shadow` (CVE-2024-56433) and `dpkg` (CVE-2026-91094), besides issues it rates unimportant. A rebuild cannot change them; investigate any other finding in those packages.
 4. Confirm the two private CIDRs and existing public subnet IDs in the templates
    are available in the designated VPC. Create the data stack with
    `PostgresVersion` set to a supported 17.x minor release orderable for
