@@ -22,9 +22,10 @@ class SubscriptionsController < ActionController::API
   # Without its Stripe key the service reads as the sandbox and would
   # answer none for an owner whose subscription is live, which the app
   # would keep as the truth. It answers 503 instead, which the app takes
-  # as a read that failed.
+  # as a read that failed. The key alone says the environment: the read
+  # answers the stored subscription without the webhook secret.
   def show
-    return require_billing if !Billing.keys_configured? && StripeCustomer.exists?(user: @user, livemode: true)
+    return require_billing if Billing.secret_key.blank? && StripeCustomer.exists?(user: @user, livemode: true)
 
     render json: { subscription: state }
   end

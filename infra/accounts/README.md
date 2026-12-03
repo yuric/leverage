@@ -271,8 +271,9 @@ as long as the pause must cover plan changes too.
 
 Step 9 of the provisioning order runs the previous release's web task
 beside the new one until the new one is healthy (`MinimumHealthyPercent`
-100). The release that adds `subscriptions.sync_version` and
-`checkout_requests` must not be deployed that way, and neither must a
+100). The release that adds `subscriptions.sync_version`,
+`checkout_requests` and `checkout_attempts.stripe_price_id` must not be
+deployed that way, and neither must a
 rollback from it to the release before. That earlier release saves
 whatever it read from Stripe without looking at what was written since,
 so its task, beside a new one, can put back a subscription state the new
@@ -319,7 +320,7 @@ To deploy:
    default of 30 seconds.
 2. Run `infra/accounts/run-job.sh migrate "$candidate_digest"` and then
    `infra/accounts/run-job.sh check "$candidate_digest"`. The migrations
-   only add a column and a table, which the previous release ignores.
+   only add two columns and a table, which the previous release ignores.
 3. Update the service stack with the candidate digest and
    `DesiredCount=1`. Wait for the update to complete. Run the check: both
    services show `1 1`. Check `https://accounts.ageoflever.com/up`. If the
@@ -336,8 +337,8 @@ To roll back to a release from before `sync_version`:
    (`1 0` for both), and wait one minute.
 2. Update the service stack with the previous digest and
    `DesiredCount=1`. Wait, and run the check (`1 1` for both). Run no
-   migration and no `db:rollback`: the column and the table stay, and the
-   previous release ignores both.
+   migration and no `db:rollback`: the columns and the table stay, and
+   the previous release ignores them.
 3. Resend the failed events as in step 4 above.
 
 A rollback leaves purchases in flight like this. A Checkout whose page

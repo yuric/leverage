@@ -83,6 +83,11 @@ module StripeStub
     attr_accessor :refuse_replays
     # Raised by the list of sessions while set, as a network that is down.
     attr_accessor :list_failure
+    # While set, Stripe fails every create it has not answered before with
+    # a 500, creates no session, and keeps that answer for the key. Keys
+    # in `failed` are answered so whenever they arrive.
+    attr_accessor :failing
+    attr_reader :failed
 
     def initialize(test)
       @test = test
@@ -90,11 +95,13 @@ module StripeStub
       @created = {}
       @answers = {}
       @archived = []
+      @failed = []
       @mutex = Mutex.new
       sessions = %r{\A#{Regexp.escape(API)}/checkout/sessions}
       test.stub_request(:post, /#{sessions.source}\z/).to_return { |request| json(*create(request)) }
       test.stub_request(:get, /#{sessions.source}\?/).to_return { |request| json(200, list(request)) }
       test.stub_request(:get, %r{#{sessions.source}/(cs_test_\d+)\z}).to_return { |request| json(200, @created.fetch(id_in(request))) }
+      test.stub_request(:get, %r{#{sessions.source}/(cs_test_\d+)/line_items(\?.*)?\z}).to_return { |request| json(200, line_items(id_in(request))) }
       test.stub_request(:post, %r{#{sessions.source}/(cs_test_\d+)/expire\z}).to_return { |request| json(*expire(id_in(request))) }
     end
 
@@ -118,6 +125,8 @@ module StripeStub
     def handle(key, form)
       @sent << [key, form]
       saved = @answers[key]
+      failed << key if failing && !saved
+      return [500, { error: { type: "api_error", message: "made-up failure kept for the key" } }] if failed.include?(key)
       return [400, { error: REPLAY_REFUSED }] if saved && saved.first != form
       return [500, { error: { type: "api_error", message: "made-up failure kept for the key" } }] if saved && refuse_replays == 500
       return [400, { error: { type: "invalid_request_error", message: "made-up refusal of a key already answered" } }] if saved && refuse_replays
@@ -139,6 +148,11 @@ module StripeStub
       query = Rack::Utils.parse_nested_query(request.uri.query)
       data = @created.values.select { |session| session[:customer] == query["customer"] && session[:created] >= query.dig("created", "gte").to_i }
       { object: "list", data: data, has_more: false, url: "/v1/checkout/sessions" }
+    end
+
+    def line_items(id)
+      { object: "list", has_more: false, url: "/v1/checkout/sessions/#{id}/line_items",
+        data: [{ id: "li_test_1", object: "item", quantity: 1, price: { id: @created.fetch(id).fetch(:price), object: "price" } }] }
     end
 
     def expire(id)

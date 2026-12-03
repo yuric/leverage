@@ -138,6 +138,16 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert_equal [0, 0], [CheckoutAttempt.count, CheckoutRequest.count]
   end
 
+  test "a Checkout request whose key Stripe answers with a failure, with no session listed, does not stop the deletion" do
+    request = lose_a_checkout
+    stripe_sessions.failed << request.idempotency_key
+    delete_natively
+    assert_response :no_content
+    assert_empty stripe_sessions.created
+    assert_empty User.all
+    assert_equal [0, 0], [CheckoutAttempt.count, CheckoutRequest.count]
+  end
+
   test "a Checkout request Stripe cannot answer refuses the deletion as retryable and is kept" do
     request = lose_a_checkout
     stripe_sessions.before_arrival = -> { raise Net::OpenTimeout }

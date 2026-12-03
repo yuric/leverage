@@ -1,8 +1,9 @@
 # A Checkout Session the service is about to ask Stripe for, or has asked
 # for without learning the answer (FR-011, ADR 0023). It is committed
 # before the request leaves and holds the exact parameters, so asking again
-# sends the same request with the same idempotency key, whatever the plan's
-# Price has become since. One per owner and Stripe environment. No Stripe
+# sends the same request with the same idempotency key; a plan choice does
+# not send one whose Price the plan has left (Billing::Checkout). One per
+# owner and Stripe environment. No Stripe
 # page of a request's session has reached the owner: the URL is answered
 # only once the session is recorded as a CheckoutAttempt.
 class CheckoutRequest < ApplicationRecord

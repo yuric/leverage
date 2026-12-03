@@ -362,10 +362,10 @@ A Checkout is a row of `checkout_requests`, and then a row of
 | State | Rows | In Stripe | Written when |
 | --- | --- | --- | --- |
 | Requested | A request: the exact parameters of the session, which are the Stripe Customer, the plan and its Price, the account's id and the return page. Its id is in the idempotency key `checkout-request-<id>` and in the session's `metadata.leverage_checkout_request`. | No session, or one whose URL nobody has. | A Checkout call finds no subscription that has not ended, no open attempt and no request. The step commits before Stripe is asked. |
-| Open | An attempt with the session's id, `open`. The request is removed in the same transaction. | An open session. | A call sends the request and learns its session: Stripe's answer, its answer to the same key again, or, after any other answer or none, its list of the Customer's sessions. |
+| Open | An attempt with the session's id and its Price, `open`. The request is removed in the same transaction. | An open session. | A call sends the request and learns its session: Stripe's answer, its answer to the same key again, or, after any other answer or none, its list of the Customer's sessions. |
 | Complete | The attempt, `complete`. | A paid session. | A read of the session says so: a Checkout call, deletion's close, or `checkout.session.completed`. The subscription is written first. |
 | Expired | The attempt, `expired`. | An expired session. | The service's expire call succeeded, with the key `checkout-attempt-<id>-expire`, or a read says so. |
-| Removed | None. | No session. | Stripe's list of the Customer's sessions has none of this request, and either Stripe refused the request (a 400 or 404) or the plan has moved to another Price, so the request is not sent. |
+| Retired | None. | No session, or one whose URL nobody has. | Stripe's list of the Customer's sessions has none of this request, and either Stripe answered the request's key with a refusal (a 400 or 404) or a failure of its own (500 and above), or the plan has moved to another Price, so the request is not sent. |
 
 - A Checkout call (`POST` and `DELETE /subscription/checkout`, and the
   close before an account deletion) runs as steps. Each step reads the
@@ -378,15 +378,22 @@ A Checkout is a row of `checkout_requests`, and then a row of
   answer is lost or is a failure, the call reads Stripe's list of the
   Customer's sessions and records the request's session if it is there,
   since Stripe may go on answering a key with the failure it first gave.
-  When the list has none or cannot be read, or when the worker exits
-  before the answer is recorded, the request stays, and the next Checkout
-  call sends it again, the same parameters with the same key. Stripe then
-  answers the session it created, or, having created none, creates the
-  first. The Customer is created in the step that makes the request,
-  under a key derived from the account.
-- A request is removed only after Stripe's list shows no session of it,
-  and then only if Stripe refused it or its Price is no longer the
-  plan's.
+  When the list cannot be read, when Stripe gave no answer at all, or
+  when the worker exits before the answer is recorded, the request
+  stays, and the next Checkout call sends it again, the same parameters
+  with the same key. Stripe then answers the session it created, or,
+  having created none, creates the first. The Customer is created in the
+  step that makes the request, under a key derived from the account.
+- A request is retired, which removes its row, only after Stripe's list
+  shows no session of it, and then only if Stripe answered its key with
+  a refusal or a failure of its own, or its Price is no longer the
+  plan's. Stripe keeps such an answer for the key, so the key can give
+  no session any more, and a request left pending on it would stop every
+  plan choice, Cancel and account deletion. The call that retires a
+  request of an earlier call goes on in the same step: a plan choice
+  makes a new request with a new key. No answer, a key Stripe says is
+  still in use (409), a rate limit and a rejected API key retire
+  nothing.
 - The session's URL is answered only once the attempt is committed, so no
   one can pay a session that is still only requested.
 - The owner who opens Checkout confirmed the plan at its Price now. A
@@ -395,6 +402,12 @@ A Checkout is a row of `checkout_requests`, and then a row of
   with none listed the request is removed, and the same call makes a new
   request at the plan's Price now. Cancel and the deletion's close still
   send such a request as it was, to learn its session and expire it.
+- Choosing a plan answers the open session's page only if the session
+  is for that plan at the plan's Price now. The attempt holds the Price
+  it was opened at; for a row the previous release wrote, which has
+  none, the Price is read from the session's line items and kept. A
+  session at a Price the plan has left is expired like one of another
+  plan, and the call opens a new one.
 - Complete and expired are final in Stripe and exclude each other, so an
   attempt's writes need no counter: each follows a read or a write of
   Stripe that cannot be undone.
@@ -402,11 +415,19 @@ A Checkout is a row of `checkout_requests`, and then a row of
   only after a rollback to the release before requests and a return from
   it; the previous release reads no request.
 - Two calls of one owner for different plans do not take turns undoing
-  each other. Once a call has made its request, it replaces nothing: if
-  it then finds a session of another plan, or a request that is not its
-  own, the later choice stands, and the call answers 503 with
-  `Retry-After`, as does a call that used six steps. What it wrote is
-  committed and true, and the app's next call goes on from it.
+  each other. A call's first step replaces what it finds, as the owner's
+  newest choice. Each later step replaces only what the step before left
+  it: the request it made, or the attempt it recorded from an earlier
+  call's request. If it finds any other open session that is not its own
+  choice, or any other request, the later choice stands, and the call
+  answers 503 with `Retry-After`, as does a call that used six steps.
+  What it wrote is committed and true, and the app's next call goes on
+  from it.
+- The deletion's close sends a request with no lock held, so a Checkout
+  call can retire that request while Stripe is still answering it. A
+  session is recorded as the open attempt only while its request is
+  still pending. Otherwise it belongs to no choice of the owner's: it is
+  expired in Stripe and recorded as expired.
 - An account is not deleted while it has an open attempt or a request,
   in the service's Stripe environment or in live mode.
 
@@ -443,7 +464,8 @@ Stripe environment:
 Without its Stripe secret key the service reads as the sandbox. For an
 owner with a live Stripe Customer, `GET /subscription` then answers 503
 instead of `none`, which the app takes as a read that failed and keeps
-what it has.
+what it has. The key alone decides this: without only the webhook
+signing secret, the read answers the stored subscription.
 
 ### Purchase gate
 

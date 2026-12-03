@@ -362,13 +362,87 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_equal [%w[open cs_test_1]], CheckoutAttempt.pluck(:status, :stripe_session_id)
     assert_equal 0, CheckoutRequest.count
 
-    # Cancel meets the same kept failure for another lost Checkout.
-    CheckoutAttempt.delete_all
-    request = CheckoutRequest.place!(@user, "pro", StripeCustomer.for(@user))
-    stub_stripe(:post, "/checkout/sessions", { error: { type: "api_error", message: "made-up failure kept for the key" } }, status: 500)
-    delete "/subscription/checkout", headers: auth
+  end
+
+  # Stripe answered the key with a failure and lists no session of it: the
+  # key can never give a session, so the request is retired.
+  test "a Checkout Stripe fails and lists no session of is retired, and the next choice is asked for with a new key" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions.failing = true
+    json_post "/subscription/checkout", { plan: "plus" }
     assert_response :bad_gateway
-    assert_equal request.id, CheckoutRequest.sole.id, "a request Stripe failed and listed no session of was removed"
+    assert_equal [0, 0], [CheckoutRequest.count, CheckoutAttempt.count]
+
+    # Stripe works again, and still answers the first key with its failure.
+    stripe_sessions.failing = false
+    json_post "/subscription/checkout", { plan: "pro" }
+    assert_response :created
+    assert_equal ["https://checkout.stripe.com/c/pay/cs_test_1", "pro"], response.parsed_body.fetch("checkout").values_at("url", "plan")
+    assert_equal 2, stripe_sessions.sent.map(&:first).uniq.size
+    assert_equal [%w[open pro]], CheckoutAttempt.pluck(:status, :plan)
+  end
+
+  test "a lost Checkout whose key Stripe keeps answering with a failure, with no session listed, blocks neither a plan choice nor Cancel" do
+    bind_customer
+    stripe_sessions
+    lost = -> { CheckoutRequest.place!(@user, "plus", StripeCustomer.for(@user)).tap { |request| stripe_sessions.failed << request.idempotency_key } }
+
+    [ "pro", "plus" ].each_with_index do |plan, index|
+      request = lost.call
+      json_post "/subscription/checkout", { plan: plan }
+      assert_response :created
+      assert_equal ["https://checkout.stripe.com/c/pay/cs_test_#{index + 1}", plan], response.parsed_body.fetch("checkout").values_at("url", "plan")
+      assert_not_equal request.idempotency_key, stripe_sessions.sent.last.first
+      assert_equal 0, CheckoutRequest.count
+      CheckoutAttempt.delete_all
+    end
+
+    lost.call
+    delete "/subscription/checkout", headers: auth
+    assert_response :no_content
+    assert_equal 0, CheckoutRequest.count
+    assert_equal 2, stripe_sessions.created.size
+  end
+
+  test "choosing the plan again after its Price changed expires the session at the former Price and opens one at the Price now" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions
+    2.times do
+      json_post "/subscription/checkout", { plan: "plus" }
+      assert_response :created
+      assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
+    end
+    assert_equal [StripeStub::PRICES["plus"]], CheckoutAttempt.pluck(:stripe_price_id)
+
+    # The admin lowered the price after the owner's first Checkout opened.
+    Plan.find_by!(key: "plus").update!(stripe_price_id: "price_test_plus_2")
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_2", response.parsed_body.dig("checkout", "url")
+    assert_equal [[StripeStub::PRICES["plus"], "expired"], %w[price_test_plus_2 open]],
+      stripe_sessions.created.values.map { |session| session.values_at(:price, :status) }
+    assert_equal [%w[expired cs_test_1], %w[open cs_test_2]], CheckoutAttempt.order(:id).pluck(:status, :stripe_session_id)
+    assert_equal "price_test_plus_2", CheckoutAttempt.find_by!(status: "open").stripe_price_id
+  end
+
+  test "an open session recorded without its Price, as the previous release records it, has its Price read from Stripe before its page is answered" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    CheckoutAttempt.update_all(stripe_price_id: nil)
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_1", response.parsed_body.dig("checkout", "url")
+    assert_equal [StripeStub::PRICES["plus"]], CheckoutAttempt.pluck(:stripe_price_id)
+
+    CheckoutAttempt.update_all(stripe_price_id: nil)
+    Plan.find_by!(key: "plus").update!(stripe_price_id: "price_test_plus_2")
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :created
+    assert_equal "https://checkout.stripe.com/c/pay/cs_test_2", response.parsed_body.dig("checkout", "url")
+    assert_equal %w[expired open], stripe_sessions.created.values.pluck(:status)
   end
 
   test "a lost Checkout made at a Price the plan has left is expired, and the owner's Checkout opens at the plan's Price now" do
@@ -426,19 +500,38 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     Billing::Checkout.singleton_class.remove_method :open_as_written
   end
 
+  def subscribe_live
+    StripeCustomer.create!(user: @user, livemode: true, customer_id: "cus_live_1")
+    Subscription.create!(user: @user, livemode: true, stripe_subscription_id: "sub_live_1", stripe_created_at: Time.current,
+      plan: "plus", status: "past_due", failed_invoice_id: "in_live_1", failed_amount_cents: 2000, failed_currency: "usd",
+      first_failed_at: 1.day.ago, payment_due_by: 13.days.from_now)
+  end
+
   test "without the Stripe key the read answers 503 for an owner with a live Customer, and none only for one without" do
     ENV.delete("STRIPE_SECRET_KEY")
     get "/subscription", headers: auth
     assert_response :success
     assert_equal "none", response.parsed_body.dig("subscription", "status")
 
-    StripeCustomer.create!(user: @user, livemode: true, customer_id: "cus_live_1")
-    Subscription.create!(user: @user, livemode: true, stripe_subscription_id: "sub_live_1", stripe_created_at: Time.current,
-      plan: "plus", status: "past_due", failed_invoice_id: "in_live_1", failed_amount_cents: 2000, failed_currency: "usd",
-      first_failed_at: 1.day.ago, payment_due_by: 13.days.from_now)
+    subscribe_live
     get "/subscription", headers: auth
     assert_response :service_unavailable
     assert_nil response.parsed_body["subscription"]
+  end
+
+  # The key says which Stripe environment the service is in; the webhook
+  # secret does not, so the stored subscription is read without it.
+  test "without only the webhook secret the read answers the stored live subscription" do
+    ENV["STRIPE_SECRET_KEY"] = "sk_" + "live_" + SecureRandom.alphanumeric(32)
+    ENV.delete("STRIPE_WEBHOOK_SECRET")
+    subscribe_live
+    get "/subscription", headers: auth
+    assert_response :success
+    assert_equal "payment_due", response.parsed_body.dig("subscription", "status")
+    assert_not_requested :any, /stripe\.com/
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :service_unavailable
   end
 
   test "a Checkout that never reached Stripe and is for a Price Stripe has archived is removed once Stripe lists no session, and made again" do
