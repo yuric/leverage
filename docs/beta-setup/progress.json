@@ -1,18 +1,25 @@
 {
-  "updated": "2026-12-02T23:54-07:00",
+  "updated": "2026-12-03T00:45-07:00",
   "verified": [
     "2.1",
     "2.2",
     "3.1",
-    "7.1"
+    "4.2",
+    "4.3",
+    "5.1",
+    "5.2",
+    "5.3",
+    "6.1",
+    "7.1",
+    "7.2"
   ],
   "status": {
-    "1": "Draft PR #171 is with Fable. PostgreSQL restore and a Docker-free OCI build and push passed component tests. Neither candidate has passed a signed workspace rehearsal.",
-    "2": "Fable requested changes on PR #167. Recovery, withdrawn builds, registration validation and offline behavior now have regression coverage. Verifying the fixes.",
-    "3": "Draft PR #170 is with Fable. Claude Code 2.1.335, Codex 0.173.0 and OpenCode 2.4.4 installed and reported versions in disposable folders. Testing Antigravity.",
-    "4": "Draft PR #169 is with Fable for item 4. A populated beta-3 workspace preserved verified and unfinished logins through upgrade. Retry and late reports passed.",
-    "5": "Fable is separately reviewing item 5 on PR #169. Rename, removal, re-add and replay passed on a populated beta-3 upgrade. The full Rails suite passed 5,791 tests.",
-    "6": "Fable is separately reviewing item 6 on PR #170. In an integration test, reopening the sheet restored the copyable command and completed the original Add. 92 tests passed.",
-    "7": "Fable requested changes on PR #168 to preserve the public-signup gate and verify the fallback target, keyboard order and intermediate widths. Those checks are in progress."
+    "1": "PR #171 now specifies a single writer during cutover and a verified way back. Two forced-stop trials had different outcomes. No signed Docker-free candidate has passed the workspace and live-app criteria. Fable is reviewing the revised evaluation.",
+    "2": "Fable approved the final recovery wording. Real signup, browser confirmation, verified native sign-in and a separately bound beta.4 Task board passed on CAIO. PR #167 is ready for review; CI is running. The signed GUI still waits for first-open.",
+    "3": "The fix now checks the observed install atomically before retrying. Terminal success or failure is retained and a replacement is followed. Four real installers passed on CAIO. Fable is reviewing PR #170 again.",
+    "4": "Fable approved the final retry code on PR #169. Concurrent same-name recovery now advances setup using the verified server ID. The latest combined Mac branch passed 133 tests. Real provider sign-in rehearsal is open.",
+    "5": "Pending Verify, Sign in again and Change seat each refused an unfinished ID. A prior Fable pass approved the management code; the latest assertions are under review. A populated beta-3 upgrade and all three end-to-end credentials scenarios passed.",
+    "6": "Fable approved manual copy before the final retry update. All four exact vendor commands and shell argument handling passed. A private pasteboard held the expected bytes. Visible keyboard activation and spoken feedback remain open.",
+    "7": "Fable approved the marketing code. Current main contains owner-approved legal pages; the live site still served the older text at the last check. PR #168 now incorporates that approval and stays in draft pending publication and mailbox evidence."
   }
 }

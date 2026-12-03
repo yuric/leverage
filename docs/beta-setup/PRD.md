@@ -238,6 +238,11 @@ Evaluate Docker packaging independently. Rehearse the six onboarding fixes
 on a clean Mac with the currently supported runtime and upgrade a
 workspace with an interrupted Add. The later Docker-free release has its
 own fresh-Mac and live-app acceptance above.
+On December 3 the owner approved shipping the six onboarding fixes as
+each is ready. The Docker-free runtime is a separate development milestone.
+Developers and CI may use Docker to build and package Leverage. An owner
+who downloads that future release can open the workspace and build a live
+app without installing or running Docker on the Mac.
 Record the app build, macOS and provider versions, the failed stage and the
 observed outcome. Use disposable accounts and sanitized diagnostics.
 

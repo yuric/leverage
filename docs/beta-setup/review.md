@@ -28,3 +28,19 @@ builds, and marketing buttons opening the existing registration page. The
 reviewer's guided-download proposal is an interim option. Shipping a new
 token recovery flow would expand the observed login issue. The acceptance
 tests instead cover isolation from pending API tokens.
+
+## Implementation review
+
+Each item has its own Fable 5.2 adversarial review at maximum effort.
+The pull requests contain the full item, accepted criteria, findings and
+their disposition. Related changes share a pull request.
+
+| Item | Pull request |
+| --- | --- |
+| 1. Docker-free workspace and live-app evaluation | [Runtime research and proposed ADR](https://github.com/yuric/leverage/pull/171) |
+| 2. Native signup | [Hosted account registration on Mac](https://github.com/yuric/leverage/pull/167) |
+| 3. Provider installation and recovery | [Installer recovery](https://github.com/yuric/leverage/pull/170) |
+| 4. Retry an unfinished login | [Unfinished login recovery](https://github.com/yuric/leverage/pull/169) |
+| 5. Edit or remove an unfinished login | [Pending login management](https://github.com/yuric/leverage/pull/169) |
+| 6. Copy a manual install command | [Manual install fallback](https://github.com/yuric/leverage/pull/170) |
+| 7. Homepage signup | [Homepage signup and withdrawal fallback](https://github.com/yuric/leverage/pull/168) |

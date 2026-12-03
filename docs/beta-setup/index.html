@@ -26,7 +26,7 @@ p{margin:.7em 0}article>p:first-of-type{font-size:1.2em;color:var(--muted)}ol{pa
 @media print{header,nav{display:none}main{display:block;max-width:none;padding:0}body{font-size:11pt}h2{break-after:avoid}a{color:inherit}}
 .status{font-size:.89rem;color:#30564a}header time{font-size:.82rem;color:var(--muted);text-align:center}
 </style></head>
-<body><header><b>Leverage</b><time datetime="2026-12-02T23:54-07:00">Updated Dec 2, 11:54 PM · Arizona</time><a href="PRD.md">Markdown source</a></header>
+<body><header><b>Leverage</b><time datetime="2026-12-03T00:45-07:00">Updated Dec 3, 12:45 AM · Arizona</time><a href="PRD.md">Markdown source</a></header>
 <main><nav aria-label="Requirements"><a href="#start-leverage-without-a-separate-docker-installation">1. Start Leverage without a separate Docker installation</a>
 <a href="#create-the-leverage-account-inside-the-public-mac-app">2. Create the Leverage account inside the public Mac app</a>
 <a href="#make-provider-install-work-and-explain-failures">3. Make provider Install work and explain failures</a>
@@ -43,7 +43,7 @@ in Credentials names a provider login. The email on the welcome screen
 identifies a hosted Leverage account. Each has its own recovery flow. The <a href="review.md">Fable review record</a>
 records the decisions incorporated from the adversarial review.</p>
 
-<section class="task" aria-labelledby="start-leverage-without-a-separate-docker-installation"><h2 id="start-leverage-without-a-separate-docker-installation"><input type="checkbox" disabled data-item="1" aria-label="1. Start Leverage without a separate Docker installation">1. Start Leverage without a separate Docker installation</h2><p class="status">Draft PR #171 is with Fable. PostgreSQL restore and a Docker-free OCI build and push passed component tests. Neither candidate has passed a signed workspace rehearsal.</p>
+<section class="task" aria-labelledby="start-leverage-without-a-separate-docker-installation"><h2 id="start-leverage-without-a-separate-docker-installation"><input type="checkbox" disabled data-item="1" aria-label="1. Start Leverage without a separate Docker installation">1. Start Leverage without a separate Docker installation</h2><p class="status">PR #171 now specifies a single writer during cutover and a verified way back. Two forced-stop trials had different outcomes. No signed Docker-free candidate has passed the workspace and live-app criteria. Fable is reviewing the revised evaluation.</p>
 <p><strong>Problem.</strong> First launch depends on Docker Desktop. The bundle starts
 PostgreSQL, the Rails API, the timer sweep and daily backup through Compose.
 Deploy a live app also uses Docker to build the image the owner approves.
@@ -88,7 +88,7 @@ Docker CLI and Docker Engine absent. Verify that pushing before approval is refu
 manifest digest matches the digest the owner approved, and a different
 digest is refused on the disposable rehearsal target. Include this result in the runtime decision.</p>
 </section>
-<section class="task" aria-labelledby="create-the-leverage-account-inside-the-public-mac-app"><h2 id="create-the-leverage-account-inside-the-public-mac-app"><input type="checkbox" disabled data-item="2" aria-label="2. Create the Leverage account inside the public Mac app">2. Create the Leverage account inside the public Mac app</h2><p class="status">Fable requested changes on PR #167. Recovery, withdrawn builds, registration validation and offline behavior now have regression coverage. Verifying the fixes.</p>
+<section class="task" aria-labelledby="create-the-leverage-account-inside-the-public-mac-app"><h2 id="create-the-leverage-account-inside-the-public-mac-app"><input type="checkbox" disabled data-item="2" aria-label="2. Create the Leverage account inside the public Mac app">2. Create the Leverage account inside the public Mac app</h2><p class="status">Fable approved the final recovery wording. Real signup, browser confirmation, verified native sign-in and a separately bound beta.4 Task board passed on CAIO. PR #167 is ready for review; CI is running. The signed GUI still waits for first-open.</p>
 <p><strong>Problem.</strong> Create an account opens a website. The account service already
 accepts native JSON registration, sends verification mail and issues a
 native session after verified sign-in.</p>
@@ -114,7 +114,7 @@ email, password and verification guidance.</li>
 reaches their board after verifying their email. Registration alone grants
 no session. An existing owner can sign in from the same welcome screen.</p>
 </section>
-<section class="task" aria-labelledby="make-provider-install-work-and-explain-failures"><h2 id="make-provider-install-work-and-explain-failures"><input type="checkbox" disabled data-item="3" aria-label="3. Make provider Install work and explain failures">3. Make provider Install work and explain failures</h2><p class="status">Draft PR #170 is with Fable. Claude Code 2.1.335, Codex 0.173.0 and OpenCode 2.4.4 installed and reported versions in disposable folders. Testing Antigravity.</p>
+<section class="task" aria-labelledby="make-provider-install-work-and-explain-failures"><h2 id="make-provider-install-work-and-explain-failures"><input type="checkbox" disabled data-item="3" aria-label="3. Make provider Install work and explain failures">3. Make provider Install work and explain failures</h2><p class="status">The fix now checks the observed install atomically before retrying. Terminal success or failure is retained and a replacement is followed. Four real installers passed on CAIO. Fable is reviewing PR #170 again.</p>
 <p><strong>Problem.</strong> The screenshot shows a failed Codex installation. On December
 2, read-only GETs from the development Mac followed the Codex script to
 releases.openai.com and Claude's script to downloads.claude.ai. Both
@@ -150,7 +150,7 @@ and resumes its sign-in check. A failed attempt explains where it stopped
 and leaves retry and the manual source available. A passing stand-in alone
 does not establish that a vendor installer works on a clean Mac.</p>
 </section>
-<section class="task" aria-labelledby="retry-the-same-provider-login-name-after-an-interrupted-add"><h2 id="retry-the-same-provider-login-name-after-an-interrupted-add"><input type="checkbox" disabled data-item="4" aria-label="4. Retry the same provider login name after an interrupted Add">4. Retry the same provider login name after an interrupted Add</h2><p class="status">Draft PR #169 is with Fable for item 4. A populated beta-3 workspace preserved verified and unfinished logins through upgrade. Retry and late reports passed.</p>
+<section class="task" aria-labelledby="retry-the-same-provider-login-name-after-an-interrupted-add"><h2 id="retry-the-same-provider-login-name-after-an-interrupted-add"><input type="checkbox" disabled data-item="4" aria-label="4. Retry the same provider login name after an interrupted Add">4. Retry the same provider login name after an interrupted Add</h2><p class="status">Fable approved the final retry code on PR #169. Concurrent same-name recovery now advances setup using the verified server ID. The latest combined Mac branch passed 133 tests. Real provider sign-in rehearsal is open.</p>
 <p><strong>Problem.</strong> Add reserves the name before checking the login. Credentials
 lists only previously verified rows. A completed failed Add deletes the
 provisional row, but cancelling the sheet stops only the client follower.
@@ -160,7 +160,7 @@ An outstanding Add can therefore refuse the same name and remain invisible.</p>
 <li><input type="checkbox" disabled data-item="4.1" aria-label="Task 4, subtask 1">Reproduce with a made-up login name by closing Add during the install
 wait, reopening Credentials and entering the same name. Repeat after
 app relaunch, lost response, helper restart and terminal failure.</li>
-<li><input type="checkbox" disabled data-item="4.2" aria-label="Task 4, subtask 2">Match an outstanding Add within the owner's workspace, provider and
+<li><input type="checkbox" disabled data-item="4.2" aria-label="Task 4, subtask 2" checked>Match an outstanding Add within the owner's workspace, provider and
 kind using the existing name normalization. Follow the same helper
 request by ID on reopen or local follower timeout. Explicit Retry of a
 failed, missing or stalled request supersedes it and queues one fresh
@@ -168,29 +168,29 @@ attempt atomically. An unanswered command reuses its idempotency key.
 Keep verified duplicate names and single-login limits effective. A
 single-login slot with another name points to its unfinished row.
 A login retry cannot adopt an API token check or its secret.</li>
-<li><input type="checkbox" disabled data-item="4.3" aria-label="Task 4, subtask 3">Serialize retry with success, cancellation and another open sheet. A
+<li><input type="checkbox" disabled data-item="4.3" aria-label="Task 4, subtask 3" checked>Serialize retry with success, cancellation and another open sheet. A
 stale result must never activate or delete a newer attempt. Successful
 recovery emits credential.added once and leaves one usable login.</li>
 </ol>
 <p><strong>Acceptance.</strong> The same name can connect after any interrupted or failed
 Add without waiting for a hidden timeout or choosing a different name.</p>
 </section>
-<section class="task" aria-labelledby="edit-or-remove-an-unfinished-provider-login"><h2 id="edit-or-remove-an-unfinished-provider-login"><input type="checkbox" disabled data-item="5" aria-label="5. Edit or remove an unfinished provider login">5. Edit or remove an unfinished provider login</h2><p class="status">Fable is separately reviewing item 5 on PR #169. Rename, removal, re-add and replay passed on a populated beta-3 upgrade. The full Rails suite passed 5,791 tests.</p>
+<section class="task" aria-labelledby="edit-or-remove-an-unfinished-provider-login"><h2 id="edit-or-remove-an-unfinished-provider-login"><input type="checkbox" disabled data-item="5" aria-label="5. Edit or remove an unfinished provider login">5. Edit or remove an unfinished provider login</h2><p class="status">Pending Verify, Sign in again and Change seat each refused an unfinished ID. A prior Fable pass approved the management code; the latest assertions are under review. A populated beta-3 upgrade and all three end-to-end credentials scenarios passed.</p>
 <p><strong>Problem.</strong> An owner who mistyped a name or abandons setup cannot reach
 the reserved login from the Credentials list.</p>
 <h3>Subtasks</h3>
 <ol>
-<li><input type="checkbox" disabled data-item="5.1" aria-label="Task 5, subtask 1">Show recoverable login attempts in Credentials with their name, provider
+<li><input type="checkbox" disabled data-item="5.1" aria-label="Task 5, subtask 1" checked>Show recoverable login attempts in Credentials with their name, provider
 and setup state after relaunch, including rows created by older builds.
 Return them separately from verified credentials. Refresh pending logins
 on open, owner action and helper result, even if the event sequence is
 unchanged. Connect, Handoff, plan counts and work selection use only
 verified credentials.</li>
-<li><input type="checkbox" disabled data-item="5.2" aria-label="Task 5, subtask 2">Offer Resume, Edit name and Remove. Edit changes the display name,
+<li><input type="checkbox" disabled data-item="5.2" aria-label="Task 5, subtask 2" checked>Offer Resume, Edit name and Remove. Edit changes the display name,
 including duplicate checks. Remove releases the reserved name and the
 single-login slot. Reuse existing sheet controls and confirmed cleanup
 where their semantics fit a login that has never been added.</li>
-<li><input type="checkbox" disabled data-item="5.3" aria-label="Task 5, subtask 3">Test edit, cancel and remove while the helper is waiting and while its
+<li><input type="checkbox" disabled data-item="5.3" aria-label="Task 5, subtask 3" checked>Test edit, cancel and remove while the helper is waiting and while its
 answer arrives. Keep confirmed accounts and their provider storage safe.
 Reopening the app must complete an interrupted removal.</li>
 </ol>
@@ -227,12 +227,12 @@ Pending changes create no credential-added or removed event. Replay and
 credential order reflect only verified accounts. Exercise both a
 per-account login and a Mac-wide single login.</p>
 </section>
-<section class="task" aria-labelledby="copy-the-manual-installation-command"><h2 id="copy-the-manual-installation-command"><input type="checkbox" disabled data-item="6" aria-label="6. Copy the manual installation command">6. Copy the manual installation command</h2><p class="status">Fable is separately reviewing item 6 on PR #170. In an integration test, reopening the sheet restored the copyable command and completed the original Add. 92 tests passed.</p>
+<section class="task" aria-labelledby="copy-the-manual-installation-command"><h2 id="copy-the-manual-installation-command"><input type="checkbox" disabled data-item="6" aria-label="6. Copy the manual installation command">6. Copy the manual installation command</h2><p class="status">Fable approved manual copy before the final retry update. All four exact vendor commands and shell argument handling passed. A private pasteboard held the expected bytes. Visible keyboard activation and spoken feedback remain open.</p>
 <p><strong>Problem.</strong> The install sheet shows a URL inside a sentence. It has no
 copy action and the URL alone cannot install the tool in Terminal.</p>
 <h3>Subtasks</h3>
 <ol>
-<li><input type="checkbox" disabled data-item="6.1" aria-label="Task 6, subtask 1">Show a selectable command and Copy command beside Install. Derive the
+<li><input type="checkbox" disabled data-item="6.1" aria-label="Task 6, subtask 1" checked>Show a selectable command and Copy command beside Install. Derive the
 command from the vendor's documented invocation. Keep a literal catalog
 command where the existing URL and shell cannot express it. Verify the
 clipboard text against each vendor command. For another installer kind, show its verified manual
@@ -247,7 +247,7 @@ failed. Exercise the reopened-sheet case after login recovery lands.</li>
 <p><strong>Acceptance.</strong> An owner can copy a runnable vendor command before or after
 Install fails, paste it into Terminal, then finish connecting in Leverage.</p>
 </section>
-<section class="task" aria-labelledby="sign-up-from-the-marketing-homepage"><h2 id="sign-up-from-the-marketing-homepage"><input type="checkbox" disabled data-item="7" aria-label="7. Sign up from the marketing homepage">7. Sign up from the marketing homepage</h2><p class="status">Fable requested changes on PR #168 to preserve the public-signup gate and verify the fallback target, keyboard order and intermediate widths. Those checks are in progress.</p>
+<section class="task" aria-labelledby="sign-up-from-the-marketing-homepage"><h2 id="sign-up-from-the-marketing-homepage"><input type="checkbox" disabled data-item="7" aria-label="7. Sign up from the marketing homepage">7. Sign up from the marketing homepage</h2><p class="status">Fable approved the marketing code. Current main contains owner-approved legal pages; the live site still served the older text at the last check. PR #168 now incorporates that approval and stays in draft pending publication and mailbox evidence.</p>
 <p><strong>Problem.</strong> The homepage has a beta access request and a conditional
 download. Neither creates the visitor's hosted Leverage account.</p>
 <h3>Subtasks</h3>
@@ -256,7 +256,7 @@ download. Neither creates the visitor's hosted Leverage account.</p>
 open the canonical hosted registration form at accounts.ageoflever.com.
 Keep signup accessible independently of the Mac download and preserve
 the beta request form's purpose. The homepage needs no sign-in action.</li>
-<li><input type="checkbox" disabled data-item="7.2" aria-label="Task 7, subtask 2">Update the earlier installer-beta requirement and test that explicitly
+<li><input type="checkbox" disabled data-item="7.2" aria-label="Task 7, subtask 2" checked>Update the earlier installer-beta requirement and test that explicitly
 suppresses signup. Exercise both marketing hostnames, desktop and narrow
 layouts, keyboard navigation and the download-unavailable state.</li>
 <li><input type="checkbox" disabled data-item="7.3" aria-label="Task 7, subtask 3">Follow a signup through verification and use the same account in the
@@ -274,6 +274,11 @@ Evaluate Docker packaging independently. Rehearse the six onboarding fixes
 on a clean Mac with the currently supported runtime and upgrade a
 workspace with an interrupted Add. The later Docker-free release has its
 own fresh-Mac and live-app acceptance above.
+On December 3 the owner approved shipping the six onboarding fixes as
+each is ready. The Docker-free runtime is a separate development milestone.
+Developers and CI may use Docker to build and package Leverage. An owner
+who downloads that future release can open the workspace and build a live
+app without installing or running Docker on the Mac.
 Record the app build, macOS and provider versions, the failed stage and the
 observed outcome. Use disposable accounts and sanitized diagnostics.</p>
 <p>The technical baselines are the <a href="../first-public-release.md">release requirements</a>,
