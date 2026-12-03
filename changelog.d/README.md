@@ -11,3 +11,8 @@ spaces, wrapped at 80 columns. A file may hold several sections.
 and refuses a new direct edit of `Unreleased`, except in a pull request
 branched before this folder existed. `--render` prints the section the files
 make; `--release <version>` folds them into `CHANGELOG.md` and deletes them.
+
+The author of a feature pull request never folds fragments into
+`CHANGELOG.md`. Folding is a release step: whoever cuts the release runs
+`--release <version>`, which writes the fragments as a dated version section
+above an empty `Unreleased` section and deletes them.
