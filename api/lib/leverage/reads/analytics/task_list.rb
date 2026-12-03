@@ -88,7 +88,7 @@ module Leverage
           else "TRUE"
           end
           <<~SQL
-            WITH #{query.tasks_cte}, #{query.task_events_cte([ EVENT_FIGURES.fetch(figure) ])}
+            WITH #{query.task_events_cte([ EVENT_FIGURES.fetch(figure) ])}
             SELECT pev.task_id, count(*) AS n FROM pev WHERE #{condition}
             GROUP BY pev.task_id ORDER BY n DESC, pev.task_id
           SQL

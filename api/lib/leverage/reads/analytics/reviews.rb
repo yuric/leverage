@@ -41,7 +41,9 @@ module Leverage
         def first_review_condition(task_id) = "#{task_id} IN (SELECT task_id FROM first_review)"
 
         # verdicts: the verdict events of the period with their review's
-        # reviewer and round and the builder of that round.
+        # reviewer and round and, for a failed review, the builder of that
+        # round. Only a failed review counts on its builder, so a passed one
+        # skips the lookup.
         def verdicts_cte(query)
           <<~SQL
             #{query.task_events_cte(VERDICTS, name: "vev")},
@@ -54,6 +56,7 @@ module Leverage
                 SELECT s.actor_id FROM events s
                 WHERE s.workspace_id = :w AND s.task_id = vev.task_id AND s.type = 'task.submitted'
                   AND s.round = COALESCE(r.round, vev.round) AND s.seq < vev.seq AND s.actor_kind = 'seat'
+                  AND vev.type = 'review.failed'
                 ORDER BY s.seq DESC LIMIT 1
               ) b ON TRUE
             )
@@ -72,7 +75,7 @@ module Leverage
 
         def call(query)
           rows = query.rows(<<~SQL)
-            WITH #{query.tasks_cte}, #{verdicts_cte(query)}
+            WITH #{verdicts_cte(query)}
             SELECT 'verdict' AS what, type AS k1, NULL AS k2, count(*) AS n FROM verdicts GROUP BY type
             UNION ALL
             SELECT 'failed_rule', rc.rule_id::text, NULL, count(*) FROM verdicts v
@@ -88,6 +91,9 @@ module Leverage
               WHERE type = 'review.failed' AND builder_seat_id IS NOT NULL GROUP BY builder_seat_id
           SQL
           by = rows.group_by { |row| row.fetch("what") }
+          # By agent reads the verdicts each seat ended (FR-165).
+          query.memo[:reviews_by_seat] = by.fetch("reviewer", []).group_by { |row| row.fetch("k1") }
+            .transform_values { |list| list.sum { |row| Numbers.integer(row.fetch("n")) } }
           count = ->(what, key = nil) { Numbers.integer(by.fetch(what, []).find { |row| key.nil? || row.fetch("k1") == key }&.fetch("n")) }
           rules = query.names.rules(by.fetch("failed_rule", []).map { |row| row.fetch("k1") })
           seats = query.names.seats(by.fetch("reviewer", []).map { |row| row.fetch("k1") } + by.fetch("builder", []).map { |row| row.fetch("k1") })
@@ -109,18 +115,31 @@ module Leverage
 
         def event_counts(query)
           query.rows(<<~SQL).to_h { |row| [ row.fetch("type"), Numbers.integer(row.fetch("n")) ] }
-            WITH #{query.tasks_cte}, #{query.task_events_cte(COUNTED)}
+            WITH #{query.task_events_cte(COUNTED)}
             SELECT type, count(*) AS n FROM pev GROUP BY type
           SQL
         end
 
+        # The tasks Done in the period by their rounds, and for By agent
+        # (FR-165) by the seat that wrote their last task.submitted.
         def done(query)
-          rows = query.rows(<<~SQL)
-            WITH #{query.tasks_cte}, #{done_cte(query)}
-            SELECT round + 1 AS round, count(*) AS tasks,
+          all = query.rows(<<~SQL)
+            WITH #{done_cte(query)},
+            last_submitted AS (
+              SELECT DISTINCT ON (task_id) task_id, actor_id FROM events
+              WHERE workspace_id = :w AND type = 'task.submitted' AND actor_kind = 'seat' ORDER BY task_id, seq DESC
+            )
+            SELECT 'round' AS what, round + 1 AS round, NULL AS seat_id, count(*) AS tasks,
               count(*) FILTER (WHERE #{first_review_condition("done.task_id")}) AS first
-            FROM done GROUP BY round ORDER BY round
+            FROM done GROUP BY round
+            UNION ALL
+            SELECT 'built', NULL, b.actor_id::text, count(*),
+              count(*) FILTER (WHERE #{first_review_condition("done.task_id")})
+            FROM done JOIN last_submitted b ON b.task_id = done.task_id GROUP BY b.actor_id
           SQL
+          built, rows = all.partition { |row| row.fetch("what") == "built" }
+          rows = rows.sort_by { |row| Numbers.integer(row.fetch("round")) }
+          query.memo[:built_by_seat] = built.to_h { |row| [ row.fetch("seat_id"), row ] }
           tasks = rows.sum { |row| Numbers.integer(row.fetch("tasks")) }
           first = rows.sum { |row| Numbers.integer(row.fetch("first")) }
           { done_rounds: rows.map { |row| { round: Numbers.integer(row.fetch("round")), tasks: Numbers.integer(row.fetch("tasks")) } },
@@ -130,9 +149,9 @@ module Leverage
         # Holds opened in the period with reason rounds_exceeded.
         def rounds_exceeded(query)
           Numbers.integer(query.one(<<~SQL).fetch("n"))
-            WITH #{query.tasks_cte}
-            SELECT count(*) AS n FROM holds h JOIN ftasks f ON f.task_id = h.task_id
+            SELECT count(*) AS n FROM holds h JOIN tasks ft ON ft.id = h.task_id
             WHERE h.workspace_id = :w AND h.reason = 'rounds_exceeded' AND h.opened_at >= #{query.ps}
+              AND ft.workspace_id = :w AND #{query.project_condition("ft.project_id")}
           SQL
         end
       end
