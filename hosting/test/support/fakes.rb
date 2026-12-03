@@ -56,6 +56,14 @@ module Fakes
       @tables[table].values.map { |item| Fakes.copy(item) }
     end
 
+    # The items of the index's key whose attributes equal the given ones;
+    # the fake always finishes in time.
+    def count(table, index:, key:, equals:, timeout:)
+      raise ArgumentError, "timeout" unless timeout.positive?
+
+      query(table, index: index, key: key).count { |item| equals.all? { |attr, value| item[attr] == value } }
+    end
+
     private
 
     def key_of(table, item)

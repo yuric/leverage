@@ -17,6 +17,11 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     sign_in(@admin)
   end
 
+  # Open on the admin page: the gate, with the signed admin-page mark.
+  def admin_open_href
+    "/hosting/gate?#{{ admin: Hosting::AdminOpen.token(HOST), host: HOST, return: "/" }.to_query}"
+  end
+
   def app_summary(**overrides)
     { app_id: APP_ID, name: "pocket-to-do-7k2q", address: "https://#{HOST}", state: "live", shared: true, awake: false,
       views_7d: 12, last_visit_at: "2026-12-01T09:00:00.000Z", deployed_at: "2026-11-30T10:00:00.000Z" }.merge(overrides)
@@ -48,7 +53,7 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     assert_select "#apps td", text: "Shared"
     assert_select "#apps td", text: "Asleep"
     assert_select "#apps a[href=?]", "/admin/apps/#{APP_ID}", text: "Details"
-    assert_select "#apps a[href=?]", "https://#{HOST}", text: "Open"
+    assert_select "#apps a[href=?]", admin_open_href, text: "Open"
     assert_admin_called(:get, "/admin/v1/accounts/#{@owner.id}/apps")
   end
 
@@ -69,7 +74,45 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     assert_select "dd", text: "40"
     assert_select "button", text: "Make private"
     assert_select "a", text: "Take down"
-    assert_select "a[href=?]", "https://#{HOST}", text: "Open"
+    assert_select "a[href=?]", admin_open_href, text: "Open"
+    assert_select "a[href=?]", "https://#{HOST}", count: 0
+  end
+
+  # Open is offered only for an app with a live deploy: a reserved app's
+  # address answers 404, and one being taken down no longer serves.
+  test "Open is offered only for a live app" do
+    %w[reserved removing removed].each do |state|
+      stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(state: state))
+      get "/admin/apps/#{APP_ID}"
+      assert_response :success
+      assert_select "a", text: "Open", count: 0
+      stub_admin(:get, "/admin/v1/accounts/#{@owner.id}/apps",
+        { account_id: @owner.id, account_state: "active", apps: [app_summary(state: state)] })
+      get "/admin/users/#{@owner.id}"
+      assert_select "#apps td", text: "pocket-to-do-7k2q"
+      assert_select "#apps a", text: "Open", count: 0
+    end
+  end
+
+  # The page's Open is the profile's Open: through the account service's
+  # gate, so the admin confirms and the open is recorded (FR-182, FR-103)
+  # even for a shared app, which the app's host would admit unasked.
+  test "every Open from an app's page is confirmed and recorded" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(shared: true))
+    stub_admin(:get, "/admin/v1/hosts/#{HOST}", { app_id: APP_ID, account_id: @owner.id, host: HOST, state: "live" })
+    2.times do |opened|
+      get "/admin/apps/#{APP_ID}"
+      open = css_select("a").find { |link| link.text == "Open" }
+      assert_equal admin_open_href, open["href"]
+      get open["href"]
+      assert_response :success
+      assert_equal opened, AdminChange.count, "a GET only asks"
+      form = css_select("form").find { |candidate| candidate["action"] == "/hosting/gate" }
+      post "/hosting/gate", params: form.css("input[name]").to_h { |input| [ input["name"], input["value"] ] }
+      assert_response :found
+      assert_equal HOST, URI(response.location).host
+    end
+    assert_equal [[@admin.id, @owner.id, "open_app"]] * 2, AdminChange.order(:id).pluck(:actor_id, :target_id, :field)
   end
 
   # FR-093 offers Make private on an app's page: a private live app too, where
