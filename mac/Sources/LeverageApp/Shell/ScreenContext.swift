@@ -239,6 +239,9 @@ final class ScreenContext {
     /// The Subscription page and its sheets, kept while the window is, so a
     /// Checkout in the browser is still waited for on another tab (FR-010).
     let subscriptionPage: SubscriptionPageModel
+    /// The token Adds whose checks have not ended, which every Add token
+    /// pop-up counts toward the plan's API tokens, one at a time (FR-193).
+    let tokenAdds = UnfinishedTokenAdds()
     private(set) var paneProjects: [Project] = []
     private(set) var ownerEmail: String?
     @ObservationIgnored private var isReadingOwnerIdentity = false
