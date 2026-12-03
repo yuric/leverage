@@ -613,6 +613,7 @@ class AnalyticsTraceFiguresTest < ActiveSupport::TestCase
       CHECKED.each do |figure|
         assert_equal expected.fetch(figure, 0), all.dig(*figure.split(".").map(&:to_sym)), "#{name}: #{figure}"
       end
+      assert_done_by_hand(name, runner, all)
     end
   end
 
@@ -791,26 +792,25 @@ class AnalyticsTraceFiguresTest < ActiveSupport::TestCase
     assert_empty IDEAS_BY_HAND.keys - TRACES
   end
 
-  TRACES.each do |name|
-    test "#{name}: time to Done, Time in Ideas, rounds and Done at the first review equal the values by hand" do
-      runner = TraceRunner.new(name).run
-      assert_empty runner.failures, runner.failures.join("\n")
-      all = A.call(runner.workspace_id, period: "all_time", time_zone: "America/Los_Angeles")
-      span = ->(from, to) { (runner.instant(to).to_r - runner.instant(from).to_r).to_f }
-      done = DONE_BY_HAND.fetch(name)
+  # Time to Done, Time in Ideas, rounds and Done at the first review of a
+  # trace's read (all) against DONE_BY_HAND and IDEAS_BY_HAND, with each
+  # span measured on the instants the runner bound. Called by the trace's
+  # test above, on the same run and read.
+  def assert_done_by_hand(name, runner, all)
+    span = ->(from, to) { (runner.instant(to).to_r - runner.instant(from).to_r).to_f }
+    done = DONE_BY_HAND.fetch(name)
 
-      assert_durations done.map { |start, finish, _, _| span.call(start, finish) },
-        all.dig(:throughput, :time_to_done), "#{name}: time to Done"
-      assert_durations IDEAS_BY_HAND.fetch(name, []).map { |created, promoted| span.call(created, promoted) },
-        all.dig(:throughput, :time_in_ideas), "#{name}: Time in Ideas"
+    assert_durations done.map { |start, finish, _, _| span.call(start, finish) },
+      all.dig(:throughput, :time_to_done), "#{name}: time to Done"
+    assert_durations IDEAS_BY_HAND.fetch(name, []).map { |created, promoted| span.call(created, promoted) },
+      all.dig(:throughput, :time_in_ideas), "#{name}: Time in Ideas"
 
-      reviews = all.fetch(:reviews)
-      rounds = done.map { |_, _, round, _| round }.tally.sort.map { |round, tasks| { round: round, tasks: tasks } }
-      assert_equal rounds, reviews.fetch(:done_rounds), "#{name}: rounds"
-      first = done.count { |*, at_first| at_first }
-      share = done.empty? ? nil : Rational(first, done.size).round(6).to_f
-      assert_equal({ tasks: first, of: done.size, share: share }, reviews.fetch(:done_at_first_review), "#{name}: first review")
-    end
+    reviews = all.fetch(:reviews)
+    rounds = done.map { |_, _, round, _| round }.tally.sort.map { |round, tasks| { round: round, tasks: tasks } }
+    assert_equal rounds, reviews.fetch(:done_rounds), "#{name}: rounds"
+    first = done.count { |*, at_first| at_first }
+    share = done.empty? ? nil : Rational(first, done.size).round(6).to_f
+    assert_equal({ tasks: first, of: done.size, share: share }, reviews.fetch(:done_at_first_review), "#{name}: first review")
   end
 
   # Trace 02, by agent and by round. The builder submits round 0 (@event:10)

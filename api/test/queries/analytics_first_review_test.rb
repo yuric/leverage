@@ -70,6 +70,23 @@ class AnalyticsFirstReviewTest < ActiveSupport::TestCase
     SQL
   end
 
+  # The task ids first_review holds, under the read's period and filter.
+  def first_review_set(period, project_id)
+    query = A::Query.new(world.workspace_id, period: period, time_zone: ZONE, project_id: project_id, as_of_seq: nil,
+      as_of: AS_OF)
+    query.rows("WITH #{A::Reviews.done_cte(query)} SELECT task_id FROM first_review").map { |row| row.fetch("task_id") }.sort
+  end
+
+  # The failed task.before_done checks are taken away from first_review
+  # (EXCEPT), so reading them for every task or only for the Done ones
+  # leaves the same rows, and no answer can tell the two apart. So the
+  # statement's text is checked: each part names done.
+  test "both parts of first_review read only the tasks in done" do
+    events, checks = A::Reviews.first_review_cte.split("EXCEPT")
+    assert_includes events, "task_id IN (SELECT task_id FROM done)"
+    assert_includes checks, "task_id IN (SELECT task_id FROM done)"
+  end
+
   def read(period, project_id, figure: nil)
     A.call(world.workspace_id, period: period, time_zone: ZONE, project_id: project_id, as_of: AS_OF, figure: figure)
   end
@@ -127,6 +144,10 @@ class AnalyticsFirstReviewTest < ActiveSupport::TestCase
       expected = tasks.map(&:id).sort
       of = done.fetch([ period, project_id ]).size
       assert_equal expected, old_first(period, project_id), "the replaced statement, #{label}"
+      # first_review itself holds only these tasks: the whole-workspace
+      # statement also held "Never Done" and, under a filter, the other
+      # projects' tasks, so reading every review again fails here.
+      assert_equal expected, first_review_set(period, project_id), "first_review, #{label}"
 
       answer = read(period, project_id)
       assert_equal({ tasks: expected.size, of: of, share: A::Numbers.share(expected.size, of) },
