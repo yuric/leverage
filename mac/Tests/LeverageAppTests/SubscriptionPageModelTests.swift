@@ -375,8 +375,8 @@ struct SubscriptionPageModelTests {
         }
     }
 
-    @Test("a waiting sheet ends when the Checkout session's expiry passes, back to the plans, with nothing charged")
-    func waitingEndsAtExpiry() async throws {
+    /// A page waiting on a Checkout that expires 30 minutes after it opened.
+    func expiringRig() async -> (Rig, MovableClock, Date) {
         let start = Fixture.day("2027-02-01")
         let moving = MovableClock(start)
         let rig = Rig(clock: moving.clock)
@@ -384,31 +384,73 @@ struct SubscriptionPageModelTests {
         rig.service.checkoutAnswer.value = { SubscriptionCheckout(url: Self.checkoutPage, plan: $0, expiresAt: expires) }
         rig.page.choose(.plus)
         await rig.page.continueToCheckout()
+        return (rig, moving, expires)
+    }
+
+    @Test("a waiting sheet ends when the expiry passes and the service settles the session with no payment")
+    func waitingEndsAtExpiry() async throws {
+        let (rig, moving, expires) = await expiringRig()
         let wait = Task { await rig.page.waitForPayment() }
         try #require(await ShellFixtures.eventually { rig.service.reads.value >= 2 })
         #expect(rig.page.sheet == .waiting(.plus), "before the expiry the sheet keeps waiting")
+        #expect(rig.service.cancels.value == 0)
         moving.time.value = expires
         try #require(await ShellFixtures.eventually { rig.page.sheet == nil })
         await wait.value
         #expect(rig.page.content == .choose)
         #expect(rig.page.failure == nil)
-        #expect(rig.service.cancels.value == 0, "the session has already expired; nothing is asked of the service")
+        #expect(rig.service.cancels.value == 1, "the open session is settled before the sheet closes")
     }
 
-    @Test("a payment that landed before the expiry is shown, not the end of the wait")
-    func paidAtExpiry() async {
-        let start = Fixture.day("2027-02-01")
-        let moving = MovableClock(start)
-        let rig = Rig(clock: moving.clock)
-        let expires = start.addingTimeInterval(1800)
-        rig.service.checkoutAnswer.value = { SubscriptionCheckout(url: Self.checkoutPage, plan: $0, expiresAt: expires) }
-        rig.page.choose(.plus)
-        await rig.page.continueToCheckout()
-        moving.time.value = expires.addingTimeInterval(60)
+    @Test("a payment made just before the expiry that the first read after it does not show yet is still confirmed")
+    func paidJustBeforeExpiry() async {
+        let (rig, moving, expires) = await expiringRig()
+        moving.time.value = expires.addingTimeInterval(1)
+        // The service cannot be reached for the settling: the wait goes on, with nothing said.
+        rig.service.cancelFailure.value = SubscriptionServiceError.unreachable
+        await rig.page.settleExpiredCheckout()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == nil)
+        // Settled, but the subscription read fails: still waiting.
+        rig.service.cancelFailure.value = nil
+        rig.service.answer.value = .failure(SubscriptionServiceError.unreachable)
+        await rig.page.settleExpiredCheckout()
+        #expect(rig.page.sheet == .waiting(.plus))
+        // The completion arrives afterwards and is confirmed.
         rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
-        await rig.subscription.refresh()
-        rig.page.noteSubscription()
+        await rig.page.settleExpiredCheckout()
         #expect(rig.page.sheet == .subscribed(.plus))
+    }
+
+    @Test("a payment the service settles at the expiry is shown as You're on Plus")
+    func settledPayment() async throws {
+        let (rig, moving, expires) = await expiringRig()
+        moving.time.value = expires
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        await rig.page.settleExpiredCheckout()
+        #expect(rig.page.sheet == .subscribed(.plus))
+    }
+
+    @Test("a Cancel under way when the expiry passes is not interrupted, and its failure can still be tried again")
+    func cancelAcrossExpiry() async throws {
+        let (rig, moving, expires) = await expiringRig()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.cancelGate.value = gate
+        rig.service.cancelFailure.value = SubscriptionServiceError.unreachable
+        let cancel = Task { await rig.page.cancelCheckout() }
+        try #require(await ShellFixtures.eventually { rig.service.cancels.value == 1 })
+        moving.time.value = expires
+        await rig.page.settleExpiredCheckout()
+        #expect(rig.service.cancels.value == 1, "the expiry does not start a second cancel")
+        #expect(rig.page.sheet == .waiting(.plus))
+        release.finish()
+        await cancel.value
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == .unreachable && rig.page.canRetry)
+        rig.service.cancelGate.value = nil
+        rig.service.cancelFailure.value = nil
+        await rig.page.retry()
+        #expect(rig.page.sheet == nil && rig.page.failure == nil)
     }
 
     @Test("a Checkout with no expiry keeps waiting however late it is")
@@ -418,8 +460,9 @@ struct SubscriptionPageModelTests {
         rig.page.choose(.plus)
         await rig.page.continueToCheckout()
         moving.time.value = Fixture.day("2027-03-01")
-        rig.page.noteSubscription()
+        await rig.page.settleExpiredCheckout()
         #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.service.cancels.value == 0)
     }
 
     @Test("Open checkout again takes the expiry of the session the service answers with")
@@ -438,10 +481,10 @@ struct SubscriptionPageModelTests {
         answered.value = second
         await rig.page.openCheckoutAgain()
         moving.time.value = first.addingTimeInterval(60)
-        rig.page.noteSubscription()
+        await rig.page.settleExpiredCheckout()
         #expect(rig.page.sheet == .waiting(.plus), "the first session's expiry no longer applies")
         moving.time.value = second
-        rig.page.noteSubscription()
+        await rig.page.settleExpiredCheckout()
         #expect(rig.page.sheet == nil)
     }
 

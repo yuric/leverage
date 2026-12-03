@@ -127,12 +127,16 @@ struct SubscriptionModelTests {
         #expect(store.stored.value.state == model.state)
     }
 
-    @Test("the service's answer for another account replaces everything kept of the last one")
-    func differentAccountAnswerReplacesAll() async {
+    @Test("an answer of no subscription replaces the kept state, payment method and notes")
+    func noSubscriptionAnswerReplacesAll() async {
         let card = SubscriptionPaymentMethod(kind: .card, brand: "visa", last4: "4242", expMonth: 12, expYear: 2030)
         let service = FakeSubscriptionService()
-        let store = FakeSubscriptionStore(stored: SubscriptionSnapshot(.paymentDue(Self.declined), paymentMethod: card))
+        var kept = SubscriptionSnapshot(.paymentDue(Self.declined), paymentMethod: card)
+        kept.localNotes = [InboxNote(
+            id: UUID(), inboxItemID: SubscriptionModel.itemID, text: "made-up note", createdAt: Self.day("2027-01-20"))]
+        let store = FakeSubscriptionStore(stored: kept)
         let (model, _) = makeModel(service: service, store: store)
+        #expect(model.snapshot.localNotes.count == 1, "the note is kept before the read")
         service.answer(.none)
         await model.refresh()
         #expect(model.state == .none)

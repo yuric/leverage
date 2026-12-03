@@ -264,23 +264,42 @@ final class SubscriptionPageModel {
         while case .waiting = sheet, !Task.isCancelled {
             await subscription.refresh()
             noteSubscription()
+            await settleExpiredCheckout()
             guard case .waiting = sheet else { return }
             do { try await Task.sleep(for: pollInterval) } catch { return }
         }
     }
 
     /// Moves a waiting sheet to "You're on [plan]" once the subscription the
-    /// Mac knows of has a plan. A wait whose Checkout session has expired
-    /// ends instead: the sheet closes and the page shows what it showed
-    /// before Checkout, since the session can no longer take a payment. A
-    /// payment that went through is looked at first.
+    /// Mac knows of has a plan.
     func noteSubscription() {
-        guard case .waiting = sheet else { return }
-        if let plan = subscription.currentPlan {
-            clearFailure()
-            sheet = .subscribed(plan)
-        } else if let expiry = checkoutExpiresAt, subscription.clock.now() >= expiry {
-            clearFailure()
+        guard case .waiting = sheet, let plan = subscription.currentPlan else { return }
+        clearFailure()
+        sheet = .subscribed(plan)
+    }
+
+    /// Once the Checkout session's expiry has passed, asks the service to
+    /// settle the open session, which records a payment that went through
+    /// first and expires the session otherwise, then reads the subscription.
+    /// A payment shows as "You're on [plan]"; only a settled session with no
+    /// subscription closes the sheet, back to the plans. When the service
+    /// cannot be reached the sheet keeps waiting, with no message, and the
+    /// next poll settles it again. A Cancel or another call under way is
+    /// not interrupted.
+    func settleExpiredCheckout() async {
+        guard case .waiting = sheet, !isWorking,
+              let expiry = checkoutExpiresAt, subscription.clock.now() >= expiry else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await service.cancelCheckout()
+        } catch {
+            return
+        }
+        guard case .waiting = sheet, await subscription.refresh() else { return }
+        if subscription.currentPlan != nil {
+            noteSubscription()
+        } else {
             sheet = nil
         }
     }
