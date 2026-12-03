@@ -144,7 +144,7 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   paths in the credential mode the harness uses. Leave the value false
   while any path is unverified.
 - Also record `best_effort_isolation`
-  ([ADR 0032](../../../docs/adr/0032-best-effort-isolation-for-app-run-replies.md)):
+  ([ADR 0033](../../../docs/adr/0033-best-effort-isolation-for-app-run-replies.md)):
   true when the owner accepts what the tool offers for a mention
   reply or a recommendation, sourced to the owner's decision. Its note names
   those flags and what they leave on, and says the isolation is not

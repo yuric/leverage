@@ -618,7 +618,7 @@ units that do not run on the owner's Mac.
   of a check or draft job, removed after the run. A mention reply's or a
   recommendation's run gets a new folder in the system's temporary folder
   instead, `leverage-mention-<id>` or `leverage-recommendation-<id>`, also
-  removed after it ([ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)). It runs no tool in a folder that
+  removed after it ([ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md)). It runs no tool in a folder that
   `WorkFolder.mayRunTool` refuses (see
   [Trust boundaries](#trust-boundaries)).
 - **Depends on:** LeverageKit.
@@ -1604,4 +1604,5 @@ missing from this list):
 - [0029. Bind a mention reply to one attempt](adr/0029-bind-a-mention-reply-to-one-attempt.md)
 - [0030. Host apps on Lambda and Aurora in a shared apps account](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
 - [0031. The account service's task roles call the hosting admin API](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
-- [0032. Best-effort isolation for app-run replies and recommendations](adr/0032-best-effort-isolation-for-app-run-replies.md)
+- [0032. Evaluate an app-managed Linux runtime](adr/0032-evaluate-an-app-managed-linux-runtime.md) (proposed)
+- [0033. Best-effort isolation for app-run replies and recommendations](adr/0033-best-effort-isolation-for-app-run-replies.md)

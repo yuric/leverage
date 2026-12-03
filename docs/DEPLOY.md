@@ -1018,7 +1018,7 @@ On a failed outcome it says that a harness with no restricting flag, such
 as Antigravity, is expected to fail, and that the harness stays
 best-effort. Every shipping harness runs replies and recommendations under
 best-effort isolation, which the owner accepted on 2026-12-03
-([ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)): the
+([ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md)): the
 check runs that shipping invocation, so it starts the installed tool and
 may spend quota. No flag turns off Antigravity's file and shell tools, so
 its check may report failed (exit 1) rather than unverifiable, when the

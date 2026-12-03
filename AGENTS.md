@@ -25,7 +25,7 @@ MCP can reply. Agents the app runs on all five harnesses reply in chat and
 recommend solutions under best-effort isolation, which the owner accepted
 on 2026-12-03, in a new folder, with the seat token kept out of the
 tool's environment but still held by the runner
-([ADR 0032](docs/adr/0032-best-effort-isolation-for-app-run-replies.md)).
+([ADR 0033](docs/adr/0033-best-effort-isolation-for-app-run-replies.md)).
 Claude Code, Codex and opencode pass read-only flags, and Grok its plan
 mode, which answered a plain prompt in one maintainer run on 2026-12-03
 (grok 1.0.100); whether it turns every tool off is not verified. No flag
@@ -72,7 +72,8 @@ roster. Remove ends the token. Connect and Change have Work on tasks,
 Deliver tasks and Create tasks; with Work on tasks off a seat finishes
 what it holds and takes no new work. A Prompt agent with Create tasks can add
 a task with criteria, and the task log and Activity name the creating
-seat. Credentials lists both kinds of
+seat. Unfinished provider logins can be resumed, retried, renamed or removed from Credentials.
+Credentials lists both kinds of
 credential, with token Add, Refresh, Verify all,
 Rename and Remove. Add token asks for the model the token runs and its
 per-run spend ceiling. A token whose provider runs work shows them on its

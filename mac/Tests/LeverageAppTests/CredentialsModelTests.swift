@@ -58,6 +58,72 @@ struct CredentialsModelTests {
         #expect(reads.value == [17])
     }
 
+    @Test("unfinished logins refresh independently of the event sequence and verified rows")
+    func pendingLoginsRefresh() async {
+        let api = owner([])
+        let model = makeModel(api)
+        await model.load()
+        let login = PendingLogin(id: UUID(), provider: .codex, name: "Example",
+                                 helperRequestID: UUID(), state: .checking)
+        api.script { $0.credentials = { CredentialsList(credentials: [], pendingLogins: [login], asOfSeq: 11) } }
+        await model.load()
+        #expect(model.rows.isEmpty)
+        #expect(model.pendingLogins == [login])
+    }
+
+    @Test("pending edit and remove send the guard and forget only after confirmed removal")
+    func pendingActions() async {
+        let api = owner([])
+        let runtime = FakeAppRuntime()
+        let login = PendingLogin(id: UUID(), provider: .claude, name: "Example", helperRequestID: nil, state: .interrupted)
+        api.script {
+            $0.credentials = { CredentialsList(credentials: [], pendingLogins: [login], asOfSeq: 11) }
+            $0.renameCredential = { _, _, key in Fixtures.plain(.renameCredential, key: key) }
+            $0.removeCredential = { _, key in Fixtures.plain(.removeCredential, key: key) }
+        }
+        let model = makeModel(api, runtime: runtime)
+        await model.load()
+        #expect(await model.rename(login.id, to: "Corrected", pending: true) == nil)
+        #expect(runtime.fakeHelper.messages.value.isEmpty)
+        await model.remove(login.id, pending: true)
+        for op in [ContractOperation.renameCredential, .removeCredential] {
+            #expect(Fixtures.calls(api, op).first?.body?["pending_login"] == .bool(true))
+        }
+        let messages = runtime.fakeHelper.messages.value
+        #expect(messages.count == 1)
+        if case .forget(let id)? = messages.first { #expect(id == login.id) }
+        else { Issue.record("Confirmed removal must forget the unfinished login") }
+    }
+
+    @Test("a helper success racing a pending edit or remove refreshes the row and preserves its settings")
+    func pendingActionsRaceSuccess() async throws {
+        for provider in [Provider.claude, .gemini] {
+            for editing in [true, false] {
+                let id = UUID(), api = owner([]), runtime = FakeAppRuntime()
+                let pending = PendingLogin(id: id, provider: provider, name: "Existing", helperRequestID: UUID(), state: .checking)
+                api.script { $0.credentials = { CredentialsList(credentials: [], pendingLogins: [pending], asOfSeq: 4) } }
+                let model = makeModel(api, runtime: runtime)
+                await model.load()
+                api.script {
+                    $0.credentials = { CredentialsList(credentials: [Fixtures.credential(id, name: "Existing", provider: provider)], asOfSeq: 5) }
+                    $0.renameCredential = { _, _, _ in throw TransportError(code: .notFound, message: "No such unfinished login") }
+                    $0.removeCredential = { _, _ in throw TransportError(code: .notFound, message: "No such unfinished login") }
+                }
+                if editing {
+                    #expect(await model.rename(id, to: "Changed", pending: true) == nil)
+                    #expect(model.actionFailure == CredentialsCopy.connectedBeforeEdit.text)
+                } else {
+                    await model.remove(id, pending: true)
+                    #expect(model.actionFailure == "This login connected before it could be removed. Use Remove on the connected login.")
+                    #expect(model.failure(for: id) == nil)
+                }
+                #expect(model.pendingLogins.isEmpty)
+                #expect(model.rows.first?.name == "Existing")
+                #expect(runtime.fakeHelper.messages.value.isEmpty)
+            }
+        }
+    }
+
     private var clock: ResetClock {
         let at = now
         return ResetClock(now: { at }, calendar: Fixtures.utc, locale: Fixtures.usEnglish)

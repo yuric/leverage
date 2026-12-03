@@ -87,7 +87,7 @@ enum WorkFolder {
     /// recommendation's run: `<root>/leverage-<kind>-<id>`, where `root` is
     /// the system's temporary folder, never the work root, so that a tool
     /// that can write cannot reach a task's folder by a relative path. An
-    /// absolute path still reaches it (FR-131, FR-139, ADR 0032). The caller
+    /// absolute path still reaches it (FR-131, FR-139, ADR 0033). The caller
     /// removes it with `removeJobFolder` after the run. Nil when it cannot be
     /// made.
     static func makeIsolatedFolder(_ kind: String, root: URL) -> URL? {

@@ -55,7 +55,7 @@ struct MentionComposer: View {
 
     /// FR-131: while a message or comment mentions an agent, the composer
     /// says that an app-run reply is best-effort and that one on a tool with
-    /// no read-only mode runs with its tools on (ADR 0032).
+    /// no read-only mode runs with its tools on (ADR 0033).
     static func showsBestEffortNote(for draft: MentionDraft) -> Bool { !draft.agents.isEmpty }
 
     private var agentTokens: some View {

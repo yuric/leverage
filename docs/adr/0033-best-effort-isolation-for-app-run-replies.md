@@ -1,4 +1,4 @@
-# 0032. Best-effort isolation for app-run replies and recommendations
+# 0033. Best-effort isolation for app-run replies and recommendations
 
 Status: Accepted
 

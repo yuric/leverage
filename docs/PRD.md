@@ -745,6 +745,9 @@ The helper acts as the app. Its reports go through the transition function, and 
 
 ## Credentials
 
+The [beta setup requirements](beta-setup/PRD.md) cover first launch, hosted
+signup and recovery from interrupted provider installation and login setup.
+
 A credential is how a seat reaches its provider: a login used through the provider's own tool on the owner's Mac, or an API token. The Credentials screen has its own tab in the left pane. It lists them and shows what each provider reports about limits. The order in which one takes over from another is on the Handoff tab. The approved mock-up in the prototype is the design reference.
 
 A credential is not the seat's own token. The seat token signs a seat in to this app. The credential signs it in to its provider.
@@ -770,6 +773,9 @@ Leverage shares nothing with any other program on the Mac: no code, no usage rea
 - A credential that a seat uses, or that an open task, review or job records, cannot be removed. Open means a task that is not Done or Cancelled, a review with no verdict, or a job that is queued or claimed; an open hold or an open Needs you item that names the credential keeps it too. The exception is a token that stopped working (FR-065): a task waiting on it under `credential_signed_out`, that hold and its item do not keep it, so that Remove ends the wait.
 - An API token is never returned by any interface after it is saved, and it never reaches the server. The app never reads, copies or decrypts a provider's sign-in token.
 - At start-up, before it takes any request, the helper deletes a saved token or settings folder that the server does not list, so that one a Remove or a failed Add left behind does not stay on the Mac. It deletes only what it saved for the workspace the server answered for, and only when the server lists at least one credential: an empty list, or a list it could not read, deletes nothing. This is the owner's answer of 2026-12-03, "Yes, with guards".
+  The server also identifies unfinished logins the owner explicitly
+  removed or replaced. The helper finishes cleaning each identified
+  attempt's workspace-marked folder even when no credential remains.
 
 ### Adding a credential
 
@@ -784,6 +790,11 @@ The app then runs the checks itself through the helper, ticks each one off, save
 - **A missing tool.** The helper checks whether the provider's tool is installed. If it is not, the pop-up shows what will be installed and from where, and the helper installs it after the owner confirms. For a token whose provider carries out work, the tool is its harness, opencode.
 - **Sign-in.** It happens in the provider's own sign-in window. Leverage never sees a password, a sign-in link or a code.
 - **Token checks.** A token whose provider carries out work first gets the login's first check: opencode is installed. A missing opencode is offered for install in the same way, with the same sentences, and the Add waits for it while the pasted token stays in the helper's memory. Verify fails at once with "OpenCode is not installed." and the offer, without checking the token, and leaves the token as it was. Then one small request from the helper confirms the token works. The helper then reads what the provider reports about it. The pasted token stays on the owner's Mac. It goes into the macOS Keychain and is never sent to the server, in the Add command or in any other call.
+- **An unfinished login** appears separately in Credentials with its provider,
+  name and setup state. Resume follows the current check, including after
+  closing Add or relaunching the app. Retry replaces the attempt, Edit name
+  corrects the reserved name, and Remove releases it. These actions write no
+  credential event. Only the successful check adds a usable login.
 - **A failed check** stays in the pop-up with one line saying what failed and one Retry button.
 - Add and Rename trim surrounding whitespace. Names must contain a character other than whitespace and are unique within a provider and kind, including accounts whose add checks are running. Keeping the same name writes no event.
 

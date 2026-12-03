@@ -221,6 +221,10 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+- [Beta setup on Mac](beta-setup/PRD.md). The provider installer redirect
+  fix is the first implementation step. The [HTML checklist](beta-setup/index.html)
+  tracks verified work. The Docker-free runtime is in evaluation.
+
 As GitHub showed on 2026-12-02:
 
 - **Hosted apps (milestone 9)** are in this build by the owner's decision
@@ -2278,8 +2282,8 @@ skeleton's pull request description, as rule AR-004 asks.
       ([Directing PRD](directing/PRD.md#decided-questions)). The runner,
       the server, the five harness descriptors (`best_effort_isolation`),
       FR-131, FR-139 and the Risks rows now carry this out
-      ([ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)).
-      All five harnesses are best-effort (question 37) and none is
+      ([ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md)).
+      All five harnesses are best-effort (question 38) and none is
       verified. A harness moves to verified once the maintainer
       runs the isolated invocation check and records passing evidence in
       its harness descriptor. Self-connected agents can reply through MCP.
@@ -2543,8 +2547,21 @@ skeleton's pull request description, as rule AR-004 asks.
     Alternative: limit claims of picture tasks to image-tool seats, offer
     "Send anyway", or read image tools from the harness descriptors.
 
-37. **Antigravity and Grok stay off; turn on? (question 31, Q10;
-    [ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)).**
+37. **Docker-free runtime, 2026-12-03.** The owner approved a separate Docker-free
+    development milestone and shipping the six onboarding fixes as ready.
+    Docker is allowed in the development and release build pipeline. The
+    person who downloads Leverage must be able to run their workspace
+    and build a live app without Docker on that Mac. Diagnose forced-stop
+    durability, measure the beta and then evaluate the shared builder
+    and pusher before comparing signed workspace candidates.
+    Confirm the minimum macOS and RAM to qualify, whether workspace
+    services should continue after app quit as the beta's do, and
+    whether to offer guided Docker download meanwhile. Stop a
+    candidate on unrecoverable writes, an unsafe cutover, a boundary
+    leak, or an unsupported minimum Mac. Item 1 remains open.
+    [ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md)
+38. **Antigravity and Grok stay off; turn on? (question 31, Q10;
+    [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md)).**
     Answered by the owner on 2026-12-03: "I want anti-gravity and grok to
     work." Review of the first version proposed keeping both off, because
     Antigravity's read-only `--mode plan` answers with a plan to approve
@@ -2585,7 +2602,7 @@ run is also listed here until the owner has read it.
 | Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). The Terms and Privacy pages name CRMountains LLC and `info@ageoflever.com`; the owner approved the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) text on 2026-12-03 (UTC), effective 2 December 2026. Confirm the address is monitored. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
-| [ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 37, answered). No harness's isolation is verified. |
+| [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |

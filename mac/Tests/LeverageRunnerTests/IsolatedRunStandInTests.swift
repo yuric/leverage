@@ -5,7 +5,7 @@ import Testing
 
 @testable import LeverageRunner
 
-// FR-131 and FR-139 under best-effort isolation (ADR 0032): the runner
+// FR-131 and FR-139 under best-effort isolation (ADR 0033): the runner
 // answers a mention and makes a recommendation with each shipping harness's
 // real driver and its stand-in tool. The stand-in refuses either frame
 // without the harness's isolated invocation, or outside a folder the runner

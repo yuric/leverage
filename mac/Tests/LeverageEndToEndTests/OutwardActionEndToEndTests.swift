@@ -112,7 +112,7 @@ struct OutwardActionEndToEndTests {
             let criterion = try #require(buildID)
             let reviewCriterion = try #require(reviewID)
             // The app-run orchestrator recommends a solution under best-effort
-            // isolation (FR-139, ADR 0032) before the owner chooses.
+            // isolation (FR-139, ADR 0033) before the owner chooses.
             let proposal = try await recommendationFinished(after: opened, task: task, world: world)
             let reworkKey = IdempotencyKey()
             let rework = try await world.owner.returnForRework(
@@ -205,7 +205,7 @@ struct OutwardActionEndToEndTests {
             #expect(!otherClaimed)
 
             // The app-run orchestrator has claimed the recommendation under
-            // best-effort isolation (ADR 0032); its tool waits at the gate.
+            // best-effort isolation (ADR 0033); its tool waits at the gate.
             let proposal = try await recommendationClaimed(after: opened, task: task, world: world)
             let markKey = IdempotencyKey()
             let marked = try await world.owner.markActionDone(actionID: action, key: markKey)
@@ -281,7 +281,7 @@ private func checkApproval(
 
 /// The recommendation job queued when `opened` opened its item, once the
 /// app-run orchestrator has claimed it (FR-139; best-effort isolation,
-/// ADR 0032). Returns the job's id.
+/// ADR 0033). Returns the job's id.
 private func recommendationClaimed(
     after opened: EventRecord, task: UUID, world: QuestionsApprovalsWorld
 ) async throws -> UUID {
@@ -298,7 +298,7 @@ private func recommendationClaimed(
 
 /// The recommendation job queued when `opened` opened its item, once the
 /// app-run orchestrator has finished it (FR-139; best-effort isolation,
-/// ADR 0032). Returns the job's id.
+/// ADR 0033). Returns the job's id.
 private func recommendationFinished(
     after opened: EventRecord, task: UUID, world: QuestionsApprovalsWorld
 ) async throws -> UUID {

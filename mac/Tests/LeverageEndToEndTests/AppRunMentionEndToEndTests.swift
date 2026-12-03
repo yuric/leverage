@@ -4,7 +4,7 @@ import LeverageTestSupport
 import Testing
 
 extension LeverageEndToEnd {
-    /// FR-131, the owner's decisions of 2026-12-03 (ADR 0032): a seat the app
+    /// FR-131, the owner's decisions of 2026-12-03 (ADR 0033): a seat the app
     /// runs replies to a mention through the real helper and runner, with its
     /// harness's isolated invocation (best-effort isolation, not verified).
     /// Each stand-in refuses a mention without that invocation or outside a

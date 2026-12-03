@@ -141,7 +141,7 @@ struct ProviderRuleEndToEndTests {
         let declaration = try #require(reviewerEvents.first)
         #expect(declaration.subjectID == reviewer && declaration.taskID == nil)
         // A reviewer on Claude Code takes mentions under best-effort isolation
-        // (FR-131, ADR 0032), not recommendations.
+        // (FR-131, ADR 0033), not recommendations.
         #expect(declaration.payload["capabilities"] == .array([.string("mention")]))
     }
 }

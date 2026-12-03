@@ -152,14 +152,14 @@ class ReportRequestResultTest < ActiveSupport::TestCase
     assert_equal "Made-up kept plan", credential.reload.plan
   end
 
-  test "a failed add deletes the row and writes no event" do
+  test "a failed login add keeps its unfinished row and writes no event" do
     credential, request = adding
     written = events_written do
       assert_completed(report(request, result_body(outcome: "failed", checks: login_checks(failed: "signed_in"))))
     end
 
     assert_empty written
-    assert_not Credential.exists?(credential.id)
+    assert_nil credential.reload.last_verified_at
     assert_equal "failed", request.reload.state
   end
 
@@ -168,7 +168,8 @@ class ReportRequestResultTest < ActiveSupport::TestCase
 
     assert_completed(report(request, result_body(checks: login_checks(failed: "test_prompt", failure: "no_answer"))))
 
-    assert_not Credential.exists?(credential.id)
+    assert_equal "failed", request.reload.state
+    assert_nil credential.reload.last_verified_at
   end
 
   test "an add with no checks reported is not an add whose checks passed" do
@@ -176,7 +177,7 @@ class ReportRequestResultTest < ActiveSupport::TestCase
 
     assert_completed(report(request, result_body(checks: [])))
 
-    assert_not Credential.exists?(credential.id)
+    assert_nil credential.reload.last_verified_at
   end
 
   test "a verify whose checks pass writes credential.verified and makes the login active again" do

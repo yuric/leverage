@@ -3,7 +3,7 @@
 Status: Accepted
 
 Superseded in part by
-[ADR 0032](0032-best-effort-isolation-for-app-run-replies.md), the
+[ADR 0033](0033-best-effort-isolation-for-app-run-replies.md), the
 owner's decision of 2026-12-03 to accept best-effort isolation for app-run
 replies and recommendations. Two passages no longer hold: "The runner
 declares the capability only when this field is true" (under Decision),

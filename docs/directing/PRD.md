@@ -286,7 +286,7 @@ step 3.
 
   Note added by Claude when carrying it out: "Today" above describes the
   PRD before that pull request.
-  [ADR 0032](../adr/0032-best-effort-isolation-for-app-run-replies.md)
+  [ADR 0033](../adr/0033-best-effort-isolation-for-app-run-replies.md)
   records it. Asked the same day whether Antigravity and Grok should stay
   off, the owner said: "I want anti-gravity and grok to work." So
   best-effort isolation is on for all five harnesses and is not verified.
@@ -297,7 +297,7 @@ step 3.
   Antigravity's file and shell tools, so it replies with full tools under
   the owner's own Antigravity settings
   ([IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner),
-  question 37).
+  question 38).
 
 ## Open questions
 
