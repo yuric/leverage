@@ -589,7 +589,12 @@ them.
     the check ([ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md#2026-12-03-prompt-frame-update)).
   - A seat with Work on tasks off: "Finish what it holds (Recommended)". It
     cannot claim new work or create tasks while off, but may finish a job
-    or review it holds.
+    or review it holds. The join call now lists `claim_next_job` for a
+    seat with Work off only while it holds a job, and a turned-off seat's
+    join answer reads `create: false`
+    ([UX-13d](../api/contract/decisions.md#app-round-2-ux)); the rest was
+    already so, and the PRD's Permissions section now says it in full.
+    How a job result from a turned-off seat is read is question 34.
   - A General seat that drafted a task's contract: "No, allow it". It may
     approve that task's actions. This needs no code change: `own_draft_check?`
     in `api/lib/leverage/jobs.rb` (lines 250 to 296, read on 2026-12-03)
@@ -2034,7 +2039,6 @@ skeleton's pull request description, as rule AR-004 asks.
     | Finishing task and a lapsed review lease | A General builder an open review still names is not free for a waiting Finishing task until that review lease ends. | Block only on a lapsed task lease. |
     | Owner identity read (`get_owner_identity`, [Account menu](../api/contract/decisions.md#account-menu)) | Stays final, as pull request 41 shipped it. | Mark provisional until subscription work settles the account row. |
     | Repair of old step rows | Migration `20261125190000` rebuilds steps of promoted Imaginarium ideas from the log; `bin/restore` repairs only a dump not recording it. | Rake task at every start and before every restore (hides drift from `leverage:verify_log`). |
-    | Join answer of a seat with Work on tasks off, or turned off | Unchanged: `claim_next_job` unlisted with Work off even while holding a job; `permissions.create` shows the stored permission for a turned-off seat. | List `claim_next_job` while a job is held; `create: false` when turned off. |
 
     **Log audit.**
 
@@ -2458,6 +2462,16 @@ skeleton's pull request description, as rule AR-004 asks.
     full check, needs the RDS certificate bundle in the generated
     Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
     change the spike did not test. Keep it, or ask for the full check.
+
+34. **A job result from a turned-off seat.** The owner's answer of
+    2026-12-03 to "A seat with Work on tasks off, or turned off" says the
+    seat "may finish a job or review it holds". For Work on tasks off that
+    is what the server does. For a seat the owner has turned off, UX-13b
+    still refuses its job result `forbidden` and leaves the job to its run
+    timeout; the question the owner answered asked only about the join
+    call, `permissions.create` and a held review. Claude kept UX-13b
+    unchanged, the smaller reading. The alternative is to accept a
+    turned-off seat's result until the job's run timeout.
 
 ## Waiting for the owner
 
