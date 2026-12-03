@@ -449,3 +449,29 @@ shut down and refused the next query. The diagnostic now waits for the
 final server's loopback TCP listener before issuing SQL. The rebuilt
 private disk image from `c185a2e9` was 577,213,146 bytes, SHA-256
 `0ef6acc8323b93e1d0b2a5903cfc181f8b6fad340d44966d97cf8623824a972a`.
+
+## Native hosted sign-in to the Task board (December 3, 2026)
+
+A Developer ID–signed private build of the Mac app opened its ordinary
+hosted sign-in form against a fresh signed guest. The Mac ReleaseGate
+read a local manifest for the synthetic release UUID. The Mac signed in
+with a designated disposable account, and the unmodified hosted-mode API
+redeemed the workspace grant at the deployed account service over TLS.
+The guest had no network interface or host directory. Its single outbound
+virtio relay could reach only the configured account authority.
+
+The authenticated board call returned HTTP 200, zero tasks and workspace
+sequence 15. The production board model reached its loaded state.
+Two separate macOS Accessibility reads of the private app window found
+Task board, Add task, Needs you and Activity. The app signed out and its
+issued hosted session was then rejected by the account service. The
+private integration used its own support directory, writable guest disk
+and in-memory stores. The development Mac had Docker installed.
+
+This run exercised the hosted account's workspace grant. Production
+hosted-app registry grant issuance was disabled in this configuration.
+A customer build still needs public release authorization, notarization,
+a supported Mac without Docker, restart and installed-workspace upgrade
+coverage, and an approved live-app build and push. The [private
+procedure](../../scripts/runtime-prototype/hosted/README.md) uses a
+compile-time choice and leaves the shipped runtime selection in place.

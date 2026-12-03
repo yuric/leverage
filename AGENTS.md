@@ -278,6 +278,8 @@ research, and the following code and checks.
   [docs/DEPLOY.md](docs/DEPLOY.md)), `compose.test.yaml` (lets Docker pick
   the API's port in automated runs) and `.env.example`, whose three
   secrets are empty: `scripts/make_env.py` makes `.env` from it;
+- `scripts/runtime-prototype/hosted/`: a private signed Mac app rehearsal
+  for hosted sign-in and Task board on a guest workspace;
 - `scripts/`: besides the checks below, `build_app.sh` (builds
   `dist/Leverage.app`), `build_mac_release.sh` (packages the Apple Silicon
   installer and checks its access settings), `deploy_mac_beta.py` (runs

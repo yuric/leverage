@@ -30,6 +30,15 @@ scripts/runtime-prototype/hosted/stage-app.sh \
   '/path/to/guest-output/stage/Leverage Workspace Probe.app' /new/private-output
 ```
 
+Create the private disk image from that app and verify its recorded hash
+before attaching it read-only. The rehearsal image has no Apple
+notarization ticket.
+
+```bash
+scripts/runtime-prototype/hosted/disk-image.sh \
+  '/new/private-output/Leverage Private Workspace.app' /new/private-workspace.dmg
+```
+
 ## Run with an authorized disposable account
 
 Prepare two private files with the disposable account's address and
