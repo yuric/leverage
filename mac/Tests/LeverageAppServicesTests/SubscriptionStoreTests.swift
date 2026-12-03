@@ -114,7 +114,8 @@ struct SubscriptionStoreTests {
                     .analytics: PlanFeatureSetting(enabled: false),
                 ]),
                 featureLines: ["Unlimited agents"]),
-            SubscriptionPlanDetails(key: "old", name: "Old", amountCents: 750, offered: false),
+            SubscriptionPlanDetails(
+                key: "old", name: "Old", amountCents: 750, currency: "jpy", minorUnitsPerMajor: 1, offered: false),
         ],
         features: [
             PlanFeatureInfo(key: "agents", name: "Agents", counted: true),
@@ -133,6 +134,7 @@ struct SubscriptionStoreTests {
         let list = try #require(SubscriptionPlansStore(folder: folder.url).load())
         #expect(list.plans.map(\.key) == ["plus"])
         #expect(list.plans[0].includes == ["Everything in Leverage"])
+        #expect(list.plans[0].minorUnitsPerMajor == 100)
         #expect(list.plans[0].features.settings.isEmpty)
         #expect(list.features.isEmpty)
         #expect(list.noSubscription == nil)
@@ -147,6 +149,8 @@ struct SubscriptionStoreTests {
         let written = try Data(contentsOf: folder.path("subscription-plans.json"))
         let object = try #require(JSONSerialization.jsonObject(with: written) as? [String: Any])
         #expect(object["no_subscription"] != nil && object["features"] != nil)
+        let plans = try #require(object["plans"] as? [[String: Any]])
+        #expect(plans.map { $0["minor_units_per_major"] as? Int } == [100, 1])
         let path = folder.path("subscription-plans.json").path
         #expect(SubscriptionPlansStore.fileName == "subscription-plans.json")
         let mode = try #require(FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int)

@@ -7,7 +7,8 @@ module Admin
   # every save is recorded (AD-17) with its fields and no account.
   class PlansController < BaseController
     UNAVAILABLE = "Stripe didn’t answer, so the plan is unchanged. Try again.".freeze
-    TEXT_FIELDS = %w[key name stripe_price_id includes support position offered amount_cents currency].freeze
+    TEXT_FIELDS = %w[key name stripe_price_id includes support position original_position offered amount_cents currency].freeze
+    MOVE_OFFSETS = { "up" => -1, "down" => 1 }.freeze
 
     before_action :find_plan, only: %i[edit update]
     before_action :load_feature_lines, only: %i[index edit update]
@@ -33,6 +34,30 @@ module Admin
       save(:edit)
     end
 
+    def move
+      offset = MOVE_OFFSETS[params[:direction]]
+      neighbor_key = params[:neighbor_key]
+      return head :bad_request unless offset && neighbor_key.is_a?(String) && Plan::KEY.match?(neighbor_key)
+
+      moved = AdminChange.authorized(@admin_session) do |actor|
+        plans = Plan.ordered.to_a
+        index = plans.index { |plan| plan.key == params[:key] }
+        raise ActiveRecord::RecordNotFound unless index
+
+        neighbor_index = index + offset
+        next unless neighbor_index.between?(0, plans.length - 1) && plans[neighbor_index].key == neighbor_key
+
+        Plan.swap_positions!(plans, index, neighbor_index) { AdminChange.record!(actor, nil, "plan_position") }
+        plans[index]
+      end
+
+      if moved
+        redirect_to admin_plans_path, notice: "Moved the #{moved.name} plan.", status: :see_other
+      else
+        redirect_to admin_plans_path, alert: "The plan list changed. Choose a move from the current order.", status: :see_other
+      end
+    end
+
     private
 
     # Each plan's feature lines by key, from one read of the features made
@@ -54,6 +79,11 @@ module Admin
       input = submitted
       return head :bad_request unless input
 
+      if @plan.persisted?
+        @original_position = input.fetch("original_position", @plan.position.to_s)
+        return head :bad_request unless position_number(@original_position)&.between?(-2_147_483_648, 2_147_483_647)
+      end
+
       @plan.key = input["key"] if @plan.new_record? && input.key?("key")
       %w[name support position].each { |field| @plan[field] = input[field] if input.key?(field) }
       @plan.includes_text = input["includes"] if input.key?("includes")
@@ -68,6 +98,7 @@ module Admin
 
       created = @plan.new_record?
       AdminChange.authorized(@admin_session) do |actor|
+        check_position!(input["position"]) if !created && input.key?("position")
         fields = created ? Plan::FIELDS.reject { |field| @plan[field].nil? } : @plan.changed & Plan::FIELDS
         @plan.save!
         fields.each { |field| AdminChange.record!(actor, nil, "plan_#{field}") }
@@ -75,11 +106,35 @@ module Admin
       notice = created ? "Added the #{@plan.name} plan." : "Saved the #{@plan.name} plan."
       redirect_to admin_plans_path, notice: notice, status: :see_other
     rescue ActiveRecord::RecordInvalid
+      if @unchanged_position
+        @plan.position = @unchanged_position
+        @original_position = @unchanged_position.to_s
+      end
       @errors = @plan.errors.each_with_object({}) { |error, all| all[error.attribute] ||= error.full_message }
       render view, status: :unprocessable_entity
     rescue Stripe::StripeError, Billing::NotConfigured
       flash.now[:alert] = UNAVAILABLE
       render view, status: :service_unavailable
+    end
+
+    def check_position!(requested)
+      original = position_number(@original_position)
+      current = Plan.where(id: @plan.id).pick(:position)
+      if position_number(requested) == original
+        @plan.restore_position!
+        @unchanged_position = current
+      elsif current != original
+        @plan.errors.add(:position, "changed since you opened this plan. Reopen the editor to change its position.")
+        raise ActiveRecord::RecordInvalid.new(@plan)
+      else
+        # The requested value can match the pre-lock read if the position
+        # changed between that read and the authority check.
+        @plan.position_will_change!
+      end
+    end
+
+    def position_number(value)
+      Integer(value, 10) if /\A[+-]?[0-9]{1,10}\z/.match?(value)
     end
 
     # Only the form's text fields; anything else is a malformed request.

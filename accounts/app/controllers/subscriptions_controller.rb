@@ -5,6 +5,7 @@ class SubscriptionsController < ActionController::API
   before_action { response.set_header("Cache-Control", "no-store") }
   before_action :authenticate
   before_action :require_billing, except: :show
+  before_action :require_purchase_allowed, only: %i[create_checkout change_plan]
 
   rescue_from Stripe::StripeError do |error|
     Rails.logger.warn("Stripe call failed (#{error.class.name}, request #{error.request_id || 'none'})")
@@ -88,6 +89,15 @@ class SubscriptionsController < ActionController::API
 
   def require_billing
     problem("Subscriptions are not available yet.", :service_unavailable) unless Billing.configured?
+  end
+
+  # Opening or reopening a Checkout and changing the plan start a purchase,
+  # which BILLING_PURCHASE_ACCOUNTS may pause for this account. The Mac
+  # shows the service's 503 as subscriptions not being available.
+  def require_purchase_allowed
+    return if Billing.purchase_allowed?(@user)
+
+    render json: { error: "Subscriptions are not available right now.", code: "purchases_paused" }, status: :service_unavailable
   end
 
   def problem(message, status)

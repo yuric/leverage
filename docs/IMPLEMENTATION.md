@@ -355,7 +355,7 @@ keys the placement guard tests (measurement 7), whether apps resolve only
 the cluster endpoint (measurement 5), the edge's CloudFront Function, key
 value store, cache key and origin access control, and how fast the store
 propagates (checklist item 15), the WAF rule (item 16), the budget stop
-and whether AWS Budgets reaches its topic (item 17), whether the AWS
+of new apps and whether AWS Budgets reaches its topics (item 17), whether the AWS
 Budgets budget deploys in a member account, and what the Lambda Web
 Adapter answers to a pass-through event. A second adversarial review
 reopened gates 1, 2, 4 and 6 and parts of 3, 5 and 8; Claude, as the
@@ -373,26 +373,35 @@ itself each login and leaves `NOSUPERUSER` and `NOREPLICATION` out of
 database URL's `sslmode=require` failed every node-postgres connection, so
 it is now `sslmode=no-verify` (question 33); app names now skip HA-26's
 reserved names; and `check-guardrails.sh` now checks the budget against the
-alarms stack's `MonthlyBudget`. Still to do before a web app with a
-database can deploy: the events front that the Mac generates
-(`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`) answers a
-migrate event with an empty body, which now fails the deploy; it must
-answer `{"leverage": "migrate", "status": 200}` when the migrations are
-done ([the hosting API](hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+alarms stack's `MonthlyBudget`. The events front that the Mac generates
+(`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`) now answers a
+migrate event with `{"leverage":"migrate","status":200}` only when
+`npm run migrate` exits 0, and with status 500 and
+`{"leverage":"migrate","status":500}` when it exits non-zero, cannot start
+or throws, which the hosting service counts as `migration_failed`
+([the hosting API](hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+Tests run the generated front under Node against a passing, a failing and a
+throwing migration.
 
 1. **Cost has no ceiling.** Closed as built, with the egress worst case
-   stated, not bounded. The owner's decision of 2026-12-03, "Stop new apps
-   only", replaces the stop described here: live apps will keep serving
-   and spend can pass $800, and no figure here is a maximum. The README's
-   Budget stop lists what is still to rework. As built: `infra/hosted-apps/alarms.yaml` has an `AWS::Budgets` budget,
-   `leverage-hosting-monthly`, of $800 (`MonthlyBudget`, the owner's bar of
-   2026-12-02), emailing
-   `AlarmEmail` at 50, 80 and 100 percent spent and on a forecast over
-   $800. At 100 percent it also publishes to the service stack's topic
-   `leverage-hosting-budget-stop`, whose function records a stop,
-   withdraws every site from the edge and sets the router's and control's
-   reserved concurrency to 0, with alarms when it runs and when it fails;
-   the README's Budget stop says how to restore (tested in `jobs_test.rb`).
+   stated, not bounded, and the exposure the owner accepted with "Stop new
+   apps only" (2026-12-03): live apps keep serving and billing past the
+   $800 bar with no product ceiling, no alert fires beyond $800, and no
+   figure here is a maximum. `infra/hosted-apps/alarms.yaml` has the stop
+   budget `leverage-hosting-monthly` of $800 (`MonthlyBudget`), whose one
+   notification, at 100 percent spent, publishes to the service stack's
+   topic `leverage-hosting-budget-stop`; its function writes the stop
+   record, and the control API then refuses push grants and deploys not
+   yet started with `403 budget_reached`, a redeploy of a live app among
+   them, until the owner removes the record. Nothing is withdrawn from the
+   edge and no function is throttled (tested in `jobs_test.rb`,
+   `control_api_test.rb` and `router_test.rb`). Four budgets hold the 19
+   spend alerts, $100, every $40 through $780 and $800, which publish to
+   `leverage-hosting-spend-alerts`; it emails every `AlertEmails` address
+   and posts to the owner's SMS forwarder at `SmsForwarderUrl`, which is
+   not in the repository. `check-guardrails.sh` checks the stop budget and
+   the 19 alerts. The README's Budget stop has the incident response for
+   spend past $800, not yet rehearsed.
    Shared static sites are served by CloudFront from the sites bucket,
    behind origin access control and through its cache, chosen per app by
    the viewer function from a key value store that holds only live,
@@ -412,8 +421,8 @@ done ([the hosting API](hosted-apps/hosting-api.md#events-the-hosting-service-se
    hour (about $4.30) of cached files or about $6 an hour through the
    router; addresses add up, the router path tops out near 1 TB an hour
    for one-second answers, and the cached path has no ceiling of ours. The
-   budget stop ends both only once AWS Budgets reads the spend, hours and
-   up to about a day late.
+   budget stop ends neither: live apps keep serving past the bar until
+   someone acts by hand.
 2. **The public control API has the database administrator's role and no
    throttle.** Closed. Control runs alone as `leverage-hosting`, narrowed
    to records, push grants, starting deploys and teardowns, and the
@@ -556,7 +565,9 @@ an agent made without the owner are listed here until the owner has seen
 them.
 
 - **Imaginarium gallery defaults (2026-11-24).** The build answered the
-  gallery's open questions for itself. The gallery creates tasks in its
+  gallery's open questions for itself. Gallery tasks sent to Ready build
+  in `~/Leverage/Imaginarium/<task id>`, the owner's answer of question
+  28. The gallery creates tasks in its
   recorded project, whose content can no longer be deleted
   ([DB-55](../api/contract/decisions.md#data-db), question 22). See the
   [gallery's decided questions](imaginarium/PRD.md#decided-questions); the
@@ -2180,7 +2191,7 @@ skeleton's pull request description, as rule AR-004 asks.
 
     | Question | The owner's answer | The build today |
     | --- | --- | --- |
-    | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Ordinary per-task work folder. |
+    | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Built: Send to Ready makes `~/Leverage/Imaginarium/<task id>` and sends it as the work reference (FR-038). |
     | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Send to Ready not refused; tile and sheet say it needs an agent with an image tool. |
     | Renaming or deleting the project | "Keep today's (Recommended)". | Server refuses to delete its content; gallery says unavailable if deleted; Done and Cancelled task content can be deleted. |
     | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Built: the rule records not applicable while a gallery task's contract is its entry's, with any fill-ins (FR-038). |
@@ -2193,6 +2204,15 @@ skeleton's pull request description, as rule AR-004 asks.
     catalog entry and version, so a later Edit contract back to the
     entry's own text skips the check again. Alternative: only the
     defaults count as unedited, or the app says whether the owner edited.
+
+    Building "Where agents build", Claude chose the folder's name and when
+    it is made: `<task>` is the task id, and the app makes the folder on
+    the owner's Mac just before Send to Ready's Complete contract, writing
+    the reference from `~` so that no home folder path reaches the task or
+    the log. Save to Ideas makes no folder and sets no reference, so an
+    idea promoted and completed later uses the ordinary per-task folder.
+    Alternative: a folder named from the title, or one made at Save to
+    Ideas too.
 
 29. **OpenRouter in the tokens' switch-on.** Answered 2026-12-01: OpenRouter
     counts as its own provider and carries out work through opencode
@@ -2462,7 +2482,6 @@ skeleton's pull request description, as rule AR-004 asks.
     full check, needs the RDS certificate bundle in the generated
     Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
     change the spike did not test. Keep it, or ask for the full check.
-
 34. **A job result from a turned-off seat.** The owner's answer of
     2026-12-03 to "A seat with Work on tasks off, or turned off" says the
     seat "may finish a job or review it holds". For Work on tasks off that
@@ -2472,6 +2491,22 @@ skeleton's pull request description, as rule AR-004 asks.
     call, `permissions.create` and a held review. Claude kept UX-13b
     unchanged, the smaller reading. The alternative is to accept a
     turned-off seat's result until the job's run timeout.
+35. **Purchase gate: who may buy while production runs sandbox keys.**
+    Decided by Claude in a delegated run on 2026-12-02, waiting for the
+    owner. Production runs Stripe sandbox keys, and any verified account
+    could open a Checkout. The account service now reads
+    `BILLING_PURCHASE_ACCOUNTS` (stack parameter
+    `BillingPurchaseAccounts`): empty lets every account start a purchase,
+    `none` lets none, and a list of account UUIDs lets only those; any
+    other value lets none. A purchase is opening or reopening a Checkout
+    or a plan change from the app; the plan list, the state read,
+    receipts, the portal, cancelling, the webhook and the admin page are
+    not gated. A refusal is the service's 503, which the current Mac app
+    shows as "Subscriptions aren't available yet." The default stays
+    empty, so nothing changes until the operator sets it: the owner
+    decides whether production should run with a list of test accounts
+    until the live cutover, and whether `none` is the cutover's pause.
+    See [Pausing purchases](../infra/accounts/README.md#pausing-purchases).
 
 ## Waiting for the owner
 
@@ -2487,7 +2522,7 @@ run is also listed here until the owner has read it.
 | [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
 | Hosted apps (milestone 9) | Everything of Hosted apps that waits for the owner is in the one list, [Hosted apps: what waits for the owner](#hosted-apps-what-waits-for-the-owner), below this table. |
 | [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision; question 30 was answered on 2026-12-02. |
-| Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
+| Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). The Terms and Privacy pages name CRMountains LLC and `info@ageoflever.com`; the owner approved the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) text on 2026-12-03 (UTC), effective 2 December 2026. Confirm the address is monitored. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
@@ -2533,17 +2568,19 @@ changes they need are separate pull requests.
 
 - **The budget stop.** At the $800 bar the owner chose "Stop new apps
   only", and the decision is closed: new apps and new deploys are refused,
-  existing apps keep serving, and spend can pass $800. The budget stop
-  built today takes every app offline and changes to this in a deploy pull
-  request; [Budget stop](../infra/hosted-apps/README.md#budget-stop) lists
-  what is still to rework. Open risk, not closed: nothing in the product
-  caps what live apps cost, and AWS Budgets data lags by hours. No figure
-  in these documents is a maximum.
+  a redeploy of a live app among them, existing apps keep serving, and
+  spend can pass $800. Built as
+  [Budget stop](../infra/hosted-apps/README.md#budget-stop) describes, with
+  its incident response for spend past $800, not yet rehearsed. Open risk,
+  not closed: nothing in the product caps what live apps cost, no alert
+  fires beyond $800, and AWS Budgets data lags by hours. No figure in
+  these documents is a maximum.
 - **The alerts.** "You can start emailing me at 100 and then email me at
   every additional $40 after 100 ... until 800." One at $100, then one
   every $40 through $780, then one at $800: 19, and none beyond $800. They
-  go to several recipients. The addresses are set at deploy, not recorded
-  here.
+  go to several recipients by email and, through the owner's forwarder, by
+  SMS. The addresses, numbers and forwarder are set at deploy, not
+  recorded here.
 - **The apps domain.** "lets use ageoflever.com for now
   `<appname>.ageoflever.com`", for now, with renaming deferred ("Forget
   about renaming for now"; renaming by the user and in the admin page is

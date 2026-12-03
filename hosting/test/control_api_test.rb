@@ -117,6 +117,48 @@ class ControlApiTest < Minitest::Test
     assert_equal ["app_removed", 409], refusal(@w.grant)
   end
 
+  # HA-13, HA-21: at the $800 bar new apps and new deploys are refused,
+  # a redeploy of a live app among them, and live apps keep serving. What
+  # an owner does with an app already there (read, Share, Remove app)
+  # still works. Removing the stop record lets deploys through again.
+  def test_the_budget_stop_refuses_new_apps_and_new_deploys
+    first = @w.deploy!
+    _, early = @w.grant(digest: World::OTHER_DIGEST)
+    @w.registry.push(first["app"]["app_id"], World::OTHER_DIGEST, files: { "index.html" => "<h1>new</h1>" })
+    @w.accounts.limits[World::ACCOUNT] = 2
+    Hosting::Jobs.new(@w.deps).budget_stop
+
+    second_task = "00000000-0000-4000-8000-000000000402"
+    second_action = "00000000-0000-4000-8000-000000000401"
+    assert_equal ["budget_reached", 403], refusal(@w.grant(task: second_task, action: second_action))
+    assert_equal 1, @w.store.account(World::ACCOUNT)["places"], "a refused new app holds no place"
+    assert_nil @w.store.app_for_task(World::ACCOUNT, World::WORKSPACE, second_task)
+    assert_equal ["budget_reached", 403], refusal(@w.grant(digest: World::OTHER_DIGEST)), "a redeploy is a new deploy"
+    assert_equal ["budget_reached", 403],
+                 refusal(@w.call("POST", "/v1/deploys", { "grant_id" => early["grant_id"], "image_digest" => World::OTHER_DIGEST })),
+                 "a grant issued before the stop starts no deploy after it"
+
+    assert_equal 200, @w.call("GET", app_path).first
+    assert_equal 200, @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => true }).first
+    assert_equal 200, @w.call("GET", "/v1/deploys/#{first["deploy_id"]}").first
+
+    @w.kv.delete(:records, { "pk" => "STOP", "sk" => "STOP" })
+    refute @w.store.new_apps_stopped?
+    assert_equal 201, @w.grant(task: second_task, action: second_action).first
+  end
+
+  # A deploy the stop found already started is the grant's one: it reads
+  # back as before and is not refused.
+  def test_a_deploy_started_before_the_stop_reads_back
+    _, grant = @w.grant
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST, files: { "index.html" => "<h1>hi</h1>" })
+    status, deploy = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+    assert_equal 202, status
+    Hosting::Jobs.new(@w.deps).budget_stop
+    status, again = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+    assert_equal [200, deploy["deploy_id"]], [status, again["deploy_id"]]
+  end
+
   def test_binding_and_stack
     @w.grant
     assert_equal ["binding_mismatch", 409], refusal(@w.grant(action: "00000000-0000-4000-8000-000000000999"))

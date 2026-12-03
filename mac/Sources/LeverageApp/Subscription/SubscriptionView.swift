@@ -115,7 +115,7 @@ struct SubscriptionPlanCards: View {
     let choose: (SubscriptionPlan) -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        SubscriptionCardLayout {
             ForEach(plans) { details in
                 card(details)
             }
@@ -127,6 +127,7 @@ struct SubscriptionPlanCards: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: details.name)
                 .font(.system(size: Tokens.FontSize.head, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(verbatim: SubscriptionCopy.price(details, clock: clock))
                     .font(.system(size: 26, weight: .bold))
@@ -145,9 +146,12 @@ struct SubscriptionPlanCards: View {
                     Text(SubscriptionCopy.yourPlan.text).frame(maxWidth: .infinity)
                 }
                 .disabled(true)
+                .frame(minHeight: 36)
             } else {
                 Button { choose(plan) } label: {
-                    Text(SubscriptionCopy.choose(plan, plans: plans)).frame(maxWidth: .infinity)
+                    Text(SubscriptionCopy.choose(plan, plans: plans))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(isWorking)
@@ -166,6 +170,53 @@ struct SubscriptionPlanCards: View {
         }
         .font(.system(size: Tokens.FontSize.small))
         .foregroundStyle(Tokens.Palette.text2)
+    }
+}
+
+/// Fits as many cards as the available width permits. All cards in a row
+/// receive the tallest card's height so their actions stay aligned.
+private struct SubscriptionCardLayout: Layout {
+    private let minimumWidth: CGFloat = 180
+    private let spacing: CGFloat = 12
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let idealColumns = CGFloat(min(3, subviews.count))
+        let idealWidth = idealColumns * (minimumWidth + spacing) - spacing
+        let proposedWidth = proposal.width ?? idealWidth
+        let width = proposedWidth.isFinite ? proposedWidth : idealWidth
+        let grid = rows(width: width, subviews: subviews)
+        let height = grid.rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(grid.rows.count - 1)
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let grid = rows(width: bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for row in grid.rows {
+            var x = bounds.minX
+            for card in row.cards {
+                card.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                           proposal: ProposedViewSize(width: grid.cardWidth, height: row.height))
+                x += grid.cardWidth + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private func rows(width: CGFloat, subviews: Subviews) -> (
+        cardWidth: CGFloat, rows: [(cards: Subviews, height: CGFloat)]
+    ) {
+        let availableColumns = (width + spacing) / (minimumWidth + spacing)
+        let columns = max(1, Int(min(CGFloat(subviews.count), availableColumns)))
+        let cardWidth = (width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
+        let proposal = ProposedViewSize(width: cardWidth, height: nil)
+        let rows = stride(from: 0, to: subviews.count, by: columns).map { start in
+            let cards = subviews[start..<min(start + columns, subviews.count)]
+            return (cards, cards.map { $0.sizeThatFits(proposal).height }.max() ?? 0)
+        }
+        return (cardWidth, rows)
     }
 }
 
@@ -395,7 +446,7 @@ struct SubscriptionSheet: View {
         }
         .font(.system(size: Tokens.FontSize.body))
         .padding(Tokens.Spacing.sheet)
-        .frame(width: sheetWidth)
+        .frame(minWidth: model.sheet == .changePlan ? nil : sheetWidth, idealWidth: sheetWidth, maxWidth: sheetWidth)
         .interactiveDismissDisabled(isWaiting || model.isWorking)
     }
 
@@ -484,6 +535,17 @@ struct SubscriptionSheet: View {
     private var changePlan: some View {
         VStack(alignment: .leading, spacing: 12) {
             title(SubscriptionCopy.changePlanTitle.text)
+            ViewThatFits(in: .vertical) {
+                changePlanCards.fixedSize(horizontal: false, vertical: true)
+                ScrollView { changePlanCards }
+                    .frame(idealHeight: 380)
+            }
+            .frame(maxHeight: 380, alignment: .top)
+        }
+    }
+
+    private var changePlanCards: some View {
+        VStack(alignment: .leading, spacing: 12) {
             SubscriptionPlanCards(
                 plans: model.offeredPlans, current: model.subscription.currentPlan, isWorking: model.isWorking,
                 clock: model.subscription.clock
