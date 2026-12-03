@@ -2502,7 +2502,7 @@ skeleton's pull request description, as rule AR-004 asks.
     until the live cutover, and whether `none` is the cutover's pause.
     See [Pausing purchases](../infra/accounts/README.md#pausing-purchases).
 
-35. **How a picture prompt waits for an image tool** (question 28). The
+36. **How a picture prompt waits for an image tool** (question 28). The
     owner chose "Hold until one connects". No agent reported an image tool,
     so Claude chose the smallest design that uses the existing holds and
     Needs you items, each open to the owner's change:
