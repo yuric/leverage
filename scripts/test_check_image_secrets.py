@@ -43,11 +43,25 @@ def png(*extra):
     return b"\x89PNG\r\n\x1a\n" + header + b"".join(extra) + pixels + chunk(b"IEND", b"")
 
 
+SCAN = b"\xff\xda" + struct.pack(">H", 8) + b"\x01\x01\x00\x00\x3f\x00"
+SCAN_DATA = b"\x12\xff\x00\x34\xff\xd0\x56"
+
+
+def segment(marker, body):
+    return b"\xff" + bytes([marker]) + struct.pack(">H", len(body) + 2) + body
+
+
 def jpeg(segment_marker=None, body=b""):
     out = b"\xff\xd8"
     if segment_marker is not None:
-        out += b"\xff" + bytes([segment_marker]) + struct.pack(">H", len(body) + 2) + body
-    return out + b"\xff\xda\x00\x02\x00\xff\xd9"
+        out += segment(segment_marker, body)
+    return out + SCAN + SCAN_DATA + b"\xff\xd9"
+
+
+def progressive_jpeg(between):
+    """Two scans of a progressive JPEG, with `between` (a segment) after the first."""
+    frame = segment(0xC2, b"\x08\x00\x01\x00\x01\x01\x01\x11\x00")
+    return b"\xff\xd8" + frame + SCAN + SCAN_DATA + between + SCAN + SCAN_DATA + b"\xff\xd9"
 
 
 def webp(kind, body):
@@ -66,8 +80,21 @@ def exif_xp_comment(text):
     (tag 0x9C9C, bytes), whose value is UTF-16LE text."""
     value = text.encode("utf-16-le") + b"\0\0"
     header = b"II*\0" + struct.pack("<I", 8)
-    entry = struct.pack("<HHHII", 0x9C9C, 1, len(value), len(value), 8 + 2 + 12 + 4)
+    entry = struct.pack("<HHII", 0x9C9C, 1, len(value), 8 + 2 + 12 + 4)  # 12 bytes: tag, type, count, offset
+    assert len(entry) == 12
     return b"Exif\0\0" + header + struct.pack("<H", 1) + entry + struct.pack("<I", 0) + value
+
+
+def xp_comment_of(block):
+    """The XPComment the TIFF block holds, read the way an EXIF reader does."""
+    tiff = block[6:]
+    (offset,) = struct.unpack("<I", tiff[4:8])
+    (entries,) = struct.unpack("<H", tiff[offset:offset + 2])
+    for index in range(entries):
+        tag, _kind, count, value = struct.unpack("<HHII", tiff[offset + 2 + 12 * index:offset + 14 + 12 * index])
+        if tag == 0x9C9C:
+            return tiff[value:value + count].decode("utf-16-le").rstrip("\0")
+    return None
 
 
 def check(root):
@@ -153,6 +180,7 @@ class CheckImageSecretsTest(unittest.TestCase):
     def test_a_unicode_exif_comment_is_read(self):
         # A Windows XPComment is UTF-16LE: a zero byte between each ASCII one.
         block = exif_xp_comment("see " + TOKEN)
+        self.assertEqual("see " + TOKEN, xp_comment_of(block), "the fixture must hold the comment")
         self.assertNotIn(TOKEN.encode(), block)
         out = self.found("xp.jpg", jpeg(0xE1, block), TOKEN)
         self.assertIn("JPEG segment 0xE1", out)
@@ -161,6 +189,27 @@ class CheckImageSecretsTest(unittest.TestCase):
         repo = Repository(self)
         repo.add("clean-xp.jpg", jpeg(0xE1, exif_xp_comment(CLEAN)))
         self.assertEqual(check(repo.root)[0], 0)
+
+    def test_a_comment_between_the_scans_of_a_progressive_jpeg_is_read(self):
+        between = segment(0xE1, exif_xp_comment("see " + TOKEN))
+        out = self.found("progressive.jpg", progressive_jpeg(between), TOKEN)
+        self.assertIn("read as UTF-16", out)
+        repo = Repository(self)
+        repo.add("clean-progressive.jpg", progressive_jpeg(segment(0xFE, CLEAN.encode())))
+        self.assertEqual(check(repo.root)[0], 0)
+
+    def test_provider_keys_in_metadata_are_found_and_not_repeated(self):
+        keys = {
+            "OpenAI": "sk-" + "proj-" + "A1b2C3d4E5f6G7h8I9j0K1",
+            "xAI": "xa" + "i-" + "A1b2C3d4E5f6G7h8I9j0K1",
+            "Google": "AI" + "za" + "A1b2C3d4E5f6G7h8I9j0K1",
+            "Anthropic": "sk-" + "ant-" + "A1b2C3d4E5f6",
+        }
+        for kind, key in keys.items():
+            with self.subTest(kind=kind):
+                out = self.found(f"{kind}.png", png(chunk(b"tEXt", b"Comment\0" + key.encode())), key)
+                self.assertIn(f"{kind} key", out)
+                self.assertIn("PNG tEXt chunk", out)
 
     def unreadable(self, name, data, diagnostic):
         repo = Repository(self)
@@ -179,9 +228,14 @@ class CheckImageSecretsTest(unittest.TestCase):
         at = bad_crc.index(b"tEXt") + 4 + len(b"Comment\0made-up")
         self.unreadable("crc.png", bad_crc[:at] + b"\0\0\0\0" + bad_crc[at + 4:], "fails its checksum")
         self.unreadable("no-ihdr.png", b"\x89PNG\r\n\x1a\n" + chunk(b"IEND", b""), "must start with IHDR")
-        self.unreadable("only-start.jpg", b"\xff\xd8", "no start of scan or end of image")
+        self.unreadable("only-start.jpg", b"\xff\xd8", "no end of image")
+        self.unreadable("no-scan-header.jpg", b"\xff\xd8\xff\xda", "length is cut short")
+        self.unreadable("bad-scan-header.jpg", b"\xff\xd8\xff\xda\x00\x03\x01\xff\xd9", "malformed")
+        self.unreadable("bad-components.jpg", b"\xff\xd8\xff\xda\x00\x08\x09\x01\x00\x00\x3f\x00\xff\xd9",
+                        "malformed")
         self.unreadable("short.jpg", b"\xff\xd8\xff\xfe\x00\x40abc", "is cut short")
-        self.unreadable("no-end.jpg", jpeg()[:-2], "does not end with an end of image")
+        self.unreadable("no-end.jpg", jpeg()[:-2], "a JPEG scan is cut short")
+        self.unreadable("cut-second-scan.jpg", progressive_jpeg(b"")[:-2], "a JPEG scan is cut short")
         self.unreadable("empty.webp", b"RIFF\0\0\0\0WEBP", "declared length is not the file's")
         whole_webp = webp(b"XMP ", b"made-up")
         self.unreadable("cut.webp", whole_webp[:-4], "declared length is not the file's")

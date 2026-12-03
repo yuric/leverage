@@ -79,11 +79,10 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
   NOT_FOUND = %i[briefing command].freeze
   CLAIM_OF = { "claim_next_task" => :task, "claim_next_review" => :review, "claim_next_job" => :job }.freeze
   # The listed operations that the work made here ends in a refusal the
-  # work's state earns, never in success, each with why. Every other listed
-  # call must succeed.
-  STATE_REFUSED = {
-    "submit_task" => "the made-up task has criteria that are not passed: criteria_incomplete"
-  }.freeze
+  # work's state earns, never in success, each with why. None: every listed
+  # call succeeds (the criteria_incomplete answer of submit_task has a test
+  # of its own below).
+  STATE_REFUSED = {}.freeze
 
   Target = Struct.new(:ids, :body, :query, keyword_init: true)
 
@@ -114,6 +113,24 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
   end
 
   ROLES.each do |role, listed|
+    if listed.include?("submit_task")
+      test "#{role} submits a task whose build criterion is not passed: criteria_incomplete, nothing written" do
+        seat = seat_of(role)
+        task = task_target("submit_task", seat, pass_build: false)
+        before = counts
+        send_call("submit_task", seat, task)
+        assert_equal 409, response.status, response.body
+        assert_equal "criteria_incomplete", refusal_code
+        assert_equal before, counts
+      end
+    end
+
+    if listed.include?("create_task")
+      test "#{role} lists create_task: another seat's active New task request is refused, unconsumed" do
+        assert_refused_on_others_task_request(role)
+      end
+    end
+
     AGENT_OPERATIONS.each do |operation_id|
       next unless FAMILY.key?(operation_id)
 
@@ -215,7 +232,7 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
   # seat the orchestrator's rule check (a General seat claims either).
   def job_kind(seat) = seat.role == "planner" ? "contract_draft" : "rule_check"
 
-  def task_target(operation_id, holder)
+  def task_target(operation_id, holder, pass_build: true)
     job = nil
     acknowledge = operation_id != "acknowledge_task_briefing"
     if %w[report_cost add_comment].include?(operation_id) && holder.role == "reviewer"
@@ -233,7 +250,14 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     when "start_criterion", "pass_criterion" then ids["cid"] = criterion.id
     when "resolve_tag", "downgrade_tag" then ids["tid"] = scenario.blocked_tag(task).id
     end
-    engine("start_criterion", holder, ids, strict: false) if operation_id == "pass_criterion"
+    builds = Leverage::Roles.acts_as?(holder.role, "builder")
+    engine("start_criterion", holder, ids, strict: builds) if operation_id == "pass_criterion"
+    if operation_id == "submit_task" && pass_build
+      cid = { "id" => task.id, "cid" => criterion.id }
+      engine("start_criterion", holder, cid, strict: builds)
+      engine("pass_criterion", holder, cid.merge("evidence" => { "kind" => "link", "value" => "https://example.test/made-up" }),
+        strict: builds)
+    end
     body = case operation_id
     when "acknowledge_task_briefing" then { "briefing_hash" => Leverage::Briefing.hash_for(task, holder) }
     when "pass_criterion" then { "evidence" => { "kind" => "link", "value" => "https://example.test/made-up" } }
@@ -259,7 +283,7 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     task = scenario.finishing_task(builder: holder, holder: true,
       actions: [ { kind: "publish", description: "Publish a sample.", state: "approved" } ])
     engine("acknowledge_briefing", holder, { "id" => task.id, "briefing_hash" => Leverage::Briefing.hash_for(task, holder) },
-      strict: false)
+      strict: Leverage::Roles.acts_as?(holder.role, "builder"))
     Target.new(ids: { "id" => task.id, "aid" => Action.find_by!(task_id: task.id).id })
   end
 
@@ -349,7 +373,7 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     task = scenario.task(state: "working", builder: seat)
     if acknowledge
       engine("acknowledge_briefing", seat, { "id" => task.id, "briefing_hash" => Leverage::Briefing.hash_for(task, seat) },
-        strict: false)
+        strict: Leverage::Roles.acts_as?(seat.role, "builder"))
     end
     task
   end
@@ -358,7 +382,8 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     review = scenario.review(task, reviewer: seat)
     if acknowledge
       engine("acknowledge_review_briefing", seat,
-        { "id" => review.id, "briefing_hash" => Leverage::Briefing.hash_for(review, seat) }, strict: false)
+        { "id" => review.id, "briefing_hash" => Leverage::Briefing.hash_for(review, seat) },
+        strict: Leverage::Roles.acts_as?(seat.role, "reviewer"))
     end
     review
   end
@@ -387,12 +412,39 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     else
       assert_includes [ 200, 202 ], response.status, label
     end
-    assert_get_next_item if operation_id == "get_next"
+    assert_get_next_idle if operation_id == "get_next"
   end
 
-  # An idle poll with wait=0 answers at once with the kind of the next item.
-  def assert_get_next_item
-    assert response.parsed_body.key?("kind"), "get_next answered no item: #{response.body}"
+  # An idle poll with wait=0, in a workspace with no work, answers at once
+  # that there is none.
+  def assert_get_next_idle
+    assert_equal "none", response.parsed_body.fetch("kind"), response.body
+  end
+
+  # create_task with the mention_id of an active New task request that was
+  # made of another seat: refused invalid_state, no task, the request still
+  # open for the seat it was made of.
+  def assert_refused_on_others_task_request(role)
+    owner_of_request = seat_of("builder", prompt: true)
+    engine("declare_capabilities", owner_of_request, { "capabilities" => [ "mention" ] })
+    posted = owner_engine("post_chat_message", { "text" => "Please add the example task.",
+      "mentioned_seat_ids" => [ owner_of_request.id ], "new_task_request" => { "project_id" => nil } })
+    assert posted.completed?, posted.refusal&.code
+    mention = posted.result.fetch("mention_ids").sole
+    attempt = engine("start_mention", owner_of_request, { "id" => mention }).result.fetch("attempt_id")
+    intruder = seat_of(role, prompt: true)
+    body = any_target("create_task").body.merge("mention_id" => mention)
+    before = counts
+    assert_no_difference("Task.count") do
+      call("create_task", token: token(intruder), key: new_key, body: body)
+    end
+    assert_equal 409, response.status, response.body
+    assert_equal "invalid_state", refusal_code
+    assert_equal before, counts
+    call("get_mention", token: token(owner_of_request), ids: { "id" => mention }, query: { "attempt" => attempt })
+    assert_response :ok
+    assert_nil response.parsed_body.fetch("requested_task_id")
+    assert response.parsed_body.fetch("task_request"), "the request was consumed: #{response.body}"
   end
 
   # The role lists a scoped operation, and the work is another seat's: the

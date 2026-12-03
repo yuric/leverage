@@ -26,8 +26,8 @@ An image file is one git tracks whose name ends .png, .jpg, .jpeg, .gif,
 .webp, .heic, .tif, .tiff, .bmp, .icns, .ico or .svg (an SVG is text, so its
 raw bytes are all there is). A PNG, JPEG or WebP that cannot be walked to its end is
 reported: its metadata cannot be vouched for. A PNG must start with IHDR, have
-chunks whose checksums hold and end with IEND; a JPEG must reach its start of
-scan or end of image and end with an end of image; a WebP's declared length
+chunks whose checksums hold and end with IEND; a JPEG's segment lengths and scan headers must hold and its
+markers, through every scan, must reach an end of image; a WebP's declared length
 must be the file's and its chunks must fill it.
 
 A hit is printed as "<file>: <where>: <what>", never with the text itself.
@@ -39,6 +39,7 @@ unreadable image, 2 when the shapes cannot be read from secret_scan.py.
 
 import argparse
 import importlib.util
+import re
 import struct
 import subprocess
 import sys
@@ -55,13 +56,23 @@ class Unreadable(Exception):
     """The image could not be walked to its end."""
 
 
-def shapes():
-    """The (what, pattern) shapes of secret_scan.py, read from the file so
-    that -I (no script folder on the import path) is kept."""
-    spec = importlib.util.spec_from_file_location("secret_scan_shapes", HERE / "secret_scan.py")
+def load(name):
+    """A script of this folder, read by path so that -I (no script folder on
+    the import path) is kept."""
+    spec = importlib.util.spec_from_file_location(name[:-3], HERE / name)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return list(module.SHAPES)
+    return module
+
+
+def shapes():
+    """The (what, pattern) shapes to look for: those of secret_scan.py, and
+    the token and provider-key patterns of check_reply_fixtures.py, made
+    byte patterns. A hit names the kind of shape, never the text."""
+    found = list(load("secret_scan.py").SHAPES)
+    for what, pattern in load("check_reply_fixtures.py").TOKENS:
+        found.append((what, re.compile(pattern.pattern.encode("utf-8"), pattern.flags & ~re.UNICODE)))
+    return found
 
 
 def expand(data):
@@ -124,12 +135,13 @@ def png_pieces(data):
 
 
 def jpeg_pieces(data):
-    """[(where, bytes)] for the comment and application segments of a JPEG."""
+    """[(where, bytes)] for the comment and application segments of a JPEG,
+    walked marker by marker through every scan to the end of image."""
     if not data.startswith(b"\xff\xd8"):
         raise Unreadable("not a JPEG (bad start)")
     pieces = []
     at = 2
-    reached = False
+    ended = False
     while at < len(data):
         if data[at] != 0xFF:
             raise Unreadable(f"no JPEG marker at byte {at}")
@@ -139,25 +151,45 @@ def jpeg_pieces(data):
             raise Unreadable("a JPEG marker is cut short")
         marker = data[at]
         at += 1
-        if marker in (0xD9, 0xDA):
-            reached = True
+        if marker == 0xD9:
+            ended = True
             break
         if marker == 0x01 or 0xD0 <= marker <= 0xD8:
             continue
+        if marker == 0x00:
+            raise Unreadable(f"a stuffed zero outside scan data at byte {at}")
         if at + 2 > len(data):
             raise Unreadable("a JPEG segment length is cut short")
         length = struct.unpack(">H", data[at:at + 2])[0]
         body = data[at + 2:at + length]
         if length < 2 or len(body) != length - 2:
             raise Unreadable(f"the JPEG segment at byte {at} is cut short")
+        if marker == 0xDA and not (body and 1 <= body[0] <= 4 and length == 6 + 2 * body[0]):
+            raise Unreadable(f"the JPEG start-of-scan header at byte {at} is malformed")
         if marker == 0xFE or 0xE0 <= marker <= 0xEF:
             pieces.append((f"JPEG segment 0x{marker:02X} at byte {at}", body))
         at += length
-    if not reached:
-        raise Unreadable("the JPEG has no start of scan or end of image")
-    if not data.rstrip(b"\0").endswith(b"\xff\xd9"):
-        raise Unreadable("the JPEG does not end with an end of image")
+        if marker == 0xDA:
+            at = end_of_scan(data, at)
+    if not ended:
+        raise Unreadable("the JPEG has no end of image")
     return pieces
+
+
+def end_of_scan(data, at):
+    """The offset of the first marker after the scan data that starts at `at`:
+    a stuffed zero and a restart marker belong to the data."""
+    while True:
+        found = data.find(b"\xff", at)
+        if found < 0 or found + 1 >= len(data):
+            raise Unreadable("a JPEG scan is cut short")
+        following = data[found + 1]
+        if following == 0 or 0xD0 <= following <= 0xD7:
+            at = found + 2
+        elif following == 0xFF:
+            at = found + 1
+        else:
+            return found
 
 
 def webp_pieces(data):
