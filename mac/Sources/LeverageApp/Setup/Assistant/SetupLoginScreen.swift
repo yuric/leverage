@@ -204,17 +204,10 @@ private struct SignInChecks: View {
             }
             if let ask = attempt.installAsk {
                 AssistantNote(text: ask.text) {
-                    if ask.canInstall {
-                        if let installing = attempt.installNote {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text(installing)
-                            }
-                        } else {
-                            Button(CredentialsCopy.installButton.text) { Task { await model.install() } }
-                                .buttonStyle(AssistantTintStyle())
-                        }
+                    CredentialInstallActions(model: attempt, ask: ask) {
+                        Task { await model.install() }
                     }
+                    .buttonStyle(AssistantTintStyle())
                 }
                 if let line = attempt.installFailure {
                     AssistantProblem(text: line)

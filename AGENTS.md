@@ -62,7 +62,8 @@ roster. Remove ends the token. Connect and Change have Work on tasks,
 Deliver tasks and Create tasks; with Work on tasks off a seat finishes
 what it holds and takes no new work. A Prompt agent with Create tasks can add
 a task with criteria, and the task log and Activity name the creating
-seat. Credentials lists both kinds of
+seat. The missing-tool sheet offers the vendor command to copy and lets the owner
+check the status of an outstanding install. Credentials lists both kinds of
 credential, with token Add, Refresh, Verify all,
 Rename and Remove. Add token asks for the model the token runs and its
 per-run spend ceiling. A token whose provider runs work shows them on its

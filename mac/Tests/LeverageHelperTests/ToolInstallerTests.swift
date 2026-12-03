@@ -2,6 +2,9 @@ import Foundation
 import LeverageKit
 import LeverageTestSupport
 import Testing
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 @testable import LeverageHelper
 
@@ -139,6 +142,16 @@ struct ToolInstallerTests {
         #expect(HTTPSDownload.accepts(finalURL: allowed.url, for: allowed))
     }
 
+    @Test("an unapproved final URL is rejected even if its server answers 200")
+    func rejectsFinalAddress() throws {
+        let installer = try #require(claude.installer.value)
+        let download = HTTPSDownload(installer: installer)
+        let response = try #require(HTTPURLResponse(
+            url: URL(string: "https://unlisted.example.test/install.sh")!,
+            statusCode: 200, httpVersion: nil, headerFields: nil))
+        #expect(throws: ToolInstaller.Failure.refusedAddress) { try download.validate(response) }
+    }
+
     @Test("a vendor installer may redirect only to its own approved download hosts", arguments: [
         ("claude", "https://downloads.claude.ai/claude-code-releases/bootstrap.sh", true),
         ("codex", "https://releases.openai.com/codex/install.sh", true),
@@ -166,6 +179,29 @@ struct ToolInstallerTests {
         #expect(result.outcome == .finished)
         #expect(result.checks == [HelperCheckResult(check: .toolInstalled, passed: true)])
         #expect(result.toolVersion == "0.0.1 (Claude Code stand-in)")
+    }
+
+    @Test("install results distinguish script failure, missing executable and version failure")
+    func installationStages() async throws {
+        let rig = try HelperRig(emptyToolDir: true)
+        let script = rig.folder.path("stage-installer.sh")
+        let installer = ToolInstaller(
+            settings: rig.settings, timings: fastTimings, fetch: Downloads(file: script).fetch)
+        let request = helperRequest(.installTool, params: .init(provider: .claude))
+
+        try Data("exit 11\n".utf8).write(to: script)
+        let scriptFailure = await installer.handle(request)
+        #expect(scriptFailure.checks == [.init(check: .toolInstalled, passed: false)])
+
+        try Data("exit 0\n".utf8).write(to: script)
+        let missingTool = await installer.handle(request)
+        #expect(missingTool.checks == [.init(check: .toolInstalled, passed: false, failure: .notInstalled)])
+
+        let executable = try #require(rig.settings.toolDir).appending("/claude")
+        try Data("#!/bin/sh\nexit 12\n".utf8).write(to: URL(fileURLWithPath: executable))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable)
+        let versionFailure = await installer.handle(request)
+        #expect(versionFailure.checks == [.init(check: .toolInstalled, passed: false, failure: .noAnswer)])
     }
 
     @Test("an install_tool request for a provider with no installer fails as not installed")

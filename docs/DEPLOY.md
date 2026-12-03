@@ -316,6 +316,14 @@ terms yourself before relying on that reading
    Timing section. A task the check sends back says why on its card and
    its page.
 
+For a missing tool with a documented installer, Add credential and setup
+offer Install and a manual command to copy into Terminal. The helper log
+names download, execution, executable discovery and version checking.
+If the app stops waiting for an install, use Check install status to
+follow the same request. If you install manually while Add is still
+checking, it detects the executable and continues. If Add has timed out,
+choose Retry to check the installed tool.
+
 When a check waits and no seat counts as present for the orchestrator,
 the health line and Needs you show the offline state. A General seat
 busy building or reviewing cannot take a check. A question goes to the

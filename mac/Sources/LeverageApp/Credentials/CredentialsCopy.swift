@@ -31,7 +31,10 @@ enum CredentialsCopy: OwnerFacingCopy {
     case checkInstalled, checkSignedIn, checkAnswers
     case stateWaiting, stateWorking, statePassed, stateFailed
     case waitingSignIn, waitingGemini
-    case installAsk, installCant, installButton, installing, installFailed
+    case installAsk, installCant, installButton, installing, installRechecking, installFailed, installRetry, installCheckStatus
+    case installStillWaiting, installStatusUnavailable, installAddressRejected, installDownloadFailed
+    case installExecutableMissing, installVersionFailed, installExecutionFailed, installExecutionTimedOut
+    case manualCommand, manualArchive, copyCommand, copyLink, installCopied
 
     // One line for a check that failed.
     case failNotInstalled, failNotSignedIn, failNoAnswer, failRejected, failUnreachable, failTimedOut, failedGeneric
@@ -114,11 +117,27 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .stateFailed: "Failed"
         case .waitingSignIn: "Waiting for you to sign in in the window that opened"
         case .waitingGemini: "Sign in to Antigravity on this Mac. Leverage continues on its own."
-        case .installAsk: "{tool} is not installed. Leverage can install {what} from {source}."
+        case .installAsk: "{tool} is not installed. Leverage can install it from {source}."
         case .installCant: "Leverage can't install {tool} yet. Install it, and Leverage continues on its own."
         case .installButton: "Install"
         case .installing: "Installing {tool}…"
+        case .installRechecking: "Checking for {tool}…"
         case .installFailed: "The install did not finish. Try again."
+        case .installRetry: "Retry install"
+        case .installCheckStatus: "Check install status"
+        case .installStillWaiting: "Leverage stopped waiting for the installer. Check its status to continue."
+        case .installStatusUnavailable: "Leverage couldn’t check the installer. Check its status to try again."
+        case .installAddressRejected: "Leverage refused the installer download address."
+        case .installDownloadFailed: "Leverage couldn’t download the installer. Check your connection and try again."
+        case .installExecutableMissing: "The installer finished, but Leverage couldn’t find the executable."
+        case .installVersionFailed: "Leverage found the executable, but its version check failed."
+        case .installExecutionFailed: "The installer didn’t run successfully."
+        case .installExecutionTimedOut: "The installer took too long to run."
+        case .manualCommand: "Or paste this command into Terminal."
+        case .manualArchive: "Or unpack the archive, then put {program} in ~/.local/bin as {executable} and make it executable."
+        case .copyCommand: "Copy command"
+        case .copyLink: "Copy link"
+        case .installCopied: "Copied"
 
         case .failNotInstalled: "{tool} is not installed."
         case .failNotSignedIn: "{tool} is not signed in."
