@@ -86,7 +86,7 @@ final class AddCredentialModel {
 
     @ObservationIgnored private let api: any OwnerAPI
     @ObservationIgnored private let helper: any HelperSupervising
-    @ObservationIgnored let credentialID: UUID
+    @ObservationIgnored private(set) var credentialID: UUID
     @ObservationIgnored private let onAdded: @MainActor () -> Void
     @ObservationIgnored private let timing: FollowTiming
     @ObservationIgnored private var added: Set<Provider> = []
@@ -423,17 +423,29 @@ final class AddCredentialModel {
                let transport = error as? TransportError, transport.code == .notFound {
                 await recoverChangedLogin(request, retired: retired)
             } else if case LeverageClientError.refused(let refusal) = error, refusal.code == .duplicateName {
-                step = .nameIt
-                nameLine = ShellCopy.refusalDuplicateName.text
+                returnToName(ShellCopy.refusalDuplicateName.text)
             } else if !isToken, let transport = error as? TransportError, transport.code == .invalid,
                       tables.singleLogin(provider),
                       let unfinished = try? await api.credentials().pendingLogins.first(where: { $0.provider == provider }) {
-                step = .nameIt
-                nameLine = CredentialsCopy.unfinishedSlot.filled(["name": unfinished.name, "provider": ProviderNames.name(provider)])
+                returnToName(CredentialsCopy.unfinishedSlot.filled(["name": unfinished.name, "provider": ProviderNames.name(provider)]))
             } else {
                 failure = ShellCopy.sentence(for: error).text
             }
         }
+    }
+
+    private func returnToName(_ line: String) {
+        // A new name or provider after a refused replacement starts a fresh Add.
+        // The original id may still belong to the interrupted login.
+        if currentLoginID != nil || replacementID != nil {
+            credentialID = UUID()
+            currentLoginID = nil
+            currentLoginCheck = nil
+            retryLoginID = nil
+            replacementID = nil
+        }
+        step = .nameIt
+        nameLine = line
     }
 
     /// Reconcile a Retry that lost the race with another sheet or the helper.
@@ -463,10 +475,9 @@ final class AddCredentialModel {
             guard let matching else {
                 // A stale Retry cannot undo another sheet's explicit Remove.
                 // The next Sign in is a new owner action with its own id.
-                replacementID = UUID()
-                step = .nameIt
+                credentialID = UUID()
                 failure = nil
-                nameLine = CredentialsCopy.setupEnded.text
+                returnToName(CredentialsCopy.setupEnded.text)
                 return
             }
             name = matching.name

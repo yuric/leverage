@@ -270,12 +270,23 @@ final class CredentialsModel {
             return
         } catch {
             if CommandKey.wasAnswered(error) { removeKeys[id] = nil }
+            let line: String
             if case LeverageClientError.refused(let refusal) = error, refusal.code == .credentialInUse {
-                failures[id] = CredentialsCopy.inUse.filled(["name": name])
+                line = CredentialsCopy.inUse.filled(["name": name])
             } else {
-                failures[id] = ShellCopy.sentence(for: error).text
+                line = ShellCopy.sentence(for: error).text
             }
-            if pending { actionFailure = failures[id]; await load() }
+            if pending {
+                await load()
+                if let transport = error as? TransportError, transport.code == .notFound,
+                   state == .loaded, rows.contains(where: { $0.id == id }) {
+                    actionFailure = CredentialsCopy.connectedBeforeRemove.text
+                } else {
+                    actionFailure = line
+                }
+            } else {
+                failures[id] = line
+            }
             return
         }
         await finishRemoval(id)

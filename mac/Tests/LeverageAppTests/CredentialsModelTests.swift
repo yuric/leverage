@@ -114,6 +114,8 @@ struct CredentialsModelTests {
                     #expect(model.actionFailure == CredentialsCopy.connectedBeforeEdit.text)
                 } else {
                     await model.remove(id, pending: true)
+                    #expect(model.actionFailure == "This login connected before it could be removed. Use Remove on the connected login.")
+                    #expect(model.failure(for: id) == nil)
                 }
                 #expect(model.pendingLogins.isEmpty)
                 #expect(model.rows.first?.name == "Existing")

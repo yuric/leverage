@@ -691,6 +691,41 @@ struct AddCredentialModelTests {
         #expect(model.nameLine == nil)
     }
 
+    @Test("after Retry is refused for a duplicate name, editing or going Back starts a fresh Add",
+          arguments: [false, true])
+    func duplicateOnRetry(goBack: Bool) async throws {
+        let api = owner(answers: [passing()])
+        let original = credentialID
+        let check = requestID
+        let duplicate = Refusal(code: .duplicateName, ruleID: nil, reason: nil)
+        api.script {
+            $0.addCredential = { request, key in
+                if request.retryLoginID != nil {
+                    return .refused(duplicate, key: key.value, command: .addCredential)
+                }
+                return .completed(.init(credentialID: request.credentialID, helperRequestID: check),
+                                  key: key.value, command: .addCredential)
+            }
+        }
+        let model = makeModel(api)
+        await model.resume(.init(id: original, provider: .claude, name: "Existing", helperRequestID: nil, state: .failed),
+                           retryImmediately: true)
+        #expect(model.step == .nameIt)
+        #expect(model.currentLoginID == nil)
+        if goBack {
+            model.back()
+            model.pick(.codex)
+        }
+        model.name = "New"
+        await model.signIn()
+        let calls = Fixtures.calls(api, .addCredential)
+        try #require(calls.count == 2)
+        #expect(calls[1].body?["retry_login_id"] == nil)
+        #expect(calls[1].body?["credential_id"] != .string(original.contractString))
+        #expect(calls[1].body?["credential_id"] != calls[0].body?["credential_id"])
+        #expect(model.step == .done)
+    }
+
     @Test("another refusal of Add shows the sentence for its code with Retry")
     func otherRefusal() async {
         let owner = owner(answers: [passing()])
