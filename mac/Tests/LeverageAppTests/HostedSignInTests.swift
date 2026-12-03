@@ -137,6 +137,7 @@ final class HostedSignInTests {
         await form.resendVerification()
         #expect(form.failure == nil)
         #expect(form.verificationResent)
+        #expect(SignInCopy.verificationResent.text.contains("15 minutes"))
         form.returnToSignIn()
         #expect(form.mode == .hosted)
         #expect(form.email == "owner@example.invalid")
@@ -144,7 +145,7 @@ final class HostedSignInTests {
         form.password = password
         await form.submit()
         #expect(form.failure == .hostedCredentialsRejected)
-        #expect(form.failureText == "Check your email and password, and verify your email before signing in.")
+        #expect(form.failureText == "Check your email and password. If you lost your verification email, use “Forgot password?” to verify your address and set a new password.")
         #expect(accountStore.token.value == nil)
         #expect(workspaceRequests.isEmpty)
         await form.submit()

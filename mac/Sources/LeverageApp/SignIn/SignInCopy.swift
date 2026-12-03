@@ -39,7 +39,9 @@ enum SignInCopy: OwnerFacingCopy {
         case .signup: "Create an account"
         case .recover: "Forgot password?"
         case .hostedRejected: "Sign in again to open this Mac’s workspace."
-        case .hostedCredentialsRejected: "Check your email and password, and verify your email before signing in."
+        case .hostedCredentialsRejected:
+            "Check your email and password. If you lost your verification email, "
+                + "use “Forgot password?” to verify your address and set a new password."
         case .registrationBody:
             "You can delete your account from your account page on the web or from Settings in Leverage for Mac."
         case .registrationPasswordHint: "Use at least 12 characters and at most 72 bytes."
@@ -49,7 +51,9 @@ enum SignInCopy: OwnerFacingCopy {
             "Open the verification link in your browser and enter the password you used to register. "
                 + "Then sign in here. If you already have an account, sign in or reset your password."
         case .resend: "Resend"
-        case .verificationResent: "If your account is awaiting verification, you’ll receive an email."
+        case .verificationResent:
+            "Check your inbox and spam folder for the latest verification email. "
+                + "If it hasn’t arrived, wait 15 minutes before trying Resend again."
         case .privacy: "Privacy"
         case .terms: "Terms"
         case .accountDeleted:

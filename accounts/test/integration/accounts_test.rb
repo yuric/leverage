@@ -182,6 +182,13 @@ class AccountsTest < ActionDispatch::IntegrationTest
       response.parsed_body
     end
 
+    travel 1.minute do
+      resend.call(EMAIL)
+      assert_empty AccountMailRequest.all
+      refute AccountMailRequest.deliver_next
+      assert_equal 1, ActionMailer::Base.deliveries.size
+    end
+
     travel 16.minutes do
       notice = resend.call(EMAIL)
       assert_equal({ "message" => "If your account is awaiting verification, you will receive an email." }, notice)
@@ -230,6 +237,11 @@ class AccountsTest < ActionDispatch::IntegrationTest
   test "mailbox owner can recover an unverified signup without accepting the original password" do
     register
     confirmation = next_mail_link
+    original_id = User.sole.id
+    old_token = Rack::Utils.parse_query(confirmation.query).fetch("token")
+    submit_form confirmation.request_uri, "/verification", verification: { token: old_token, password: "wrong first password" }
+    assert_response :unprocessable_entity
+    assert_nil User.sole.verified_at
     post "/password_reset", params: { password_reset: { email_address: EMAIL } }, as: :json
     reset = next_mail_link
     recovery_token = Rack::Utils.parse_query(reset.query).fetch("token")
@@ -240,13 +252,14 @@ class AccountsTest < ActionDispatch::IntegrationTest
     end
     post "/password_reset/complete", params: { password_reset: { token: recovery_token, password: new_password } }, as: :json
     assert_response :success
-    old_token = Rack::Utils.parse_query(confirmation.query).fetch("token")
+    assert_predicate User.sole, :verified_at?
     post "/verification", params: { verification: { token: old_token, password: PASSWORD } }, as: :json
     assert_response :unprocessable_entity
     native_login
     assert_response :unauthorized
     native_login(new_password)
     assert_response :created
+    assert_equal original_id, response.parsed_body.dig("user", "id")
   end
 
   test "hosted signup and recovery entry points supply working forms" do
