@@ -78,7 +78,7 @@ module Hosting
     end
 
     def database_guard(event:, context:)
-      { "ended" => Jobs.new(deps).database_guard }
+      { "ended" => Jobs.new(guard_deps).database_guard }
     end
 
     def rotate_salt(event:, context:)
@@ -96,6 +96,30 @@ module Hosting
     # waited-for invoke (the router's, the deploy worker's health check and
     # site unpacking) uses a client whose read timeout is its wait, never
     # retried, so an invoke is never sent twice.
+    # The guard runs only while the cluster is awake and again each minute,
+    # so its database adapter never waits for a resume past its 55-second
+    # timeout. It is its own memo, so the default dependencies, whichever
+    # was built first, never decide its wait.
+    def guard_deps
+      @guard_deps ||= deps.dup.tap { |guard| guard.database = data_api(resume_wait: 0) }
+    end
+
+    # A statement repeated for a resuming cluster is given only what is
+    # left of the wait: a client with those connect and read timeouts,
+    # never retried.
+    def data_api(resume_wait:)
+      return nil unless ENV["CLUSTER_ARN"]
+
+      clients = Hash.new do |hash, (connect, read)|
+        hash[[connect, read]] = ::Aws::RDSDataService::Client.new(region: REGION, http_open_timeout: connect,
+                                                                  http_read_timeout: read, retry_limit: 0)
+      end
+      AwsAdapters::DataApi.new(
+        client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: ENV["CLUSTER_ARN"], secret_arn: ENV["CLUSTER_SECRET_ARN"],
+        resume_wait: resume_wait, client_for_timeout: ->(connect, read) { clients[[connect, read]] }
+      )
+    end
+
     def deps(timeouts: false)
       @deps ||= begin
         config = Config.from_env
@@ -123,9 +147,7 @@ module Hosting
           # STS for it.
           registry: (Lazy.new { registry } unless timeouts),
           functions: AwsAdapters::Functions.new(client: lambda_client, client_for_timeout: for_timeout),
-          database: ENV["CLUSTER_ARN"] && AwsAdapters::DataApi.new(
-            client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: ENV["CLUSTER_ARN"], secret_arn: ENV["CLUSTER_SECRET_ARN"]
-          ),
+          database: data_api(resume_wait: AwsAdapters::DataApi::RESUME_WAIT),
           signer: AwsAdapters::Signer.new(client: ::Aws::KMS::Client.new(region: REGION)),
           sites: ENV["SITES_BUCKET"] && AwsAdapters::Sites.new(client: ::Aws::S3::Client.new(region: REGION), bucket: ENV["SITES_BUCKET"]),
           logs: ENV["ROUTER_LOG_GROUP"] && AwsAdapters::Logs.new(client: ::Aws::CloudWatchLogs::Client.new(region: REGION),

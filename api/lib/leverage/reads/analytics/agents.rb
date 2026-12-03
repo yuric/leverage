@@ -14,32 +14,21 @@ module Leverage
       module Agents
         module_function
 
+        # The tasks each seat built and the reviews it ended come from
+        # Reviews, which runs first and keeps them in query.memo.
         def call(query, time)
           rows = query.rows(<<~SQL)
-            WITH #{query.tasks_cte}, #{Reviews.done_cte(query)}, #{Reviews.verdicts_cte(query)},
-            #{Interruptions.starts_cte(query)},
-            builders AS (
-              SELECT d.task_id, b.actor_id AS seat_id FROM done d
-              JOIN LATERAL (
-                SELECT s.actor_id FROM events s WHERE s.workspace_id = :w AND s.task_id = d.task_id
-                  AND s.type = 'task.submitted' AND s.actor_kind = 'seat' ORDER BY s.seq DESC LIMIT 1
-              ) b ON TRUE
-            )
-            SELECT 'built' AS what, seat_id::text AS seat_id, count(*) AS n,
-              count(*) FILTER (WHERE #{Reviews.first_review_condition("builders.task_id")}) AS first
-              FROM builders GROUP BY seat_id
+            WITH #{Interruptions.starts_cte(query)}
+            SELECT 'interruptions' AS what, seat_id, count(*) AS n FROM starts WHERE COALESCE(seat_id, '') <> '' GROUP BY seat_id
             UNION ALL
-            SELECT 'reviews', reviewer_seat_id::text, count(*), 0 FROM verdicts
-              WHERE reviewer_seat_id IS NOT NULL GROUP BY reviewer_seat_id
-            UNION ALL
-            SELECT 'interruptions', seat_id, count(*), 0 FROM starts WHERE COALESCE(seat_id, '') <> '' GROUP BY seat_id
-            UNION ALL
-            SELECT 'restarts', payload->>'seat_id', count(*), 0 FROM events
+            SELECT 'restarts', payload->>'seat_id', count(*) FROM events
               WHERE workspace_id = :w AND type = 'seat.run_restart_queued' AND effective_at >= #{query.ps}
                 AND #{query.only_all_projects}
               GROUP BY payload->>'seat_id'
           SQL
           counts = Hash.new { |hash, seat| hash[seat] = {} }
+          query.memo.fetch(:built_by_seat).each { |seat, row| counts[seat]["built"] = row.slice("first").merge("n" => row.fetch("tasks")) }
+          query.memo.fetch(:reviews_by_seat).each { |seat, n| counts[seat]["reviews"] = { "n" => n } }
           rows.each { |row| counts[row.fetch("seat_id")][row.fetch("what")] = row if row.fetch("seat_id") }
           steps = time.by_seat
           spend = query.memo.fetch(:spend_by_seat) { {} }
