@@ -132,8 +132,9 @@ feature.
 `GET /hosting/v1/accounts/{account_id}/live-apps-limit` answers the
 `hosted_apps` count of the account's features as above: 0 when the
 feature is off, and 2147483647 when it is unlimited. The hosting service
-is unchanged. It refuses a new app at the limit with `app_limit_reached`,
-and it leaves live apps alone when the limit falls below their number.
+refuses a new app at the limit with `app_limit_reached`, including the
+first app at a limit of 0, and it leaves live apps alone when the limit
+falls below their number.
 
 ## How the Mac applies them
 

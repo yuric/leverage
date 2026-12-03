@@ -334,4 +334,6 @@ answer of `GET /subscription/plans`, is
    apps per account setting, which stays in `settings` unread. Each changed
    cell is one admin change, `feature_<feature>@<plan key or none>`.
 3. **The live apps limit is the Hosted apps count** of the owner's plan,
-   so the hosting service is unchanged and needs no deploy.
+   read by the hosting service as before. Its one change is to refuse
+   the first app at a limit of 0, which the earlier setting never
+   allowed.
