@@ -9,6 +9,8 @@ module Hosting
 
     MIGRATE = { "leverage" => "migrate" }.freeze
     WARM = { "leverage" => "warm" }.freeze
+    # The events front's answer to a migrate event that succeeded.
+    MIGRATED = { "leverage" => "migrate", "status" => 200 }.freeze
 
     def http(method:, path:, host:, query: "", headers: {}, cookies: [], body: "", source_ip: "127.0.0.1", now: Time.now)
       binary = body.encoding == Encoding::BINARY && !body.ascii_only?
@@ -22,6 +24,23 @@ module Hosting
         },
         "body" => binary ? [body].pack("m0") : body, "isBase64Encoded" => binary
       }
+    end
+
+    # Whether a migrate event's answer says the migrations are done. The
+    # Lambda Web Adapter hands the invoker only the app's body for a
+    # pass-through event and drops its status (the spike), so the status
+    # must be in the body: exactly MIGRATED. An answer in the HTTP response
+    # format counts only with a 2xx status and that body. Anything else,
+    # an empty answer included, is a failed migration.
+    def migrated?(payload)
+      data = JSON.parse(payload.to_s)
+      if data.is_a?(Hash) && data.key?("statusCode")
+        return false unless (response = response(payload)) && (200..299).cover?(response[:status])
+        data = JSON.parse(response[:body])
+      end
+      data == MIGRATED
+    rescue JSON::ParserError
+      false
     end
 
     # The app's answer, from the adapter's payload. Returns

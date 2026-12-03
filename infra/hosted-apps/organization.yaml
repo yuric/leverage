@@ -54,7 +54,8 @@ Rules:
     Assertions:
       - Assert: !Not [!Equals [!Ref AppsSecurityGroupId, '']]
         AssertDescription: Set AppsSecurityGroupId with AppsVpcId.
-      - Assert: !Not [!Equals [!Join ['', !Ref AppsSubnetIds], '']]
+      # Rules accept no Fn::Join (the spike); an empty list parameter is [''].
+      - Assert: {'Fn::Not': [{'Fn::EachMemberEquals': [!Ref AppsSubnetIds, '']}]}
         AssertDescription: Set both apps subnets with AppsVpcId.
 Resources:
   AppsAccount:

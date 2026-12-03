@@ -83,8 +83,17 @@ check 'cluster: only plpgsql, pgcrypto, citext and uuid-ossp allowed' \
   "$("${aws_cmd[@]}" rds describe-db-cluster-parameters --db-cluster-parameter-group-name leverage-hosting-apps --source user --query Parameters)"
 
 # The cost ceiling and the public functions' caps (gates 1 and 2).
-check 'a monthly cost budget of at most 50 USD' \
-  'any(.[]; .BudgetName == "leverage-hosting-monthly" and .TimeUnit == "MONTHLY" and (.BudgetLimit.Amount | tonumber) <= 50)' \
+# The budget is the alarms stack's MonthlyBudget: the template's default,
+# the owner's bar (HA-21), or the value the stack was deployed with.
+monthly_budget=$("${aws_cmd[@]}" cloudformation describe-stacks --stack-name leverage-hosting-alarms \
+  --query "Stacks[0].Parameters[?ParameterKey=='MonthlyBudget'].ParameterValue | [0]" --output text)
+if [[ ! "$monthly_budget" =~ ^[0-9]+$ ]]; then
+  printf 'FAIL  the alarms stack has no MonthlyBudget parameter (read %s)\n' "$monthly_budget" >&2
+  exit 1
+fi
+check "the monthly cost budget is the alarms stack's MonthlyBudget, $monthly_budget USD" \
+  "any(.[]; .BudgetName == \"leverage-hosting-monthly\" and .TimeUnit == \"MONTHLY\"
+       and .BudgetLimit.Unit == \"USD\" and (.BudgetLimit.Amount | tonumber) == $monthly_budget)" \
   "$("${aws_cmd[@]}" budgets describe-budgets --account-id "$APPS_ACCOUNT_ID" --query 'Budgets')"
 for function in leverage-hosting-router leverage-hosting-control; do
   check "$function: reserved concurrency" '.ReservedConcurrentExecutions >= 1' \

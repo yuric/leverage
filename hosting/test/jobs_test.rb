@@ -152,7 +152,8 @@ class JobsTest < Minitest::Test
     @w.deploy!(digest: World::OTHER_DIGEST)
     assert_includes @w.database.statements, "ALTER ROLE #{login} CONNECTION LIMIT 0"
     assert_includes @w.database.statements, "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE #{login} FROM #{login}"
-    refute @w.database.statements.any? { |sql| sql.start_with?("GRANT") }
+    refute @w.database.statements.any? { |sql| sql.start_with?("GRANT") && !sql.end_with?("TO CURRENT_USER WITH INHERIT TRUE, SET TRUE") },
+           "the login is granted nothing back; only the administrator's membership is repeated"
 
     @w.database.statements.clear
     @w.database.sizes["app_#{app_id}"] = 1000
