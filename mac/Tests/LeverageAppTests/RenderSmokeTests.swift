@@ -6,6 +6,7 @@ import SwiftUI
 import Testing
 
 @testable import LeverageApp
+@testable import LeverageKit
 
 /// One render per screen with no window: the view builds, lays out and draws
 /// something. Clicks and focus are not covered here (they need a person).
@@ -79,18 +80,36 @@ struct RenderSmokeTests {
             #expect(drawsSomething(render(SignInView(model: model), height: 480)), "\(mode)")
             #expect(drawsSomething(render(SignInView(model: model).environment(\.colorScheme, .dark), height: 420)))
         }
-        for mode in [SignInModel.Mode.hostedRegistration, .checkEmail] {
-            let model = SignInModel(mode: mode, api: FakeOwnerAPI(), onSignedIn: { _ in })
-            model.email = ShellFixtures.madeUpEmail
-            #expect(drawsSomething(render(SignInView(model: model), width: 460, height: 420)), "\(mode)")
-            #expect(drawsSomething(render(SignInView(model: model).environment(\.colorScheme, .dark), height: 420)))
-        }
         let failing = SignInModel(mode: .signIn, api: FakeOwnerAPI(), onSignedIn: { _ in })
         failing.email = ShellFixtures.madeUpEmail
         failing.password = ShellFixtures.madeUpPassword
         await failing.submit()
         #expect(failing.state != .idle)
         #expect(drawsSomething(render(SignInView(model: failing), height: 420)))
+    }
+
+    @Test("native signup and its email confirmation screen draw in both appearances")
+    func registrationScreens() async throws {
+        let host = "registration-render.example.invalid"
+        let session = StubURLProtocol.session(host: host, answer: .init(
+            status: 202, json: #"{"message":"Check your email."}"#))
+        let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!)
+        let model = SignInModel(
+            hosted: { _ in throw HostedSessionError.rejected },
+            adopt: { _ in throw HostedSessionError.rejected },
+            client: client, allowsAccountRequest: { true }, onSignedIn: { _ in Issue.record("Unexpected session") })
+        #expect(HostedSessionClient.privacyURL.absoluteString == "https://ageoflever.com/privacy.html")
+        #expect(HostedSessionClient.termsURL.absoluteString == "https://ageoflever.com/terms.html")
+        model.beginRegistration()
+        model.email = ShellFixtures.madeUpEmail
+        model.password = "a disposable passphrase"
+        #expect(model.mode == .hostedRegistration)
+        #expect(drawsSomething(render(SignInView(model: model), width: 460, height: 420)))
+        #expect(drawsSomething(render(SignInView(model: model).environment(\.colorScheme, .dark), height: 420)))
+        await model.submit()
+        #expect(model.mode == .checkEmail)
+        #expect(drawsSomething(render(SignInView(model: model), width: 460, height: 420)))
+        #expect(drawsSomething(render(SignInView(model: model).environment(\.colorScheme, .dark), height: 420)))
     }
 
     @Test("the window frame draws once signed in, in both appearances")

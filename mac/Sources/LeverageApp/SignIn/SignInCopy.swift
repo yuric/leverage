@@ -6,7 +6,8 @@ enum SignInCopy: OwnerFacingCopy {
     case createTitle, createBody, signInTitle, signInBody
     case emailLabel, emailPlaceholder, passwordLabel, passwordHintCreate
     case createButton, signInButton, busy
-    case hostedTitle, hostedBody, signup, recover, hostedRejected, wrongOwner, rateLimited, accountsUnavailable
+    case hostedTitle, hostedBody, signup, recover, hostedRejected, hostedCredentialsRejected
+    case wrongOwner, rateLimited, accountsUnavailable
     case localPasswordTitle, localPasswordBody, localPasswordLabel, localPasswordTryAgain, useAnotherAccount, unlock
     case localPasswordRateLimited, accountDeleted
     case registrationBody, registrationPasswordHint, invalidRegistration, checkEmail, checkEmailBody
@@ -37,7 +38,8 @@ enum SignInCopy: OwnerFacingCopy {
         case .unlock: "Open workspace"
         case .signup: "Create an account"
         case .recover: "Forgot password?"
-        case .hostedRejected: "Check your email and password, and verify your email before signing in."
+        case .hostedRejected: "Sign in again to open this Mac’s workspace."
+        case .hostedCredentialsRejected: "Check your email and password, and verify your email before signing in."
         case .registrationBody:
             "You can delete your account from your account page on the web or from Settings in Leverage for Mac."
         case .registrationPasswordHint: "Use at least 12 characters and at most 72 bytes."
@@ -53,7 +55,7 @@ enum SignInCopy: OwnerFacingCopy {
         case .accountDeleted:
             "Your Leverage account is deleted. This Mac’s workspace stays here, locked to the deleted account."
         case .wrongOwner: "This workspace belongs to another Leverage account. Sign in with that account."
-        case .rateLimited: "Too many attempts. Wait 15 minutes and try again."
+        case .rateLimited: "Too many attempts. Wait a few minutes and try again."
         case .accountsUnavailable: "Leverage couldn’t check your account. Check your connection and try again."
         case .onlineRequired: "Connect to the internet to renew access to this workspace."
         case .offlineUntil: "Working offline. Connect to the internet before"

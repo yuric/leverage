@@ -170,6 +170,40 @@ class AccountsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "cookie-less JSON resend acknowledges addresses neutrally and sends browser verification only when pending" do
+    register
+    next_mail_link
+    resend = ->(email) do
+      post "/verification/resend", params: { verification: { email_address: email } }, as: :json
+      assert_empty request.cookies
+      assert_response :accepted
+      assert_nil response.get_header("Set-Cookie")
+      assert_empty UserSession.all
+      response.parsed_body
+    end
+
+    travel 16.minutes do
+      notice = resend.call(EMAIL)
+      assert_equal({ "message" => "If your account is awaiting verification, you will receive an email." }, notice)
+      assert_equal notice, resend.call("unknown@example.test")
+      verify_email
+      reset!
+      host! "accounts.example.test"
+      assert_equal notice, resend.call(EMAIL)
+      assert_empty AccountMailRequest.all
+      native_login
+      assert_response :created
+    end
+  end
+
+  test "web signup offers the privacy, terms and account deletion information" do
+    get "/signup"
+    assert_response :success
+    assert_select "a[href=?]", "https://ageoflever.com/privacy.html", text: "Privacy"
+    assert_select "a[href=?]", "https://ageoflever.com/terms.html", text: "Terms"
+    assert_select "p", text: /delete your account.*account page.*Settings in Leverage for Mac/
+  end
+
   test "password recovery is single-use, preserves identity and revokes existing sessions" do
     register
     verify_email

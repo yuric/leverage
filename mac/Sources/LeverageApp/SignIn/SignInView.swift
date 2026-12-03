@@ -70,8 +70,8 @@ struct SignInView: View {
                 Link(SignInCopy.recover.text, destination: HostedSessionClient.recoveryURL)
             } else if model.mode == .hostedRegistration {
                 HStack(spacing: 16) {
-                    Link(SignInCopy.privacy.text, destination: URL(string: "https://ageoflever.com/privacy.html")!)
-                    Link(SignInCopy.terms.text, destination: URL(string: "https://ageoflever.com/terms.html")!)
+                    Link(SignInCopy.privacy.text, destination: HostedSessionClient.privacyURL)
+                    Link(SignInCopy.terms.text, destination: HostedSessionClient.termsURL)
                 }
             }
 

@@ -48,6 +48,12 @@ Keep the existing blue-and-gold page, board preview, Handoff section above Imagi
 
 - Follow the Campus account pattern. A dedicated Leverage Rails service at `accounts.ageoflever.com` owns one durable PostgreSQL account record per person, a normalized and unique email address, a password hash and an immutable UUID. Website signup and Mac signup both reach this service. Campus and Leverage have independent user databases. Leverage stores its account UUID as the local workspace owner. The first public signup receives ordinary user privileges.
 - Website and app both support signup, sign-in, verification resend, password recovery and sign-out. A repeat signup points the person toward sign-in or recovery. Expired codes, cancellations, missing mail and temporary service outages have a retry path. Verify delivery to an ordinary external address eligible for public signup.
+- On the public Mac welcome screen, **Create an account** uses the same
+  fields as **Sign in**. Registration and resend use the hosted account
+  service. The verification link opens in the browser and asks for the
+  registration password. Return to the Mac to sign in with the verified
+  account. The registration screen links to Privacy and Terms and says
+  where to delete the account.
 - Browser sessions use an opaque, revocable, host-only Secure, HttpOnly,
   SameSite cookie. Protect every state-changing browser request against CSRF.
   The native client posts credentials over TLS to the fixed account host,

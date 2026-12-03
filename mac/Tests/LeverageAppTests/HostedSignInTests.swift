@@ -36,10 +36,12 @@ final class HostedSignInTests {
         _ replies: [StubURLProtocol.Answer], localStatus: Int = 200, interval: Duration = .seconds(900),
         networkChanges: @escaping @Sendable () -> AsyncStream<Bool> = { AsyncStream { $0.finish() } },
         credentialStore: (any SessionStoring)? = nil, leaseStore: (any SessionStoring)? = nil,
-        clock: (wall: Locked<Date>, elapsed: Locked<TimeInterval>)? = nil, releaseGate: ReleaseGate? = nil
+        clock: (wall: Locked<Date>, elapsed: Locked<TimeInterval>)? = nil, releaseGate: ReleaseGate? = nil,
+        accountRespond: (@Sendable (URLRequest, Data?) -> StubURLProtocol.Answer)? = nil
     ) -> (AppModel, FakeAppRuntime) {
         scope = UUID()
-        let session = StubURLProtocol.session(host: host, scope: scope, answers: replies)
+        let session = accountRespond.map { StubURLProtocol.session(host: host, scope: scope, respond: $0) }
+            ?? StubURLProtocol.session(host: host, scope: scope, answers: replies)
         _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, body in
             #expect(request.httpMethod == "POST")
             #expect(request.url?.path == "/v1/owner/hosted_session")
@@ -141,7 +143,8 @@ final class HostedSignInTests {
         #expect(form.password.isEmpty)
         form.password = password
         await form.submit()
-        #expect(form.failure == .hostedRejected)
+        #expect(form.failure == .hostedCredentialsRejected)
+        #expect(form.failureText == "Check your email and password, and verify your email before signing in.")
         #expect(accountStore.token.value == nil)
         #expect(workspaceRequests.isEmpty)
         await form.submit()
@@ -182,6 +185,187 @@ final class HostedSignInTests {
         #expect(form.failure == failure)
         #expect(accountStore.token.value == nil)
         #expect(workspaceRequests.isEmpty)
+    }
+
+    @Test("offline registration and resend preserve the form without opening the workspace")
+    func offlineRegistration() async throws {
+        let (app, _) = model([
+            .failure(.notConnectedToInternet),
+            .init(status: 202, json: #"{"message":"Check your email."}"#),
+            .failure(.notConnectedToInternet),
+        ])
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.beginRegistration()
+        form.email = "owner@example.invalid"
+        form.password = "a disposable passphrase"
+        await form.submit()
+        #expect(form.mode == .hostedRegistration)
+        #expect(form.failure == .accountsUnavailable)
+        #expect(form.password == "a disposable passphrase")
+        await form.submit()
+        await form.resendVerification()
+        #expect(form.mode == .checkEmail)
+        #expect(form.failure == .accountsUnavailable)
+        #expect(form.email == "owner@example.invalid")
+        #expect(form.password.isEmpty)
+        #expect(!form.isBusy && !form.verificationResent)
+        #expect(accountStore.token.value == nil && localStore.token.value == nil)
+        #expect(workspaceRequests.isEmpty)
+    }
+
+    @Test("a newly verified account cannot take over another account’s bound workspace")
+    func registrationForWrongOwner() async throws {
+        let (app, runtime) = model([
+            .init(status: 202, json: #"{"message":"Check your email."}"#),
+            .init(status: 201, json: #"{"token":"different-account","user":\#(user)}"#),
+            grantReply, .init(status: 204, json: ""),
+        ], localStatus: 403)
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.beginRegistration()
+        form.email = "owner@example.invalid"
+        form.password = "a disposable passphrase"
+        await form.submit()
+        form.returnToSignIn()
+        form.password = "a disposable passphrase"
+        await form.submit()
+        #expect(form.failure == .wrongOwner)
+        #expect(app.phase == .signIn)
+        #expect(workspaceRequests.count == 1)
+        #expect(accountRequests.last?.method == "DELETE")
+        #expect(accountRequests.last?.header("Authorization") == "Bearer different-account")
+        #expect(accountStore.token.value == nil && localStore.token.value == nil)
+        #expect(runtime.fakeHelper.starts.value.isEmpty)
+        #expect(owner.calls.isEmpty)
+    }
+
+    @Test("stored account recovery waits through registration and resumes on returning to sign-in")
+    func registrationPausesRecovery() async throws {
+        accountStore.token.value = "stored-account"
+        let moment = Date()
+        let expired = HostedWorkspaceLease(accountID: try #require(UUID(uuidString: "5b9144b7-3c5f-4425-90e9-11bf3c65521a")),
+            localToken: ShellFixtures.madeUpSessionToken, validatedAt: moment.addingTimeInterval(-604_810),
+            expiresAt: moment.addingTimeInterval(-10), lastSeen: moment.addingTimeInterval(-60))
+        try localStore.save(String(decoding: JSONEncoder().encode(expired), as: UTF8.self))
+        let online = Locked(false)
+        let verified = StubURLProtocol.Answer(status: 200, json: #"{"user":\#(user)}"#)
+        let grant = grantReply
+        let tick = Duration.milliseconds(45)
+        let (app, _) = model([], interval: tick, accountRespond: { request, _ in
+            switch request.url?.path {
+            case "/session": online.value ? verified : .failure(.notConnectedToInternet)
+            case "/registration": .init(status: 202, json: #"{"message":"Check your email."}"#)
+            case "/workspace_grants": grant
+            default: .init(status: 500, json: "{}")
+            }
+        })
+        await app.launch()
+        let form = try #require(app.signIn)
+        #expect(form.failure == .onlineRequired)
+        form.beginRegistration()
+        form.email = "owner@example.invalid"
+        form.password = "a disposable passphrase"
+        online.value = true
+        try await Task.sleep(for: tick * 3)
+        #expect(app.phase == .signIn)
+        #expect(accountRequests.compactMap { $0.url?.path } == ["/session"])
+        await form.submit()
+        #expect(form.mode == .checkEmail)
+        #expect(accountStore.token.value == "stored-account")
+        #expect(workspaceRequests.isEmpty)
+        try await Task.sleep(for: tick * 3)
+        #expect(app.phase == .signIn)
+        form.returnToSignIn()
+        #expect(await ShellFixtures.eventually { app.phase == .ready })
+        #expect(accountStore.token.value == "stored-account")
+        #expect(workspaceRequests.count == 1)
+        await app.prepareToQuit()
+    }
+
+    @Test("an in-flight recovery failure cannot replace a busy registration")
+    func lateRecoveryLeavesRegistrationAlone() async throws {
+        accountStore.token.value = "stored-account"
+        let reads = Locked(0)
+        let recoveryResponse = DispatchSemaphore(value: 0)
+        let registrationResponse = DispatchSemaphore(value: 0)
+        let (app, _) = model([], interval: .milliseconds(30), accountRespond: { request, _ in
+            if request.url?.path == "/registration" {
+                _ = registrationResponse.wait(timeout: .now() + 5)
+                return .init(status: 202, json: #"{"message":"Check your email."}"#)
+            }
+            if request.httpMethod == "GET", reads.update({ $0 += 1; return $0 }) == 2 {
+                _ = recoveryResponse.wait(timeout: .now() + 5)
+            }
+            return .failure(.notConnectedToInternet)
+        })
+        defer {
+            recoveryResponse.signal()
+            registrationResponse.signal()
+        }
+        await app.launch()
+        let form = try #require(app.signIn)
+        #expect(await ShellFixtures.eventually { reads.value >= 2 })
+        form.beginRegistration()
+        form.email = "owner@example.invalid"
+        form.password = "a disposable passphrase"
+        let submitting = Task { await form.submit() }
+        #expect(await ShellFixtures.eventually { form.isBusy })
+        recoveryResponse.signal()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(form.mode == .hostedRegistration)
+        #expect(form.state == .busy)
+        #expect(form.password == "a disposable passphrase")
+        #expect(reads.value == 2)
+        await form.submit()
+        registrationResponse.signal()
+        await submitting.value
+        #expect(form.mode == .checkEmail)
+        #expect(accountRequests.filter { $0.url?.path == "/registration" }.count == 1)
+        await app.prepareToQuit()
+    }
+
+    @Test("a withdrawn build sends neither a registration password nor a resend", arguments: [false, true])
+    func withdrawalBlocksAccountRequests(resend: Bool) async throws {
+        let drill = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("scripts/fixtures/release-withdrawal")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let manifest = Locked(try Data(contentsOf: drill.appendingPathComponent("02-first-approved.json")))
+        let gate = ReleaseGate(buildID: "00000000-0000-4000-8000-000000000001", folder: folder,
+                               fetch: { manifest.value })
+        let (app, _) = model([.init(status: 202, json: #"{"message":"Check your email."}"#)], releaseGate: gate)
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.beginRegistration()
+        form.email = "owner@example.invalid"
+        form.password = "a disposable passphrase"
+        if resend { await form.submit() }
+        manifest.value = try Data(contentsOf: drill.appendingPathComponent("05-replacement-approved.json"))
+        if resend { await form.resendVerification() } else { await form.submit() }
+        #expect(app.phase == .releaseBlocked(.updateRequired(replacement: ReleaseGate.downloadURL)))
+        #expect(accountRequests.compactMap { $0.url?.path } == (resend ? ["/registration"] : []))
+        #expect(accountStore.token.value == nil && localStore.token.value == nil)
+        #expect(!form.isBusy)
+    }
+
+    @Test("registration applies the account service’s character and UTF-8 limits before sending")
+    func registrationPasswordLimits() async throws {
+        let (app, _) = model([.init(status: 202, json: #"{"message":"Check your email."}"#)])
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.beginRegistration()
+        form.email = "owner@example.invalid"
+        for password in [String(repeating: "x", count: 11), String(repeating: "🟢", count: 19)] {
+            form.password = password
+            #expect(!form.canSubmit)
+        }
+        for password in [String(repeating: "x", count: 12), String(repeating: "🟢", count: 18)] {
+            form.password = password
+            #expect(form.canSubmit)
+        }
+        #expect(accountRequests.isEmpty)
     }
 
     @Test("withdrawing the running build closes the board, stops the helper and pauses the server")

@@ -43,6 +43,8 @@ public struct HostedSessionClient: Sendable {
     static let origin = URL(string: "https://accounts.ageoflever.com")!
     public static var signupURL: URL { origin.appending(path: "signup") }
     public static var recoveryURL: URL { origin.appending(path: "forgot-password") }
+    public static let privacyURL = URL(string: "https://ageoflever.com/privacy.html")!
+    public static let termsURL = URL(string: "https://ageoflever.com/terms.html")!
 
     private let session: URLSession
     private let accountEndpoint: URL

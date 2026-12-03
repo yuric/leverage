@@ -37,6 +37,7 @@ final class SignInModel {
     }
 
     @ObservationIgnored private let backend: Backend
+    @ObservationIgnored private let allowsAccountRequest: @MainActor () async -> Bool
     @ObservationIgnored private let onSignedIn: @MainActor (String) -> Void
     @ObservationIgnored private var pendingKey: IdempotencyKey?
 
@@ -46,18 +47,25 @@ final class SignInModel {
     init(mode: Mode, api: any OwnerAPI, onSignedIn: @escaping @MainActor (String) -> Void) {
         self.mode = mode
         self.backend = .local(api)
+        self.allowsAccountRequest = { true }
         self.onSignedIn = onSignedIn
     }
 
     init(hosted: @escaping @MainActor (SignInRequest) async throws -> String,
          adopt: @escaping @MainActor (String) async throws -> String,
-         client: HostedSessionClient, onSignedIn: @escaping @MainActor (String) -> Void) {
+         client: HostedSessionClient, allowsAccountRequest: @escaping @MainActor () async -> Bool,
+         onSignedIn: @escaping @MainActor (String) -> Void) {
         self.mode = .hosted
         self.backend = .hosted(signIn: hosted, adopt: adopt, client: client)
+        self.allowsAccountRequest = allowsAccountRequest
         self.onSignedIn = onSignedIn
     }
 
     func reportFailure(_ error: any Error) {
+        reportFailure(error, submittingCredentials: false)
+    }
+
+    private func reportFailure(_ error: any Error, submittingCredentials: Bool) {
         if error as? HostedSessionError == .localPasswordRequired {
             let retry = mode == .localPassword
             mode = .localPassword
@@ -70,7 +78,7 @@ final class SignInModel {
             if mode == .localPassword, error as? HostedSessionError == .rejected {
                 useAnotherAccount()
             }
-            state = .failed(failureLine(for: error))
+            state = .failed(failureLine(for: error, submittingCredentials: submittingCredentials))
         }
     }
 
@@ -107,6 +115,7 @@ final class SignInModel {
         guard mode == .checkEmail, !isBusy, case .hosted(_, _, let client) = backend else { return }
         verificationResent = false
         state = .busy
+        guard await allowsAccountRequest() else { state = .idle; return }
         do {
             try await client.resendVerification(emailAddress: email)
             verificationResent = true
@@ -124,10 +133,18 @@ final class SignInModel {
         if mode == .localPassword { return !localPassword.isEmpty }
         if mode == .checkEmail { return false }
         guard trimmedEmail.contains("@"), trimmedEmail.count >= 3, !password.isEmpty else { return false }
-        return mode != .create || password.count >= Self.minimumNewPasswordLength
+        switch mode {
+        case .create:
+            return password.count >= Self.minimumNewPasswordLength
+        case .hostedRegistration:
+            return password.unicodeScalars.count >= 12 && password.utf8.count <= 72
+        case .signIn, .hosted, .checkEmail, .localPassword:
+            return true
+        }
     }
 
     var isBusy: Bool { state == .busy }
+    var canRecoverHostedSession: Bool { mode == .hosted && !isBusy }
 
     /// The line to show under the fields, if any.
     var failure: SignInCopy? {
@@ -158,6 +175,7 @@ final class SignInModel {
         }
         let request = SignInRequest(emailAddress: trimmedEmail, password: password)
         if mode == .hostedRegistration, case .hosted(_, _, let client) = backend {
+            guard await allowsAccountRequest() else { state = .idle; return }
             do {
                 try await client.register(request)
                 email = request.emailAddress
@@ -189,7 +207,7 @@ final class SignInModel {
                 }
             }
         } catch {
-            reportFailure(error)
+            reportFailure(error, submittingCredentials: mode == .hosted)
         }
     }
 
@@ -209,7 +227,7 @@ final class SignInModel {
         }
     }
 
-    private func failureLine(for error: any Error) -> SignInCopy {
+    private func failureLine(for error: any Error, submittingCredentials: Bool) -> SignInCopy {
         switch error {
         case let error as TransportError:
             switch error.code {
@@ -230,7 +248,8 @@ final class SignInModel {
             case .malformed, .keyReused: return .somethingWentWrong
             }
         case HostedSessionError.onlineRequired: return .onlineRequired
-        case HostedSessionError.rejected: return .hostedRejected
+        case HostedSessionError.rejected:
+            return submittingCredentials ? .hostedCredentialsRejected : .hostedRejected
         case HostedSessionError.wrongOwner: return .wrongOwner
         case HostedSessionError.rateLimited: return .rateLimited
         case HostedSessionError.unavailable, HostedSessionError.grantRejected: return .accountsUnavailable
