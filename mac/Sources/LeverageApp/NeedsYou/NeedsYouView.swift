@@ -76,7 +76,7 @@ struct NeedsYouContent: View {
         .onChange(of: model.rows.map(\.id)) { _, ids in
             if let id = navigator?.openInboxID, !ids.contains(id) { navigator?.closeInboxItem() }
         }
-        .sheet(item: Binding(get: { model.prompt }, set: { if $0 == nil { model.dismissPrompt() } })) { prompt in
+        .spotlightSheet(item: Binding(get: { model.prompt }, set: { if $0 == nil { model.dismissPrompt() } })) { prompt in
             if let row = model.rows.first(where: { $0.id == prompt.id }) {
                 promptView(prompt, row: row)
                     .interactiveDismissDisabled(model.isBusy(row.id))

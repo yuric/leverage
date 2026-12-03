@@ -35,7 +35,7 @@ struct ProjectsContent: View {
                 projectList
             }
         }
-        .sheet(isPresented: $creating) {
+        .spotlightSheet(isPresented: $creating) {
             NewProjectSheet(model: model, dismiss: { creating = false })
         }
     }
