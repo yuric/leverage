@@ -33,8 +33,21 @@ installation, inspect replacements before updating any stateful resource.
    and deleting objects in the profile image bucket.
 3. Provision the registry and certificate. Build the accounts Dockerfile for
    `linux/arm64` from the reviewed commit, label it with the Git revision, and
-   tag it with the full commit SHA. Push to the dedicated ECR repository.
-   Record its immutable digest. Inspect scan findings for the ARM64 manifest.
+   tag it with the full commit SHA. For a release image, build with
+   `docker buildx build --pull --no-cache-filter base --platform linux/arm64`,
+   so the Debian package layer is fetched again and a cached one cannot
+   carry old versions; CI's test builds keep their cache. Push to the
+   dedicated ECR repository. Record its immutable digest and run
+   `dpkg-query -W libc6 libzstd1 login.defs passwd` in the image to see the
+   versions it holds. Inspect scan findings for the ARM64 manifest.
+   The Dockerfile upgrades `libc6`, `libc-bin`, `libzstd1`, `login.defs` and
+   `passwd` to the versions Debian currently offers; the pinned Ruby base
+   digest was the newest for its tag on 2026-12-03. The registry scan of the
+   next pushed image decides which findings remain. On that date Debian's
+   security tracker data showed these issues open for Debian 13, with no
+   fixed version, in `util-linux` (CVE-2026-78410,
+   CVE-2026-78409, CVE-2026-78408, CVE-2026-76642, CVE-2026-3184),
+   `shadow` (CVE-2024-56433) and `dpkg` (CVE-2026-91094), besides issues it rates unimportant. A rebuild leaves them until Debian ships a fix; investigate any other finding in those packages.
 4. Confirm the two private CIDRs and existing public subnet IDs in the templates
    are available in the designated VPC. Create the data stack with
    `PostgresVersion` set to a supported 17.x minor release orderable for
