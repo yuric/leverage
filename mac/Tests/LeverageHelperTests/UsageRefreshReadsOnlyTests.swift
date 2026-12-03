@@ -64,7 +64,9 @@ struct UsageRefreshReadsOnlyTests {
         var timings = fastTimings
         timings.readLimit = Patience.scaled(.seconds(45))
         var read = UsageRead(
-            api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
+            api: rig.api, settings: rig.settings, timings: timings,
+            http: try ProviderHTTP(executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
+                                   protocolClasses: [RecordingProtocol.self]), vault: MemoryTokenVault(),
             log: quietLog, testedVersions: { $0 == .codex ? ["0.169.0"] : [] })
         // The read happens on 15 January 2026: after both credits were granted and before either expires.
         let frozen = Date(timeIntervalSince1970: 1_768_435_200)
