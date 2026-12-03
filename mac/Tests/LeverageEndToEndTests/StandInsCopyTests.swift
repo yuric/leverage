@@ -16,80 +16,45 @@ struct StandInsCopyTests {
     /// Linux refuses to run a file that any process holds open for writing
     /// (ETXTBSY). A child holds a copy of its parent's descriptors from the
     /// moment it is made until its exec, close-on-exec ones included, so a
-    /// copied tool that a child made during the copy still holds open fails
-    /// to start (a stand-in exited 126). The copy must leave no descriptor of
-    /// a copied file in the test's process for a child to take.
+    /// copied tool still open in the test's process when another test made
+    /// a child there failed to start (a stand-in exited 126). The copy must
+    /// never open a copied file in the test's process.
     ///
-    /// Children are made while copies are written and held before their
-    /// exec, in their file actions, by opening a FIFO nobody writes; each
-    /// one's descriptors are then read in `/proc`. Linux only: macOS's
-    /// posix_spawn makes and execs the child in one system call.
-    @Test("no child made while the stand-ins are copied holds a copied file")
-    func childrenMadeDuringTheCopyHoldNoCopiedFile() throws {
-        let scratch = try TemporaryFolder(prefix: "standins-copy")
-        let fifo = scratch.path("hold").path
-        try #require(mkfifo(fifo, 0o600) == 0)
-        let children = 64
-
-        // Each thread makes one child at its turn; posix_spawn returns only
-        // once the FIFO is opened for writing and the child has run.
-        let started = Counter()
-        let threads = (0..<children).map { _ in
-            Thread {
-                var actions = posix_spawn_file_actions_t()
-                posix_spawn_file_actions_init(&actions)
-                defer { posix_spawn_file_actions_destroy(&actions) }
-                posix_spawn_file_actions_addopen(&actions, 3, fifo, O_RDONLY, 0)
-                var pid: pid_t = 0
-                let argv: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/true"), nil]
-                defer { argv.forEach { free($0) } }
-                started.add()
-                if posix_spawn(&pid, "/bin/true", &actions, nil, argv, environ) == 0 {
-                    var status: Int32 = 0
-                    while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
-                }
+    /// A watcher thread reads this process's descriptors in `/proc/self/fd`
+    /// again and again while the stand-ins are copied, and must have read
+    /// them during every copy. Linux only: on macOS posix_spawn makes and
+    /// execs a child in one system call.
+    @Test("no copied file is ever open in the test's process while the stand-ins are copied")
+    func theCopyOpensNoCopiedFileInTheTestsProcess() throws {
+        let copies = 20
+        let scratch = try TemporaryFolder(prefix: "standins-copy-into")
+        let watcher = DescriptorWatcher(watching: scratch.url.path + "/")
+        let finished = DispatchSemaphore(value: 0)
+        Thread {
+            watcher.run()
+            finished.signal()
+        }.start()
+        var failure: (any Error)?
+        for copy in 0..<copies where failure == nil {
+            watcher.mark(copying: copy)
+            do {
+                _ = try StandIns.copy(into: scratch.path("\(copy)"))
+            } catch {
+                failure = error
             }
+            watcher.mark(copying: nil)
         }
+        watcher.stop()
+        let stopped = finished.wait(timeout: .now() + .seconds(Int(Patience.scaled(.seconds(10)).components.seconds)))
+        try #require(stopped == .success, "the watcher stops within its time")
+        if let failure { throw failure }
 
-        var copies: [TemporaryFolder] = []
-        var held: [pid_t] = []
-        var next = 0
-        let deadline = Date().addingTimeInterval(Double(Patience.scaled(.seconds(20)).components.seconds))
-        // Copy again and again, starting a thread every millisecond of each
-        // copy, until every child is held.
-        while held.count < children, Date() < deadline {
-            let folder = try TemporaryFolder(prefix: "standins-copy-into")
-            copies.append(folder)
-            let copying = Thread {
-                _ = try? StandIns.copy(into: folder.url)
-            }
-            copying.start()
-            while !copying.isFinished {
-                if next < children {
-                    threads[next].start()
-                    next += 1
-                }
-                usleep(1_000)
-            }
-            held = Self.heldChildren()
-        }
-        // Another child of this process may be listed too, before its exec.
-        #expect(held.count >= children, "every child is made and held before its exec: \(held.count) held")
-
-        var holding: [String] = []
-        for child in held {
-            for target in Self.openFiles(of: child)
-            where copies.contains(where: { target.hasPrefix($0.url.path + "/") }) {
-                holding.append("\(child): \(target)")
-            }
-        }
-
-        // Let the children run, and wait for every thread.
-        let release = open(fifo, O_WRONLY | O_NONBLOCK)
-        if release >= 0 { close(release) }
-        while threads.contains(where: { !$0.isFinished }) { usleep(10_000) }
-        #expect(started.value == children)
-        #expect(holding.isEmpty, "children made during the copy hold copied files: \(holding.prefix(5))")
+        let report = watcher.report
+        #expect(report.errors == [], "every read of this process's descriptors succeeds")
+        #expect(
+            (0..<copies).allSatisfy { report.readsDuring[$0, default: 0] > 0 },
+            "the descriptors are read during every copy: \(report.readsDuring.sorted { $0.key < $1.key })")
+        #expect(report.copiedFilesOpen == [], "copied files open in the test's process during the copy")
     }
     #endif
 
@@ -109,32 +74,6 @@ struct StandInsCopyTests {
             #expect(mode == 0o755, "\(program.lastPathComponent)")
         }
     }
-
-    #if os(Linux)
-    /// This process's children that have not run their own program yet.
-    private static func heldChildren() -> [pid_t] {
-        let me = getpid()
-        let ownProgram = try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/exe")
-        let entries = (try? FileManager.default.contentsOfDirectory(atPath: "/proc")) ?? []
-        return entries.compactMap { pid_t($0) }.filter { pid in
-            guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
-                  let close = stat.lastIndex(of: ")")
-            else { return false }
-            // "pid (name) state ppid ..."
-            let fields = stat[stat.index(after: close)...].split(separator: " ")
-            guard fields.count > 2, pid_t(fields[2]) == me else { return false }
-            return (try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/\(pid)/exe")) == ownProgram
-        }
-    }
-
-    /// What each of a process's descriptors names.
-    private static func openFiles(of pid: pid_t) -> [String] {
-        let folder = "/proc/\(pid)/fd"
-        let entries = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-        return entries.compactMap { try? FileManager.default.destinationOfSymbolicLink(atPath: "\(folder)/\($0)") }
-    }
-
-    #endif
 
     /// Every regular file under `root` by its path relative to `root`,
     /// leaving out what the copy leaves out (`state`, `__pycache__`).
@@ -159,12 +98,74 @@ struct StandInsCopyTests {
 }
 
 #if os(Linux)
-/// A count several threads add to.
-private final class Counter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
+/// Reads this process's descriptors in `/proc/self/fd` until stopped, and
+/// keeps every one that names a file under `prefix`.
+private final class DescriptorWatcher: @unchecked Sendable {
+    struct Report {
+        /// For each copy, how many complete reads began and ended during it.
+        var readsDuring: [Int: Int] = [:]
+        var copiedFilesOpen: [String] = []
+        var errors: [String] = []
+    }
 
-    func add() { lock.withLock { count += 1 } }
-    var value: Int { lock.withLock { count } }
+    private let prefix: String
+    private let lock = NSLock()
+    private var copying: Int?
+    private var stopped = false
+    private var found = Report()
+
+    init(watching prefix: String) { self.prefix = prefix }
+
+    /// The copy in progress, or nil between copies.
+    func mark(copying copy: Int?) { lock.withLock { copying = copy } }
+    func stop() { lock.withLock { stopped = true } }
+    var report: Report { lock.withLock { found } }
+
+    func run() {
+        while true {
+            let (done, before) = lock.withLock { (stopped, copying) }
+            if done { return }
+            let read = Self.openFiles()
+            lock.withLock {
+                switch read {
+                case .failure(let error):
+                    found.errors.append("\(error)")
+                case .success(let targets):
+                    found.copiedFilesOpen += targets.filter { $0.hasPrefix(prefix) }
+                    if let before, copying == before { found.readsDuring[before, default: 0] += 1 }
+                }
+            }
+        }
+    }
+
+    /// What each of this process's descriptors names. A descriptor closed
+    /// between the listing and its read is left out; any other failure is
+    /// returned.
+    private static func openFiles() -> Result<[String], POSIXError> {
+        guard let folder = opendir("/proc/self/fd") else { return .failure(error(errno)) }
+        defer { closedir(folder) }
+        var targets: [String] = []
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+        while true {
+            errno = 0
+            guard let entry = readdir(folder) else {
+                return errno == 0 ? .success(targets) : .failure(error(errno))
+            }
+            let name = withUnsafeBytes(of: entry.pointee.d_name) {
+                String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+            }
+            if name == "." || name == ".." { continue }
+            let length = readlinkat(dirfd(folder), name, &buffer, buffer.count - 1)
+            guard length >= 0 else {
+                if errno == ENOENT { continue }
+                return .failure(error(errno))
+            }
+            targets.append(String(decoding: buffer[0..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self))
+        }
+    }
+
+    private static func error(_ code: Int32) -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
 }
 #endif
