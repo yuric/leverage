@@ -34,7 +34,12 @@ enum CredentialsCopy: OwnerFacingCopy {
     case checkInstalled, checkSignedIn, checkAnswers
     case stateWaiting, stateWorking, statePassed, stateFailed
     case waitingSignIn, waitingGemini
-    case installAsk, installCant, installButton, installing, installFailed
+    case installAsk, installCant, installButton, installing, installRechecking, installFailed, installRetry, installCheckStatus
+    case installStillWaiting, installStatusUnavailable, installAddressRejected, installDownloadFailed
+    case installCheckingStatus, installQueued, installQueuedCheckStatus, installQueuedRetry, installPendingRetry
+    case installStatusRetry, installRequestMissing, installCantAfterFailure
+    case installExecutableMissing, installVersionFailed, installExecutionFailed, installExecutionTimedOut
+    case manualCommand, manualArchive, manualRecheck, manualContinues, copyCommand, copyLink, copyShortcut, installCopied
 
     // One line for a check that failed.
     case failNotInstalled, failNotSignedIn, failNoAnswer, failRejected, failUnreachable, failTimedOut, failedGeneric
@@ -130,11 +135,38 @@ enum CredentialsCopy: OwnerFacingCopy {
         case .stateFailed: "Failed"
         case .waitingSignIn: "Waiting for you to sign in in the window that opened"
         case .waitingGemini: "Sign in to Antigravity on this Mac. Leverage continues on its own."
-        case .installAsk: "{tool} is not installed. Leverage can install {what} from {source}."
+        case .installAsk: "{tool} is not installed. Leverage can install it from {source}."
         case .installCant: "Leverage can't install {tool} yet. Install it, and Leverage continues on its own."
+        case .installCantAfterFailure: "Install {tool} manually, then choose Retry to check it again."
         case .installButton: "Install"
         case .installing: "Installing {tool}…"
+        case .installRechecking: "Checking for {tool}…"
         case .installFailed: "The install did not finish. Try again."
+        case .installRetry: "Retry install"
+        case .installCheckStatus: "Check install status"
+        case .installCheckingStatus: "Checking install status…"
+        case .installQueued: "Waiting for the helper to start the installer…"
+        case .installQueuedCheckStatus: "The helper hasn’t started the installer. Check its status or install manually."
+        case .installQueuedRetry: "The helper hasn’t started the installer. Restart Leverage or install manually."
+        case .installPendingRetry: "The installer may still be running. If it stopped, restart Leverage or install manually. Retry install can replace a stalled request 15 minutes after pickup."
+        case .installStatusRetry: "Leverage couldn’t read the install status. Retry install or use the manual command."
+        case .installRequestMissing: "The install request is no longer available. Retry install."
+        case .installStillWaiting: "Leverage stopped waiting for the installer. You can check its status."
+        case .installStatusUnavailable: "Leverage couldn’t check the installer. Check its status to try again."
+        case .installAddressRejected: "Leverage refused the installer download address."
+        case .installDownloadFailed: "Leverage couldn’t download the installer. Check your connection and try again."
+        case .installExecutableMissing: "The installer finished, but Leverage couldn’t find the executable."
+        case .installVersionFailed: "Leverage found the executable, but its version check failed."
+        case .installExecutionFailed: "Leverage couldn’t prepare or run the installer."
+        case .installExecutionTimedOut: "The installer took too long to run."
+        case .manualCommand: "Or paste this command into Terminal."
+        case .manualContinues: "Leverage continues when it finds the tool."
+        case .manualRecheck: "After installing, choose Retry next to Cancel to check the tool again."
+        case .manualArchive: "Download and unpack the archive, then put {program} in ~/.local/bin as {executable} and make it executable."
+        case .copyCommand: "Copy command"
+        case .copyShortcut: "Copy to the clipboard (Shift-Command-C)"
+        case .copyLink: "Copy link"
+        case .installCopied: "Copied"
 
         case .failNotInstalled: "{tool} is not installed."
         case .failNotSignedIn: "{tool} is not signed in."

@@ -98,8 +98,9 @@
       "evidence": "help"
     },
     "tool.installer": {
-      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L334-L339",
-      "evidence": "documented"
+      "source": "https://antigravity.google/docs/getting-started?tab=cli",
+      "evidence": "documented",
+      "note": "Use `curl -fsSL https://antigravity.google/cli/install.sh | bash` on macOS."
     },
     "tool.environment": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L340",

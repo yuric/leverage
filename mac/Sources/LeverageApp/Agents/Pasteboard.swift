@@ -4,9 +4,10 @@ import AppKit
 enum Pasteboard {
     /// Puts `text` on the pasteboard in place of what was there.
     @MainActor
-    static func copy(_ text: String, to board: NSPasteboard = .general) {
+    @discardableResult
+    static func copy(_ text: String, to board: NSPasteboard = .general) -> Bool {
         board.clearContents()
-        board.setString(text, forType: .string)
+        return board.setString(text, forType: .string)
     }
 
     /// Puts a secret, such as a landing prompt with its token, on the

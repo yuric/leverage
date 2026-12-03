@@ -141,6 +141,12 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
+        #if canImport(Darwin)
+        // FoundationNetworking does not implement URLProtocolClient's redirect callback.
+        if answer.status == 302, let location = answer.headers["Location"], let next = URL(string: location, relativeTo: url) {
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: next), redirectResponse: response)
+        }
+        #endif
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: answer.body)
         client?.urlProtocolDidFinishLoading(self)

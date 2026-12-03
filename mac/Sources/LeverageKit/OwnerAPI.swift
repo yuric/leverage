@@ -147,7 +147,7 @@ public protocol OwnerAPI: Sendable {
     /// follow (HE-36). Refused for anything but an added login.
     func signInAgain(credentialID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `install_tool`, after the owner confirmed.
-    func installTool(provider: Provider, key: IdempotencyKey) async throws -> PlainOutcome
+    func installTool(provider: Provider, previousRequestID: UUID?, key: IdempotencyKey) async throws -> PlainOutcome
     /// `set_spend_ceiling`: an API token's per-run spend ceiling, in US
     /// dollars as a decimal string. It writes `credential.ceiling_changed`
     /// (FR-077, ADR 0024 item 17).
@@ -267,6 +267,10 @@ public protocol OwnerAPI: Sendable {
 }
 
 extension OwnerAPI {
+    public func installTool(provider: Provider, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await installTool(provider: provider, previousRequestID: nil, key: key)
+    }
+
     /// `issueHelperToken` for the app services (`HelperTokenIssuing`): the
     /// token from the first answer, nil from a repeated one; a refused or
     /// pending command throws.

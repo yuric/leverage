@@ -256,6 +256,22 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
+  def test_installers_allow_the_vendors_bootstrap_download_hosts
+    { "claude_code" => "downloads.claude.ai", "codex" => "releases.openai.com" }.each do |harness, host|
+      assert_includes harnesses.fetch(harness).dig("tool", "installer", "allowed_hosts"), host
+    end
+  end
+
+  def test_a_script_installers_documentation_names_its_catalog_command
+    harnesses.each_value do |harness|
+      installer = harness.dig("tool", "installer")
+      next unless installer && installer["kind"] == "script"
+
+      command = "curl -fsSL #{installer.fetch('url')} | #{File.basename(installer.fetch('shell'))}"
+      assert_includes harness.dig("sources", "tool.installer", "note"), command
+    end
+  end
+
   def test_every_fact_cites_its_source_and_every_source_names_a_fact
     providers.merge(harnesses.transform_keys { |name| "harness #{name}" }).each do |name, descriptor|
       assert_equal fact_paths(descriptor).sort, descriptor.fetch("sources").keys.sort, name

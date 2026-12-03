@@ -194,19 +194,8 @@ struct AddCredentialForm: View {
             if let ask = model.installAsk {
                 VStack(alignment: .leading, spacing: 8) {
                     aside(ask.text)
-                    if ask.canInstall {
-                        if let installing = model.installNote {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text(verbatim: installing)
-                                    .font(.system(size: Tokens.FontSize.small))
-                                    .foregroundStyle(Tokens.Palette.text2)
-                            }
-                        } else {
-                            Button(CredentialsCopy.installButton.text) {
-                                Task { await model.install() }
-                            }
-                        }
+                    CredentialInstallActions(model: model, ask: ask) {
+                        Task { await model.install() }
                     }
                     if let line = model.installFailure {
                         problem(line)
@@ -314,5 +303,69 @@ struct CheckMark: View {
         }
         .frame(width: 18, height: 18)
         .accessibilityHidden(true)
+    }
+}
+
+
+/// The same installer and clipboard actions in Add Credential and setup.
+struct CredentialInstallActions: View {
+    let model: AddCredentialModel
+    let ask: AddCredentialModel.InstallAsk
+    let install: () -> Void
+    @State private var copied = false
+    @State private var copyCount = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let manual = ask.manual {
+                Text(verbatim: manual.instructions)
+                    .font(.system(size: Tokens.FontSize.small))
+                if model.isWorking {
+                    Text(CredentialsCopy.manualContinues.text)
+                        .font(.system(size: Tokens.FontSize.small))
+                } else if model.canRetry {
+                    Text(CredentialsCopy.manualRecheck.text)
+                        .font(.system(size: Tokens.FontSize.small))
+                }
+                Text(verbatim: manual.text)
+                    .font(.system(size: Tokens.FontSize.small, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                if ask.canInstall {
+                    if let installing = model.installNote {
+                        ProgressView().controlSize(.small)
+                        Text(verbatim: installing)
+                            .font(.system(size: Tokens.FontSize.small))
+                    } else {
+                        Button(model.installButton.text, action: install)
+                    }
+                }
+                if let manual = ask.manual {
+                    Button(manual.copyLabel.text) {
+                        copied = manual.copy()
+                        guard copied else { return }
+                        copyCount += 1
+                        AccessibilityNotification.Announcement(CredentialsCopy.installCopied.text).post()
+                    }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .help(CredentialsCopy.copyShortcut.text)
+                    if copied {
+                        Text(CredentialsCopy.installCopied.text)
+                            .font(.system(size: Tokens.FontSize.small))
+                    }
+                }
+            }
+        }
+        .task(id: copyCount) {
+            guard copyCount > 0 else { return }
+            do {
+                try await Task.sleep(for: .seconds(2))
+                copied = false
+            } catch {
+                // A new copy restarts the confirmation, or the panel closed.
+            }
+        }
     }
 }

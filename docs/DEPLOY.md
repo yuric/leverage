@@ -156,6 +156,12 @@ Public signup has separate [acceptance criteria](first-public-release.md).
 For the native signup rehearsal, use a disposable
 account. Create it in the app, confirm it from the email in a browser, then
 return to the Mac to sign in and open the Task board.
+
+During the beta rehearsal, use macOS URLSession to make a read-only GET
+of each installer catalog URL and record the final HTTPS destination and
+status. Compare the destination against that harness's exact allow-list.
+Then rehearse the actual installer in a clean helper environment and
+record the executable location and version.
 Keep [CAIO available for the release rehearsal](mac-release-rehearsal.md). Run the same command after
 resolving a failed prerequisite.
 
@@ -318,6 +324,17 @@ terms yourself before relying on that reading
    and it reaches Done; the task page shows each step in its log and its
    Timing section. A task the check sends back says why on its card and
    its page.
+
+For a missing tool with a documented installer, Add credential and setup
+offer Install and a manual command to copy into Terminal. The helper log
+names download, execution, executable discovery and version checking.
+If the app stops waiting for an install, use Check install status to
+follow the same request. Restarting the helper ends unfinished install requests.
+If a pickup stalls without a restart, Retry install can replace it after
+15 minutes. The manual command is available throughout. If you install
+manually while Add is still checking, it detects the executable and
+continues. If Add has timed out, choose Retry next to Cancel to check the
+installed tool.
 
 When a check waits and no seat counts as present for the orchestrator,
 the health line and Needs you show the offline state. A General seat

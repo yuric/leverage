@@ -7679,6 +7679,7 @@
       "post": {
         "operationId": "install_tool",
         "summary": "Installs a provider's tool, after the owner confirms what and from where.",
+        "description": "Queues an install after owner confirmation, or returns the unfinished install for the same harness. A confirmed install can replace a pickup at least 15 minutes old. A retry naming a previous request which already ended returns that request. The result holds helper_request_id.",
         "tags": [
           "owner"
         ],
@@ -19702,6 +19703,11 @@
           "confirmed": {
             "type": "boolean",
             "const": true
+          },
+          "previous_request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "On Retry, the install request last observed for this harness. Return its result if it has already ended."
           }
         },
         "required": [

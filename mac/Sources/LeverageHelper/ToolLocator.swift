@@ -47,6 +47,10 @@ struct ToolLocator: Sendable {
     /// the command limit.
     func locate(_ entry: ProviderEntry) async -> LocatedTool? {
         guard let path = find(entry) else { return nil }
+        return await locate(entry, at: path)
+    }
+
+    func locate(_ entry: ProviderEntry, at path: String) async -> LocatedTool? {
         guard let result = try? await Subprocess.run(SubprocessRequest(
             executable: path, arguments: entry.version.value,
             environment: toolEnvironment(entry, toolPath: path, accountFolder: nil),

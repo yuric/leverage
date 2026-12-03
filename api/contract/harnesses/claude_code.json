@@ -41,7 +41,8 @@
       "shell": "/bin/bash",
       "url": "https://claude.ai/install.sh",
       "allowed_hosts": [
-        "claude.ai"
+        "claude.ai",
+        "downloads.claude.ai"
       ]
     },
     "environment": [
@@ -106,8 +107,9 @@
       "note": "`claude auth login --help`: \"Sign in to your Anthropic account\"; it does not say whether it opens the browser or reads input."
     },
     "tool.installer": {
-      "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L293-L297",
-      "evidence": "documented"
+      "source": "https://code.claude.com/docs/en/setup",
+      "evidence": "documented",
+      "note": "Use `curl -fsSL https://claude.ai/install.sh | bash` on macOS. A read-only macOS URLSession GET on 2026-12-02 returned the bootstrap script from downloads.claude.ai."
     },
     "tool.environment": {
       "source": "https://github.com/yuric/leverage/blob/c6df54b53743a68d7d538699e8fc851e8539551d/mac/Sources/LeverageKit/ProviderCatalog.swift#L298-L300",
