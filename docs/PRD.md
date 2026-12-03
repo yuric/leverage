@@ -932,13 +932,13 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
 - [ ] Two accounts of one provider show separate limits and both stay signed in, for Claude and Codex, and for Grok when two accounts are available.
 - [ ] A Codex account shows the same number of resets as the Codex tool reports for it.
 - [ ] A Claude account with a reset grant shows its count and kind. This needs an account that has one.
-- [ ] A saved token is not returned by any interface, appears only masked, and is never sent to the server.
+- [x] A saved token is not returned by any interface, appears only masked, and is never sent to the server.
 - [ ] No login, sign-in token, sign-in link, code or API token appears in any request to the server, any log, any event, any test fixture or any screenshot in the repository.
-- [ ] One account whose usage read times out shows "unavailable" while the others still show their figures.
-- [ ] When a run hits a limit, the next available credential in the order takes over, whatever its provider, and the log records the switch.
-- [ ] With every candidate limited, the task is held with `credential_limit` and resumes after the earliest candidate reset, or returns to Ready when the seat's lease ends first.
-- [ ] A login found signed out during a run hands off like a limit. With no candidate available, the task is held with `credential_signed_out` until a login is verified.
-- [ ] Removing a credential that a seat uses or that open work records is refused.
+- [x] One account whose usage read times out shows "unavailable" while the others still show their figures.
+- [x] When a run hits a limit, the next available credential in the order takes over, whatever its provider, and the log records the switch.
+- [x] With every candidate limited, the task is held with `credential_limit` and resumes after the earliest candidate reset, or returns to Ready when the seat's lease ends first.
+- [x] A login found signed out during a run hands off like a limit. With no candidate available, the task is held with `credential_signed_out` until a login is verified.
+- [x] Removing a credential that a seat uses or that open work records is refused.
 - [ ] Refreshing usage spends no reset and changes no sign-in.
 - [ ] The Handoff tab shows the fixed rules and the one order, and has no switch for any rule.
 
@@ -1005,30 +1005,30 @@ The owner chose how a token carries out a task: through a command-line harness t
 
 Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
 
-- [ ] The contract tests fail when a registry provider has no provider file, or when a provider file or a harness's accepted list names no registry provider. The generator refuses an unknown schema version, and `scripts/generate_swift_contract.py --check` fails when a generated file disagrees with the contract.
+- [x] The contract tests fail when a registry provider has no provider file, or when a provider file or a harness's accepted list names no registry provider. The generator refuses an unknown schema version, and `scripts/generate_swift_contract.py --check` fails when a generated file disagrees with the contract.
 - [ ] `scripts/check_provider_ids.py` fails on a provider name in Ruby under `api/lib/` or `api/app/` outside `Leverage::Providers`, and on `== .gemini`, `oneForTheMac` or a comparison with a provider case in Swift outside the allowed paths. Its self-test proves both. The two ways the server treats an unknown provider's group, and its two review questions, keep their answers. The golden traces are unchanged, and so is the app's Gemini copy.
 - [x] The tests of Sign in again, the handoff order and the single-login rule pass unchanged. A test descriptor for a token that carries out work is offered by Connect and still has no Sign in again.
-- [ ] The existing Gemini review tests pass, and a test harness that cannot review gets the same treatment with no code.
-- [ ] The database refuses a second Grok login. The migration that adds the single-login column reports a workspace with two such logins and stops. The restore drill passes.
+- [x] The existing Gemini review tests pass, and a test harness that cannot review gets the same treatment with no code.
+- [x] The database refuses a second Grok login. The migration that adds the single-login column reports a workspace with two such logins and stops. The restore drill passes.
 - [x] A stand-in end-to-end case: a token run gets a 401, the token's Needs you item opens with Verify and Remove, and Verify after the token is fixed closes the hold.
 - [x] The handoff, rule-check and restart end-to-end runs pass. A stand-in token run that meets a spend limit writes `credential.limit_reached` and `credential.switched`.
-- [ ] Each wire family has a reply file for each outcome and one for a bare 403. A test shows that `HTTPReplyRecord` cannot hold any other body bytes. The contract check refuses a limit rule that names no field.
-- [ ] `DetectorFixtureTests`, moved to the runner's tests, runs over every harness and every provider it accepts.
+- [x] Each wire family has a reply file for each outcome and one for a bare 403. A test shows that `HTTPReplyRecord` cannot hold any other body bytes. The contract check refuses a limit rule that names no field.
+- [x] `DetectorFixtureTests`, moved to the runner's tests, runs over every harness and every provider it accepts.
 - [x] A stand-in run finds the token in no argument, not in the runner's environment, in no file and no log line, and in no child environment except the command-line harness's key variable. No settings folder made for a run remains after the run or the next helper start. The secret scan passes.
-- [ ] `scripts/check_model_catalog.py` rejects a model with no evidence, no price or, where it is required, no tool support. The server refuses a model the snapshot does not list. `scripts/refresh_models.py` is run only by the maintainer, never in continuous integration.
+- [x] `scripts/check_model_catalog.py` rejects a model with no evidence, no price or, where it is required, no tool support. The server refuses a model the snapshot does not list. `scripts/refresh_models.py` is run only by the maintainer, never in continuous integration.
 - [x] While every token provider says it does not carry out work, no token is an available candidate.
 - [ ] The Candidates and Eligibility tests cover a harness that cannot act and one that cannot run commands.
 - [ ] Own loop: a stand-in model that reaches outside the work folder by a path or a symbolic link, or writes during a review, is refused. A loop past its turn cap ends as a failure. Connect does not offer a build on the loop.
 - [ ] The network scan in continuous integration finds no provider host.
 - [ ] The provider rule's tests cover both answers to the aggregator decision.
-- [ ] A test in continuous integration adds a made-up provider to a copy of the contract, regenerates, builds the runner on Linux, and runs the conformance suite and the chosen way of carrying out a token's work against the stand-in to an answer.
+- [x] A test in continuous integration adds a made-up provider to a copy of the contract, regenerates, builds the runner on Linux, and runs the conformance suite and the chosen way of carrying out a token's work against the stand-in to an answer.
 - [x] A stand-in token run reports spend before it ends. A run that crosses the task's cap is held with `budget`. A run on a model with no price never starts.
-- [ ] The generator and the contract tests refuse a base address whose host is off the allow-list, and a loopback host.
-- [ ] The helper's `ProviderHTTP` tests are moved first and pass unchanged. A test shows that a bundled runner refuses the loopback override.
+- [x] The generator and the contract tests refuse a base address whose host is off the allow-list, and a loopback host.
+- [x] The helper's `ProviderHTTP` tests are moved first and pass unchanged. A test shows that a bundled runner refuses the loopback override.
 - [ ] Own loop: a conformance test for each wire family carries a reasoning block byte for byte through a tool call.
 - [ ] `report_limit` from a run with no command-line tool carries the runner's version, the wire family and its reply revision, and the reply-file check knows each wire family's revision.
 - [x] An end-to-end case moves a seat on a Claude login, on a model the Claude API's catalog does not list, onto a Claude API token, and the run uses the token's model.
-- [ ] `scripts/check_contract_tables.py` fails on a row of the Credentials tables that names no provider or leaves one out. Its self-test proves it on a planted row.
+- [x] `scripts/check_contract_tables.py` fails on a row of the Credentials tables that names no provider or leaves one out. Its self-test proves it on a planted row.
 - [ ] `api/contract/providers/README.md` exists from the first pull request that creates `api/contract/providers/`. The made-up provider test adds its provider by the guide's data-only steps, so a step the test needs that the guide does not name is a defect. A pull request that changes a descriptor schema or adds a kind of harness updates the guide.
 
 ## Subscription
@@ -1051,6 +1051,7 @@ The Leverage server runs on the owner's Mac. Stripe needs a secret key and sends
 | ID | Requirement |
 | --- | --- |
 | FR-005 | The Settings window has a section, Appearance, with three choices, Same as this Mac, Light and Dark, each shown as a small picture of the window. The default follows the Mac's appearance. The choice applies at once, is kept on this Mac, and is the same after the app restarts. While the owner is signed in with a hosted Leverage account, a second section, Leverage account, offers Delete Account (FR-086). |
+| FR-198 | The Settings window shows the app's version below its sections, as "Version 0.1.0 (138)": the marketing version and, when the build number differs from it, the build number in brackets. A build without a version shows nothing. The owner can select the text and copy it. |
 | FR-006 | The left pane has no Settings tab. A tab called Rules holds the rules, the workspace settings and the Analytics section (FR-155), and later Skills and Roles (What the app shows in version 1). |
 
 ### Choosing a plan and paying: functional requirements
@@ -1120,7 +1121,7 @@ app applies them are in [docs/subscription/plan-features.md](subscription/plan-f
 
 ### Build order for Subscription
 
-1. The words (FR-025), the Rules tab (FR-006) and Settings with Same as this Mac, Light and Dark (FR-005). The Settings window opens from the app menu (⌘ ,).
+1. The words (FR-025), the Rules tab (FR-006) and Settings with Same as this Mac, Light and Dark, and the app's version (FR-005, FR-198). The Settings window opens from the app menu (⌘ ,).
 2. The row and the menu with Sign out (FR-001 to FR-004). Until the
    service exists, the row has just the sign-in email and the menu header
    leaves out the plan and price. The Subscription entry is disabled
@@ -1569,7 +1570,7 @@ One rule covers every word the owner reads: a word on an owner-facing screen tha
 | System health | One line on every screen: whether the timer sweep and the orchestrator are running, and whether the daily backup is late. |
 | Account menu | One row at the foot of the left pane, below the system health line, that opens Subscription, Settings and Sign out. See Subscription. |
 | Subscription | Choosing a plan, paying through Stripe, the plan, the payment method, receipts and cancelling. See Subscription. |
-| Settings | Appearance: Same as this Mac, Light or Dark. Open it from the Leverage menu or with Command-comma. The account menu also opens it. |
+| Settings | Appearance: Same as this Mac, Light or Dark, and the app's version below it. Open it from the Leverage menu or with Command-comma. The account menu also opens it. |
 | Credentials | Its own tab in the left pane. Logins and API tokens grouped by provider, each account's limits and available resets, Refresh and Verify all, and the Add credential pop-up. Add credential for logins arrives in the Core loop milestone; a row's limit sentence and Sign in again in the Handoff milestone; API tokens and the rest in the Credentials milestone. |
 | Handoff | Its own tab in the left pane. The handoff rules as plain sentences, with no switch, and the one order of accounts, which the owner can reorder. The tab and the default order arrive in the Handoff milestone, reordering in the Credentials milestone. |
 

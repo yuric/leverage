@@ -100,7 +100,8 @@ Native Connect and Change use the shared catalog for model and supported
 effort choices.
 The Rules tab groups rules by checker and holds the workspace settings.
 The Settings window, opened from the Leverage menu (⌘ ,) or the account
-menu, sets the appearance: Same as this Mac, Light or Dark. An account
+menu, sets the appearance: Same as this Mac, Light or Dark, and shows the
+app's version. An account
 row at the foot of the side pane shows the signed-in owner's email and
 the subscription's plan, "No subscription" or "Card declined", and
 opens a menu headed by the plan and its price, with Subscription,
@@ -209,7 +210,8 @@ research, and the following code and checks.
   has never run on AWS;
 - `infra/hosted-apps/`: the CloudFormation templates, operator checks and
   the spike's checklist for [Hosted apps](infra/hosted-apps/README.md),
-  checked with cfn-lint and not yet deployed.
+  checked with cfn-lint and, in CI, by `test_templates.py` and
+  `test_check_guardrails.py`, and not yet deployed.
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,
   Needs you, the provider and harness descriptors, the interface schema and
@@ -451,6 +453,8 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 node --test infra/hosted-apps/test_viewer_function.mjs  # the CloudFront viewer function, from service.yaml
+python3 -I infra/hosted-apps/test_templates.py       # what CloudFormation refuses in the Hosted apps templates
+python3 -I infra/hosted-apps/test_check_guardrails.py  # check-guardrails.sh against a stand-in aws
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
 bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
 python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs

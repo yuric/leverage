@@ -4,8 +4,13 @@ version: 2
 # and to run "Rules compliance" again (docs/ARCHITECTURE.md).
 #
 # The "docker" and "docker-compose" entries have not been seen to open a
-# pull request yet: their first run is the proof that they read the two
-# image lines.
+# pull request yet: their first run is the proof that they read the image
+# lines. The same holds for the accounts, hosting and swift entries.
+#
+# Every update pull request is reviewed like any other: the required CI
+# checks must pass, and a person reads the diff and merges it. Updates are
+# grouped, one pull request per ecosystem per week, and the pull request
+# declares what AR-004 asks for (docs/ARCHITECTURE.md).
 updates:
   # Keeps the actions in .github/workflows up to date. They are pinned to
   # commit SHAs, so nothing changes until one of these pull requests is merged.
@@ -69,5 +74,73 @@ updates:
       prefix: "chore(deps)"
     groups:
       gems:
+        patterns:
+          - "*"
+
+  # The accounts service's gems, fixed in accounts/Gemfile.lock.
+  - package-ecosystem: "bundler"
+    directory: "/accounts"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      accounts-gems:
+        patterns:
+          - "*"
+
+  # The hosting service's gems, fixed in hosting/Gemfile.lock.
+  - package-ecosystem: "bundler"
+    directory: "/hosting"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      hosting-gems:
+        patterns:
+          - "*"
+
+  # The accounts image's base, pinned by digest in accounts/Dockerfile. A
+  # new Ruby minor or major version is a decision, not a bump.
+  - package-ecosystem: "docker"
+    directory: "/accounts"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+    ignore:
+      - dependency-name: "library/ruby"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      accounts-image:
+        patterns:
+          - "*"
+
+  # The hosting image's base, pinned by digest in hosting/Dockerfile (Ruby
+  # 3.4 for Lambda). A new Ruby minor or major version is a decision.
+  - package-ecosystem: "docker"
+    directory: "/hosting"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+    ignore:
+      - dependency-name: "library/ruby"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      hosting-image:
+        patterns:
+          - "*"
+
+  # The Mac package's Swift dependencies, from mac/Package.swift.
+  - package-ecosystem: "swift"
+    directory: "/mac"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      swift-packages:
         patterns:
           - "*"

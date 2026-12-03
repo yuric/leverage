@@ -26,6 +26,10 @@ module Hosting
     GUARD_SECONDS = STATEMENT_SECONDS + 5
     SETTINGS = { "idle_session_timeout" => "60s", "statement_timeout" => "#{STATEMENT_SECONDS}s", "temp_file_limit" => "256MB" }.freeze
     ROLE_OPTIONS = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS".freeze
+    # ALTER ROLE leaves out NOSUPERUSER and NOREPLICATION: the administrator
+    # is not a superuser and may not name either (spike item 4). CREATE ROLE
+    # names both, and nothing the hosting service runs ever grants them.
+    ALTER_OPTIONS = "LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS".freeze
     # What the login may do in its own database, revoked while it is full.
     WRITE_PRIVILEGES = "CONNECT, CREATE, TEMPORARY".freeze
 
@@ -46,10 +50,11 @@ module Hosting
       limit = full ? 0 : CONNECTION_LIMIT
 
       if exists?("pg_roles", "rolname", login)
-        run("ALTER ROLE #{login} WITH #{ROLE_OPTIONS} PASSWORD '#{verifier}'")
+        run("ALTER ROLE #{login} WITH #{ALTER_OPTIONS} PASSWORD '#{verifier}'")
       else
         run("CREATE ROLE #{login} WITH #{ROLE_OPTIONS} CONNECTION LIMIT #{limit} PASSWORD '#{verifier}'")
       end
+      administer!(login)
       run("CREATE DATABASE #{login} OWNER #{login}") unless exists?("pg_database", "datname", login)
       run("REVOKE ALL ON DATABASE #{login} FROM PUBLIC")
       run("REVOKE CONNECT ON DATABASE postgres FROM PUBLIC")
@@ -60,6 +65,7 @@ module Hosting
 
     def drop!(app_id)
       login = self.class.login(app_id)
+      administer!(login) if exists?("pg_roles", "rolname", login)
       run("DROP DATABASE IF EXISTS #{login} WITH (FORCE)")
       run("DROP ROLE IF EXISTS #{login}")
     end
@@ -99,6 +105,15 @@ module Hosting
     end
 
     private
+
+    # On PostgreSQL 16 and later a role that is not a superuser makes a
+    # database owned by another role only if it may SET ROLE to it, and
+    # drops one only if it inherits its owner's rights. The administrator
+    # created the login, so it may grant itself both; repeating the grant
+    # changes nothing (spike item 4).
+    def administer!(login)
+      run("GRANT #{login} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE")
+    end
 
     def best_effort(app_id, step)
       yield

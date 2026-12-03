@@ -48,6 +48,7 @@ struct LeverageApp: App {
                                              export: { await WorkspaceExportFlow.run(api: model.screens?.owner) })
                     })
                 }
+                AppVersionView()
             }
                 .preferredColorScheme(appearance.colorScheme)
                 .onChange(of: appearance, initial: true) { _, chosen in chosen.apply() }
