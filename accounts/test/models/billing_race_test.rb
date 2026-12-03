@@ -24,7 +24,7 @@ class BillingRaceTest < ActiveSupport::TestCase
   # What a worker that exits raises through the code: not a StandardError,
   # so nothing rescues it and its open transaction is rolled back, as the
   # database does for a connection that goes away.
-  class WorkerExit < Exception; end # rubocop:disable Lint/InheritException
+  class WorkerExit < Exception; end
 
   # Runs the block on a connection of its own, with an account object of
   # its own.
