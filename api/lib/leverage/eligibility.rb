@@ -370,24 +370,85 @@ module Leverage
         .where("payload ->> 'seat_id' = ?", seat.id).select(:task_id)
     end
 
-    # Whether the seat held the task's builder lease when it was cancelled:
-    # the lease granted last before task.cancelled, not ended by a release,
-    # an expiry or a submit.
+    # Whether the seat held the task when it was cancelled (PRD Terms,
+    # Holder; L207): its builder lease, the one granted last before
+    # task.cancelled and not ended by a release, an expiry or a submit, or
+    # its provisional claim (RE-5), which writes no lease and no event of
+    # its own. The log records a provisional claim as Replay rebuilds it
+    # (DB-43; provisional_claim_step): the claimant_seat_id of a blocking
+    # check.queued at task.before_claim. Cancel withdraws the claim's
+    # running checks before task.cancelled (EN-30), which lapses the claim
+    # in the log, so a claim that lapsed in the cancelling command's own
+    # events was the holder's when the owner cancelled.
     def held_when_cancelled?(task, seat)
       return false unless task.state == "cancelled"
 
       holder = nil
+      claim = {}
       Event.where(workspace_id: task.workspace_id, task_id: task.id).order(:seq).each do |event|
+        provisional_claim_step(claim, event)
         grantee = Leases.builder_grantee(event)
         if grantee
           holder = grantee
         elsif %w[task.released task.lease_expired task.submitted].include?(event.type)
           holder = nil
         elsif event.type == "task.cancelled"
-          return holder == seat.id
+          return holder == seat.id || provisional_holder_at(claim, event) == seat.id
         end
       end
       false
+    end
+
+    # One event of the task's log on its provisional claim, by Replay's
+    # rules (DB-43): a blocking check.queued at task.before_claim names the
+    # claimant; the claim lapses when its last running blocking check has a
+    # result and one of them failed or erred, or every one was withdrawn,
+    # when a hold opens while it waits, or when a command settled every
+    # check and wrote no task.claimed (the seat could no longer claim,
+    # HD-4), which no event of its own records; task.claimed,
+    # task.released and task.cancelled end it. claim keeps :seat, :checks,
+    # :failed and :settled_at while it waits, and :lapsed_seat with
+    # :lapsed_by, the event that ended it, once it lapses.
+    def provisional_claim_step(claim, event)
+      lapse_provisional_claim(claim, nil) if claim[:settled_at] && claim[:settled_at] != event.at
+      payload = event.payload || {}
+      case event.type
+      when "check.queued"
+        return unless payload["hook"] == CLAIM_HOOK && payload["blocking"] && payload["claimant_seat_id"]
+
+        claim.replace(seat: payload["claimant_seat_id"], checks: Set.new) unless claim[:seat]
+        claim[:checks] << event.subject_id
+      when "check.finished"
+        return unless payload["hook"] == CLAIM_HOOK && claim[:checks]&.delete?(event.subject_id)
+
+        claim[:failed] = true if %w[failed error].include?(payload["result"])
+        return unless claim[:checks].empty?
+
+        if claim[:failed] || payload["result"] == "withdrawn"
+          lapse_provisional_claim(claim, event)
+        else
+          claim[:settled_at] = event.at
+        end
+      when "hold.opened" then lapse_provisional_claim(claim, event)
+      when "task.claimed", "task.released" then claim.clear
+      end
+    end
+
+    def lapse_provisional_claim(claim, event)
+      seat = claim[:seat]
+      claim.clear
+      claim.merge!(lapsed_seat: seat, lapsed_by: event) if seat && event
+    end
+
+    # The provisional claimant when cancelled, the task.cancelled event, was
+    # written: the claim still waiting, or lapsed by an event of the same
+    # command (its key, time and actor).
+    def provisional_holder_at(claim, cancelled)
+      return claim[:seat] if claim[:seat]
+
+      lapsed_by = claim[:lapsed_by]
+      same = lapsed_by && %i[command_id at actor_kind actor_id].all? { |field| lapsed_by.public_send(field) == cancelled.public_send(field) }
+      claim[:lapsed_seat] if same
     end
 
     # Whether the seat held the review when its task was cancelled.
@@ -407,7 +468,7 @@ module Leverage
     end
 
     private_class_method :lost_task_refusal, :lost_review_refusal, :open_reviews, :builder_at_rank?, :reviewed?,
-      :open_hold_task_ids, :held_when_cancelled?,
-      :reviewed_when_cancelled?
+      :open_hold_task_ids, :held_when_cancelled?, :provisional_claim_step, :lapse_provisional_claim,
+      :provisional_holder_at, :reviewed_when_cancelled?
   end
 end
