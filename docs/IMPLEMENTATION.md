@@ -2439,7 +2439,7 @@ skeleton's pull request description, as rule AR-004 asks.
     Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
     change the spike did not test. Keep it, or ask for the full check.
 
-33. **Best-effort isolation per harness (question 31, Q10;
+34. **Best-effort isolation per harness (question 31, Q10;
     [ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)).**
     Decided by Claude on 2026-12-03 while carrying out "Allow
     best-effort", waiting for the owner's review:
