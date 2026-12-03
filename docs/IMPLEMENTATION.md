@@ -600,8 +600,10 @@ it or someone made it for him, goes in one of four places:
   repository.
 - **Only through [SECURITY.md](../SECURITY.md)**, for a security finding
   that has not been disclosed. It goes through the private reporting
-  channel SECURITY.md describes. Until it is fixed, this repository has no
-  entry for it at all: no title, no name and no reference.
+  channel SECURITY.md describes. Until the disclosure date agreed with the
+  reporter under [SECURITY.md](../SECURITY.md#what-to-expect), this
+  repository has no entry for it at all: no title, no name and no
+  reference.
 - **Nowhere**, for a decision about how a session coordinates its own
   work, when it changes nothing in the product or in this repository.
   Examples are the order in which open pull requests are merged, or how
@@ -748,29 +750,35 @@ it or someone made it for him, goes in one of four places:
     instruction, so this file does not establish which of these merges it
     covered.
 
-  "GitHub review" below means a review submitted on the pull request.
-  "Described review" means a review that the pull request's description
-  or a later pull request reports. Neither GitHub nor this repository
-  records a review that took place in a session.
+  The entries below check three sources:
+  - a GitHub review: a review submitted on the pull request;
+  - a review comment: a comment on the pull request or on its lines,
+    with its `issuecomment` or review comment link;
+  - a described review: a review that the pull request's description
+    or a later pull request reports.
+
+  As GitHub showed on 2026-12-03, none of these pull requests has a
+  submitted review or any comment. A review held in a session and
+  recorded in none of these sources does not show here.
 
   - [#113](https://github.com/yuric/leverage/pull/113) and
     [#115](https://github.com/yuric/leverage/pull/115) merged at 00:37 and
-    00:46 UTC. No GitHub review, and no described review.
+    00:46 UTC. No GitHub review, review comment or described review.
   - [#118](https://github.com/yuric/leverage/pull/118) merged at 01:02
-    UTC. No GitHub review. Described review: the description of
-    [#123](https://github.com/yuric/leverage/pull/123) calls its changes
-    "follow-ups from the adversarial review of #118". When that review ran
+    UTC. No GitHub review or review comment. Described review: the
+    description of [#123](https://github.com/yuric/leverage/pull/123)
+    calls its changes "follow-ups from the adversarial review of #118". When that review ran
     relative to the merge is not recorded.
-  - #123 merged at 01:12 UTC. No GitHub review. It describes no review of
-    its own.
+  - #123 merged at 01:12 UTC. No GitHub review, review comment or
+    described review of its own.
   - [#124](https://github.com/yuric/leverage/pull/124) merged at 01:30
-    UTC. No GitHub review. Described review: an adversarial review by an
-    Opus 5.5 reviewer asked for changes, and the description says that
-    `b689ad27` addresses all of them. That commit is dated 01:28 UTC, and
+    UTC. No GitHub review or review comment. Described review: an
+    adversarial review by an Opus 5.5 reviewer asked for changes, and the
+    description says that `b689ad27` addresses all of them. That commit is dated 01:28 UTC, and
     no review of it is recorded.
   - Dependabot's [#119](https://github.com/yuric/leverage/pull/119) to
     [#122](https://github.com/yuric/leverage/pull/122) merged from 01:28
-    to 01:49 UTC. No GitHub review, and no described review.
+    to 01:49 UTC. No GitHub review, review comment or described review.
 - **Approval eval budget (2026-11-24).** The owner added three main runs
   per model across Orchestrator and General mode so Codex and Antigravity
   can repeat both. [ADR
@@ -2890,8 +2898,14 @@ changes they need are separate pull requests.
 6. **Where the spike runs.** Decided on 2026-12-03: in the apps member
    account, with a new operator IAM user (the Hosted apps list above).
    This item is the one status entry for the spike. The spike has run in
-   the apps member account and found seven defects. The pull request
-   [#153](https://github.com/yuric/leverage/pull/153) fixes all of them.
+   the apps member account and found seven defects in `hosting/` and
+   `infra/hosted-apps/`. [#153](https://github.com/yuric/leverage/pull/153)
+   fixed them. For a migration, the hosting service now requires the body
+   `{"leverage":"migrate","status":200}`. At #153 (`839e8712`), the events
+   front that the Mac generates still answered a migration with no body,
+   so a successful migration would have counted as `migration_failed`.
+   [#162](https://github.com/yuric/leverage/pull/162) (`f21f6064`) made
+   the front answer with that body.
    The measurements that the
    [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy)
    need are still listed as
