@@ -15,8 +15,9 @@ invitation have separate release gates.
 ### TODO before opening public signup
 
 The [Privacy](../marketing-page/privacy.html) and
-[Terms](../marketing-page/terms.html) pages exist as drafts awaiting the
-operator’s name, the private support contact and legal approval.
+[Terms](../marketing-page/terms.html) pages name the operator and the
+private support contact. The owner approved their text on 2026-12-03 (UTC),
+effective 2 December 2026.
 
 - [ ] Confirm a monitored, private Leverage contact for support and privacy
   requests. Test receipt and reply without requiring a GitHub account.

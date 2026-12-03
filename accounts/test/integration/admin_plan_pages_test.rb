@@ -55,15 +55,178 @@ class AdminPlanPagesTest < ActionDispatch::IntegrationTest
     get "/admin/plans"
     assert_response :success
     assert_select "nav a[href='/admin/plans'][aria-current=page]", "Plans"
-    rows = css_select("tbody tr").map { |row| row.css("td").map { |cell| cell.text.strip }.tap { |cells| cells.delete_at(3) } }
+    rows = css_select("tbody tr").map { |row| row.css("td").map { |cell| cell.text.strip }.tap { |cells| cells.delete_at(3); cells.pop } }
     assert_equal [
-      ["Pro", "pro", "$100 a month", "Offered", "0", "Edit"],
-      ["Starter", "starter", "$7 a month", "Retired", "1", "Edit"],
-      ["Plus", "plus", "$20 a month", "Offered", "2", "Edit"]
+      ["Pro", "pro", "$100 a month", "Offered", "0"],
+      ["Starter", "starter", "$7 a month", "Retired", "1"],
+      ["Plus", "plus", "$20 a month", "Offered", "2"]
     ], rows
     assert_select "a[href='/admin/plans/plus/edit']", "Edit"
     assert_select "a[href='/admin/plans/new']", "New plan"
     assert_select "[style], script:not([src])", count: 0
+  end
+
+  test "move controls show the current neighbors including retired plans and disable boundaries" do
+    Plan.find_by!(key: "starter").update!(offered: false)
+    Plan.where(key: %w[starter plus]).update_all(name: "Shared")
+    get "/admin/plans"
+    assert_select "button[aria-label='Move up for Pro (pro)'][disabled]"
+    assert_select "button[aria-label='Move down for Shared (plus)'][disabled]"
+    assert_select "button[aria-label='Move down for Shared (starter)']:not([disabled])"
+    assert_select "form[action='/admin/plans/starter/move'][method=post]", count: 2
+    assert_select "form[action='/admin/plans/starter/move']" do |forms|
+      assert_equal [["up", "pro"], ["down", "plus"]], forms.map { |form|
+        %w[direction neighbor_key].map { |field| form.at_css("input[name='#{field}']")["value"] }
+      }
+    end
+  end
+
+  test "moving a retired plan swaps distinct positions, audits both rows and rejects a repeated move" do
+    pro, starter, plus = Plan.ordered.to_a
+    starter.update!(offered: false)
+    original_positions = Plan.ordered.pluck(:position)
+    other_fields = Plan.all.index_by(&:key).transform_values { |plan| plan.attributes.except("position", "updated_at") }
+    original_timestamp = 1.day.ago.change(usec: 0)
+    Plan.update_all(updated_at: original_timestamp)
+
+    admin_post "/admin/plans/starter/move", direction: "up", neighbor_key: "pro"
+    assert_response :see_other
+    assert_redirected_to "/admin/plans"
+    assert_equal %w[starter pro plus], Plan.ordered.pluck(:key)
+    assert_equal original_positions, Plan.ordered.pluck(:position)
+    assert_equal other_fields, Plan.all.index_by(&:key).transform_values { |plan| plan.attributes.except("position", "updated_at") }
+    assert_equal original_timestamp, plus.reload.updated_at
+    assert_operator pro.reload.updated_at, :>, original_timestamp
+    assert_operator starter.reload.updated_at, :>, original_timestamp
+    assert_equal [[nil, "plan_position"]] * 2, plan_changes
+
+    assert_no_changes -> { Plan.ordered.pluck(:key, :position, :updated_at) } do
+      admin_post "/admin/plans/starter/move", direction: "up", neighbor_key: "pro"
+      assert_response :see_other
+    end
+    follow_redirect!
+    assert_select "[role=status]", /list changed/i
+    assert_equal [[nil, "plan_position"]] * 2, plan_changes
+    assert_not_requested :any, /api\.stripe\.com/
+  end
+
+  test "moving across a tie renumbers in the exchanged order and audits only changed positions" do
+    Plan.update_all(position: 2)
+    assert_equal %w[plus pro starter], Plan.ordered.pluck(:key)
+
+    admin_post "/admin/plans/plus/move", direction: "down", neighbor_key: "pro"
+    assert_response :see_other
+    assert_equal [["pro", 1], ["plus", 2], ["starter", 3]], Plan.ordered.pluck(:key, :position)
+    assert_equal [[nil, "plan_position"]] * 2, plan_changes
+  end
+
+  test "a move keeps tied slots when the key order still produces the intended swap" do
+    Plan.where(key: %w[plus starter]).update_all(position: -4)
+    Plan.where(key: "pro").update_all(position: 99)
+    assert_equal %w[plus starter pro], Plan.ordered.pluck(:key)
+
+    admin_post "/admin/plans/starter/move", direction: "down", neighbor_key: "pro"
+    assert_response :see_other
+    assert_equal [["plus", -4], ["pro", -4], ["starter", 99]], Plan.ordered.pluck(:key, :position)
+    assert_equal [[nil, "plan_position"]] * 2, plan_changes
+  end
+
+  test "move rejects invalid targets and malformed or unauthenticated submissions" do
+    post "/admin/plans/pro/move", params: { direction: "down", neighbor_key: "starter" }
+    assert_response :unprocessable_entity
+    admin_post "/admin/plans/unknown/move", direction: "down", neighbor_key: "starter"
+    assert_response :not_found
+    [
+      { direction: "sideways", neighbor_key: "starter" },
+      { direction: ["down"], neighbor_key: "starter" },
+      { direction: "down", neighbor_key: "Bad Key" },
+      { direction: "down" }
+    ].each do |input|
+      admin_post "/admin/plans/pro/move", **input
+      assert_response :bad_request
+    end
+    admin_post "/admin/plans/pro/move", direction: "up", neighbor_key: "starter"
+    assert_response :see_other
+    assert_equal %w[pro starter plus], Plan.ordered.pluck(:key)
+    assert_empty plan_changes
+    reset!
+    sign_in(account("member@example.test"))
+    post "/admin/plans/pro/move", params: { direction: "down", neighbor_key: "starter" }
+    assert_response :forbidden
+  end
+
+  test "a stale form preserves a moved position unless it tried to change the number" do
+    plus = Plan.find_by!(key: "plus")
+    original_position = plus.position.to_s
+    get "/admin/plans/plus/edit"
+    assert_select "input[name='plan[original_position]'][value=?]", original_position
+
+    admin_post "/admin/plans/plus/move", direction: "up", neighbor_key: "starter"
+    assert_response :see_other
+    moved_position = plus.reload.position
+
+    admin_patch "/admin/plans/plus", plan: { name: "Plus+", position: original_position, original_position: original_position }
+    assert_response :see_other
+    assert_equal ["Plus+", moved_position], plus.reload.values_at(:name, :position)
+
+    admin_patch "/admin/plans/plus", plan: { name: "Wrong", position: "9", original_position: original_position }
+    assert_response :unprocessable_entity
+    assert_select "#error-position", /reopen/i
+    assert_equal ["Plus+", moved_position], plus.reload.values_at(:name, :position)
+    assert_equal %w[plan_position plan_position plan_name], plan_changes.map(&:last)
+
+    admin_patch "/admin/plans/plus", plan: { position: "9", original_position: moved_position.to_s }
+    assert_response :see_other
+    assert_equal 9, plus.reload.position
+  end
+
+  test "a stale form with an unchanged position can retry after fixing a validation error" do
+    original_position = Plan.find_by!(key: "plus").position.to_s
+    admin_post "/admin/plans/plus/move", direction: "up", neighbor_key: "starter"
+    moved_position = Plan.find_by!(key: "plus").position.to_s
+
+    admin_patch "/admin/plans/plus", plan: { name: "", position: original_position, original_position: original_position }
+    assert_response :unprocessable_entity
+    assert_select "#error-name", /blank/
+    position_fields = %w[position original_position].index_with do |field|
+      css_select("input[name='plan[#{field}]']").first["value"]
+    end
+    assert_equal [moved_position, moved_position], position_fields.values
+
+    admin_patch "/admin/plans/plus", plan: position_fields.merge("name" => "Plus+")
+    assert_response :see_other
+    assert_equal ["Plus+", moved_position.to_i], Plan.find_by!(key: "plus").values_at(:name, :position)
+    assert_equal %w[plan_position plan_position plan_name], plan_changes.map(&:last)
+  end
+
+  test "an unchanged position is never written when a move happens during Stripe validation" do
+    plus = Plan.find_by!(key: "plus")
+    plus.update!(position: 9)
+    stub_stripe(:get, "/prices/price_test_plus_2") do
+      plus.update!(position: 2)
+      { id: "price_test_plus_2", object: "price", active: true, type: "recurring", unit_amount: 2500,
+        currency: "usd", recurring: { interval: "month", interval_count: 1, usage_type: "licensed" } }
+    end
+
+    admin_patch "/admin/plans/plus", plan: { position: "3", original_position: "3", stripe_price_id: "price_test_plus_2" }
+    assert_response :see_other
+    assert_equal [2, "price_test_plus_2"], plus.reload.values_at(:position, :stripe_price_id)
+    assert_equal %w[plan_amount_cents plan_stripe_price_id], plan_changes.map(&:last).sort
+  end
+
+  test "numeric edits compare with the locked position even if it changed during Stripe validation" do
+    plus = Plan.find_by!(key: "plus")
+    stub_stripe(:get, "/prices/price_test_plus_2") do
+      # Simulate a concurrent write between the controller's read and lock.
+      plus.update!(position: 9)
+      { id: "price_test_plus_2", object: "price", active: true, type: "recurring", unit_amount: 2500,
+        currency: "usd", recurring: { interval: "month", interval_count: 1, usage_type: "licensed" } }
+    end
+
+    admin_patch "/admin/plans/plus", plan: { position: "3", original_position: "9", stripe_price_id: "price_test_plus_2" }
+    assert_response :see_other
+    assert_equal [3, "price_test_plus_2"], plus.reload.values_at(:position, :stripe_price_id)
+    assert_includes plan_changes, [nil, "plan_position"]
   end
 
   test "a new plan takes its amount and currency from its Stripe Price and records each field with no account" do

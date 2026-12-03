@@ -252,20 +252,28 @@ The subscription service of ADR 0023
 lives in this application, in tables of its own: the Stripe Customer bound to
 each account, the last subscription snapshot read from Stripe, Checkout
 attempts and handled Stripe event ids. It stores no card number or security
-code, only the payment method summary of FR-016. Each call accepts only a
-native session bearer of a verified, enabled account and acts on that account.
+code, only the payment method summary of FR-016. Account-specific calls
+require a native session bearer of a verified, enabled account.
 
 | Method and path | Request | Success |
 | --- | --- | --- |
+| `GET /subscription/plans` | None | 200 with the ordered catalog, feature list and No subscription settings |
 | `GET /subscription` | Native session bearer | 200 with `subscription` |
-| `POST /subscription/checkout` | `plan`: `starter`, `plus` or `pro` | 201 with `checkout` (`url`, `plan`, `expires_at`) |
+| `POST /subscription/checkout` | `plan`: an offered catalog key | 201 with `checkout` (`url`, `plan`, `expires_at`) |
 | `DELETE /subscription/checkout` | Native session bearer | 204; the open Checkout Session is expired |
 | `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`) |
 | `GET /subscription/receipts` | Native session bearer | 200 with `receipts` |
-| `POST /subscription/plan` | `plan`: `starter`, `plus` or `pro` | 200 with `subscription`, on the new plan |
+| `POST /subscription/plan` | `plan`: an offered catalog key | 200 with `subscription`, on the new plan |
 | `POST /subscription/cancel` | Native session bearer | 200 with `subscription`, set to end with its paid period |
 | `POST /stripe/webhook` | Stripe's signed event | 200 |
 | `GET /subscription/return` | None | The page Stripe sends the browser back to |
+
+Each catalog entry carries its stable key, name, monthly amount and currency,
+feature lines, included lines, support and offered state. Divide
+`amount_cents` by `minor_units_per_major` to obtain the monthly amount in
+major currency units. The list includes retired plans so a subscriber can
+still see their plan. Administrators manage the catalog under
+[Plans](../docs/admin/plan-catalog.md).
 
 `subscription` has the shape the Mac's `SubscriptionState` decodes, with
 dates in ISO 8601 UTC whole seconds:

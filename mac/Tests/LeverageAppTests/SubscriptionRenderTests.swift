@@ -78,6 +78,83 @@ struct SubscriptionRenderTests {
         #expect(pro.lowerBound < starter.lowerBound && starter.lowerBound < plus.lowerBound)
     }
 
+    @Test("two and three plans fill a wide row and align their buttons")
+    func wideCatalog() throws {
+        let plans = [
+            SubscriptionPlanDetails(key: "orbit", name: "Orbit", amountCents: 700,
+                                    includes: ["Includes extended reporting and collaborative planning"]),
+            SubscriptionPlanDetails(key: "nova", name: "Nova", amountCents: 1200),
+            SubscriptionPlanDetails(key: "comet", name: "Comet", amountCents: 1500),
+        ]
+        for count in [2, 3] {
+            let rig = Rig(plans: Array(plans.prefix(count)))
+            let cards = SubscriptionPlanCards(
+                plans: rig.page.offeredPlans, current: nil, isWorking: false, clock: rig.subscription.clock
+            ) { _ in }
+            let width: CGFloat = count == 2 ? 640 : 900
+            let bitmap = try picture(cards.environment(\.colorScheme, .light).background(.white),
+                                     width: width, height: 300)
+            let data = try #require(bitmap.bitmapData)
+            var buttons: [CGRect] = []
+            var bounds = CGRect.null
+            for x in 0..<bitmap.pixelsWide {
+                let bluePixels = (0..<bitmap.pixelsHigh).filter { y in
+                    let pixel = data + y * bitmap.bytesPerRow + x * 4
+                    return pixel[0] < 50 && (65...135).contains(pixel[1]) && pixel[2] > 185
+                }
+                if let top = bluePixels.first, let bottom = bluePixels.last, bluePixels.count > 40 {
+                    bounds = bounds.union(CGRect(x: x, y: top, width: 1, height: bottom - top + 1))
+                } else if !bounds.isNull {
+                    if bounds.width > 100 { buttons.append(bounds) }
+                    bounds = .null
+                }
+            }
+
+            #expect(buttons.count == count)
+            let first = try #require(buttons.first)
+            let last = try #require(buttons.last)
+            let expectedDistance = CGFloat(bitmap.pixelsWide) * CGFloat(count - 1) / CGFloat(count)
+            #expect(abs(last.midX - first.midX - expectedDistance) < 35)
+            #expect(abs(last.midY - first.midY) < 6)
+        }
+    }
+
+    @Test("the chooser wraps the ordered catalog at narrow widths")
+    func narrowCatalog() throws {
+        let names = ["Orbit", "Nova", "Comet", "Lunar"]
+        let plans = names.map {
+            SubscriptionPlanDetails(key: $0.lowercased(), name: $0, amountCents: 700,
+                                    includes: ["Includes extended reporting and collaborative planning"])
+        }
+        let one = Rig(plans: Array(plans.prefix(1)))
+        let single = try text(of: SubscriptionContent(model: one.page, email: nil), width: 360, height: 350)
+        #expect(shows(single, ["Choose Orbit", "collaborative planning", "Apple Pay, Link or a card"]))
+
+        let many = Rig(plans: plans)
+        let wrapped = try text(of: SubscriptionContent(model: many.page, email: nil), width: 360, height: 900)
+        #expect(shows(wrapped, names.map { "Choose \($0)" } + ["Apple Pay, Link or a card"]))
+        let buttons = try names.map { name in try #require(wrapped.range(of: "Choose \(name)")).lowerBound }
+        #expect(buttons == buttons.sorted())
+    }
+
+    @Test("Change plan leaves its dismissal button visible with more plans than fit")
+    func changePlanWithManyCards() throws {
+        let names = ["Orbit", "Nova", "Comet", "Lunar", "Aurora", "Solar", "Meteor"]
+        let plans = names.map {
+            SubscriptionPlanDetails(key: $0.lowercased(), name: $0, amountCents: 700,
+                                    includes: ["Includes extended reporting and collaborative planning"])
+        }
+        let rig = Rig(stored: SubscriptionSnapshot(
+            .active(plan: SubscriptionPlan(key: "orbit"), renewsOn: SubscriptionPageModelTests.renews)),
+            plans: plans)
+        rig.page.showChangePlan()
+        let sheet = SubscriptionSheet(model: rig.page, email: nil)
+        let visible = try text(of: sheet, width: 660, height: 290)
+        #expect(shows(visible, ["Change plan", "Orbit", "Nova", "Comet", "Cancel"]))
+        let narrow = try text(of: sheet, width: 360, height: 290)
+        #expect(shows(narrow, ["Change plan", "Orbit", "Your plan", "Cancel"]))
+    }
+
     @Test("an active subscription shows the plan, next payment, payment method, receipts and Cancel (FR-012)")
     func active() throws {
         let rig = Rig(stored: SubscriptionSnapshot(
