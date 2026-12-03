@@ -674,7 +674,7 @@ class Review3Finding1LowerBounds(unittest.TestCase):
     """An awake cluster runs at 0.5 ACU at least; every other input has its floor too."""
 
     def test_zero_acu_cannot_pass_the_check(self):
-        result = run("--check", "--set", "acu_awake=0", "--set", "image_bytes=8200000000")
+        result = run("--check", "--set", "acu_awake=0", "--set", "image_bytes=8.2e9")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(stderr_lines(result),
                          ["cost model: acu_awake: 0 is outside 0.5 to 2 ACU, the awake cluster's least "
