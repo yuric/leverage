@@ -47,14 +47,26 @@ struct LockedFeaturePanel: View {
     }
 }
 
-/// "Over your plan's N" beside a count that is above the plan's (FR-194),
-/// drawn in the wait colour. Nothing is removed, paused or stopped.
+/// How many agents or API tokens there are, with "Over your plan's N"
+/// beside that number while it is above the plan's count (FR-194), drawn in
+/// the wait colour. Nothing is removed, paused or stopped.
 struct OverPlanCountNote: View {
-    let limit: Int
+    let feature: PlanFeature
+    let over: PlanOverCount
+
+    var countText: String { SubscriptionCopy.held(feature, count: over.count) }
+    var overText: String { SubscriptionCopy.over(over.limit) }
+    var spokenText: String { "\(countText). \(overText)" }
 
     var body: some View {
-        Text(verbatim: SubscriptionCopy.over(limit))
-            .font(.system(size: Tokens.FontSize.small, weight: .medium))
-            .foregroundStyle(Tokens.Tone.wait.foreground)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(verbatim: countText)
+                .foregroundStyle(Tokens.Palette.text2)
+            Text(verbatim: overText)
+                .foregroundStyle(Tokens.Tone.wait.foreground)
+        }
+        .font(.system(size: Tokens.FontSize.small, weight: .medium))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: spokenText))
     }
 }
