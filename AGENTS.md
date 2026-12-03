@@ -102,8 +102,9 @@ its own provider (FR-075). A token's model and per-run spend ceiling are
 set at Add credential, and the ceiling is changed with
 `set_spend_ceiling`. Stand-in end-to-end cases show a token that stops
 working held until Verify, a spend limit handed off, a run stopped at its
-ceiling and held with `budget`, a run held with `budget` at its task's cap, a model with no price never started, and
-a Claude login handing off to a Claude API token.
+ceiling and held with `budget`, a run held with `budget` at its task's cap, a model with no price never started,
+a Claude login handing off to a Claude API token, and a token run's sign-in probe after an unrecognized failure
+reaching the stand-in provider API.
 
 Add task and Edit contract use the task's title and details. Upgrading
 folds existing task goals into their details. Add task can fill the work
@@ -294,7 +295,7 @@ research, and the following code and checks.
   task from the form to Done and two builders giving a task back),
   `e2e_questions_approvals.sh` (nine stand-in cases, including an access solution pick through MCP),
   `e2e_credentials.sh` (three stand-in cases with replay and secret scans),
-  `e2e_tokens.sh` (six stand-in cases of API tokens that carry out work,
+  `e2e_tokens.sh` (seven stand-in cases of API tokens that carry out work,
   with replay, recovery times and secret scans),
   `capture_reader_reply.py` (a maintainer-only developer check),
   `refresh_models.py` (the maintainer rewrites a token provider's model
@@ -651,7 +652,7 @@ scripts/e2e_handoff.sh                               # six interrupted runs and 
 scripts/e2e_rule_checks.sh                           # nine runs, one compose project each
 scripts/e2e_questions_approvals.sh                   # nine runs with stand-ins, including MCP
 scripts/e2e_credentials.sh                          # three stand-in Credentials cases
-scripts/e2e_tokens.sh                                # six stand-in cases of tokens that carry out work
+scripts/e2e_tokens.sh                                # seven stand-in cases of tokens that carry out work
 scripts/restore_drill.sh                             # back up, empty the cluster, restore, replay
 python3 -I scripts/made_up_provider_check.py         # a made-up provider by data alone: build the runner lane, run its suites
 scripts/speed_run.sh                                 # 50 seats for 120 s; prints the speed table

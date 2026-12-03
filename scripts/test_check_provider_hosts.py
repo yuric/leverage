@@ -5,7 +5,8 @@ Each case makes a small git repository in a temporary folder with a made-up
 provider descriptor, commits made-up files and runs the check there. A host
 in server code, in a workflow or in an untracked file behaves as the check
 says; the allowed paths pass; a host the descriptors do not declare is not
-looked for; a provider added by data alone is found at once. One case runs
+looked for; a provider added by data alone is found at once; a test's
+transport counts as routed only by its own stand-in argument. One case runs
 the check on the repository itself.
 
 Usage: python3 -I scripts/test_check_provider_hosts.py [-v]
@@ -142,13 +143,29 @@ class CheckProviderHostsTest(unittest.TestCase):
         repo = Repository(self)
         repo.add("mac/Tests/A/BadTests.swift", f'let u = "https://{HOST}/v1"\nlet s = URLSession(configuration: c)\n')
         repo.add("mac/Tests/A/GoodTests.swift",
-                 f'let u = "https://{HOST}/v1"\nlet s = ProviderHTTP(executableURL: x, environment: [:], protocolClasses: [Stub.self])\n')
+                 f'let u = "https://{HOST}/v1"\nlet s = try ProviderHTTP(\n    executableURL: x, environment: [:],\n'
+                 '    standIn: Stub.standIn)\nlet c = URLSessionConfiguration.ephemeral\n'
+                 'c.protocolClasses = [StubURLProtocol.self]\n')
         repo.add("mac/Tests/A/NamesOnlyTests.swift", f'let u = "https://{HOST}/v1"\n')
         code, out = check(repo.root)
         self.assertEqual(code, 1, out)
-        self.assertIn("mac/Tests/A/BadTests.swift: names a provider host", out)
+        self.assertIn("mac/Tests/A/BadTests.swift:2: names a provider host", out)
         self.assertNotIn("GoodTests", out)
         self.assertNotIn("NamesOnlyTests", out)
+
+    def test_an_unrelated_stand_in_name_routes_nothing(self):
+        repo = Repository(self)
+        repo.add("mac/Tests/A/SessionTests.swift",
+                 f'let u = "https://{HOST}/v1"\nlet standInFolder = "x"\nlet s = URLSession.shared\n')
+        repo.add("mac/Tests/A/OtherCallTests.swift",
+                 f'let u = "https://{HOST}/v1"\nlet a = ProviderHTTP(executableURL: x, environment: [:])\n'
+                 'let b = try ProviderHTTP(executableURL: x, environment: [:], standIn: s)\n'
+                 'let standInTools = 1\n')
+        code, out = check(repo.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("mac/Tests/A/SessionTests.swift:3: names a provider host", out)
+        self.assertIn("mac/Tests/A/OtherCallTests.swift:2: names a provider host", out)
+        self.assertNotIn("OtherCallTests.swift:3", out)
 
     def test_the_repository_itself_passes(self):
         code, out = check(ROOT)
