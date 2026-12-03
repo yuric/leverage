@@ -26,7 +26,7 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
   def confirmation(plan)
     get @path, params: { plan: plan }
     assert_response :success
-    assert_select "body", /Pro.*\$49\.00/m if plan == "pro"
+    assert_select "body", /Pro.*\$49 per month/m if plan == "pro"
     css_select("input[name=confirmation]").sole["value"]
   end
 
@@ -137,6 +137,6 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
     end
     get "/admin/users/#{@target.id}"
     assert_select "select[name=plan][disabled]"
-    assert_not_includes response.body, "$49.00"
+    assert_not_includes response.body, "$49 per month"
   end
 end

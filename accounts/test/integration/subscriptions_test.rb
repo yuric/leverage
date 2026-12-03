@@ -137,6 +137,27 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_not_requested :any, /api\.stripe\.com/
   end
 
+  test "checkout accepts a plan an admin added and refuses a retired or unknown one" do
+    Plan.create!(key: "team", name: "Team", amount_cents: 4900, currency: "usd", interval: "month",
+      support: "Email support", position: 4, stripe_price_id: "price_test_team")
+    Plan.find_by!(key: "starter").update!(offered: false)
+    ["starter", "enterprise", "", { "key" => "pro" }].each do |plan|
+      json_post "/subscription/checkout", { plan: plan }
+      assert_response :unprocessable_entity
+      assert_equal "Choose one of the plans.", response.parsed_body["error"]
+    end
+    assert_not_requested :any, /api\.stripe\.com/
+    stub_stripe(:post, "/customers", customer_object)
+    create = stub_stripe(:post, "/checkout/sessions") do |request|
+      assert_equal "price_test_team", stripe_form(request).dig("line_items", "0", "price")
+      checkout_object("cs_test_1", plan: "team")
+    end
+    json_post "/subscription/checkout", { plan: "team" }
+    assert_response :created
+    assert_requested create, times: 1
+    assert_equal "team", CheckoutAttempt.sole.plan
+  end
+
   test "the portal opens for the bound customer, at a flow when asked" do
     subscribe
     stub_stripe(:post, "/billing_portal/sessions", { id: "bps_test_1", object: "billing_portal.session",

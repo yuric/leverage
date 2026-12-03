@@ -262,7 +262,8 @@ final class ScreenContext {
         self.setup = SetupModel(
             api: owner, store: runtime.setupProgress, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
         self.subscription = SubscriptionModel(
-            store: runtime.subscriptionStore, service: runtime.subscriptionService, notifier: runtime.notifier)
+            store: runtime.subscriptionStore, plansStore: runtime.subscriptionPlansStore,
+            service: runtime.subscriptionService, notifier: runtime.notifier)
         self.subscriptionPage = SubscriptionPageModel(
             subscription: subscription, service: runtime.subscriptionService, openURL: openURL)
     }

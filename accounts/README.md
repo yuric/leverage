@@ -39,7 +39,7 @@ the deployment's secret store.
 | `ACCOUNTS_PROFILE_IMAGES_BUCKET` | Private S3 bucket for admin profile images. Set on the production web task. |
 | `STRIPE_SECRET_KEY` | Web process only. Stripe API key of one environment: a sandbox key (`sk_test_`, `rk_test_`) or, after go-live, a live key. A live key switches the service to live mode. |
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
-| `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | The recurring monthly Price id of each plan in that environment. Not secret. |
+| `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only by the migration that creates the `plans` table, as the Price id of each of the three plans it creates. After it, an admin sets each plan's Price on the admin page's Plans. Not secret. |
 | `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. |
 | `HOSTING_ADMIN_URL` | Web and worker. The hosting admin API's function URL, `https://<id>.lambda-url.us-east-1.on.aws`. Without it, hosted apps are off. |
 | `HOSTING_AWS_ACCOUNT_ID` | Web. The apps account whose roles call `/hosting/v1/`. Without it, no call is accepted. |
@@ -47,7 +47,10 @@ the deployment's secret store.
 | `HOSTING_APPS_DOMAIN` | Web. The apps domain; the gate sends visitors only to one label under it. |
 | `HOSTING_ABUSE_ADDRESS` | Web. The abuse address shown on the gate's refusal page (FR-186). |
 
-Billing is off until the key, the signing secret and all three Prices are set.
+Billing is off until the key and the signing secret are set, at least one
+plan is offered, and every offered plan has a Stripe Price. The plans are
+rows of the `plans` table, edited at `/admin/plans`, and `GET
+/subscription/plans` lists them for the Mac without a credential.
 The account routes keep working, `GET /subscription` answers from stored
 state without the next payment's amount, and the other subscription calls
 and the webhook answer 503.

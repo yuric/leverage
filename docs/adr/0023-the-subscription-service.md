@@ -43,6 +43,8 @@ details are answered below.
      business day.
 
    The plan cards' wording is a placeholder for the owner to write.
+   Since the second addendum these are the plans the service starts
+   with; an admin changes them on the admin page.
 2. With no subscription the app works fully and nothing is limited. The
    account row's second line reads "No subscription" (FR-001).
 3. A failed payment is retried by Stripe for 14 days, and the app shows
@@ -287,3 +289,31 @@ differ from, or add to, the text above:
    ([Update a subscription](https://docs.stripe.com/api/subscriptions/update)).
    There is no route to undo a cancellation, since FR-015 shows no offer
    to stay.
+
+## Addendum: plans kept by the service
+
+Added on 2026-12-02 at the owner's decision that the plans come from the
+service, so that a change to a plan reaches every Mac without a new app.
+The plans were fixed in the service's code and in the app before. Now:
+
+1. **A `plans` table holds them.** Each has a key (`starter`, `plus`,
+   `pro`, or a new one), set once and never changed, which is what the
+   subscription snapshot stores and the app sends; a name; the amount and
+   currency of a month; what it includes; a support line; a position;
+   Offered; its Stripe Price; and the Prices it used before. A migration
+   creates the three plans above from the `STRIPE_PRICE_*` values of the
+   environment it runs in, which nothing reads afterwards.
+2. **The price follows Stripe.** An admin sets a plan's Price on the
+   admin page; the service retrieves it, refuses one that is not an
+   active, licensed, monthly recurring Price, and takes the amount and
+   currency from it, so the app never shows a price Stripe does not
+   charge. Prices cannot change, so a new price is a new Price. The
+   former Price stays mapped to the plan, and its subscribers keep it
+   until they change plan.
+3. **The app reads `GET /subscription/plans`.** It needs no session and
+   answers every plan in order, with `offered` false for a retired one so
+   that the app can still name a subscriber's plan. It never includes a
+   Stripe id. The app keeps the last answer beside the subscription state.
+4. **Checkout and plan changes accept only offered plans.** Billing is
+   configured when the Stripe secrets are set and every offered plan has
+   a Price.

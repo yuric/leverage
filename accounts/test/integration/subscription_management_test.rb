@@ -109,6 +109,17 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
     assert_requested(:get, INVOICES, query: { "customer" => "cus_test_1", "status" => "paid", "limit" => "24" })
   end
 
+  test "a receipt at a plan's former Price names that plan" do
+    bind_customer
+    Plan.find_by!(key: "plus").update!(stripe_price_id: "price_test_plus_2")
+    stub_stripe(:get, "/invoices", { object: "list", has_more: false, url: "/v1/invoices", data: [
+      paid_invoice("in_test_2", plan: "price_test_plus_2"), paid_invoice("in_test_1", plan: "plus")
+    ] })
+    get "/subscription/receipts", headers: auth
+    assert_response :success
+    assert_equal %w[plus plus], response.parsed_body.fetch("receipts").map { |receipt| receipt["plan"] }
+  end
+
   test "receipts are empty before a Stripe Customer exists, and another owner's are never listed" do
     get "/subscription/receipts", headers: auth
     assert_response :success
@@ -178,6 +189,27 @@ class SubscriptionManagementTest < ActionDispatch::IntegrationTest
     json_post "/subscription/plan", { plan: "enterprise" }
     assert_response :unprocessable_entity
     assert_not_requested :any, /api\.stripe\.com/
+  end
+
+  test "change plan refuses a retired plan, and a subscriber on a retired plan can move to an offered one" do
+    row = subscribe
+    Plan.find_by!(key: "plus").update!(offered: false)
+    Plan.find_by!(key: "starter").update!(offered: false)
+    json_post "/subscription/plan", { plan: "starter" }
+    assert_response :unprocessable_entity
+    assert_equal "Choose one of the plans.", response.parsed_body["error"]
+    assert_not_requested :any, /api\.stripe\.com/
+    assert_equal "plus", state["plan"], "the retired plan is still the subscriber's"
+
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
+    update = stub_stripe(:post, "/subscriptions/sub_test_1") do |request|
+      assert_equal StripeStub::PRICES["pro"], stripe_form(request).dig("items", "0", "price")
+      subscription_object(plan: "pro")
+    end
+    json_post "/subscription/plan", { plan: "pro" }
+    assert_response :success
+    assert_requested update, times: 1
+    assert_equal "pro", row.reload.plan
   end
 
   test "a subscription Stripe already set to end refuses the change and settles the snapshot" do

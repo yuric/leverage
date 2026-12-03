@@ -49,8 +49,11 @@ struct SubscriptionStoreTests {
         #expect(store.load() == .none)
         try Data(#"{"status":"gold"}"#.utf8).write(to: file)
         #expect(store.load() == .none)
-        try Data(#"{"status":"active","plan":"platinum","renews_on":"2027-01-15T00:00:00Z"}"#.utf8).write(to: file)
+        try Data(#"{"status":"active","renews_on":"2027-01-15T00:00:00Z"}"#.utf8).write(to: file)
         #expect(store.load() == .none)
+        // A plan the app has never heard of is still a plan: the service lists them.
+        try Data(#"{"status":"active","plan":"platinum","renews_on":"2027-01-15T00:00:00Z"}"#.utf8).write(to: file)
+        #expect(store.load().state.plan == SubscriptionPlan(key: "platinum"))
     }
 
     @Test("the file is made in a folder that was not there, only the owner can read it, and it holds no event")
@@ -97,5 +100,33 @@ struct SubscriptionStoreTests {
         let snapshot = SubscriptionStore(folder: folder.url).load()
         #expect(snapshot.state.plan == .plus)
         #expect(snapshot.paymentMethod == nil)
+    }
+
+    // MARK: the plan list
+
+    static let planList = [
+        SubscriptionPlanDetails(
+            key: "pro", name: "Pro", amountCents: 10_000, includes: ["Everything in Leverage"],
+            support: "Private email support"),
+        SubscriptionPlanDetails(key: "old", name: "Old", amountCents: 750, offered: false),
+    ]
+
+    @Test("the plan list is kept in subscription-plans.json, mode 0600, and a new store reads it back")
+    func plansRoundTrip() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription-plans")
+        #expect(SubscriptionPlansStore(folder: folder.url).load() == nil)
+        try SubscriptionPlansStore(folder: folder.url).save(Self.planList)
+        #expect(SubscriptionPlansStore(folder: folder.url).load() == Self.planList)
+        let path = folder.path("subscription-plans.json").path
+        #expect(SubscriptionPlansStore.fileName == "subscription-plans.json")
+        let mode = try #require(FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int)
+        #expect(mode == 0o600)
+    }
+
+    @Test("a plan list that cannot be read is no list")
+    func plansUnreadable() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription-plans")
+        try Data("not json".utf8).write(to: folder.path(SubscriptionPlansStore.fileName))
+        #expect(SubscriptionPlansStore(folder: folder.url).load() == nil)
     }
 }

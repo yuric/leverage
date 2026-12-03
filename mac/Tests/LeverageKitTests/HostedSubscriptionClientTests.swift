@@ -88,6 +88,35 @@ struct HostedSubscriptionClientTests {
         }
     }
 
+    // MARK: the plan list
+
+    @Test("the plan list is a GET of subscription/plans, decoded with retired plans and unknown fields")
+    func plans() async throws {
+        let host = "plans.subscription.test"
+        let client = client(host, answers: [Self.json(200, SubscriptionTests.planListJSON)])
+        let plans = try await client.plans()
+        #expect(plans.map(\.key) == ["pro", "legacy"])
+        #expect(plans.map(\.offered) == [true, false])
+        #expect(plans[0].amountCents == 10000)
+        let sent = StubURLProtocol.requests(host: host)
+        #expect(sent.count == 1)
+        #expect(sent[0].method == "GET" && sent[0].url?.path() == "/subscription/plans")
+    }
+
+    @Test("the plan list needs no session, and its failures are the service's")
+    func plansUnsignedAndFailing() async throws {
+        let host = "plans-open.subscription.test"
+        let open = client(host, answers: [Self.json(200, #"{"plans":[]}"#)], token: nil)
+        #expect(try await open.plans().isEmpty)
+        #expect(StubURLProtocol.requests(host: host)[0].header("Authorization") == nil)
+
+        let failing = client("plans-bad.subscription.test", answers: [
+            Self.json(200, #"{"nope":1}"#), Self.json(503, "{}"),
+        ])
+        await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await failing.plans() }
+        await #expect(throws: SubscriptionServiceError.unreachable) { _ = try await failing.plans() }
+    }
+
     // MARK: Checkout
 
     @Test("Checkout posts the plan key and returns Stripe's page for that plan")
@@ -174,7 +203,7 @@ struct HostedSubscriptionClientTests {
 
     // MARK: receipts, plan changes and cancelling (FR-012 to FR-015)
 
-    @Test("receipts are read with the bearer, newest first as the service lists them, an unknown plan as none")
+    @Test("receipts are read with the bearer, newest first as the service lists them, any plan key kept")
     func receipts() async throws {
         let host = "receipts.subscription.test"
         let client = client(host, answers: [
@@ -189,7 +218,7 @@ struct HostedSubscriptionClientTests {
                 pdfURL: URL(string: "https://pay.stripe.com/invoice/made_up_2/pdf")!),
             SubscriptionReceipt(
                 id: "in_made_up_1", paidOn: Self.utc("2026-11-15T08:00:00Z"), amountCents: 700, currency: "usd",
-                plan: nil, url: URL(string: "https://invoice.stripe.com/i/made_up_1")!, pdfURL: nil),
+                plan: SubscriptionPlan(key: "gold"), url: URL(string: "https://invoice.stripe.com/i/made_up_1")!, pdfURL: nil),
         ])
         #expect(try await client.receipts().isEmpty)
         let sent = StubURLProtocol.requests(host: host)

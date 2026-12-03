@@ -4,7 +4,10 @@ class AdminChange < ApplicationRecord
   class Forbidden < StandardError; end
 
   PROFILE_FIELDS = %w[first_name last_name email_address password role].freeze
-  validates :field, inclusion: { in: PROFILE_FIELDS + %w[image plan lock unlock delete live_apps_per_account open_app make_private allow_share take_down] }
+  # A plan save records each changed field as plan_<field>, with no account.
+  PLAN_FIELDS = Plan::FIELDS.map { |field| "plan_#{field}" }.freeze
+  validates :field, inclusion: { in: PROFILE_FIELDS + PLAN_FIELDS +
+    %w[image plan lock unlock delete live_apps_per_account open_app make_private allow_share take_down] }
 
   def self.record!(actor, target, field)
     create!(actor_id: actor.id, target_id: target&.id, field: field)

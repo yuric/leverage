@@ -21,6 +21,7 @@
       <nav class="admin-nav" aria-label="Admin navigation">
         <%= link_to "Users", admin_users_path, aria: { current: (action_name == "index" ? "page" : "location" if controller_name == "users") } %>
         <%= link_to "Apps", admin_apps_path, aria: { current: ("page" if controller_name == "apps") } %>
+        <%= link_to "Plans", admin_plans_path, aria: { current: ("page" if controller_name == "plans") } %>
         <%= link_to "Settings", admin_settings_path, aria: { current: ("page" if controller_name == "settings") } %>
       </nav>
     </div>

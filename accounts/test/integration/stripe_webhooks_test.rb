@@ -85,6 +85,18 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
       "payment_method" => { "kind" => "card", "brand" => "visa", "last4" => "4242", "exp_month" => 12, "exp_year" => 2030 } }, state)
   end
 
+  test "a subscription on a plan's former Price keeps that plan, and an unknown Price has none" do
+    Plan.find_by!(key: "plus").update!(stripe_price_id: "price_test_plus_2")
+    subscription_event(plan: "price_test_plus")
+    assert_equal "plus", state["plan"]
+    assert_equal "plus", Subscription.sole.plan
+    subscription_event(plan: "price_test_plus_2")
+    assert_equal "plus", Subscription.sole.plan
+    subscription_event(plan: "price_other")
+    assert_nil Subscription.sole.plan
+    assert_equal "none", state["status"]
+  end
+
   test "checkout expiry closes the attempt" do
     CheckoutAttempt.create!(user: @user, livemode: false, plan: "plus", stripe_session_id: "cs_test_1", expires_at: 1.day.from_now)
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "expired"))

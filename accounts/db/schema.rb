@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_000002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_000003) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -80,7 +80,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000002) do
     t.index ["stripe_session_id"], name: "index_checkout_attempts_on_stripe_session_id", unique: true
     t.index ["user_id", "livemode"], name: "index_checkout_attempts_one_open", unique: true, where: "((status)::text = 'open'::text)"
     t.index ["user_id"], name: "index_checkout_attempts_on_user_id"
-    t.check_constraint "plan::text = ANY (ARRAY['starter'::character varying::text, 'plus'::character varying::text, 'pro'::character varying::text])", name: "valid_checkout_plan"
     t.check_constraint "status::text = ANY (ARRAY['open'::character varying::text, 'complete'::character varying::text, 'expired'::character varying::text])", name: "valid_checkout_status"
   end
 
@@ -119,6 +118,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000002) do
     t.index ["account_id", "kind"], name: "index_hosting_requests_on_account_id_and_kind", unique: true
     t.index ["available_at"], name: "index_hosting_requests_on_available_at"
     t.check_constraint "kind::text = 'state'::text AND (state::text = ANY (ARRAY['active'::character varying, 'disabled'::character varying]::text[])) AND version > 0 OR kind::text = 'teardown'::text AND state IS NULL AND version IS NULL", name: "valid_hosting_request"
+  end
+
+  create_table "plans", force: :cascade do |t|
+    t.string "key", null: false
+    t.string "name", null: false
+    t.integer "amount_cents", null: false
+    t.string "currency", null: false
+    t.string "interval", null: false
+    t.text "includes", default: [], null: false, array: true
+    t.string "support", null: false
+    t.integer "position", null: false
+    t.boolean "offered", default: true, null: false
+    t.string "stripe_price_id", limit: 255
+    t.text "former_stripe_price_ids", default: [], null: false, array: true
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["key"], name: "index_plans_on_key", unique: true
+    t.index ["stripe_price_id"], name: "index_plans_on_stripe_price_id", unique: true
+    t.check_constraint "\"interval\"::text = 'month'::text", name: "valid_plan_interval"
+    t.check_constraint "amount_cents > 0", name: "positive_plan_amount"
+    t.check_constraint "currency::text ~ '^[a-z]{3}$'::text", name: "valid_plan_currency"
+    t.check_constraint "key::text ~ '^[a-z][a-z0-9_]{1,30}$'::text", name: "valid_plan_key"
   end
 
   create_table "request_limits", id: :string, force: :cascade do |t|
@@ -174,7 +195,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000002) do
     t.datetime "updated_at", null: false
     t.index ["stripe_subscription_id"], name: "index_subscriptions_on_stripe_subscription_id", unique: true
     t.index ["user_id", "livemode"], name: "index_subscriptions_on_user_id_and_livemode", unique: true
-    t.check_constraint "plan IS NULL OR (plan::text = ANY (ARRAY['starter'::character varying::text, 'plus'::character varying::text, 'pro'::character varying::text]))", name: "valid_subscription_plan"
   end
 
   create_table "user_sessions", force: :cascade do |t|
@@ -223,9 +243,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000002) do
   add_foreign_key "account_mail_requests", "users", on_delete: :cascade
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
+  add_foreign_key "checkout_attempts", "plans", column: "plan", primary_key: "key"
   add_foreign_key "checkout_attempts", "users"
   add_foreign_key "gate_codes", "users", on_delete: :cascade
   add_foreign_key "stripe_customers", "users"
+  add_foreign_key "subscriptions", "plans", column: "plan", primary_key: "key"
   add_foreign_key "subscriptions", "users"
   add_foreign_key "user_sessions", "users", on_delete: :cascade
   add_foreign_key "workspace_grants", "user_sessions", on_delete: :cascade

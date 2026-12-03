@@ -1,0 +1,119 @@
+module Admin
+  # The subscription plans (owner, 2026-12-02): the Mac reads them from
+  # GET /subscription/plans. With Stripe's keys set, a plan's amount and
+  # currency come from its Stripe Price, read when the admin enters it, so
+  # the price the app shows is what Stripe charges. Without them no Price can
+  # be set and the amount is entered directly. Plans are never deleted, and
+  # every save is recorded (AD-17) with its fields and no account.
+  class PlansController < BaseController
+    UNAVAILABLE = "Stripe didn’t answer, so the plan is unchanged. Try again.".freeze
+    TEXT_FIELDS = %w[key name stripe_price_id includes support position offered amount_cents currency].freeze
+
+    before_action :find_plan, only: %i[edit update]
+
+    def index
+      @plans = Plan.ordered.to_a
+      @subscribers = Subscription.current_environment.where(status: Subscription::ONGOING).group(:plan).count
+    end
+
+    def new
+      @plan = Plan.new(position: (Plan.maximum(:position) || 0) + 1, currency: "usd", interval: "month", offered: true)
+    end
+
+    def create
+      @plan = Plan.new(interval: "month")
+      save(:new)
+    end
+
+    def edit
+    end
+
+    def update
+      save(:edit)
+    end
+
+    private
+
+    def find_plan
+      @plan = Plan.find_by!(key: params[:key].to_s)
+    end
+
+    def save(view)
+      input = submitted
+      return head :bad_request unless input
+
+      @plan.key = input["key"] if @plan.new_record? && input.key?("key")
+      %w[name support position].each { |field| @plan[field] = input[field] if input.key?(field) }
+      @plan.includes_text = input["includes"] if input.key?("includes")
+      @plan.offered = input["offered"] == "1" if input.key?("offered")
+      if Billing.keys_configured?
+        @plan.stripe_price_id = input["stripe_price_id"] if input.key?("stripe_price_id")
+        return render(view, status: :unprocessable_entity) unless price_accepted?
+      else
+        @plan.amount_cents = input["amount_cents"] if input.key?("amount_cents")
+        @plan.currency = input["currency"] if input.key?("currency")
+      end
+
+      created = @plan.new_record?
+      AdminChange.authorized(@admin_session) do |actor|
+        fields = created ? Plan::FIELDS.reject { |field| @plan[field].nil? } : @plan.changed & Plan::FIELDS
+        @plan.save!
+        fields.each { |field| AdminChange.record!(actor, nil, "plan_#{field}") }
+      end
+      notice = created ? "Added the #{@plan.name} plan." : "Saved the #{@plan.name} plan."
+      redirect_to admin_plans_path, notice: notice, status: :see_other
+    rescue ActiveRecord::RecordInvalid
+      @errors = @plan.errors.each_with_object({}) { |error, all| all[error.attribute] ||= error.full_message }
+      render view, status: :unprocessable_entity
+    rescue Stripe::StripeError, Billing::NotConfigured
+      flash.now[:alert] = UNAVAILABLE
+      render view, status: :service_unavailable
+    end
+
+    # Only the form's text fields; anything else is a malformed request.
+    def submitted
+      fields = params.fetch(:plan, ActionController::Parameters.new)
+      return unless fields.is_a?(ActionController::Parameters)
+
+      input = fields.to_unsafe_h.slice(*TEXT_FIELDS)
+      input if input.values.all?(String)
+    end
+
+    # With Stripe's keys set, an offered plan needs a Price, and a new Price
+    # must be an active, licensed Price billed every month; the plan then
+    # takes its amount and currency.
+    def price_accepted?
+      if @plan.stripe_price_id.nil?
+        return true unless @plan.offered || @plan.amount_cents.nil?
+
+        return price_refused("Enter the Stripe Price that billing uses for this plan.")
+      end
+      return true unless @plan.stripe_price_id_changed?
+      # Asked before Stripe is: a Price belongs to one plan.
+      return price_refused("Stripe Price belongs to another plan") if @plan.price_taken?
+
+      price = begin
+        Billing.stripe_client.v1.prices.retrieve(@plan.stripe_price_id)
+      rescue Stripe::InvalidRequestError
+        return price_refused("Stripe has no Price with this id.")
+      end
+      return price_refused("This Stripe Price is not active.") unless price.active == true
+      unless price.type == "recurring" && price.recurring&.interval == "month" && price.recurring.interval_count == 1
+        return price_refused("Use a recurring Price billed every month.")
+      end
+      return price_refused("Use a licensed Price, not a metered one.") unless price.recurring.usage_type == "licensed"
+      unless price.unit_amount.is_a?(Integer) && price.unit_amount.positive? && price.currency.is_a?(String)
+        return price_refused("Use a Price with a fixed amount.")
+      end
+
+      @plan.amount_cents = price.unit_amount
+      @plan.currency = price.currency
+      true
+    end
+
+    def price_refused(message)
+      @errors = { stripe_price_id: message }
+      false
+    end
+  end
+end

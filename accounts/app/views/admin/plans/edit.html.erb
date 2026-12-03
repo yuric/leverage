@@ -1,0 +1,8 @@
+<% content_for :title, "#{@plan.name_in_database || @plan.key} · Leverage Admin" %>
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <%= link_to "Plans", admin_plans_path %>
+  <span aria-hidden="true">›</span>
+  <span aria-current="page"><%= @plan.name_in_database %></span>
+</nav>
+<h1>Edit <%= @plan.name_in_database %></h1>
+<%= render "form", plan: @plan, url: admin_plan_path(@plan), method: :patch %>

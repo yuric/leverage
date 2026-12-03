@@ -17,6 +17,7 @@ Rails.application.routes.draw do
   post "/workspace_grants", to: "workspace_grants#create"
   post "/workspace_grants/redeem", to: "workspace_grants#redeem"
   get "/subscription", to: "subscriptions#show"
+  get "/subscription/plans", to: "subscription_plans#index"
   post "/subscription/checkout", to: "subscriptions#create_checkout"
   delete "/subscription/checkout", to: "subscriptions#destroy_checkout"
   post "/subscription/portal", to: "subscriptions#create_portal"
@@ -59,6 +60,7 @@ Rails.application.routes.draw do
       end
     end
     resource :settings, only: %i[show update]
+    resources :plans, param: :key, only: %i[index new create edit update]
     match "(*path)", to: "base#not_found", via: :all
   end
   get "/up", to: "rails/health#show"

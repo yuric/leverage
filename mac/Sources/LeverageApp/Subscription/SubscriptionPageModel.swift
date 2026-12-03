@@ -8,30 +8,34 @@ enum SubscriptionPageContent: Equatable {
     case choose
     case subscription(SubscriptionDetails)
 
-    static func make(_ snapshot: SubscriptionSnapshot, clock: SubscriptionClock) -> SubscriptionPageContent {
+    static func make(
+        _ snapshot: SubscriptionSnapshot, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
+    ) -> SubscriptionPageContent {
         let state = snapshot.state
         guard let plan = SubscriptionModel.currentPlan(of: state, clock: clock) else { return .choose }
         let method = snapshot.paymentMethod
-        let includes = SubscriptionDetails.Row(label: .includes, value: SubscriptionCopy.includesLine(plan))
+        let includes = SubscriptionCopy.includesLine(plan, plans: plans).map {
+            [SubscriptionDetails.Row(label: .includes, value: $0)]
+        } ?? []
+        let planLine = SubscriptionCopy.planWithPrice(plan, plans: plans, clock: clock)
         switch state {
         case .none:
             return .choose
         case .active(_, let renewsOn):
             return .subscription(SubscriptionDetails(
-                plan: plan, chip: .activeChip, chipTone: .done,
+                plan: plan, planLine: planLine, chip: .activeChip, chipTone: .done,
                 rows: [
                     .init(label: .nextPayment, value: SubscriptionCopy.nextPaymentLine(
-                        plan, payment: snapshot.nextPayment, on: renewsOn, clock: clock)),
-                    includes,
-                ],
+                        plan, plans: plans, payment: snapshot.nextPayment, on: renewsOn, clock: clock)),
+                ] + includes,
                 banner: nil, methodTitle: SubscriptionCopy.methodTitle(method),
                 methodDetail: SubscriptionCopy.methodDetail(method), methodDetailIsProblem: false,
                 updateIsPrimary: false, canChangePlan: true, canCancel: true, endsOn: renewsOn,
                 cancelNote: SubscriptionCopy.cancelNote(endsOn: renewsOn, clock: clock)))
         case .paymentDue(let due):
             return .subscription(SubscriptionDetails(
-                plan: plan, chip: .paymentDueChip, chipTone: .stop,
-                rows: [.init(label: .paymentDue, value: SubscriptionCopy.paymentDueLine(due, clock: clock)), includes],
+                plan: plan, planLine: planLine, chip: .paymentDueChip, chipTone: .stop,
+                rows: [.init(label: .paymentDue, value: SubscriptionCopy.paymentDueLine(due, clock: clock))] + includes,
                 banner: SubscriptionCopy.bannerBody(payBy: due.payBy, clock: clock),
                 methodTitle: SubscriptionCopy.methodTitle(method),
                 methodDetail: SubscriptionCopy.declinedOn(due.declinedOn, clock: clock), methodDetailIsProblem: true,
@@ -39,8 +43,8 @@ enum SubscriptionPageContent: Equatable {
                 cancelNote: SubscriptionCopy.cancelNote(endsOn: due.periodEndsOn, clock: clock)))
         case .cancelled(_, let endsOn):
             return .subscription(SubscriptionDetails(
-                plan: plan, chip: .cancelledChip, chipTone: .wait,
-                rows: [.init(label: .ends, value: SubscriptionCopy.endsLine(endsOn, clock: clock)), includes],
+                plan: plan, planLine: planLine, chip: .cancelledChip, chipTone: .wait,
+                rows: [.init(label: .ends, value: SubscriptionCopy.endsLine(endsOn, clock: clock))] + includes,
                 banner: nil, methodTitle: SubscriptionCopy.methodTitle(method),
                 methodDetail: SubscriptionCopy.methodDetail(method), methodDetailIsProblem: false,
                 updateIsPrimary: false, canChangePlan: false, canCancel: false, endsOn: endsOn, cancelNote: nil))
@@ -56,6 +60,8 @@ struct SubscriptionDetails: Equatable {
     }
 
     let plan: SubscriptionPlan
+    /// The plan with its price, as the list gives them: "Plus, $20 a month".
+    let planLine: String
     let chip: SubscriptionCopy
     let chipTone: Tokens.Tone
     /// The rows under the plan: the next payment, the payment due or the
@@ -73,8 +79,6 @@ struct SubscriptionDetails: Equatable {
     /// The day the subscription ends if cancelled now, when known.
     let endsOn: Date?
     let cancelNote: String?
-
-    var planLine: String { SubscriptionCopy.planWithPrice(plan) }
 }
 
 /// The Subscription page and its sheets: choosing a plan and paying in the
@@ -152,7 +156,22 @@ final class SubscriptionPageModel {
         self.pollInterval = pollInterval
     }
 
-    var content: SubscriptionPageContent { .make(subscription.snapshot, clock: subscription.clock) }
+    var content: SubscriptionPageContent {
+        .make(subscription.snapshot, plans: subscription.plans, clock: subscription.clock)
+    }
+
+    // MARK: the plans (FR-007)
+
+    /// The plans to choose from, in the service's order.
+    var offeredPlans: [SubscriptionPlanDetails] { subscription.offeredPlans }
+
+    /// The plans have been asked for and there is none to show: the read
+    /// failed and the Mac has no list kept from before.
+    var plansUnreadable: Bool { subscription.plansRead && offeredPlans.isEmpty }
+
+    /// Reads the plans, each time the page opens and on Try again. A read
+    /// that fails leaves the list the Mac had.
+    func loadPlans() async { await subscription.refreshPlans() }
 
     /// Whether Try again is offered with the failure.
     var canRetry: Bool { failedCall != nil }

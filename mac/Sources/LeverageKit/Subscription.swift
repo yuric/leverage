@@ -1,27 +1,115 @@
 import Foundation
 
-/// One of the three plans of Leverage's own subscription (FR-007, ADR 0023).
-/// The raw value is the plan key the subscription service uses.
-public enum SubscriptionPlan: String, Codable, CaseIterable, Sendable {
-    case starter, plus, pro
+/// A plan of Leverage's own subscription (FR-007, ADR 0023), named by the key
+/// the subscription service uses ("starter", "plus", "pro", or one the
+/// service added since). It is written as that bare string, so a stored
+/// subscription and the service's answers read the same as before. What the
+/// plan is called, costs and includes comes from the service's plan list
+/// (`SubscriptionPlanDetails`), never from the app.
+public struct SubscriptionPlan: Hashable, Codable, Sendable {
+    public let key: String
 
-    /// The plan's name as the owner reads it.
-    public var name: String {
-        switch self {
-        case .starter: "Starter"
-        case .plus: "Plus"
-        case .pro: "Pro"
-        }
+    public init(key: String) { self.key = key }
+
+    public init(from decoder: any Decoder) throws {
+        key = try decoder.singleValueContainer().decode(String.self)
     }
 
-    /// The price of a month, in US dollars.
-    public var monthlyDollars: Int {
-        switch self {
-        case .starter: 7
-        case .plus: 20
-        case .pro: 100
-        }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(key)
     }
+}
+
+/// One plan as the subscription service lists it (`GET /subscription/plans`):
+/// its name, the price of one period in the currency's minor unit, what it
+/// includes and its support line. A retired plan (`offered` false) is still
+/// listed, so an existing subscriber's plan can be named, but it is not
+/// shown as a card and Checkout does not take it. Fields the app does not
+/// know are ignored.
+public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendable {
+    public let key: String
+    public let name: String
+    public let amountCents: Int
+    /// A lowercase ISO 4217 code, as the service writes it.
+    public let currency: String
+    /// Only "month" so far.
+    public let interval: String
+    public let includes: [String]
+    public let support: String
+    public let offered: Bool
+
+    public var id: String { key }
+    public var plan: SubscriptionPlan { SubscriptionPlan(key: key) }
+
+    public init(
+        key: String, name: String, amountCents: Int, currency: String = "usd", interval: String = "month",
+        includes: [String] = [], support: String = "", offered: Bool = true
+    ) {
+        self.key = key
+        self.name = name
+        self.amountCents = amountCents
+        self.currency = currency
+        self.interval = interval
+        self.includes = includes
+        self.support = support
+        self.offered = offered
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case key, name, currency, interval, includes, support, offered
+        case amountCents = "amount_cents"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        key = try container.decode(String.self, forKey: .key)
+        name = try container.decode(String.self, forKey: .name)
+        amountCents = try container.decode(Int.self, forKey: .amountCents)
+        currency = try container.decode(String.self, forKey: .currency)
+        interval = try container.decode(String.self, forKey: .interval)
+        includes = try container.decodeIfPresent([String].self, forKey: .includes) ?? []
+        support = try container.decodeIfPresent(String.self, forKey: .support) ?? ""
+        offered = try container.decodeIfPresent(Bool.self, forKey: .offered) ?? true
+    }
+}
+
+extension Array where Element == SubscriptionPlanDetails {
+    /// The plans that can be chosen, in the service's order.
+    public var offered: [SubscriptionPlanDetails] { filter(\.offered) }
+
+    /// The listed plan with this key, retired or not.
+    public func details(for plan: SubscriptionPlan) -> SubscriptionPlanDetails? {
+        first { $0.key == plan.key }
+    }
+
+    /// The plan's name from the list, or its key with a capital when the
+    /// list does not have it.
+    public func name(for plan: SubscriptionPlan) -> String {
+        details(for: plan)?.name ?? (plan.key.prefix(1).uppercased() + plan.key.dropFirst())
+    }
+}
+
+/// Keeps the last plan list the service answered with on this Mac, beside the
+/// subscription's state and outside the event log, so the plans show before
+/// the next read and when it fails.
+public protocol SubscriptionPlansStoring: AnyObject, Sendable {
+    /// The stored list; nil when none was stored or it cannot be read.
+    func load() -> [SubscriptionPlanDetails]?
+    func save(_ plans: [SubscriptionPlanDetails]) throws
+}
+
+/// A plan list kept in memory: gone when the app quits.
+public final class InMemorySubscriptionPlansStore: SubscriptionPlansStoring, @unchecked Sendable {
+    public static let shared = InMemorySubscriptionPlansStore()
+
+    private let lock = NSLock()
+    private var stored: [SubscriptionPlanDetails]?
+
+    public init() {}
+
+    public func load() -> [SubscriptionPlanDetails]? { lock.withLock { stored } }
+    public func save(_ plans: [SubscriptionPlanDetails]) throws { lock.withLock { stored = plans } }
 }
 
 /// A subscription payment that did not go through (FR-017, FR-018): the
@@ -372,6 +460,9 @@ public enum SubscriptionServiceError: Error, Equatable, Sendable {
 public protocol SubscriptionServiceClient: Sendable {
     /// What is this owner's subscription?
     func subscription() async throws -> SubscriptionSnapshot
+    /// The plans, in the order the page shows them, retired ones included.
+    /// Needs no sign-in at the service.
+    func plans() async throws -> [SubscriptionPlanDetails]
     /// Opens Checkout for `plan`, or the owner's open session for it (FR-011).
     func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout
     /// Expires the owner's open Checkout Session, if there is one (FR-010).
@@ -394,6 +485,8 @@ public struct NoSubscriptionService: SubscriptionServiceClient {
     public init() {}
 
     public func subscription() async throws -> SubscriptionSnapshot { .none }
+
+    public func plans() async throws -> [SubscriptionPlanDetails] { [] }
 
     public func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout {
         throw SubscriptionServiceError.notSetUp

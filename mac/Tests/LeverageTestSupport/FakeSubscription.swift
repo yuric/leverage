@@ -1,6 +1,32 @@
 import Foundation
 import LeverageKit
 
+extension SubscriptionPlan {
+    /// The keys of the plans the service seeds, for tests. The app itself
+    /// names no plan: what they are called and cost comes from `FakeSubscriptionService.samplePlans`.
+    public static let starter = SubscriptionPlan(key: "starter")
+    public static let plus = SubscriptionPlan(key: "plus")
+    public static let pro = SubscriptionPlan(key: "pro")
+}
+
+/// A `SubscriptionPlansStoring` in memory, for tests.
+public final class FakeSubscriptionPlansStore: SubscriptionPlansStoring, @unchecked Sendable {
+    public let stored: Locked<[SubscriptionPlanDetails]?>
+    /// Every list `save` was given, in order.
+    public let saves = Locked<[[SubscriptionPlanDetails]]>([])
+
+    public init(stored: [SubscriptionPlanDetails]? = nil) {
+        self.stored = Locked(stored)
+    }
+
+    public func load() -> [SubscriptionPlanDetails]? { stored.value }
+
+    public func save(_ plans: [SubscriptionPlanDetails]) throws {
+        saves.update { $0.append(plans) }
+        stored.value = plans
+    }
+}
+
 /// A `SubscriptionStoring` in memory, for tests. A test can start it at a
 /// state, make saving fail, and read what was saved, in order.
 public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendable {
@@ -33,6 +59,21 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
 /// opens a page or changes the subscription by accident.
 public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecked Sendable {
     public let answer = Locked<Result<SubscriptionSnapshot, any Error>>(.success(.none))
+    /// The plans the service seeds, in its order: Pro, Starter, Plus.
+    public static let samplePlans: [SubscriptionPlanDetails] = [
+        SubscriptionPlanDetails(
+            key: "pro", name: "Pro", amountCents: 10000, includes: ["Everything in Leverage"],
+            support: "Private email support, answered within one business day"),
+        SubscriptionPlanDetails(
+            key: "starter", name: "Starter", amountCents: 700, includes: ["Everything in Leverage"],
+            support: "Community support through GitHub"),
+        SubscriptionPlanDetails(
+            key: "plus", name: "Plus", amountCents: 2000, includes: ["Everything in Leverage"],
+            support: "Private email support, answered within three business days"),
+    ]
+    /// What `plans` answers; the sample plans until a test sets another.
+    public let plansAnswer = Locked<Result<[SubscriptionPlanDetails], any Error>>(.success(FakeSubscriptionService.samplePlans))
+    public let planReads = Locked(0)
     public let reads = Locked(0)
     /// What `openCheckout` answers, given the plan.
     public let checkoutAnswer = Locked<@Sendable (SubscriptionPlan) throws -> SubscriptionCheckout>({ _ in
@@ -81,6 +122,11 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
     public func subscription() async throws -> SubscriptionSnapshot {
         reads.update { $0 += 1 }
         return try answer.value.get()
+    }
+
+    public func plans() async throws -> [SubscriptionPlanDetails] {
+        planReads.update { $0 += 1 }
+        return try plansAnswer.value.get()
     }
 
     public func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout {

@@ -5,21 +5,37 @@ require "webmock/minitest"
 module StripeStub
   API = "https://api.stripe.com/v1".freeze
   PRICES = { "starter" => "price_test_starter", "plus" => "price_test_plus", "pro" => "price_test_pro" }.freeze
+  # The three plans the migration creates, with the made-up Prices.
+  PLANS = [
+    { key: "pro", name: "Pro", amount_cents: 10_000, position: 1,
+      support: "Private email support, answered within one business day" },
+    { key: "starter", name: "Starter", amount_cents: 700, position: 2, support: "Community support through GitHub" },
+    { key: "plus", name: "Plus", amount_cents: 2000, position: 3,
+      support: "Private email support, answered within three business days" }
+  ].freeze
 
   def self.secret_key = @secret_key ||= "sk_" + "test_" + SecureRandom.alphanumeric(32)
   def self.webhook_secret = @webhook_secret ||= "whsec_" + SecureRandom.alphanumeric(32)
 
   def self.environment
-    {
-      "STRIPE_SECRET_KEY" => secret_key, "STRIPE_WEBHOOK_SECRET" => webhook_secret,
-      "STRIPE_PRICE_STARTER" => PRICES["starter"], "STRIPE_PRICE_PLUS" => PRICES["plus"], "STRIPE_PRICE_PRO" => PRICES["pro"]
-    }
+    { "STRIPE_SECRET_KEY" => secret_key, "STRIPE_WEBHOOK_SECRET" => webhook_secret }
+  end
+
+  # Puts the three plans back as the migration made them, each on its
+  # made-up Price. A test that does not run in a transaction leaves them.
+  def self.seed_plans
+    rows = PLANS.map do |plan|
+      plan.merge(currency: "usd", interval: "month", includes: ["Everything in Leverage"], offered: true,
+        stripe_price_id: PRICES.fetch(plan[:key]), former_stripe_price_ids: [])
+    end
+    Plan.upsert_all(rows, unique_by: :key)
   end
 
   def self.included(base)
     base.setup do
       @saved_environment = StripeStub.environment.keys.index_with { |key| ENV[key] }
       ENV.update(StripeStub.environment)
+      StripeStub.seed_plans
       WebMock.disable_net_connect!
       # The state read asks Stripe for the next invoice. Unless a test says
       # otherwise, Stripe cannot preview it, and the read leaves it out.
@@ -65,7 +81,7 @@ module StripeStub
       cancel_at_period_end: cancel_at_period_end, cancel_at: cancel_at&.to_i, ended_at: status == "canceled" ? Time.current.to_i : nil,
       default_payment_method: payment_method,
       items: { object: "list", data: [{ id: "si_test_1", object: "subscription_item", current_period_end: period_end.to_i,
-        price: { id: PRICES.fetch(plan), object: "price" } }] } }
+        price: { id: PRICES.fetch(plan, plan), object: "price" } }] } }
   end
 
   def invoice_object(id = "in_test_1", status: "open", amount_due: 2000, subscription: "sub_test_1", attempt_count: 1)

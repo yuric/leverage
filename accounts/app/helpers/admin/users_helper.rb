@@ -9,14 +9,24 @@ module Admin
     def admin_plan_control(user)
       subscription = user.subscriptions.find { |record| record.livemode == Billing.livemode? }
       return ["No subscription", []] unless subscription&.ongoing?
-      return ["Unknown plan", []] unless Billing::PLANS.include?(subscription.plan)
+      plan = admin_plans.find { |record| record.key == subscription.plan }
+      return ["Unknown plan", []] unless plan
 
-      name = subscription.plan.capitalize
-      return ["#{name}, ending", []] if subscription.ending?
-      return [name, []] unless Billing.configured?
+      return ["#{plan.name}, ending", []] if subscription.ending?
+      return [plan.name, []] unless admin_billing?
 
-      plans = (Billing::PLANS - [subscription.plan]).map { |plan| [plan.capitalize, plan] }
-      [name, plans + [["No plan", "none"]]]
+      plans = admin_plans.select { |record| record.offered && record.key != plan.key }.map { |record| [record.name, record.key] }
+      [plan.name, plans + [["No plan", "none"]]]
+    end
+
+    def admin_billing?
+      @admin_billing = Billing.configured? if @admin_billing.nil?
+      @admin_billing
+    end
+
+    # Every plan, read once per page.
+    def admin_plans
+      @admin_plans ||= Plan.ordered.to_a
     end
 
     def admin_sign_in_time(time)

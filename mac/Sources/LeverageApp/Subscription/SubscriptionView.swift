@@ -35,6 +35,7 @@ struct SubscriptionContent: View {
         .sheet(isPresented: Binding(get: { model.sheet != nil }, set: { if !$0 { model.dismiss() } })) {
             SubscriptionSheet(model: model, email: email)
         }
+        .task { await model.loadPlans() }
         .task(id: isWaiting) {
             if isWaiting { await model.waitForPayment() }
         }
@@ -83,7 +84,20 @@ private struct SubscriptionPlansSection: View {
                     .font(.system(size: Tokens.FontSize.small))
                     .foregroundStyle(Tokens.Palette.text2)
             }
-            SubscriptionPlanCards(current: nil, isWorking: model.isWorking) { model.choose($0) }
+            if model.plansUnreadable {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(SubscriptionCopy.plansUnreadable.text)
+                        .foregroundStyle(Tokens.Tone.stop.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(SubscriptionCopy.tryAgain.text) { Task { await model.loadPlans() } }
+                        .buttonStyle(.link)
+                }
+                .font(.system(size: Tokens.FontSize.body))
+            } else {
+                SubscriptionPlanCards(
+                    plans: model.offeredPlans, current: nil, isWorking: model.isWorking, clock: model.subscription.clock
+                ) { model.choose($0) }
+            }
             Text(SubscriptionCopy.payWith.text)
                 .font(.system(size: Tokens.FontSize.small))
                 .foregroundStyle(Tokens.Palette.text2)
@@ -91,35 +105,38 @@ private struct SubscriptionPlansSection: View {
     }
 }
 
-/// The three plan cards, Pro, Starter and Plus. With `current`, that plan's
-/// button reads "Your plan" and does nothing (FR-014).
+/// A card for each plan the service offers, in its order. With `current`,
+/// that plan's button reads "Your plan" and does nothing (FR-014).
 struct SubscriptionPlanCards: View {
+    let plans: [SubscriptionPlanDetails]
     let current: SubscriptionPlan?
     let isWorking: Bool
+    let clock: SubscriptionClock
     let choose: (SubscriptionPlan) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            ForEach(SubscriptionCopy.planOrder, id: \.self) { plan in
-                card(plan)
+            ForEach(plans) { details in
+                card(details)
             }
         }
     }
 
-    private func card(_ plan: SubscriptionPlan) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: plan.name)
+    private func card(_ details: SubscriptionPlanDetails) -> some View {
+        let plan = details.plan
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: details.name)
                 .font(.system(size: Tokens.FontSize.head, weight: .semibold))
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(verbatim: SubscriptionCopy.price(plan))
+                Text(verbatim: SubscriptionCopy.price(details, clock: clock))
                     .font(.system(size: 26, weight: .bold))
                 Text(SubscriptionCopy.aMonth.text)
                     .font(.system(size: Tokens.FontSize.small))
                     .foregroundStyle(Tokens.Palette.text2)
             }
             VStack(alignment: .leading, spacing: 4) {
-                bullet(SubscriptionCopy.wholeApp.text)
-                bullet(SubscriptionCopy.planSupport(plan).text)
+                ForEach(details.includes, id: \.self) { bullet($0) }
+                if !details.support.isEmpty { bullet(details.support) }
             }
             .frame(maxHeight: .infinity, alignment: .top)
             if plan == current {
@@ -129,7 +146,7 @@ struct SubscriptionPlanCards: View {
                 .disabled(true)
             } else {
                 Button { choose(plan) } label: {
-                    Text(SubscriptionCopy.choose(plan)).frame(maxWidth: .infinity)
+                    Text(SubscriptionCopy.choose(plan, plans: plans)).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(isWorking)
@@ -304,7 +321,7 @@ private struct SubscriptionDetailsSection: View {
             Text(verbatim: SubscriptionCopy.date(receipt.paidOn, clock: clock))
                 .foregroundStyle(Tokens.Palette.text2)
                 .frame(width: 140, alignment: .leading)
-            Text(verbatim: SubscriptionCopy.receiptAmount(receipt, clock: clock))
+            Text(verbatim: SubscriptionCopy.receiptAmount(receipt, plans: model.subscription.plans, clock: clock))
             Spacer()
             Chip(text: SubscriptionCopy.paid.text, tone: .done)
             Button(SubscriptionCopy.view.text) { model.viewReceipt(receipt) }
@@ -386,6 +403,8 @@ struct SubscriptionSheet: View {
         return false
     }
 
+    private var plans: [SubscriptionPlanDetails] { model.subscription.plans }
+
     private var sheetWidth: CGFloat {
         model.sheet == .changePlan ? 640 : 440
     }
@@ -405,8 +424,8 @@ struct SubscriptionSheet: View {
     private func subscribe(_ plan: SubscriptionPlan) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                title(SubscriptionCopy.subscribeTitle(plan))
-                note(SubscriptionCopy.startingToday(plan))
+                title(SubscriptionCopy.subscribeTitle(plan, plans: plans))
+                note(SubscriptionCopy.startingToday(plan, plans: plans, clock: model.subscription.clock))
             }
             Text(SubscriptionCopy.youCanPayWith.text).fontWeight(.semibold)
             VStack(spacing: 0) {
@@ -446,7 +465,7 @@ struct SubscriptionSheet: View {
                 ProgressView().controlSize(.small)
                 title(SubscriptionCopy.finishPaying.text)
             }
-            note(SubscriptionCopy.waitingBody(plan))
+            note(SubscriptionCopy.waitingBody(plan, plans: plans, clock: model.subscription.clock))
         }
     }
 
@@ -455,16 +474,19 @@ struct SubscriptionSheet: View {
         if case .active(_, let day) = model.subscription.state { renewsOn = day }
         return VStack(alignment: .leading, spacing: 8) {
             Chip(text: SubscriptionCopy.subscribedChip.text, tone: .done)
-            title(SubscriptionCopy.youreOn(plan))
+            title(SubscriptionCopy.youreOn(plan, plans: plans))
             note(SubscriptionCopy.subscribedBody(
-                plan, renewsOn: renewsOn, email: email, clock: model.subscription.clock))
+                plan, plans: plans, renewsOn: renewsOn, email: email, clock: model.subscription.clock))
         }
     }
 
     private var changePlan: some View {
         VStack(alignment: .leading, spacing: 12) {
             title(SubscriptionCopy.changePlanTitle.text)
-            SubscriptionPlanCards(current: model.subscription.currentPlan, isWorking: model.isWorking) { plan in
+            SubscriptionPlanCards(
+                plans: model.offeredPlans, current: model.subscription.currentPlan, isWorking: model.isWorking,
+                clock: model.subscription.clock
+            ) { plan in
                 Task { await model.changePlan(to: plan) }
             }
             note(SubscriptionCopy.changePlanNote.text)

@@ -159,6 +159,8 @@ public protocol AppRuntime: Sendable {
     var setupProgress: any SetupProgressStoring { get }
     /// The subscription's state on this Mac (FR-023).
     var subscriptionStore: any SubscriptionStoring { get }
+    /// The last plan list the service answered with, kept on this Mac.
+    var subscriptionPlansStore: any SubscriptionPlansStoring { get }
     /// What answers "what is this owner's subscription?" (FR-021).
     var subscriptionService: any SubscriptionServiceClient { get }
     /// The hosting service's control API with the Mac's hosted session, which
@@ -179,6 +181,8 @@ extension AppRuntime {
     public var setupProgress: any SetupProgressStoring { InMemorySetupProgress.shared }
     /// A runtime that names no subscription store keeps the state in memory.
     public var subscriptionStore: any SubscriptionStoring { InMemorySubscriptionStore.shared }
+    /// A runtime that names no plans store keeps the list in memory.
+    public var subscriptionPlansStore: any SubscriptionPlansStoring { InMemorySubscriptionPlansStore.shared }
     /// A runtime that names no subscription service has no subscription.
     public var subscriptionService: any SubscriptionServiceClient { NoSubscriptionService() }
     /// A runtime that names no hosting service reads no live app.

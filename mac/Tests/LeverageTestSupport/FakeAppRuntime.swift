@@ -13,6 +13,7 @@ public final class FakeAppRuntime: AppRuntime, @unchecked Sendable {
     public let fakeInboxCursor = FakeInboxCursorStore()
     public let fakeSetupProgress = FakeSetupProgressStore()
     public let fakeSubscriptionStore = FakeSubscriptionStore()
+    public let fakeSubscriptionPlansStore = FakeSubscriptionPlansStore()
     public let fakeSubscriptionService = FakeSubscriptionService()
 
     public let hostedAccount: HostedAccountAccess?
@@ -32,6 +33,7 @@ public final class FakeAppRuntime: AppRuntime, @unchecked Sendable {
     public var inboxCursor: any InboxCursorStoring { fakeInboxCursor }
     public var setupProgress: any SetupProgressStoring { fakeSetupProgress }
     public var subscriptionStore: any SubscriptionStoring { fakeSubscriptionStore }
+    public var subscriptionPlansStore: any SubscriptionPlansStoring { fakeSubscriptionPlansStore }
     public var subscriptionService: any SubscriptionServiceClient { fakeSubscriptionService }
     public var hosting: (any HostingAPI)? { fakeHosting }
 }

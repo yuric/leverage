@@ -1,0 +1,62 @@
+<% billing = Billing.keys_configured? %>
+<%= form_with model: plan, scope: :plan, url: url, method: method, class: "admin-panel settings-form plan-editor" do |form| %>
+  <% if plan.new_record? %>
+    <%= form.label :key, "Key" %>
+    <%= form.text_field :key, required: true, autocomplete: "off", pattern: "[a-z][a-z0-9_]{1,30}",
+      aria: admin_field_validity(:key).reverse_merge(describedby: "key-help") %>
+    <p class="field-help" id="key-help">Lowercase letters, digits and underscores. Subscriptions and the Mac use it, and it can’t be changed later.</p>
+    <%= admin_field_error(:key) %>
+  <% else %>
+    <p class="field-help">Key: <code><%= plan.key %></code></p>
+  <% end %>
+
+  <%= form.label :name, "Name" %>
+  <%= form.text_field :name, required: true, maxlength: 40, autocomplete: "off", aria: admin_field_validity(:name) %>
+  <%= admin_field_error(:name) %>
+
+  <%= form.label :stripe_price_id, "Stripe Price" %>
+  <% if billing %>
+    <%= form.text_field :stripe_price_id, autocomplete: "off", placeholder: "price_…",
+      aria: admin_field_validity(:stripe_price_id).reverse_merge(describedby: "price-help") %>
+    <p class="field-help" id="price-help">An active, recurring monthly Price. The amount and currency come from it<% if plan.amount_cents_in_database %>: now <%= Plan.amount_text(plan.amount_cents_in_database, plan.currency_in_database) %> a month<% end %>. Subscribers on an earlier Price keep this plan.</p>
+  <% else %>
+    <%= form.text_field :stripe_price_id, disabled: true, aria: { describedby: "price-help" } %>
+    <p class="field-help" id="price-help">Billing is off on this service, so a Stripe Price can’t be set. Enter the amount instead.</p>
+  <% end %>
+  <%= admin_field_error(:stripe_price_id) %>
+
+  <% unless billing %>
+    <%= form.label :amount_cents, "Amount, in the currency’s smallest unit (cents)" %>
+    <%= form.number_field :amount_cents, min: 1, step: 1, required: true, aria: admin_field_validity(:amount_cents) %>
+    <%= admin_field_error(:amount_cents) %>
+
+    <%= form.label :currency, "Currency" %>
+    <%= form.text_field :currency, required: true, maxlength: 3, autocomplete: "off", aria: admin_field_validity(:currency) %>
+    <%= admin_field_error(:currency) %>
+  <% end %>
+
+  <%= form.label :includes, "Includes, one line each" %>
+  <%= form.text_area :includes, value: plan.includes_text, rows: 4, aria: admin_field_validity(:includes) %>
+  <%= admin_field_error(:includes) %>
+
+  <%= form.label :support, "Support" %>
+  <%= form.text_field :support, required: true, maxlength: 160, autocomplete: "off", aria: admin_field_validity(:support) %>
+  <%= admin_field_error(:support) %>
+
+  <%= form.label :position, "Position" %>
+  <%= form.number_field :position, step: 1, required: true, aria: admin_field_validity(:position).reverse_merge(describedby: "position-help") %>
+  <p class="field-help" id="position-help">Lower numbers come first.</p>
+  <%= admin_field_error(:position) %>
+
+  <div class="checkbox-field">
+    <%= form.check_box :offered, aria: admin_field_validity(:offered).reverse_merge(describedby: "offered-help") %>
+    <%= form.label :offered, "Offered" %>
+  </div>
+  <p class="field-help" id="offered-help">A retired plan is not offered to new subscribers. Its subscribers keep it.</p>
+  <%= admin_field_error(:offered) %>
+
+  <div class="form-actions">
+    <%= link_to "Cancel", admin_plans_path, class: "button" %>
+    <%= form.submit plan.new_record? ? "Add plan" : "Save", class: "button-primary" %>
+  </div>
+<% end %>

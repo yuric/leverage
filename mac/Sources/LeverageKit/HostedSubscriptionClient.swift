@@ -30,6 +30,14 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         return try decode(SubscriptionAnswer.self, from: data).subscription
     }
 
+    /// The plan list needs no sign-in; the bearer is sent when there is one
+    /// and the service ignores it.
+    public func plans() async throws -> [SubscriptionPlanDetails] {
+        struct Answer: Decodable { let plans: [SubscriptionPlanDetails] }
+        let data = try await request("GET", path: "subscription/plans", status: 200, requiresSession: false)
+        return try decode(Answer.self, from: data).plans
+    }
+
     public func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout {
         struct Answer: Decodable {
             struct Checkout: Decodable {
@@ -45,7 +53,7 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
 
             let checkout: Checkout
         }
-        let body = try JSONEncoder().encode(["plan": plan.rawValue])
+        let body = try JSONEncoder().encode(["plan": plan.key])
         let data = try await request("POST", path: "subscription/checkout", status: 201, body: body, conflict: .alreadySubscribed)
         let checkout = try decode(Answer.self, from: data).checkout
         guard checkout.plan == plan else { throw SubscriptionServiceError.invalidResponse }
@@ -95,13 +103,13 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
             guard let url = URL(string: row.url).flatMap({ try? Self.page($0) }) else { return nil }
             return SubscriptionReceipt(
                 id: row.id, paidOn: row.paidOn, amountCents: row.amountCents, currency: row.currency,
-                plan: row.plan.flatMap(SubscriptionPlan.init(rawValue:)), url: url,
+                plan: row.plan.flatMap(SubscriptionPlan.init(key:)), url: url,
                 pdfURL: row.pdfURL.flatMap(URL.init(string:)).flatMap { try? Self.page($0) })
         }
     }
 
     public func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot {
-        let body = try JSONEncoder().encode(["plan": plan.rawValue])
+        let body = try JSONEncoder().encode(["plan": plan.key])
         let data = try await request("POST", path: "subscription/plan", status: 200, body: body, conflict: .nothingToManage)
         return try decode(SubscriptionAnswer.self, from: data).subscription
     }
@@ -132,13 +140,14 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
 
     private func request(
         _ method: String, path: String, status: Int, body: Data? = nil,
-        conflict: SubscriptionServiceError = .invalidResponse
+        conflict: SubscriptionServiceError = .invalidResponse, requiresSession: Bool = true
     ) async throws -> Data {
-        guard let token = try? sessions.load(), !token.isEmpty else { throw SubscriptionServiceError.signedOut }
+        let stored = (try? sessions.load()).flatMap { $0.isEmpty ? nil : $0 }
+        if requiresSession, stored == nil { throw SubscriptionServiceError.signedOut }
         var request = URLRequest(url: origin.appending(path: path), timeoutInterval: HTTPTransport.requestTimeout)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let stored { request.setValue("Bearer \(stored)", forHTTPHeaderField: "Authorization") }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body

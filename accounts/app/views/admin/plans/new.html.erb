@@ -1,0 +1,8 @@
+<% content_for :title, "New plan · Leverage Admin" %>
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <%= link_to "Plans", admin_plans_path %>
+  <span aria-hidden="true">›</span>
+  <span aria-current="page">New plan</span>
+</nav>
+<h1>New plan</h1>
+<%= render "form", plan: @plan, url: admin_plans_path, method: :post %>

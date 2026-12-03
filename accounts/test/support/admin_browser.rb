@@ -20,6 +20,10 @@ module AdminBrowser
     patch path, params: params.merge(authenticity_token: admin_token)
   end
 
+  def admin_post(path, **params)
+    post path, params: params.merge(authenticity_token: admin_token)
+  end
+
   def admin_delete(path, **params)
     delete path, params: params.merge(authenticity_token: admin_token)
   end
