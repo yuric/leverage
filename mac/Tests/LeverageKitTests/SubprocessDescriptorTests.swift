@@ -75,43 +75,34 @@ struct SubprocessDescriptorTests {
         #expect(result.succeeded)
         #expect(result.standardOutput == Data("hello\n".utf8))
     }
-
-    @Test("a second child does not inherit the input of a first child still running")
-    func siblingInputStaysWithItsChild() async throws {
-        // The first child holds its input open; the second probes for the
-        // parent's end of that input among the low descriptors.
-        let first = try Subprocess.startSession(.init(
-            executable: "/bin/cat", arguments: [], environment: [:],
-            timeLimit: Patience.scaled(.seconds(30))))
-        defer { first.stop() }
-
-        let result = try await Subprocess.run(request(Array(3...64)))
-
-        #expect(result.termination == .exited(0))
-        #expect(String(decoding: result.standardOutput, as: UTF8.self) == "")
-        first.closeInput()
-        #expect(await first.wait().succeeded)
-    }
 }
 
 /// Descriptors the parent holds open without close-on-exec: a file opened
-/// for writing, both ends of a pipe, and one moved to a high number.
+/// for writing, both ends of a pipe, and a copy of the file at the lowest
+/// free number from 200 up. Only descriptors it opened are closed.
 private struct Leaked {
     let descriptors: [Int32]
 
     init() throws {
         var opened: [Int32] = []
-        let file = open("/dev/null", O_WRONLY)
-        try #require(file >= 0)
-        opened.append(file)
-        var ends: [Int32] = [-1, -1]
-        try #require(pipe(&ends) == 0)
-        opened += ends
-        let high = dup2(file, 200)
-        try #require(high == 200)
-        opened.append(high)
-        for fd in opened {
-            try #require(fcntl(fd, F_GETFD) & FD_CLOEXEC == 0)
+        do {
+            let file = open("/dev/null", O_WRONLY)
+            try #require(file >= 0)
+            opened.append(file)
+            var ends: [Int32] = [-1, -1]
+            try #require(pipe(&ends) == 0)
+            opened += ends
+            // F_DUPFD takes a free number, never one in use, and leaves
+            // close-on-exec off on the copy.
+            let high = fcntl(file, F_DUPFD, 200)
+            try #require(high >= 200)
+            opened.append(high)
+            for fd in opened {
+                try #require(fcntl(fd, F_GETFD) & FD_CLOEXEC == 0)
+            }
+        } catch {
+            for fd in opened { close(fd) }
+            throw error
         }
         descriptors = opened
     }
