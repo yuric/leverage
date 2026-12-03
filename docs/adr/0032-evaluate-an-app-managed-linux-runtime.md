@@ -5,7 +5,9 @@ Status: Proposed
 ## Context
 
 The beta owner wants the workspace and live-app builds to work on a Mac
-without Docker Desktop, its CLI or its engine. Today Compose starts the
+without Docker Desktop, its CLI or its engine. The owner approved this
+as a separate milestone on December 3. Developers and CI may use Docker
+to build or package Leverage. Today Compose starts the
 workspace services and the helper builds and pushes the image the owner
 approves. The current release uses [ADR 0004](0004-one-app-bundle-for-the-first-run.md)
 and [ADR 0019](0019-mac-release-disk-images.md).

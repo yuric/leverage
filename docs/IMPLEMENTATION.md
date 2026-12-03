@@ -2499,10 +2499,13 @@ skeleton's pull request description, as rule AR-004 asks.
     until the live cutover, and whether `none` is the cutover's pause.
     See [Pausing purchases](../infra/accounts/README.md#pausing-purchases).
 
-36. **Docker-free runtime, 2026-12-03.** Should a signed Docker-free prototype
-    become a separate milestone? Diagnose forced-stop durability and
-    measure the exact beta first, then exercise the shared builder and
-    pusher before comparing the signed workspace candidates.
+36. **Docker-free runtime, 2026-12-03.** The owner approved a separate Docker-free
+    development milestone and shipping the six onboarding fixes as ready.
+    Docker is allowed in the development and release build pipeline. The
+    person who downloads Leverage must be able to run their workspace
+    and build a live app without Docker on that Mac. Diagnose forced-stop
+    durability, measure the beta and then evaluate the shared builder
+    and pusher before comparing signed workspace candidates.
     Confirm the minimum macOS and RAM to qualify, whether workspace
     services should continue after app quit as the beta's do, and
     whether to offer guided Docker download meanwhile. Stop a
