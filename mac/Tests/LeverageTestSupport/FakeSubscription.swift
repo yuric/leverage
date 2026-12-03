@@ -83,6 +83,8 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
     public let available = Locked(true)
     public let planReads = Locked(0)
     public let reads = Locked(0)
+    /// When set, `subscription` waits for this stream to finish before it answers.
+    public let readGate = Locked<AsyncStream<Void>?>(nil)
     /// What `openCheckout` answers, given the plan.
     public let checkoutAnswer = Locked<@Sendable (SubscriptionPlan) throws -> SubscriptionCheckout>({ _ in
         throw SubscriptionServiceError.notSetUp
@@ -92,6 +94,21 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
     /// What `cancelCheckout` throws, if anything.
     public let cancelFailure = Locked<(any Error)?>(nil)
     public let cancels = Locked(0)
+    /// The Checkouts each cancel named, in order.
+    public let cancelled = Locked<[SubscriptionCheckout]>([])
+    /// What a cancel that does not throw answers.
+    public let cancelAnswer = Locked<SubscriptionCheckoutStatus>(.expired)
+    /// When set, `cancelCheckout` waits for this stream to finish before it answers.
+    public let cancelGate = Locked<AsyncStream<Void>?>(nil)
+    /// What `checkoutStatus` answers, given the Checkout; open until a test
+    /// says otherwise.
+    public let checkoutStatusAnswer = Locked<@Sendable (SubscriptionCheckout) throws -> SubscriptionCheckoutStatus?>({ _ in
+        .open
+    })
+    /// The Checkouts whose status was asked, in order.
+    public let checkoutStatusReads = Locked<[SubscriptionCheckout]>([])
+    /// When set, `checkoutStatus` waits for this stream to finish before it answers.
+    public let checkoutStatusGate = Locked<AsyncStream<Void>?>(nil)
     /// What `openPortal` answers, given the flow.
     public let portalAnswer = Locked<@Sendable (SubscriptionPortalFlow?) throws -> URL>({ _ in
         throw SubscriptionServiceError.notSetUp
@@ -136,6 +153,7 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
 
     public func subscription() async throws -> SubscriptionSnapshot {
         reads.update { $0 += 1 }
+        if let gate = readGate.value { for await _ in gate {} }
         return try answer.value.get()
     }
 
@@ -150,9 +168,18 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
         return try checkoutAnswer.value(plan)
     }
 
-    public func cancelCheckout() async throws {
+    public func cancelCheckout(_ checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus {
         cancels.update { $0 += 1 }
+        cancelled.update { $0.append(checkout) }
+        if let gate = cancelGate.value { for await _ in gate {} }
         if let error = cancelFailure.value { throw error }
+        return cancelAnswer.value
+    }
+
+    public func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
+        checkoutStatusReads.update { $0.append(checkout) }
+        if let gate = checkoutStatusGate.value { for await _ in gate {} }
+        return try checkoutStatusAnswer.value(checkout)
     }
 
     public func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {

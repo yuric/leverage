@@ -278,14 +278,43 @@ require a native session bearer of a verified, enabled account.
 | --- | --- | --- |
 | `GET /subscription/plans` | None | 200 with the ordered catalog, feature list and No subscription settings |
 | `GET /subscription` | Native session bearer | 200 with `subscription` |
-| `POST /subscription/checkout` | `plan`: an offered catalog key | 201 with `checkout` (`url`, `plan`, `expires_at`) |
+| `POST /subscription/checkout` | `plan`: an offered catalog key | 201 with `checkout` (`id`, `url`, `plan`, `expires_at`); `id` is the Checkout attempt's public id, the same one when the open Checkout is reopened, and `null` for an attempt an earlier release opened whose session carries none |
+| `GET /subscription/checkout` | `attempt`: the public `id` the Checkout answer gave; or `plan` and `expires_at` as that answer gave them | 200 with `checkout` (`id`, `plan`, `expires_at`, which may be `null`, and `status`: `open`, `complete` or `expired`), or `null` when the account has no such Checkout or the plan and expiry match more than one; it changes nothing |
 | `DELETE /subscription/checkout` | Native session bearer | 204; the open Checkout Session is expired |
+| `DELETE /subscription/checkout/:attempt` | The public `id` the Checkout answer gave | 200 with `checkout` as the read answers it, `status` `expired` or, when a payment won the race, `complete`; that attempt's session is expired only while it is open and the session Stripe holds carries the same id, and nothing else is ended. 404 when the account has no such attempt, or its session does not carry the id |
 | `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`) |
 | `GET /subscription/receipts` | Native session bearer | 200 with `receipts` |
 | `POST /subscription/plan` | `plan`: an offered catalog key | 200 with `subscription`, on the new plan |
 | `POST /subscription/cancel` | Native session bearer | 200 with `subscription`, set to end with its paid period |
 | `POST /stripe/webhook` | Stripe's signed event | 200 |
 | `GET /subscription/return` | None | The page Stripe sends the browser back to |
+
+An attempt's public id (`checkout_attempts.public_id`) is the id of the
+Checkout request it was made from, which the Stripe session carries in its
+metadata as `leverage_checkout_request`. It is unguessable, and a restored
+database that gives a later attempt an earlier row id gives it another
+public id, so a Mac still waiting on the earlier attempt cannot end the
+later one. A row an earlier release wrote has none until Checkout reopens
+it and takes the one its session carries.
+
+The Mac's "Finish paying in your browser" sheet asks
+`GET /subscription/checkout` on each poll about the Checkout it opened,
+named by its attempt `id`, and its Cancel is
+`DELETE /subscription/checkout/:attempt`. So a sheet whose Checkout a newer
+one replaced reads `expired`, and its Cancel leaves the newer Checkout
+open. The service answers from its Checkout attempt row; a row still open
+past its expiry by the service's clock, or with no expiry, is read from
+Stripe, and the webhook or the next Checkout call records the result. The
+sheet closes on its own only when the answer is `expired` and the
+subscription has no plan; on `null` it keeps waiting for the payment or the
+owner's Cancel. Cancel closes the sheet on `expired`; on `complete` the
+sheet waits for the plan and offers Done; a 404, as from a service without
+the route, keeps the sheet with Try again, and the app never falls back to
+the unscoped `DELETE`. When Checkout answers no `id`, as a service before
+this route did, the app names the Checkout by `plan` and `expires_at` for
+the read, and its Cancel sends nothing and is not confirmed: the sheet ends
+when the Checkout expires. The Mac build before these calls polls only
+`GET /subscription` and cancels with the unscoped `DELETE`.
 
 Each catalog entry carries its stable key, name, monthly amount and currency,
 feature lines, included lines, support and offered state. Divide
@@ -521,7 +550,9 @@ the answer stays the plain 503 of billing off.
 
 The gate never stops `GET /subscription/plans`, `GET /subscription`,
 `GET /subscription/receipts`, `POST /subscription/portal`,
-`POST /subscription/cancel`, `DELETE /subscription/checkout`, the webhook,
+`POST /subscription/cancel`, `GET /subscription/checkout`,
+`DELETE /subscription/checkout`, `DELETE /subscription/checkout/:attempt`,
+the webhook,
 or the admin page, whose plan change is an operator action and is not
 gated. The customer portal is Stripe's page: if its configuration allows
 switching Prices, a subscriber can change plans there whatever the gate
