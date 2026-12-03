@@ -26,7 +26,7 @@ p{margin:.7em 0}article>p:first-of-type{font-size:1.2em;color:var(--muted)}ol{pa
 @media print{header,nav{display:none}main{display:block;max-width:none;padding:0}body{font-size:11pt}h2{break-after:avoid}a{color:inherit}}
 .status{font-size:.89rem;color:#30564a}header time{font-size:.82rem;color:var(--muted);text-align:center}
 </style></head>
-<body><header><b>Leverage</b><time datetime="2026-12-03T00:45-07:00">Updated Dec 3, 12:45 AM · Arizona</time><a href="PRD.md">Markdown source</a></header>
+<body><header><b>Leverage</b><time datetime="2026-12-03T01:02-07:00">Updated Dec 3, 1:02 AM · Arizona</time><a href="PRD.md">Markdown source</a></header>
 <main><nav aria-label="Requirements"><a href="#start-leverage-without-a-separate-docker-installation">1. Start Leverage without a separate Docker installation</a>
 <a href="#create-the-leverage-account-inside-the-public-mac-app">2. Create the Leverage account inside the public Mac app</a>
 <a href="#make-provider-install-work-and-explain-failures">3. Make provider Install work and explain failures</a>
@@ -43,7 +43,7 @@ in Credentials names a provider login. The email on the welcome screen
 identifies a hosted Leverage account. Each has its own recovery flow. The <a href="review.md">Fable review record</a>
 records the decisions incorporated from the adversarial review.</p>
 
-<section class="task" aria-labelledby="start-leverage-without-a-separate-docker-installation"><h2 id="start-leverage-without-a-separate-docker-installation"><input type="checkbox" disabled data-item="1" aria-label="1. Start Leverage without a separate Docker installation">1. Start Leverage without a separate Docker installation</h2><p class="status">PR #171 now specifies a single writer during cutover and a verified way back. Two forced-stop trials had different outcomes. No signed Docker-free candidate has passed the workspace and live-app criteria. Fable is reviewing the revised evaluation.</p>
+<section class="task" aria-labelledby="start-leverage-without-a-separate-docker-installation"><h2 id="start-leverage-without-a-separate-docker-installation"><input type="checkbox" disabled data-item="1" aria-label="1. Start Leverage without a separate Docker installation">1. Start Leverage without a separate Docker installation</h2><p class="status">Separate runtime milestone. The developer-launched Linux guest ran all four workspace services. Its task survived graceful and forced restarts, and the exported backup checksum matched. Signed launch, migration, restore and live deployment under a real grant remain open.</p>
 <p><strong>Problem.</strong> First launch depends on Docker Desktop. The bundle starts
 PostgreSQL, the Rails API, the timer sweep and daily backup through Compose.
 Deploy a live app also uses Docker to build the image the owner approves.
@@ -129,7 +129,7 @@ and sign-in on the beta user's machine remain unverified.</p>
 <li><input type="checkbox" disabled data-item="3.1" aria-label="Task 3, subtask 1" checked>Cover these two legitimate destinations and an unlisted destination in
 the real catalog policy tests, including cross-provider rejection. Correct the harness descriptors and
 regenerate the Swift contract. Keep HTTPS and exact host validation.</li>
-<li><input type="checkbox" disabled data-item="3.2" aria-label="Task 3, subtask 2">Trace download, execution, tool discovery and version check separately.
+<li><input type="checkbox" disabled data-item="3.2" aria-label="Task 3, subtask 2" checked>Trace download, execution, tool discovery and version check separately.
 Report a disallowed final host as rejected and a network or HTTP
 failure as unreachable. Use the existing failure values for a bounded
 message about the failing stage. Show progress after
@@ -175,7 +175,7 @@ recovery emits credential.added once and leaves one usable login.</li>
 <p><strong>Acceptance.</strong> The same name can connect after any interrupted or failed
 Add without waiting for a hidden timeout or choosing a different name.</p>
 </section>
-<section class="task" aria-labelledby="edit-or-remove-an-unfinished-provider-login"><h2 id="edit-or-remove-an-unfinished-provider-login"><input type="checkbox" disabled data-item="5" aria-label="5. Edit or remove an unfinished provider login">5. Edit or remove an unfinished provider login</h2><p class="status">Pending Verify, Sign in again and Change seat each refused an unfinished ID. A prior Fable pass approved the management code; the latest assertions are under review. A populated beta-3 upgrade and all three end-to-end credentials scenarios passed.</p>
+<section class="task" aria-labelledby="edit-or-remove-an-unfinished-provider-login"><h2 id="edit-or-remove-an-unfinished-provider-login"><input type="checkbox" disabled data-item="5" aria-label="5. Edit or remove an unfinished provider login">5. Edit or remove an unfinished provider login</h2><p class="status">A populated beta upgrade and three credential scenarios passed. The latest helper test exercises queued cleanup before and after handoff, including an unrelated login and a replacement. Fable is reviewing the final PR #169 head for both retry and management.</p>
 <p><strong>Problem.</strong> An owner who mistyped a name or abandons setup cannot reach
 the reserved login from the Credentials list.</p>
 <h3>Subtasks</h3>
@@ -247,7 +247,7 @@ failed. Exercise the reopened-sheet case after login recovery lands.</li>
 <p><strong>Acceptance.</strong> An owner can copy a runnable vendor command before or after
 Install fails, paste it into Terminal, then finish connecting in Leverage.</p>
 </section>
-<section class="task" aria-labelledby="sign-up-from-the-marketing-homepage"><h2 id="sign-up-from-the-marketing-homepage"><input type="checkbox" disabled data-item="7" aria-label="7. Sign up from the marketing homepage">7. Sign up from the marketing homepage</h2><p class="status">Fable approved the marketing code. Current main contains owner-approved legal pages; the live site still served the older text at the last check. PR #168 now incorporates that approval and stays in draft pending publication and mailbox evidence.</p>
+<section class="task" aria-labelledby="sign-up-from-the-marketing-homepage"><h2 id="sign-up-from-the-marketing-homepage"><input type="checkbox" disabled data-item="7" aria-label="7. Sign up from the marketing homepage">7. Sign up from the marketing homepage</h2><p class="status">The approved Terms and Privacy pages are live on both website hostnames. Fable approved the code in PR #168. The support-mailbox receipt-and-reply check remains open before publication.</p>
 <p><strong>Problem.</strong> The homepage has a beta access request and a conditional
 download. Neither creates the visitor's hosted Leverage account.</p>
 <h3>Subtasks</h3>
