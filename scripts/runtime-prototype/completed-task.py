@@ -25,6 +25,14 @@ def snapshot(root):
     page = read("tasks/" + task["id"])
     if task != page["task"] or task["state"] != "done":
         raise ValueError("Task board and task page must show the same completed task")
+    if task["title"] != "End-to-end core loop":
+        raise ValueError("Unexpected task title")
+    if not all(isinstance(page[key], list) for key in ("criteria", "reviews", "events")):
+        raise ValueError("Expected collections in the task page")
+    if [row["kind"] for row in page["criteria"]] != ["build", "build", "review"]:
+        raise ValueError("Expected two build criteria and the independent review criterion")
+    if [row["verdict"] for row in page["reviews"]] != ["failed", "passed"]:
+        raise ValueError("Expected one failed review followed by a passing review")
     events = page["events"]
     if sum(event["type"] == "task.done" for event in events) != 1:
         raise ValueError("Expected exactly one task.done event")
