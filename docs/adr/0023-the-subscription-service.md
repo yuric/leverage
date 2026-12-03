@@ -340,6 +340,10 @@ answer of `GET /subscription/plans`, is
 
 ## Addendum: renewal, revocation and billing history
 
+This addendum supersedes the earlier restriction on resuming a scheduled
+cancellation and the original admin grid layout. Admin Settings now
+groups its feature controls by plan.
+
 The [subscription changes](../admin/subscription-changes.md) use reviewed
 operations in the hosted account database. A confirmation binds the user,
 environment, subscription, prices, effective time and displayed amounts.

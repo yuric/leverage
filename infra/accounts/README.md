@@ -85,6 +85,9 @@ installation, inspect replacements before updating any stateful resource.
    described below. Roll back the services to their previous digest if health
    fails. A database change incompatible with the previous version needs its
    own migration and rollback plan.
+10. For the subscription lifecycle upgrade, once the billing-enabled web
+    service is stable on the migrated image, run the one-time
+    [billing history import](#billing-history) and check its exit status.
 
 ## Alarms
 
@@ -144,9 +147,17 @@ Sign in to the web account, then open `/admin`.
 
 ## Billing history
 
-The web container’s `bin/rails billing:backfill_history` imports dated
-evidence from each bound customer in the configured Stripe environment.
-It can be rerun after interruption. Earlier records with no provable
+From the repository root, run the import on the deployed web task:
+
+```sh
+infra/accounts/run-job.sh backfill-billing-history
+```
+
+It imports dated evidence for each bound customer in the configured Stripe
+environment. A failed customer leaves the others eligible. The job reports
+failure counts and exits nonzero if any failed. Check the web task logs,
+resolve the reported error class, and rerun the same command. Confirmed
+evidence is deduplicated across runs. Earlier records with no provable
 actor or transition remain identified as such.
 
 ## Retry pending Stripe emails

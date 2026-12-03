@@ -26,7 +26,7 @@ struct SubscriptionContent: View {
                 }
                 if let status = model.restrictedStatus {
                     Text(verbatim: status).font(.headline)
-                    Text("Contact support to review this subscription.")
+                    Text(SubscriptionCopy.reviewSupport.text)
                     Button(SubscriptionCopy.updatePaymentMethod.text) { Task { await model.updatePaymentMethod() } }
                     SubscriptionReceiptsSection(model: model)
                 } else {
@@ -282,7 +282,7 @@ private struct SubscriptionDetailsSection: View {
                 Text(verbatim: details.planLine).fontWeight(.semibold)
                 Spacer()
                 if model.subscription.snapshot.management?.condition == "ending" {
-                    Button("Resume subscription") { Task { await model.review(.resume) } }
+                    Button(SubscriptionCopy.resumeSubscription.text) { Task { await model.review(.resume) } }
                         .disabled(model.isWorking)
                 }
                 if details.canChangePlan {
@@ -415,15 +415,17 @@ private struct SubscriptionReceiptsSection: View {
                 let amount = SubscriptionCopy.money(cents: settlement.amountCents, currency: settlement.currency, clock: clock)
                 let status = settlement.status.replacingOccurrences(of: "_", with: " ")
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Refund · \(status.capitalized)").fontWeight(.semibold)
+                    Text(verbatim: SubscriptionCopy.refundStatus.filled(["status": status.capitalized])).fontWeight(.semibold)
                     Text(verbatim: SubscriptionCopy.date(settlement.revokedOn, clock: clock))
                     if settlement.amountVerified == false {
-                        Text("Amount needs verification.")
+                        Text(SubscriptionCopy.amountUnverified.text)
                     } else {
-                        Text("\(amount) · \(settlement.destination)")
+                        Text(verbatim: SubscriptionCopy.refundDestination.filled(["amount": amount, "destination": settlement.destination]))
                     }
-                    if let adjustment = settlement.adjustmentCents {
-                        Text("Invoice adjustment: \(SubscriptionCopy.money(cents: adjustment, currency: settlement.currency, clock: clock))")
+                    if settlement.amountVerified != false, let adjustment = settlement.adjustmentCents {
+                        Text(verbatim: SubscriptionCopy.invoiceAdjustment.filled([
+                            "amount": SubscriptionCopy.money(cents: adjustment, currency: settlement.currency, clock: clock)
+                        ]))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -609,13 +611,15 @@ struct SubscriptionSheet: View {
         let price = SubscriptionCopy.recurring(terms.amountCents, terms.currency, terms.interval, terms.intervalCount, clock: clock)
         let name = plans.name(for: terms.plan)
         return VStack(alignment: .leading, spacing: 10) {
-            title(terms.action == .resume ? "Resume subscription" : "Confirm plan change")
-            note("\(name), \(price). Effective \(SubscriptionCopy.date(terms.effectiveAt, clock: clock)).")
+            title(terms.action == .resume ? SubscriptionCopy.resumeSubscription.text : SubscriptionCopy.confirmPlan.text)
+            note(SubscriptionCopy.reviewPrice.filled([
+                "plan": name, "price": price, "date": SubscriptionCopy.date(terms.effectiveAt, clock: clock)
+            ]))
             if terms.restartsRenewal {
-                note("Automatic renewal restarts. Your next billing date is \(SubscriptionCopy.date(terms.periodEndsAt, clock: clock)).")
+                note(SubscriptionCopy.renewsAgain.filled(["date": SubscriptionCopy.date(terms.periodEndsAt, clock: clock)]))
             }
             let adjustment = SubscriptionCopy.money(cents: terms.adjustmentCents, currency: terms.currency, clock: clock)
-            note("Estimated adjustment on your next invoice: \(adjustment).")
+            note(SubscriptionCopy.estimatedAdjustment.filled(["amount": adjustment]))
         }
     }
 
@@ -658,8 +662,8 @@ struct SubscriptionSheet: View {
                 Button(SubscriptionCopy.cancelSubscription.text, role: .destructive) { Task { await model.confirmReview() } }
                     .disabled(model.isWorking)
             case .review(let terms):
-                Button("Back") { model.dismiss() }.keyboardShortcut(.cancelAction)
-                Button(terms.restartsRenewal ? "Confirm and restart renewal" : "Confirm plan change") {
+                Button(SubscriptionCopy.back.text) { model.dismiss() }.keyboardShortcut(.cancelAction)
+                Button(terms.restartsRenewal ? SubscriptionCopy.confirmRenewal.text : SubscriptionCopy.confirmPlan.text) {
                     Task { await model.confirmReview() }
                 }
                 .buttonStyle(PrimaryButtonStyle())

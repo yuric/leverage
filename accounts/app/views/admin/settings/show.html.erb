@@ -37,7 +37,8 @@
                   <use href="#feature-glyph-<%= entry.key %>"></use>
                 </svg>
                 <span><span class="visually-hidden">On: <%= column[:name] %>, </span><%= entry.name %></span>
-                <%= check_box_tag "#{name}[enabled]", "1", cell[:enabled], id: "#{dom}_enabled", role: "switch" %>
+                <%= check_box_tag "#{name}[enabled]", "1", cell[:enabled], id: "#{dom}_enabled", role: "switch",
+                  aria: entry.counted? ? {} : admin_field_validity(error_field(column, entry)) %>
               </label>
               <% if entry.counted? %>
                 <%= label_tag "#{dom}_limit", "Number for #{column[:name]}, #{entry.name} (blank is unlimited)", class: "visually-hidden" %>

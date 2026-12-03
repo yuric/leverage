@@ -1,5 +1,5 @@
 module Billing
-  # Use Stripe's cancel-now preview for discounts, taxes, and rounding.
+  # Preview removal of the current quantity for discounts, taxes and rounding.
   # Reconstruct funding only from the invoice for this service period.
   class RevocationQuote
     class Review < StandardError; end
@@ -44,16 +44,30 @@ module Billing
       invoices = subscription_invoices
       open = invoices.select { |inv| %w[draft open uncollectible].include?(inv.status) }
       terms.merge!("pending_items" => pending.index_by(&:id).transform_values { |i| [i.amount, i.currency, i.proration] },
-        "open_invoices" => open.map(&:id).sort)
+        "open_invoices" => open.index_by(&:id).transform_values { |inv| invoice_terms(inv) })
+      # On Endive, cancel_now ignores proration_date. A read-only preview
+      # reducing this item to zero actually prices the unused quantity at
+      # the reviewed second, including when renewal is already off.
+      unless item.quantity.is_a?(Integer) && item.quantity.positive? && item.price.recurring&.usage_type != "metered"
+        raise Review, "Review the subscription’s metered or unverified quantity."
+      end
       preview = api.invoices.create_preview(customer: customer_id, subscription: subscription.id,
-        subscription_details: { cancel_now: true, proration_behavior: "create_prorations", proration_date: at,
-          # Endive requires items or trial_end when proration_date is set.
-          # Restate the existing item without changing its price or quantity.
-          items: [{ id: item.id, price: item.price.id, quantity: item.quantity }.compact] })
+        subscription_details: { items: [{ id: item.id, quantity: 0 }], proration_behavior: "create_prorations", proration_date: at })
       raise Review, "The preview uses another currency." unless preview.currency == currency
       lines = invoice_lines(preview).select { |line| belongs?(line) }
+      # A renewing subscription also previews the next term at zero units.
+      # Ignore only this empty next-period row. Every current-period
+      # proration, including all pending plan changes, stays in the quote.
+      lines.reject! do |line|
+        parent = details(line)
+        !parent.proration && parent.subscription_item == item.id && line[:quantity] == 0 &&
+          line.period&.start == item.current_period_end && net(line).zero?
+      end
       pending_ids = pending.map(&:id)
       quoted_ids = lines.filter_map { |line| details(line)&.invoice_item }
+      if lines.none? { |line| !pending_ids.include?(details(line)&.invoice_item) } && subscription.status != "trialing"
+        raise Review, "Stripe did not identify the unused service on the cancellation preview."
+      end
       unless (pending_ids - quoted_ids).empty? && lines.all? { |line| details(line)&.proration }
         raise Review, "Review the subscription’s unbilled invoice items before settlement."
       end
@@ -63,11 +77,15 @@ module Billing
       current = invoices.select do |inv|
         next false unless %w[paid open draft uncollectible].include?(inv.status)
         invoice_lines(inv).any? do |line|
-          belongs?(line) && !details(line).proration && line.period&.end == item.current_period_end &&
+          base_charge = !details(line)&.proration || (inv.billing_reason == "subscription_create" && line.amount.to_i.positive?)
+          belongs?(line) && base_charge && line.period&.end == item.current_period_end &&
             (!item.current_period_start || line.period.start == item.current_period_start)
         end
       end
-      open.each { |inv| verify_invoice!(inv) }
+      open.each do |inv|
+        verify_invoice!(inv)
+        raise Review, "Review the partially paid invoice before settlement." if inv.amount_paid.to_i.positive?
+      end
       if eligible.zero?
         terms.merge(empty_funding, "eligible_cents" => 0)
       elsif current.one?
@@ -89,14 +107,18 @@ module Billing
       else
         raise Review, "Stripe must identify the invoice that funded this service period."
       end
+    rescue Stripe::PermissionError
+      raise unless terms&.key?("pending_items")
+      terms.merge(empty_funding, "destination" => "Needs review",
+        "review_problem" => "The Stripe key cannot verify the original invoice or payment. Check its restricted permissions.")
     rescue Review => error
       raise unless terms&.key?("pending_items")
-      terms.merge(empty_funding, "destination" => "Needs review", "review_problem" => error.message)
+      terms.merge(empty_funding, "destination" => "Needs review", "review_problem" => error.message, "charge_id" => @charge_id)
     end
 
     # Called again after cancellation. The original unused amount is fixed
     # at revocation. New refunds, payments and disputes still change funding.
-    def funding(invoice, eligible)
+    def funding(invoice, eligible, excluding_note: nil)
       verify_invoice!(invoice)
       base = empty_funding.merge("invoice_id" => invoice.id)
       return base.merge("waiting_for_payment" => true) unless invoice.status == "paid"
@@ -111,14 +133,16 @@ module Billing
         raise Review, "Review the invoice’s partial payments or multiple payment sources."
       end
       charge = payments.first && original_charge(payments.first, invoice)
-      if charge && (charge.disputed || charge.amount_captured != cash || charge.currency != currency ||
+      @charge_id = charge&.id
+      check_disputes!(charge) if charge
+      if charge && (charge.amount_captured != cash || charge.currency != currency ||
           stripe_id(charge.customer) != customer_id || !charge.paid)
         raise Review, "Review the original payment and any dispute in Stripe."
       end
 
       refunds = charge ? all(api.refunds.list(charge: charge.id, limit: 100)) : []
       refunds.reject! { |r| %w[failed canceled].include?(r.status) }
-      notes = all(api.credit_notes.list(invoice: invoice.id, limit: 100)).reject { |n| n.status == "void" }
+      notes = all(api.credit_notes.list(invoice: invoice.id, limit: 100)).reject { |n| n.status == "void" || n.id == excluding_note }
       linked = notes.flat_map { |n| Array(n.refunds).map { |r| stripe_id(r.refund) } }
       prior_cash = refunds.sum(&:amount)
       if charge && prior_cash < charge.amount_refunded.to_i
@@ -143,6 +167,19 @@ module Billing
       base.merge("amount_cents" => amount, "cash_cents" => cash_return, "balance_cents" => balance_return,
         "charge_id" => charge&.id, "destination" => destination.presence&.join(" and ") || "No refund",
         "previous_cents" => prior)
+    end
+
+    def check_disputes!(charge)
+      return unless charge.disputed
+      disputes = all(api.disputes.list(charge: charge.id, limit: 100))
+      unless disputes.any? && disputes.all? { |d| d.charge == charge.id && %w[won warning_closed prevented].include?(d.status) }
+        raise Review, "Review the original payment dispute in Stripe before continuing."
+      end
+    end
+
+    def invoice_terms(invoice)
+      { "amount_due" => invoice.amount_due, "paid" => invoice.amount_paid, "remaining" => invoice.amount_remaining,
+        "currency" => invoice.currency, "status" => invoice.status }
     end
 
     def pending_items
@@ -172,6 +209,7 @@ module Billing
 
     def invoice_lines(invoice)
       @lines ||= {}
+      raise Review, "Stripe did not provide the invoice lines." unless invoice.lines&.data
       @lines[invoice.id] ||= if invoice.lines.has_more
         all(api.invoices.line_items.list(invoice.id, limit: 100))
       else

@@ -2,7 +2,13 @@
 <%= render "breadcrumbs", user: @user, profile: false %>
 <section class="admin-panel confirmation-panel">
   <h1>Review <%= @user.display_name %>’s subscription</h1>
-  <% if @quote %>
+  <% if @prepare_review %>
+    <%= form_with url: change_plan_admin_user_path(@user), method: :post do |form| %>
+      <%= form.hidden_field :plan, value: @plan %>
+      <%= form.button(@plan == "none" ? "Review cancellation" : "Review change to #{@plan_name}", class: "button-primary") %>
+      <%= link_to "Cancel", plans_admin_user_path(@user), class: "button" %>
+    <% end %>
+  <% elsif @quote %>
     <% action = @quote.fetch("action") %>
     <% end_date = admin_billing_date(Time.zone.parse(@quote.fetch("period_ends_at"))) %>
     <% if action == "cancel" %>

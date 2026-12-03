@@ -160,4 +160,29 @@ class SubscriptionRenewalTest < ActionDispatch::IntegrationTest
   ensure
     ENV["BILLING_PURCHASE_ACCOUNTS"] = previous
   end
+
+  test "a multipage preview counts just the proposed change even when pending adjustments share its second" do
+    stub_stripe(:get, "/subscriptions/sub_test_1", remote)
+    target = remote(plan: "pro")[:items][:data].first[:price]
+    stub_stripe(:get, "/prices/price_test_pro", target.merge(active: true))
+    listed = stub_stripe(:get, "/invoiceitems", { object: "list", data: [{ id: "ii_existing" }], has_more: false })
+    date = nil
+    stub_stripe(:post, "/invoices/create_preview") do |req|
+      date = stripe_form(req).dig("subscription_details", "proration_date").to_i
+      preview_object.merge(lines: { data: [], has_more: true })
+    end
+    pages = stub_stripe(:get, "/invoices/upcoming_in_test_1/lines") do |req|
+      cursor = Rack::Utils.parse_query(req.uri.query)["starting_after"]
+      amount, pending = cursor ? [450, "ii_proposed"] : [-200, "ii_existing"]
+      { object: "list", url: "/v1/invoices/upcoming_in_test_1/lines", has_more: cursor.nil?, data: [
+        { id: cursor ? "il_proposed" : "il_old", object: "line_item", amount: amount, currency: "usd", period: { start: date },
+          parent: { subscription_item_details: { subscription_item: "si_test_1", proration: true, invoice_item: pending } } }
+      ] }
+    end
+    request_change "review", { operation: "switch", plan: "pro" }
+    assert_response :success
+    assert_equal 450, response.parsed_body.dig("review", "adjustment_cents")
+    assert_requested pages, times: 2
+    assert_requested listed, times: 1
+  end
 end

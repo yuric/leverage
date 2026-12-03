@@ -1,4 +1,5 @@
 require "test_helper"
+require "rake"
 require_relative "../support/admin_browser"
 
 class AdminBillingHistoryTest < ActionDispatch::IntegrationTest
@@ -68,6 +69,17 @@ class AdminBillingHistoryTest < ActionDispatch::IntegrationTest
     @customer.destroy!
     assert_empty BillingActivity.where(user_id: @customer.id)
   end
+  test "two cancellation requests in one second remain distinct across a resume and backfill" do
+    Billing::Sync.apply!(remote)
+    ending = remote(cancel_at_period_end: true)
+    ending[:canceled_at] = Time.current.to_i
+    Billing::Sync.apply!(ending, actor: "admin", actor_id: @operator.id, source: "first-cancel")
+    Billing::Sync.apply!(remote, actor: "customer", actor_id: @customer.id, source: "resume")
+    Billing::Sync.apply!(ending, actor: "customer", actor_id: @customer.id, source: "second-cancel")
+    Billing::History.milestones!(@customer, ending)
+    assert_equal %w[admin customer], BillingActivity.where(kind: "cancellation_requested").order(:id).pluck(:actor)
+  end
+
   test "a delayed signed change records the historical plans without reversing today's snapshot" do
     Billing::Sync.apply!(remote(plan: "starter"))
     historical = remote(plan: "pro").to_hash
@@ -104,6 +116,61 @@ class AdminBillingHistoryTest < ActionDispatch::IntegrationTest
     deliver JSON.generate(payload)
     activity = BillingActivity.find_by!(kind: "resumed")
     assert_equal ["customer", @customer.id, "evt_resumed"], activity.values_at(:actor, :actor_id, :event_id)
+  end
+
+  test "replacing the default card records a method update even when both cards have the same masked details" do
+    sub = subscription_object(created: 1.day.ago, payment_method: nil)
+    sub[:customer][:invoice_settings][:default_payment_method] = card_method
+    stub_stripe(:get, "/subscriptions/sub_test_1", sub)
+    Billing::Sync.apply!(Stripe::Subscription.construct_from(sub))
+    old_method = "pm_old"
+    payload = JSON.parse(event_payload("customer.updated", { id: "cus_test_1", object: "customer",
+      invoice_settings: { default_payment_method: "pm_test_1" } }, id: "evt_method"))
+    payload.fetch("data")["previous_attributes"] = { invoice_settings: { default_payment_method: old_method } }
+    deliver JSON.generate(payload)
+    activity = BillingActivity.find_by!(kind: "payment_method_updated")
+    assert_equal "evt_method", activity.event_id
+    assert_not_includes activity.to_json, old_method
+    assert_not_includes activity.to_json, "pm_test_1"
+  end
+
+  test "invoice continuation stays bound to its customer and shows older invoices" do
+    sign_in(@operator)
+    requests = []
+    stub_stripe(:get, "/invoices") do |request|
+      query = Rack::Utils.parse_query(request.uri.query)
+      requests << query
+      assert_equal "cus_test_1", query["customer"]
+      after = query["starting_after"]
+      { object: "list", has_more: after.nil?, data: [paid_invoice(after ? "in_prev" : "in_first")] }
+    end
+    get @path
+    older = css_select("a").find { |a| a.text == "Older invoices" }["href"]
+    get older
+    assert_response :success
+    assert_select "a[href*=in_prev]", text: "Receipt"
+    other = account("unrelated@example.test")
+    StripeCustomer.create!(user: other, livemode: false, customer_id: "cus_unrelated")
+    get older.sub(@customer.id, other.id)
+    assert_response :bad_request
+    assert_equal [nil, "in_first"], requests.pluck("starting_after")
+  end
+
+  test "the rollout job continues after a customer error and exits unsuccessfully without disclosing Stripe data" do
+    Rails.application.load_tasks unless Rake::Task.task_defined?("billing:backfill_history")
+    later = account("later@example.test")
+    StripeCustomer.create!(user: later, livemode: false, customer_id: "cus_later")
+    stub_stripe(:get, "/subscriptions", { error: { type: "api_error", message: "private-customer-note" } }, status: 400)
+    stub_request(:get, %r{https://api.stripe.com/v1/subscriptions\?}).with(query: hash_including("customer" => "cus_later"))
+      .to_return(stripe_json({ object: "list", data: [subscription_object("sub_later").merge(customer: "cus_later")], has_more: false }))
+    stub_stripe(:get, "/invoices", { object: "list", has_more: false, data: [] })
+    out, err = capture_io do
+      result = assert_raises(SystemExit) { Rake::Task["billing:backfill_history"].execute }
+      refute result.success?
+    end
+    assert BillingActivity.exists?(user: later, kind: "started", subscription_id: "sub_later")
+    assert_match(/1.*failed/i, err)
+    refute_match(/private-customer-note|cus_test_1|subscriber@example/, out + err)
   end
 
   test "customer-only backfill traverses every page and its second run leaves one record per fact" do

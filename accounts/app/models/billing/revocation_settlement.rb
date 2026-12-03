@@ -5,20 +5,28 @@ module Billing
   class RevocationSettlement
     Review = RevocationQuote::Review
 
+    attr_reader :evidence
+
     def initialize(operation)
       @op = operation
+      @evidence = {}
       @api = Billing.settlement_client.v1
     end
 
     def run
       return unless @op.livemode == Billing.livemode?
       cancel! unless @op.revoked_at
-      return if @op.destroyed? || !@op.reload.revoked_at
+      return unless @op.reload.revoked_at
 
       remote = @api.subscriptions.retrieve(@op.subscription_id)
       reader = RevocationQuote.new(remote, @op.customer_id)
       @op.with_lock { settle_items!(reader) }
-      @op.with_lock { settle_payment!(reader) }
+      @op.class.transaction do
+        # Deletion nullifies the operation's user and deletes its history.
+        # Take locks in the same order before writing a new history entry.
+        User.lock.find_by(id: @op.user_id) if @op.user_id
+        @op.with_lock { settle_payment!(reader) }
+      end
     end
 
     private
@@ -26,21 +34,26 @@ module Billing
     def cancel!
       # Plan changes also lock the account. Confirm the reviewed terms
       # immediately before the cancellation, including the source of funds.
-      user = @op.user
-      action = lambda do
+      @op.class.transaction do
+        User.lock.find_by(id: @op.user_id) if @op.user_id
         @op.with_lock do
           next if @op.revoked_at
           remote = @api.subscriptions.retrieve(@op.subscription_id, { expand: Sync::EXPAND })
           reader = RevocationQuote.new(remote, @op.customer_id)
           if remote.status == "canceled"
             unless remote.cancellation_details&.comment == @op.id
-              raise Review, "This subscription ended outside the confirmed revocation. Review it in Stripe."
+              # Stripe ended the subscription without our operation marker.
+              # Refresh access and keep ambiguous money for support; once
+              # no item can spill into Checkout, let the owner subscribe.
+              Sync.apply!(remote)
+              clear = reader.pending_items.empty? && reader.subscription_invoices.none? { |inv| %w[draft open].include?(inv.status) }
+              @op.update!(status: "needs_review", cleared_at: clear ? Time.current : nil, available_at: nil,
+                problem: "Stripe reports this subscription already ended without the revocation reference. Review its settlement.")
+              next
             end
           else
             unless @op.reviewed_at >= SubscriptionRevocation::TTL.ago && reader.quote(at: @op.reviewed_at.to_i) == @op.quote
-              # No Stripe write happened. The owner can review new terms.
-              @op.destroy!
-              next
+              raise Review, "The reviewed terms changed or expired. Review the subscription again."
             end
             remote = @api.subscriptions.cancel(@op.subscription_id, { invoice_now: false, prorate: false,
               cancellation_details: { comment: @op.id }, expand: Sync::EXPAND })
@@ -52,7 +65,6 @@ module Billing
           @op.record_activity("revoked")
         end
       end
-      user ? user.with_lock(&action) : action.call
     end
 
     def settle_items!(reader)
@@ -60,7 +72,7 @@ module Billing
         if reader.pending_items.empty? && reader.subscription_invoices.none? { |inv| %w[draft open].include?(inv.status) }
           @op.update!(cleared_at: Time.current) unless @op.cleared_at
         end
-        raise Review, @op.quote["review_problem"]
+        return
       end
       pending = reader.pending_items
       if pending.any? { |item| @op.quote.fetch("pending_items")[item.id] != [item.amount, item.currency, item.proration] }
@@ -70,9 +82,17 @@ module Billing
       open = invoices.select { |invoice| %w[draft open uncollectible].include?(invoice.status) }
       open.each do |invoice|
         reader.verify_invoice!(invoice)
-        unless @op.quote.fetch("open_invoices").include?(invoice.id)
-          raise Review, "A new open invoice appeared. Review it before settlement."
+        reviewed = @op.quote.fetch("open_invoices")[invoice.id]
+        actual = reader.invoice_terms(invoice)
+        unless reviewed && reviewed.except("status") == actual.except("status") &&
+            (reviewed["status"] == actual["status"] || [reviewed["status"], actual["status"]] == %w[draft open])
+          raise Review, "An open invoice changed. Review it before settlement."
         end
+      end
+      if !@op.cleared_at && (pending.any? || open.any?) && @op.quote["invoice_id"]
+        source = invoices.find { |invoice| invoice.id == @op.quote["invoice_id"] }
+        raise Review, "The source invoice is missing." unless source
+        verify_funding!(reader, source) if source.status == "paid"
       end
       pending.each { |item| @api.invoice_items.delete(item.id) }
       open.each do |invoice|
@@ -102,7 +122,7 @@ module Billing
         next true unless payment.payment.type == "payment_intent"
         id = payment.payment.payment_intent
         intent = @api.payment_intents.retrieve(id)
-        %w[processing succeeded requires_capture].include?(intent.status)
+        %w[processing succeeded requires_capture requires_action requires_confirmation].include?(intent.status)
       end
     end
 
@@ -120,30 +140,36 @@ module Billing
         note.metadata[:leverage_revocation] == @op.id
       end
       raise Review, "Stripe has multiple matching credit notes. Review them before continuing." if notes.size > 1
-      return verify_note!(notes.first) if notes.one?
+      return verify_note!(notes.first, reader) if notes.one?
       raise Review, "The recorded credit note is missing in Stripe." if @op.credit_note_id
       unless invoice.status == "paid"
         return finish if %w[void uncollectible].include?(invoice.status) && q["waiting_for_payment"]
         return pending("The invoice has not settled.")
       end
-      current = reader.funding(invoice, q.fetch("eligible_cents"))
-      if !current.all? { |field, value| q[field] == value }
-        raise Review, "The payment, destination or refundable amount changed. Review the settlement again."
-      end
+      verify_funding!(reader, invoice)
       return finish if q.fetch("amount_cents").zero?
       params = { invoice: invoice.id, amount: q.fetch("amount_cents"), reason: "order_change",
         metadata: { leverage_revocation: @op.id } }
       params[:refund_amount] = q.fetch("cash_cents") if q.fetch("cash_cents").positive?
       params[:credit_amount] = q.fetch("balance_cents") if q.fetch("balance_cents").positive?
-      verify_note!(@api.credit_notes.create(params, key("credit-note")))
+      verify_note!(@api.credit_notes.create(params, key("credit-note")), reader)
     end
 
-    def verify_note!(note)
+    def verify_funding!(reader, invoice, excluding_note: nil)
+      q = @op.quote
+      current = reader.funding(invoice, q.fetch("eligible_cents"), excluding_note: excluding_note)
+      unless current.all? { |field, value| q[field] == value }
+        raise Review, "The payment, destination or refundable amount changed. Review the settlement again."
+      end
+    end
+
+    def verify_note!(note, reader)
       q = @op.quote
       unless note.status == "issued" && note.amount == q.fetch("amount_cents") && note.currency == q.fetch("currency") &&
           note.invoice == q.fetch("invoice_id") && note.metadata[:leverage_revocation] == @op.id
         raise Review, "Review the credit note amount or status in Stripe."
       end
+      evidence[:credit_note_id] = note.id
       @op.update!(credit_note_id: note.id)
       if q.fetch("balance_cents").positive?
         transaction = @api.customers.balance_transactions.retrieve(@op.customer_id, note.customer_balance_transaction)
@@ -155,10 +181,17 @@ module Billing
       raise Review, "Stripe did not identify a single original refund." unless Array(note.refunds).one?
       refund_id = note.refunds.first.refund
       refund = @api.refunds.retrieve(refund_id)
-      unless refund.charge == q["charge_id"] && refund.amount == q.fetch("cash_cents") && refund.currency == q.fetch("currency")
-        raise Review, "The refund destination or amount needs review in Stripe."
+      verify_refund!(refund)
+      if q["retry_from"]
+        unless %w[failed canceled].include?(refund.status)
+          raise Review, "The original refund may have succeeded. Review its outcome before retrying."
+        end
+        refund = replacement_refund!(reader, note)
+        verify_refund!(refund)
       end
+      evidence[:refund_id] = refund.id
       @op.update!(refund_id: refund.id)
+      reader.check_disputes!(@api.charges.retrieve(refund.charge))
       case refund.status
       when "succeeded" then finish
       when "failed", "canceled"
@@ -166,6 +199,33 @@ module Billing
         @op.record_activity("refund_failed")
       else pending("Stripe is processing the refund.")
       end
+    end
+
+    def verify_refund!(refund)
+      q = @op.quote
+      unless refund.charge == q["charge_id"] && refund.amount == q.fetch("cash_cents") && refund.currency == q.fetch("currency")
+        raise Review, "The refund destination or amount needs review in Stripe."
+      end
+    end
+
+    # Keep the original credit note (its balance credit is final). A
+    # separately approved retry moves only failed cash, to the same charge.
+    # The predecessor identifies the retry after Stripe forgets its key.
+    def replacement_refund!(reader, note)
+      q = @op.quote
+      prior = q.fetch("retry_from")
+      replacements = @api.refunds.list(charge: q.fetch("charge_id"), limit: 100).auto_paging_each.select do |r|
+        r.metadata&.[](:leverage_revocation) == @op.id && r.metadata[:replaces_refund] == prior
+      end
+      raise Review, "Several replacement refunds need review." if replacements.many?
+      return replacements.first if replacements.one?
+
+      failed = @api.refunds.retrieve(prior)
+      verify_refund!(failed)
+      raise Review, "The previous refund has not failed." unless %w[failed canceled].include?(failed.status)
+      verify_funding!(reader, @api.invoices.retrieve(note.invoice), excluding_note: note.id)
+      @api.refunds.create({ charge: q.fetch("charge_id"), amount: q.fetch("cash_cents"),
+        metadata: { leverage_revocation: @op.id, credit_note: note.id, replaces_refund: prior } }, key("replace-#{prior}"))
     end
 
     def key(step) = { idempotency_key: "revocation-#{@op.id}-#{step}" }

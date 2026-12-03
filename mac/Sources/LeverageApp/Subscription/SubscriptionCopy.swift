@@ -27,6 +27,9 @@ enum SubscriptionCopy: OwnerFacingCopy {
     case receipts, readingReceipts, noReceipts, receiptsNote, viewReceipts, paid, view
     case cancelSubscription, keepSubscription, cancelTitle
     case changePlanTitle, changePlanNote, yourPlan
+    case reviewSupport, resumeSubscription, back, confirmRenewal, confirmPlan
+    case refundStatus, amountUnverified, refundDestination, invoiceAdjustment
+    case reviewPrice, renewsAgain, estimatedAdjustment
     case bannerHeading
     // Failures
     case notSetUp, stripeFailed, unreachable, signedOut, alreadySubscribed, nothingToManage, invalidResponse, reviewUnavailable
@@ -94,6 +97,18 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .changePlanTitle: "Change plan"
         case .changePlanNote: "The difference in price is added to or taken off your next payment."
         case .yourPlan: "Your plan"
+        case .reviewSupport: "Contact support to review this subscription."
+        case .resumeSubscription: "Resume subscription"
+        case .back: "Back"
+        case .confirmRenewal: "Confirm and restart renewal"
+        case .confirmPlan: "Confirm plan change"
+        case .refundStatus: "Refund · {status}"
+        case .amountUnverified: "Amount needs verification."
+        case .refundDestination: "{amount} · {destination}"
+        case .invoiceAdjustment: "Invoice adjustment: {amount}"
+        case .reviewPrice: "{plan}, {price}. Effective {date}."
+        case .renewsAgain: "Automatic renewal restarts. Your next billing date is {date}."
+        case .estimatedAdjustment: "Estimated adjustment on your next invoice: {amount}."
         case .bannerHeading: "Your subscription payment didn't go through."
         case .notSetUp: "Subscriptions aren't available yet. Everything in Leverage keeps working without one."
         case .stripeFailed: "Stripe could not be reached. Try again."

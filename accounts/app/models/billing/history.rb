@@ -9,8 +9,7 @@ module Billing
           actor: signup ? "customer" : "unknown", actor_id: signup && user.id, plan: signup&.plan,
           event_id: (event&.id if signup || event&.type == "customer.subscription.created"))
         if remote[:canceled_at] && (remote.cancel_at_period_end || remote.cancel_at || remote[:canceled_at] != remote.ended_at)
-          BillingActivity.record!(**facts, kind: "cancellation_requested", source: "cancel:#{remote[:canceled_at]}",
-            occurred_at: at(remote[:canceled_at]))
+          BillingActivity.cancellation!(**facts, occurred_at: at(remote[:canceled_at]))
         end
         if remote.ended_at
           BillingActivity.record!(**facts, kind: "ended", source: "end", occurred_at: at(remote.ended_at),
@@ -22,6 +21,16 @@ module Billing
       # evidence of an earlier transition, even if newer changes arrived
       # first. The Stripe request key joins the webhook to a local operation.
       def subscription_event!(user, event, remote)
+        if event&.type == "customer.updated"
+          settings = event.data[:previous_attributes]&.[](:invoice_settings)
+          if settings&.to_hash&.key?(:default_payment_method) && event.data.object.id == object_id_of(remote.customer) &&
+              event.created >= remote.created && (!remote.ended_at || event.created <= remote.ended_at) &&
+              !remote.default_payment_method && settings[:default_payment_method] != event.data.object[:invoice_settings]&.[](:default_payment_method)
+            BillingActivity.record!(user: user, subscription_id: remote.id, source: event.id, event_id: event.id,
+              occurred_at: at(event.created), kind: "payment_method_updated")
+            return true
+          end
+        end
         return false unless event&.type == "customer.subscription.updated" && event.data[:previous_attributes]
         object = event.data.object
         return false unless object.id == remote.id && object_id_of(object[:customer]) == object_id_of(remote.customer)
@@ -43,12 +52,7 @@ module Billing
             changed.fetch(:cancel_at, object[:cancel_at])
           is_ending = object[:cancel_at_period_end] || object[:cancel_at]
           if !was_ending && is_ending
-            if object[:canceled_at]
-              BillingActivity.record!(**facts, **actor, kind: "cancellation_requested", source: "cancel:#{object.canceled_at}",
-                occurred_at: at(object.canceled_at))
-            else
-              BillingActivity.record!(**facts, **actor, kind: "cancellation_requested")
-            end
+            BillingActivity.cancellation!(**facts, **actor, occurred_at: at(object[:canceled_at] || event.created))
           elsif was_ending && !is_ending && Subscription::ONGOING.include?(object.status)
             BillingActivity.record!(**facts, **actor, kind: "resumed")
           end
@@ -68,10 +72,7 @@ module Billing
           BillingActivity.record!(**facts, kind: "plan_changed", previous_plan: previous.plan, plan: row.plan)
         end
         if !previous.ending? && row.ending? && !row.ended?
-          if row.cancellation_requested_at
-            cancellation = facts.merge(source: "cancel:#{row.cancellation_requested_at.to_i}", occurred_at: row.cancellation_requested_at)
-          end
-          BillingActivity.record!(**(cancellation || facts), kind: "cancellation_requested")
+          BillingActivity.cancellation!(**facts, occurred_at: row.cancellation_requested_at || facts.fetch(:occurred_at))
         elsif previous.ending? && !row.ending? && row.ongoing?
           BillingActivity.record!(**facts, kind: "resumed")
         end

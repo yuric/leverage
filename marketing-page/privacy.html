@@ -43,7 +43,9 @@
     <p>After an app is taken down, and after your Leverage account is deleted, the hosting service keeps its records of each app, its deploys and its name: the app’s address, the account, workspace and task IDs it was deployed from, the image digests, and when it was created, deployed and taken down. An app’s name is never given to another app. The records that let a deploy start expire 30 days after they are issued.</p>
 
     <h2>Payments</h2>
-    <p>Leverage subscriptions are paid through Stripe. Stripe receives your payment details directly; Leverage never sees or stores your card number. The account service keeps your Stripe customer reference, your plan, its status and renewal or payment-due dates. Stripe keeps its own customer, payment, receipt and invoice records under its privacy policy, including after you delete your Leverage account.</p>
+    <p>Leverage subscriptions are paid through Stripe. Stripe receives your payment details directly. The account service keeps your Stripe customer reference, subscription dates and status, and a history of plan changes, invoices and refunds. Admins can use these records and a masked payment method to help with billing. Leverage never stores your full card number. Stripe keeps its own customer, payment, receipt and invoice records under its privacy policy, including after you delete your Leverage account.</p>
+
+    <p>Deleting your account removes its billing activity history. If an admin revoked your subscription, the service keeps the Stripe references, amounts and status it needs to resolve the payment or refund. After account deletion, it removes completed settlement records once they have been inactive for 30 days.</p>
 
     <h2>Retention</h2>
     <p>We keep your account record while you have an account. The service periodically removes expired sessions, grants, and rate-limit records. After deletion, copies of hosted account records may remain in encrypted automated database backups for up to 14 days.</p>

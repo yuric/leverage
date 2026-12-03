@@ -37,7 +37,7 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
   end
 
   def confirmation(plan)
-    get @path, params: { plan: plan }
+    admin_post @path, plan: plan
     assert_response :success
     if plan == "pro" && !Subscription.for(@target).ending?
       assert_select "body", /Pro.*\$49 per month/m
@@ -112,12 +112,25 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
       { path: @path, method: :get })
     subscribe
     approval = confirmation("none")
+    review = SubscriptionReview.sole
+    get change_plan_admin_user_path(@target, plan: "none")
+    assert_response :success
+    assert_select "form[method=post] button", text: "Review cancellation"
+    assert_select "input[name=confirmation]", count: 0
     head change_plan_admin_user_path(@target, plan: "none")
     assert_response :success
+    assert_equal review.id, SubscriptionReview.sole.id
+    post @path, params: { plan: "none" }
+    assert_response :unprocessable_entity
+    assert_equal review.id, SubscriptionReview.sole.id
     admin_patch change_plan_admin_user_path(@target, confirmation: approval), plan: "none"
     assert_response :unprocessable_entity
     assert_empty AdminChange.where(field: "plan")
     refute Subscription.for(@target).ending?
+    stub_stripe(:post, "/subscriptions/sub_test_1") { @remote = remote(ending: true) }
+    admin_patch @path, plan: "none", confirmation: approval
+    assert_response :redirect
+    assert Subscription.for(@target).ending?
   end
 
   # An independent connection must see the committed audit and be able to

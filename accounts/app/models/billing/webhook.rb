@@ -11,6 +11,10 @@ module Billing
       credit_note.created credit_note.updated credit_note.voided
     ].freeze
 
+    def self.settlement_event?(type)
+      type.start_with?("refund.", "charge.dispute.", "credit_note.")
+    end
+
     # Returns :handled or :duplicate.
     def self.handle(event)
       ActiveRecord::Base.transaction(requires_new: true) do
@@ -24,7 +28,6 @@ module Billing
 
     def self.dispatch(event)
       object_id = event.data.object.id
-      SubscriptionRevocation.wake(event) if event.type.start_with?("invoice.", "refund.", "charge.dispute.", "credit_note.")
       case event.type
       when /\Acheckout\.session\./ then Sync.checkout_session!(object_id, event: event)
       when /\Acustomer\.subscription\./ then Sync.subscription!(object_id, event: event)
@@ -32,6 +35,7 @@ module Billing
       when "invoice.paid", "invoice.voided" then Sync.invoice!(object_id, event: event)
       when "customer.updated" then Sync.customer!(object_id, event: event)
       end
+      SubscriptionRevocation.wake(event) if event.type.start_with?("invoice.") || settlement_event?(event.type)
     end
     private_class_method :dispatch
   end

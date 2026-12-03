@@ -51,7 +51,7 @@ module Billing
         next unless entry.invoice == invoice.id && entry.status == "paid"
         charge = case entry.payment.type
         when "charge" then entry.payment.charge
-        when "payment_intent" then entry.payment.payment_intent[:latest_charge]
+        when "payment_intent" then entry.payment.payment_intent.latest_charge if entry.payment.payment_intent.respond_to?(:latest_charge)
         end
         next unless charge.respond_to?(:customer) && charge.customer == @customer && charge.currency == invoice.currency
         next unless entry.amount_paid.positive? && entry.amount_paid == charge.amount_captured

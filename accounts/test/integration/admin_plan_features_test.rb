@@ -16,7 +16,8 @@ class AdminPlanFeaturesTest < ActionDispatch::IntegrationTest
     cells = PlanFeature.all.each_with_object({}) do |row, all|
       column = row.plan_key || "none"
       all[column] ||= {}
-      all[column][row.feature] = { "enabled" => row.enabled ? "1" : "0", "limit" => row.max_count.to_s }
+      enabled = row.enabled ? "1" : "0"
+      all[column][row.feature] = { "enabled" => enabled, "limit" => row.max_count.to_s, "original" => "#{enabled}:#{row.max_count}" }
     end
     changes.each do |(column, feature), values|
       cells[column][feature] = cells[column][feature].merge(values.to_h { |key, value| [key.to_s, value.to_s] })
@@ -116,7 +117,7 @@ class AdminPlanFeaturesTest < ActionDispatch::IntegrationTest
   end
 
   test "a number is ignored for a feature that is not counted, and a missing cell is left as it is" do
-    admin_patch "/admin/settings", features: { "plus" => { "agents" => { "enabled" => "1", "limit" => "6" },
+    admin_patch "/admin/settings", features: { "plus" => { "agents" => { "enabled" => "1", "limit" => "6", "original" => "1:8" },
       "chat" => { "enabled" => "1", "limit" => "5" } } }
     assert_redirected_to "/admin/settings"
     assert_equal 6, PlanFeature.find_by!(plan_key: "plus", feature: "agents").max_count
@@ -131,7 +132,7 @@ class AdminPlanFeaturesTest < ActionDispatch::IntegrationTest
     assert_select "input[name='features[plus][agents][enabled]'][checked]"
     admin_patch "/admin/settings", features: { "plus" => { "agents" => { "enabled" => "1", "limit" => "" } } }
     assert_empty feature_changes
-    admin_patch "/admin/settings", features: { "plus" => { "agents" => { "enabled" => "1", "limit" => "2" } } }
+    admin_patch "/admin/settings", features: { "plus" => { "agents" => { "enabled" => "1", "limit" => "2", "original" => "1:" } } }
     assert_equal 2, PlanFeature.find_by!(plan_key: "plus", feature: "agents").max_count
     assert_equal [[nil, "feature_agents@plus"]], feature_changes
   end

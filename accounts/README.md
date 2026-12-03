@@ -105,7 +105,7 @@ The profile change or account deletion still succeeds.
 | GET, PATCH | `/admin/users/:id` | Read or save the profile. Saving a password ends the account’s sessions. |
 | GET | `/admin/users/:id/edit` | Open the profile editor. |
 | GET, PUT, DELETE | `/admin/users/:id/image` | Read, upload or remove the profile image. |
-| GET, PATCH | `/admin/users/:id/change_plan` | Review the price and confirm a subscription change. |
+| GET, POST, PATCH | `/admin/users/:id/change_plan` | Open the review form, issue a quote with POST and confirm the subscription change with PATCH. |
 | GET, PATCH | `/admin/users/:id/lock` | Review and confirm Lock. |
 | PATCH | `/admin/users/:id/unlock` | Restore access. |
 | GET | `/admin/users/:id/confirm_delete` | Open the email confirmation for Delete. |

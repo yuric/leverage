@@ -98,11 +98,23 @@ module Billing
         changes = { items: [{ id: item.id, price: target.id }], proration_date: at, proration_behavior: "create_prorations" }
         changes[:cancel_at_period_end] = false if action == "switch"
         preview = Billing.client.v1.invoices.create_preview({ customer: stripe_customer_id(remote), subscription: remote.id, subscription_details: changes })
-        return unless preview.currency == target.currency && preview[:lines] && !preview.lines.has_more
+        return unless preview.currency == target.currency && preview[:lines] && preview.customer == stripe_customer_id(remote)
 
-        lines = preview.lines.data.select do |line|
+        rows = if preview.lines.has_more
+          Billing.client.v1.invoices.line_items.list(preview.id, { limit: 100 }).auto_paging_each
+        else
+          preview.lines.data
+        end
+        lines = rows.select do |line|
           detail = line[:parent]&.[](:subscription_item_details)
           detail&.[](:proration) && detail[:subscription_item] == item.id && line.period.start == at
+        end
+        # A second plan change within the same second can have the same
+        # item and proration date as already-pending adjustments.
+        if lines.any? { |line| line.parent.subscription_item_details[:invoice_item] }
+          pending = Billing.client.v1.invoice_items.list({ customer: stripe_customer_id(remote), pending: true, limit: 100 })
+            .auto_paging_each.map(&:id).to_set
+          lines.reject! { |line| pending.include?(line.parent.subscription_item_details[:invoice_item]) }
         end
         lines.sum do |line|
           return unless line.currency == target.currency

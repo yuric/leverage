@@ -138,7 +138,8 @@ which own the app records and offer the account service an admin API
    default, and a password or email change signs the account out on the web
    and on the Mac (AD-8 to AD-10).
 4. A plan change shows the price first, and Stripe's test mode shows the
-   subscription on the new price; No plan cancels it (AD-11).
+   subscription on the new price. Ending at period end and revoking now
+   have separate confirmations (AD-11).
 5. A locked account cannot sign in and Unlock restores it; Delete stays
    disabled until the email is typed exactly (AD-12, AD-13).
 6. An admin cannot lock, delete or demote themselves (AD-14).

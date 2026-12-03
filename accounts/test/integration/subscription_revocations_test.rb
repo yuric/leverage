@@ -42,7 +42,8 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
       line(-1200, proration: false, item: "ii_other", subscription: "sub_else")]
     stub_stripe(:post, "/invoices/create_preview") do |request|
       params = stripe_form(request).fetch("subscription_details")
-      assert_equal "true", params["cancel_now"]
+      assert_not params.key?("cancel_now"), "Stripe ignores proration_date in cancel_now previews"
+      assert_equal({ "0" => { "id" => "si_test_1", "quantity" => "0" } }, params.fetch("items"))
       @preview_dates ||= []
       @preview_dates << params.fetch("proration_date")
       preview_object.merge(currency: "usd", lines: page("/invoices/upcoming_test/lines", @preview_lines))
@@ -209,7 +210,7 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
     assert_requested @issue, times: 1
   end
 
-  test "a failed refund survives account deletion and remains visible for recovery" do
+  test "support recovers a failed refund on the original charge after account deletion without issuing another credit note" do
     financials(paid: 3000, unused: 333, adjustment: -1000)
     allow_cancel
     issue_note(cash: 1333, refund_status: "failed")
@@ -224,9 +225,21 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
     get admin_subscription_revocation_path(op)
     assert_response :ok
     assert_includes response.body, "re_original"
-    admin_post retry_settlement_admin_subscription_revocation_path(op)
+    revised = css_select("input[name=confirmation]").first["value"]
+    replacement = stub_stripe(:post, "/refunds") do |request|
+      form = stripe_form(request)
+      assert_equal "ch_original", form.fetch("charge")
+      assert_equal "1333", form.fetch("amount")
+      { id: "re_replacement", object: "refund", status: "succeeded", amount: 1333, charge: "ch_original",
+        currency: "usd", metadata: form.fetch("metadata") }.tap { |refund| @refunds << refund }
+    end
+    admin_post retry_settlement_admin_subscription_revocation_path(op), confirmation: revised
     assert_response :redirect
-    assert_equal "failed", op.reload.status
+    assert_equal "succeeded", op.reload.status, op.problem
+    assert_equal "re_replacement", op.refund_id
+    op.reconcile!
+    assert_equal "succeeded", op.reload.status
+    assert_requested replacement, times: 1
     assert_requested @issue, times: 1
   end
 
@@ -324,5 +337,112 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
     assert SubscriptionRevocation.deliver_next
     assert_equal "succeeded", op.reload.status
     assert_requested @issue, times: 1
+  end
+
+  test "all line pages are read, discount and exclusive tax enter the quote, and inclusive tax is counted once" do
+    financials(paid: 3000, unused: 333, adjustment: -1000)
+    # All three lines belong to the cancellation preview, but the first
+    # Stripe page contains only an unrelated customer's item.
+    @preview_lines[0][:taxes] = [{ amount: -33, tax_behavior: "exclusive" }, { amount: -10, tax_behavior: "inclusive" }]
+    @preview_lines[1][:amount] = -900
+    @preview_lines[1][:discount_amounts] = [{ amount: 100 }]
+    stub_stripe(:post, "/invoices/create_preview",
+      preview_object.merge(id: "upcoming_test", lines: page("/invoices/upcoming_test/lines", [@preview_lines.last]).merge(has_more: true)))
+    pages = stub_stripe(:get, "/invoices/upcoming_test/lines") do |request|
+      params = Rack::Utils.parse_nested_query(URI.parse(request.uri.to_s).query)
+      if params["starting_after"]
+        assert_equal "ii_change", params["starting_after"]
+        page("/invoices/upcoming_test/lines", [@preview_lines.first])
+      else
+        page("/invoices/upcoming_test/lines", [@preview_lines.last, @preview_lines[1]]).merge(has_more: true)
+      end
+    end
+    review
+    assert_includes response.body, "$13.66"
+    assert_requested pages, times: 2
+  end
+
+  test "an expired accepted instruction can be reviewed again only while its bound subscription is still active" do
+    financials(paid: 1000, unused: 1000, adjustment: 1000)
+    session = UserSession.where(kind: "browser", user: @admin).sole
+    op = SubscriptionRevocation.confirm!(session, @owner, review)
+    allow_cancel
+    travel 16.minutes do
+      op.reconcile!
+      assert_nil op.reload.revoked_at
+      assert_equal "needs_review", op.status
+      assert_not_requested :delete, %r{/subscriptions/}
+      fresh_token = review
+      confirm(fresh_token)
+      assert_response :redirect
+      assert_equal op.id, SubscriptionRevocation.sole.id
+      assert op.reload.revoked_at
+      assert_equal "succeeded", op.status
+      assert_requested @cancellation, times: 1
+      assert_not SubscriptionRevocation.blocks_checkout?(@owner)
+    end
+  end
+
+  test "a different cancellation refreshes access and releases Checkout after its items have cleared" do
+    financials(paid: 1000, unused: 1000, adjustment: 1000)
+    session = UserSession.where(kind: "browser", user: @admin).sole
+    op = SubscriptionRevocation.confirm!(session, @owner, review)
+    @remote.merge!(status: "canceled", ended_at: Time.current.to_i, cancellation_details: { comment: nil })
+    op.reconcile!
+    assert_equal "canceled", Subscription.for(@owner).status
+    assert SubscriptionRevocation.blocks_checkout?(@owner)
+    @pending.clear
+    op.reconcile!
+    assert_not SubscriptionRevocation.blocks_checkout?(@owner)
+    assert_nil op.reload.revoked_at
+    assert_includes op.problem, "already ended"
+    assert_not_requested :post, %r{/credit_notes|/refunds}
+    assert_not_requested :delete, %r{/subscriptions/}
+  end
+
+  test "a paid backdated signup invoice identifies the entire funded term even when Stripe labels its line a proration" do
+    financials(paid: 3000, unused: 333, adjustment: -1000)
+    @invoice[:billing_reason] = "subscription_create"
+    @invoice[:lines][:data].first[:parent][:subscription_item_details][:proration] = true
+    token = review
+    assert_includes response.body, "$13.33"
+    allow_cancel
+    issue_note(cash: 1333)
+    confirm(token)
+    assert_response :redirect
+    assert_equal "succeeded", SubscriptionRevocation.sole.status
+  end
+
+  test "only the exact zero-quantity next-term row is omitted from the fixed-time preview" do
+    financials(paid: 3000, unused: 333, adjustment: -1000)
+    renewal = line(0, proration: false).merge(id: "il_next", quantity: 0, period: { start: @period_end, end: @period_end + 30.days.to_i })
+    renewal[:parent][:subscription_item_details][:subscription_item] = "si_test_1"
+    @preview_lines << renewal
+    review
+    assert_includes response.body, "$13.33"
+    renewal[:amount] = 1
+    review
+    assert_includes response.body, "Needs verification"
+  end
+
+  test "a second claimant cannot issue cancellation while another connection owns reconciliation" do
+    financials(paid: 1000, unused: 1000, adjustment: 1000)
+    session = UserSession.where(kind: "browser", user: @admin).sole
+    op = SubscriptionRevocation.confirm!(session, @owner, review)
+    allow_cancel
+    pool = ApplicationRecord.connection_pool
+    other_worker = pool.checkout
+    begin
+      assert other_worker.select_value("SELECT pg_try_advisory_lock(#{op.lock_key})")
+      op.reconcile!
+      assert_nil op.reload.revoked_at
+      assert_requested @cancellation, times: 0
+    ensure
+      other_worker.execute("SELECT pg_advisory_unlock(#{op.lock_key})")
+      pool.checkin(other_worker)
+    end
+    op.reconcile!
+    assert op.reload.revoked_at
+    assert_requested @cancellation, times: 1
   end
 end

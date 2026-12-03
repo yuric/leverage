@@ -47,6 +47,7 @@ Rails.application.routes.draw do
       member do
         get :plans
         get :change_plan, action: :review_plan
+        post :change_plan, action: :review_plan
         patch :change_plan
         get :lock, action: :confirm_lock
         patch :lock

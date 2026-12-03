@@ -110,7 +110,7 @@ module Admin
           column = @columns.find { |candidate| candidate[:id] == column_id }
           row = rows.dig(column[:key], feature) || PlanFeature.new(plan_key: column[:key], feature: feature)
           current = signature(row.new_record? || row.enabled, row.max_count)
-          if cell[:original] && current != cell[:original] && current != signature(cell[:enabled], cell[:limit])
+          if current != cell[:original] && current != signature(cell[:enabled], cell[:limit])
             value = (row.new_record? || row.enabled) ? (row.max_count || "On") : "Off"
             entry = PlanFeature.feature(feature)
             @errors[error_field(column, entry)] = "#{column[:name]}, #{entry.name} changed since you opened Settings. " \

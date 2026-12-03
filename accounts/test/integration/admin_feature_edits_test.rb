@@ -34,6 +34,17 @@ class AdminFeatureEditsTest < ActionDispatch::IntegrationTest
     assert_equal 12, PlanFeature.find_by!(plan_key: "plus", feature: "agents").max_count
   end
 
+  test "an older open form must review differences before replacing more recent settings" do
+    row = PlanFeature.find_by!(plan_key: "starter", feature: "agents")
+    row.update!(max_count: 18)
+    admin_patch "/admin/settings", features: { starter: { agents: { enabled: "1", limit: "5" } } }
+    assert_response :conflict
+    assert_includes response.body, "The saved value is 18"
+    assert_equal 18, row.reload.max_count
+    assert_select "input[name='features[starter][agents][original]'][value='1:18']"
+    assert_select "input[name='features[starter][agents][limit]'][value='5']"
+  end
+
   test "No subscription precedes the reverse of the offered catalog even when positions tie" do
     Plan.find_by!(key: "starter").update!(position: 1)
     Plan.find_by!(key: "plus").update!(offered: false)

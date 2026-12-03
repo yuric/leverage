@@ -145,6 +145,12 @@ module Admin
       raise Billing::NotConfigured unless Billing.configured?
       row = Subscription.for(@user)
       return problem("This subscription cannot be changed.", :conflict) unless row&.ongoing? && row.plan
+      # Older profile forms and saved links use GET. Opening or prefetching
+      # one must never replace an operator's outstanding confirmation.
+      if request.get? || request.head?
+        @prepare_review = true
+        return render :change_plan
+      end
       action = if @plan == "none"
         "cancel"
       elsif row.ending?
@@ -181,8 +187,8 @@ module Admin
       end
       page = Billing.client.v1.invoices.list(scope)
       @invoices = page.data.select { |invoice| invoice.customer == binding.customer_id }
-      if page.has_more && page.data.any?
-        @invoices_after = verifier.generate(page.data.last.id, purpose: binding.id.to_s, expires_in: 1.hour)
+      if page.has_more && @invoices.any?
+        @invoices_after = verifier.generate(@invoices.last.id, purpose: binding.id.to_s, expires_in: 1.hour)
       end
     rescue Stripe::StripeError
       @invoices_unavailable = true
@@ -203,7 +209,7 @@ module Admin
     end
 
     def select_plan
-      input = action_name == "review_plan" ? request.query_parameters : request.request_parameters
+      input = (request.get? || request.head?) ? request.query_parameters : request.request_parameters
       @plan = input["plan"]
       @plan_name = @plan.is_a?(String) && Plan.offered.where(key: @plan).pick(:name)
       problem("Choose a plan.") unless @plan == "none" || @plan_name

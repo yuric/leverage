@@ -21,7 +21,7 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
   # and Origin check, and any bearer or JSON request refused.
   ADMIN = [
     "POST /admin/subscription_revocations/:id/retry_settlement", "POST /admin/users/:user_id/subscription_revocation",
-    "PATCH /admin/users/:id/change_plan", "PATCH /admin/users/:id/lock", "PATCH /admin/users/:id/unlock",
+    "POST /admin/users/:id/change_plan", "PATCH /admin/users/:id/change_plan", "PATCH /admin/users/:id/lock", "PATCH /admin/users/:id/unlock",
     "PUT /admin/users/:id/image", "DELETE /admin/users/:id/image", "PATCH /admin/users/:id", "PUT /admin/users/:id",
     "DELETE /admin/users/:id", "POST /admin/apps/:id/make_private", "POST /admin/apps/:id/allow_share",
     "POST /admin/apps/:id/take_down", "PATCH /admin/settings", "PUT /admin/settings", "POST /admin/plans/:key/move",

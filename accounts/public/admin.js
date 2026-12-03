@@ -121,20 +121,31 @@ document.querySelectorAll("[data-plan-navigation]").forEach((navigation) => {
   updateNavigation();
 });
 
+function changedSetting(row) {
+  const original = row.querySelector("[data-original-setting]");
+  const enabled = row.querySelector('[type="checkbox"]').checked;
+  const limit = row.querySelector('[type="number"]')?.value || "";
+  return original.value !== (enabled ? "1:" : "0:") + limit;
+}
+
 document.querySelectorAll(".plan-feature-card").forEach((card) => {
   function markEdits() {
-    const edited = Array.from(card.querySelectorAll("[data-original-setting]")).some((original) => {
-      const row = original.closest("li");
-      const enabled = row.querySelector('[type="checkbox"]').checked;
-      const limit = row.querySelector('[type="number"]')?.value || "";
-      return original.value !== (enabled ? "1:" : "0:") + limit;
-    });
+    const edited = Array.from(card.querySelectorAll("li")).some(changedSetting);
     card.toggleAttribute("data-edited", edited);
-    const marker = card.querySelector("[data-edit-marker]");
-    marker.hidden = !edited;
+    card.querySelector("[data-edit-marker]").hidden = !edited;
   }
   card.addEventListener("input", markEdits);
   markEdits();
+});
+
+document.querySelector(".plan-features-form")?.addEventListener("formdata", (event) => {
+  for (const row of event.currentTarget.querySelectorAll(".plan-feature-card li")) {
+    if (!changedSetting(row)) {
+      for (const field of row.querySelectorAll("input")) event.formData.delete(field.name);
+    }
+  }
+  // Preserve the root parameter even when the form contains zero edits.
+  event.formData.set("features[_submitted]", "1");
 });
 const invalidSetting = document.querySelector(".plan-feature-card [aria-invalid=true]");
 if (invalidSetting) invalidSetting.focus();

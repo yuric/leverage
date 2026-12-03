@@ -4,13 +4,17 @@ set -euo pipefail
 : "${AWS_PROFILE:?Set the authorized AWS CLI profile}"
 aws_cmd=(aws --profile "$AWS_PROFILE" --region us-east-1)
 if (( $# > 2 )) || { (( $# == 2 )) && [[ ( "$1" != migrate && "$1" != check ) || ! "$2" =~ ^sha256:[0-9a-f]{64}$ ]]; }; then
-  echo 'Expected bootstrap, make-admin, sync-stripe-emails, or migrate/check with an optional sha256 image digest.' >&2
+  echo 'Expected bootstrap, make-admin, sync-stripe-emails, backfill-billing-history, or migrate/check with an optional sha256 image digest.' >&2
   exit 2
 fi
 case "${1:-}" in
   bootstrap) task=BootstrapTask; overrides='{}' ;;
   migrate) task=WebTask; overrides='{"containerOverrides":[{"name":"web","command":["bin/rails","db:migrate"]}]}' ;;
   check) task=WebTask; overrides='{"containerOverrides":[{"name":"web","command":["bin/rails","runner","abort unless ActiveRecord::Base.connection.select_value(%q{SELECT current_user}) == %q{leverage_app}; abort if ActiveRecord::Base.connection_pool.migration_context.needs_migration?; puts %q{Account migrations and role verified}"]}]}' ;;
+  backfill-billing-history)
+    task=WebTask
+    overrides='{"containerOverrides":[{"name":"web","command":["bin/rails","billing:backfill_history"]}]}'
+    ;;
   sync-stripe-emails)
     task=WebTask
     overrides='{"containerOverrides":[{"name":"web","command":["bin/rails","accounts:sync_stripe_emails"]}]}'
@@ -24,7 +28,7 @@ case "${1:-}" in
     jq -nce '{containerOverrides:[{name:"web",command:["bin/rails","accounts:make_admin"],environment:[{name:"EMAIL",value:$ENV.EMAIL}]}]}' > "$override_file"
     overrides="file://$override_file"
     ;;
-  *) echo 'Choose bootstrap, migrate, check, make-admin or sync-stripe-emails.' >&2; exit 2 ;;
+  *) echo 'Choose bootstrap, migrate, check, make-admin, sync-stripe-emails or backfill-billing-history.' >&2; exit 2 ;;
 esac
 [[ "$("${aws_cmd[@]}" sts get-caller-identity --query Account --output text)" == 138035228493 ]]
 
@@ -51,7 +55,22 @@ network="awsvpcConfiguration={subnets=[subnet-02c915cda2678f80c,subnet-0d798df41
 result=$("${aws_cmd[@]}" ecs run-task --cluster leverage-accounts-production --task-definition "$definition" \
   --launch-type FARGATE --platform-version 1.4.0 --network-configuration "$network" --overrides "$overrides")
 task_arn=$(jq -er '.tasks[0].taskArn' <<<"$result") || { jq -c '.failures' <<<"$result" >&2; exit 1; }
-"${aws_cmd[@]}" ecs wait tasks-stopped --cluster leverage-accounts-production --tasks "$task_arn"
+ecs_task=(--cluster leverage-accounts-production --tasks "$task_arn")
+if [[ "$1" == backfill-billing-history ]]; then
+  # A history import can outlast the ECS waiter's ten-minute window.
+  # Continue with the same task while ECS reports it is still running.
+  echo "Checking billing history import $task_arn" >&2
+  while ! "${aws_cmd[@]}" ecs wait tasks-stopped "${ecs_task[@]}"; do
+    status=$("${aws_cmd[@]}" ecs describe-tasks "${ecs_task[@]}" --query 'tasks[0].lastStatus' --output text)
+    case "$status" in
+      STOPPED) break ;;
+      PROVISIONING|PENDING|ACTIVATING|RUNNING|DEACTIVATING|STOPPING|DEPROVISIONING) continue ;;
+      *) echo "Cannot confirm billing history import status for $task_arn." >&2; exit 1 ;;
+    esac
+  done
+else
+  "${aws_cmd[@]}" ecs wait tasks-stopped "${ecs_task[@]}"
+fi
 result=$("${aws_cmd[@]}" ecs describe-tasks --cluster leverage-accounts-production --tasks "$task_arn")
 jq -c '.tasks[] | {taskArn,stopCode,stoppedReason,containers:[.containers[]|{name,exitCode,reason}]}' <<<"$result"
 jq -e '(.tasks | length) == 1 and (.tasks[0].containers | length) == 1 and .tasks[0].containers[0].exitCode == 0' <<<"$result" >/dev/null

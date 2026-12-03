@@ -214,7 +214,7 @@ class PurchaseGateTest < ActionDispatch::IntegrationTest
     source[:items][:data].first[:price].merge!(unit_amount: 2000, currency: "usd", recurring: { interval: "month", interval_count: 1 })
     stub_stripe(:get, "/subscriptions/sub_test_1", source)
     stub_stripe(:post, "/invoices/create_preview", preview_object.merge(lines: { data: [], has_more: false }))
-    get path, params: { plan: "pro" }
+    admin_post path, plan: "pro"
     assert_response :success
     approval = css_select("input[name=confirmation]").sole["value"]
     stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(plan: "pro"))
