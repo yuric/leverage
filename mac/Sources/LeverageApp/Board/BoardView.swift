@@ -50,6 +50,14 @@ struct BoardView: View {
     }
 }
 
+/// The finished task's card and where it is shown: a lane and its place in
+/// that lane, or a place in the list.
+struct LitCardPlace: Hashable {
+    let id: UUID
+    let lane: BoardLane?
+    let index: Int?
+}
+
 /// The board's filters, any read failure, and the lanes side by side.
 struct BoardContent: View {
     @Bindable var model: BoardModel
@@ -65,6 +73,19 @@ struct BoardContent: View {
     private var litCardID: UUID? {
         guard let setup = context?.setup, setup.presentation == .checklist else { return nil }
         return setup.facts.doneTask?.id
+    }
+
+    /// Where the finished task's card is: its lane and place on the board, or
+    /// its row in the list. Setup can learn that the task is Done before the
+    /// board moves its card to the Done lane, so the scroll to it follows the
+    /// card's place as well as its ID.
+    private var litCardPlace: LitCardPlace? {
+        guard let id = litCardID else { return nil }
+        if navigator.boardLayout == .list {
+            return LitCardPlace(id: id, lane: nil, index: listGroups.flatMap(\.rows).firstIndex { $0.id.task == id })
+        }
+        let lane = lanes.first { $0.cards.contains { $0.id == id } }
+        return LitCardPlace(id: id, lane: lane?.lane, index: lane?.cards.firstIndex { $0.id == id })
     }
 
     private var listGroups: [BoardListGroup] {
@@ -192,7 +213,7 @@ struct BoardContent: View {
         ScrollViewReader { reader in
             ScrollView([.horizontal, .vertical]) { cards }
                 .spotlightAnchor(.boardLanes)
-                .task(id: litCardID) {
+                .task(id: litCardPlace) {
                     guard let id = litCardID else { return }
                     if navigator.boardLayout == .list {
                         if let row = listGroups.flatMap(\.rows).first(where: { $0.id.task == id }) {
