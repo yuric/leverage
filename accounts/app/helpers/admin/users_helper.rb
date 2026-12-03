@@ -12,11 +12,44 @@ module Admin
       plan = admin_plans.find { |record| record.key == subscription.plan }
       return ["Unknown plan", []] unless plan
 
-      return ["#{plan.name}, ending", []] if subscription.ending?
-      return [plan.name, []] unless admin_billing?
+      label = subscription.ending? ? "#{plan.name}, ending" : plan.name
+      return [label, []] unless admin_billing?
+      candidates = admin_plans.select { |record| record.offered && record.key != plan.key }
+      in_good_standing = %w[active trialing].include?(subscription.status) &&
+        !subscription.payment_due? && !subscription.collection_paused?
+      if subscription.ending?
+        ordinary_end = subscription.cancel_at_period_end? &&
+          (!subscription.cancel_at || subscription.cancel_at == subscription.current_period_end)
+        return [label, []] unless ordinary_end && in_good_standing && subscription.current_period_end&.future?
+        # The review checks Stripe's actual source and target prices. Older
+        # local snapshots can be missing the former price's amount.
+        if subscription.amount_cents
+          candidates = candidates.select { |record| record.currency == subscription.currency && record.amount_cents > subscription.amount_cents }
+        end
+        return [label, candidates.map { |record| ["Complimentary upgrade to #{record.name}", record.key] }]
+      end
+      plans = in_good_standing ? candidates.map { |record| [record.name, record.key] } : []
+      plans << ["End at period end", "none"] unless subscription.status == "paused" || subscription.collection_paused?
+      [label, plans]
+    end
 
-      plans = admin_plans.select { |record| record.offered && record.key != plan.key }.map { |record| [record.name, record.key] }
-      [plan.name, plans + [["No plan", "none"]]]
+    def admin_price(subscription)
+      return "Unavailable" unless subscription.amount_cents && subscription.currency && subscription.interval
+      count = subscription.interval_count || 1
+      interval = count == 1 ? subscription.interval : "#{count} #{subscription.interval.pluralize(count)}"
+      "#{Plan.amount_text(subscription.amount_cents, subscription.currency)} #{subscription.currency.upcase} per #{interval}"
+    end
+
+    def admin_billing_date(date)
+      date ? admin_sign_in_time(date) : "Unavailable"
+    end
+
+    def admin_payment_method(subscription)
+      return "Unavailable" unless subscription.payment_method_kind
+      kind = subscription.payment_method_kind.humanize
+      return kind unless subscription.card_last4
+      "#{kind} · #{subscription.card_brand.to_s.capitalize} ending in #{subscription.card_last4} · " \
+        "expires #{subscription.card_exp_month}/#{subscription.card_exp_year}"
     end
 
     def admin_billing?

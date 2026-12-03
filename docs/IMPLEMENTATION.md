@@ -221,6 +221,10 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+- Subscription management covers customer renewal, per-user billing activity,
+  revocation and the admin Settings cards. See the
+  [subscription changes](admin/subscription-changes.md).
+
 - [Beta setup on Mac](beta-setup/PRD.md). The [HTML checklist](beta-setup/index.html)
   tracks the seven tasks. Native signup and unfinished-login recovery are
   on main. The installer and homepage changes are in review.

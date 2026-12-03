@@ -472,6 +472,39 @@ struct SubscriptionPageModelTests {
         #expect(rig.opened.value == [Self.portalPage, Self.portalPage])
     }
 
+    @Test("an online ending plan shows its actual price and both actions; ended plans retain billing history")
+    func onlineManagement() throws {
+        func rig(_ json: String) throws -> Rig {
+            Rig(stored: try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(json.utf8)))
+        }
+        let ending = try rig(#"{"status":"cancelled","plan":"plus","ends_on":"2027-02-15T00:00:00Z","management":{"condition":"ending","date":"2027-02-15T00:00:00Z","amount_cents":1400,"currency":"usd","interval":"month","interval_count":1}}"#)
+        #expect(try details(ending).canChangePlan)
+        #expect(try details(ending).planLine == "Plus, $14.00 per month")
+        #expect(ending.page.subscription.snapshot.management?.condition == "ending")
+        let ended = try rig(#"{"status":"none","management":{"condition":"ended"}}"#)
+        #expect(ended.page.receiptsKey != nil && ended.page.content == .choose)
+        let paused = try rig(#"{"status":"none","management":{"condition":"paused","date":"2027-02-15T00:00:00Z"}}"#)
+        #expect(paused.page.restrictedStatus?.contains("Payments paused") == true)
+    }
+
+    @Test("an ending plan reviews the actual price and requires confirmation to restart renewal")
+    func reviewResume() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Self.renews)))
+        let review = try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
+            #"{"token":"once","action":"resume","plan":"plus","amount_cents":1400,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-15T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":0,"restarts_renewal":true}"#.utf8))
+        rig.service.reviewAnswer.value = { _, _ in review }
+        rig.service.confirmAnswer.value = { _ in SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)) }
+        await rig.page.review(.resume)
+        #expect(rig.page.sheet == .review(review))
+        #expect(rig.service.confirmations.value.isEmpty)
+        rig.page.dismiss()
+        #expect(rig.subscription.state == .cancelled(plan: .plus, endsOn: Self.renews))
+        await rig.page.review(.resume)
+        await rig.page.confirmReview()
+        #expect(rig.service.confirmations.value == ["once"])
+        #expect(rig.subscription.state == .active(plan: .plus, renewsOn: Self.renews))
+    }
+
     @Test("Change plan shows the plans with this one marked; another changes the plan in the app and closes (FR-014)")
     func changePlan() async {
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews), paymentMethod: Self.visa))

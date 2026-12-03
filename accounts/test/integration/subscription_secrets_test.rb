@@ -43,7 +43,7 @@ class SubscriptionSecretsTest < ActionDispatch::IntegrationTest
 
     logged = @log.string
     assert_operator logged.length, :>, 0, "expected request logs to be captured"
-    stored = [StripeCustomer, Subscription, CheckoutAttempt, StripeEvent].flat_map { |model| model.all.map(&:attributes) }.to_json
+    stored = [StripeCustomer, Subscription, CheckoutAttempt, StripeEvent, BillingActivity].flat_map { |model| model.all.map(&:attributes) }.to_json
     { "logs" => logged, "rows" => stored }.each do |where, text|
       assert_no_match KEY_SHAPED, text, "a key-shaped string is in the #{where}"
       [StripeStub.secret_key, StripeStub.webhook_secret, CHECKOUT_URL, PORTAL_URL, @token, body_marker].each do |secret|

@@ -10,12 +10,13 @@ module Billing
       # subscription that has not ended.
       def open(user, plan)
         user.with_lock do
-          next :subscribed if Subscription.for(user)&.ongoing?
+          next :settling if SubscriptionRevocation.blocks_checkout?(user)
+          next :subscribed if Changes.reconcile_expiry(user)&.ongoing?
 
           attempt = CheckoutAttempt.open_for(user)
           if attempt
             session = settle(attempt)
-            next :subscribed if attempt.status == "complete"
+            next :subscribed if attempt.status == "complete" && Subscription.for(user)&.ongoing?
             next opened(attempt, session) if attempt.status == "open" && attempt.plan == plan
             next :subscribed if attempt.status == "open" && expire(attempt) == :complete
           end

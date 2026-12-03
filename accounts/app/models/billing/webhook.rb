@@ -6,7 +6,9 @@ module Billing
     HANDLED = %w[
       checkout.session.completed checkout.session.expired
       customer.subscription.created customer.subscription.updated customer.subscription.deleted
-      invoice.paid invoice.payment_failed customer.updated
+      invoice.paid invoice.voided invoice.payment_failed customer.updated
+      refund.created refund.updated refund.failed charge.dispute.created charge.dispute.updated charge.dispute.closed
+      credit_note.created credit_note.updated credit_note.voided
     ].freeze
 
     # Returns :handled or :duplicate.
@@ -22,12 +24,13 @@ module Billing
 
     def self.dispatch(event)
       object_id = event.data.object.id
+      SubscriptionRevocation.wake(event) if event.type.start_with?("invoice.", "refund.", "charge.dispute.", "credit_note.")
       case event.type
-      when /\Acheckout\.session\./ then Sync.checkout_session!(object_id)
-      when /\Acustomer\.subscription\./ then Sync.subscription!(object_id)
-      when "invoice.payment_failed" then Sync.invoice!(object_id, failed_at: Time.zone.at(event.created))
-      when "invoice.paid" then Sync.invoice!(object_id)
-      when "customer.updated" then Sync.customer!(object_id)
+      when /\Acheckout\.session\./ then Sync.checkout_session!(object_id, event: event)
+      when /\Acustomer\.subscription\./ then Sync.subscription!(object_id, event: event)
+      when "invoice.payment_failed" then Sync.invoice!(object_id, failed_at: Time.zone.at(event.created), event: event)
+      when "invoice.paid", "invoice.voided" then Sync.invoice!(object_id, event: event)
+      when "customer.updated" then Sync.customer!(object_id, event: event)
       end
     end
     private_class_method :dispatch

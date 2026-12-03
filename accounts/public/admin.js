@@ -78,3 +78,63 @@ document.querySelectorAll("form[data-changing-plan]").forEach((form) => {
     form.removeAttribute("aria-busy");
   });
 });
+
+document.querySelectorAll("[data-plan-navigation]").forEach((navigation) => {
+  const rail = document.getElementById("plan-cards");
+  const previous = navigation.querySelector("[data-plan-previous]");
+  const next = navigation.querySelector("[data-plan-next]");
+  const cards = Array.from(rail?.querySelectorAll(".plan-feature-card") ?? []);
+  if (cards.length < 2 || !previous || !next) return;
+
+  // scrollLeft can have a fractional value, while scrollWidth is rounded.
+  const tolerance = 1;
+  const end = () => Math.max(0, rail.scrollWidth - rail.clientWidth);
+
+  function updateNavigation() {
+    const limit = end();
+    navigation.hidden = limit <= tolerance;
+    previous.setAttribute("aria-disabled", String(rail.scrollLeft <= tolerance));
+    next.setAttribute("aria-disabled", String(rail.scrollLeft >= limit - tolerance));
+  }
+
+  function moveToCard(forward) {
+    const button = forward ? next : previous;
+    if (button.getAttribute("aria-disabled") === "true") return;
+
+    const limit = end();
+    const firstEdge = cards[0].getBoundingClientRect().left;
+    const stops = cards.map((card) => Math.min(limit, card.getBoundingClientRect().left - firstEdge));
+    const position = rail.scrollLeft;
+    const target = forward
+      ? stops.find((stop) => stop > position + tolerance) ?? limit
+      : stops.findLast((stop) => stop < position - tolerance) ?? 0;
+    rail.scrollTo({ left: target });
+  }
+
+  previous.addEventListener("click", () => moveToCard(false));
+  next.addEventListener("click", () => moveToCard(true));
+  rail.addEventListener("scroll", updateNavigation, { passive: true });
+  window.addEventListener("pageshow", updateNavigation);
+  const layout = new ResizeObserver(updateNavigation);
+  layout.observe(rail);
+  cards.forEach((card) => layout.observe(card));
+  updateNavigation();
+});
+
+document.querySelectorAll(".plan-feature-card").forEach((card) => {
+  function markEdits() {
+    const edited = Array.from(card.querySelectorAll("[data-original-setting]")).some((original) => {
+      const row = original.closest("li");
+      const enabled = row.querySelector('[type="checkbox"]').checked;
+      const limit = row.querySelector('[type="number"]')?.value || "";
+      return original.value !== (enabled ? "1:" : "0:") + limit;
+    });
+    card.toggleAttribute("data-edited", edited);
+    const marker = card.querySelector("[data-edit-marker]");
+    marker.hidden = !edited;
+  }
+  card.addEventListener("input", markEdits);
+  markEdits();
+});
+const invalidSetting = document.querySelector(".plan-feature-card [aria-invalid=true]");
+if (invalidSetting) invalidSetting.focus();

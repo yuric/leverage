@@ -142,6 +142,13 @@ does not exist.
 
 Sign in to the web account, then open `/admin`.
 
+## Billing history
+
+The web container’s `bin/rails billing:backfill_history` imports dated
+evidence from each bound customer in the configured Stripe environment.
+It can be rerun after interruption. Earlier records with no provable
+actor or transition remain identified as such.
+
 ## Retry pending Stripe emails
 
 With billing enabled, run this from the repository root using the authorized
@@ -161,8 +168,8 @@ reports their count in the web task's CloudWatch Logs.
 
 The web task runs the subscription service of ADR 0023. It starts with
 billing off: `EnableBilling=false`, no Stripe secret, and the billing calls
-answer 503. Only the web task receives the Stripe secrets; the worker and
-bootstrap tasks never do. Use a Stripe sandbox until the owner's go-live,
+answer 503. The web task receives the API key and webhook signing secret. The worker
+receives the API key to settle pending refunds. Use a Stripe sandbox until the owner's go-live,
 and never put a live key in a test.
 
 1. In the Stripe sandbox, create one recurring monthly Price in US dollars
@@ -175,13 +182,19 @@ and never put a live key in a test.
    subscription" when the retries fail.
 2. Create a restricted API key with write access to Customers, Checkout
    Sessions, Customer portal and Subscriptions. The plan and cancellation
-   calls update the subscription. Give Invoices and Payment methods read
-   access and set **Prices: Read** for the admin plan confirmation.
+   calls update the subscription. Enable invoice previews, invoice and
+   invoice-item updates, credit notes and refunds. Allow reads of Prices,
+   payment methods, invoice payments, payment intents, charges and disputes.
+   Verify these permissions with a test-mode change and revocation.
 3. Add a webhook endpoint at `https://accounts.ageoflever.com/stripe/webhook`
    for `checkout.session.completed`, `checkout.session.expired`,
    `customer.subscription.created`, `customer.subscription.updated`,
    `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`
-   and `customer.updated`, and reveal its signing secret.
+   and `customer.updated`. For revocation reconciliation also subscribe to
+   `refund.created`, `refund.updated`, `refund.failed`, `invoice.voided`,
+   `credit_note.created`, `credit_note.updated`, `credit_note.voided`,
+   `charge.dispute.created`, `charge.dispute.updated` and
+   `charge.dispute.closed`. Reveal the endpoint signing secret.
 4. Store each value in Secrets Manager from a file that only you can read,
    never on the command line, and remove the files afterwards. Record both
    ARNs from the output.
@@ -194,7 +207,7 @@ and never put a live key in a test.
    ```
 
    To change a value later, use `put-secret-value` with the same names, then
-   restart the web service. The IAM bootstrap stack already lets the
+   restart the web and worker services. The IAM bootstrap stack already lets the
    execution role read these two names.
 5. Update the service stack with `EnableBilling=true`,
    `StripeApiKeySecretArn`, `StripeWebhookSecretArn`, `StripePriceStarter`,

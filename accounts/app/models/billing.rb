@@ -82,7 +82,15 @@ module Billing
     def stripe_client
       raise NotConfigured unless keys_configured?
 
+      settlement_client
+    end
+
+    # Pending refunds outlive changes to offered Prices. The worker only
+    # calls Stripe; its task has no webhook signing secret.
+    def settlement_client
       key = secret_key
+      raise NotConfigured unless key
+
       @mutex.synchronize do
         @client = nil unless @client_key == key
         @client_key = key

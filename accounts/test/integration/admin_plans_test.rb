@@ -13,20 +13,36 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
     StripeCustomer.create!(user: @target, customer_id: "cus_test_1", livemode: false)
   end
 
+  def remote(plan: "plus", ending: false)
+    object = subscription_object(plan: plan, cancel_at_period_end: ending, period_end: 20.days.from_now.beginning_of_day)
+    object[:items][:data][0][:price].merge!(currency: "usd", unit_amount: plan == "pro" ? 4900 : 2000,
+      recurring: { interval: "month", interval_count: 1 })
+    object
+  end
+
   def subscribe
-    Subscription.create!(user: @target, livemode: false, stripe_subscription_id: "sub_test_1",
-      stripe_created_at: Time.current, plan: "plus", status: "active", current_period_end: 1.month.from_now)
+    @remote = remote
+    stub_stripe(:get, "/subscriptions/sub_test_1") { @remote }
+    stub_stripe(:post, "/invoices/create_preview") do |request|
+      date = stripe_form(request).dig("subscription_details", "proration_date").to_i
+      preview_object.merge(lines: { has_more: false, data: [{ amount: 1234, currency: "usd", period: { start: date },
+        parent: { subscription_item_details: { subscription_item: "si_test_1", proration: true } } }] })
+    end
+    Billing::Sync.apply!(Stripe::Subscription.construct_from(@remote))
+    Subscription.for(@target)
   end
 
   def price
-    stub_stripe(:get, "/prices/price_test_pro", { id: "price_test_pro", object: "price", unit_amount: 4900,
-      currency: "usd", recurring: { interval: "month", interval_count: 1 } })
+    stub_stripe(:get, "/prices/price_test_pro", remote(plan: "pro").dig(:items, :data).first.fetch(:price))
   end
 
   def confirmation(plan)
     get @path, params: { plan: plan }
     assert_response :success
-    assert_select "body", /Pro.*\$49 per month/m if plan == "pro"
+    if plan == "pro" && !Subscription.for(@target).ending?
+      assert_select "body", /Pro.*\$49 per month/m
+      assert_select "body", /adjustment: \$12.34/m
+    end
     css_select("input[name=confirmation]").sole["value"]
   end
 
@@ -38,11 +54,10 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
     admin_patch @path, plan: "none", confirmation: auth
     assert_response :unprocessable_entity
     assert_empty AdminChange.where(field: "plan")
-    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
     update = stub_stripe(:post, "/subscriptions/sub_test_1") do |request|
       assert AdminChange.exists?(actor_id: @admin.id, target_id: @target.id, field: "plan")
       assert_equal "price_test_pro", stripe_form(request).dig("items", "0", "price")
-      subscription_object(plan: "pro")
+      @remote = remote(plan: "pro")
     end
     admin_patch @path, plan: "pro", confirmation: auth
     assert_response :redirect
@@ -50,17 +65,32 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
     assert_equal "pro", row.reload.plan
   end
 
-  test "no plan cancels at period end and missing and ending subscriptions have disabled controls" do
+  test "ending at period end and complimentary upgrades keep the original end without renewing" do
     get "/admin/users/#{@target.id}"
     assert_select "select[disabled] option", "No subscription"
     row = subscribe
     auth = confirmation("none")
-    stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(cancel_at_period_end: true))
+    stub_stripe(:post, "/subscriptions/sub_test_1") { @remote = remote(ending: true) }
     admin_patch @path, plan: "none", confirmation: auth
     assert_response :redirect
     assert row.reload.cancel_at_period_end?
     get "/admin/users/#{@target.id}"
-    assert_select "select[disabled] option", "Plus, ending"
+    assert_select "select option", text: "Complimentary upgrade to Pro"
+    assert_select "select option", text: /Starter/, count: 0
+    price
+    approval = confirmation("pro")
+    end_date = row.current_period_end
+    assert_select "p", /no additional charge and renewal stays off/
+    stub_stripe(:post, "/subscriptions/sub_test_1") do |request|
+      form = stripe_form(request)
+      assert_equal "none", form.fetch("proration_behavior")
+      refute form.key?("cancel_at_period_end")
+      @remote = remote(plan: "pro", ending: true)
+    end
+    admin_patch @path, plan: "pro", confirmation: approval
+    assert_response :redirect
+    assert_equal ["pro", true, end_date], row.reload.values_at(:plan, :cancel_at_period_end, :current_period_end)
+    assert_equal @admin.id, BillingActivity.where(kind: "plan_changed").sole.actor_id
   end
 
   test "an ongoing subscription at an unknown price has a disabled Unknown plan control" do
@@ -96,7 +126,6 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
   def test_stripe_calls_release_admin_locks
     subscribe
     price
-    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
     %w[pro none].each_with_index do |plan, index|
       approval = confirmation(plan)
       stub_stripe(:post, "/subscriptions/sub_test_1") do
@@ -111,7 +140,7 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
             end
           end
         end.value
-        subscription_object(plan: "pro", cancel_at_period_end: plan == "none")
+        @remote = remote(plan: "pro", ending: plan == "none")
       end
       admin_patch @path, plan: plan, confirmation: approval
       assert_response :redirect
@@ -125,13 +154,12 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
     row = subscribe
     price
     auth = confirmation("pro")
-    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
     stub_stripe(:post, "/subscriptions/sub_test_1", { error: { type: "invalid_request_error", message: "unavailable" } }, status: 400)
     [true, false].each_with_index do |configured, i|
       ENV.delete("STRIPE_SECRET_KEY") unless configured
       admin_patch @path, plan: "pro", confirmation: auth
       assert_response :service_unavailable
-      assert_select "[role=status]", "Stripe didn’t answer, so the plan is unchanged. Try again."
+      assert_select "[role=status]", "Stripe could not confirm the result. Check the subscription and review again."
       assert_equal "plus", row.reload.plan
       assert_equal i + 1, AdminChange.where(actor_id: @admin.id, field: "plan").count
     end

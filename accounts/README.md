@@ -37,7 +37,7 @@ the deployment's secret store.
 | `ACCOUNTS_MAIL_FROM` | Authorized verification and recovery sender. Defaults to `accounts@ageoflever.com`. |
 | `LEVERAGE_PUBLIC_DOWNLOAD_ENABLED` | The signed-in account page shows the release download only when set to exactly `true`. Defaults off. |
 | `ACCOUNTS_PROFILE_IMAGES_BUCKET` | Private S3 bucket for admin profile images. Set on the production web task. |
-| `STRIPE_SECRET_KEY` | Web process only. Stripe API key of one environment: a sandbox key (`sk_test_`, `rk_test_`) or, after go-live, a live key. A live key switches the service to live mode. |
+| `STRIPE_SECRET_KEY` | Web and settlement worker. Stripe API key of one environment: a sandbox key (`sk_test_`, `rk_test_`) or, after go-live, a live key. A live key switches the service to live mode. |
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
 | `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only by the migration that creates the `plans` table, as the Price id of each of the three plans it creates. After it, an admin sets each plan's Price on the admin page's Plans. Not secret. |
 | `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. |
@@ -110,7 +110,7 @@ The profile change or account deletion still succeeds.
 | PATCH | `/admin/users/:id/unlock` | Restore access. |
 | GET | `/admin/users/:id/confirm_delete` | Open the email confirmation for Delete. |
 | DELETE | `/admin/users/:id` | Delete after checking the typed email and billing. |
-| GET, PATCH | `/admin/settings` | Read or save the Plan features grid (FR-190). |
+| GET, PATCH | `/admin/settings` | Read or save all Plan features settings (FR-190). |
 | GET | `/admin/apps` | Find an app by its address. |
 | GET | `/admin/apps/:app_id` | Read an app's owner and figures from the hosting service. |
 | POST | `/admin/apps/:app_id/make_private` | Turn Share off and end every gate cookie. |
@@ -282,6 +282,8 @@ require a native session bearer of a verified, enabled account.
 | `DELETE /subscription/checkout` | Native session bearer | 204; the open Checkout Session is expired |
 | `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`) |
 | `GET /subscription/receipts` | Native session bearer | 200 with `receipts` |
+| `POST /subscription/review` | Native bearer, operation and optional offered plan | 200 with the quoted price, effective date, proration and review token |
+| `POST /subscription/confirm` | Native bearer and review token | 200 with the refreshed subscription, or 409 if the reviewed terms changed |
 | `POST /subscription/plan` | `plan`: an offered catalog key | 200 with `subscription`, on the new plan |
 | `POST /subscription/cancel` | Native session bearer | 200 with `subscription`, set to end with its paid period |
 | `POST /stripe/webhook` | Stripe's signed event | 200 |
@@ -312,6 +314,10 @@ dates in ISO 8601 UTC whole seconds:
 A state other than none also has `payment_method` when Stripe reports one:
 `kind` (`card`, `apple_pay`, `link` or another Stripe type) and, for a card,
 `brand`, `last4`, `exp_month` and `exp_year`.
+
+The receipts response can also include `settlements`, each with its
+revocation date, amount, currency, adjustment, destination and status.
+It is available after the subscription ends.
 
 `receipts` lists the Stripe Customer's last 24 paid invoices, newest first,
 each with `id`, `paid_on`, `amount_cents`, `currency`, `plan` (null when

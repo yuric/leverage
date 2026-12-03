@@ -29,7 +29,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
     case changePlanTitle, changePlanNote, yourPlan
     case bannerHeading
     // Failures
-    case notSetUp, stripeFailed, unreachable, signedOut, alreadySubscribed, nothingToManage, invalidResponse
+    case notSetUp, stripeFailed, unreachable, signedOut, alreadySubscribed, nothingToManage, invalidResponse, reviewUnavailable
     case browserFailed, tryAgain, opening
     // Plan features (FR-189 to FR-197)
     case featureAgents, featureAPITokens, featureHostedApps, featureChat, featureAnalytics, featureImaginarium
@@ -101,6 +101,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .signedOut: "Sign in to Leverage again to manage your subscription."
         case .alreadySubscribed: "You already have a subscription. Change the plan instead."
         case .nothingToManage: "There is no subscription to manage yet."
+        case .reviewUnavailable: "This subscription has changed or the review expired. Review its current status before trying again."
         case .invalidResponse: "The subscription service gave an answer Leverage doesn't understand. Try again later."
         case .browserFailed: "Your browser could not be opened. Try again."
         case .tryAgain: "Try again"
@@ -217,7 +218,13 @@ enum SubscriptionCopy: OwnerFacingCopy {
 
     /// An amount in cents of a lowercase ISO currency, as Stripe reports it.
     static func money(cents: Int, currency: String, clock: SubscriptionClock) -> String {
-        (Decimal(cents) / 100).formatted(.currency(code: currency.uppercased()).locale(clock.locale))
+        let scale = SubscriptionPlanDetails.resolvedMinorUnitsPerMajor(nil, currency: currency)
+        return (Decimal(cents) / Decimal(scale)).formatted(.currency(code: currency.uppercased()).locale(clock.locale))
+    }
+
+    static func recurring(_ amount: Int, _ currency: String, _ interval: String, _ count: Int, clock: SubscriptionClock) -> String {
+        let period = count == 1 ? "per \(interval)" : "every \(count) \(interval)s"
+        return "\(money(cents: amount, currency: currency, clock: clock)) \(period)"
     }
 
     static func date(_ date: Date, clock: SubscriptionClock) -> String {
@@ -361,6 +368,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .signedOut: .signedOut
         case .alreadySubscribed: .alreadySubscribed
         case .nothingToManage: .nothingToManage
+        case .reviewUnavailable: .reviewUnavailable
         case .unreachable: .unreachable
         case .invalidResponse: .invalidResponse
         }

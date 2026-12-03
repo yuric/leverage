@@ -217,7 +217,7 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
       stripe_subscription_id: "sub_test_1", status: "active")
     admin_delete @path, typed_email: @ada.email_address
     assert_response :conflict
-    assert_select "[role=status]", "Ada still has a running subscription. Choose No plan first, then delete the account."
+    assert_select "[role=status]", "Ada still has a running subscription. Choose End at period end first, then delete the account."
     row.destroy!
     CheckoutAttempt.create!(user: @ada, livemode: false, plan: "plus", stripe_session_id: "cs_test_1", expires_at: 1.hour.from_now)
     ENV.delete("STRIPE_SECRET_KEY")

@@ -1,0 +1,19 @@
+<% content_for :title, "Subscription revocation · Leverage Admin" %>
+<section class="admin-panel confirmation-panel">
+  <h1>Subscription revocation</h1>
+  <p><%= @operation.user&.display_name || "Account deleted" %> · <code><%= @operation.subscription_id %></code></p>
+  <p><%= @operation.revoked_at ? "Access ended #{@operation.revoked_at.utc.to_fs(:db)} UTC." : "Awaiting Stripe cancellation." %></p>
+  <h2>Refund · <%= @operation.status.humanize %></h2>
+  <%= render "amount", quote: @replacement || @operation.quote %>
+  <% if @operation.problem %><p role="status"><%= @operation.problem %></p><% end %>
+  <% if @review_problem %><p><%= @review_problem %></p><% end %>
+  <% if @operation.credit_note_id %><p>Credit note <code><%= @operation.credit_note_id %></code></p><% end %>
+  <% if @operation.refund_id %><p>Refund <code><%= @operation.refund_id %></code></p><% end %>
+  <% unless @operation.status == "succeeded" %>
+    <%= form_with url: retry_settlement_admin_subscription_revocation_path(@operation), method: :post do |form| %>
+      <% if @confirmation %><%= form.hidden_field :confirmation, value: @confirmation %><% end %>
+      <%= form.button(@replacement ? "Confirm revised settlement" : "Check Stripe again", class: "button") %>
+    <% end %>
+  <% end %>
+  <%= link_to "Unresolved settlements", admin_subscription_revocations_path %>
+</section>

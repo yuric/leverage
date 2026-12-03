@@ -1,52 +1,60 @@
 <% content_for :title, "Settings · Leverage Admin" %>
 <h1>Settings</h1>
-<%= form_with url: admin_settings_path, method: :patch, class: "admin-panel plan-features-form" do |form| %>
-  <h2 id="plan-features-title">Plan features</h2>
-  <p class="field-help" id="plan-features-help">
-    What No subscription and each plan include. Leave a number blank for unlimited. A feature that is off keeps its number.
-  </p>
+<%= form_with url: admin_settings_path, method: :patch, class: "plan-features-form" do |form| %>
+  <div class="plan-features-heading">
+    <h2 id="plan-features-title">Plan features</h2>
+    <%= form.submit "Save", class: "button-primary" %>
+  </div>
   <% @errors&.each_key do |field| %>
     <%= admin_field_error(field) %>
   <% end %>
-  <div class="table-scroll">
-    <table class="users-table plan-features-table" aria-labelledby="plan-features-title" role="table">
-      <thead role="rowgroup">
-        <tr role="row">
-          <th scope="col" role="columnheader">Feature</th>
-          <% @columns.each do |column| %>
-            <th scope="col" role="columnheader">
-              <%= column[:name] %><% if column[:retired] %> <span class="plan-retired">Retired</span><% end %>
-            </th>
+
+  <%= render "feature_symbols" %>
+  <div id="plan-cards" class="plan-card-rail" role="region" aria-labelledby="plan-features-title" aria-describedby="plan-features-help" tabindex="0">
+    <% @columns.each do |column| %>
+      <article class="plan-feature-card" aria-labelledby="plan-title-<%= column[:id] %>">
+        <div class="plan-card-heading">
+          <div class="plan-card-name">
+            <h3 id="plan-title-<%= column[:id] %>"><%= column[:name] %></h3>
+            <small data-edit-marker hidden>Edited</small>
+            <% if column[:retired] %><span class="plan-retired">Retired</span><% end %>
+          </div>
+          <p class="plan-card-price">
+            <%= column[:price] %>
+            <% if column[:interval] %><small>a <%= column[:interval] %></small><% end %>
+          </p>
+        </div>
+        <ul class="plan-card-features">
+          <% PlanFeature::CATALOG.each do |entry| %>
+            <% cell = @cells.fetch([column[:id], entry.key]) %>
+            <% name = "features[#{column[:id]}][#{entry.key}]" %>
+            <% dom = "features_#{column[:id]}_#{entry.key}" %>
+            <li class="<%= entry.counted? ? "counted" : "included" %>">
+              <%= hidden_field_tag "#{name}[original]", cell[:original], id: nil, data: { original_setting: true } %>
+              <%= hidden_field_tag "#{name}[enabled]", "0", id: nil %>
+              <label class="plan-feature-switch" for="<%= dom %>_enabled">
+                <svg class="plan-feature-icon icon-<%= entry.key %>" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24">
+                  <use href="#feature-glyph-<%= entry.key %>"></use>
+                </svg>
+                <span><span class="visually-hidden">On: <%= column[:name] %>, </span><%= entry.name %></span>
+                <%= check_box_tag "#{name}[enabled]", "1", cell[:enabled], id: "#{dom}_enabled", role: "switch" %>
+              </label>
+              <% if entry.counted? %>
+                <%= label_tag "#{dom}_limit", "Number for #{column[:name]}, #{entry.name} (blank is unlimited)", class: "visually-hidden" %>
+                <%= number_field_tag "#{name}[limit]", cell[:raw], id: "#{dom}_limit", min: 1, step: 1, placeholder: "Unlimited",
+                  aria: admin_field_validity(error_field(column, entry)) %>
+              <% end %>
+            </li>
           <% end %>
-        </tr>
-      </thead>
-      <tbody role="rowgroup">
-        <% PlanFeature::CATALOG.each do |entry| %>
-          <tr role="row">
-            <th scope="row" role="rowheader"><%= entry.name %></th>
-            <% @columns.each do |column| %>
-              <% cell = @cells.fetch([column[:id], entry.key]) %>
-              <% name = "features[#{column[:id]}][#{entry.key}]" %>
-              <% dom = "features_#{column[:id]}_#{entry.key}" %>
-              <td role="cell">
-                <span class="feature-cell">
-                  <%= hidden_field_tag "#{name}[enabled]", "0", id: nil %>
-                  <span class="feature-on">
-                    <%= check_box_tag "#{name}[enabled]", "1", cell[:enabled], id: "#{dom}_enabled" %>
-                    <label for="<%= dom %>_enabled">On<span class="visually-hidden">: <%= column[:name] %>, <%= entry.name %></span></label>
-                  </span>
-                  <% if entry.counted? %>
-                    <%= label_tag "#{dom}_limit", "Number for #{column[:name]}, #{entry.name} (blank is unlimited)", class: "visually-hidden" %>
-                    <%= number_field_tag "#{name}[limit]", cell[:raw], id: "#{dom}_limit", min: 1, step: 1, placeholder: "Unlimited",
-                      aria: admin_field_validity(error_field(column, entry)) %>
-                  <% end %>
-                </span>
-              </td>
-            <% end %>
-          </tr>
-        <% end %>
-      </tbody>
-    </table>
+        </ul>
+      </article>
+    <% end %>
   </div>
-  <div class="form-actions"><%= form.submit "Save", class: "button-primary" %></div>
+  <div class="plan-cards-footer">
+    <p class="field-help" id="plan-features-help">Blank means unlimited. Off keeps its number.</p>
+    <div class="plan-card-navigation" data-plan-navigation hidden>
+      <button type="button" aria-label="Previous plans" aria-controls="plan-cards" data-plan-previous></button>
+      <button type="button" aria-label="Next plans" aria-controls="plan-cards" data-plan-next></button>
+    </div>
+  </div>
 <% end %>

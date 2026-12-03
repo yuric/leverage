@@ -1,7 +1,7 @@
 require "test_helper"
 require_relative "../support/admin_browser"
 
-# The admin Settings page's Plan features grid (FR-189, FR-190, FR-103).
+# The admin Settings page's Plan features editor (FR-189, FR-190, FR-103).
 class AdminPlanFeaturesTest < ActionDispatch::IntegrationTest
   include StripeStub
   include AdminBrowser
@@ -26,17 +26,26 @@ class AdminPlanFeaturesTest < ActionDispatch::IntegrationTest
 
   def feature_changes = AdminChange.where(actor_id: @admin.id).order(:field).pluck(:target_id, :field)
 
-  test "the grid has a column for No subscription then each plan in the Plans page's order, retired plans marked, and a row for each feature" do
+  test "the plan cards show prices and features in catalog order and mark retired plans" do
     Plan.find_by!(key: "starter").update!(offered: false)
     get "/admin/settings"
     assert_response :success
     assert_select "h2", "Plan features"
-    assert_equal ["Feature", "No subscription", "Pro", "Starter Retired", "Plus"], css_select("thead th").map { |cell| cell.text.squish }
-    assert_equal ["Agents", "API tokens", "Hosted apps", "Chat and delegation", "Analytics", "Imaginarium"],
-      css_select("tbody th").map { |cell| cell.text.squish }
-    assert_select "tbody tr", 6
-    assert_select "tbody input[type=checkbox]", 6 * 4
-    assert_select "tbody input[type=number]", 3 * 4
+    cards = css_select("article.plan-feature-card")
+    assert_equal ["No subscription", "Plus", "Pro", "Starter"], cards.map { |card| card.at_css("h3").text.squish }
+    assert_equal ["Free", "$20 a month", "$100 a month", "$7 a month"],
+      cards.map { |card| card.at_css(".plan-card-price").text.squish }
+    assert_equal ["Starter"], cards.filter_map { |card| card.at_css("h3").text.squish if card.at_css(".plan-retired") }
+    cards.each do |card|
+      assert_select card, ".plan-retired", "Retired" if card.at_css(".plan-retired")
+      assert_select card, "li", 6
+      assert_select card, "li input[type=checkbox][role=switch]", 6
+      assert_select card, "li input[type=number]", 3
+      assert_equal PlanFeature::CATALOG.map(&:key), card.css("li input[type=checkbox]").map { |input|
+        input["name"].match(/\Afeatures\[\w+\]\[(\w+)\]\[enabled\]\z/)[1]
+      }
+    end
+    assert_select "form.plan-features-form input[type=submit][value='Save']", 1
     assert_select "input[type=checkbox][name='features[plus][agents][enabled]'][checked]"
     assert_select "input[type=checkbox][name='features[none][chat][enabled]']:not([checked])"
     assert_select "input[type=number][name='features[plus][agents][limit]'][value='8']"
@@ -48,7 +57,7 @@ class AdminPlanFeaturesTest < ActionDispatch::IntegrationTest
   test "every checkbox and number has a label naming the plan and the feature" do
     get "/admin/settings"
     labels = css_select("label").to_h { |label| [label["for"], label.text.squish] }
-    inputs = css_select("tbody input[type=checkbox], tbody input[type=number]")
+    inputs = css_select(".plan-feature-card input[type=checkbox], .plan-feature-card input[type=number]")
     assert_equal 6 * 4 + 3 * 4, inputs.size
     inputs.each do |input|
       column, feature = input["name"].match(/\Afeatures\[(\w+)\]\[(\w+)\]/).captures
@@ -150,11 +159,12 @@ class AdminPlanFeaturesTest < ActionDispatch::IntegrationTest
     assert_empty AdminChange.all
   end
 
-  test "a new plan starts with the features of No subscription and gets a column in the grid" do
-    Plan.create!(key: "team", name: "Team", amount_cents: 4900, currency: "usd", interval: "month", support: "Email", position: 4)
+  test "a new plan starts with the features of No subscription and gets a plan card" do
+    Plan.create!(key: "team", name: "Team", amount_cents: 4950, currency: "eur", interval: "month", support: "Email", position: 4)
     assert_equal 6, PlanFeature.where(plan_key: "team").count
     get "/admin/settings"
-    assert_equal ["Feature", "No subscription", "Pro", "Starter", "Plus", "Team"], css_select("thead th").map { |cell| cell.text.squish }
+    assert_equal ["No subscription", "Team", "Plus", "Starter", "Pro"], css_select(".plan-feature-card h3").map { |heading| heading.text.squish }
+    assert_select ".plan-feature-card .plan-card-price", "€49.50 a month"
     assert_select "input[name='features[team][agents][limit]'][value='3']"
   end
 end

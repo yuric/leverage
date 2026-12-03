@@ -76,7 +76,9 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
     /// Receipts whose Stripe page fails the check of `page(_:)` are left out,
     /// so one bad row never hides the others; a PDF link that fails it is
     /// dropped alone.
-    public func receipts() async throws -> [SubscriptionReceipt] {
+    public func receipts() async throws -> [SubscriptionReceipt] { try await billingHistory().receipts }
+
+    public func billingHistory() async throws -> SubscriptionBillingHistory {
         struct Answer: Decodable {
             struct Receipt: Decodable {
                 let id: String
@@ -96,15 +98,38 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
             }
 
             let receipts: [Receipt]
+            let settlements: [SubscriptionSettlement]?
         }
         let data = try await request("GET", path: "subscription/receipts", status: 200)
-        return try decode(Answer.self, from: data).receipts.compactMap { row in
+        let answer = try decode(Answer.self, from: data)
+        let receipts = answer.receipts.compactMap { row -> SubscriptionReceipt? in
             guard let url = URL(string: row.url).flatMap({ try? Self.page($0) }) else { return nil }
             return SubscriptionReceipt(
                 id: row.id, paidOn: row.paidOn, amountCents: row.amountCents, currency: row.currency,
                 plan: row.plan.flatMap(SubscriptionPlan.init(key:)), url: url,
                 pdfURL: row.pdfURL.flatMap(URL.init(string:)).flatMap { try? Self.page($0) })
         }
+        return SubscriptionBillingHistory(receipts: receipts, settlements: answer.settlements ?? [])
+    }
+
+    public func review(_ operation: SubscriptionChangeOperation, plan: SubscriptionPlan?) async throws -> SubscriptionChangeReview {
+        struct Answer: Decodable { let review: SubscriptionChangeReview }
+        var params = ["operation": operation.rawValue]
+        params["plan"] = plan?.key
+        let data = try await request("POST", path: "subscription/review", status: 200,
+            body: JSONEncoder().encode(params), conflict: .reviewUnavailable)
+        let review = try decode(Answer.self, from: data).review
+        guard review.action == operation, plan == nil || review.plan == plan,
+              review.restartsRenewal == (operation == .resume || operation == .switchPlan), !review.token.isEmpty else {
+            throw SubscriptionServiceError.invalidResponse
+        }
+        return review
+    }
+
+    public func confirm(_ token: String) async throws -> SubscriptionSnapshot {
+        let data = try await request("POST", path: "subscription/confirm", status: 200,
+            body: JSONEncoder().encode(["token": token]), conflict: .reviewUnavailable)
+        return try decode(SubscriptionAnswer.self, from: data).subscription
     }
 
     public func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot {
@@ -145,6 +170,7 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         if requiresSession, stored == nil { throw SubscriptionServiceError.signedOut }
         var request = URLRequest(url: origin.appending(path: path), timeoutInterval: HTTPTransport.requestTimeout)
         request.httpMethod = method
+        request.setValue("1", forHTTPHeaderField: "X-Leverage-Billing-Review")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let stored { request.setValue("Bearer \(stored)", forHTTPHeaderField: "Authorization") }
         if let body {

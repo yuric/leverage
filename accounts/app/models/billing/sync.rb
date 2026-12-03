@@ -7,45 +7,63 @@ module Billing
     SETTLED_INVOICE = %w[paid void uncollectible].freeze
 
     class << self
-      def checkout_session!(session_id)
+      def checkout_session!(session_id, event: nil)
         session = Billing.client.v1.checkout.sessions.retrieve(session_id)
-        attempt = CheckoutAttempt.find_by(stripe_session_id: session.id)
+        binding = binding_for(session.customer)
+        return unless binding
+        attempt = CheckoutAttempt.find_by(stripe_session_id: session.id, user: binding.user, livemode: binding.livemode)
         attempt&.update!(status: session.status == "complete" ? "complete" : "expired") unless session.status == "open"
-        subscription!(id_of(session.subscription)) if session.subscription
+        subscription!(id_of(session.subscription), event: event, signup: attempt, binding: binding) if session.status == "complete" && session.subscription
       end
 
-      def subscription!(subscription_id)
-        apply!(Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND }))
+      def subscription!(subscription_id, event: nil, signup: nil, binding: nil)
+        known = Subscription.current_environment.find_by(stripe_subscription_id: subscription_id)
+        binding ||= StripeCustomer.for(known.user) if known
+        if binding
+          binding.user.with_lock do
+            remote = Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
+            apply!(remote, event: event, signup: signup) if id_of(remote.customer) == binding.customer_id
+          end
+        else
+          remote = Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
+          apply!(remote, event: event)
+        end
       end
 
       # Replaces the snapshot with a subscription Stripe answered with,
       # expanded with EXPAND: one it was asked for, or the result of a change.
-      def apply!(remote)
+      def apply!(remote, actor: "unknown", actor_id: nil, source: nil, event: nil, signup: nil)
         binding = binding_for(remote.customer)
         return unless binding
 
         binding.user.with_lock do
           row = Subscription.find_or_initialize_by(user: binding.user, livemode: binding.livemode)
-          next unless replaces?(row, remote)
+          History.milestones!(binding.user, remote, event: event, signup: signup, actor: actor, actor_id: actor_id)
+          historical = History.subscription_event!(binding.user, event, remote)
+          next unless replaces?(row, remote, signup: signup)
+
+          previous = row.dup if row.stripe_subscription_id == remote.id
 
           row.clear_payment_due if row.stripe_subscription_id != remote.id
           row.assign_attributes(attributes_of(remote))
           row.clear_payment_due if row.ended?
           row.save!
+          History.transitions!(row, previous, source: source || event&.id, actor: actor, actor_id: actor_id, event: event) unless historical
         end
       end
 
       # A failed attempt sets the payment due, with its deadline at the first
       # failed attempt plus 14 days. A paid, void or uncollectible invoice
       # clears it.
-      def invoice!(invoice_id, failed_at: nil)
+      def invoice!(invoice_id, failed_at: nil, event: nil)
         invoice = Billing.client.v1.invoices.retrieve(invoice_id)
         subscription_id = invoice.parent&.subscription_details&.subscription
-        return unless subscription_id && binding_for(invoice.customer)
-
-        subscription!(id_of(subscription_id))
         binding = binding_for(invoice.customer)
+        return unless subscription_id && binding
+
+        subscription!(id_of(subscription_id), binding: binding)
         binding.user.with_lock do
+          History.invoice!(binding.user, invoice, event: event, failed_at: failed_at)
           row = Subscription.find_by(user: binding.user, livemode: binding.livemode, stripe_subscription_id: id_of(subscription_id))
           next unless row && !row.ended?
 
@@ -63,10 +81,10 @@ module Billing
 
       # A change to the Customer's default payment method refreshes the
       # payment method summary.
-      def customer!(customer_id)
+      def customer!(customer_id, event: nil)
         binding = binding_for(customer_id)
         row = binding && Subscription.find_by(user: binding.user, livemode: binding.livemode)
-        subscription!(row.stripe_subscription_id) if row
+        subscription!(row.stripe_subscription_id, event: event, binding: binding) if row
       end
 
       private
@@ -81,12 +99,14 @@ module Billing
 
       # The newest subscription that has not ended wins; an ended one never
       # replaces a different one that is still going.
-      def replaces?(row, remote)
-        return true if row.new_record? || row.stripe_subscription_id == remote.id
-        return true if row.ended?
-        return false if ended?(remote)
-
-        Time.zone.at(remote.created) >= row.stripe_created_at
+      def replaces?(row, remote, signup:)
+        return true if row.new_record?
+        if row.stripe_subscription_id == remote.id
+          return !row.ended? || ended?(remote)
+        end
+        return false if !row.ended? && ended?(remote)
+        created = at(remote.created)
+        created > row.stripe_created_at || (created == row.stripe_created_at && signup && row.ended? && !ended?(remote))
       end
 
       def ended?(remote)
@@ -95,7 +115,14 @@ module Billing
 
       def attributes_of(remote)
         item = remote.items.data.first
+        price = item&.price
         {
+          started_at: at(remote[:start_date] || remote.created),
+          current_period_start: at(item&.[](:current_period_start)),
+          cancellation_requested_at: at(remote[:canceled_at]),
+          collection_paused: remote[:pause_collection].present?,
+          amount_cents: price&.[](:unit_amount), currency: price&.[](:currency),
+          interval: price&.[](:recurring)&.[](:interval), interval_count: price&.[](:recurring)&.[](:interval_count),
           stripe_subscription_id: remote.id,
           stripe_created_at: Time.zone.at(remote.created),
           plan: Billing.plan_for_price(item&.price&.id),

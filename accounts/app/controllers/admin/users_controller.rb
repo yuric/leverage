@@ -1,7 +1,7 @@
 module Admin
   class UsersController < BaseController
     PAGE_SIZE = 40
-    PLAN_UNAVAILABLE = "Stripe didn’t answer, so the plan is unchanged. Try again.".freeze
+    PLAN_UNAVAILABLE = "Stripe could not confirm the result. Check the subscription and review again.".freeze
     before_action :find_user, except: :index
     before_action :select_plan, only: %i[review_plan change_plan]
     before_action :load_apps, only: %i[show edit]
@@ -93,7 +93,7 @@ module Admin
         render :confirmation, status: :unprocessable_entity
       when :subscription_running
         name = @user.first_name.presence || @user.email_address
-        flash.now[:alert] = "#{name} still has a running subscription. Choose No plan first, then delete the account."
+        flash.now[:alert] = "#{name} still has a running subscription. Choose End at period end first, then delete the account."
         render :confirmation, status: :conflict
       when :billing_unavailable
         flash.now[:alert] = "Stripe didn't answer, so the account was not deleted. Try again in a few minutes."
@@ -103,30 +103,40 @@ module Admin
       end
     end
 
+    def plans
+      @subscription = Subscription.for(@user)
+      binding = StripeCustomer.for(@user)
+      if binding && Billing.configured?
+        begin
+          if @subscription
+            Billing::Sync.subscription!(@subscription.stripe_subscription_id, binding: binding)
+            @subscription.reload
+            @next_payment = Billing::NextPayment.for(@user, @subscription) if @subscription.state[:status] == "active"
+          end
+        rescue Stripe::StripeError
+          @subscription_stale = true
+        end
+        load_invoices(binding)
+      end
+      activities = BillingActivity.where(user: @user, livemode: Billing.livemode?).order(occurred_at: :desc, id: :desc)
+      @activities, @activity_page, @more_activity = history_page(activities, :activity_page)
+      attempts = AdminChange.where(target_id: @user.id, field: "plan").order(created_at: :desc, id: :desc)
+      @attempts, @attempt_page, @more_attempts = history_page(attempts, :attempt_page)
+    end
+
     def change_plan
-      verifier = Rails.application.message_verifier(:admin_plan)
-      confirmed = verifier.verified(request.request_parameters["confirmation"].to_s, purpose: :plan_change)
-      row = Subscription.for(@user)
-      unless confirmed && confirmed.first(4) == [@admin_session.id, @user.id, @plan, row&.stripe_subscription_id]
+      auth = plan_verifier.verified(request.request_parameters["confirmation"].to_s, purpose: :plan_change)
+      unless auth && auth.first(3) == [@admin_session.id, @user.id, @plan]
         return problem("Review the plan and its price before confirming.")
       end
-
-      # Commit the operator's attempt before sending an instruction to Stripe.
+      # The field-only attempt is committed before Stripe I/O. Confirmed
+      # activity is recorded when Stripe returns the new subscription.
       AdminChange.authorized(@admin_session) { |actor| AdminChange.record!(actor, @user, "plan") }
       raise Billing::NotConfigured unless Billing.configured?
-      # Billing evaluates the confirmation under the target account's row
-      # lock. The authorization transaction has finished before Stripe I/O.
-      still_confirmed = ->(current) {
-        current.stripe_subscription_id == confirmed[3] && !current.ending? &&
-          current.plan.present? && (@plan == "none" || Billing.price_for(@plan) == confirmed[4])
-      }
-      result = if @plan == "none"
-        Billing::Changes.cancel(@user, &still_confirmed)
-      else
-        Billing::Changes.change_plan(@user, @plan, &still_confirmed)
-      end
-      return problem("This subscription cannot be changed.", :conflict) unless result == :changed
-      saved
+      result = Billing::Changes.confirm(@user, token: auth[4], actor: "admin:#{current_admin.id}", action: auth[3],
+        plan: (@plan unless @plan == "none"))
+      return problem("This review is no longer available. Review the subscription again.", :conflict) unless result == :changed
+      redirect_to plans_admin_user_path(@user), notice: "Subscription updated.", status: :see_other
     rescue Stripe::StripeError, Billing::NotConfigured
       plan_unavailable
     end
@@ -134,30 +144,49 @@ module Admin
     def review_plan
       raise Billing::NotConfigured unless Billing.configured?
       row = Subscription.for(@user)
-      unless row&.ongoing? && !row.ending? && row.plan.present?
-        return problem("This subscription cannot be changed.", :conflict)
-      end
-
-      if @plan == "none"
-        @price = "$0.00"
+      return problem("This subscription cannot be changed.", :conflict) unless row&.ongoing? && row.plan
+      action = if @plan == "none"
+        "cancel"
+      elsif row.ending?
+        "grant"
       else
-        price_id = Billing.price_for(@plan)
-        price = Billing.client.v1.prices.retrieve(price_id)
-        # A plan's Price is recurring and monthly (Admin::PlansController).
-        unless price.id == price_id && price.currency.is_a?(String) && price.unit_amount.is_a?(Integer) &&
-            price.recurring&.interval == "month" && price.recurring.interval_count == 1
-          raise Billing::NotConfigured
-        end
-        @price = Plan.amount_text(price.unit_amount, price.currency) + " per month"
+        "change"
       end
-      @confirmation = Rails.application.message_verifier(:admin_plan).generate(
-        [@admin_session.id, @user.id, @plan, row.stripe_subscription_id, price_id], purpose: :plan_change, expires_in: 15.minutes)
+      @quote = Billing::Changes.quote(@user, action: action, plan: (@plan unless @plan == "none"), actor: "admin:#{current_admin.id}")
+      return problem("This subscription cannot be changed.", :conflict) unless @quote
+      @confirmation = plan_verifier.generate([@admin_session.id, @user.id, @plan, action, @quote.fetch("token")],
+        purpose: :plan_change, expires_in: 15.minutes)
       render :change_plan
     rescue Stripe::StripeError, Billing::NotConfigured
       plan_unavailable
     end
 
     private
+
+    def plan_verifier = Rails.application.message_verifier(:admin_plan)
+
+    def history_page(rows, param)
+      page = params[param].to_s.to_i.clamp(1, [rows.count.fdiv(PAGE_SIZE).ceil, 1].max)
+      results = rows.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE + 1).to_a
+      [results.take(PAGE_SIZE), page, results.size > PAGE_SIZE]
+    end
+
+    def load_invoices(binding)
+      scope = { customer: binding.customer_id, limit: PAGE_SIZE }
+      verifier = Rails.application.message_verifier(:admin_invoices)
+      if params[:invoices_after].present?
+        after = verifier.verified(params[:invoices_after].to_s, purpose: binding.id.to_s)
+        return head :bad_request unless after
+        scope[:starting_after] = after
+      end
+      page = Billing.client.v1.invoices.list(scope)
+      @invoices = page.data.select { |invoice| invoice.customer == binding.customer_id }
+      if page.has_more && page.data.any?
+        @invoices_after = verifier.generate(page.data.last.id, purpose: binding.id.to_s, expires_in: 1.hour)
+      end
+    rescue Stripe::StripeError
+      @invoices_unavailable = true
+    end
 
     def find_user
       @user = User.find(params[:id])

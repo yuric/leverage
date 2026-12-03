@@ -60,6 +60,15 @@ def joined(block):
     return "\n".join(block)
 
 
+class BillingWorkerTest(unittest.TestCase):
+    def test_only_billing_workers_receive_the_reconciliation_key(self):
+        tasks = blocks(SERVICE.read_text(), "Resources")
+        worker = joined(tasks["WorkerTask"])
+        self.assertRegex(worker, r"- !If\s+- Billing\s+- \{Name: STRIPE_SECRET_KEY, ValueFrom: !Ref StripeApiKeySecretArn\}")
+        self.assertNotIn("STRIPE_WEBHOOK_SECRET", worker)
+        self.assertNotIn("STRIPE_SECRET_KEY", joined(tasks["BootstrapTask"]))
+
+
 class HttpRedirectTest(unittest.TestCase):
     def setUp(self):
         self.text = SERVICE.read_text()

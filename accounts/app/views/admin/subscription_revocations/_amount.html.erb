@@ -1,0 +1,16 @@
+<dl>
+  <dt>Eligible return</dt>
+  <dd><% if quote["review_problem"] || quote["waiting_for_payment"] %>Needs verification<% else %><%= Plan.amount_text(quote.fetch("amount_cents"), quote.fetch("currency")) %> <%= quote.fetch("currency").upcase %><% end %></dd>
+  <% if quote["adjustment_cents"].to_i.nonzero? %>
+    <dt>Pending invoice adjustment included</dt><dd><%= Plan.amount_text(quote["adjustment_cents"], quote["currency"]) %></dd>
+  <% end %>
+  <dt>Destination</dt><dd><%= quote.fetch("destination") %></dd>
+  <% if quote["cash_cents"].to_i.positive? && quote["balance_cents"].to_i.positive? %>
+    <dt>Original payment method</dt><dd><%= Plan.amount_text(quote["cash_cents"], quote["currency"]) %></dd>
+    <dt>Invoice credit balance</dt><dd><%= Plan.amount_text(quote["balance_cents"], quote["currency"]) %></dd>
+  <% end %>
+</dl>
+<% if quote["waiting_for_payment"] %>
+  <p>An invoice payment is outstanding. If it settles, support must review its amount and destination before issuing a refund.</p>
+<% end %>
+<% if quote["review_problem"] %><p role="status"><%= quote["review_problem"] %> Support must verify the amount before issuing a refund.</p><% end %>

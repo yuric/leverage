@@ -210,10 +210,13 @@ class PurchaseGateTest < ActionDispatch::IntegrationTest
     path = "/admin/users/#{@user.id}/change_plan"
     stub_stripe(:get, "/prices/price_test_pro", { id: "price_test_pro", object: "price", unit_amount: 10_000,
       currency: "usd", recurring: { interval: "month", interval_count: 1 } })
+    source = subscription_object
+    source[:items][:data].first[:price].merge!(unit_amount: 2000, currency: "usd", recurring: { interval: "month", interval_count: 1 })
+    stub_stripe(:get, "/subscriptions/sub_test_1", source)
+    stub_stripe(:post, "/invoices/create_preview", preview_object.merge(lines: { data: [], has_more: false }))
     get path, params: { plan: "pro" }
     assert_response :success
     approval = css_select("input[name=confirmation]").sole["value"]
-    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
     stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(plan: "pro"))
 
     admin_patch path, plan: "pro", confirmation: approval

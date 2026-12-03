@@ -157,8 +157,8 @@ Checkout and portal URLs and receipt URLs are never logged.
    calls, and the webhook signing secret are Secrets Manager entries
    loaded by the web task's execution role, as its database password and
    signing secret are (ADR 0021,
-   [account operations](../../infra/accounts/README.md)). Only the web
-   task receives them. They are never on the owner's Mac or in this
+   [account operations](../../infra/accounts/README.md)). The web task receives both. The settlement worker receives only the
+   API key. They are never on the owner's Mac or in this
    repository (FR-021).
 
 ### Deleting an account that has a Stripe Customer
@@ -337,3 +337,18 @@ answer of `GET /subscription/plans`, is
    read by the hosting service as before. Its one change is to refuse
    the first app at a limit of 0, which the earlier setting never
    allowed.
+
+## Addendum: renewal, revocation and billing history
+
+The [subscription changes](../admin/subscription-changes.md) use reviewed
+operations in the hosted account database. A confirmation binds the user,
+environment, subscription, prices, effective time and displayed amounts.
+Stripe remains authoritative for subscription state, invoices and money
+movement. The worker reconciles outstanding revocations with Stripe.
+
+The account service records dated, attributed billing facts separately
+from the field-only admin audit and the Mac workspace event log. Historical
+imports use customer-bound Stripe objects. Deletion erases the account’s
+activity. Pending settlements retain the provider references required to
+recover a payment or refund, even if the account is deleted. The web and
+worker use the API key. Webhook signature verification remains on the web.
