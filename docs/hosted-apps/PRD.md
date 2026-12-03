@@ -179,12 +179,15 @@ Decided in the design review on 1 December 2026, for HA-16.
 10. Each guard of HA-25 refuses an attempt to break it.
 
 None of the ten has been shown on AWS with the hosting service: the
-service has never run there, and the spike's measurements are the only AWS
-evidence. Items 2 and 6 rely on the edge (checklist items 15 and 16), item
-3 on a measured wake after 24 hours and on the cluster pausing with the
-database guard running, item 7 on the measured sample of answer 10, and
-item 9 on a lock and a teardown after an outage run end to end. A box
-ticked in the spike's checklist does not meet one of these on its own.
+service has never run there. Item 2 relies on the edge's cache behaviour
+and propagation (checklist item 15) and on the signed-out visit and the
+second account's attempt, which only a deployed service can show; item 6
+on the same edge (item 15); item 3 on a measured wake after 24 hours and
+on the cluster pausing with the database guard running; item 7 on the
+measured sample of answer 10; and item 9 on a lock and a teardown after an
+outage run end to end. The WAF rule (checklist item 16) belongs to the
+cost gate, not to item 2 or 6. A box ticked in the spike's checklist does
+not meet one of these on its own.
 
 ## Build order
 

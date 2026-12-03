@@ -252,9 +252,9 @@ As GitHub showed on 2026-12-02:
   main PRD holds them as FR-170 to FR-188. The
   contract, the server, the hosting service with its CloudFormation, the
   account service's part and the Mac side are in one pull request from
-  `feat/hosted-apps-integrate`. Nothing has run on AWS, and merging
-  deploys nothing: the spike and the deploy wait for the owner's AWS
-  sign-in and for the
+  `feat/hosted-apps-integrate`. The hosting service has not run on AWS,
+  and merging deploys nothing: the spike has since run in the apps member
+  account, and the deploy waits for the
   [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy).
   On 2 December 2026 the owner decided to create the AWS Organization in
   the shared account, which becomes its management account,
@@ -400,35 +400,45 @@ or throws, which the hosting service counts as `migration_failed`
 Tests run the generated front under Node against a passing, a failing and a
 throwing migration.
 
-What the spike has and has not shown. The repository records the spike's
-defects and measurements named above (the grant script on Aurora PostgreSQL
-17, the adapter's pass-through answer, node-postgres's `sslmode`, and the
-two stacks' template defects) and no result for any other checklist item
-in the repository: all seventeen boxes in the operator checklist are unticked, and every
-entry under Unverified is open. The Ruby hosting service in `hosting/`
-has never run on AWS; its tests use in-memory fakes and stubbed clients.
-So the first deploy still assumes, and no document here proves:
+What the spike has shown, and what must pass before a customer's app runs.
+This section records the defects the spike found. The measurements it took
+are recorded with the cost model (PR #212), not here, and the boxes of the
+[operator checklist](../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist)
+are not ticked from them: that checklist and the Unverified list are the
+record of what is still open. The Ruby hosting service in `hosting/` has
+never run on AWS; its tests use in-memory fakes and stubbed clients.
 
-- that the wake after more than 24 hours is under 30 seconds (Done when 3,
-  checklist item 2), and that an app with reserved concurrency of 2 wakes
-  as HA-17 says;
-- that the cluster still pauses with the database guard running: the
-  guard makes four passes of Data API statements a minute while the
-  cluster is awake (gate 4), and no measurement of the pause with it
-  running is recorded (checklist item 3);
+The build order's bar is not met by a measurement of the stand-ins alone.
+Before any customer's app is deployed, the first step of the
+[build order](hosted-apps/PRD.md#build-order) requires a wake under 30
+seconds in 5 of 5 cold wakes and in the wake after more than 24 hours, with
+every wall and guard holding, and reconsiders the runtime otherwise. These
+are conditions, not assumptions; nothing below permits a deploy for a
+customer while one is open:
+
+- the wake after more than 24 hours (Done when 3, checklist item 2), and an
+  app with reserved concurrency of 2 waking as HA-17 says;
+- the cluster pausing within the checklist's bound with the database guard
+  running. The pause (checklist item 3) must be measured with the scheduled
+  guard enabled, since it makes up to four passes of Data API statements
+  per invocation while the cluster is awake (gate 4); a pause recorded
+  without it does not show this;
+- every wall and guard holding on the deployed service, which includes the
+  tenant isolation of checklist items 5 to 7;
 - the edge, the WAF rule and the budget stop (checklist items 15 to 17),
-  which gate 1 relies on;
-- that the hosting service's own calls work on AWS as its fakes assume: the
-  admin API's caller identity from a function URL
-  (`hosting/lib/hosting/http.rb`), the account service accepting its
-  identity header, DynamoDB accepting every condition and transaction,
-  the `ruby3.4` arm64 zip loading its gems, and the key value store
-  client signing without `aws-crt`;
-- lock within a minute and teardown after an outage (Done when 9), and the
-  cost model against a measured sample (Done when 7).
+  which gate 1 relies on.
+
+A disposable deployment, with no customer's app, can collect that evidence.
+It also shows what the hosting service's tests only assume of AWS: the
+admin API's caller identity from a function URL
+(`hosting/lib/hosting/http.rb`), the account service accepting its identity
+header, DynamoDB accepting every condition and transaction, the `ruby3.4`
+arm64 zip loading its gems, the key value store client signing without
+`aws-crt`, lock within a minute, teardown after an outage (Done when 9), and
+the cost model against a measured sample (Done when 7).
 
 Where a gate below says Closed, it means the change is built and tested
-against stand-ins, not that AWS has been seen to behave as it assumes.
+against stand-ins, not that AWS has been seen to behave as it expects.
 
 1. **Cost has no ceiling.** Closed as built, with the egress worst case
    stated, not bounded, and the exposure the owner accepted with "Stop new
@@ -576,7 +586,14 @@ against stand-ins, not that AWS has been seen to behave as it assumes.
    `report_request_progress` accepts a step only for a snapshot, build or
    deploy request (`api/lib/leverage/transitions/entries/report_request_progress.rb`),
    so a change that takes longer than the 120 seconds, a removal waiting for
-   a sleeping cluster for instance, can be shown as failed. How long a real
+   a sleeping cluster for instance, first shows Live app change failed. If
+   the helper then reports it done, and the owner has asked for no newer
+   Share or Remove app of the app since, the late result is accepted once:
+   `app.removed` or `app.share_set` is recorded and the item resolves; a
+   late failure changes nothing, and a newer request stops the older result
+   applying (`api/lib/leverage/hosted_apps.rb:401-413`, tested in
+   `api/test/engine/hosted_apps_test.rb:580-606`). The timeout alone
+   therefore does not show whether the change was made. How long a real
    removal takes is unmeasured.
 10. **A failed teardown after Waive or Cancel opens an item that never
     closes.** Closed. The guard `teardown_failed` lets Remove app queue the
@@ -611,7 +628,7 @@ the PRD's milestone list. How the build is run locally is in
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
 | 7 | Analytics page | Merged | [#131](https://github.com/yuric/leverage/pull/131) | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). The read, its indexes and the Mac section merged together. The speed bar (2 s at p95, 10,000 tasks) was met by hand on native arm64 PostgreSQL at 1.20 s; CI does not time it |
 | 8 | Directing agents | Merged | [#107](https://github.com/yuric/leverage/pull/107) | Claude approved C1–C6 for FR-121 through FR-154. The [final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096) records the requested revisions; the final revision answered every item, Claude re-verified it, and #107 merged. |
-| 9 | Hosted apps | In progress | | The owner put it in this build on 2026-12-01; Claude, as the owner's delegated judge, accepted [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) and ADR 0030 the same day, open to override. Requirements FR-170 to FR-188, with the hosting service's own as HA- IDs in the sub-PRD. The contract step on `feat/hosted-apps` adds the three hold reasons, `awaiting_build`, five helper request kinds, eleven commands and a timer, thirteen calls and golden trace 29. The server, `hosting/`, `infra/hosted-apps/`, the account service's part and the Mac side are in the same pull request; nothing has run on AWS |
+| 9 | Hosted apps | In progress | | The owner put it in this build on 2026-12-01; Claude, as the owner's delegated judge, accepted [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) and ADR 0030 the same day, open to override. Requirements FR-170 to FR-188, with the hosting service's own as HA- IDs in the sub-PRD. The contract step on `feat/hosted-apps` adds the three hold reasons, `awaiting_build`, five helper request kinds, eleven commands and a timer, thirteen calls and golden trace 29. The server, `hosting/`, `infra/hosted-apps/`, the account service's part and the Mac side are in the same pull request; the hosting service has not run on AWS |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
 `Not in this build`.
