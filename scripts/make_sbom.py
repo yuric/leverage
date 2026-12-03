@@ -34,8 +34,10 @@ Standard library and git (for --from-commit) only. Without --output the SBOM
 goes to standard output; with it, the file is written whole or not at all
 and its SHA-256 is printed. --check compares bytes and exits 1 on any
 difference. Exits 2 on a missing pinned file or disk image, a lock file the
-image cannot install from, a compose service it cannot read, or a Sparkle
-pin that is not exactly one.
+image cannot install from or with gems from a source other than GEM, a
+compose service it cannot read or that has neither an image nor a build,
+or a Sparkle declaration that is not exactly one unconditional pin by
+revision. docs/DEPLOY.md lists the forms it reads.
 """
 
 import argparse
@@ -52,6 +54,11 @@ import uuid
 from pathlib import Path
 
 LOCKS = ("api/Gemfile.lock",)
+GEMFILE = "api/Gemfile"
+# The top-level sections of a lock file this reader understands. Gems from any
+# other source (GIT, PATH, PLUGIN SOURCE) are refused, not left out.
+LOCK_SECTIONS = {"GEM", "PLATFORMS", "DEPENDENCIES", "CHECKSUMS", "RUBY VERSION", "BUNDLED WITH"}
+GEMFILE_PLATFORMS = re.compile(r"platforms:\s*(?:%i\[([^\]]*)\]|\[([^\]]*)\]|:(\w+))")
 IMAGE_FILES = ("api/Dockerfile", "compose.yaml")
 PACKAGE_SWIFT = "mac/Package.swift"
 SPARKLE_PATH = "sparkle-project/sparkle"
@@ -104,6 +111,8 @@ def gems(root, lock):
     for line in read(root, lock).splitlines():
         if line and not line.startswith(" "):
             section = line.strip()
+            if section not in LOCK_SECTIONS:
+                raise SbomError(f"{lock} has a {section} section; only gems from GEM sources are supported")
             continue
         if section == "CHECKSUMS":
             match = CHECKSUM.match(line)
@@ -136,6 +145,8 @@ def gems(root, lock):
     usable = [*IMAGE_PLATFORMS, ""] if platforms & set(IMAGE_PLATFORMS) else [""]
     selected = {}
     # A Gemfile gem limited to other platforms is in DEPENDENCIES but not locked.
+    for name in sorted(set(roots) - set(variants)):
+        other_platforms_only(root, name, lock)
     pending = sorted(name for name in set(roots) if name in variants)
     while pending:
         name = pending.pop()
@@ -169,6 +180,17 @@ def gems(root, lock):
     return components
 
 
+def other_platforms_only(root, name, lock):
+    """Refuse unless the Gemfile's one line for `name` limits it to platforms the image is not."""
+    lines = [line for line in read(root, GEMFILE).splitlines()
+             if re.match(rf"""^\s*gem\s+["']{re.escape(name)}["']""", line)]
+    found = GEMFILE_PLATFORMS.search(lines[0]) if len(lines) == 1 else None
+    names = re.findall(r"\w+", next((group for group in found.groups() if group), "")) if found else []
+    if not names or any(p in ("ruby", "mri") or p.startswith(("ruby_", "mri_")) for p in names):
+        raise SbomError(f"{lock} lists {name} in DEPENDENCIES but does not lock it, and {GEMFILE} "
+                        "does not limit it to platforms other than the API image's")
+
+
 def dockerfile_images(text):
     """The operand of every FROM instruction."""
     return [match[1] for match in map(FROM.match, text.splitlines()) if match]
@@ -181,11 +203,14 @@ def compose_images(text):
     keys. A service's own image key wins; otherwise the first anchor merged in
     with `<<: *name` or `<<: [*a, *b]` that has an image key gives it. Image
     keys anywhere else (an unmerged anchor, an environment entry, a list item,
-    a block scalar's text) are not a service's image. A service written in a
-    form this does not read (a flow mapping, an alias, a list, an image given
-    as a block scalar) is refused rather than left out.
+    a block scalar's text) are not a service's image. Merges are followed to
+    any depth. A service written in a form this does not read (a flow
+    mapping, an alias, a list, an image given as a block scalar, a merge of
+    an unknown anchor), or one with neither an image nor a build key, is
+    refused rather than left out.
     """
     images = {}  # path of a mapping -> its image value
+    builds = set()  # paths of mappings with a build key
     anchors = {}  # anchor name -> path of the mapping it names
     merges = {}  # path of a mapping -> anchor names merged into it
     services = []
@@ -210,7 +235,7 @@ def compose_images(text):
             continue
         key = next(group for group in match.group(2, 3, 4) if group is not None)
         value = (match[5] or "").strip()
-        bare = re.sub(r"\s+#.*$", "", value)
+        bare = "" if value.startswith("#") else re.sub(r"\s+#.*$", "", value)
         if bare[:1] in ("|", ">"):
             scalar = indent
         if parent == ("services",):
@@ -227,17 +252,38 @@ def compose_images(text):
                     raise SbomError(f"compose.yaml line {number}: an image this reader cannot read")
             else:
                 images[parent] = operand[1] or operand[2] or operand[3]
+        elif key == "build":
+            builds.add(parent)
         elif key == "<<":
-            aliases = ALIASES.match(bare)
-            if aliases:
-                merges[parent] = re.findall(r"\*([\w.-]+)", bare)
+            if not ALIASES.match(bare):
+                raise SbomError(f"compose.yaml line {number}: a merge this reader cannot read")
+            merges[parent] = re.findall(r"\*([\w.-]+)", bare)
         path.append((indent, key))
+
+    def resolve(mapping, seen):
+        """The mapping's image, else True when it builds one, else None, through merges."""
+        if mapping in images:
+            return images[mapping]
+        built = mapping in builds
+        for name in merges.get(mapping, ()):
+            if name not in anchors or anchors[name] in seen:
+                raise SbomError(f"merges *{name} that cannot be resolved")
+            merged = resolve(anchors[name], seen | {anchors[name]})
+            if isinstance(merged, str):
+                return merged
+            built = built or merged
+        return True if built else None
+
     found = []
     for service in services:
         own = ("services", service)
-        merged = [images.get(anchors.get(name)) for name in merges.get(own, ())]
-        image = images.get(own) or next((value for value in merged if value), None)
-        if image:
+        try:
+            image = resolve(own, {own})
+        except SbomError as error:
+            raise SbomError(f"compose.yaml: service {service} {error}") from None
+        if image is None:
+            raise SbomError(f"compose.yaml: service {service} has neither an image nor a build this reader can find")
+        if isinstance(image, str):
             found.append(image)
     return found
 
@@ -338,23 +384,42 @@ def code_only(source):
 def sparkle(root):
     """The one .package(url:revision:) declaration of Sparkle in code, not in a comment or a string.
 
+    Any other .package declaration that names Sparkle, or one under #if, is refused.
+
     Its version is the `// x.y.z` comment that follows the declaration on its
     line, or the revision when there is none.
     """
     source = read(root, PACKAGE_SWIFT)
     code, strings = code_only(source)
-    pins = []
-    for match in PACKAGE.finditer(code):
-        if any(start <= match.start() < end for start, end in strings):
+    declarations = []
+    for start in (m.start() for m in re.finditer(r"\.package\(", code)):
+        if any(a <= start < b for a, b in strings):
             continue
-        url, revision = match[1], match[2]
-        path = re.sub(r"^https://github\.com/", "", url).removesuffix(".git")
-        if path.lower() == SPARKLE_PATH:
-            comment = VERSION_COMMENT.match(source, match.end())
-            pins.append((url, path, revision, comment[1] if comment else revision))
-    if len(pins) != 1:
-        raise SbomError(f"{PACKAGE_SWIFT} must pin Sparkle by revision exactly once, found {len(pins)}")
-    url, path, revision, version = pins[0]
+        end, depth = start + len(".package"), 0
+        while end < len(code):
+            if not any(a <= end < b for a, b in strings):
+                depth += {"(": 1, ")": -1}.get(code[end], 0)
+                if depth == 0:
+                    break
+            end += 1
+        if SPARKLE_PATH in code[start:end + 1].lower():
+            declarations.append(start)
+    if len(declarations) != 1:
+        raise SbomError(f"{PACKAGE_SWIFT} must declare Sparkle exactly once, found {len(declarations)}")
+    start = declarations[0]
+    depth = 0
+    for line in code[:start].splitlines():
+        directive = line.strip()
+        depth += 1 if re.match(r"#if\b", directive) else -1 if re.match(r"#endif\b", directive) else 0
+    if depth:
+        raise SbomError(f"{PACKAGE_SWIFT} declares Sparkle under #if; only one unconditional pin is supported")
+    match = PACKAGE.match(code, start)
+    path = match and re.sub(r"^https://github\.com/", "", match[1]).removesuffix(".git")
+    if not match or path.lower() != SPARKLE_PATH:
+        raise SbomError(f"{PACKAGE_SWIFT} must pin Sparkle as .package(url:revision:)")
+    url, revision = match[1], match[2]
+    comment = VERSION_COMMENT.match(source, match.end())
+    version = comment[1] if comment else revision
     return {
         "bom-ref": f"swiftpm:{path}@{revision}",
         "type": "library",
@@ -380,7 +445,7 @@ def resolve(repo, revision):
 
 def archived(repo, commit):
     """The pinned files of one commit, extracted from `git archive` into a folder."""
-    paths = [*LOCKS, *IMAGE_FILES, PACKAGE_SWIFT]
+    paths = [GEMFILE, *LOCKS, *IMAGE_FILES, PACKAGE_SWIFT]
     result = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit, *paths],
                             capture_output=True)
     if result.returncode:

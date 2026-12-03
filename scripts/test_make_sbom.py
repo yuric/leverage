@@ -85,6 +85,7 @@ CHECKSUMS
 BUNDLED WITH
    2.6.0
 """
+GEMFILE = 'source "https://rubygems.org"\ngem "nokogiri"\ngem "pg"\ngem "prism"\ngem "rack"\n'
 DOCKERFILE = f"FROM docker.io/library/ruby:4.0-slim@sha256:{IMG} AS base\nFROM base\n"
 COMPOSE = f"services:\n  db:\n    image: postgres:17@sha256:{IMG2}\n    x: leverage-api:local\n"
 SPARKLE = f'''    .package(url: "https://github.com/sparkle-project/Sparkle",
@@ -117,6 +118,7 @@ class Tree:
     def __enter__(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
+        self.write("api/Gemfile", GEMFILE)
         self.write("api/Gemfile.lock", LOCK)
         self.write("api/Dockerfile", DOCKERFILE)
         self.write("compose.yaml", COMPOSE)
@@ -187,6 +189,31 @@ class MakeSbomTests(unittest.TestCase):
             tree.write("api/Gemfile.lock", LOCK.replace("    nokogiri (1.19.7-aarch64-linux-gnu)\n      racc (~> 1.4)\n", ""))
             names = [c["name"] for c in bom_of(tree.sbom())["components"]]
             self.assertIn("mini_portile2", names)
+
+    def test_a_gem_from_another_source_is_refused(self):
+        git_source = ("GIT\n  remote: https://example.test/tool.git\n  revision: " + REV + "\n  specs:\n"
+                      "    tool (1.0.0)\n\n")
+        with Tree() as tree:
+            tree.write("api/Gemfile.lock", git_source + LOCK.replace("  rack!\n", "  rack!\n  tool!\n"))
+            result = tree.sbom()
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"GIT", result.stderr)
+            tree.write("api/Gemfile.lock", LOCK.replace("  rack!\n", "  rack!\n  tool\n"))
+            result = tree.sbom()
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"tool", result.stderr)
+
+    def test_a_gem_locked_out_only_by_its_gemfile_platforms_is_left_out(self):
+        with Tree() as tree:
+            tree.write("api/Gemfile.lock", LOCK.replace("  rack!\n", "  rack!\n  tzinfo-data\n"))
+            tree.write("api/Gemfile", GEMFILE + 'gem "tzinfo-data", platforms: %i[ windows jruby ]\n')
+            names = [c["name"] for c in bom_of(tree.sbom())["components"]]
+            self.assertNotIn("tzinfo-data", names)
+            for line in ('gem "tzinfo-data", platforms: %i[ mri windows ]\n', 'gem "tzinfo-data"\n', ""):
+                tree.write("api/Gemfile", GEMFILE + line)
+                result = tree.sbom()
+                self.assertEqual(result.returncode, 2, line)
+                self.assertIn(b"tzinfo-data", result.stderr)
 
     def test_a_source_only_lock_is_installed_as_source_gems(self):
         lock = "GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (3.1.0)\n\nPLATFORMS\n  ruby\n\n" \
@@ -323,6 +350,35 @@ class MakeSbomTests(unittest.TestCase):
         images = sorted(c["name"] for c in bom["components"] if c["type"] == "container")
         self.assertEqual(images, ["ghcr.io/o/own", "ghcr.io/o/web", "postgres"])
 
+    def test_compose_merges_are_followed_to_any_depth(self):
+        compose = "\n".join([
+            "x-base: &base",
+            f"  image: postgres:17@sha256:{IMG2}",
+            "x-db: &db",
+            "  <<: *base",
+            "  restart: always",
+            "services:",
+            "  db: # the local database",
+            "    <<: *db",
+            "  api:",
+            "    build: ./api",
+            "",
+        ])
+        with Tree() as tree:
+            tree.write("api/Dockerfile", "FROM base\n")
+            tree.write("compose.yaml", compose)
+            bom = bom_of(tree.sbom())
+        self.assertEqual([c["name"] for c in bom["components"] if c["type"] == "container"], ["postgres"])
+
+    def test_a_service_with_no_image_or_build_found_is_refused(self):
+        for services in ("  db:\n    restart: always\n", "  db:\n    <<: *missing\n",
+                         "  db:\n    <<: *loop\nx-loop: &loop\n  <<: *loop\n"):
+            with self.subTest(services=services), Tree() as tree:
+                tree.write("compose.yaml", "services:\n" + services)
+                result = tree.sbom()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"db", result.stderr)
+
     def test_compose_service_syntax_it_cannot_read_is_refused(self):
         for service in (f"  db: {{image: postgres@sha256:{IMG2}}}", "  db: *other", "  - db",
                         f"  db:\n    image: >-\n      postgres@sha256:{IMG2}"):
@@ -367,6 +423,21 @@ class MakeSbomTests(unittest.TestCase):
             bom = bom_of(tree.sbom())
         sparkle = [c for c in bom["components"] if c["name"] == "Sparkle"]
         self.assertEqual([c["bom-ref"] for c in sparkle], [f"swiftpm:sparkle-project/Sparkle@{REV}"])
+
+    def test_sparkle_under_conditional_compilation_or_declared_twice_is_refused(self):
+        other = SPARKLE.replace(REV, OTHER_REV)
+        exact = '    .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.5")'
+        for manifest in (package("#if os(macOS)", SPARKLE, "#else", other, "#endif"),
+                         package("#if os(macOS)", SPARKLE, "#endif"),
+                         package(SPARKLE + ",", exact)):
+            with self.subTest(manifest=manifest), Tree() as tree:
+                tree.write("mac/Package.swift", manifest)
+                result = tree.sbom()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"Sparkle", result.stderr)
+        with Tree() as tree:
+            tree.write("mac/Package.swift", "#if os(Linux)\nlet x = 1\n#endif\n" + package(SPARKLE))
+            bom_of(tree.sbom())
 
     def test_sparkle_without_a_version_comment_is_still_the_pin(self):
         with Tree() as tree:
@@ -441,6 +512,9 @@ class MakeSbomTests(unittest.TestCase):
         self.assertEqual(len(gems), len({c["name"] for c in gems}), "one variant per gem")
         self.assertFalse([c["purl"] for c in gems if "darwin" in c["purl"] or "x86_64" in c["purl"]])
         self.assertNotIn("mini_portile2", names)
+        self.assertNotIn("tzinfo-data", names)
+        images = sorted(c["name"] for c in bom["components"] if c["type"] == "container")
+        self.assertEqual(images, ["docker.io/library/ruby", "postgres"])
         refs = [component["bom-ref"] for component in bom["components"]]
         self.assertEqual(len(refs), len(set(refs)))
 
@@ -477,7 +551,17 @@ class BetaReleaseTests(unittest.TestCase):
             self.assertEqual(subject["externalReferences"], [{
                 "type": "distribution", "url": "Leverage-macOS-arm64.dmg",
                 "hashes": [{"alg": "SHA-256", "content": sha256(dmg)}]}])
-            dmg.write_bytes(b"another image")
+            os.chdir(REPO)
+            try:
+                self.assertEqual(functions["record_sbom"](head, "0.0.0", build, dmg), target)
+                recorded = target.read_bytes()
+                dmg.write_bytes(b"another image")
+                with self.assertRaisesRegex(ValueError, "different"):
+                    functions["record_sbom"](head, "0.0.0", build, dmg)
+            finally:
+                os.chdir(here)
+            self.assertEqual(target.read_bytes(), recorded)
+            self.assertEqual(sorted(p.name for p in Path(state).iterdir()), [f"{build}.cdx.json"])
             check = run("--root", str(REPO), "--from-commit", head, "--version", "0.0.0",
                         "--distribution", str(dmg), "--check", str(target))
             self.assertEqual(check.returncode, 1)

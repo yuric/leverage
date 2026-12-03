@@ -38,7 +38,8 @@ class MacBetaReleaseTest(unittest.TestCase):
     def exercise(self, stop=None, wrong_bytes=False, unfinished_cleanup=False, *,
                  stamped=False, existing_feed=False, published=False, empty=False, starter=False,
                  anonymous=FEED, invalid_revision=False, changed_asset=False, bad_starter=False,
-                 missing_release=False, corrupt_remote=False, wrong_sidecar=False, lost_checkpoint=False):
+                 missing_release=False, corrupt_remote=False, wrong_sidecar=False, lost_checkpoint=False,
+                 existing_sbom=None):
         events = []
         refs = f"{SHA}\trefs/tags/{TAG}"
         assets = [asset(name, data, index + 20) for index, (name, data) in enumerate(BASE_FILES.items())]
@@ -132,9 +133,15 @@ class MacBetaReleaseTest(unittest.TestCase):
                     event = "sbom-preflight"
                 else:
                     dmg = Path(args[args.index("--distribution") + 1])
-                    self.assertEqual(BODY, dmg.read_bytes())
-                    self.assertEqual(Path(tmp) / f"{BUILD}.cdx.json", Path(args[-1]))
-                    event = "sbom-check" if "--check" in args else "sbom"
+                    staged = Path(args[-1])
+                    self.assertEqual(f"{BUILD}.cdx.json", staged.name)
+                    self.assertNotEqual(Path(tmp), staged.parent, "staged, not written in place")
+                    if "--check" in args:
+                        self.assertEqual(b"sbom of " + dmg.read_bytes(), staged.read_bytes())
+                        event = "sbom-check"
+                    else:
+                        staged.write_bytes(b"sbom of " + dmg.read_bytes())
+                        event = "sbom"
             elif args[0] == "scripts/stage_mac_installer.sh":
                 event = "finish-staging"
             elif args[:3] == ("gh", "release", "edit"):
@@ -170,7 +177,10 @@ class MacBetaReleaseTest(unittest.TestCase):
                 private_feed = Path(tmp) / BUILD / APPCAST
                 private_feed.parent.mkdir()
                 private_feed.write_bytes(FEED)
-            expect_failure = (stop or wrong_bytes or anonymous != FEED or invalid_revision or changed_asset
+            record = Path(tmp) / f"{BUILD}.cdx.json"
+            if existing_sbom:
+                record.write_bytes(b"sbom of " + BODY if existing_sbom == "same" else b"an earlier release")
+            expect_failure = (stop or wrong_bytes or existing_sbom == "different" or anonymous != FEED or invalid_revision or changed_asset
                               or bad_starter or corrupt_remote or wrong_sidecar or lost_checkpoint
                               or (stamped and published and not existing_feed) or (existing_feed and not stamped))
             if expect_failure:
@@ -178,19 +188,38 @@ class MacBetaReleaseTest(unittest.TestCase):
                     deploy(SHA)
             else:
                 deploy(SHA)
+            self.record = record.read_bytes() if record.exists() else None
         return events
 
     def test_full_rehearsal_precedes_public_release_and_promotion(self):
-        self.assertEqual(["sbom-preflight", "init", "download", "sbom", "sbom-check", "candidate", "CAIO-stage", "publish",
+        self.assertEqual(["sbom-preflight", "init", "download", "candidate", "CAIO-stage", "sbom", "sbom-check", "publish",
                           "anonymous", "buttons", "promote", "CAIO-public"],
                          self.exercise())
+        self.assertEqual(b"sbom of " + BODY, self.record)
+
+    def test_the_sbom_is_recorded_only_after_every_identity_check(self):
+        for fault in (dict(stop="CAIO-stage"), dict(stamped=True, invalid_revision=True), dict(wrong_bytes=True)):
+            for existing in (None, "different"):
+                with self.subTest(fault=fault, existing=existing):
+                    events = self.exercise(existing_sbom=existing, **fault)
+                    self.assertNotIn("sbom", events)
+                    self.assertEqual(None if existing is None else b"an earlier release", self.record)
+
+    def test_an_existing_record_is_reused_only_when_it_is_the_same(self):
+        events = self.exercise(existing_sbom="same")
+        self.assertIn("promote", events)
+        self.assertEqual(b"sbom of " + BODY, self.record)
+        events = self.exercise(existing_sbom="different")
+        self.assertIn("sbom-check", events)
+        self.assertNotIn("publish", events)
+        self.assertEqual(b"an earlier release", self.record)
 
     def test_the_sbom_is_checked_before_staging_and_made_from_the_final_disk_image(self):
         events = self.exercise(empty=True)
         self.assertLess(events.index("sbom-preflight"), events.index("finish-staging"))
-        self.assertLess(events.index("finish-staging"), events.index("sbom"))
+        self.assertLess(events.index("CAIO-stage"), events.index("sbom"))
         self.assertEqual(["sbom-preflight"], self.exercise(stop="sbom-preflight"))
-        self.assertNotIn("candidate", self.exercise(stop="sbom-check"))
+        self.assertNotIn("publish", self.exercise(stop="sbom-check"))
 
     def test_interrupted_draft_cleanup_finishes_before_rehearsal(self):
         events = self.exercise(unfinished_cleanup=True)
@@ -255,6 +284,41 @@ class MacBetaReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "identity changed"):
                 release["checkpoint"](sha256="0"*64)
             self.assertEqual(BUILD, json.loads((Path(tmp) / "in-flight.json").read_text())["build_id"])
+
+    def test_a_failed_sbom_preflight_does_not_pin_the_next_try_to_its_commit(self):
+        start = release["start"]
+        first, fixed = "1" * 40, "2" * 40
+        launched = []
+
+        def run(*args):
+            if args[:3] == ("git", "worktree", "add"):
+                version = Path(args[4], "api/config/application.rb")
+                version.parent.mkdir(parents=True)
+                version.write_text('    VERSION = "0.1.0"\n')
+
+        def output(*args):
+            if "scripts/mac_release_channel.py" in args:
+                return "null"
+            if args[3:] == ("rev-parse", "HEAD"):
+                return Path(args[2]).name
+            return ""
+
+        def preflight(commit, version, root):
+            self.assertEqual(("0.1.0", Path(root).name), (version, commit))
+            if commit == first:
+                raise subprocess.CalledProcessError(2, "make_sbom.py")
+
+        def deploy_child(args, cwd, check):
+            launched.append((args[-1], json.loads((Path(tmp) / "in-flight.json").read_text())["commit"]))
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ"), patch.dict(start.__globals__, dict(
+                STATE=Path(tmp), run=run, output=output, wait_for_checks=Mock(), preflight_sbom=preflight,
+                main_revision=Mock(side_effect=[first, fixed]), subprocess=Mock(run=deploy_child))):
+            with self.assertRaises(subprocess.CalledProcessError):
+                start()
+            self.assertFalse((Path(tmp) / "in-flight.json").exists())
+            start()
+        self.assertEqual([(fixed, fixed)], launched)
 
     def test_source_on_checked_main_survives_subsequent_merges(self):
         require = release["require_main"]

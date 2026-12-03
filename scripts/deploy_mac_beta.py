@@ -133,24 +133,44 @@ def validate_build(data, version, tag, commit, file):
         raise ValueError("The staged disk image differs from its notarized build record.")
 
 
-def make_sbom(commit, version, *args):
+def release_version(root):
+    match = re.search(r'^\s*VERSION = "(\d+\.\d+\.\d+)"\s*$', Path(root, "api/config/application.rb").read_text(), re.M)
+    if not match:
+        raise ValueError("Missing Leverage release version.")
+    return match[1]
+
+
+def make_sbom(commit, version, *args, root="."):
     # Run from the release checkout of `commit`, so the generator is that commit's
     # own; it reads its inputs from `git archive` of the same commit.
-    run(sys.executable, "-I", "scripts/make_sbom.py", "--root", ".", "--from-commit", commit,
-        "--version", version, *args)
+    run(sys.executable, "-I", str(Path(root, "scripts/make_sbom.py")), "--root", str(root),
+        "--from-commit", commit, "--version", version, *args)
 
 
-def preflight_sbom(commit, version):
+def preflight_sbom(commit, version, root="."):
     """Stop before a tag, a build or a signature if the SBOM of this commit cannot be made."""
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
-        make_sbom(commit, version, "--output", str(Path(tmp, "preflight.cdx.json")))
+        make_sbom(commit, version, "--output", str(Path(tmp, "preflight.cdx.json")), root=root)
 
 
 def record_sbom(commit, version, build, file):
-    """The private SBOM of the notarized, stapled disk image that is released, by build ID."""
+    """The private SBOM of the released disk image, kept by build ID.
+
+    Called only once the disk image has passed every identity check. The SBOM is
+    made and checked in a private folder, then linked into place, which never
+    replaces a file: a record already kept for this build ID stays, and must be
+    the same bytes, or the release stops.
+    """
     target = STATE / f"{build}.cdx.json"
-    make_sbom(commit, version, "--distribution", str(file), "--output", str(target))
-    make_sbom(commit, version, "--distribution", str(file), "--check", str(target))
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        staged = Path(tmp, target.name)
+        make_sbom(commit, version, "--distribution", str(file), "--output", str(staged))
+        make_sbom(commit, version, "--distribution", str(file), "--check", str(staged))
+        try:
+            os.link(staged, target)
+        except FileExistsError:
+            if target.read_bytes() != staged.read_bytes():
+                raise ValueError(f"{target} already records a different build. Inspect it before releasing.") from None
     return target
 
 
@@ -291,10 +311,7 @@ def deploy(commit):
     require_main(commit)
     if output("git", "rev-parse", "HEAD") != commit or output("git", "status", "--porcelain"):
         raise ValueError("Release checkout must be clean and match main.")
-    match = re.search(r'^\s*VERSION = "(\d+\.\d+\.\d+)"\s*$', Path("api/config/application.rb").read_text(), re.M)
-    if not match:
-        raise ValueError("Missing Leverage release version.")
-    version = match[1]
+    version = release_version(".")
     preflight_sbom(commit, version)
     tag, create = choose_tag(version, commit, output("git", "ls-remote", "--tags", REMOTE, f"v{version}-beta.*"))
     checkpoint(commit=commit, tag=tag)
@@ -325,12 +342,14 @@ def deploy(commit):
         validate_build(data, version, tag, commit, file)
         build, digest = data["id"], data["sha256"]
         checkpoint(commit=commit, tag=tag, build_id=build, sha256=digest)
-        record_sbom(commit, version, build, file)
         revision = source_revision(file, commit)
         selection = ["--build-id", build, "--tag", tag, "--sha256", digest]
         candidate_revision = ["--source-revision", str(revision)] if revision is not None else []
         run(*channel, "candidate", *selection, *candidate_revision)
         rehearsal = rehearsal_receipt(file, build, commit, digest)
+        # The source stamp and CAIO's attestation of the embedded build ID, commit
+        # and digest have passed: only now is the SBOM kept for this build ID.
+        record_sbom(commit, version, build, file)
         receipt_path = STATE / f"{build}-caio.json"
         receipt_path.write_text(json.dumps(rehearsal, indent=2) + "\n")
         require_main(commit)
@@ -389,13 +408,18 @@ def start():
                 if (STATE / "in-flight.json").exists() or newest == commit:
                     raise
                 commit = newest
-        checkpoint(commit=commit)
+        resuming = (STATE / "in-flight.json").exists()
         checkout = STATE / commit
         if not checkout.exists():
             run("git", "fetch", "--no-tags", REMOTE, commit)
             run("git", "worktree", "add", "--detach", str(checkout), commit)
         if output("git", "-C", checkout, "rev-parse", "HEAD") != commit or output("git", "-C", checkout, "status", "--porcelain"):
             raise ValueError(f"Inspect the altered release checkout: {checkout}")
+        if not resuming:
+            # A new release is recorded only once its SBOM can be made, so a fix
+            # merged after a failed preflight is what the next run selects.
+            preflight_sbom(commit, release_version(checkout), root=checkout)
+        checkpoint(commit=commit)
         subprocess.run([sys.executable, "-I", "scripts/deploy_mac_beta.py", "--checked", commit], cwd=checkout, check=True)
         (STATE / "in-flight.json").unlink()
 

@@ -172,14 +172,18 @@ resolving a failed prerequisite.
 `scripts/deploy_mac_beta.py` also keeps a CycloneDX SBOM of the released
 disk image, from `scripts/make_sbom.py`, in its private release directory
 as `<build UUID>.cdx.json`. Before it allocates a tag or starts a build, it
-checks that the SBOM of the source commit can be made, so a failure there
-stops the release before anything is signed. After it downloads the
-notarized and stapled disk image from the draft and checks it against the
-build record, it writes the SBOM and checks it. Both steps run the
-generator from the release checkout and read its inputs from `git archive`
-of that commit. The SBOM records the commit, the version and the disk
-image's file name and SHA-256, so it fails this check against any other
-disk image:
+checks that the SBOM of the source commit can be made. A new release's
+commit is recorded only after that check passes, so after a failure the
+next run selects checked `main` again. Once the downloaded, notarized and
+stapled disk image has matched the build record and its source stamp, and
+CAIO has attested its build UUID, commit and digest, the command makes and
+checks the SBOM in a private folder. It then links the SBOM into place.
+That never replaces a file: if an SBOM for that build UUID is already
+kept, it must be byte for byte the same, or the release stops. Both steps
+run the generator from the release checkout and read its inputs from `git
+archive` of that commit. The SBOM records the commit, the version and the
+disk image's file name and SHA-256, so it fails this check against any
+other disk image:
 `python3 -I scripts/make_sbom.py --from-commit <commit> --version <version>
 --distribution Leverage-macOS-arm64.dmg --check <build UUID>.cdx.json`.
 `scripts/build_mac_release.sh` writes no SBOM: its disk image is not the
@@ -195,6 +199,25 @@ digest, and the pinned Sparkle revision. The hosted accounts and hosting
 services are not in it. The SBOM is not yet a release asset, and it omits
 what a build pulls in without a pin. Build provenance attestation is not
 done.
+
+The generator reads only these forms, and refuses anything else. A refusal
+stops a new release at the check before its tag and its build, before
+anything is signed:
+
+- `api/Gemfile.lock` with only the `GEM`, `PLATFORMS`, `DEPENDENCIES`,
+  `CHECKSUMS`, `RUBY VERSION` and `BUNDLED WITH` sections, not `GIT` or
+  `PATH`. `PLATFORMS` must name `aarch64-linux-gnu`, `aarch64-linux` or
+  `ruby`. Each gem it reaches has one locked version, with a variant for
+  the image. A gem in `DEPENDENCIES` that is not locked must have one
+  `gem` line in `api/Gemfile` whose `platforms:` names no `ruby` or `mri`
+  platform.
+- `compose.yaml` services written as block mappings, with plain or quoted
+  keys. Each service has an `image` or a `build` key, its own or merged in
+  through `<<:` aliases of anchors at any depth. Images are read from
+  those keys only.
+- `api/Dockerfile` images in `FROM` lines.
+- `mac/Package.swift` declaring Sparkle once, as
+  `.package(url:revision:)`, outside `#if`, comments and string literals.
 
 ### Release status and rollback
 
