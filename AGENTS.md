@@ -185,7 +185,8 @@ research, and the following code and checks.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
   A verified admin can manage hosted accounts in the browser at `/admin`,
   including profiles, roles, subscriptions, the subscription plans and
-  the live apps per account setting, and open, make private, allow share for and take down apps
+  the Plan features grid, and open, make private, allow share for
+  and take down apps
   ([admin page](docs/admin/PRD.md#what-ships-first)).
   It also holds the subscription service (ADR 0023): the plans table,
   which the app reads from `GET /subscription/plans`, Stripe Checkout,

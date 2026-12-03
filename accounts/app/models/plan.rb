@@ -40,6 +40,8 @@ class Plan < ApplicationRecord
   validate :one_plan_stays_offered
 
   before_save :keep_former_price
+  # A new plan starts with the features of No subscription (FR-189).
+  after_create { PlanFeature.copy_defaults_to(key) }
 
   def self.human_attribute_name(attribute, options = {})
     NAMES[attribute.to_s] || super

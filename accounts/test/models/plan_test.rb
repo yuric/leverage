@@ -85,6 +85,7 @@ class PlanTest < ActiveSupport::TestCase
   end
 
   test "the migration creates the three plans once, with the Prices of the environment" do
+    PlanFeature.delete_all
     Plan.delete_all
     saved = %w[STRIPE_PRICE_STARTER STRIPE_PRICE_PLUS STRIPE_PRICE_PRO].index_with { |key| ENV[key] }
     ENV["STRIPE_PRICE_PRO"] = "price_seed_pro"

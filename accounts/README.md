@@ -109,7 +109,7 @@ The profile change or account deletion still succeeds.
 | PATCH | `/admin/users/:id/unlock` | Restore access. |
 | GET | `/admin/users/:id/confirm_delete` | Open the email confirmation for Delete. |
 | DELETE | `/admin/users/:id` | Delete after checking the typed email and billing. |
-| GET, PATCH | `/admin/settings` | Read or save the live apps per account setting. |
+| GET, PATCH | `/admin/settings` | Read or save the Plan features grid (FR-190). |
 | GET | `/admin/apps` | Find an app by its address. |
 | GET | `/admin/apps/:app_id` | Read an app's owner and figures from the hosting service. |
 | POST | `/admin/apps/:app_id/make_private` | Turn Share off and end every gate cookie. |
@@ -138,7 +138,7 @@ the same nonce is refused.
 | Method | Route | Role | Use |
 | --- | --- | --- | --- |
 | POST | `/hosting/v1/sessions/check` | `leverage-hosting` | Whether a token is a live hosting token, and for which account; neither extends nor records its session. |
-| GET | `/hosting/v1/accounts/:account_id/live-apps-limit` | `leverage-hosting` | The live apps per account setting, default 1. |
+| GET | `/hosting/v1/accounts/:account_id/live-apps-limit` | `leverage-hosting` | The account's Hosted apps count from its plan features: 0 when off, 2147483647 when unlimited (FR-196). |
 | POST | `/hosting/v1/gate-codes/redeem` | `leverage-hosting-router` | Redeems a gate code once, for its host, within 30 seconds. |
 
 `account_id` is the hosted account ID the hosting service names accounts
