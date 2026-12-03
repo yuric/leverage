@@ -645,6 +645,9 @@ class HostedAppsTest < ActiveSupport::TestCase
     before = last_seq
     assert apply("report_request_progress", @helper, { "id" => removal.id, "step" => "remove" }).completed?
     assert_equal [], events_since(before).map(&:type)
+    # The owner's read answers the step as a HostedRequestProgress entry,
+    # which the Mac decodes (HostedAppsModelsTests).
+    assert_equal [ { "step" => "remove" } ], Leverage::Reads::Shapes.helper_request(removal.reload)[:progress]
     assert_equal [], timer.result.fetch("timed_out_request_ids")
     assert_nil card[:helper_step], "the card's checklist follows the deploy's requests only"
   end
