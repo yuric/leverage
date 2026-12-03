@@ -9,21 +9,23 @@ class AppDatabaseTest < Minitest::Test
   class Sql
     attr_reader :statements
 
-    def initialize(raise_on: nil)
+    # existing: whether the login and its database exist already.
+    def initialize(raise_on: nil, existing: false)
       @raise_on = raise_on
+      @existing = existing
       @statements = []
     end
 
     def execute(sql)
       @statements << sql
       raise "made-up failure" if @raise_on&.match?(sql)
-      []
+      @existing && sql.start_with?("SELECT 1 FROM") ? [[1]] : []
     end
   end
 
-  def database(raise_on: nil)
+  def database(raise_on: nil, existing: false)
     @lines = []
-    @sql = Sql.new(raise_on: raise_on)
+    @sql = Sql.new(raise_on: raise_on, existing: existing)
     Hosting::AppDatabase.new(@sql, log: ->(line) { @lines << line })
   end
 
@@ -68,5 +70,54 @@ class AppDatabaseTest < Minitest::Test
     assert_equal "ALTER ROLE #{LOGIN} CONNECTION LIMIT 5", @sql.statements.last
     assert_equal %w[grant reset_read_only], @lines.map { |line| line["step"] }
     assert_raises(RuntimeError) { database(raise_on: /CONNECTION LIMIT/).open!(APP_ID) }
+  end
+
+  # On Aurora PostgreSQL 16 and later the administrator, a member of
+  # rds_superuser and not a superuser, must be able to SET ROLE to the login
+  # to make a database it owns, and must inherit the login's rights to drop
+  # it (spike item 4).
+  GRANT = "GRANT #{LOGIN} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE".freeze
+
+  def test_ensure_grants_the_administrator_the_login_before_creating_its_database
+    database.ensure!(APP_ID, "made-up-password")
+    grant = @sql.statements.index(GRANT)
+    create_role = @sql.statements.index { |sql| sql.start_with?("CREATE ROLE #{LOGIN} ") }
+    create_database = @sql.statements.index("CREATE DATABASE #{LOGIN} OWNER #{LOGIN}")
+    assert grant && create_role && create_database
+    assert_operator create_role, :<, grant
+    assert_operator grant, :<, create_database
+  end
+
+  def test_ensure_grants_the_administrator_the_login_on_a_later_deploy_too
+    database(existing: true).ensure!(APP_ID, "made-up-password")
+    assert_includes @sql.statements, GRANT
+    refute(@sql.statements.any? { |sql| sql.start_with?("CREATE ") })
+  end
+
+  # The administrator may not name NOSUPERUSER or NOREPLICATION in ALTER
+  # ROLE (permission denied); the login never had either, and CREATE ROLE
+  # still names both.
+  def test_a_later_deploy_alters_the_login_without_the_superuser_and_replication_options
+    database(existing: true).ensure!(APP_ID, "made-up-password")
+    alter = @sql.statements.grep(/\AALTER ROLE #{LOGIN} WITH /).sole
+    assert_match(/\AALTER ROLE #{LOGIN} WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD 'SCRAM-SHA-256\$4096:/, alter)
+    refute_match(/SUPERUSER|REPLICATION/, alter)
+    database.ensure!(APP_ID, "made-up-password")
+    assert_match(/\ACREATE ROLE #{LOGIN} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS /,
+                 @sql.statements.grep(/\ACREATE ROLE/).sole)
+  end
+
+  def test_drop_grants_the_administrator_the_login_before_dropping_its_database
+    database(existing: true).drop!(APP_ID)
+    assert_equal [GRANT, "DROP DATABASE IF EXISTS #{LOGIN} WITH (FORCE)", "DROP ROLE IF EXISTS #{LOGIN}"],
+                 @sql.statements.grep_v(/\ASELECT/)
+  end
+
+  # No login left (a teardown run again): nothing to grant, and the drops
+  # are still safe to repeat.
+  def test_drop_without_a_login_grants_nothing
+    database.drop!(APP_ID)
+    assert_equal ["DROP DATABASE IF EXISTS #{LOGIN} WITH (FORCE)", "DROP ROLE IF EXISTS #{LOGIN}"],
+                 @sql.statements.grep_v(/\ASELECT/)
   end
 end

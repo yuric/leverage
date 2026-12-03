@@ -1,0 +1,174 @@
+"""Runs check-guardrails.sh against a stand-in `aws` that answers from a
+made-up apps account, so the script's own logic is checked without AWS:
+
+    python3 -I infra/hosted-apps/test_check_guardrails.py
+
+Needs Bash and jq, as the script does.
+"""
+
+import copy
+import json
+import os
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+SCRIPT = HERE / "check-guardrails.sh"
+ACCOUNT = "111111111111"
+KEY_ARN = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/00000000-0000-4000-8000-000000000001"
+
+# The stand-in `aws`: strips the global options, then answers
+# "<service> <operation>" (and, where the script asks for one value of a
+# list, the name it asks for) from the JSON file STAND_IN_AWS_STATE names.
+STAND_IN = r'''#!/usr/bin/env python3
+import json, os, re, sys
+args, output, query, named = sys.argv[1:], "json", "", {}
+words = []
+i = 0
+while i < len(args):
+    if args[i].startswith("--"):
+        value = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith("--") else ""
+        named[args[i]] = value
+        i += 2 if value else 1
+    else:
+        words.append(args[i])
+        i += 1
+output = named.get("--output", "json")
+query = named.get("--query", "")
+key = " ".join(words[:2])
+for option in ("--stack-name", "--role-name", "--policy-name", "--function-name"):
+    if option in named:
+        key += " " + named[option]
+match = re.search(r"Key=='(\w+)'", query)
+if match:
+    key += " " + match.group(1)
+state = json.load(open(os.environ["STAND_IN_AWS_STATE"]))
+if key not in state:
+    sys.stderr.write("stand-in aws: no answer for " + key + "\n")
+    sys.exit(254)
+value = state[key]
+if output == "text":
+    if value is None:
+        print("None")
+    elif isinstance(value, list):
+        print("\t".join(value))
+    elif isinstance(value, str):
+        print(value)
+    else:
+        print(json.dumps(value))
+else:
+    print(json.dumps(value))
+'''
+
+APP_DENY = {"Version": "2012-10-17", "Statement": [
+    {"Effect": "Deny", "Action": "*", "Resource": "*",
+     "Condition": {"Null": {"lambda:SourceFunctionArn": "false"}}}]}
+
+HEALTHY = {
+    "sts get-caller-identity": ACCOUNT,
+    "cloudformation describe-stacks leverage-hosting-network VpcId": "vpc-0000000a",
+    "cloudformation describe-stacks leverage-hosting-network AppsSecurityGroupId": "sg-0000000a",
+    "cloudformation describe-stacks leverage-hosting-network DbSecurityGroupId": "sg-0000000b",
+    "cloudformation describe-stacks leverage-hosting-network DnsRuleGroupId": "rslvr-frg-0000000a",
+    "cloudformation describe-stacks leverage-hosting-alarms MonthlyBudget": "800",
+    "ec2 describe-internet-gateways": [],
+    "ec2 describe-egress-only-internet-gateways": [],
+    "ec2 describe-nat-gateways": [],
+    "ec2 describe-vpc-endpoints": [],
+    "ec2 describe-route-tables": [{"Routes": [{"GatewayId": "local"}]}],
+    "ec2 describe-vpcs": [],
+    "ec2 describe-security-groups": [
+        {"GroupId": "sg-0000000a", "IpPermissions": [], "IpPermissionsEgress": [
+            {"IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "IpRanges": [], "Ipv6Ranges": [],
+             "PrefixListIds": [], "UserIdGroupPairs": [{"GroupId": "sg-0000000b"}]}]},
+        {"GroupId": "sg-0000000b", "IpPermissions": [
+            {"IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432, "IpRanges": [], "Ipv6Ranges": [],
+             "UserIdGroupPairs": [{"GroupId": "sg-0000000a"}]}],
+         "IpPermissionsEgress": [{"IpRanges": [{"CidrIp": "127.0.0.1/32"}], "UserIdGroupPairs": []}]},
+    ],
+    "route53resolver list-firewall-rule-group-associations": [
+        {"VpcId": "vpc-0000000a", "FirewallRuleGroupId": "rslvr-frg-0000000a", "Status": "COMPLETE"}],
+    "route53resolver get-firewall-config": {"FirewallFailOpen": "DISABLED"},
+    "route53resolver list-firewall-rules": [{"Priority": 100, "Action": "ALLOW"}, {"Priority": 200, "Action": "BLOCK"}],
+    "rds describe-db-clusters": {
+        "ServerlessV2ScalingConfiguration": {"MinCapacity": 0, "MaxCapacity": 2, "SecondsUntilAutoPause": 300},
+        "HttpEndpointEnabled": True, "AssociatedRoles": [], "StorageEncrypted": True,
+        "DeletionProtection": True, "BackupRetentionPeriod": 7},
+    "rds describe-db-cluster-parameters": [
+        {"ParameterName": "rds.allowed_extensions", "ParameterValue": "plpgsql,pgcrypto,citext,uuid-ossp"}],
+    "budgets describe-budgets": [
+        {"BudgetName": "leverage-hosting-monthly", "TimeUnit": "MONTHLY", "BudgetLimit": {"Amount": "800.0", "Unit": "USD"}}],
+    "lambda get-function-concurrency leverage-hosting-router": {"ReservedConcurrentExecutions": 50},
+    "lambda get-function-concurrency leverage-hosting-control": {"ReservedConcurrentExecutions": 10},
+    "iam list-role-policies leverage-hosting": ["records"],
+    "iam get-role-policy leverage-hosting records": {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": ["dynamodb:GetItem"], "Resource": ["arn:aws:dynamodb:us-east-1:111111111111:table/x"]}]},
+    "iam list-attached-role-policies leverage-hosting": [],
+    "iam list-role-policies leverage-hosting-site-unpack": ["unpack"],
+    "iam get-role-policy leverage-hosting-site-unpack unpack": {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": ["ecr:BatchGetImage", "s3:PutObject"], "Resource": "*"}]},
+    "cloudformation list-exports": [{"Name": "LeverageHostingReceiptKey1Arn", "Value": KEY_ARN}],
+    "kms list-aliases": [{"AliasName": "alias/leverage-hosting-receipt-1",
+                          "TargetKeyId": "00000000-0000-4000-8000-000000000001"}],
+    "kms describe-key": {"KeySpec": "ECC_NIST_P256", "KeyUsage": "SIGN_VERIFY", "KeyState": "Enabled"},
+    "kms get-key-policy default": json.dumps({"Statement": [
+        {"Effect": "Deny", "Action": "kms:Sign",
+         "Condition": {"ArnNotEquals": {"aws:PrincipalArn": f"arn:aws:iam::{ACCOUNT}:role/leverage-hosting-deploy"}}}]}),
+    "kms list-resource-tags": [{"TagKey": "leverage:key-id", "TagValue": "hosting-p256-1"}],
+    "iam list-attached-role-policies leverage-hosting-app": [],
+    "iam list-role-policies leverage-hosting-app": ["deny"],
+    "iam get-role-policy leverage-hosting-app deny": APP_DENY,
+}
+
+
+class CheckGuardrailsTest(unittest.TestCase):
+    def run_script(self, changes):
+        state = copy.deepcopy(HEALTHY)
+        state.update(changes)
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            aws = folder / "bin" / "aws"
+            aws.parent.mkdir()
+            aws.write_text(STAND_IN)
+            aws.chmod(0o755)
+            (folder / "state.json").write_text(json.dumps(state))
+            env = {"PATH": f"{aws.parent}{os.pathsep}{os.environ['PATH']}", "HOME": str(folder),
+                   "AWS_PROFILE": "made-up", "APPS_ACCOUNT_ID": ACCOUNT,
+                   "STAND_IN_AWS_STATE": str(folder / "state.json")}
+            return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60)
+
+    def test_a_healthy_account_passes(self):
+        result = self.run_script({})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("ok    the monthly cost budget is the alarms stack's MonthlyBudget, 800 USD", result.stdout)
+        self.assertTrue(result.stdout.endswith("Every guardrail holds.\n"))
+
+    # The budget follows the alarms stack's MonthlyBudget, the template's
+    # default (800) or the value it was deployed with.
+    def test_the_budget_must_equal_the_alarms_stacks_monthly_budget(self):
+        result = self.run_script({"cloudformation describe-stacks leverage-hosting-alarms MonthlyBudget": "500"})
+        self.assertEqual(1, result.returncode)
+        self.assertIn("FAIL  the monthly cost budget is the alarms stack's MonthlyBudget, 500 USD", result.stderr)
+
+    def test_a_deployed_budget_other_than_the_parameter_fails(self):
+        budget = copy.deepcopy(HEALTHY["budgets describe-budgets"])
+        budget[0]["BudgetLimit"]["Amount"] = "50.0"
+        result = self.run_script({"budgets describe-budgets": budget})
+        self.assertEqual(1, result.returncode)
+        self.assertIn("FAIL  the monthly cost budget", result.stderr)
+
+    def test_a_missing_alarms_stack_parameter_fails(self):
+        result = self.run_script({"cloudformation describe-stacks leverage-hosting-alarms MonthlyBudget": None})
+        self.assertNotEqual(0, result.returncode)
+        self.assertNotIn("Every guardrail holds.", result.stdout)
+
+    def test_the_template_default_is_the_owners_bar(self):
+        lines = (HERE / "alarms.yaml").read_text().splitlines()
+        start = lines.index("  MonthlyBudget:")
+        self.assertIn("    Default: 800", lines[start:start + 4])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,6 +9,13 @@ module Hosting
     MEMORY = 512
     TIMEOUT = 60
     RESERVED_CONCURRENCY = 2
+    # The database URL's TLS setting. The cluster refuses a connection
+    # without TLS. Web apps are npm apps, and node-postgres reads
+    # sslmode=require as a full certificate check against Node's own store,
+    # which lacks the RDS authority, so every connection failed (the spike,
+    # pg 8.13.1). no-verify is node-postgres's spelling of libpq's require:
+    # TLS without the certificate check.
+    DATABASE_SSLMODE = "sslmode=no-verify".freeze
 
     STEP_FAILURES = {
       "database" => "database_failed", "function" => "function_failed", "migrate" => "migration_failed",
@@ -128,7 +135,7 @@ module Hosting
 
     def step_migrate
       result = invoke(AppEvents::MIGRATE)
-      raise DeployFailure, "migration_failed" unless result && result[:function_error].nil? && answered_ok?(result[:payload], migrate: true)
+      raise DeployFailure, "migration_failed" unless result && result[:function_error].nil? && AppEvents.migrated?(result[:payload])
     end
 
     def step_health_check
@@ -215,7 +222,7 @@ module Hosting
         login = AppDatabase.login(app_id)
         environment["DATABASE_URL"] = URI::Generic.build(
           scheme: "postgres", userinfo: "#{login}:#{@password}", host: @config.cluster_endpoint, port: 5432,
-          path: "/#{login}", query: "sslmode=require"
+          path: "/#{login}", query: DATABASE_SSLMODE
         ).to_s
       end
       {
@@ -260,13 +267,10 @@ module Hosting
       nil
     end
 
-    # A 2xx answer. The adapter's answer to a pass-through event may be the
-    # app's body alone (unverified, spike); a migrate event that ran without
-    # a function error and without a non-2xx status counts as done.
-    def answered_ok?(payload, migrate: false)
+    # A 2xx answer to an HTTP event.
+    def answered_ok?(payload)
       response = AppEvents.response(payload)
-      return migrate if response.nil?
-      (200..299).cover?(response[:status])
+      !response.nil? && (200..299).cover?(response[:status])
     end
 
     def fail_deploy(code, message)

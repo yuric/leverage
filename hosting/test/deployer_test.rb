@@ -60,7 +60,11 @@ class DeployerTest < Minitest::Test
     password = URI.parse(env["DATABASE_URL"]).password
     refute sql.any? { |statement| statement.include?(password) }, "the plain password never reaches the database"
     url = URI.parse(env["DATABASE_URL"])
-    assert_equal ["postgres", login, "cluster.example.internal", 5432, "/#{login}", "sslmode=require"],
+    # TLS without a certificate check, in node-postgres's spelling: its
+    # sslmode=require checks the certificate against Node's store, which
+    # lacks the RDS authority, so every connection fails (the spike, pg
+    # 8.13.1); the cluster refuses a connection without TLS.
+    assert_equal ["postgres", login, "cluster.example.internal", 5432, "/#{login}", "sslmode=no-verify"],
                  [url.scheme, url.user, url.host, url.port, url.path, url.query]
     assert_match(/\A[A-Za-z0-9_-]{43}\z/, password)
     assert_equal %w[8080 8080 /health /events], env.values_at("PORT", "AWS_LWA_PORT", "AWS_LWA_READINESS_CHECK_PATH", "AWS_LWA_PASS_THROUGH_PATH")
@@ -81,7 +85,8 @@ class DeployerTest < Minitest::Test
     @w.deploy!(digest: World::OTHER_DIGEST)
     again = @w.database.statements
     assert again.grep(/\ACREATE (ROLE|DATABASE)/).empty?, "kept across deploys"
-    assert_match(/\AALTER ROLE #{login} WITH LOGIN NOSUPERUSER/, again.grep(/PASSWORD/).sole)
+    assert_match(/\AALTER ROLE #{login} WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD/, again.grep(/PASSWORD/).sole)
+    assert_includes again, "GRANT #{login} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE"
     (hardening - ["CREATE DATABASE #{login} OWNER #{login}"]).each { |statement| assert_includes again, statement }
     assert_equal password, URI.parse(@w.functions.environment("app-#{app_id}")["DATABASE_URL"]).password
   end
@@ -108,6 +113,7 @@ class DeployerTest < Minitest::Test
     first = @w.deploy!
     app_id = first["app"]["app_id"]
     @w.functions.handlers["app-#{app_id}"] = lambda do |payload, qualifier, _timeout|
+      next JSON.generate(Hosting::AppEvents::MIGRATED) if payload == Hosting::AppEvents::MIGRATE
       status = qualifier == "2" && payload["rawPath"] == "/health" ? 500 : 200
       JSON.generate({ "statusCode" => status, "body" => "" })
     end
@@ -153,6 +159,34 @@ class DeployerTest < Minitest::Test
     deploy = run_deploy(grant)
     assert_equal "migration_failed", deploy["failure"]["code"]
     assert_equal "reserved", deploy["app"]["state"]
+  end
+
+  # The Lambda Web Adapter hands the invoker only the app's body for a
+  # pass-through event, never its status (spike item "Web Adapter's answer
+  # to a pass-through event"). So only the events front's own answer,
+  # {"leverage": "migrate", "status": 200}, counts as a migration done; an
+  # empty, unreadable or failed answer fails the deploy.
+  def test_a_migration_counts_as_done_only_on_the_events_fronts_own_answer
+    {
+      "null" => "migration_failed", "" => "migration_failed", "not json" => "migration_failed",
+      "{}" => "migration_failed", "[]" => "migration_failed",
+      '{"leverage":"migrate","status":500}' => "migration_failed",
+      '{"leverage":"migrate","status":"200"}' => "migration_failed",
+      '{"leverage":"warm","status":200}' => "migration_failed",
+      '{"leverage":"migrate"}' => "migration_failed",
+      '{"statusCode":200,"body":""}' => "migration_failed",
+      '{"statusCode":500,"body":"{\"leverage\":\"migrate\",\"status\":200}"}' => "migration_failed",
+      '{"statusCode":200,"body":"{\"leverage\":\"migrate\",\"status\":200}"}' => nil,
+      '{"leverage":"migrate","status":200}' => nil
+    }.each do |answer, failure|
+      @w = World.new
+      _, grant = @w.grant
+      @w.functions.handlers["app-#{grant["app"]["app_id"]}"] = lambda do |payload, _qualifier, _timeout|
+        payload == Hosting::AppEvents::MIGRATE ? answer : JSON.generate({ "statusCode" => 200, "body" => "ok" })
+      end
+      deploy = run_deploy(grant)
+      assert_equal [failure ? "failed" : "succeeded", failure], [deploy["state"], deploy.dig("failure", "code")], answer
+    end
   end
 
   def test_a_database_failure_is_reported_as_such
