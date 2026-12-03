@@ -5,6 +5,7 @@ class Credential < ApplicationRecord
   # The credentials whose Add credential finished: its checks passed
   # (IN-24). A row whose add is still running has no last_verified_at.
   scope :added, -> { where.not(last_verified_at: nil) }
+  scope :pending_logins, -> { where(kind: "login", last_verified_at: nil) }
   scope :tokens, -> { where(kind: "api_token") }
 
   # Add and Rename use the same spelling, including when comparing names

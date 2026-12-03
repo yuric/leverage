@@ -221,6 +221,10 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+- [Beta setup on Mac](beta-setup/PRD.md). The provider installer redirect
+  fix is the first implementation step. The [HTML checklist](beta-setup/index.html)
+  tracks verified work. The Docker-free runtime is in evaluation.
+
 As GitHub showed on 2026-12-02:
 
 - **Hosted apps (milestone 9)** are in this build by the owner's decision
@@ -2192,7 +2196,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | Question | The owner's answer | The build today |
     | --- | --- | --- |
     | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Built: Send to Ready makes `~/Leverage/Imaginarium/<task id>` and sends it as the work reference (FR-038). |
-    | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Send to Ready not refused; tile and sheet say it needs an agent with an image tool. |
+    | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Built: held with `no_image_tool` until an enabled agent declares `image_tool` (FR-038, question 35). |
     | Renaming or deleting the project | "Keep today's (Recommended)". | Server refuses to delete its content; gallery says unavailable if deleted; Done and Cancelled task content can be deleted. |
     | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Built: the rule records not applicable while a gallery task's contract is its entry's, with any fill-ins (FR-038). |
 
@@ -2507,6 +2511,42 @@ skeleton's pull request description, as rule AR-004 asks.
     decides whether production should run with a list of test accounts
     until the live cutover, and whether `none` is the cutover's pause.
     See [Pausing purchases](../infra/accounts/README.md#pausing-purchases).
+
+36. **How a picture prompt waits for an image tool** (question 28). The
+    owner chose "Hold until one connects". No agent reported an image tool,
+    so Claude chose the smallest design that uses the existing holds and
+    Needs you items, each open to the owner's change:
+    - A twentieth hold reason, `no_image_tool` (no lease, in Blocked,
+      `wait_owner`), and its item "Needs an agent with an image tool", with
+      Open Agents, Cancel and Other. A Blocked tag was not used: it neither
+      puts the task in Blocked nor opens a Needs you item (FR-144).
+    - A seat says it has an image tool by declaring `image_tool` with
+      `POST /v1/seat/capabilities`, beside `mention` and
+      `propose_solutions`. The HTTP join instructions say so. Only a seat
+      that connects on its own by HTTP calls can declare it today: the
+      reference runner declares only `mention` and `propose_solutions`,
+      and the MCP server replaces the body of every declaration with its
+      own fixed list, so agents the app runs and agents that connect
+      through MCP never declare it. In a workspace with only those, a
+      picture task waits until the owner connects an agent of their own
+      by HTTP calls with an image tool, or cancels it; the item's words say
+      so. No harness was given an image-tool capability. The question for
+      the owner is whether a harness descriptor or the MCP server should
+      declare it.
+    - The hold opens when Complete contract moves a gallery task whose
+      entry needs `image_tool` into Ready while no enabled seat that is
+      not removed has declared it. It closes, for every such task of the
+      workspace, when an enabled seat declares it, or when the owner turns
+      on a seat whose declaration already includes it. Cancel closes it
+      too. A declaration is kept after its seat disconnects, so a seat
+      that declared once counts until it is turned off, removed or
+      declares again without it.
+    - After the hold closes, any eligible builder may claim the task, also
+      one without an image tool: claims are not limited to image-tool
+      seats.
+    - Its item queues a recommendation like every other task item.
+    Alternative: limit claims of picture tasks to image-tool seats, offer
+    "Send anyway", or read image tools from the harness descriptors.
 
 ## Waiting for the owner
 

@@ -28,7 +28,9 @@ module Leverage
       #   (Holds.close_seat_bound, with HE-35's wait_cause). Finishing
       #   tasks with open approvals are held (L147, AP-19). A review the
       #   seat holds is released when its run is reported stopped (IF-21).
-      #   enabled true starts nothing: the owner chooses Start. Milestone 4
+      #   enabled true starts nothing: the owner chooses Start; when the
+      #   seat has declared image_tool, every open no_image_tool hold of the
+      #   workspace closes, caused by seat.changed (FR-038). Milestone 4
       #   (plan §2.1 rule 11): the pending submit of that Working task, and a
       #   provisional claim the seat holds, are cancelled with invalid_state
       #   after seat.changed and before task.released; a reviewer's pending
@@ -123,6 +125,7 @@ module Leverage
 
         def perform_owner_change(ctx)
           turning_off = @values[:enabled] == false && @seat.enabled
+          turning_on = @values[:enabled] == true && !@seat.enabled
           turning_deliver_off = @values[:may_deliver] == false && @seat.may_deliver
           login_changes = @login && @login.id != @seat.credential_id
           old_role = @seat.role
@@ -134,6 +137,7 @@ module Leverage
             SeatRuns.release_working_task(ctx, @seat, reason: "deliver_turned_off", cause: changed)
           end
           request = turning_off ? turn_off(ctx, changed) : change_role(ctx, old_role, changed)
+          ImageTool.release(ctx, @seat, cause: changed) if turning_on
           look_again(ctx, changed) if login_changes
           @result = { "helper_request_id" => request&.id }
         end

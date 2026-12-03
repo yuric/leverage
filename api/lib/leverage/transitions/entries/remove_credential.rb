@@ -12,7 +12,8 @@ module Leverage
         CHOICE = "remove".freeze
 
         def load(ctx)
-          @credential = Credential.added.find_by(workspace_id: ctx.workspace.id, id: ctx.request.params["id"])
+          scope = ctx.request.params["pending_login"] == true ? Credential.pending_logins : Credential.added
+          @credential = scope.find_by(workspace_id: ctx.workspace.id, id: ctx.request.params["id"])
           raise NotFound, "No such credential" unless @credential
         end
 
@@ -23,6 +24,10 @@ module Leverage
         end
 
         def perform(ctx)
+          if @credential.last_verified_at.nil?
+            CredentialUse.discard_pending_login(ctx, @credential)
+            return
+          end
           CredentialUse.release(ctx, @credential)
           removed = ctx.emit("credential.removed", subject: @credential, payload: {})
           @credential.destroy!

@@ -96,6 +96,98 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     assert_predicate check.fetch("reason"), :present?
   end
 
+  # FR-038, the owner's answer of 2026-12-03, "Hold until one connects": a
+  # picture prompt sent while no enabled agent has declared an image tool
+  # waits in Blocked with a Needs you item, and goes on when one declares it.
+  test "FR-038: a picture prompt waits in Blocked until an agent declares an image tool" do
+    other = @scenario.seat(role: "builder")
+    removed = @scenario.seat(role: "builder")
+    builder = @scenario.seat(role: "builder")
+    setup = @scenario.workspace.reload.last_seq
+    declare(other, [ "mention" ])
+    declare(removed, [ "image_tool" ])
+    call("remove_seat", token: @token, key: new_key, ids: { "id" => removed.id })
+    assert_response :ok
+    task_id = add(picture)
+    complete(task_id, picture.slice("title", "details"))
+
+    assert_equal "completed", response.parsed_body.fetch("outcome")
+    task = Task.find(task_id)
+    assert_equal "ready", task.state
+    hold = Hold.find_by!(task_id: task_id, reason: "no_image_tool", closed_at: nil)
+    item = InboxItem.find_by!(hold_id: hold.id, state: "open")
+    assert_equal [ "no_image_tool", %w[open_agents cancel other] ], [ item.kind, item.choices ]
+    call("get_board", token: @token)
+    assert_response :ok
+    assert_response_matches_contract
+    card = response.parsed_body.fetch("tasks").find { |row| row.dig("task", "id") == task_id }
+    assert_equal [ true, [ "no_image_tool" ] ], card.values_at("blocked", "hold_reasons")
+
+    declare(builder, %w[mention image_tool])
+    assert hold.reload.closed_at
+    assert_equal "resolved", item.reload.state
+    refute Leverage::Holds.held?(task)
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
+  end
+
+  # An agent that declared an image tool and was then turned off releases
+  # nothing; turning it on again does, as does turning on an agent that
+  # declared while it was off. Turning on an agent without one does not.
+  test "FR-038: turning on an agent that declared an image tool lets a waiting picture prompt go on" do
+    earlier = @scenario.seat(role: "builder")
+    later = @scenario.seat(role: "builder")
+    plain = @scenario.seat(role: "builder")
+    setup = @scenario.workspace.reload.last_seq
+    declare(earlier, [ "image_tool" ])
+    turn(earlier, enabled: false)
+    turn(later, enabled: false)
+    declare(later, [ "image_tool" ])
+    turn(plain, enabled: false)
+    first = add(picture)
+    complete(first, picture.slice("title", "details"))
+    second = add(picture)
+    complete(second, picture.slice("title", "details"))
+    holds = Hold.where(task_id: [ first, second ], reason: "no_image_tool", closed_at: nil).order(:opened_at).to_a
+    assert_equal 2, holds.size, "an agent that is off is not an agent with an image tool"
+
+    turn(plain, enabled: true)
+    assert holds.all? { |hold| hold.reload.closed_at.nil? }, "a turned-on agent without an image tool releases nothing"
+    turn(earlier, enabled: true)
+    assert holds.all? { |hold| hold.reload.closed_at }
+    assert_equal %w[resolved resolved], holds.map { |hold| InboxItem.find_by!(hold_id: hold.id).state }
+
+    turn(earlier, enabled: false)
+    third = add(picture)
+    complete(third, picture.slice("title", "details"))
+    hold = Hold.find_by!(task_id: third, reason: "no_image_tool", closed_at: nil)
+    turn(later, enabled: true)
+    assert hold.reload.closed_at, "an agent that declared while it was off releases the task when it is turned on"
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
+  end
+
+  test "FR-038: a picture prompt goes straight to Ready when an agent has declared an image tool" do
+    general = @scenario.seat(role: "general")
+    setup = @scenario.workspace.reload.last_seq
+    declare(general, [ "image_tool" ])
+    task_id = add(picture)
+    complete(task_id, picture.slice("title", "details"))
+
+    assert_equal "ready", Task.find(task_id).state
+    assert_empty Hold.where(task_id: task_id)
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
+  end
+
+  test "FR-038: a prompt that needs no image tool never waits for one" do
+    task_id = add(source)
+    complete(task_id)
+
+    assert_equal "ready", Task.find(task_id).state
+    assert_empty Hold.where(task_id: task_id)
+  end
+
   # FR-038, the owner's answer of 2026-12-03: catalog prompts are written to
   # pass "Every task needs specific details", so the rule does not judge a
   # prompt the owner has not edited. Make it yours fill-ins are not edits.
@@ -169,6 +261,24 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     assert_response :ok
     assert_response_matches_contract
     response.parsed_body.fetch("result").fetch("task_id")
+  end
+
+  # A picture entry of the launch catalog, which needs an image tool.
+  def picture
+    { "title" => "Storybook pet portrait", "details" => "Paint my corgi as a picture-book hero.",
+      "imaginarium" => { "entry_id" => "storybook-pet-portrait", "catalog_version" => 1 } }
+  end
+
+  def declare(seat, capabilities)
+    call("declare_capabilities", token: @scenario.token_for(seat), key: new_key, body: { "capabilities" => capabilities })
+    assert_response :ok
+    assert_response_matches_contract
+  end
+
+  def turn(seat, enabled:)
+    call("change_seat", token: @token, key: new_key, ids: { "id" => seat.id }, body: { "enabled" => enabled })
+    assert_response :ok
+    assert_equal "completed", response.parsed_body.fetch("outcome")
   end
 
   def specific_details = Rule.find_by!(workspace_id: @scenario.workspace_id, key: "specific_details")

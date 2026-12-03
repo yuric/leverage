@@ -10,8 +10,8 @@ module Leverage
       #
       # It is also the point where the server and the Mac are brought back
       # in step (IN-30), in the same transaction: every unfinished helper
-      # request fails (an add still running loses its credentials row,
-      # IN-24), except for a current automatic start the new helper can
+      # request fails (an unfinished token loses its row, while a login
+      # can be retried), except for a current automatic start the new helper can
       # pick up. Every seat still marked running is treated as stopped
       # (SeatRuns.run_stopped: its token ends and a review it holds is
       # released, written as the app with this command's key), and
@@ -61,8 +61,8 @@ module Leverage
             request.update!(state: "failed", finished_at: ctx.at, result: FAILED_RESULT, updated_at: ctx.at)
             next unless request.kind == "run_add_checks" && request.credential_id
 
-            # Only a row that never passed its checks is deleted (IN-24).
-            Credential.where(id: request.credential_id, workspace_id: ctx.workspace.id, last_verified_at: nil).delete_all
+            # Token inputs are lost on restart. Login setup remains recoverable.
+            Credential.tokens.where(id: request.credential_id, workspace_id: ctx.workspace.id, last_verified_at: nil).delete_all
           end
         end
       end

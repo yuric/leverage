@@ -18,8 +18,15 @@ module V1
       # answer of 2026-12-03, "Yes, with guards").
       def index
         workspace_id = current_caller.workspace_id
-        render json: { workspace_id: workspace_id,
-                       credential_ids: Credential.where(workspace_id: workspace_id).order(:id).pluck(:id) }
+        answer = Leverage::Reads::Snapshot.call(workspace_id) do
+          ids = Credential.where(workspace_id: workspace_id).order(:id).pluck(:id)
+          discarded = HelperRequest.where(workspace_id: workspace_id, kind: "run_add_checks", state: "failed", result: nil)
+            .where.not(finished_at: nil).where("params ->> 'credential_kind' = ?", "login").distinct.order(:credential_id).pluck(:credential_id)
+          list = { workspace_id: workspace_id, credential_ids: ids }
+          list[:discarded_login_ids] = discarded unless discarded.empty?
+          list
+        end
+        render json: answer
       end
 
       # POST /v1/helper/credentials/{id}/limit-reached

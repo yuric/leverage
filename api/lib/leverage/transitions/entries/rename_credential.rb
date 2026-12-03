@@ -4,7 +4,8 @@ module Leverage
       # Credentials keep their names on their own rows (PRD, Credentials).
       class RenameCredential < Entry
         def load(ctx)
-          @credential = Credential.added.find_by(workspace_id: ctx.workspace.id, id: ctx.request.params["id"])
+          scope = ctx.request.params["pending_login"] == true ? Credential.pending_logins : Credential.added
+          @credential = scope.find_by(workspace_id: ctx.workspace.id, id: ctx.request.params["id"])
           raise NotFound, "No such credential" unless @credential
 
           @name = Credential.trim_name(ctx.request.params["name"])
@@ -24,7 +25,7 @@ module Leverage
           return if @credential.name == @name
 
           @credential.update!(name: @name, updated_at: ctx.at)
-          ctx.emit("credential.renamed", subject: @credential, payload: {})
+          ctx.emit("credential.renamed", subject: @credential, payload: {}) if @credential.last_verified_at
         end
       end
     end

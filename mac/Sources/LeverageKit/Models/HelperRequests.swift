@@ -275,12 +275,16 @@ public struct HelperCredentialList: Codable, Equatable, Sendable {
     public let workspaceID: UUID
     public let credentialIDs: [UUID]
 
-    public init(workspaceID: UUID, credentialIDs: [UUID]) {
+    public let discardedLoginIDs: [UUID]?
+
+    public init(workspaceID: UUID, credentialIDs: [UUID], discardedLoginIDs: [UUID]? = nil) {
+        self.discardedLoginIDs = discardedLoginIDs
         self.workspaceID = workspaceID
         self.credentialIDs = credentialIDs
     }
 
     enum CodingKeys: String, CodingKey {
+        case discardedLoginIDs = "discarded_login_ids"
         case workspaceID = "workspace_id"
         case credentialIDs = "credential_ids"
     }

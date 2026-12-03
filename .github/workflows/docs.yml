@@ -35,6 +35,8 @@ jobs:
       - uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
         with:
           globs: "**/*.md"
+      - name: Check the beta setup checklist against its PRD
+        run: npm exec --yes --package=markdown-it@15.0.3 -- node docs/beta-setup/render.cjs --check
 
   internal-links:
     name: Internal links
