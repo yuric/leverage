@@ -534,6 +534,7 @@ struct AddCredentialModelTests {
         await model.resume(PendingLogin(id: id, provider: .claude, name: "Example", helperRequestID: nil, state: .failed),
                            retryImmediately: true)
         #expect(model.step == .done)
+        #expect(model.currentLoginID == id)
         #expect(Fixtures.calls(owner, .addCredential).count == 1)
     }
 

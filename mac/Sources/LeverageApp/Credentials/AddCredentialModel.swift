@@ -93,7 +93,7 @@ final class AddCredentialModel {
     @ObservationIgnored private var addKey: IdempotencyKey?
     @ObservationIgnored private var addedRequest: AddCredentialRequest?
     @ObservationIgnored private var cancelled = false
-    @ObservationIgnored private var currentLoginID: UUID?
+    @ObservationIgnored private(set) var currentLoginID: UUID?
     @ObservationIgnored private var currentLoginCheck: UUID?
     @ObservationIgnored private var retryLoginID: UUID?
     @ObservationIgnored private var replacementID: UUID?
@@ -446,6 +446,7 @@ final class AddCredentialModel {
             retryLoginID = nil
             replacementID = nil
             if list.credentials.contains(where: { $0.credential.id == retired }) {
+                currentLoginID = retired
                 step = .done
                 onAdded()
                 return
