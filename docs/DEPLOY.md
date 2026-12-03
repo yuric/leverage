@@ -169,11 +169,12 @@ release record includes its source commit and build identifier.
 
 A running public app reads the manifest before offering **Update App**.
 An installation directly in Applications or the owner's Applications folder
-can install a newer approved build in place. Sparkle presents the update and
-asks the owner to install and relaunch. The helper stops as part of the
+can install a newer approved build in place. Choosing Update App is the
+owner's consent: Sparkle's window shows the download and installation, and
+the app relaunches without asking again. The helper stops as part of the
 ordinary quit sequence. A source build opens the verified download. A release
 withdrawal still uses the Update required screen. Development checks cover
-the dialog callbacks, signed feed and installer bytes. A complete upgrade
+the update callbacks, signed feed and installer bytes. A complete upgrade
 between two Developer ID builds, including workspace migration after relaunch,
 is awaiting rehearsal on a separate Mac. An ordinary quit cancels an
 unconfirmed staged update and waits for Sparkle to finish its update cycle.

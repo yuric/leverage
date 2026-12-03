@@ -243,8 +243,16 @@ class FreshUpdateDriver: SPUStandardUserDriver {
         super.showUserInitiatedUpdateCheck(cancellation: cancellation)
     }
 
+    // Choosing Update App is the owner's consent (FR-001): the update is installed without
+    // Sparkle's update-found and ready-to-install prompts. Sparkle's status window still
+    // shows the check, the download and the installation, and the release is checked and
+    // re-authorized before each step as before.
     override func showUpdateFound(with item: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping Reply) {
-        offer(item, stage: state.stage, reply: reply) { super.showUpdateFound(with: item, state: state, reply: $0) }
+        offer(item, stage: state.stage, reply: reply, present: presentFound)
+    }
+
+    func presentFound(_ reply: @escaping Reply) {
+        reply(.install)
     }
 
     func offer(_ item: SUAppcastItem, stage: SPUUserUpdateStage, reply: @escaping Reply,
@@ -279,7 +287,7 @@ class FreshUpdateDriver: SPUStandardUserDriver {
     }
 
     func presentReady(_ reply: @escaping Reply) {
-        super.showReady(toInstallAndRelaunch: reply)
+        reply(.install)
     }
 
     private func ask(ready: Bool, reply: @escaping Reply, present: (@escaping Reply) -> Void) {
