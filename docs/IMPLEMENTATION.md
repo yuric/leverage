@@ -267,8 +267,13 @@ As GitHub showed on 2026-12-02:
     contracted and has no errored gate to close.
 - **The beta go-live ([#126](https://github.com/yuric/leverage/issues/126)).**
   As checked on 2026-12-03:
-  - The hosted account service runs in production at `56cfde26`
-    (deployed 2026-12-03, image `sha256:d5bea903…`), after `b88c5fb5`
+  - The hosted account service runs in production at `3517d667`
+    ([#166](https://github.com/yuric/leverage/pull/166)). The web and worker
+    run image `sha256:383ca2d97938a16f9197ea19f10bf81bf3a25f0b7b66cb796622575b75ae9783`,
+    replacing `a8a64854`. Both candidate database checks passed. The public
+    catalog returned the three offered USD plans and the admin stylesheet
+    matched the release. Earlier deployments included `56cfde26`
+    (image `sha256:d5bea903…`), `b88c5fb5`
     (deployed 2026-12-02, image `sha256:e9495db8…`) and `08b496cd`
     (Admin v1 with #116 to #118). `b88c5fb5` added the Analytics, Hosted
     apps and Directing agents account changes and their two migrations.
@@ -290,8 +295,11 @@ As GitHub showed on 2026-12-02:
     scope of the earlier
     beta-billing memo, no plan gating and one home for plans, is
     superseded: #142 made the plans table that home.
-  - `v0.1.0-beta.3` (`ba239252`, build `2d72875a`) is the approved Mac
-    download since 2026-12-02. It passed the CAIO rehearsal to hosted
+  - The approved Mac download is `v0.1.0-beta.4` (SHA-256 `cdbfff95…`).
+    The plan catalog build, `v0.1.0-beta.5` at `3517d667`, passed Apple
+    notarization and awaits its first-launch rehearsal on CAIO.
+    The earlier `v0.1.0-beta.3` (`ba239252`, build `2d72875a`) passed
+    the CAIO rehearsal to hosted
     sign-in, and CAIO verified that both `/download/mac` hosts and the
     GitHub asset serve its SHA-256 `4a6108ac…`. `v0.1.0-beta.1` and
     `v0.1.0-beta.2` were withdrawn before promotion; neither was public.
