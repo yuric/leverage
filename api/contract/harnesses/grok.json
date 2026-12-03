@@ -15,6 +15,7 @@
   "can_disable_file_and_shell_tools": false,
   "best_effort_isolation": true,
   "reply_restricts_tools": true,
+  "has_image_tool": false,
   "tool": {
     "name": "grok",
     "version_arguments": [
@@ -128,6 +129,11 @@
       "source": "https://github.com/yuric/leverage/blob/f44b6e75f17c6db0ac1d55c4b2712954decf9cb7/mac/Sources/LeverageRunner/Harnesses/Grok/GrokTranslation.swift#L40-L52",
       "evidence": "help",
       "note": "A reply or recommendation passes --permission-mode plan. Plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100; whether it turns every tool off is not verified."
+    },
+    "has_image_tool": {
+      "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",
+      "evidence": "probe",
+      "note": "In one real run on 2026-12-03 the image tool was not run: a headless run cannot ask for approval (IMPLEMENTATION.md question 36)."
     }
   }
 }

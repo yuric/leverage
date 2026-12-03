@@ -239,8 +239,11 @@ struct SolutionsJobTests {
                                       interruption: .init(provider: provider, hasCredential: false))
             harness.next([], then: runner)
             #expect(await runToEnd(runner) == 0)
-            // A provider with no harness declares nothing (see below).
-            let capabilities: [JSONValue] = on ? [.string("mention"), .string("propose_solutions")] : []
+            // A provider with no harness declares nothing (see below); the
+            // image tool follows its descriptor (FR-038).
+            let image = descriptor?.hasImageTool == true
+            let capabilities: [JSONValue] = (on ? [.string("mention"), .string("propose_solutions")] : [])
+                + (image ? [.string("image_tool")] : [])
             #expect(harness.calls(.declareCapabilities).first?.body?["capabilities"] == .array(capabilities),
                     "\(provider)")
         }

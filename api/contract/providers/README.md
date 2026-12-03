@@ -57,7 +57,7 @@ on is its own pull request (FR-071).
 | --- | --- |
 | Provider name, kind, group | `api/contract/registry.json` |
 | Display name, carries out work, single login, a token's API (base address, token header, validity request, reader kind, allowed response headers, wire families, chat base address, HTTP outcome rules) | `api/contract/providers/<provider>.json` |
-| Runtime, accepted logins and wire families, can review, can act, can run commands, whether a mention can run with file and shell tools off or under best-effort isolation, whether a token's key is hidden from its commands, the tool (program, version, account folder variable, key variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
+| Runtime, accepted logins and wire families, can review, can act, can run commands, whether a mention can run with file and shell tools off or under best-effort isolation, whether an agent the app runs on it has an image tool, whether a token's key is hidden from its commands, the tool (program, version, account folder variable, key variable, status check, sign-in, installer, extra environment, extra search folders) | `api/contract/harnesses/<harness>.json` |
 | A login's models, efforts, default model, whether the driver passes an effort; a token provider's priced snapshot (each model's vendor, tools, context window and price) | `api/contract/models.json` |
 | The reply file each HTTP outcome rule names | `mac/Tests/StandIns/replies/<harness>/<provider>/run-*.json` |
 | Usage figures and tested tool versions | `api/contract/readers.json` |
@@ -121,7 +121,8 @@ stand-ins' copy from the descriptors. Never edit them by hand.
 - The runner, also through `ProviderTables`: the one harness that runs the
   seat's provider (`RunConfiguration.harness`), whose runtime chooses the
   driver and whose `canReview` decides whether a Reviewer starts and
-  whether General takes reviews. `HarnessTranslations.translation(for:provider:)`
+  whether General takes reviews; its `hasImageTool` adds `image_tool` to
+  the capabilities the run declares when it starts (FR-038). `HarnessTranslations.translation(for:provider:)`
   switches over the generated `Harness` enum with no `default`, so the
   run's harness always has its translation. The helper's
   `Launcher.harnessRuntime(for:)` asks `ProviderTables` the same question.
@@ -135,6 +136,14 @@ stand-ins' copy from the descriptors. Never edit them by hand.
 
 ## Rules every descriptor follows
 
+- For FR-038, record `has_image_tool` in each harness descriptor: whether
+  an agent the app runs on it can make a picture file with an
+  image-generation tool, with the runner's own flags. The runner declares
+  `image_tool` for each run on a harness that says true, and the Needs
+  you item "Needs an agent with an image tool" names those harnesses.
+  True needs evidence `probe` from a real run whose prompt asked for a
+  picture and that wrote one in the work folder; leave it false while no
+  such run has been made, with evidence `unverified`.
 - For FR-131, record `can_disable_file_and_shell_tools` in each harness
   descriptor. Cite the vendor source and the CLI version checked in its
   `sources` entry. Require a run-scoped setting that makes all file and
@@ -326,7 +335,8 @@ step 10), with nothing calling them for a run yet:
 1. `api/contract/harnesses/<harness>.json`: `runtime` `cli_tool`, the
    logins it `accepts`, `can_review`, `can_act`, `can_run_commands`,
    `can_disable_file_and_shell_tools`, `best_effort_isolation`,
-   `reply_restricts_tools` and the `tool` block, each with its source. A harness today runs a login,
+   `reply_restricts_tools`, `has_image_tool` and the `tool` block, each
+   with its source. A harness today runs a login,
    so it comes with a login provider (next recipe) or replaces an
    existing provider's harness. `tool.extra_search_folders` lists the
    folders, relative to the home folder and with no `.` or `..` part,

@@ -1705,6 +1705,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canRunCommands: true,
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
+                hasImageTool: true,
                 tool: HarnessTool(name: "agy", accountFolderVariable: Evidenced(nil, .help), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .help), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://antigravity.google/cli/install.sh")!, allowedHosts: ["antigravity.google"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .claudeCode: return HarnessDescriptor(
@@ -1718,6 +1719,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canRunCommands: true,
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
+                hasImageTool: false,
                 tool: HarnessTool(name: "claude", accountFolderVariable: Evidenced("CLAUDE_CONFIG_DIR", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["auth", "status"], reading: .jsonField("loggedIn")), .probe), signIn: Evidenced(SignIn(arguments: ["auth", "login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://claude.ai/install.sh")!, allowedHosts: ["claude.ai"]), .documented), environment: Evidenced(["USER"], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .codex: return HarnessDescriptor(
@@ -1731,6 +1733,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canRunCommands: true,
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
+                hasImageTool: true,
                 tool: HarnessTool(name: "codex", accountFolderVariable: Evidenced("CODEX_HOME", .probe), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["login", "status"], reading: .signedOutText("Not logged in")), .probe), signIn: Evidenced(SignIn(arguments: ["login"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(Installer(kind: .script(shell: "/bin/sh"), url: URL(string: "https://chatgpt.com/codex/install.sh")!, allowedHosts: ["chatgpt.com"]), .documented), environment: Evidenced([], .probe), extraSearchFolders: Evidenced([], .prd), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .grok: return HarnessDescriptor(
@@ -1744,6 +1747,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canRunCommands: true,
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
+                hasImageTool: false,
                 tool: HarnessTool(name: "grok", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .probe), status: Evidenced(StatusCheck(arguments: ["models"], reading: .signedOutText("You are not authenticated.")), .probe), signIn: Evidenced(SignIn(arguments: ["login", "--oauth"], opensBrowserItself: .unknown, readsFromTerminal: .unknown), .help), installer: Evidenced(nil, .unverified), environment: Evidenced([], .unverified), extraSearchFolders: Evidenced([".grok/bin"], .unverified), keyVariable: nil),
                 keyHiddenFromCommands: nil)
         case .opencode: return HarnessDescriptor(
@@ -1757,6 +1761,7 @@ public enum Harness: String, Codable, CaseIterable, Sendable {
                 canRunCommands: true,
                 canDisableFileAndShellTools: false,
                 allowsBestEffortIsolation: true,
+                hasImageTool: false,
                 tool: HarnessTool(name: "opencode", accountFolderVariable: Evidenced(nil, .unverified), version: Evidenced(["--version"], .unverified), status: Evidenced(StatusCheck(arguments: nil, reading: .testPrompt), .unverified), signIn: Evidenced(SignIn(arguments: nil, opensBrowserItself: .no, readsFromTerminal: .no), .documented), installer: Evidenced(Installer(kind: .script(shell: "/bin/bash"), url: URL(string: "https://opencode.ai/v2/install")!, allowedHosts: ["opencode.ai", "registry.npmjs.org"]), .unverified), environment: Evidenced(["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG_CONTENT", "OPENCODE_DB", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE"], .unverified), extraSearchFolders: Evidenced([".opencode/bin"], .unverified), keyVariable: Evidenced("LEVERAGE_OPENCODE_API_KEY", .unverified)),
                 keyHiddenFromCommands: Evidenced(false, .unverified))
         }
@@ -1897,6 +1902,9 @@ public struct HarnessDescriptor: Equatable, Sendable {
     /// offers, not verified (FR-131, owner's decisions of 2026-12-03). True
     /// for every shipping harness.
     public let allowsBestEffortIsolation: Bool
+    /// Whether an agent the app runs on it has an image tool, so the runner
+    /// declares `image_tool` (FR-038).
+    public let hasImageTool: Bool
     /// Nil for a harness that is not a command-line tool.
     public let tool: HarnessTool?
     /// For a harness that runs tokens: whether the commands it runs are kept
@@ -1906,7 +1914,7 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public init(
         harness: Harness, displayName: String, runtime: HarnessRuntime, acceptedLogins: [Provider],
         acceptedTokenWireFamilies: [WireFamily], canReview: Bool, canAct: Bool, canRunCommands: Bool,
-        canDisableFileAndShellTools: Bool = false, allowsBestEffortIsolation: Bool = false, tool: HarnessTool?,
+        canDisableFileAndShellTools: Bool = false, allowsBestEffortIsolation: Bool = false, hasImageTool: Bool = false, tool: HarnessTool?,
         keyHiddenFromCommands: Evidenced<Bool>? = nil
     ) {
         self.harness = harness
@@ -1919,6 +1927,7 @@ public struct HarnessDescriptor: Equatable, Sendable {
         self.canRunCommands = canRunCommands
         self.canDisableFileAndShellTools = canDisableFileAndShellTools
         self.allowsBestEffortIsolation = allowsBestEffortIsolation
+        self.hasImageTool = hasImageTool
         self.tool = tool
         self.keyHiddenFromCommands = keyHiddenFromCommands
     }

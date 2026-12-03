@@ -349,6 +349,18 @@ def check_descriptors(cases):
         cases.check(f"{descriptor['harness']} carries its tools-off support into Swift",
                     block is not None and block.group(1) == isolation)
 
+        image = str(descriptor["has_image_tool"]).lower()
+        block = re.search(r"harness: \." + re.sub(r"_([a-z])", lambda m: m[1].upper(), descriptor["harness"])
+                          + r",.*?hasImageTool: (true|false),", swift, re.S)
+        cases.check(f"{descriptor['harness']} carries its image tool into Swift",
+                    block is not None and block.group(1) == image)
+
+    def no_image_tool_field(providers, harnesses, schemas):
+        edit(harnesses / "codex.json", lambda d: d.pop("has_image_tool"))
+    missing_code, missing_output, _, _ = run_descriptors(no_image_tool_field)
+    cases.check("an omitted image-tool fact fails before Swift is generated",
+                missing_code == 1 and "has_image_tool" in missing_output, missing_output)
+
     for path in sorted(HARNESSES.glob("*.json")):
         descriptor = load(path)
         best_effort = str(descriptor["best_effort_isolation"]).lower()

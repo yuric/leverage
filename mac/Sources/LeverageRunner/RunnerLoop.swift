@@ -143,12 +143,16 @@ final class RunnerLoop: @unchecked Sendable {
         let api = context.api
         if Task.isCancelled || lock.withLock({ stopping }) { return .stopped }
         // Verified or best-effort (FR-131, the owner's decision of 2026-12-03).
-        let isolation = providerTables.harness(for: context.interruption.provider)?.replyIsolation ?? .none
+        let harness = providerTables.harness(for: context.interruption.provider)
+        let isolation = harness?.replyIsolation ?? .none
         let isolatedDriver = isolation != .none ? context.driver as? any IsolatedToolDriver : nil
         let recommendationDriver = role.actsAs(.orchestrator) ? isolatedDriver : nil
         var capabilities: [SeatCapability] = []
         if isolatedDriver != nil { capabilities.append(.mention) }
         if recommendationDriver != nil { capabilities.append(.proposeSolutions) }
+        // The run's harness has an image tool (FR-038, its descriptor's
+        // has_image_tool): a waiting picture prompt can go on.
+        if harness?.hasImageTool == true { capabilities.append(.imageTool) }
         do {
             let declaration = CapabilityDeclaration(capabilities)
             guard case .completed = try await context.command("declare_capabilities", {

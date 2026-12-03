@@ -15,6 +15,7 @@
   "can_disable_file_and_shell_tools": false,
   "best_effort_isolation": true,
   "reply_restricts_tools": false,
+  "has_image_tool": true,
   "tool": {
     "name": "agy",
     "version_arguments": [
@@ -125,6 +126,11 @@
       "source": "https://github.com/yuric/leverage/blob/f44b6e75f17c6db0ac1d55c4b2712954decf9cb7/mac/Sources/LeverageRunner/Harnesses/Agy/AgyTranslation.swift#L36-L48",
       "evidence": "help",
       "note": "No flag restricts Antigravity's file and shell tools: --mode plan answers with a plan to approve, so a reply or recommendation runs the check's arguments with no mode, with full tools under the owner's own Antigravity settings. Isolation is best-effort and not verified."
+    },
+    "has_image_tool": {
+      "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",
+      "evidence": "probe",
+      "note": "One real run on 2026-12-03, with the runner's flags, wrote a PNG in the work folder (one prompt; IMPLEMENTATION.md question 36)."
     }
   }
 }
