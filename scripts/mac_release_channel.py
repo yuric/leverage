@@ -31,6 +31,7 @@ EMPTY = b"""<!doctype html><html lang="en"><meta charset="utf-8">
 EMPTY_SHA = hashlib.sha256(EMPTY).hexdigest()
 STATE = Path.home() / "Library/Application Support/LeverageRelease"
 VERIFY = Path(__file__).with_name("verify_public_mac_download.sh")
+WAIT_RUN = Path(__file__).with_name("wait_workflow_run.sh")
 
 
 def file_digest(file):
@@ -191,8 +192,8 @@ class Storage:
             match = re.fullmatch(r"https://github\.com/yuric/leverage/actions/runs/([0-9]+)", url)
             if not match:
                 raise RuntimeError("GitHub did not return the cache refresh run URL.")
-            subprocess.run(["gh", "run", "watch", match[1], "-R", "yuric/leverage",
-                            "--compact", "--exit-status"], check=True)
+            # A just dispatched run can answer 404 for a few seconds; this retries it.
+            subprocess.run([str(WAIT_RUN), "yuric/leverage", match[1]], check=True)
 
     def invalidate_with_profile(self, key):
         propagation = self.aws("cloudfront", "create-invalidation", "--distribution-id", DISTRIBUTION,

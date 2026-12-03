@@ -307,20 +307,24 @@ class MacBetaReleaseTest(unittest.TestCase):
 
 
 class WorkflowRunLookupTest(unittest.TestCase):
-    """scripts/wait_workflow_run.sh against a stand-in gh: no network, no sleeping."""
-    SCRIPT = Path(__file__).with_name("wait_workflow_run.sh")
+    """scripts/wait_workflow_run.sh against a stand-in gh: no network, no sleeping.
 
-    def watch(self, view_errors):
+    Each line the stand-in reads is one answer to `gh run watch`, in order: an exit
+    status and what it writes to standard error. Past the last line it exits 0.
+    """
+    SCRIPT = Path(__file__).with_name("wait_workflow_run.sh")
+    MISSING = "1 failed to get run: HTTP 404: Not Found (https://api.github.com/repos/yuric/leverage/actions/runs/123)"
+
+    def watch(self, answers):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            (folder / "errors").write_text("".join(f"{line}\n" for line in view_errors))
+            (folder / "answers").write_text("".join(f"{line}\n" for line in answers))
             gh = folder / "gh"
             gh.write_text('''#!/bin/sh
-echo "$1 $2" >> "$STANDIN/calls"
-if [ "$1 $2" = "run view" ]; then
-  line=$(sed -n "$(($(grep -c "run view" "$STANDIN/calls")))p" "$STANDIN/errors")
-  if [ -n "$line" ]; then echo "$line" >&2; exit 1; fi
-fi
+echo "$*" >> "$STANDIN/calls"
+[ "$1 $2" = "run watch" ] || exit 9
+line=$(sed -n "$(grep -c "run watch" "$STANDIN/calls")p" "$STANDIN/answers")
+if [ -n "$line" ]; then echo "${line#* }" >&2; exit "${line%% *}"; fi
 exit 0
 ''')
             gh.chmod(0o755)
@@ -328,24 +332,37 @@ exit 0
             result = subprocess.run(["bash", str(self.SCRIPT), "yuric/leverage", "123"], env=env,
                                     capture_output=True, text=True, timeout=60)
             calls = (folder / "calls").read_text().splitlines()
-            return result, calls.count("run view"), calls.count("run watch")
+            for call in calls:
+                self.assertEqual("run watch 123 -R yuric/leverage --exit-status --compact", call)
+            return result, len(calls)
 
-    def test_the_first_lookups_may_miss_the_new_run(self):
-        result, views, watches = self.watch(["HTTP 404: Not Found", "HTTP 404: Not Found"])
-        self.assertEqual((0, 3, 1), (result.returncode, views, watches), result.stderr)
+    def test_the_first_watches_may_miss_the_new_run(self):
+        result, watches = self.watch([self.MISSING, self.MISSING])
+        self.assertEqual((0, 3), (result.returncode, watches), result.stderr)
 
-    def test_a_run_found_at_once_is_watched_without_retries(self):
-        result, views, watches = self.watch([])
-        self.assertEqual((0, 1, 1), (result.returncode, views, watches), result.stderr)
+    def test_a_404_after_the_run_was_found_is_retried(self):
+        # The review's case: `gh run view` answered, then `gh run watch` met a 404.
+        result, watches = self.watch([self.MISSING])
+        self.assertEqual((0, 2), (result.returncode, watches), result.stderr)
+
+    def test_a_run_found_at_once_is_watched_once(self):
+        result, watches = self.watch([])
+        self.assertEqual((0, 1), (result.returncode, watches), result.stderr)
 
     def test_the_retries_are_bounded(self):
-        result, views, watches = self.watch(["HTTP 404: Not Found"] * 9)
-        self.assertEqual((1, 5, 0), (result.returncode, views, watches))
+        result, watches = self.watch([self.MISSING] * 9)
+        self.assertEqual((1, 5), (result.returncode, watches))
         self.assertIn("no run 123", result.stderr)
 
+    def test_a_failed_workflow_keeps_its_exit_status_and_is_not_retried(self):
+        result, watches = self.watch(["3 run 123 failed"])
+        self.assertEqual((3, 1), (result.returncode, watches))
+        self.assertIn("run 123 failed", result.stderr)
+
     def test_other_errors_are_not_retried(self):
-        result, views, watches = self.watch(["HTTP 500: Server Error"] * 9)
-        self.assertEqual((1, 1, 0), (result.returncode, views, watches))
+        result, watches = self.watch(["1 HTTP 500: Server Error"] * 9)
+        self.assertEqual((1, 1), (result.returncode, watches))
+        self.assertIn("HTTP 500", result.stderr)
 
 
 if __name__ == "__main__":

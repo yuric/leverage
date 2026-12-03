@@ -199,7 +199,10 @@ class ReleaseTest(unittest.TestCase):
             store.invalidate(channel.DOWNLOAD)
             self.assertIn("deploy-marketing.yml", gh.call_args.args[0])
             self.assertIn("object=download", gh.call_args.args[0])
-            self.assertIn("42", watch.call_args.args[0])
+            # The same bounded retry as the installer staging: a just dispatched run can answer 404.
+            self.assertEqual([str(Path(channel.__file__).with_name("wait_workflow_run.sh")), "yuric/leverage", "42"],
+                             watch.call_args.args[0])
+            self.assertTrue(watch.call_args.kwargs["check"])
         store.aws.side_effect = RuntimeError("unexpected error")
         with self.assertRaisesRegex(RuntimeError, "unexpected"):
             store.invalidate(channel.CATALOG)
