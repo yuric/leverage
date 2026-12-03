@@ -190,6 +190,43 @@ class MakeSbomTests(unittest.TestCase):
             names = [c["name"] for c in bom_of(tree.sbom())["components"]]
             self.assertIn("mini_portile2", names)
 
+    def test_a_dependency_pinned_to_its_source_is_kept_with_its_dependencies(self):
+        second = ("GEM\n  remote: https://gems.example.test/\n  specs:\n"
+                  "    reviewtool (1.0.0)\n      helperlib (>= 0)\n    helperlib (2.0.0)\n\n")
+        lock = second + LOCK.replace("  rack!\n", "  rack!\n  reviewtool (~> 1.0)!\n")
+        with Tree() as tree:
+            tree.write("api/Gemfile.lock", lock)
+            names = [c["name"] for c in bom_of(tree.sbom())["components"]]
+            self.assertIn("reviewtool", names)
+            self.assertIn("helperlib", names)
+            for row in ("  reviewtool (~> 1.0)?\n", "  reviewtool ~> 1.0\n", "   reviewtool\n"):
+                tree.write("api/Gemfile.lock", second + LOCK.replace("  rack!\n", "  rack!\n" + row))
+                result = tree.sbom()
+                self.assertEqual(result.returncode, 2, row)
+                self.assertIn(b"DEPENDENCIES", result.stderr)
+
+    def test_a_gem_spec_line_it_cannot_read_is_refused(self):
+        with Tree() as tree:
+            tree.write("api/Gemfile.lock", LOCK.replace("    rack (3.1.0)\n", "    rack 3.1.0\n"))
+            result = tree.sbom()
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"GEM", result.stderr)
+
+    def test_a_locked_gem_the_gemfile_limits_to_other_platforms_is_left_out(self):
+        lock = (LOCK.replace("    rack (3.1.0)\n", "    rack (3.1.0)\n    tzinfo-data (1.2025.2)\n      tzinfo (>= 1.0.0)\n"
+                             "    tzinfo (2.0.6)\n")
+                .replace("  rack!\n", "  rack!\n  tzinfo-data\n").replace("  arm64-darwin\n", "  arm64-darwin\n  java\n"))
+        with Tree() as tree:
+            tree.write("api/Gemfile.lock", lock)
+            tree.write("api/Gemfile", GEMFILE + 'gem "tzinfo-data", platforms: %i[ windows jruby ]\n')
+            names = [c["name"] for c in bom_of(tree.sbom())["components"]]
+            self.assertNotIn("tzinfo-data", names)
+            self.assertNotIn("tzinfo", names)
+            tree.write("api/Gemfile", GEMFILE + 'platforms :jruby do\n  gem "tzinfo-data"\nend\n')
+            self.assertEqual(tree.sbom().returncode, 2)
+            tree.write("api/Gemfile", GEMFILE + 'gem "tzinfo-data",\n  platforms: %i[ windows jruby ]\n')
+            self.assertEqual(tree.sbom().returncode, 2)
+
     def test_a_gem_from_another_source_is_refused(self):
         git_source = ("GIT\n  remote: https://example.test/tool.git\n  revision: " + REV + "\n  specs:\n"
                       "    tool (1.0.0)\n\n")
@@ -350,6 +387,25 @@ class MakeSbomTests(unittest.TestCase):
         images = sorted(c["name"] for c in bom["components"] if c["type"] == "container")
         self.assertEqual(images, ["ghcr.io/o/own", "ghcr.io/o/web", "postgres"])
 
+    def test_a_compose_image_given_by_alias_is_refused(self):
+        for compose in (f"x-img: &img postgres@sha256:{IMG2}\nservices:\n  db:\n    image: *img\n",
+                        f"x-db: &db\n  image: &img postgres@sha256:{IMG2}\n  build: .\nservices:\n  db:\n    <<: *db\n"):
+            with self.subTest(compose=compose), Tree() as tree:
+                tree.write("compose.yaml", compose)
+                result = tree.sbom()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"db", result.stderr)
+
+    def test_a_continued_from_line_is_read(self):
+        with Tree() as tree:
+            tree.write("api/Dockerfile", f"FROM \\\n  ghcr.io/o/base:1@sha256:{IMG} \\\n  AS base\nRUN true\n")
+            bom = bom_of(tree.sbom())
+            self.assertIn("ghcr.io/o/base", [c["name"] for c in bom["components"]])
+            tree.write("api/Dockerfile", "# escape=`\nFROM ruby@sha256:" + IMG + "\n")
+            self.assertEqual(tree.sbom().returncode, 2)
+            tree.write("api/Dockerfile", "FROM\n")
+            self.assertEqual(tree.sbom().returncode, 2)
+
     def test_compose_merges_are_followed_to_any_depth(self):
         compose = "\n".join([
             "x-base: &base",
@@ -438,6 +494,21 @@ class MakeSbomTests(unittest.TestCase):
         with Tree() as tree:
             tree.write("mac/Package.swift", "#if os(Linux)\nlet x = 1\n#endif\n" + package(SPARKLE))
             bom_of(tree.sbom())
+
+    def test_sparkle_must_come_from_the_approved_url(self):
+        for url in ("sparkle-project/Sparkle", "https://github.com/sparkle-project/Sparkle.git",
+                    "http://github.com/sparkle-project/Sparkle", "https://mirror.test/sparkle-project/Sparkle"):
+            with self.subTest(url=url), Tree() as tree:
+                tree.write("mac/Package.swift", package(SPARKLE.replace("https://github.com/sparkle-project/Sparkle", url)))
+                result = tree.sbom()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"Sparkle", result.stderr)
+
+    def test_only_an_exact_version_comment_names_the_sparkle_version(self):
+        with Tree() as tree:
+            tree.write("mac/Package.swift", package(SPARKLE.replace("// 9.9.9", "// pinned to 9.9.9")))
+            sparkle = [c for c in bom_of(tree.sbom())["components"] if c["name"] == "Sparkle"]
+        self.assertEqual(sparkle[0]["version"], REV)
 
     def test_sparkle_without_a_version_comment_is_still_the_pin(self):
         with Tree() as tree:
@@ -538,7 +609,7 @@ class BetaReleaseTests(unittest.TestCase):
             os.chdir(REPO)
             try:
                 functions["preflight_sbom"](head, "0.0.0")
-                target = functions["record_sbom"](head, "0.0.0", build, dmg)
+                target = functions["record_sbom"](head, "0.0.0", build, dmg, sha256(dmg))
                 self.assertEqual(sorted(p.name for p in Path(state).iterdir()), [f"{build}.cdx.json"])
                 with self.assertRaises(subprocess.CalledProcessError):
                     functions["preflight_sbom"]("0" * 40, "0.0.0")
@@ -553,11 +624,11 @@ class BetaReleaseTests(unittest.TestCase):
                 "hashes": [{"alg": "SHA-256", "content": sha256(dmg)}]}])
             os.chdir(REPO)
             try:
-                self.assertEqual(functions["record_sbom"](head, "0.0.0", build, dmg), target)
+                self.assertEqual(functions["record_sbom"](head, "0.0.0", build, dmg, sha256(dmg)), target)
                 recorded = target.read_bytes()
                 dmg.write_bytes(b"another image")
                 with self.assertRaisesRegex(ValueError, "different"):
-                    functions["record_sbom"](head, "0.0.0", build, dmg)
+                    functions["record_sbom"](head, "0.0.0", build, dmg, sha256(dmg))
             finally:
                 os.chdir(here)
             self.assertEqual(target.read_bytes(), recorded)

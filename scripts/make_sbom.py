@@ -58,10 +58,14 @@ GEMFILE = "api/Gemfile"
 # The top-level sections of a lock file this reader understands. Gems from any
 # other source (GIT, PATH, PLUGIN SOURCE) are refused, not left out.
 LOCK_SECTIONS = {"GEM", "PLATFORMS", "DEPENDENCIES", "CHECKSUMS", "RUBY VERSION", "BUNDLED WITH"}
-GEMFILE_PLATFORMS = re.compile(r"platforms:\s*(?:%i\[([^\]]*)\]|\[([^\]]*)\]|:(\w+))")
+GEMFILE_PLATFORMS = re.compile(r"platforms?:\s*(?:%i\[([^\]]*)\]|\[([^\]]*)\]|:(\w+))")
+GEMFILE_GEM = re.compile(r"""^\s*gem\s+["']([^"']+)["']""")
+# Gemfile forms that could limit a gem to some platforms without a platforms: option on its line.
+GEMFILE_BLOCK = re.compile(r"^\s*(?:platforms?|install_if)\b.*\bdo\b")
 IMAGE_FILES = ("api/Dockerfile", "compose.yaml")
 PACKAGE_SWIFT = "mac/Package.swift"
 SPARKLE_PATH = "sparkle-project/sparkle"
+SPARKLE_URL = "https://github.com/sparkle-project/Sparkle"
 # The API image: scripts/build_app.sh builds it with --platform linux/arm64 from the
 # Debian (glibc) Ruby image that api/Dockerfile names. Of each locked gem Bundler
 # installs the most specific variant that matches: these, best first, then the source gem.
@@ -73,14 +77,17 @@ SCOPE = ("What the Mac installer ships or builds from. Gems: from the locked gem
          "The hosted accounts and hosting services and the test compose files are not included.")
 CHECKSUM = re.compile(r"^  (\S+) \(([^)]+)\) sha256=([0-9a-f]{64})$")
 SPEC = re.compile(r"^    (\S+) \(([^)]+)\)$")
-SPEC_DEPENDENCY = re.compile(r"^      (\S+)(?: \(.*\))?$")
-DEPENDENCY = re.compile(r"^  ([^\s!]+)!?(?: \(.*\))?$")
+SPEC_DEPENDENCY = re.compile(r"^      (\S+)(?: \([^)]*\))?$")
+SPEC_SOURCE = re.compile(r"^  (?:remote: \S+|specs:)$")
+# Bundler writes a dependency as `  name`, `  name (requirements)`, and appends `!`
+# when it is pinned to a source (Bundler::Dependency#to_lock), as in `  tool (~> 1.0)!`.
+DEPENDENCY = re.compile(r"^  ([^\s!()]+)(?: \([^)]*\))?!?$")
 FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+\S+)?\s*(?:#.*)?$", re.IGNORECASE)
 YAML_KEY = re.compile(r"""^( *)(?:"([^"]*)"|'([^']*)'|(<<|[A-Za-z0-9_.-]+)):(?:[ \t]+(.*))?$""")
 ALIASES = re.compile(r"^(?:\*([\w.-]+)|\[\s*(\*[\w.-]+(?:\s*,\s*\*[\w.-]+)*)\s*\])$")
 YAML_VALUE = re.compile(r"""^(?:"([^"]+)"|'([^']+)'|([^\s#'"][^\s#]*))(?:\s+#.*)?\s*$""")
 PACKAGE = re.compile(r'\.package\(\s*url:\s*"([^"]+)"\s*,\s*revision:\s*"([0-9a-f]{40})"\s*\)')
-VERSION_COMMENT = re.compile(r"[ \t]*//[ \t]*(\S+)")
+VERSION_COMMENT = re.compile(r"[ \t]*//[ \t]*(\d+\.\d+\.\d+)[ \t]*$", re.MULTILINE)
 
 
 class SbomError(Exception):
@@ -97,57 +104,67 @@ def read(root, relative):
 def gems(root, lock):
     """One component per gem Bundler installs in the API image.
 
-    From the locked gems in DEPENDENCIES it follows the dependencies of the
-    variant selected for each gem, so a gem that only another platform's
-    variant needs is not listed. A gem the Gemfile limits to other platforms
-    is in DEPENDENCIES but not locked, and is left out as Bundler leaves it out.
+    From the gems in DEPENDENCIES it follows the dependencies of the variant
+    selected for each gem, so a gem that only another platform's variant
+    needs is not listed. A gem the Gemfile limits to other platforms is left
+    out with what only it needs, whether or not the lock file locks it. Every
+    line of the GEM and DEPENDENCIES sections must be one this reads.
     """
     variants = {}  # name -> {platform: (version, [dependency names])}
     checksums = {}
     platforms = set()
     roots = []
+    listed = set()  # the first word of every DEPENDENCIES row, read independently
     section = None
     current = None
-    for line in read(root, lock).splitlines():
+    for number, line in enumerate(read(root, lock).splitlines(), 1):
         if line and not line.startswith(" "):
             section = line.strip()
             if section not in LOCK_SECTIONS:
                 raise SbomError(f"{lock} has a {section} section; only gems from GEM sources are supported")
+            current = None
+            continue
+        if not line.strip():
             continue
         if section == "CHECKSUMS":
             match = CHECKSUM.match(line)
             if match:
                 checksums[(match[1], match[2])] = match[3]
         elif section == "GEM":
-            match = SPEC.match(line)
-            if match:
-                version, _, platform = match[2].partition("-")
+            spec, dependency = SPEC.match(line), SPEC_DEPENDENCY.match(line)
+            if spec:
+                version, _, platform = spec[2].partition("-")
                 current = (version, [])
-                variants.setdefault(match[1], {})[platform] = current
-                continue
-            match = SPEC_DEPENDENCY.match(line)
-            if match and current:
-                current[1].append(match[1])
-        elif section == "PLATFORMS" and line.strip():
+                variants.setdefault(spec[1], {})[platform] = current
+            elif dependency and current:
+                current[1].append(dependency[1])
+            elif not SPEC_SOURCE.match(line):
+                raise SbomError(f"{lock} line {number}: a GEM line this reader cannot read")
+        elif section == "PLATFORMS":
             platforms.add(line.strip())
         elif section == "DEPENDENCIES":
+            listed.add(line.split()[0].rstrip("!"))
             match = DEPENDENCY.match(line)
-            if match:
-                roots.append(match[1])
+            if not match:
+                raise SbomError(f"{lock} line {number}: a DEPENDENCIES row this reader cannot read")
+            roots.append(match[1])
     if not variants or not roots:
         raise SbomError(f"{lock} lists no gems or no DEPENDENCIES")
+    if set(roots) != listed:
+        raise SbomError(f"{lock} DEPENDENCIES does not read the same twice")
     if not platforms & {*IMAGE_PLATFORMS, "ruby"}:
         raise SbomError(f"{lock} PLATFORMS has none of {', '.join(IMAGE_PLATFORMS)} or ruby: "
                         "the linux/arm64 API image cannot install from it")
     for name, found in variants.items():
         if len({version for version, _ in found.values()}) != 1:
             raise SbomError(f"{lock} locks more than one version of {name}")
+    limited = gemfile_other_platforms(root)
+    for name in sorted(set(roots) - set(variants) - limited):
+        raise SbomError(f"{lock} lists {name} in DEPENDENCIES but does not lock it, and {GEMFILE} "
+                        "does not limit it to platforms other than the API image's")
     usable = [*IMAGE_PLATFORMS, ""] if platforms & set(IMAGE_PLATFORMS) else [""]
     selected = {}
-    # A Gemfile gem limited to other platforms is in DEPENDENCIES but not locked.
-    for name in sorted(set(roots) - set(variants)):
-        other_platforms_only(root, name, lock)
-    pending = sorted(name for name in set(roots) if name in variants)
+    pending = sorted(set(roots) - limited)
     while pending:
         name = pending.pop()
         if name in selected:
@@ -180,20 +197,56 @@ def gems(root, lock):
     return components
 
 
-def other_platforms_only(root, name, lock):
-    """Refuse unless the Gemfile's one line for `name` limits it to platforms the image is not."""
-    lines = [line for line in read(root, GEMFILE).splitlines()
-             if re.match(rf"""^\s*gem\s+["']{re.escape(name)}["']""", line)]
-    found = GEMFILE_PLATFORMS.search(lines[0]) if len(lines) == 1 else None
-    names = re.findall(r"\w+", next((group for group in found.groups() if group), "")) if found else []
-    if not names or any(p in ("ruby", "mri") or p.startswith(("ruby_", "mri_")) for p in names):
-        raise SbomError(f"{lock} lists {name} in DEPENDENCIES but does not lock it, and {GEMFILE} "
-                        "does not limit it to platforms other than the API image's")
+def gemfile_other_platforms(root):
+    """The gems whose one Gemfile line limits them to platforms the API image is not.
+
+    A platforms block, an install_if block or a gem line continued on the next
+    line is refused: the platforms it limits a gem to are not read.
+    """
+    found = {}
+    for number, line in enumerate(read(root, GEMFILE).splitlines(), 1):
+        code = line.split("#", 1)[0].rstrip()
+        if GEMFILE_BLOCK.match(code):
+            raise SbomError(f"{GEMFILE} line {number}: a platforms or install_if block this reader cannot read")
+        gem = GEMFILE_GEM.match(code)
+        if not gem:
+            continue
+        if code.endswith(","):
+            raise SbomError(f"{GEMFILE} line {number}: a gem line continued on the next line")
+        option = GEMFILE_PLATFORMS.search(code)
+        names = re.findall(r"\w+", next((g for g in option.groups() if g), "")) if option else []
+        found.setdefault(gem[1], []).append(
+            bool(names) and not any(p in ("ruby", "mri") or p.startswith(("ruby_", "mri_")) for p in names))
+    return {name for name, limited in found.items() if limited == [True]}
 
 
 def dockerfile_images(text):
-    """The operand of every FROM instruction."""
-    return [match[1] for match in map(FROM.match, text.splitlines()) if match]
+    """The operand of every FROM instruction, with lines continued by a backslash joined.
+
+    A parser directive that changes the escape character, or a FROM instruction
+    this does not read, is refused.
+    """
+    if re.search(r"^#\s*escape\s*=", text, re.IGNORECASE | re.MULTILINE):
+        raise SbomError("api/Dockerfile sets a parser escape directive this reader does not read")
+    logical, pending = [], ""
+    for line in text.splitlines():
+        if pending and re.match(r"^\s*#", line):
+            continue
+        if line.rstrip().endswith("\\"):
+            pending += line.rstrip()[:-1] + " "
+            continue
+        logical.append(pending + line)
+        pending = ""
+    if pending:
+        logical.append(pending)
+    operands = []
+    for line in logical:
+        if re.match(r"^\s*FROM\b", line, re.IGNORECASE):
+            match = FROM.match(line)
+            if not match:
+                raise SbomError(f"api/Dockerfile has a FROM instruction this reader cannot read: {line.strip()}")
+            operands.append(match[1])
+    return operands
 
 
 def compose_images(text):
@@ -246,12 +299,12 @@ def compose_images(text):
         if anchor:
             anchors[anchor[1]] = (*parent, key)
         if key == "image":
-            operand = None if bare[:1] in ("|", ">") else YAML_VALUE.match(value)
-            if not operand:
-                if parent[:1] == ("services",):
-                    raise SbomError(f"compose.yaml line {number}: an image this reader cannot read")
-            else:
-                images[parent] = operand[1] or operand[2] or operand[3]
+            # A block scalar, an anchor or an alias is not read: kept as None, refused when used.
+            operand = None if bare[:1] in ("|", ">", "&", "*") else YAML_VALUE.match(value)
+            images[parent] = operand and (operand[1] or operand[2] or operand[3])
+            if not operand and parent[:1] == ("services",):
+                where = f"service {parent[1]} " if len(parent) > 1 else ""
+                raise SbomError(f"compose.yaml line {number}: {where}has an image this reader cannot read")
         elif key == "build":
             builds.add(parent)
         elif key == "<<":
@@ -263,6 +316,8 @@ def compose_images(text):
     def resolve(mapping, seen):
         """The mapping's image, else True when it builds one, else None, through merges."""
         if mapping in images:
+            if images[mapping] is None:
+                raise SbomError("merges an image this reader cannot read")
             return images[mapping]
         built = mapping in builds
         for name in merges.get(mapping, ()):
@@ -386,8 +441,9 @@ def sparkle(root):
 
     Any other .package declaration that names Sparkle, or one under #if, is refused.
 
-    Its version is the `// x.y.z` comment that follows the declaration on its
-    line, or the revision when there is none.
+    Its URL must be exactly SPARKLE_URL. Its version is a `// x.y.z` comment
+    that follows the declaration and holds nothing else on its line, or the
+    revision when there is none.
     """
     source = read(root, PACKAGE_SWIFT)
     code, strings = code_only(source)
@@ -414,10 +470,10 @@ def sparkle(root):
     if depth:
         raise SbomError(f"{PACKAGE_SWIFT} declares Sparkle under #if; only one unconditional pin is supported")
     match = PACKAGE.match(code, start)
-    path = match and re.sub(r"^https://github\.com/", "", match[1]).removesuffix(".git")
-    if not match or path.lower() != SPARKLE_PATH:
-        raise SbomError(f"{PACKAGE_SWIFT} must pin Sparkle as .package(url:revision:)")
+    if not match or match[1] != SPARKLE_URL:
+        raise SbomError(f"{PACKAGE_SWIFT} must pin Sparkle as .package(url: \"{SPARKLE_URL}\", revision:)")
     url, revision = match[1], match[2]
+    path = url.removeprefix("https://github.com/")
     comment = VERSION_COMMENT.match(source, match.end())
     version = comment[1] if comment else revision
     return {

@@ -153,19 +153,25 @@ def preflight_sbom(commit, version, root="."):
         make_sbom(commit, version, "--output", str(Path(tmp, "preflight.cdx.json")), root=root)
 
 
-def record_sbom(commit, version, build, file):
+def record_sbom(commit, version, build, file, digest):
     """The private SBOM of the released disk image, kept by build ID.
 
     Called only once the disk image has passed every identity check. The SBOM is
-    made and checked in a private folder, then linked into place, which never
-    replaces a file: a record already kept for this build ID stays, and must be
-    the same bytes, or the release stops.
+    made and checked in a private folder, and must name `digest`, the SHA-256
+    those checks attested, or the release stops with nothing kept. It is then
+    linked into place, which never replaces a file: a record already kept for
+    this build ID stays, and must be the same bytes, or the release stops.
     """
     target = STATE / f"{build}.cdx.json"
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:
         staged = Path(tmp, target.name)
         make_sbom(commit, version, "--distribution", str(file), "--output", str(staged))
         make_sbom(commit, version, "--distribution", str(file), "--check", str(staged))
+        named = [entry["content"] for reference in json.loads(staged.read_text())["metadata"]["component"]
+                 .get("externalReferences", []) if reference.get("type") == "distribution"
+                 for entry in reference.get("hashes", []) if entry.get("alg") == "SHA-256"]
+        if named != [digest]:
+            raise ValueError("The disk image changed after its rehearsal. Download it again before releasing.")
         try:
             os.link(staged, target)
         except FileExistsError:
@@ -349,7 +355,7 @@ def deploy(commit):
         rehearsal = rehearsal_receipt(file, build, commit, digest)
         # The source stamp and CAIO's attestation of the embedded build ID, commit
         # and digest have passed: only now is the SBOM kept for this build ID.
-        record_sbom(commit, version, build, file)
+        record_sbom(commit, version, build, file, digest)
         receipt_path = STATE / f"{build}-caio.json"
         receipt_path.write_text(json.dumps(rehearsal, indent=2) + "\n")
         require_main(commit)

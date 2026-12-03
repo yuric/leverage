@@ -177,7 +177,9 @@ commit is recorded only after that check passes, so after a failure the
 next run selects checked `main` again. Once the downloaded, notarized and
 stapled disk image has matched the build record and its source stamp, and
 CAIO has attested its build UUID, commit and digest, the command makes and
-checks the SBOM in a private folder. It then links the SBOM into place.
+checks the SBOM in a private folder. The SBOM must name the SHA-256 that
+CAIO attested, or the release stops and nothing is kept, so the build UUID
+stays free for a retry. The command then links the SBOM into place.
 That never replaces a file: if an SBOM for that build UUID is already
 kept, it must be byte for byte the same, or the release stops. Both steps
 run the generator from the release checkout and read its inputs from `git
@@ -206,18 +208,27 @@ anything is signed:
 
 - `api/Gemfile.lock` with only the `GEM`, `PLATFORMS`, `DEPENDENCIES`,
   `CHECKSUMS`, `RUBY VERSION` and `BUNDLED WITH` sections, not `GIT` or
-  `PATH`. `PLATFORMS` must name `aarch64-linux-gnu`, `aarch64-linux` or
-  `ruby`. Each gem it reaches has one locked version, with a variant for
-  the image. A gem in `DEPENDENCIES` that is not locked must have one
-  `gem` line in `api/Gemfile` whose `platforms:` names no `ruby` or `mri`
-  platform.
+  `PATH`. Every `GEM` line is a source line, a gem or a gem's dependency.
+  Every `DEPENDENCIES` row is in Bundler's form, `name`,
+  `name (requirements)`, either with a trailing `!`. `PLATFORMS` must name
+  `aarch64-linux-gnu`, `aarch64-linux` or `ruby`. Each gem it reaches has
+  one locked version, with a variant for the image.
+- `api/Gemfile` with no `platforms` or `install_if` block and no `gem`
+  line continued on the next line. A gem whose one `gem` line has a
+  `platforms:` option that names no `ruby` or `mri` platform is left out,
+  with what only it needs. A gem in `DEPENDENCIES` that is not locked must
+  be one of these.
 - `compose.yaml` services written as block mappings, with plain or quoted
   keys. Each service has an `image` or a `build` key, its own or merged in
-  through `<<:` aliases of anchors at any depth. Images are read from
-  those keys only.
-- `api/Dockerfile` images in `FROM` lines.
+  through `<<:` aliases of anchors at any depth. An `image` value is a
+  plain or quoted reference, not an anchor, an alias or a block scalar.
+- `api/Dockerfile` images in `FROM` lines, which may continue with `\`,
+  and no `escape` parser directive.
 - `mac/Package.swift` declaring Sparkle once, as
-  `.package(url:revision:)`, outside `#if`, comments and string literals.
+  `.package(url: "https://github.com/sparkle-project/Sparkle", revision:)`,
+  outside `#if`, comments and string literals. The version is the
+  `// x.y.z` comment after it when that comment holds only the version,
+  and the revision otherwise.
 
 ### Release status and rollback
 

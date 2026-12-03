@@ -24,6 +24,12 @@ RECEIPT = json.dumps(dict(id=BUILD, tag=TAG, version="0.1.0", source_commit=SHA,
 BASE_FILES = {DMG: BODY, "build.json": RECEIPT, "SHA256SUMS": f"{DIGEST}  {DMG}\n".encode()}
 
 
+def fake_sbom(data):
+    """What the stand-in generator writes: a document naming the disk image's digest."""
+    reference = dict(type="distribution", url=DMG, hashes=[dict(alg="SHA-256", content=hashlib.sha256(data).hexdigest())])
+    return json.dumps(dict(metadata=dict(component=dict(externalReferences=[reference])))).encode()
+
+
 def asset(name, data, number):
     return dict(name=name, id=number, label=None, state="uploaded",
                 digest="sha256:" + hashlib.sha256(data).hexdigest(), size=len(data))
@@ -39,7 +45,7 @@ class MacBetaReleaseTest(unittest.TestCase):
                  stamped=False, existing_feed=False, published=False, empty=False, starter=False,
                  anonymous=FEED, invalid_revision=False, changed_asset=False, bad_starter=False,
                  missing_release=False, corrupt_remote=False, wrong_sidecar=False, lost_checkpoint=False,
-                 existing_sbom=None):
+                 existing_sbom=None, changed_after_rehearsal=False):
         events = []
         refs = f"{SHA}\trefs/tags/{TAG}"
         assets = [asset(name, data, index + 20) for index, (name, data) in enumerate(BASE_FILES.items())]
@@ -97,6 +103,8 @@ class MacBetaReleaseTest(unittest.TestCase):
                 return json.dumps(dict(sha256=FEED_SHA))
             if args[:2] == ("scripts/verify_mac_rehearsal.sh", "stage"):
                 run(*args)
+                if changed_after_rehearsal:
+                    Path(args[2]).write_bytes(b"swapped after rehearsal")
                 return json.dumps(dict(host="Caio", stage="hosted-sign-in", gatekeeper="accepted", notarization="stapled",
                                        build_id=BUILD, source_commit=SHA, sha256=DIGEST, macos="26", chip="Apple M4",
                                        docker_desktop="4.99", docker_engine="29", verified_at="2026-11-30T12:00:00Z"))
@@ -137,10 +145,10 @@ class MacBetaReleaseTest(unittest.TestCase):
                     self.assertEqual(f"{BUILD}.cdx.json", staged.name)
                     self.assertNotEqual(Path(tmp), staged.parent, "staged, not written in place")
                     if "--check" in args:
-                        self.assertEqual(b"sbom of " + dmg.read_bytes(), staged.read_bytes())
+                        self.assertEqual(fake_sbom(dmg.read_bytes()), staged.read_bytes())
                         event = "sbom-check"
                     else:
-                        staged.write_bytes(b"sbom of " + dmg.read_bytes())
+                        staged.write_bytes(fake_sbom(dmg.read_bytes()))
                         event = "sbom"
             elif args[0] == "scripts/stage_mac_installer.sh":
                 event = "finish-staging"
@@ -179,8 +187,8 @@ class MacBetaReleaseTest(unittest.TestCase):
                 private_feed.write_bytes(FEED)
             record = Path(tmp) / f"{BUILD}.cdx.json"
             if existing_sbom:
-                record.write_bytes(b"sbom of " + BODY if existing_sbom == "same" else b"an earlier release")
-            expect_failure = (stop or wrong_bytes or existing_sbom == "different" or anonymous != FEED or invalid_revision or changed_asset
+                record.write_bytes(fake_sbom(BODY) if existing_sbom == "same" else b"an earlier release")
+            expect_failure = (stop or wrong_bytes or existing_sbom == "different" or changed_after_rehearsal or anonymous != FEED or invalid_revision or changed_asset
                               or bad_starter or corrupt_remote or wrong_sidecar or lost_checkpoint
                               or (stamped and published and not existing_feed) or (existing_feed and not stamped))
             if expect_failure:
@@ -195,7 +203,7 @@ class MacBetaReleaseTest(unittest.TestCase):
         self.assertEqual(["sbom-preflight", "init", "download", "candidate", "CAIO-stage", "sbom", "sbom-check", "publish",
                           "anonymous", "buttons", "promote", "CAIO-public"],
                          self.exercise())
-        self.assertEqual(b"sbom of " + BODY, self.record)
+        self.assertEqual(fake_sbom(BODY), self.record)
 
     def test_the_sbom_is_recorded_only_after_every_identity_check(self):
         for fault in (dict(stop="CAIO-stage"), dict(stamped=True, invalid_revision=True), dict(wrong_bytes=True)):
@@ -205,10 +213,16 @@ class MacBetaReleaseTest(unittest.TestCase):
                     self.assertNotIn("sbom", events)
                     self.assertEqual(None if existing is None else b"an earlier release", self.record)
 
+    def test_a_disk_image_changed_after_its_rehearsal_gets_no_record(self):
+        events = self.exercise(changed_after_rehearsal=True)
+        self.assertIn("sbom-check", events)
+        self.assertNotIn("publish", events)
+        self.assertIsNone(self.record, "the build UUID stays free for a retry")
+
     def test_an_existing_record_is_reused_only_when_it_is_the_same(self):
         events = self.exercise(existing_sbom="same")
         self.assertIn("promote", events)
-        self.assertEqual(b"sbom of " + BODY, self.record)
+        self.assertEqual(fake_sbom(BODY), self.record)
         events = self.exercise(existing_sbom="different")
         self.assertIn("sbom-check", events)
         self.assertNotIn("publish", events)
