@@ -158,6 +158,42 @@ class LostProvisionalClaimRefusalsTest < ActiveSupport::TestCase
     assert_every_call_refused("task_cancelled")
   end
 
+  test "a contract edit returns the builder's task, another seat's claim waits at the cancel: not_holder and task_cancelled" do
+    answer_next(@orchestrator, PASSED)
+    assert_equal [ "working", @builder.id ], @task.reload.attributes.values_at("state", "holder_seat_id")
+    assert_completed(owner_command("edit_contract", contract_body.merge("id" => @task.id)))
+    assert_equal "backlog", @task.reload.state
+    assert_completed(owner_command("complete_contract", contract_body.merge("id" => @task.id)))
+    assert_equal "ready", @task.reload.state
+    other = scenario.seat(role: "builder", name: "Made-up second builder")
+    assert_equal :pending, seat_command(other, "claim").outcome
+    assert_equal other.id, @task.reload.holder_seat_id
+
+    cancel
+
+    assert_every_call_refused("not_holder")
+    assert_every_call_refused("task_cancelled", other)
+  end
+
+  test "an old lease expiry, then the same seat's claim waits at the cancel: the claim and a fresh heartbeat read task_cancelled" do
+    answer_next(@orchestrator, PASSED)
+    @task.reload.update_columns(lease_due_at: scenario.database_now - 1)
+    assert_completed(timer("builder_lease_expiry", { "task_id" => @task.id }))
+    assert_equal [ "ready", nil ], @task.reload.attributes.values_at("state", "holder_seat_id")
+    # The first rule's passed check is reused (DB-25); a new rule's check
+    # makes the second claim wait.
+    model_rule(hook: "task.before_claim", name: "Made-up later blocking rule")
+    key = new_key
+    assert_equal :pending, seat_command(@builder, "claim", {}, key: key).outcome
+    assert_equal @builder.id, @task.reload.holder_seat_id
+
+    cancel
+
+    row = command_row(@builder, key)
+    assert_equal [ "refused", "task_cancelled" ], [ row.outcome, row.refusal&.fetch("code") ]
+    assert_every_call_refused(row.refusal.fetch("code"))
+  end
+
   test "a released provisional claim, then a cancel: not_holder" do
     assert_completed(seat_command(@builder, "release", params_for("release", @task)))
     assert_nil @task.reload.holder_seat_id
