@@ -51,7 +51,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
     case completeContract, draftContract
     case agentRestartFailedHeading, agentRestartFailedBody, openAgents
     case reclaimedTaskWaitingHeading, reclaimedTaskWaitingBody, reclaimedTaskWaitingDuration, openTask
-    case noImageToolHeading, noImageToolBody
+    case noImageToolHeading, noImageToolBody, noImageToolBodyNoHarness
 
     // An item whose details could not be read.
     case detailsUnavailable
@@ -251,9 +251,12 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .reclaimedTaskWaitingDuration: "It has waited {time}."
         case .noImageToolHeading: "Needs an agent with an image tool"
         case .noImageToolBody:
-            "“{task}” makes a picture, and no agent that is on has an image tool. Agents the app runs and agents "
-                + "connected through MCP can’t say they have one, so connect an agent of your own by HTTP calls that "
-                + "has an image tool. The task goes on when it does."
+            "“{task}” makes a picture, and no agent that is on has an image tool. Connect or turn on an agent the app "
+                + "runs with {harnesses}, or connect one of your own by HTTP calls that has an image tool. The task goes "
+                + "on when it does."
+        case .noImageToolBodyNoHarness:
+            "“{task}” makes a picture, and no agent that is on has an image tool. Connect an agent of your own by "
+                + "HTTP calls that has an image tool. The task goes on when it does."
         case .openTask: "Open task"
 
         case .detailsUnavailable: "The details could not be read."

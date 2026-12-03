@@ -2,6 +2,9 @@
 
 Product requirements · November 29, 2026 · Implementation in progress
 
+The [beta setup requirements](beta-setup/PRD.md) revise the first-launch
+and signup journeys below for the next onboarding release.
+
 ## Download-only beta
 
 The website offers the Mac installer when an individually tagged beta has been

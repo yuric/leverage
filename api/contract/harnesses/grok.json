@@ -13,6 +13,7 @@
   "can_act": true,
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
+  "has_image_tool": false,
   "tool": {
     "name": "grok",
     "version_arguments": [
@@ -116,6 +117,11 @@
       "source": "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/14-headless-mode.md#L43-L98",
       "evidence": "unverified",
       "note": "Grok 1.0.77 help offers a built-in tool allowlist. The headless guide retains MCP meta-tools. A complete tools-off invocation on this release is unverified."
+    },
+    "has_image_tool": {
+      "source": "https://github.com/yuric/leverage/blob/14bd5254ff27792259338b0a86a08645eda2cff1/docs/IMPLEMENTATION.md?plain=1#L2526-L2538",
+      "evidence": "probe",
+      "note": "In one real run on 2026-12-03 the image tool was not run: a headless run cannot ask for approval (IMPLEMENTATION.md question 36)."
     }
   }
 }

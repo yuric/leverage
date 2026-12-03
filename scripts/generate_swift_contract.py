@@ -862,6 +862,9 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public let canRunCommands: Bool
     /// Whether the harness can start a mention with file and shell tools disabled (FR-131).
     public let canDisableFileAndShellTools: Bool
+    /// Whether an agent the app runs on it has an image tool, so the runner
+    /// declares `image_tool` (FR-038).
+    public let hasImageTool: Bool
     /// Nil for a harness that is not a command-line tool.
     public let tool: HarnessTool?
     /// For a harness that runs tokens: whether the commands it runs are kept
@@ -871,7 +874,8 @@ public struct HarnessDescriptor: Equatable, Sendable {
     public init(
         harness: Harness, displayName: String, runtime: HarnessRuntime, acceptedLogins: [Provider],
         acceptedTokenWireFamilies: [WireFamily], canReview: Bool, canAct: Bool, canRunCommands: Bool,
-        canDisableFileAndShellTools: Bool = false, tool: HarnessTool?, keyHiddenFromCommands: Evidenced<Bool>? = nil
+        canDisableFileAndShellTools: Bool = false, hasImageTool: Bool = false, tool: HarnessTool?,
+        keyHiddenFromCommands: Evidenced<Bool>? = nil
     ) {
         self.harness = harness
         self.displayName = displayName
@@ -882,6 +886,7 @@ public struct HarnessDescriptor: Equatable, Sendable {
         self.canAct = canAct
         self.canRunCommands = canRunCommands
         self.canDisableFileAndShellTools = canDisableFileAndShellTools
+        self.hasImageTool = hasImageTool
         self.tool = tool
         self.keyHiddenFromCommands = keyHiddenFromCommands
     }
@@ -978,7 +983,8 @@ def harness_swift(descriptor):
               ("canReview", swift_bool(descriptor["can_review"])),
               ("canAct", swift_bool(descriptor["can_act"])),
               ("canRunCommands", swift_bool(descriptor["can_run_commands"])),
-              ("canDisableFileAndShellTools", swift_bool(descriptor["can_disable_file_and_shell_tools"]))]
+              ("canDisableFileAndShellTools", swift_bool(descriptor["can_disable_file_and_shell_tools"])),
+              ("hasImageTool", swift_bool(descriptor["has_image_tool"]))]
     tool = descriptor.get("tool")
     if tool is None:
         return swift_call("HarnessDescriptor", fields + [("tool", "nil"), key_hidden_swift(descriptor)])

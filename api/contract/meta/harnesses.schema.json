@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "harnesses/<id>.json",
-  "description": "A harness descriptor (ADR 0022, PRD FR-059): what carries out the work on a credential. Its runtime is cli_tool, a provider's own command-line tool that the runner starts, or leverage_loop, a loop Leverage runs over a provider's API (not built). It names the logins and the token wire families it accepts, what work it can do, and for cli_tool the tool: its program, version arguments, account folder variable, the key variable of a harness that runs tokens, sign-in status check, sign-in command, installer, extra environment and extra search folders. A harness that runs tokens also records whether it hides the key from its commands (FR-069). Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the provider files; scripts/generate_swift_contract.py refuses an unknown schema_version.",
+  "description": "A harness descriptor (ADR 0022, PRD FR-059): what carries out the work on a credential. Its runtime is cli_tool, a provider's own command-line tool that the runner starts, or leverage_loop, a loop Leverage runs over a provider's API (not built). It names the logins and the token wire families it accepts, what work it can do, whether it has an image tool, and for cli_tool the tool: its program, version arguments, account folder variable, the key variable of a harness that runs tokens, sign-in status check, sign-in command, installer, extra environment and extra search folders. A harness that runs tokens also records whether it hides the key from its commands (FR-069). Each fact cites its source under sources. providers_contract_test.rb checks the files against the registry and the provider files; scripts/generate_swift_contract.py refuses an unknown schema_version.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "harness", "display_name", "runtime", "accepts", "can_review", "can_act", "can_run_commands", "can_disable_file_and_shell_tools", "sources"],
+  "required": ["schema_version", "harness", "display_name", "runtime", "accepts", "can_review", "can_act", "can_run_commands", "can_disable_file_and_shell_tools", "has_image_tool", "sources"],
   "allOf": [
     {
       "if": {"required": ["tool"], "properties": {"tool": {"required": ["key_variable"]}}},
@@ -30,6 +30,7 @@
     "can_act": {"description": "Whether it can carry out an approved outward action (FR-072).", "type": "boolean"},
     "can_run_commands": {"description": "Whether it can run commands, as a build that runs checks needs (FR-072).", "type": "boolean"},
     "can_disable_file_and_shell_tools": {"description": "Whether the reference runner can disable file access and shell tools for a text-only mention reply (FR-131). False when support is unverified.", "type": "boolean"},
+    "has_image_tool": {"description": "Whether an agent the app runs on this harness can make picture files with an image-generation tool, so that the reference runner declares image_tool for it (FR-038). False when no run has shown it.", "type": "boolean"},
     "key_hidden_from_commands": {"description": "For a harness that accepts a token wire family: whether the commands it runs are kept from reading the provider key it is given (FR-069). Recorded with its evidence; required exactly when tool.key_variable is set.", "type": "boolean"},
     "tool": {
       "description": "A cli_tool harness's tool. Absent for leverage_loop.",

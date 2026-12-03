@@ -147,10 +147,13 @@ the build keeps the answers it made meanwhile, listed after each question.
   agent with an image tool connects. Built: the task enters Ready held
   with `no_image_tool` until an enabled agent declares `image_tool`, or
   the owner turns on one that declared it (FR-038); the tile and sheet
-  still say it needs such an agent. Only an agent that connects on its own
-  by HTTP calls can declare it today: agents the app runs and agents that
-  connect through MCP cannot, so with only those the task waits until the
-  owner connects one or cancels it.
+  still say it needs such an agent. An agent the app runs declares it on
+  its own when its run starts on a harness whose descriptor says it has an
+  image tool (`has_image_tool`: Codex and Antigravity today, from one real
+  run each on 2026-12-03); an agent that connects by HTTP calls declares
+  it itself; agents that connect through MCP cannot, so with only those,
+  or only agents the app runs on other harnesses, the task waits until
+  the owner connects one or cancels it.
 - **Renaming or deleting the project.** Decided: "Keep today's
   (Recommended)". The server refuses to delete the Imaginarium project's
   content, because nothing creates another one and the gallery could then

@@ -221,6 +221,10 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+- [Beta setup on Mac](beta-setup/PRD.md). The provider installer redirect
+  fix is the first implementation step. The [HTML checklist](beta-setup/index.html)
+  tracks verified work. The Docker-free runtime is in evaluation.
+
 As GitHub showed on 2026-12-02:
 
 - **Hosted apps (milestone 9)** are in this build by the owner's decision
@@ -2527,8 +2531,31 @@ skeleton's pull request description, as rule AR-004 asks.
       picture task waits until the owner connects an agent of their own
       by HTTP calls with an image tool, or cancels it; the item's words say
       so. No harness was given an image-tool capability. The question for
-      the owner is whether a harness descriptor or the MCP server should
+      the owner was whether a harness descriptor or the MCP server should
       declare it.
+    - The owner answered on 2026-12-03: "Per harness, automatic". Whether
+      an agent the app runs has an image tool is a fact of its harness,
+      `has_image_tool` in the harness descriptor, and needs no owner
+      action. The coordinator made one real run of each installed harness
+      that day, with the runner's flags and one prompt asking for a
+      picture in the work folder. Codex and Antigravity each wrote a PNG
+      there. Grok Build's image tool was not run, because a headless run
+      cannot ask for approval. Claude Code has no image tool. opencode was
+      not installed on the test Mac and was never run. So `codex` and
+      `agy` say true, with evidence `probe`; `grok` and `claude_code` say
+      false, with evidence `probe`; `opencode` says false, `unverified`,
+      until a run shows otherwise. These are one run each, not a
+      guarantee.
+    - Built: the reference runner declares `image_tool` when its run
+      starts on a harness that says true, beside `mention` and
+      `propose_solutions`, with the same `POST /v1/seat/capabilities`, so
+      the hold closes by the release path above. The server derives
+      nothing: a seat that connects on its own still declares for itself,
+      and the MCP server's fixed list is unchanged. A run follows its
+      credential: after Change moves an agent to another login, or a
+      handoff moves its run, the next run declares for the new harness
+      and replaces the list. Until the run starts, the seat keeps its
+      previous declaration.
     - The hold opens when Complete contract moves a gallery task whose
       entry needs `image_tool` into Ready while no enabled seat that is
       not removed has declared it. It closes, for every such task of the
@@ -2543,6 +2570,20 @@ skeleton's pull request description, as rule AR-004 asks.
     - Its item queues a recommendation like every other task item.
     Alternative: limit claims of picture tasks to image-tool seats, offer
     "Send anyway", or read image tools from the harness descriptors.
+
+37. **Docker-free runtime, 2026-12-03.** The owner approved a separate Docker-free
+    development milestone and shipping the six onboarding fixes as ready.
+    Docker is allowed in the development and release build pipeline. The
+    person who downloads Leverage must be able to run their workspace
+    and build a live app without Docker on that Mac. Diagnose forced-stop
+    durability, measure the beta and then evaluate the shared builder
+    and pusher before comparing signed workspace candidates.
+    Confirm the minimum macOS and RAM to qualify, whether workspace
+    services should continue after app quit as the beta's do, and
+    whether to offer guided Docker download meanwhile. Stop a
+    candidate on unrecoverable writes, an unsafe cutover, a boundary
+    leak, or an unsupported minimum Mac. Item 1 remains open.
+    [ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md)
 
 ## Waiting for the owner
 

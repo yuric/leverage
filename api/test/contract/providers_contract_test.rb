@@ -69,6 +69,24 @@ class ProvidersContractTest < Minitest::Test
     end
   end
 
+  # FR-038, the owner's answer of 2026-12-03 ("Per harness, automatic"):
+  # whether an agent the app runs on the harness has an image tool is a
+  # fact of the harness. Each value is what one real run on 2026-12-03
+  # showed, and a harness never run says false (IMPLEMENTATION.md
+  # question 36).
+  def test_image_tool_is_explicit_and_sourced_for_each_harness
+    field = "has_image_tool"
+    shown = { "agy" => true, "claude_code" => false, "codex" => true, "grok" => false, "opencode" => false }
+    assert_equal shown, harnesses.transform_values { |descriptor| descriptor[field] }
+    harnesses.each do |name, descriptor|
+      refute_empty meta_errors("harnesses", descriptor.except(field)), name
+      fact = descriptor.fetch("sources").fetch(field)
+      assert_match(/2026-12-03|never run/, fact.fetch("note"), name)
+      assert_equal "probe", fact.fetch("evidence"), name if descriptor.fetch(field)
+    end
+    assert_equal "unverified", harnesses.dig("opencode", "sources", field, "evidence")
+  end
+
   def test_account_hooks_and_plugins_must_be_isolated_to_offer_mentions
     # These inspected releases still load settings outside the per-run tool policy.
     %w[claude_code agy opencode].each do |name|
