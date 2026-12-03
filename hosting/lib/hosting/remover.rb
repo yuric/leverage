@@ -153,7 +153,8 @@ module Hosting
       running = grant["removal"] == "running"
       return if grant["removal"] == "done" || (running && !restart_due?(grant["removal_started_at"]))
       @store.update_grant(grant["grant_id"], set: { "removal" => "running", "removal_started_at" => Time3339.format(@deps.now) },
-                                             condition: { equals: grant.slice("removal", "removal_started_at") })
+                                             condition: { equals: { "removal" => grant["removal"],
+                                                                    "removal_started_at" => grant["removal_started_at"] } })
       @deps.log.call({ "event" => "removal_restarted", "grant_id" => grant["grant_id"] }) if running
       @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_deploy" => grant["grant_id"] })
     rescue ConditionFailed

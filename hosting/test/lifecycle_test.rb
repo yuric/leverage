@@ -721,4 +721,16 @@ class LifecycleTest < Minitest::Test
     assert_equal "failed", @w.store.deploy(started["deploy_id"])["state"], "the stale deploy was failed all the same"
     store.define_singleton_method(:removing_apps, original)
   end
+
+  # Two Waives that read the grant at once start one worker.
+  def test_two_waives_at_once_start_one_worker
+    @w.deploy!
+    restore_receipts = failing_receipts
+    failed = @w.deploy!(digest: World::OTHER_DIGEST)
+    restore_receipts.call
+    grant = @w.store.grant(failed["grant_id"])
+    remover = Hosting::Remover.new(@w.deps)
+    2.times { remover.start_deploy_removal(grant) }
+    assert_equal 1, @w.functions.async.count { |_, payload| payload["remove_deploy"] == failed["grant_id"] }
+  end
 end
