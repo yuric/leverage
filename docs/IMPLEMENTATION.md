@@ -2630,7 +2630,7 @@ skeleton's pull request description, as rule AR-004 asks.
     stay deferred, not ruled out. Recorded in the hosted apps PRD's
     answer 4 and in ADR 0030's fourth amendment. The owner can correct the
     wording of this record.
-40. **A failed mention reply ends its attempt at once? (FR-128).** Asked
+44. **A failed mention reply ends its attempt at once? (FR-128).** Asked
     "build the fix so a failed reply ends at once?"; not yet answered.
     *Chosen meanwhile, and built:* when the run for an open attempt fails,
     returns nothing the runner can post, or cannot be prepared from its
