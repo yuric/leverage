@@ -357,21 +357,28 @@ struct DriverTests {
         #expect(try setup.tools.calls().isEmpty, "the stand-in was never started")
     }
 
-    // The 512 KiB limit is the Mac's: a Mac accepts one argument that long.
-    // Linux caps a single argument at MAX_ARG_STRLEN (128 KiB, 131,072 bytes
-    // with its terminator), so the process driver, which passes the prompt as
-    // an argument for Claude Code, Codex, Antigravity and Grok, cannot start
-    // them with one longer. Only opencode, which reads its prompt on standard
-    // input, can. The runner runs on Linux only in the end-to-end job, whose
-    // prompts are short.
-    #if canImport(Darwin)
-    private static let argumentHoldsTheLimit = true
-    #else
-    private static let argumentHoldsTheLimit = false
-    #endif
+    // The 512 KiB limit is the runner's own. The kernel may hold less in one
+    // argument: Linux caps it at MAX_ARG_STRLEN, 32 pages including the
+    // terminating NUL (131,071 bytes on 4 KiB pages), and the process driver
+    // passes the prompt as one argument for Claude Code, Codex, Antigravity
+    // and Grok. Only opencode reads its prompt on standard input. macOS has
+    // no such per-argument cap below the runner's. The runner runs on Linux
+    // only in the end-to-end job, whose prompts are short.
+    /// The longest single argument this system starts a program with, or nil
+    /// where only the total of arguments and environment is limited (macOS).
+    private static let longestArgument: Int? = {
+        #if os(Linux)
+        return 32 * sysconf(Int32(_SC_PAGESIZE)) - 1
+        #else
+        return nil
+        #endif
+    }()
+
+    /// Whether a prompt of the runner's whole limit fits in one argument here.
+    private static let argumentHoldsTheLimit = longestArgument.map { $0 >= JobToolRun.promptByteLimit } ?? true
 
     @Test("a prompt of exactly the byte limit starts the tool",
-          .enabled(if: argumentHoldsTheLimit, "macOS only: Linux caps one argument at 128 KiB"))
+          .enabled(if: argumentHoldsTheLimit, "this system's one-argument cap is below the runner's limit"))
     func promptAtTheLimit() async throws {
         let setup = try Setup()
         let test = Self.cases[0]
@@ -382,22 +389,29 @@ struct DriverTests {
         #expect(try setup.tools.calls().count == 1)
     }
 
-    @Test("on Linux a prompt over one argument's 128 KiB cannot start an argument-passing tool, and says E2BIG",
-          .enabled(if: !argumentHoldsTheLimit, "Linux only: the macOS counterpart is the test above"))
-    func promptOverLinuxArgumentLimit() async throws {
-        let setup = try Setup()
+    @Test("where the kernel's one-argument cap is under the limit, its last length starts the tool and the next is E2BIG",
+          .enabled(if: !argumentHoldsTheLimit, "the kernel's cap is not below the runner's limit here"))
+    func promptAtTheKernelArgumentLimit() async throws {
+        let longest = try #require(Self.longestArgument)
         let test = Self.cases[0]
-        try setup.signIn(test)
-        let prompt = String(repeating: "d", count: JobToolRun.promptByteLimit)
-        let ran = try await setup.driver(test).execute(prompt: prompt, in: setup.work, purpose: .check)
 
+        let accepted = try Setup()
+        try accepted.signIn(test)
+        _ = try await accepted.driver(test).execute(
+            prompt: String(repeating: "d", count: longest), in: accepted.work, purpose: .check)
+        #expect(try accepted.tools.calls().count == 1, "the longest argument starts the tool")
+
+        let refused = try Setup()
+        try refused.signIn(test)
+        let ran = try await refused.driver(test).execute(
+            prompt: String(repeating: "d", count: longest + 1), in: refused.work, purpose: .check)
         guard case .failed(.couldNotStart(let reason), nil) = ran else {
             Issue.record("expected the run not to start, got \(ran)")
             return
         }
         // 7 is E2BIG on Linux.
         #expect(reason.hasSuffix("failed with 7"), "\(reason)")
-        #expect(try setup.tools.calls().isEmpty)
+        #expect(try refused.tools.calls().isEmpty)
     }
 
     @Test("each login's run is given the translation of the harness that runs it")
