@@ -592,8 +592,8 @@ for him, is marked for one of three places:
   findings. This repository names the decision only, as "recorded in the
   restricted operator record", with none of its content. So far: the
   recipients of the Hosted apps spend alerts, the account service's alarm
-  address, and the identifiers of the apps account and its operator IAM
-  user. The decisions to use a new operator IAM user and to create the
+  address, and the identifiers of the apps account and of the operator IAM
+  user created for the spike. The decisions to use a new operator IAM user and to create the
   AWS Organization as root are in this repository.
 - **Nowhere**, for a decision about how a session coordinates its own
   work that changes nothing in the product or this repository, such as
@@ -687,8 +687,10 @@ details never do.
     [the defaults](subscription/plan-features.md#defaults), and the extra
     locks, which make Chat and delegation, Analytics and Imaginarium
     features a plan can turn off and turn Chat and delegation and
-    Analytics off for No subscription. These wait for the owner with the
-    rest of question 32.
+    Analytics off for No subscription. Making API tokens a counted feature
+    at all, not only its numbers, is also the implementer's: the owner
+    named agents and hosted apps, not tokens. These wait for the owner with
+    the rest of question 32.
   - Tags (FR-142 to FR-145). On 2026-12-01 the owner first selected "Tags
     stop claims" among the Directing agents working assumptions to change,
     then replaced that selection with his own description of Blocked and
@@ -713,23 +715,30 @@ details never do.
     managing agent's addition, reported to the owner, who did not object;
     it is not the owner's decision, and ADR 0023 marks it as the
     orchestrator's.
-- **Merges that missed the review policy.** The policy above asks for an
-  adversarial review of every pull request or milestone; the owner gave it
-  on 2026-12-02 (UTC). These merges did not meet it. They are history, not
-  exceptions the policy allows, and GitHub records no review on any of
-  them:
+- **Merges that missed a review policy.** Two policies apply. Since
+  2026-11-19 (`4e8c35a7`), in a delegated run every pull request gets an
+  adversarial review by a separate agent before it is merged, and its
+  findings are fixed or answered ([How the build is run](#how-the-build-is-run),
+  [ARCHITECTURE.md](ARCHITECTURE.md#engineering-practices)). On 2026-12-02
+  (UTC) the owner added the instruction above: every pull request or
+  milestone, on the strongest model, without waiting for CI. These merges
+  are history, not exceptions either policy allows. GitHub records no
+  review on any of them:
   - [#113](https://github.com/yuric/leverage/pull/113) and
     [#115](https://github.com/yuric/leverage/pull/115) merged at 00:37
-    and 00:46 UTC, before the instruction.
+    and 00:46 UTC on 2026-12-02, before the owner's instruction. Whether
+    a review ran under the earlier policy is not recorded here.
   - [#118](https://github.com/yuric/leverage/pull/118) merged at 01:02
-    UTC, minutes before the instruction by the session's record, and was
-    reviewed only after the merge.
+    UTC, minutes before the owner's instruction by the session's record,
+    and was reviewed only after the merge.
   - [#123](https://github.com/yuric/leverage/pull/123), the follow-ups
-    from that review, merged at 01:12 UTC with no second review.
+    from that review, merged at 01:12 UTC with no review of its own.
   - [#124](https://github.com/yuric/leverage/pull/124): its first
-    revision had an adversarial review. Its final revision, `b689ad27`,
-    which addressed the findings, was checked only by the session that
-    wrote it, and merged two minutes after that commit.
+    revision had an adversarial review, and its final revision,
+    `b689ad27`, addressed the findings, as the earlier policy asks. That
+    revision had no independent re-review: only the session that wrote it
+    checked it, and it merged two minutes after that commit. Neither
+    policy asks for a re-review after fixes.
   - Dependabot's [#119](https://github.com/yuric/leverage/pull/119) to
     [#122](https://github.com/yuric/leverage/pull/122) merged from 01:28
     to 01:49 UTC with no review.
@@ -2851,11 +2860,11 @@ changes they need are separate pull requests.
    `*.ageoflever.com` beside the records already there, at deploy.
 6. **Where the spike runs.** Decided on 2026-12-03: in the apps member
    account, with a new operator IAM user (the Hosted apps list above).
-   What waits is creating that account and user; the maintainer then runs
-   the spike.
-7. **The AWS sign-in.** The new operator IAM user of the apps account. The
-   spike and the deploy wait for it, and the
-   deploy also waits for the spike's measurements that the
+   The spike has run there: [#153](https://github.com/yuric/leverage/pull/153)
+   fixes the defects it found.
+7. **The AWS sign-in.** An operator IAM user was created for the spike;
+   its identifiers are recorded in the restricted operator record. The
+   deploy waits for the spike's measurements that the
    [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy)
    leave unverified.
 8. **The final review's contract decisions.** Read
