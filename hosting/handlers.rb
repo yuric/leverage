@@ -62,8 +62,10 @@ module Hosting
       nil
     end
 
+    # The guard runs only while the cluster is awake and again each minute,
+    # so it never waits for a resume past its 55-second timeout.
     def database_guard(event:, context:)
-      { "ended" => Jobs.new(deps).database_guard }
+      { "ended" => Jobs.new(deps(resume_wait: 0)).database_guard }
     end
 
     def rotate_salt(event:, context:)
@@ -81,7 +83,7 @@ module Hosting
     # waited-for invoke (the router's, the deploy worker's health check and
     # site unpacking) uses a client whose read timeout is its wait, never
     # retried, so an invoke is never sent twice.
-    def deps(timeouts: false)
+    def deps(timeouts: false, resume_wait: AwsAdapters::DataApi::RESUME_WAIT)
       @deps ||= begin
         config = Config.from_env
         lambda_client = ::Aws::Lambda::Client.new(region: REGION)
@@ -106,7 +108,8 @@ module Hosting
           registry: (registry unless timeouts), # the router alone needs no registry
           functions: AwsAdapters::Functions.new(client: lambda_client, client_for_timeout: for_timeout),
           database: ENV["CLUSTER_ARN"] && AwsAdapters::DataApi.new(
-            client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: ENV["CLUSTER_ARN"], secret_arn: ENV["CLUSTER_SECRET_ARN"]
+            client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: ENV["CLUSTER_ARN"], secret_arn: ENV["CLUSTER_SECRET_ARN"],
+            resume_wait: resume_wait
           ),
           signer: AwsAdapters::Signer.new(client: ::Aws::KMS::Client.new(region: REGION)),
           sites: ENV["SITES_BUCKET"] && AwsAdapters::Sites.new(client: ::Aws::S3::Client.new(region: REGION), bucket: ENV["SITES_BUCKET"]),

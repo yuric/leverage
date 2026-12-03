@@ -9,14 +9,32 @@ module Hosting
   module AwsAdapters
     # The RDS Data API with the administrator secret (ADR 0030, Database).
     class DataApi
-      def initialize(client:, cluster_arn:, secret_arn:)
+      # A paused cluster answers DatabaseResumingException, having cancelled
+      # the statement, while it resumes: about 15 seconds in the spike
+      # (checklist item 1), and AWS's SDK does not retry it. The deploy's
+      # database step and a teardown wait up to four times that; every
+      # statement they run is safe to repeat (HA-12).
+      RESUME_WAIT = 60
+      RESUME_PAUSE = 5
+
+      def initialize(client:, cluster_arn:, secret_arn:, resume_wait: RESUME_WAIT, sleeper: ->(seconds) { sleep(seconds) })
         @client = client
         @cluster_arn = cluster_arn
         @secret_arn = secret_arn
+        @resume_wait = resume_wait
+        @sleeper = sleeper
       end
 
       def execute(sql)
-        response = @client.execute_statement(resource_arn: @cluster_arn, secret_arn: @secret_arn, database: "postgres", sql: sql)
+        waited = 0
+        begin
+          response = @client.execute_statement(resource_arn: @cluster_arn, secret_arn: @secret_arn, database: "postgres", sql: sql)
+        rescue ::Aws::RDSDataService::Errors::DatabaseResumingException
+          raise if waited + RESUME_PAUSE > @resume_wait
+          @sleeper.call(RESUME_PAUSE)
+          waited += RESUME_PAUSE
+          retry
+        end
         Array(response.records).map do |record|
           record.map { |field| field.to_h.values.first }
         end

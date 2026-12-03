@@ -87,6 +87,125 @@ class DnsFirewallTest(unittest.TestCase):
         self.assertEqual(["  Fail:"], [block[0] for block in blocks])
 
 
+def resource_block(text, name):
+    """The lines of the named resource, or None."""
+    for block in resources_of_type(text, block_type(text, name) or "-"):
+        if block[0].strip() == f"{name}:":
+            return block
+    return None
+
+
+def block_type(text, name):
+    lines = section(text, "Resources")
+    for i, line in enumerate(lines):
+        if line == f"  {name}:":
+            for inner in lines[i + 1:]:
+                if re.match(r"^  \S", inner):
+                    break
+                match = re.match(r"^    Type: (\S+)\s*$", inner)
+                if match:
+                    return match.group(1)
+    return None
+
+
+def unattached_guards(text):
+    """The names of the service control policies whose targets are missing
+    or can be left out, so the policy can exist without binding anything.
+    A policy left unattached on purpose says so with the comment
+    `# attached later:` and its reason on its TargetIds line."""
+    found = []
+    for block in resources_of_type(text, "AWS::Organizations::Policy"):
+        if not any(line.strip() == "Type: SERVICE_CONTROL_POLICY" for line in block):
+            continue
+        targets = [line for line in block if line.strip().startswith("TargetIds:")]
+        if len(targets) != 1:
+            found.append(block[0].strip().rstrip(":"))
+            continue
+        code, _, comment = targets[0].partition("#")
+        if "AWS::NoValue" in code and not comment.strip().startswith("attached later:"):
+            found.append(block[0].strip().rstrip(":"))
+        elif not re.search(r"(GetAtt|Ref) ", code):
+            found.append(block[0].strip().rstrip(":"))
+    return found
+
+
+class PlacementGuardTest(unittest.TestCase):
+    """HA-25: the guard that pins app functions to the apps VPC, subnets and
+    group exists only once the network parameters are set, and then is
+    always attached to the apps account."""
+
+    def setUp(self):
+        self.organization = (HERE / "organization.yaml").read_text()
+        self.guard = resource_block(self.organization, "AppsPlacementGuard")
+
+    def test_every_guard_is_attached_whenever_it_exists(self):
+        self.assertEqual([], unattached_guards(self.organization))
+
+    def test_the_placement_guard_exists_exactly_when_the_network_is_set(self):
+        self.assertIsNotNone(self.guard)
+        self.assertIn("    Condition: HasNetwork", self.guard)
+        self.assertIn("      TargetIds: [!GetAtt AppsAccount.AccountId]", self.guard)
+        conditions = section(self.organization, "Conditions")
+        self.assertIn("  HasNetwork: !Not [!Equals [!Ref AppsVpcId, '']]", conditions)
+
+    def test_the_guard_pins_each_network_value(self):
+        text = "\n".join(self.guard)
+        self.assertIn("{'lambda:VpcIds': !Ref AppsVpcId}", text)
+        self.assertIn("{'lambda:SubnetIds': !Ref AppsSubnetIds}", text)
+        self.assertIn("{'lambda:SecurityGroupIds': !Ref AppsSecurityGroupId}", text)
+        for key in ("lambda:VpcIds", "lambda:SubnetIds", "lambda:SecurityGroupIds"):
+            self.assertIn(f"'Null': {{'{key}': 'true'}}", text)
+
+    # A subnet or group without the VPC would leave the guard out without a
+    # word: the three network parameters are set together or not at all.
+    def test_the_network_parameters_go_together(self):
+        rules = "\n".join(section(self.organization, "Rules"))
+        self.assertIn("RuleCondition: !Not [!Equals [!Ref AppsVpcId, '']]", rules)
+        self.assertIn("RuleCondition: !Equals [!Ref AppsVpcId, '']", rules)
+        self.assertIn("- Assert: !Equals [!Ref AppsSecurityGroupId, '']", rules)
+        self.assertIn("- Assert: {'Fn::EachMemberEquals': [!Ref AppsSubnetIds, '']}", rules)
+
+    def test_the_check_finds_an_unattached_guard(self):
+        text = ("Resources:\n  A:\n    Type: AWS::Organizations::Policy\n    Properties:\n"
+                "      Type: SERVICE_CONTROL_POLICY\n      Content: {}\n"
+                "  B:\n    Type: AWS::Organizations::Policy\n    Properties:\n"
+                "      Type: SERVICE_CONTROL_POLICY\n      TargetIds: !If [C, [!Ref X], !Ref 'AWS::NoValue']\n"
+                "  D:\n    Type: AWS::Organizations::Policy\n    Properties:\n"
+                "      Type: SERVICE_CONTROL_POLICY\n      TargetIds: [!GetAtt Account.AccountId]\n")
+        self.assertEqual(["A:", "B:"], [name + ":" for name in unattached_guards(text)])
+
+
+def readme_item_4():
+    """The statements of the spike checklist's item 4 in the README: the
+    lines of the sql block under it, without comments."""
+    lines = (HERE / "README.md").read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("- [ ] 4. "))
+    opening = next(i for i in range(start, len(lines)) if lines[i].strip() == "```sql")
+    closing = next(i for i in range(opening + 1, len(lines)) if lines[i].strip() == "```")
+    return [line.strip() for line in lines[opening + 1:closing]
+            if line.strip() and not line.strip().startswith("--")]
+
+
+def code_item_4():
+    """The same statements as the hosting test pins them on the code."""
+    text = (HERE.parent.parent / "hosting" / "test" / "app_database_test.rb").read_text()
+    body = text.split("SPIKE_ITEM_4 = <<~SQL.lines.map(&:chomp)\n", 1)[1].split("\n  SQL\n", 1)[0]
+    # The heredoc reads a doubled backslash as one.
+    return [line.strip().replace("\\\\", "\\") for line in body.splitlines() if line.strip()]
+
+
+class SpikeItem4Test(unittest.TestCase):
+    """A rerun of checklist item 4 follows the grant script as the code runs
+    it, which hosting/test/app_database_test.rb checks against a fake that
+    refuses what Aurora PostgreSQL 17 refused in the spike."""
+
+    def test_the_readme_lists_the_statements_the_code_runs(self):
+        code = code_item_4()
+        self.assertGreater(len(code), 20)
+        self.assertIn("GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE", code)
+        self.assertEqual(code, readme_item_4())
+
+
 def notifications(block):
     """Each notification of a budget block: its settings and the
     subscribers line under it, both written in flow style."""

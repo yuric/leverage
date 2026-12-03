@@ -120,4 +120,62 @@ class AppDatabaseTest < Minitest::Test
     assert_equal ["DROP DATABASE IF EXISTS #{LOGIN} WITH (FORCE)", "DROP ROLE IF EXISTS #{LOGIN}"],
                  @sql.statements.grep_v(/\ASELECT/)
   end
+
+  # Spike checklist item 4 (infra/hosted-apps/README.md) reruns exactly
+  # these statements through the Data API as the administrator: a first
+  # deploy, a second deploy of the same app, the size read and a teardown.
+  # infra/hosted-apps/test_templates.py checks that the README lists the
+  # same lines, so a rerun follows the code. The fake refuses what Aurora
+  # PostgreSQL 17 refused the administrator in the spike.
+  SPIKE_ITEM_4 = <<~SQL.lines.map(&:chomp)
+    SELECT 1 FROM pg_roles WHERE rolname = '<login>'
+    CREATE ROLE <login> WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<verifier>'
+    GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+    SELECT 1 FROM pg_database WHERE datname = '<login>'
+    CREATE DATABASE <login> OWNER <login>
+    REVOKE ALL ON DATABASE <login> FROM PUBLIC
+    REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
+    REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
+    ALTER ROLE <login> SET idle_session_timeout = '60s'
+    ALTER ROLE <login> SET statement_timeout = '25s'
+    ALTER ROLE <login> SET temp_file_limit = '256MB'
+    GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
+    ALTER DATABASE <login> RESET default_transaction_read_only
+    ALTER ROLE <login> CONNECTION LIMIT 5
+    SELECT 1 FROM pg_roles WHERE rolname = '<login>'
+    ALTER ROLE <login> WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '<verifier>'
+    GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+    SELECT 1 FROM pg_database WHERE datname = '<login>'
+    REVOKE ALL ON DATABASE <login> FROM PUBLIC
+    REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
+    REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
+    ALTER ROLE <login> SET idle_session_timeout = '60s'
+    ALTER ROLE <login> SET statement_timeout = '25s'
+    ALTER ROLE <login> SET temp_file_limit = '256MB'
+    GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
+    ALTER DATABASE <login> RESET default_transaction_read_only
+    ALTER ROLE <login> CONNECTION LIMIT 5
+    SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname LIKE 'app\\_%'
+    SELECT 1 FROM pg_roles WHERE rolname = '<login>'
+    GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+    DROP DATABASE IF EXISTS <login> WITH (FORCE)
+    DROP ROLE IF EXISTS <login>
+  SQL
+
+  def test_the_spike_item_4_procedure_is_what_the_code_runs_and_aurora_accepts
+    fake = Fakes::Database.new([])
+    database = Hosting::AppDatabase.new(fake)
+    database.ensure!(APP_ID, "made-up-password")
+    database.ensure!(APP_ID, "made-up-password")
+    fake.sizes[LOGIN] = 7_815_695
+    assert_equal({ APP_ID => 7_815_695 }, database.sizes.transform_values(&:to_i))
+    database.drop!(APP_ID)
+
+    ran = fake.statements.map do |sql|
+      sql.gsub(LOGIN, "<login>").gsub(/'SCRAM-SHA-256\$[^']+'/, "'<verifier>'")
+    end
+    assert_equal SPIKE_ITEM_4, ran
+    assert_empty fake.roles
+    assert_empty fake.databases
+  end
 end

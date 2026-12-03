@@ -102,6 +102,44 @@ class AdaptersTest < Minitest::Test
     assert_raises(Aws::Lambda::Errors::ResourceNotFoundException) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
   end
 
+  # A paused cluster answers the Data API DatabaseResumingException while it
+  # resumes, which the spike measured at about 15 seconds (checklist item 1).
+  # A deploy's database step and a teardown wait for it, up to RESUME_WAIT
+  # seconds, instead of failing at once (HA-12); the statement was
+  # cancelled, and every statement is safe to repeat.
+  def test_the_data_api_waits_for_a_resuming_cluster
+    client = Aws::RDSDataService::Client.new(stub_responses: true, region: "us-east-1")
+    answers = Array.new(3) { "DatabaseResumingException" } + [{ records: [[{ long_value: 1 }]] }]
+    client.stub_responses(:execute_statement, *answers)
+    slept = []
+    data = Hosting::AwsAdapters::DataApi.new(client: client, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
+                                             sleeper: ->(seconds) { slept << seconds })
+    assert_equal [[1]], data.execute("SELECT 1")
+    assert_equal [Hosting::AwsAdapters::DataApi::RESUME_PAUSE] * 3, slept
+    assert_operator Hosting::AwsAdapters::DataApi::RESUME_WAIT, :>=, 4 * 15, "four times the measured resume"
+  end
+
+  def test_the_data_api_stops_waiting_after_its_resume_wait
+    client = Aws::RDSDataService::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:execute_statement, "DatabaseResumingException")
+    slept = []
+    data = Hosting::AwsAdapters::DataApi.new(client: client, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
+                                             sleeper: ->(seconds) { slept << seconds })
+    assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { data.execute("SELECT 1") }
+    assert_equal Hosting::AwsAdapters::DataApi::RESUME_WAIT, slept.sum
+
+    # The minute's guard must not outlast its 55-second function: it waits
+    # for nothing, and runs again the next minute.
+    slept.clear
+    guard = Hosting::AwsAdapters::DataApi.new(client: client, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
+                                              resume_wait: 0, sleeper: ->(seconds) { slept << seconds })
+    assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { guard.execute("SELECT 1") }
+    assert_empty slept
+
+    client.stub_responses(:execute_statement, "BadRequestException")
+    assert_raises(Aws::RDSDataService::Errors::BadRequestException) { data.execute("SELECT 1") }
+  end
+
   def test_a_missing_static_object_is_nil_whether_s3_says_not_found_or_forbidden
     %w[NotFound Forbidden].each do |code|
       s3 = Aws::S3::Client.new(stub_responses: true, region: "us-east-1")

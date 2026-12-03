@@ -57,6 +57,15 @@ Rules:
       # Rules accept no Fn::Join (the spike); an empty list parameter is [''].
       - Assert: {'Fn::Not': [{'Fn::EachMemberEquals': [!Ref AppsSubnetIds, '']}]}
         AssertDescription: Set both apps subnets with AppsVpcId.
+  # The placement guard exists only with AppsVpcId, so a subnet or group set
+  # without it would leave app functions unguarded without a word.
+  NetworkNotWithoutVpc:
+    RuleCondition: !Equals [!Ref AppsVpcId, '']
+    Assertions:
+      - Assert: !Equals [!Ref AppsSecurityGroupId, '']
+        AssertDescription: Set AppsVpcId with AppsSecurityGroupId, or leave all three network parameters empty.
+      - Assert: {'Fn::EachMemberEquals': [!Ref AppsSubnetIds, '']}
+        AssertDescription: Set AppsVpcId with AppsSubnetIds, or leave all three network parameters empty.
 Resources:
   AppsAccount:
     Type: AWS::Organizations::Account
@@ -89,7 +98,7 @@ Resources:
       Name: leverage-apps-region-guard
       Description: The apps account works in us-east-1 only; global services are exempt.
       Type: SERVICE_CONTROL_POLICY
-      TargetIds: !If [RegionGuardAttached, [!GetAtt AppsAccount.AccountId], !Ref 'AWS::NoValue']
+      TargetIds: !If [RegionGuardAttached, [!GetAtt AppsAccount.AccountId], !Ref 'AWS::NoValue']  # attached later: AttachRegionGuard, once every default VPC is deleted
       Content:
         Version: '2012-10-17'
         Statement:

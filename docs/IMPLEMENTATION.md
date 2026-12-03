@@ -2615,6 +2615,19 @@ skeleton's pull request description, as rule AR-004 asks.
       line under the mention field says that an app-run reply is
       best-effort and that one on a tool with no read-only mode replies
       with its tools on.
+39. **Hosted apps figures the spike did not meet.** Two of the PRD's
+    figures disagree with the spike's measurements of 2026-12-02
+    ([Timeouts](../infra/hosted-apps/README.md#timeouts)). HA-17 says a
+    page visit the app has not answered within 5 seconds gets "Waking
+    up"; the router waits 5 seconds, but the page reached the browser at
+    6.1 to 6.5 seconds, after the router's cold start, CloudFront and TLS.
+    And the cluster paused within 10 minutes of the last request in 4 of
+    5 cycles, but after 10.2 minutes in one. *Chosen meanwhile:* nothing
+    changes; the router keeps its 5-second wait and the PRD its figures.
+    Shortening the wait would show "Waking up" for apps that answer in
+    4 seconds, and no setting of ours sets when the cluster pauses.
+    Decide whether HA-17's 5 seconds is the router's wait or what the
+    visitor sees, and whether one pause past 10 minutes is acceptable.
 
 ## Waiting for the owner
 

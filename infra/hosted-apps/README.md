@@ -102,7 +102,12 @@ fixed, so the roles stack can name them before they exist.
    and database stacks.
 8. Update the network stack with `ClusterNames` set to the database
    stack's `ClusterEndpoint` and `WriterEndpoint` outputs. See
-   [The DNS Firewall's names](#the-dns-firewalls-names).
+   [The DNS Firewall's names](#the-dns-firewalls-names). Then, in the
+   management account, update the organization stack with `AppsVpcId`,
+   `AppsSubnetIds` and `AppsSecurityGroupId` from the network stack's
+   outputs, all three: the stack refuses one without the others. This
+   attaches the placement guard before any app function can exist; its
+   `PlacementGuard` output then names the policy instead of "not yet".
 9. Deploy `leverage-hosting-receipt-key-1` with `KeyNumber=1`,
    `KeyStatus=current`, and `leverage-hosting-receipt-key-2` with
    `KeyNumber=2`, `KeyStatus=next`. Then have the IAM administrator update
@@ -120,10 +125,11 @@ fixed, so the roles stack can name them before they exist.
     the file afterwards. Test an app host through the distribution's
     `cloudfront.net` name with a `Host` header, then update with
     `Publish=true` and `HostedZoneId`.
-12. Update the organization stack with `AppsVpcId`, `AppsSubnetIds` and
-    `AppsSecurityGroupId` from the network stack's outputs. This attaches
-    the placement guard. Run step 7 of [the spike](#the-spike-as-an-operator-checklist)
-    against it before the first app.
+12. Run item 7 of [the spike](#the-spike-as-an-operator-checklist)
+    against the placement guard attached at step 8, before the first app.
+    If the network stack is ever replaced, update the organization stack
+    with its new IDs first: the guard pins the old ones and refuses every
+    app function in the new network.
 13. Deploy the alarms stack with `--capabilities CAPABILITY_AUTO_EXPAND`
     (its `Fn::ForEach` makes one subscription per `AlertEmails` address),
     with `AlertEmails` and, when the owner's SMS forwarder runs,
@@ -185,6 +191,39 @@ an empty answer. The firewall fails closed: `FirewallFailOpen` is
 refuses a `FirewallConfig` that sets the default and the stack rolls back
 (the spike). `check-guardrails.sh` checks it.
 
+## Timeouts
+
+Each wait of a deploy or a wake, the figure that governs it and what the
+spike of 2026-12-02 measured, with its checklist item. No wait is shorter
+than a duration it must allow. The only one that was, the deploy's and a
+teardown's database statements on a paused cluster, which had no wait at
+all, now waits up to 60 seconds.
+
+| Wait | Where | Value | Governed by | Measured |
+| --- | --- | --- | --- | --- |
+| A `GET` or `HEAD` before "Waking up" | `Router::GET_WAIT` | 5 s | HA-17: 5 s | The page reached the browser at 6.1 to 6.5 s; the app's first byte came at 16.9 to 18.5 s (item 1) |
+| Any other method | `Router::OTHER_WAIT` | 30 s | HA-13, HA-17: 30 s | As above |
+| The router function | `Router` in `service.yaml` | 35 s | Above the 30 s wait | — |
+| CloudFront's wait for the router | `OriginReadTimeout` | 45 s | HA-13: 45 s | — |
+| "Waking up" reloads, `Retry-After` | `Router#page`, `RETRY_AFTER` | 5 s | The hosting API: 5 s | — |
+| An app's function | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | An invocation the router left ran 15.7 s (item 11) |
+| A database statement while the cluster resumes | `DataApi::RESUME_WAIT` | 60 s, none for the minute's guard | HA-12; ADR 0030: about 15 s | The resume took 14.2 to 15.2 s (item 1) |
+| A new app function leaving Pending | `Functions::WAIT_ATTEMPTS` × `WAIT_SECONDS` | 300 s | None | 220.9 s for the first function in the network, 7.8 s for the next (item 8) |
+| Each step of a function update | The same | 300 s | None | 5.8 s and 8.0 s (item 8) |
+| The migrate event | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | 3.1 to 6.7 s (item 8) |
+| The health check | `Deployer::HEALTH_CHECK_SECONDS` | 120 s | The Live app card: 2 minutes | 0.1 s (item 8) |
+| The deploy worker | `Deploy` in `service.yaml` | 900 s | Lambda's limit | Push to health check 243 s for the first app in the network, then 15.9 s, and 23.9 s for an update (item 8) |
+| The helper following a deploy | `HostedTimings.followAtMost` | 900 s | None | As above |
+| A deploy request's silence | `hosted_request_timeout` | 120 s, the helper reporting every 30 s | FR-180 | Reports go on while the deploy runs, so its length does not count |
+
+Two figures disagree with what was measured. Both are
+[question 39](../../docs/IMPLEMENTATION.md#questions-for-the-owner) for the
+owner, and until the owner answers the settings stay as they are:
+"Waking up" within 5 seconds holds for the router's own wait, but the
+visitor sees it about 1.4 seconds later, after the router's cold start,
+CloudFront and TLS; and the cluster paused within 10 minutes of the last
+request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
+
 ## Design choices the ADR leaves open
 
 - The placement guard tests each VPC key in its own statement: a missing
@@ -192,6 +231,13 @@ refuses a `FirewallConfig` that sets the default and the stack rolls back
   (`ForAnyValue:StringNotEquals` for the subnet and group lists). The
   deploy worker must send `VpcConfig` on every `UpdateFunctionConfiguration`
   of an app, since a request without it may carry no VPC keys.
+- The placement guard exists only once `AppsVpcId` is set, because the
+  organization stack is made before the network (step 2), and whenever it
+  exists it is attached to the apps account. Two rules keep the three
+  network parameters together, so that a subnet or group set without the
+  VPC cannot leave the guard out without a word. `test_templates.py` fails
+  on any service control policy that can exist unattached, except the
+  region guard, whose `TargetIds` line says why it waits.
 - The guard on disabling, deleting or changing the policy of a key covers
   every KMS key whose `leverage:key-id` tag matches `hosting-p256-*`, the
   tag each receipt key stack sets, so a new receipt key is covered without
@@ -451,9 +497,58 @@ otherwise the runtime is reconsidered.
 - [ ] 2. One wake after more than 24 hours paused. Pass: under 30 seconds.
 - [ ] 3. The cluster pauses within 10 minutes of the last request while
   the functions are still warm. Record the minutes.
-- [ ] 4. `CREATE ROLE` with a SCRAM verifier, `CREATE DATABASE`, `REVOKE`,
-  `ALTER ROLE … SET` and `pg_database_size` run through the Data API.
-  Record which settings the login can override.
+- [ ] 4. The grant script as the hosting service runs it
+  (`Hosting::AppDatabase`), each statement through the Data API
+  (`aws rds-data execute-statement`, database `postgres`) as the
+  administrator, `leverage_admin`, in this order: a first deploy, a second
+  deploy of the same app, the size read and a teardown. `<login>` is
+  `app_` and the app ID, and `<verifier>` a SCRAM-SHA-256 verifier of a
+  made-up password. As first written this item failed on Aurora
+  PostgreSQL 17 at `CREATE DATABASE`, `DROP DATABASE` and the second
+  `ALTER ROLE` (the spike); these are the statements after the fix, and
+  `hosting/test/app_database_test.rb` checks that the code runs exactly
+  them. Pass: every statement succeeds. Record which settings the login
+  can override in its own session.
+
+  ```sql
+  -- first deploy
+  SELECT 1 FROM pg_roles WHERE rolname = '<login>'
+  CREATE ROLE <login> WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<verifier>'
+  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  SELECT 1 FROM pg_database WHERE datname = '<login>'
+  CREATE DATABASE <login> OWNER <login>
+  REVOKE ALL ON DATABASE <login> FROM PUBLIC
+  REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
+  REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
+  ALTER ROLE <login> SET idle_session_timeout = '60s'
+  ALTER ROLE <login> SET statement_timeout = '25s'
+  ALTER ROLE <login> SET temp_file_limit = '256MB'
+  GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
+  ALTER DATABASE <login> RESET default_transaction_read_only
+  ALTER ROLE <login> CONNECTION LIMIT 5
+  -- second deploy: the login and its database exist
+  SELECT 1 FROM pg_roles WHERE rolname = '<login>'
+  ALTER ROLE <login> WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '<verifier>'
+  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  SELECT 1 FROM pg_database WHERE datname = '<login>'
+  REVOKE ALL ON DATABASE <login> FROM PUBLIC
+  REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
+  REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
+  ALTER ROLE <login> SET idle_session_timeout = '60s'
+  ALTER ROLE <login> SET statement_timeout = '25s'
+  ALTER ROLE <login> SET temp_file_limit = '256MB'
+  GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
+  ALTER DATABASE <login> RESET default_transaction_read_only
+  ALTER ROLE <login> CONNECTION LIMIT 5
+  -- the size read (hourly figures)
+  SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname LIKE 'app\_%'
+  -- teardown
+  SELECT 1 FROM pg_roles WHERE rolname = '<login>'
+  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  DROP DATABASE IF EXISTS <login> WITH (FORCE)
+  DROP ROLE IF EXISTS <login>
+  ```
+
 - [ ] 5. From an app: HTTPS out, a public DNS lookup, an AWS API call, a
   connection to the other app's function, the other app's database, and
   `CREATE EXTENSION dblink`. Pass: all six fail.
@@ -530,71 +625,100 @@ maximum.
 
 ## Unverified
 
+The spike ran in the apps account on 2026-12-02, without the service and
+alarms stacks. The repository records its results only where this guide
+says so: the defects it found and their fixes (see
+[docs/IMPLEMENTATION.md](../../docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)),
+the measurements under [Timeouts](#timeouts), and the one line below with
+a result. Every other line has no recorded result: it is deferred to the
+first deploy and stays unverified until a result is recorded here.
+
+- Resolved by the spike, item 4: the Data API runs `CREATE DATABASE`
+  outside a transaction. With the administrator's grant of the login, the
+  grant script, `CREATE DATABASE` included, ran through the Data API
+  (docs/IMPLEMENTATION.md, Gates before the first Hosted apps deploy, and
+  the pull request that fixed the grant script,
+  [#153](https://github.com/yuric/leverage/pull/153)).
 - That a 15-minute ECR global token can be issued from the push session,
-  as ADR 0030 assumes.
+  as ADR 0030 assumes. Deferred to the first deploy.
 - Whether `lambda:SourceFunctionArn` still applies when the app's
-  credentials are used outside AWS (spike measurement 6).
-- Whether the Data API runs `CREATE DATABASE` outside a transaction
-  (spike measurement 4).
+  credentials are used outside AWS (spike measurement 6). Deferred to the
+  first deploy.
 - Whether an `OriginReadTimeout` of 45 seconds needs a CloudFront quota
   increase for the origin response timeout; if the service stack fails on
-  it, request one.
+  it, request one. Deferred to the first deploy.
 - That `ruby3.4` is an available Lambda runtime for arm64 when deployed,
   and that the zip's gems, among them `bigdecimal`'s native extension,
-  load on it when built for arm64 Linux.
+  load on it when built for arm64 Linux. Deferred to the first deploy.
 - That the figures' Logs Insights query accepts
   `by app, datefloor(@timestamp, 1d) as day`, and that its rows' times
-  read as UTC.
+  read as UTC. Deferred to the first deploy.
 - Whether the registry token made from the 15-minute push session stops
-  working when the session ends, or lasts its own lifetime.
+  working when the session ends, or lasts its own lifetime. Deferred to
+  the first deploy.
 - Whether an Inactive app function comes back when other functions share
-  its network interface (ADR 0030, Waking and warm invokes).
+  its network interface (ADR 0030, Waking and warm invokes). Deferred to
+  the first deploy.
 - Whether Lambda sets the VPC condition keys on an
   `UpdateFunctionConfiguration` without `VpcConfig`, and whether
   `lambda:SubnetIds` and `lambda:SecurityGroupIds` arrive as lists, which
   the placement guard's `ForAnyValue` tests assume (spike measurement 7).
+  Deferred to the first deploy.
 - That trusting the CNAME chain lets apps resolve the cluster endpoint and
-  nothing else (spike measurement 5).
+  nothing else (spike measurement 5). Deferred to the first deploy.
 - Whether a member account's root user can still close the account; the
-  root guard denies only the API actions.
+  root guard denies only the API actions. Deferred to the first deploy.
 - That the parameter group's settings take effect without a reboot.
+  Deferred to the first deploy.
 - That `aws dynamodb scan --select COUNT` totals the count across pages.
+  Deferred to the first deploy.
 - Whether CloudWatch's use of the alarm topic's key carries
-  `aws:SourceAccount`, which its key policy requires; step 13's test
-  alarm shows it. The policy names no `aws:SourceArn`, since whether
-  CloudWatch sets it on that call is not known.
+  `aws:SourceAccount`, which its key policy requires; step 13's test alarm
+  shows it. The policy names no `aws:SourceArn`, since whether CloudWatch
+  sets it on that call is not known. Deferred to the first deploy.
 - Whether the administrator, a member of `rds_superuser`, can set a
   login's connection limit to 0, end its sessions, and set
   `default_transaction_read_only` on and `REVOKE` and `GRANT` back
   `CONNECT, CREATE, TEMPORARY` on a database the login owns (checklist
-  item 14). Closing a full database counts only on the first two; the
-  last two are best effort, since the login can undo them with `SET` or as
-  the owner.
+  item 14). Closing a full database counts only on the first two; the last
+  two are best effort, since the login can undo them with `SET` or as the
+  owner. Deferred to the first deploy.
 - That the viewer function's `cf.kvs()` and `cf.selectRequestOriginById`
   behave as `test_viewer_function.mjs` assumes on `cloudfront-js-2.0`, and
   that `Math.random` is there; that headers the function sets are in the
   cache key; that CloudFront never collapses two router requests whose
   cache keys differ; and that the S3 origin with origin access control
-  accepts the forwarded viewer headers (checklist item 15).
+  accepts the forwarded viewer headers (checklist item 15). Deferred to
+  the first deploy.
 - How long a put or delete in the edge store takes to reach every edge
-  location (checklist item 15); AWS documents seconds.
+  location (checklist item 15); AWS documents seconds. Deferred to the
+  first deploy.
 - That `aws-sdk-cloudfrontkeyvaluestore` signs with SigV4a from Lambda's
-  Ruby runtime without `aws-crt`, as it does in the test image.
+  Ruby runtime without `aws-crt`, as it does in the test image. Deferred
+  to the first deploy.
 - That AWS Budgets publishes to the stop topic, unencrypted, with the
   topic policy's `aws:SourceAccount` condition (checklist item 17).
+  Deferred to the first deploy.
 - The WAF metric's dimension names in the alarm
-  `leverage-hosting-waf-rate-blocks`.
+  `leverage-hosting-waf-rate-blocks`. Deferred to the first deploy.
 - Whether Lambda's `CreateFunction` from an app's image still needs the
   deploy role's own `ecr:BatchGetImage` and `ecr:GetDownloadUrlForLayer`,
-  or only the repository policy Lambda sets; the role keeps both.
+  or only the repository policy Lambda sets; the role keeps both. Deferred
+  to the first deploy.
 - Whether the AWS Budgets service accepts the budget in a member account
   through CloudFormation without the management account enabling anything.
-- Whether S3 sets `s3:prefix` when it checks the router's
-  `s3:ListBucket` for a missing file; the grant's `IfExists` test holds
-  either way.
+  Deferred to the first deploy.
+- Whether S3 sets `s3:prefix` when it checks the router's `s3:ListBucket`
+  for a missing file; the grant's `IfExists` test holds either way.
+  Deferred to the first deploy.
 - Whether function URLs need the `lambda:InvokeFunction` permission with
   `InvokedViaFunctionUrl` besides `lambda:InvokeFunctionUrl`; the service
   stack grants both, which is harmless if only the second is needed.
+  Deferred to the first deploy.
+- Whether the Data API answers `DatabaseResumingException` while a paused
+  cluster resumes, which the hosting service waits out for up to 60
+  seconds ([Timeouts](#timeouts)), or holds the call until the cluster is
+  up. Deferred to the first deploy.
 
 ## Rollback and teardown
 
