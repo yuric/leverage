@@ -80,6 +80,39 @@ struct HelperConfigurationTests {
         }
     }
 
+    /// FR-074: the runner's token sign-in probe reaches the stand-in the
+    /// helper was given, not the provider's catalog URL. The runner gets
+    /// only the address the helper's own executor accepted.
+    @Test("a development helper hands the runner the loopback provider address it accepted")
+    func overrideReachesRunner() throws {
+        var environment = base
+        environment[EnvironmentKeys.helperToken] = MadeUp.helperToken
+        environment[EnvironmentKeys.providerAPIBase] = "http://127.0.0.1:47198"
+        let configuration = try HelperConfiguration(environment: environment, executablePath: "/x/LeverageHelper")
+        #expect(configuration.settings.environment[EnvironmentKeys.providerAPIBase] == nil)
+        let runner = RunnerEnvironment.build(
+            settings: configuration.settings, provider: Provider.claudeApi.rawValue,
+            tool: LocatedTool(path: "/x/opencode", version: "2.4.3"), accountFolder: nil)
+        #expect(runner[EnvironmentKeys.providerAPIBase] == "http://127.0.0.1:47198")
+        // The runner validates it as the helper did.
+        let runnerHTTP = try ProviderHTTP(executableURL: URL(fileURLWithPath: "/x/LeverageRunner"), environment: runner)
+        #expect(runnerHTTP.loopbackOverride?.absoluteString == "http://127.0.0.1:47198")
+    }
+
+    @Test("without an override the runner's environment has no provider address, as before")
+    func noOverrideNoRunnerAddress() throws {
+        var environment = base
+        environment[EnvironmentKeys.helperToken] = MadeUp.helperToken
+        for program in ["/x/LeverageHelper", "/Applications/Leverage.app/Contents/MacOS/LeverageHelper"] {
+            let configuration = try HelperConfiguration(environment: environment, executablePath: program)
+            #expect(configuration.settings.providerAPIBase == nil)
+            let runner = RunnerEnvironment.build(
+                settings: configuration.settings, provider: Provider.claudeApi.rawValue,
+                tool: LocatedTool(path: "/x/opencode", version: "2.4.3"), accountFolder: nil)
+            #expect(runner[EnvironmentKeys.providerAPIBase] == nil)
+        }
+    }
+
     @Test("a description of the configuration never shows the token")
     func descriptionHidesToken() throws {
         var environment = base
