@@ -103,25 +103,43 @@ test('Help offers an email route for support in its Contact section', () => {
   const contact = block(/<section\b[^>]*\bid="contact"[^>]*>[\s\S]*?<\/section>/, marketingPage('help.html'))
   assert.match(contact, />\s*Contact\s*<\/h[2-6]>/)
   const contactText = contact.replace(/<!--[\s\S]*?-->|<[^>]*>/g, ' ')
-  assert.match(contactText, /\[Support email — to be filled by the owner\]|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i)
+  assert.match(contactText, /\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/i)
 })
 
-// FR-186 (HA-27): the abuse contact sentence is published only once the
-// owner supplies the address. Until then no page shows the placeholder or a
-// sentence about abuse reports, and the comment marks where it goes.
+// FR-186 (HA-27): the abuse address is published on the marketing page and
+// in the terms.
+test('index.html and terms.html publish the abuse address', () => {
+  for (const filename of ['index.html', 'terms.html']) {
+    const visible = marketingPage(filename).replace(/<!--[\s\S]*?-->/g, '')
+    assert.match(visible, /To report abuse[^<]*write to\s+(?:<[^>]+>)?info@ageoflever\.com/i, filename)
+  }
+})
+
+// No page under marketing-page/ may show a bracketed owner placeholder, that
+// is "[... to be filled by the owner]". The only two allowed are the
+// effective date on terms.html and privacy.html, which the owner sets before
+// merge. The allowance is by exact text and exact file, so any other
+// placeholder, or that one on another page, still fails.
 const publishedPages = readdirSync(new URL('../marketing-page/', import.meta.url)).filter((name) => name.endsWith('.html'))
+const allowedPlaceholders = new Map([
+  ['terms.html', ['[Effective date — to be filled by the owner]']],
+  ['privacy.html', ['[Effective date — to be filled by the owner]']],
+])
 
 for (const filename of publishedPages) {
-  test(`${filename} never shows the abuse email placeholder`, () => {
+  test(`${filename} shows no owner placeholder except the allowed effective date`, () => {
     const visible = marketingPage(filename).replace(/<!--[\s\S]*?-->/g, '')
-    assert.doesNotMatch(visible, /Abuse email/i)
-    assert.doesNotMatch(visible, /to report (?:abuse|one that breaks)/i)
+    const found = visible.match(/\[[^\]]*to be filled by the owner[^\]]*\]/gi) ?? []
+    const allowed = allowedPlaceholders.get(filename) ?? []
+    assert.deepEqual(found.filter((text) => !allowed.includes(text)), [])
   })
 }
 
-for (const filename of ['index.html', 'terms.html']) {
-  test(`${filename} leaves a comment for the abuse contact sentence`, () => {
-    assert.match(marketingPage(filename), /<!--[^>]*abuse contact sentence[^>]*once the owner supplies the address[^>]*-->/i)
+for (const filename of ['terms.html', 'privacy.html']) {
+  test(`${filename} keeps the effective date placeholder and the approval banner`, () => {
+    const visible = marketingPage(filename).replace(/<!--[\s\S]*?-->/g, '')
+    assert.match(visible, /\[Effective date — to be filled by the owner\]/)
+    assert.match(visible, /Beta draft awaiting legal approval\./)
   })
 }
 
