@@ -97,7 +97,7 @@ PY
   --cpus=2 --memory=2 --disk=8 --timeout=70s -y "$run_dir/guest.yaml"
 guest sudo apt-get update -qq
 guest sudo apt-get install -qy --no-install-recommends \
-  'containerd=2.2.1-0ubuntu1~24.04.4' 'runc=1.3.4-0ubuntu1~24.04.1' 'nftables=1.0.9-1ubuntu0.1'
+  'containerd=2.2.1-0ubuntu1~24.04.4' 'runc=1.3.4-0ubuntu1~24.04.1' 'nftables=1.0.9-1ubuntu0.2'
 guest bash -lc 'umask 077; cat > "$HOME/postgres.tar"' < "$pg_archive"
 guest bash -lc 'umask 077; cat > "$HOME/api.tar"' < "$api_archive"
 guest bash -se -- "$pg_checksum" "$api_checksum" "$pg_image" "$api_image" <<'GUEST'
