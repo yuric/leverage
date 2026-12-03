@@ -289,18 +289,24 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
   end
 
+  # The receipt is checked against the deploy's latest start, so read that
+  # start by seq. Event ids are UUIDs: an unordered .last picks either start
+  # once a Retry has made two, and the first fails the bound whenever the two
+  # starts are more than a second apart (a loaded machine).
+  def last_start_at = Event.where(workspace_id: @workspace_id, type: "action.started").order(:seq).last.effective_at
+
   test "the receipt allows five minutes of clock skew and no more" do
     at(:started)
-    start = Event.where(workspace_id: @workspace_id, type: "action.started").last.effective_at
     with_hosting_key do
-      late = receipt(grant: "grant-t1", signed_at: (start - 301).utc.iso8601(3))
+      # One millisecond past the bound, the finest the receipt's time keeps.
+      late = receipt(grant: "grant-t1", signed_at: ((last_start_at - 300).floor(3) - 0.001).utc.iso8601(3))
       assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => late }).completed?
       assert held("deploy_failed"), "signed more than 5 minutes before the start"
       assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
       asked = request("deploy_app")
       assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "grant_id" => "grant-t3" }).completed?
-      start = Event.where(workspace_id: @workspace_id, type: "action.started").last.effective_at
-      skewed = receipt(grant: "grant-t3", signed_at: (start - 299).utc.iso8601(3))
+      # At the bound, rounded up to the millisecond so never earlier than it.
+      skewed = receipt(grant: "grant-t3", signed_at: (last_start_at - 300).ceil(3).utc.iso8601(3))
       assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => skewed }).completed?
       assert_equal "done", @action.reload.state
     end

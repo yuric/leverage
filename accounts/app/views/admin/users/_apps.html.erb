@@ -1,5 +1,6 @@
-<section class="admin-panel" id="apps" aria-labelledby="apps-title">
-  <h2 id="apps-title">Apps</h2>
+<% section_id = local_assigns.fetch(:section_id, "apps") %>
+<section class="admin-panel" id="<%= section_id %>" aria-labelledby="<%= section_id %>-title">
+  <h2 id="<%= section_id %>-title">Apps</h2>
   <% if apps.nil? %>
     <p role="status">Hosted apps are not set up on this service.</p>
   <% elsif apps == :unavailable %>
@@ -22,22 +23,22 @@
       </thead>
       <tbody>
         <% apps.each do |app| %>
-          <% address = admin_app_address(app) %>
+          <% open_path = admin_app_open_path(app) %>
           <tr>
-            <td><%= app["name"] %></td>
-            <td><%= app["address"] %></td>
-            <td><%= admin_app_sharing(app) %></td>
-            <td><%= app["awake"] ? "Awake" : "Asleep" %></td>
-            <td class="tabular"><%= admin_app_count(app["views_7d"]) %></td>
-            <td class="tabular"><%= admin_app_time(app["last_visit_at"]) %></td>
-            <td class="tabular"><%= admin_app_time(app["deployed_at"], "Not deployed") %></td>
+            <td data-label="Name"><%= app["name"] %></td>
+            <td data-label="Address"><%= app["address"] %></td>
+            <td data-label="Sharing"><%= admin_app_sharing(app) %></td>
+            <td data-label="State"><%= app["awake"] ? "Awake" : "Asleep" %></td>
+            <td class="tabular" data-label="Views, 7 days"><%= admin_app_count(app["views_7d"]) %></td>
+            <td class="tabular" data-label="Last visit"><%= admin_app_time(app["last_visit_at"]) %></td>
+            <td class="tabular" data-label="Deployed"><%= admin_app_time(app["deployed_at"], "Not deployed") %></td>
             <td>
               <div class="account-actions">
                 <% if Hosting::APP_ID.match?(app["app_id"].to_s) %>
                   <%= link_to "Details", admin_app_path(app["app_id"]), class: "button" %>
                 <% end %>
-                <% if address %>
-                  <%= link_to "Open", address, class: "button", rel: "noopener noreferrer", target: "_blank" %>
+                <% if open_path %>
+                  <%= link_to "Open", open_path, class: "button", rel: "noopener noreferrer", target: "_blank" %>
                 <% end %>
               </div>
             </td>

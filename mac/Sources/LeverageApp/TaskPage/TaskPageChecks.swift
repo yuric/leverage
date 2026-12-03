@@ -16,7 +16,12 @@ struct TimingRow: Identifiable, Equatable, Sendable {
 /// Ideas listed apart, and the total, which is the task's lifetime (RD-28).
 struct TimingContent: Equatable, Sendable {
     let rows: [TimingRow]
+    /// The sum of the Time in Ideas, open while a step in it is.
     let beforeIdeas: TimingRow?
+    /// The steps, or their parts, inside the Time in Ideas, in order, with
+    /// their names and open state: a hold while the task is in Ideas stays
+    /// in view. They add up to `beforeIdeas` and are outside the total.
+    let ideaRows: [TimingRow]
     let totalSeconds: Double
     let totalText: String
 }
@@ -45,33 +50,119 @@ extension TaskPageModel {
     /// the task left Ideas is listed apart, outside the total: the total runs
     /// from the move to Backlog, as the reports measure a task (PRD rule 7,
     /// L282, L321), so the rows alone add up to it (review finding 23).
+    ///
+    /// Where Time in Ideas ends is the server's: each step's `ideasSeconds` is
+    /// its part before the task's effective promotion, split as the analytics
+    /// read splits it, so a hold that spans the promotion is cut at it and an
+    /// idea never promoted is all Time in Ideas. A server that sends no split
+    /// leaves idea steps as the time in Ideas. Each step keeps its row: its
+    /// part in Ideas is listed under Before it left Ideas, the rest above the
+    /// total, so a step that spans the promotion has a row in each. The page
+    /// only adds the parts up, in whole microseconds (see `apportioned`).
     var timing: TimingContent? {
         guard let page, !page.steps.isEmpty else { return nil }
-        var rows: [TimingRow] = []
-        var ideaSeconds = 0.0
-        var ideaIndex: Int?
+        var rows: [Part] = []
+        var ideaRows: [Part] = []
         for (index, step) in page.steps.enumerated() {
-            if step.kind == .idea {
-                ideaSeconds += step.seconds
-                ideaIndex = ideaIndex ?? index
-                continue
-            }
-            rows.append(Self.timingRow(index, step.kind, step.seconds, open: step.closedAt == nil))
+            let whole = Self.micros(step.seconds)
+            let fallback = step.kind == .idea ? step.seconds : 0
+            let ideas = min(max(Self.micros(step.ideasSeconds ?? fallback), 0), whole)
+            let open = step.closedAt == nil
+            let inIdeas = ideas > 0 || step.kind == .idea
+            // The part in Ideas is open only while no part of the step is after it.
+            if inIdeas { ideaRows.append(Part(index: index, kind: step.kind, micros: ideas, open: open && ideas == whole)) }
+            if !inIdeas || ideas < whole { rows.append(Part(index: index, kind: step.kind, micros: whole - ideas, open: open)) }
         }
-        let beforeIdeas = ideaIndex.map { Self.timingRow($0, .idea, ideaSeconds, open: false) }
-        let total = max(page.lifetimeSeconds - ideaSeconds, 0)
+        let total = rows.reduce(Int64(0)) { $0 + $1.micros }
+        let ideaTotal = ideaRows.reduce(Int64(0)) { $0 + $1.micros }
+        let beforeIdeas = ideaRows.first.map { first in
+            TimingRow(
+                id: first.index, kind: .idea, name: TaskPageCopy.stepName(.idea).text, seconds: Self.seconds(ideaTotal),
+                durationText: Self.words(ideaTotal), isOpen: ideaRows.contains(where: \.open))
+        }
         return TimingContent(
-            rows: rows, beforeIdeas: beforeIdeas, totalSeconds: total, totalText: Self.duration(total))
+            rows: Self.timingRows(rows), beforeIdeas: beforeIdeas, ideaRows: Self.timingRows(ideaRows),
+            totalSeconds: Self.seconds(total), totalText: Self.words(total))
     }
 
-    private static func timingRow(_ index: Int, _ kind: StepKind, _ seconds: Double, open: Bool) -> TimingRow {
-        TimingRow(
-            id: index, kind: kind, name: TaskPageCopy.stepName(kind).text, seconds: seconds,
-            durationText: duration(seconds), isOpen: open)
+    /// One row's worth of a step: its whole microseconds in one group.
+    struct Part {
+        let index: Int
+        let kind: StepKind
+        let micros: Int64
+        let open: Bool
     }
 
-    private static func duration(_ seconds: Double) -> String {
-        DurationWords.text(seconds: Int(seconds.rounded()))
+    private static func timingRows(_ parts: [Part]) -> [TimingRow] {
+        zip(parts, apportioned(parts)).map { part, shown in
+            TimingRow(
+                id: part.index, kind: part.kind, name: TaskPageCopy.stepName(part.kind).text,
+                seconds: seconds(part.micros), durationText: DurationWords.text(seconds: shown, showingSeconds: true),
+                isOpen: part.open)
+        }
+    }
+
+    /// The whole seconds each part shows, so that what the owner reads adds
+    /// up (Release acceptance: steps sum to the lifetime within one second;
+    /// FR-169: a task's time by kind agrees with Analytics). Guarantees:
+    ///
+    /// - the parts sum exactly to the group's total, its microseconds rounded
+    ///   half up to the second, which is the total the page shows;
+    /// - the parts of one step kind sum to that kind's time rounded down or
+    ///   up, so within one second of it: the total's whole seconds are shared
+    ///   among the kinds by largest remainder, ties to the kind seen first;
+    /// - within a kind, a part shows the difference between the kind's
+    ///   elapsed time rounded at its end and at the end of the kind's part
+    ///   before, so a closed part keeps its time while the open, last part
+    ///   grows. The one exception: when the sharing among kinds changes, the
+    ///   last part of a kind that was rounded the other way moves by one
+    ///   second.
+    static func apportioned(_ parts: [Part]) -> [Int] {
+        let unit: Int64 = 1_000_000
+        var kinds: [StepKind] = []
+        var kindMicros: [StepKind: Int64] = [:]
+        for part in parts {
+            if kindMicros[part.kind] == nil { kinds.append(part.kind) }
+            kindMicros[part.kind, default: 0] += part.micros
+        }
+        var target = kindMicros.mapValues { Int($0 / unit) }
+        let total = wholeSeconds(parts.reduce(Int64(0)) { $0 + $1.micros })
+        let ranked = kinds.enumerated().sorted { lhs, rhs in
+            let (left, right) = (kindMicros[lhs.element]! % unit, kindMicros[rhs.element]! % unit)
+            return left != right ? left > right : lhs.offset < rhs.offset
+        }
+        for (_, kind) in ranked.prefix(max(total - target.values.reduce(0, +), 0)) { target[kind]! += 1 }
+
+        var shown = [Int](repeating: 0, count: parts.count)
+        var elapsed: [StepKind: Int64] = [:]
+        var reached: [StepKind: Int] = [:]
+        for (offset, part) in parts.enumerated() {
+            elapsed[part.kind, default: 0] += part.micros
+            let boundary = wholeSeconds(elapsed[part.kind]!)
+            shown[offset] = boundary - reached[part.kind, default: 0]
+            reached[part.kind] = boundary
+        }
+        for kind in kinds {
+            var difference = target[kind]! - reached[kind]!
+            for offset in parts.indices.reversed() where parts[offset].kind == kind && difference != 0 {
+                let change = max(difference, -shown[offset])
+                shown[offset] += change
+                difference -= change
+            }
+        }
+        return shown
+    }
+
+    /// A step's seconds as whole microseconds, the server's own precision.
+    private static func micros(_ seconds: Double) -> Int64 { Int64((seconds * 1_000_000).rounded()) }
+
+    private static func seconds(_ micros: Int64) -> Double { Double(micros) / 1_000_000 }
+
+    /// Microseconds to the nearest whole second, a half second up.
+    private static func wholeSeconds(_ micros: Int64) -> Int { Int((max(micros, 0) + 500_000) / 1_000_000) }
+
+    private static func words(_ micros: Int64) -> String {
+        DurationWords.text(seconds: wholeSeconds(micros), showingSeconds: true)
     }
 
     /// The checklist, one line for each check in order of creation, those that
@@ -81,7 +172,7 @@ extension TaskPageModel {
         return page.ruleChecks.map { row in
             let overridden = row.overriddenAt != nil
             let time: String? = (row.queueSeconds == nil && row.runSeconds == nil)
-                ? nil : Self.duration((row.queueSeconds ?? 0) + (row.runSeconds ?? 0))
+                ? nil : DurationWords.text(seconds: Int(((row.queueSeconds ?? 0) + (row.runSeconds ?? 0)).rounded()))
             let onFail: String? = switch row.onFail {
             case .block: TaskPageCopy.onFailBlock.text
             case .warn: TaskPageCopy.onFailWarn.text

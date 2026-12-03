@@ -188,7 +188,7 @@ class RecoveryTimeTest < ActiveSupport::TestCase
     Rails.application.load_tasks unless Rake::Task.task_defined?("leverage:recovery_times")
     task = Rake::Task["leverage:recovery_times"]
     task.reenable
-    names = %w[WORKSPACE_ID CEILING_SECONDS OPEN]
+    names = %w[WORKSPACE_ID CEILING_SECONDS DEFAULT_CEILING_SECONDS OPEN]
     saved = names.to_h { |name| [ name, ENV.fetch(name, nil) ] }
     names.each { |name| ENV[name] = nil }
     ENV["WORKSPACE_ID"] = workspace_id
@@ -264,6 +264,27 @@ class RecoveryTimeTest < ActiveSupport::TestCase
     out, passed = recovery_times(scenario.workspace_id, CEILING_SECONDS: "2000")
     assert passed, out
     assert_match(/bar 2000 s/, out)
+  end
+
+  # The end-to-end scripts name 900 s (the PRD's decided ceiling) as a
+  # default only: the workspace's own recovery time ceiling decides when it
+  # is set, and CEILING_SECONDS, an explicit override, over both.
+  test "DEFAULT_CEILING_SECONDS is the bar only while the workspace has no ceiling" do
+    scenario = long_log
+    out, passed = recovery_times(scenario.workspace_id, DEFAULT_CEILING_SECONDS: "900")
+    refute passed, out
+    assert_match(/bar 900 s \(default\)/, out)
+    assert_match(/ 1600 s,.*bar 900 s: longer/, out)
+
+    scenario.workspace.update_columns(recovery_time_ceiling_seconds: 2000)
+    out, passed = recovery_times(scenario.workspace_id, DEFAULT_CEILING_SECONDS: "900")
+    assert passed, out
+    assert_match(/bar 2000 s/, out)
+    refute_match(/default/, out)
+
+    out, passed = recovery_times(scenario.workspace_id, DEFAULT_CEILING_SECONDS: "900", CEILING_SECONDS: "1000")
+    refute passed, out
+    assert_match(/bar 1000 s \(CEILING_SECONDS\)/, out)
   end
 
   test "OPEN=fail also fails on an open interval; without it an open one passes" do

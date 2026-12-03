@@ -123,6 +123,12 @@ the one exception below.
   and ticks the second box, and they are listed in docs/IMPLEMENTATION.md as
   waiting until then. The maintainer remains responsible for everything
   merged.
+- **Clean up, and do not stack early.** An agent removes the Docker
+  resources of its own run when it ends (`docker compose down -v` with its
+  own `COMPOSE_PROJECT_NAME`), so that finished runs do not exhaust Docker's
+  networks. A pull request is built on another's branch only after that base
+  has merged; otherwise it says "Stacked on #N" at the top of its
+  description and is merged after the base.
 - **Security reports have their own rule.** A model-generated vulnerability
   report that you have not reproduced yourself is not a security report. See
   [SECURITY.md](SECURITY.md#ai-assisted-reports).

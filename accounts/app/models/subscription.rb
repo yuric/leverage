@@ -55,7 +55,10 @@ class Subscription < ApplicationRecord
 
     summary = payment_method_summary
     shown = if payment_due?
-      due = { plan: plan, amount_cents: failed_amount_cents, declined_on: time(first_failed_at), pay_by: time(payment_due_by) }
+      # The amount is in the currency's minor unit, as Stripe reports it:
+      # yen have none, so 1500 is ¥1,500.
+      due = { plan: plan, amount_cents: failed_amount_cents, currency: failed_currency, declined_on: time(first_failed_at),
+              pay_by: time(payment_due_by) }
       # The end of the paid period: the day the subscription ends if it is
       # cancelled while the payment is due.
       due[:period_ends_on] = time(current_period_end) if current_period_end
