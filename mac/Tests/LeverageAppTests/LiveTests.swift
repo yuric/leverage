@@ -242,6 +242,14 @@ struct LiveTests {
         }
     }
 
+    private func stateFile(_ folder: TemporaryFolder, _ name: String) -> URL {
+        #if LEVERAGE_GUEST_REHEARSAL
+        return folder.path("private-workspace-rehearsal").appendingPathComponent(name)
+        #else
+        return folder.path(name)
+        #endif
+    }
+
     @Test("the runtime starts nothing when it is made, and keeps the session in memory when asked")
     func runtimeStartsNothing() async throws {
         let folder = try TemporaryFolder(prefix: "leverage-live")
@@ -260,8 +268,8 @@ struct LiveTests {
             try runtime.sessions.clear()
             #expect(try runtime.sessions.load() == nil)
             // The support folder now holds the lock and nothing else of the server's.
-            #expect(FileManager.default.fileExists(atPath: folder.path("app.lock").path))
-            #expect(!FileManager.default.fileExists(atPath: folder.path("server").path))
+            #expect(FileManager.default.fileExists(atPath: stateFile(folder, "app.lock").path))
+            #expect(!FileManager.default.fileExists(atPath: stateFile(folder, "server").path))
         }
     }
 
@@ -323,7 +331,7 @@ struct LiveTests {
         first = nil
         #expect(first == nil)
 
-        let file = folder.path("inbox-cursor")
+        let file = stateFile(folder, "inbox-cursor")
         #expect(FileManager.default.fileExists(atPath: file.path))
         let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
         #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
