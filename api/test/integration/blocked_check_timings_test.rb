@@ -1,0 +1,108 @@
+require "test_helper"
+require_relative "../support/http_calls"
+
+# Release acceptance (PRD, Rule checks): "A model-checked rule blocks a
+# submit. The reason reaches the builder and the check's attempts show queue
+# time and run time." The end-to-end run reads queue and run seconds on a
+# check that passes; this reads them on the BLOCKING check, over HTTP, with a
+# stand-in orchestrator's verdict: each attempt of the failed check carries
+# when it was queued, started and finished, the check's queue and run seconds
+# are those of its last attempt, and the builder's next reads carry the
+# reason.
+class BlockedCheckTimingsTest < ActionDispatch::IntegrationTest
+  include OpenapiAssertions
+  include HttpCalls
+
+  REASON = "The handoff note names no test.".freeze
+
+  setup do
+    @scenario = Scenario.new
+    @owner = @scenario.owner_token
+    @builder = @scenario.seat(role: "builder", credential: @scenario.credential(provider: "claude"))
+    @orchestrator = @scenario.orchestrator(credential: @scenario.credential(provider: "codex"))
+    @rule = @scenario.rule(name: "Every submit names the tests that ran", hook: "task.before_submit",
+      instruction: "The handoff note names each test the builder ran and its result.")
+    @task = @scenario.task(state: "working", builder: @builder)
+  end
+
+  def builder_token = @scenario.token_for(@builder)
+
+  def orchestrator_token = @scenario.token_for(@orchestrator)
+
+  def work_done
+    call("get_task_briefing", token: builder_token, ids: { "id" => @task.id })
+    assert_response :ok
+    call("acknowledge_task_briefing", token: builder_token, key: new_key("ack"), ids: { "id" => @task.id },
+      body: { "briefing_hash" => response.parsed_body.dig("briefing", "hash") })
+    assert_response :ok, response.body
+    criterion = Criterion.where(task_id: @task.id, kind: "build").order(:position).first
+    ids = { "id" => @task.id, "cid" => criterion.id }
+    call("start_criterion", token: builder_token, key: new_key("start"), ids: ids)
+    assert_response :ok, response.body
+    call("pass_criterion", token: builder_token, key: new_key("pass"), ids: ids,
+      body: { "evidence" => { "kind" => "link", "value" => "https://example.test/work/build" } })
+    assert_response :ok, response.body
+  end
+
+  test "a failed model check of a submit shows each attempt's queue and run time, and its reason reaches the builder" do
+    setup_seq = @scenario.workspace.reload.last_seq
+    work_done
+
+    key = new_key("submit")
+    call("submit_task", token: builder_token, key: key, ids: { "id" => @task.id },
+      body: { "handoff_note" => "Done; see the evidence.", "work_reference" => "branch task-1" })
+    assert_response :accepted, response.body
+    assert_equal "pending", response.parsed_body.fetch("outcome")
+    sleep 0.05 # the check waits in the queue before the checker claims it
+    call("claim_next_job", token: orchestrator_token, key: new_key("job"))
+    assert_response :ok, response.body
+    job_id = response.parsed_body.dig("result", "job_id")
+    sleep 0.05 # the checker runs
+    call("submit_job_result", token: orchestrator_token, key: new_key("verdict"), ids: { "id" => job_id },
+      body: { "result" => { "result" => "failed", "reason" => REASON }, "tokens" => 300, "spend" => 0 })
+    assert_response :ok, response.body
+    assert_equal "completed", response.parsed_body.fetch("outcome")
+
+    # The reason reaches the builder: its next read and its command's answer.
+    call("get_next", token: builder_token, query: { "wait" => 0 })
+    assert_response :ok
+    assert_response_matches_contract
+    assert_equal "command", response.parsed_body.fetch("kind")
+    call("get_command", token: builder_token, ids: { "key" => key })
+    assert_response :ok
+    assert_response_matches_contract
+    assert_equal "refused", response.parsed_body.fetch("outcome"), response.body
+    assert_equal [ @rule.id, REASON ], response.parsed_body.fetch("refusal").values_at("rule_id", "reason"),
+      "the builder is told which rule and why"
+    assert_equal "working", @task.reload.state, "a blocked submit leaves the task with its builder"
+
+    # The check's attempts, as the task page shows them.
+    call("get_task", token: @owner, ids: { "id" => @task.id })
+    assert_response :ok
+    assert_response_matches_contract
+    page = response.parsed_body
+    shown = page.fetch("rule_checks").sole
+    assert_equal [ @rule.id, "model", "block", "failed", REASON ],
+      shown.values_at("rule_id", "checker", "on_fail", "result", "reason")
+    attempts = shown.fetch("attempts")
+    assert_equal [ 1 ], attempts.map { |attempt| attempt.fetch("attempt_number") }
+    attempts.each do |attempt|
+      queued, started, finished = %w[queued_at started_at finished_at].map { |name| attempt.fetch(name) }
+      refute_nil queued, "queued"
+      refute_nil started, "started"
+      refute_nil finished, "finished"
+      assert_operator Time.iso8601(started), :>, Time.iso8601(queued), "queue time"
+      assert_operator Time.iso8601(finished), :>, Time.iso8601(started), "run time"
+    end
+    last = attempts.last
+    assert_in_delta Time.iso8601(last.fetch("started_at")) - Time.iso8601(last.fetch("queued_at")),
+      shown.fetch("queue_seconds"), 0.001
+    assert_in_delta Time.iso8601(last.fetch("finished_at")) - Time.iso8601(last.fetch("started_at")),
+      shown.fetch("run_seconds"), 0.001
+    assert_operator shown.fetch("queue_seconds"), :>=, 0.05
+    assert_operator shown.fetch("run_seconds"), :>=, 0.05
+
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup_seq)
+  end
+end
