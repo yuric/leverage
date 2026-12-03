@@ -69,7 +69,29 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     assert_select "dd", text: "40"
     assert_select "button", text: "Make private"
     assert_select "a", text: "Take down"
-    assert_select "a[href=?]", "https://#{HOST}", text: "Open"
+    assert_select "a[href=?]", "/hosting/gate?host=#{HOST}&return=%2F", text: "Open"
+    assert_select "a[href=?]", "https://#{HOST}", count: 0
+  end
+
+  # The page's Open is the profile's Open: through the account service's
+  # gate, so the admin confirms and the open is recorded (FR-182, FR-103)
+  # even for a shared app, which the app's host would admit unasked.
+  test "every Open from an app's page is confirmed and recorded" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(shared: true))
+    stub_admin(:get, "/admin/v1/hosts/#{HOST}", { app_id: APP_ID, account_id: @owner.id, host: HOST, state: "live" })
+    2.times do |opened|
+      get "/admin/apps/#{APP_ID}"
+      open = css_select("a").find { |link| link.text == "Open" }
+      assert_equal "/hosting/gate?host=#{HOST}&return=%2F", open["href"]
+      get open["href"]
+      assert_response :success
+      assert_equal opened, AdminChange.count, "a GET only asks"
+      form = css_select("form").find { |candidate| candidate["action"] == "/hosting/gate" }
+      post "/hosting/gate", params: form.css("input[name]").to_h { |input| [ input["name"], input["value"] ] }
+      assert_response :found
+      assert_equal HOST, URI(response.location).host
+    end
+    assert_equal [[@admin.id, @owner.id, "open_app"]] * 2, AdminChange.order(:id).pluck(:actor_id, :target_id, :field)
   end
 
   # FR-093 offers Make private on an app's page: a private live app too, where
