@@ -137,6 +137,24 @@ to require Docker Desktop.
 - The plain VM only proves startup. No release image was imported
   into it and no public workspace was launched.
 
+### Direct Apple Virtualization launch observation
+
+A separate developer probe booted a clone of the populated #177 disk
+with a small Swift launcher using Apple Virtualization.framework. The
+disk had been prepared in Lima. The launcher was ad-hoc signed with
+the virtualization entitlement, targeted macOS 14.0, and ran on macOS
+26.5.1 (25F80). The guest had no network interface or host mounts. The
+launch ran without a Lima or Docker command.
+
+The host received an authenticated HTTP 200 and the original synthetic
+task ID over a virtio socket. The guest reported all four workspace
+services active, the restricted database role for API and sweep, and
+17 events passing replay and audit. The full launcher run took 157.21 s.
+That is an elapsed rehearsal measurement, rather than time to an
+interactive board. The probe used development sign-in, an existing
+guest disk and no notarized release. It did not test macOS 14 hardware,
+hosted signup, or provisioning and updating a guest from the public app.
+
 ## Forced restart follow-up
 
 In a fresh disposable instance in the original isolated Lima home, the
