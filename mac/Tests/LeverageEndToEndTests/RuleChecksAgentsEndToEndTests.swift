@@ -140,7 +140,8 @@ struct ProviderRuleEndToEndTests {
         #expect(reviewerEvents.map(\.type) == [.seatCapabilitiesDeclared])
         let declaration = try #require(reviewerEvents.first)
         #expect(declaration.subjectID == reviewer && declaration.taskID == nil)
-        #expect(declaration.payload["capabilities"] == .array([]))
+        // A reviewer takes mentions under best-effort isolation (FR-131, ADR 0032), not recommendations.
+        #expect(declaration.payload["capabilities"] == .array([.string("mention")]))
     }
 }
 
