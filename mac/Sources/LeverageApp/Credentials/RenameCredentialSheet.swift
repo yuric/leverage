@@ -1,8 +1,10 @@
+import LeverageKit
 import SwiftUI
 
 struct RenameCredentialSheet: View {
     let model: CredentialsModel
     let id: UUID
+    let pending: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var failure: String?
@@ -10,8 +12,16 @@ struct RenameCredentialSheet: View {
 
     init(model: CredentialsModel, row: CredentialRow) {
         self.model = model
+        pending = false
         id = row.id
         _name = State(initialValue: row.name)
+    }
+
+    init(model: CredentialsModel, login: PendingLogin) {
+        self.model = model
+        pending = true
+        id = login.id
+        _name = State(initialValue: login.name)
     }
 
     var body: some View {
@@ -36,7 +46,7 @@ struct RenameCredentialSheet: View {
                 Button((isSaving ? CredentialsCopy.renaming : .rename).text) {
                     isSaving = true
                     Task {
-                        let error = await model.rename(id, to: name)
+                        let error = await model.rename(id, to: name, pending: pending)
                         isSaving = false
                         if let error { failure = error } else { dismiss() }
                     }

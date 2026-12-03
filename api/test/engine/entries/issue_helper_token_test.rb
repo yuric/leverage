@@ -56,7 +56,7 @@ class IssueHelperTokenTest < ActiveSupport::TestCase
     assert_equal digest, Helper.find(first.result.fetch("helper_id")).reload.token_hash
   end
 
-  test "it fails every unfinished request and deletes the row of an add still running" do
+  test "it fails every unfinished request and keeps an unfinished login recoverable" do
     added = @scenario.credential(provider: "codex")
     adding = @scenario.credential(provider: "claude", added: false)
     queued_add = queue_request("run_add_checks", credential: adding, params: { "provider" => "claude", "credential_kind" => "login" })
@@ -74,7 +74,7 @@ class IssueHelperTokenTest < ActiveSupport::TestCase
       assert_equal "failed", request.result.fetch("outcome")
     end
     assert_equal "finished", done.reload.state
-    assert_not Credential.exists?(adding.id), "the row of an add still running is deleted (IN-24)"
+    assert_nil adding.reload.last_verified_at
     assert Credential.exists?(added.id), "an added credential is never deleted"
     assert_not_nil outcome.result.fetch("helper_id")
   end

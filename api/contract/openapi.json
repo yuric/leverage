@@ -7515,7 +7515,17 @@
         "requestBody": {
           "required": false,
           "content": {
-            "application/json": {"schema": {"$ref": "#/components/schemas/BoundChoiceRequest"}}
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "binding": {"$ref": "#/components/schemas/SolutionBinding"},
+                  "pending_login": {"const": true}
+                },
+                "not": {"required": ["binding", "pending_login"]}
+              }
+            }
           }
         }
       }
@@ -7807,7 +7817,7 @@
       "get": {
         "operationId": "list_helper_credentials",
         "summary": "Lists the ids of the workspace's credentials.",
-        "description": "The helper reads it once at start-up, before its first get_helper_next. It answers the workspace the helper's token belongs to and the id of every credentials row of that workspace, an Add still running included. The helper deletes a Keychain item or accounts folder it marked with that workspace and whose id the list does not hold, and deletes nothing when the list is empty or the read fails (the owner's answer of 2026-12-03). It writes no event.",
+        "description": "The helper reads it once at start-up, before its first get_helper_next. It answers the workspace the helper's token belongs to and the id of every credentials row of that workspace, an Add still running included. The helper deletes a Keychain item or accounts folder it marked with that workspace and whose id the list does not hold, and skips this cleanup when the list is empty or the read fails. A successful read can also identify explicitly discarded login attempts whose workspace-marked folders the helper can finish removing, including when no credentials remain. It writes no event.",
         "tags": [
           "helper"
         ],
@@ -11395,8 +11405,8 @@
         "properties": {
           "capabilities": {
             "type": "array",
-            "items": {"type": "string", "enum": ["mention", "propose_solutions"]},
-            "maxItems": 2,
+            "items": {"type": "string", "enum": ["mention", "propose_solutions", "image_tool"]},
+            "maxItems": 3,
             "uniqueItems": true
           }
         },
@@ -12234,7 +12244,8 @@
               "snapshot_failed",
               "build_unavailable",
               "deploy_failed",
-              "app_change_failed"
+              "app_change_failed",
+              "no_image_tool"
             ]
           },
           "detail": {"anyOf": [{"type": "string"}, {"type": "null"}]},
@@ -19481,8 +19492,13 @@
       "AddCredentialRequest": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The owner supplies the credential id, which the helper keys the secret by. A pasted token goes to the helper and the Keychain on the Mac and is never part of this request. The row is inserted when this command runs, in state signed_out: until the helper reports every check passed it is not an added credential (list_credentials leaves it out, no seat can be given it, no event is written), and a failed add deletes it (milestone 2 plan IN-24). The masked label is made on the Mac. A login's model is one the catalog lists, or null for the tool's own default; the server stores what the request carries and fills in nothing. The Mac app sends the catalog's `default_model` where one is recorded, the working assumption of the PRD's open decision \"How a credential's model is set\". A token's model is one its provider's model catalog snapshot lists, and a token carries its per-run spend ceiling (FR-077, FR-082, ADR 0024 items 7 and 17). Effort is empty for every new credential. Strength rank is what Handoff uses.",
+        "description": "The owner supplies the credential id, which the helper keys the secret by. A pasted token goes to the helper and the Keychain on the Mac and is never part of this request. The row is inserted when this command runs, in state signed_out: until the helper reports every check passed it is not an added credential (list_credentials leaves it out, no seat can be given it, no event is written), and a failed token add deletes it. An unfinished login stays recoverable from pending_logins. Adding the same login name follows an outstanding request. The masked label is made on the Mac. A login's model is one the catalog lists, or null for the tool's own default; the server stores what the request carries and fills in nothing. The Mac app sends the catalog's `default_model` where one is recorded, the working assumption of the PRD's open decision \"How a credential's model is set\". A token's model is one its provider's model catalog snapshot lists, and a token carries its per-run spend ceiling (FR-077, FR-082, ADR 0024 items 7 and 17). Effort is empty for every new credential. Strength rank is what Handoff uses.",
         "properties": {
+          "retry_login_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Explicitly replace this unfinished login within the same workspace, provider and name. The replacement owns a separate helper settings folder."
+          },
           "credential_id": {
             "type": "string",
             "format": "uuid"
@@ -19617,6 +19633,10 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "pending_login": {
+            "type": "boolean",
+            "description": "When true, edit only a login that has never been verified."
+          },
           "name": {
             "type": "string",
             "minLength": 1,
@@ -19952,6 +19972,11 @@
         "additionalProperties": false,
         "description": "The workspace the helper's token belongs to, and the id of every credential it holds, in id order. Ids only: no name, kind, provider or secret.",
         "properties": {
+          "discarded_login_ids": {
+            "type": "array",
+            "description": "Login attempts explicitly removed or superseded in this workspace. The helper can finish deleting these attempts' own folders after an interrupted removal.",
+            "items": {"type": "string", "format": "uuid"}
+          },
           "workspace_id": {
             "type": "string",
             "format": "uuid"
@@ -20496,7 +20521,8 @@
               "snapshot_failed",
               "build_unavailable",
               "deploy_failed",
-              "app_change_failed"
+              "app_change_failed",
+              "no_image_tool"
             ]
           },
           "about_kind": {
@@ -20803,7 +20829,8 @@
               "credential_signed_out",
               "snapshot_failed",
               "build_unavailable",
-              "deploy_failed"
+              "deploy_failed",
+              "no_image_tool"
             ]
           },
           "rule_id": {
@@ -20899,7 +20926,8 @@
                 "credential_signed_out",
                 "snapshot_failed",
                 "build_unavailable",
-                "deploy_failed"
+                "deploy_failed",
+                "no_image_tool"
               ]
             }
           },
@@ -23584,6 +23612,55 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CredentialWithReading"
+            }
+          },
+          "pending_logins": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "provider": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "gemini",
+                    "grok"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "helper_request_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "checking",
+                      "waiting_for_install",
+                      "waiting_for_sign_in",
+                    "failed",
+                    "interrupted"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "provider",
+                "name",
+                "helper_request_id",
+                "state"
+              ]
             }
           },
           "as_of_seq": {
@@ -27683,7 +27760,8 @@
               "credential_signed_out",
               "snapshot_failed",
               "build_unavailable",
-              "deploy_failed"
+              "deploy_failed",
+              "no_image_tool"
             ]
           },
           "seconds": {
@@ -28006,7 +28084,8 @@
               "snapshot_failed",
               "build_unavailable",
               "deploy_failed",
-              "app_change_failed"
+              "app_change_failed",
+              "no_image_tool"
             ]
           },
           "opened": {

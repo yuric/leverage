@@ -44,6 +44,7 @@ final class CredentialsModel {
     var canVerifyAll: Bool { batch == nil && verifying.isEmpty && signingIn.isEmpty }
 
     private(set) var state: State = .loading
+    private(set) var pendingLogins: [PendingLogin] = []
     private(set) var rows: [CredentialRow] = []
     private(set) var verifying: Set<UUID> = []
     private(set) var signingIn: Set<UUID> = []
@@ -65,10 +66,10 @@ final class CredentialsModel {
     @ObservationIgnored private let locale: Locale
     @ObservationIgnored private var verifyKeys: [UUID: IdempotencyKey] = [:]
     @ObservationIgnored private var signInKeys: [UUID: IdempotencyKey] = [:]
-    @ObservationIgnored private var renameKeys: [UUID: (name: String, key: IdempotencyKey)] = [:]
+    @ObservationIgnored private var renameKeys: [UUID: (name: String, pending: Bool, key: IdempotencyKey)] = [:]
     @ObservationIgnored private var ceilingKeys: [UUID: (ceiling: String, key: IdempotencyKey)] = [:]
     @ObservationIgnored private let tables: ProviderTables
-    @ObservationIgnored private var removeKeys: [UUID: IdempotencyKey] = [:]
+    @ObservationIgnored private var removeKeys: [UUID: (pending: Bool, key: IdempotencyKey)] = [:]
     @ObservationIgnored private var batchKeys: [Batch: IdempotencyKey] = [:]
     @ObservationIgnored private var subscription: EventFeed.Subscription?
     @ObservationIgnored private var generation = 0
@@ -131,6 +132,7 @@ final class CredentialsModel {
         do {
             let list = try await api.credentials()
             guard mine == generation, !Task.isCancelled else { return }
+            pendingLogins = list.pendingLogins
             let at = now()
             rows = list.credentials.map {
                 CredentialRow($0, now: at, calendar: calendar, locale: locale, tables: tables)
@@ -156,23 +158,25 @@ final class CredentialsModel {
         }
     }
 
-    func rename(_ id: UUID, to draft: String) async -> String? {
+    func rename(_ id: UUID, to draft: String, pending: Bool = false) async -> String? {
         let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return CredentialsCopy.nameRequired.text }
-        guard rows.contains(where: { $0.id == id }), !removing.contains(id) else {
+        let present = pending ? pendingLogins.contains { $0.id == id } : rows.contains { $0.id == id }
+        guard present, !removing.contains(id) else {
+            if pending, !present { return await finishStaleRename(id) }
             return ShellCopy.transportNotFound.text
         }
         guard renaming.insert(id).inserted else { return CredentialsCopy.renaming.text }
         defer { renaming.remove(id) }
         let key: IdempotencyKey
-        if let previous = renameKeys[id], previous.name == name {
+        if let previous = renameKeys[id], previous.name == name, previous.pending == pending {
             key = previous.key
         } else {
             key = IdempotencyKey()
         }
-        renameKeys[id] = (name, key)
+        renameKeys[id] = (name, pending, key)
         do {
-            let outcome = try await api.renameCredential(credentialID: id, RenameCredentialRequest(name: name), key: key)
+            let outcome = try await api.renameCredential(credentialID: id, RenameCredentialRequest(name: name, pendingLogin: pending ? true : nil), key: key)
             _ = try outcome.completedResult()
             renameKeys[id] = nil
             await load()
@@ -181,8 +185,20 @@ final class CredentialsModel {
             return ShellCopy.somethingWentWrong.text
         } catch {
             if CommandKey.wasAnswered(error) { renameKeys[id] = nil }
+            if pending, let transport = error as? TransportError, transport.code == .notFound {
+                return await finishStaleRename(id)
+            }
             return ShellCopy.sentence(for: error).text
         }
+    }
+
+    private func finishStaleRename(_ id: UUID) async -> String? {
+        await load()
+        guard state == .loaded, !pendingLogins.contains(where: { $0.id == id }) else {
+            return ShellCopy.transportNotFound.text
+        }
+        actionFailure = rows.contains { $0.id == id } ? CredentialsCopy.connectedBeforeEdit.text : ShellCopy.transportNotFound.text
+        return nil
     }
 
     /// Change spend ceiling, on a token that carries out work: sends the
@@ -231,26 +247,45 @@ final class CredentialsModel {
     func cancelRemoval() { pendingRemoval = nil }
 
     /// The destructive action of the confirmation dialog.
-    func remove(_ id: UUID) async {
+    func remove(_ id: UUID, pending: Bool = false) async {
         pendingRemoval = nil
-        guard let row = rows.first(where: { $0.id == id }), !renaming.contains(id),
+        let name = pending ? pendingLogins.first { $0.id == id }?.name : rows.first { $0.id == id }?.name
+        guard let name, !renaming.contains(id),
               removing.insert(id).inserted else { return }
         defer { removing.remove(id) }
         failures[id] = nil
         actionFailure = nil
-        let key = removeKeys[id] ?? IdempotencyKey()
-        removeKeys[id] = key
+        let key: IdempotencyKey
+        if let previous = removeKeys[id], previous.pending == pending {
+            key = previous.key
+        } else {
+            key = IdempotencyKey()
+        }
+        removeKeys[id] = (pending, key)
         do {
-            let outcome = try await api.removeCredential(credentialID: id, key: key)
+            let outcome = pending ? try await api.removePendingLogin(credentialID: id, key: key)
+                : try await api.removeCredential(credentialID: id, key: key)
             _ = try outcome.completedResult()
         } catch is CancellationError {
             return
         } catch {
             if CommandKey.wasAnswered(error) { removeKeys[id] = nil }
+            let line: String
             if case LeverageClientError.refused(let refusal) = error, refusal.code == .credentialInUse {
-                failures[id] = CredentialsCopy.inUse.filled(["name": row.name])
+                line = CredentialsCopy.inUse.filled(["name": name])
             } else {
-                failures[id] = ShellCopy.sentence(for: error).text
+                line = ShellCopy.sentence(for: error).text
+            }
+            if pending {
+                await load()
+                if let transport = error as? TransportError, transport.code == .notFound,
+                   state == .loaded, rows.contains(where: { $0.id == id }) {
+                    actionFailure = CredentialsCopy.connectedBeforeRemove.text
+                } else {
+                    actionFailure = line
+                }
+            } else {
+                failures[id] = line
             }
             return
         }
@@ -261,11 +296,11 @@ final class CredentialsModel {
     /// Resolve a lost Remove response after the list shows the row is gone.
     /// The owner's command record confirms that this app should send forget.
     private func recoverRemovals() async {
-        let visible = Set(rows.map(\.id))
-        for (id, key) in removeKeys where !visible.contains(id) && removing.insert(id).inserted {
+        let visible = Set(rows.map(\.id) + pendingLogins.map(\.id))
+        for (id, removal) in removeKeys where !visible.contains(id) && removing.insert(id).inserted {
             defer { removing.remove(id) }
             do {
-                let outcome = try await api.command(key: key)
+                let outcome = try await api.command(key: removal.key)
                 _ = try outcome.completedResult()
                 await finishRemoval(id)
             } catch is CancellationError {
@@ -284,6 +319,7 @@ final class CredentialsModel {
         // A read already underway may have seen the row just before removal.
         generation += 1
         rows.removeAll { $0.id == id }
+        pendingLogins.removeAll { $0.id == id }
         do {
             try await helper.send(.forget(credentialID: id))
         } catch {

@@ -612,6 +612,10 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
             .renameCredential(credentialID, request, key)
     }
 
+    public func removePendingLogin(credentialID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.removeCredential, Self.id(credentialID), key: key, body: ["pending_login": true]).removeCredential(credentialID, key)
+    }
+
     public func removeCredential(credentialID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(.removeCredential, Self.id(credentialID), key: key).removeCredential(credentialID, key)
     }

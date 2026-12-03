@@ -239,6 +239,40 @@ struct SetupAssistantModelTests {
         #expect(Fixtures.calls(rig.owner, .addCredential).count == 2)
     }
 
+    @Test("a same-name Add follows the existing sign-in until the owner explicitly retries")
+    func supersedeAdoptedLogin() async throws {
+        let rig = await AssistantRig.make()
+        let existing = UUID(), oldCheck = UUID(), replacement = helperRequestID
+        let waiting = Fixtures.request(oldCheck, state: .pickedUp,
+                                       progress: [Fixtures.progress(.signedIn, .waitingForSignIn)])
+        let done = passing()
+        rig.owner.script {
+            $0.addCredential = { body, key in
+                let result = body.retryLoginID == nil
+                    ? AddCredentialResult(credentialID: existing, helperRequestID: oldCheck)
+                    : AddCredentialResult(credentialID: body.credentialID, helperRequestID: replacement)
+                return .completed(result, key: key.value, command: .addCredential)
+            }
+            $0.helperRequest = { id, _, _ in id == oldCheck ? waiting : done }
+        }
+        rig.model.next()
+        rig.model.pick(.claude)
+        let attempt = try #require(rig.model.attempt)
+        attempt.name = "Personal"
+        let follower = Task { await rig.model.signIn() }
+        defer { attempt.cancel() }
+        try #require(await ShellFixtures.eventually { attempt.signInNote != nil })
+        #expect(Fixtures.calls(rig.owner, .addCredential).count == 1)
+        try #require(attempt.canRetry)
+        #expect(!attempt.canResumeLogin)
+        await rig.model.retry()
+        await follower.value
+        let calls = Fixtures.calls(rig.owner, .addCredential)
+        try #require(calls.count == 2)
+        #expect(calls[1].body?["retry_login_id"] == .string(existing.contractString))
+        #expect(attempt.step == .done)
+    }
+
     @Test("Cancel while the checks run goes back to the tiles, and a new pick starts a new attempt")
     func cancelSignIn() async {
         let rig = await AssistantRig.make()

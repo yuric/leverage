@@ -68,6 +68,7 @@ module Leverage
           close_incomplete(ctx)
           change_contract(ctx, state: "ready")
           ctx.emit("task.ready", task: @task, payload: { wait_cause: Candidates.wait_cause(@task, ctx.at) })
+          ImageTool.hold_if_missing(ctx, @task)
           @result = nil
         end
 

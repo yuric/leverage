@@ -64,6 +64,23 @@ class NeedsYouTest < Minitest::Test
     assert_equal "login", item("account_signed_out")["credential_kind"]
   end
 
+  # FR-038 ("Hold until one connects"): a picture prompt with no image tool
+  # waits in Blocked under no_image_tool, which Complete contract opens and a
+  # declaration of image_tool, turning on a seat that declared it, or Cancel,
+  # closes.
+  def test_a_picture_prompt_waits_for_an_image_tool
+    hold = registry["hold_reasons"].find { |entry| entry["reason"] == "no_image_tool" }
+    refute_nil hold, "no hold reason no_image_tool"
+    assert_equal [ "no_lease", true, "wait_owner", "no_image_tool" ], hold.values_at("lease_clock", "in_blocked", "step", "needs_you_item")
+    assert_equal [ %w[open_agents] + [ nil ], %w[cancel cancel_task], %w[other add_task_comment] ],
+      item("no_image_tool")["choices"].map { |choice| choice.values_at("choice", "operation_id") }
+    assert_includes Leverage::Contract.list("seat_capabilities"), "image_tool"
+    rows = Leverage::Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
+    assert_equal %w[complete_contract], rows.select { |row| row["holds_opened"].include?("no_image_tool") }.map { |row| row["command"] }.uniq
+    assert_equal %w[cancel change_seat declare_capabilities],
+      rows.select { |row| row["holds_closed"].include?("no_image_tool") }.map { |row| row["command"] }.uniq.sort
+  end
+
   def test_choices_are_registered_and_name_an_owner_call
     items.each do |entry|
       choices = entry["choices"].map { |choice| choice["choice"] }
@@ -71,7 +88,7 @@ class NeedsYouTest < Minitest::Test
       entry["choices"].each do |choice|
         assert_includes Leverage::Contract.list("inbox_choices"), choice["choice"], entry["item"]
         if choice["choice"] == "open_agents"
-          assert_includes %w[agent_restart_failed reclaimed_task_waiting], entry["item"]
+          assert_includes %w[agent_restart_failed reclaimed_task_waiting no_image_tool], entry["item"]
           assert_nil choice["operation_id"]
         elsif choice["choice"] == "open_task"
           assert_includes %w[reclaimed_task_waiting app_change_failed], entry["item"]

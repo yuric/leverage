@@ -259,13 +259,13 @@ final class SetupAssistantModel {
     /// the tiles again for a login that is already there. A later read, on the
     /// next batch of events, settles it.
     private func settle(_ finished: AddCredentialModel) async {
-        guard finished.step == .done else { return }
+        guard finished.step == .done, let loginID = finished.currentLoginID else { return }
         for _ in 0..<3 {
             await setup.load()
-            if facts.credentials.contains(where: { $0.id == finished.credentialID }) { break }
+            if facts.credentials.contains(where: { $0.id == loginID }) { break }
             try? await Task.sleep(for: .milliseconds(300))
         }
-        guard attempt === finished, facts.credentials.contains(where: { $0.id == finished.credentialID }) else { return }
+        guard attempt === finished, facts.credentials.contains(where: { $0.id == loginID }) else { return }
         attempt = nil
         showsOneSubscription = false
     }

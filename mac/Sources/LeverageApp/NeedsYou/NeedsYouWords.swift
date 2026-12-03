@@ -183,6 +183,8 @@ enum NeedsYouWords {
         case .snapshotFailed, .buildUnavailable, .deployFailed: true
         // A Share or Remove app the helper could not make (FR-187).
         case .appChangeFailed: true
+        // A picture prompt waiting for an agent with an image tool (FR-038).
+        case .noImageTool: true
         }
     }
 
@@ -248,6 +250,7 @@ enum NeedsYouWords {
         case .tokenStopped: return NeedsYouCopy.tokenStoppedHeading.filled(["account": account])
         case .snapshotFailed, .buildUnavailable, .deployFailed: return settledHeading(kind: item.kind)
         case .appChangeFailed: return NeedsYouCopy.appChangeFailedHeading.text
+        case .noImageTool: return NeedsYouCopy.noImageToolHeading.text
         case .questionPassedOn:
             let page = names.page(for: item)
             let agent = agentName(question(in: item, page: page)?.askingSeatID, page: page, names: names)
@@ -302,6 +305,7 @@ enum NeedsYouWords {
             return hostedBody(for: item, task: task)
         case .appChangeFailed:
             return appChangeBody(for: item, task: task)
+        case .noImageTool: return NeedsYouCopy.noImageToolBody.filled(["task": task])
         case .reclaimedTaskWaiting:
             let seat = item.facts["seat_id"]?.stringValue.flatMap(UUID.init(uuidString:))
             let agent = agentName(seat, page: names.page(for: item), names: names)
@@ -394,7 +398,8 @@ enum NeedsYouWords {
                 return button(.completeContract, .completeContract)
             case .draftContract where kind == .agentTaskIncomplete:
                 return button(.draftContract, .draftContract)
-            case .cancel where [.pastRoundLimit, .refusedForEveryAgent, .checkPastRerunLimit, .agentTaskIncomplete].contains(kind):
+            case .cancel where [.pastRoundLimit, .refusedForEveryAgent, .checkPastRerunLimit, .agentTaskIncomplete, .noImageTool]
+                .contains(kind):
                 return NeedsYouButton(action: .cancelTask, label: NeedsYouCopy.cancelTask.text)
             case .overrideOnce where [.refusedForEveryAgent, .checkPastRerunLimit, .checkCouldNotRun].contains(kind):
                 return NeedsYouButton(action: .letThroughOnce, label: NeedsYouCopy.letThroughOnce.text)
@@ -406,7 +411,7 @@ enum NeedsYouWords {
                 return NeedsYouButton(action: .connectAgent, label: NeedsYouCopy.connectAgent.text)
             case .start where kind == .agentRestartFailed && item.aboutKind == .seat:
                 return NeedsYouButton(action: .startAgent, label: AgentsCopy.start.text)
-            case .openAgents where kind == .agentRestartFailed:
+            case .openAgents where kind == .agentRestartFailed || kind == .noImageTool:
                 return button(.openAgents, .openAgents)
             // On a failed teardown, Try again asks for it again (FR-180, FR-187).
             case .tryAgain where isHosted(kind) || kind == .appChangeFailed:
@@ -658,6 +663,7 @@ enum NeedsYouWords {
         case .buildUnavailable: NeedsYouCopy.buildUnavailableHeading.text
         case .deployFailed: NeedsYouCopy.deployFailedHeading.text
         case .appChangeFailed: NeedsYouCopy.appChangeFailedHeading.text
+        case .noImageTool: NeedsYouCopy.noImageToolHeading.text
         case .questionPassedOn: NeedsYouCopy.kindQuestion.text
         case .approval: NeedsYouCopy.kindApproval.text
         case .stoppedAction: NeedsYouCopy.kindStopped.text
