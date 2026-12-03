@@ -582,7 +582,13 @@ otherwise the runtime is reconsidered.
   under 30 seconds.
 - [ ] 2. One wake after more than 24 hours paused. Pass: under 30 seconds.
 - [ ] 3. The cluster pauses within 10 minutes of the last request while
-  the functions are still warm. Record the minutes.
+  the functions are still warm, with the scheduled database guard
+  enabled: the guard runs each minute and, while the cluster is awake,
+  makes up to four passes through the Data API in each invocation
+  (`Jobs#database_guard`), which may itself keep the cluster awake.
+  Record the minutes, and over the same period the guard's `Invocations`
+  and the cluster's `ServerlessDatabaseCapacity`, so that a pause is never
+  recorded without the guard's own traffic.
 - [ ] 4. `CREATE ROLE` with a SCRAM verifier, `CREATE DATABASE`, `REVOKE`,
   `ALTER ROLE … SET` and `pg_database_size` run through the Data API.
   Record which settings the login can override.
