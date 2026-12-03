@@ -38,7 +38,7 @@ while i < len(args):
 output = named.get("--output", "json")
 query = named.get("--query", "")
 key = " ".join(words[:2])
-for option in ("--stack-name", "--role-name", "--policy-name", "--function-name"):
+for option in ("--stack-name", "--role-name", "--policy-name", "--function-name", "--budget-name"):
     if option in named:
         key += " " + named[option]
 match = re.search(r"Key=='(\w+)'", query)
@@ -61,6 +61,20 @@ if output == "text":
 else:
     print(json.dumps(value))
 '''
+
+def alert(dollars):
+    return {"NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN", "Threshold": float(dollars),
+            "ThresholdType": "ABSOLUTE_VALUE", "NotificationState": "OK"}
+
+
+# The owner's alerts (HA-21): $100, every $40 through $780, then $800, in
+# budgets of at most five.
+OWNERS_ALERTS = [100 + 40 * step for step in range(18)] + [800]
+ALERT_BUDGETS = {
+    f"budgets describe-notifications-for-budget leverage-hosting-alerts-{n + 1}":
+        [alert(dollars) for dollars in OWNERS_ALERTS[n * 5:(n + 1) * 5]]
+    for n in range(4)
+}
 
 APP_DENY = {"Version": "2012-10-17", "Statement": [
     {"Effect": "Deny", "Action": "*", "Resource": "*",
@@ -100,6 +114,10 @@ HEALTHY = {
         {"ParameterName": "rds.allowed_extensions", "ParameterValue": "plpgsql,pgcrypto,citext,uuid-ossp"}],
     "budgets describe-budgets": [
         {"BudgetName": "leverage-hosting-monthly", "TimeUnit": "MONTHLY", "BudgetLimit": {"Amount": "800.0", "Unit": "USD"}}],
+    "budgets describe-notifications-for-budget leverage-hosting-monthly": [
+        {"NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN", "Threshold": 100.0,
+         "ThresholdType": "PERCENTAGE", "NotificationState": "OK"}],
+    **ALERT_BUDGETS,
     "lambda get-function-concurrency leverage-hosting-router": {"ReservedConcurrentExecutions": 50},
     "lambda get-function-concurrency leverage-hosting-control": {"ReservedConcurrentExecutions": 10},
     "iam list-role-policies leverage-hosting": ["records"],
@@ -163,6 +181,42 @@ class CheckGuardrailsTest(unittest.TestCase):
         result = self.run_script({"cloudformation describe-stacks leverage-hosting-alarms MonthlyBudget": None})
         self.assertNotEqual(0, result.returncode)
         self.assertNotIn("Every guardrail holds.", result.stdout)
+
+    def test_a_healthy_account_has_the_owners_nineteen_alerts(self):
+        result = self.run_script({})
+        self.assertIn("ok    the spend alerts are the owner's 19: $100, every $40 through $780, $800", result.stdout)
+        self.assertIn("ok    the stop budget publishes once, at all of MonthlyBudget spent", result.stdout)
+
+    def test_a_missing_or_moved_alert_fails(self):
+        missing = copy.deepcopy(ALERT_BUDGETS)
+        key = "budgets describe-notifications-for-budget leverage-hosting-alerts-2"
+        missing[key] = missing[key][:-1]
+        moved = copy.deepcopy(ALERT_BUDGETS)
+        moved[key][0]["Threshold"] = 310.0
+        percent = copy.deepcopy(ALERT_BUDGETS)
+        percent[key][0]["ThresholdType"] = "PERCENTAGE"
+        for changes in (missing, moved, percent):
+            result = self.run_script(changes)
+            self.assertEqual(1, result.returncode)
+            self.assertIn("FAIL  the spend alerts are the owner's 19", result.stderr)
+
+    def test_an_alert_beyond_the_bar_or_a_forecast_fails(self):
+        key = "budgets describe-notifications-for-budget leverage-hosting-alerts-4"
+        beyond = copy.deepcopy(ALERT_BUDGETS)
+        beyond[key].append(alert(840))
+        forecast = copy.deepcopy(ALERT_BUDGETS)
+        forecast[key][0]["NotificationType"] = "FORECASTED"
+        for changes in (beyond, forecast):
+            result = self.run_script(changes)
+            self.assertEqual(1, result.returncode)
+            self.assertIn("FAIL  the spend alerts are the owner's 19", result.stderr)
+
+    def test_a_stop_budget_with_other_notifications_fails(self):
+        result = self.run_script({"budgets describe-notifications-for-budget leverage-hosting-monthly": [
+            {"NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN", "Threshold": 50.0,
+             "ThresholdType": "PERCENTAGE"}]})
+        self.assertEqual(1, result.returncode)
+        self.assertIn("FAIL  the stop budget publishes once", result.stderr)
 
     def test_the_template_default_is_the_owners_bar(self):
         lines = (HERE / "alarms.yaml").read_text().splitlines()

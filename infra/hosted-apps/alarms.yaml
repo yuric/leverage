@@ -1,19 +1,38 @@
 AWSTemplateFormatVersion: '2010-09-09'
+# Fn::ForEach makes one email subscription per spend alert recipient; the
+# stack is deployed with CAPABILITY_AUTO_EXPAND (README, step 9).
+Transform: AWS::LanguageExtensions
 Description: >-
-  Hosted apps alarms (ADR 0030): the month's cost budget, the cluster staying
+  Hosted apps alarms (ADR 0030): the bar's stop of new apps, the owner's 19
+  spend alerts to several recipients by email and SMS, the cluster staying
   awake, hosting function errors, slow routing, Lambda concurrency near the
-  quota and DynamoDB throttling on the tables and their indexes, sent to one
-  email topic encrypted with a key of its own, and the budget's emails.
+  quota and DynamoDB throttling on the tables and their indexes, sent to
+  email topics encrypted with a key of their own.
 Parameters:
   AlarmEmail:
     Type: String
     AllowedPattern: '[^@\s]+@[^@\s]+'
-    Description: Where alarms and budget alerts go. The address must confirm the alarm subscription.
+    Description: Where the operational alarms go. The address must confirm the alarm subscription.
+  AlertEmails:
+    Type: CommaDelimitedList
+    Description: The spend alerts' email recipients, comma separated (HA-21). Each address must confirm its subscription.
+  SmsForwarderUrl:
+    Type: String
+    Default: ''
+    NoEcho: true
+    AllowedPattern: '^(https://\S+)?$'
+    Description: >-
+      The HTTPS address of the owner's SMS forwarder, which confirms its
+      subscription and texts each spend alert to the numbers it holds. Empty
+      sends no SMS.
   MonthlyBudget:
     Type: Number
     Default: 800
     MinValue: 1
-    Description: The apps account's monthly cost budget in US dollars (gate 1). The owner set it to 800 on 2026-12-02 (HA-21).
+    Description: >-
+      The apps account's cost bar in US dollars (HA-21), set by the owner to
+      800 on 2026-12-02. At all of it spent new apps and new deploys stop; live
+      apps keep serving, so it is not a ceiling on spend.
   ConcurrencyThreshold:
     Type: Number
     Default: 1980
@@ -27,6 +46,8 @@ Rules:
     Assertions:
       - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
         AssertDescription: Hosted apps run in us-east-1 only.
+Conditions:
+  HasSmsForwarder: !Not [!Equals [!Ref SmsForwarderUrl, '']]
 Resources:
   # The AWS managed SNS key lets no service principal use it, so CloudWatch
   # could not publish to the topic; this key lets CloudWatch in this account.
@@ -51,6 +72,13 @@ Resources:
             Resource: '*'
             Condition:
               StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+          - Sid: BudgetsPublishSpendAlerts
+            Effect: Allow
+            Principal: {Service: budgets.amazonaws.com}
+            Action: [kms:Decrypt, kms:GenerateDataKey*]
+            Resource: '*'
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
   TopicKeyAlias:
     Type: AWS::KMS::Alias
     Properties:
@@ -64,13 +92,124 @@ Resources:
   Email:
     Type: AWS::SNS::Subscription
     Properties: {TopicArn: !Ref Topic, Protocol: email, Endpoint: !Ref AlarmEmail}
-  # The apps account's cost ceiling (gate 1): an email at half, at 80
-  # percent and at all of the month's budget spent, and when the month is
-  # forecast to pass it. At all of it spent the budget also publishes to the
-  # service stack's budget stop topic, whose function sets the router's and
-  # the control API's reserved concurrency to 0 (README, Budget stop).
-  # Budgets reads spend a few times a day, so the stop comes after the
-  # budget is passed, not at it.
+  # The spend alerts (HA-21), the owner's decision of 2026-12-03: one at
+  # $100, then one every $40 through $780, then one at $800, 19 in all, and
+  # none beyond $800. Each publishes to this topic, which emails every
+  # AlertEmails address and, when SmsForwarderUrl is set, posts to the
+  # owner's SMS forwarder (README, Budget stop). Only AWS Budgets of this
+  # account may publish to it.
+  SpendAlerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: leverage-hosting-spend-alerts
+      KmsMasterKeyId: !GetAtt TopicKey.Arn
+  SpendAlertsPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref SpendAlerts]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: BudgetsPublish
+            Effect: Allow
+            Principal: {Service: budgets.amazonaws.com}
+            Action: sns:Publish
+            Resource: !Ref SpendAlerts
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+  Fn::ForEach::AlertEmail:
+    - Address
+    - !Ref AlertEmails
+    - 'AlertEmail&{Address}':
+        Type: AWS::SNS::Subscription
+        Properties: {TopicArn: !Ref SpendAlerts, Protocol: email, Endpoint: !Ref Address}
+  SmsForwarder:
+    Type: AWS::SNS::Subscription
+    Condition: HasSmsForwarder
+    Properties: {TopicArn: !Ref SpendAlerts, Protocol: https, Endpoint: !Ref SmsForwarderUrl}
+  # AWS Budgets' FAQ allows five alerts a budget, so the 19 are in four
+  # budgets. Each budget's limit is the bar; the alerts are in dollars.
+  # Budgets reads spend a few times a day, so an alert comes after its
+  # figure is passed, possibly by hours.
+  Alerts1:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: leverage-hosting-alerts-1
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: !Ref MonthlyBudget, Unit: USD}
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 140, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 180, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 220, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 260, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+  Alerts2:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: leverage-hosting-alerts-2
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: !Ref MonthlyBudget, Unit: USD}
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 300, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 340, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 380, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 420, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 460, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+  Alerts3:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: leverage-hosting-alerts-3
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: !Ref MonthlyBudget, Unit: USD}
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 500, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 540, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 580, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 620, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 660, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+  Alerts4:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: leverage-hosting-alerts-4
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: !Ref MonthlyBudget, Unit: USD}
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 700, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 740, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 780, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 800, ThresholdType: ABSOLUTE_VALUE}
+          Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]
+  # The bar's stop (gate 1, HA-13): "Stop new apps only". At all of the
+  # month's budget spent this budget publishes to the service stack's budget
+  # stop topic, whose function records the stop; the control API then
+  # refuses new apps and new deploys. Live apps keep serving and spend can
+  # pass the bar. People hear of the bar from the $800 alert above.
   MonthlyCost:
     Type: AWS::Budgets::Budget
     Properties:
@@ -80,16 +219,8 @@ Resources:
         TimeUnit: MONTHLY
         BudgetLimit: {Amount: !Ref MonthlyBudget, Unit: USD}
       NotificationsWithSubscribers:
-        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50, ThresholdType: PERCENTAGE}
-          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlarmEmail}]
-        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE}
-          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlarmEmail}]
         - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE}
-          Subscribers:
-            - {SubscriptionType: EMAIL, Address: !Ref AlarmEmail}
-            - {SubscriptionType: SNS, Address: !ImportValue LeverageHostingBudgetStopTopic}
-        - Notification: {NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE}
-          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref AlarmEmail}]
+          Subscribers: [{SubscriptionType: SNS, Address: !ImportValue LeverageHostingBudgetStopTopic}]
   # A paused cluster reports 0; awake it is at 0.5 ACU at least. An hourly
   # average at 0.5 or more for 3 hours running means something kept it
   # awake (gate 1); the database stack caps it at 2 ACU.
@@ -182,13 +313,14 @@ Resources:
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
-  # The budget's stop ran: the router and the control API are at 0
-  # reserved concurrency until restored (README, Budget stop).
+  # The budget's stop ran: new apps and new deploys are refused until the
+  # owner removes the stop record (README, Budget stop). Live apps keep
+  # serving and billing.
   BudgetStopped:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: leverage-hosting-budget-stopped
-      AlarmDescription: The month's budget was spent; every app and the control API are stopped until restored.
+      AlarmDescription: The bar was reached; new apps and new deploys are refused until the stop record is removed. Live apps keep serving and billing.
       Namespace: AWS/Lambda
       MetricName: Invocations
       Dimensions: [{Name: FunctionName, Value: leverage-hosting-budget-stop}]
@@ -203,7 +335,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: leverage-hosting-budget-stop-errors
-      AlarmDescription: The budget's stop failed; stop the router and the control API by hand.
+      AlarmDescription: The budget's stop failed to record itself; write the stop record by hand (README, Budget stop).
       Namespace: AWS/Lambda
       MetricName: Errors
       Dimensions: [{Name: FunctionName, Value: leverage-hosting-budget-stop}]

@@ -112,6 +112,15 @@ class RouterTest < Minitest::Test
     assert_equal 302, @w.visit("GET", @host, "/", headers: PAGE, cookies: [cookie]).status, "expired after 12 hours"
   end
 
+  # HA-13: at the $800 bar live apps keep serving ("Stop new apps only").
+  def test_a_live_app_keeps_serving_after_the_budget_stop
+    share(true)
+    Hosting::Jobs.new(@w.deps).budget_stop
+    @w.time += 61
+    response = @w.visit("GET", @host, "/", headers: PAGE)
+    assert_equal [200, "hello"], [response.status, response.body]
+  end
+
   # HA-14, HA-15: Share lets anyone in; turning it off takes effect within
   # a minute.
   def test_share_on_and_off_within_a_minute

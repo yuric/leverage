@@ -72,9 +72,9 @@ module Hosting
     end
 
     # The budget's SNS topic, which only AWS Budgets may publish to, calls
-    # this at all of the month spent (gate 1).
+    # this at all of the month spent (gate 1): new apps and new deploys stop.
     def budget_stop(event:, context:)
-      { "stopped" => Jobs.new(deps).budget_stop(ENV.fetch("STOP_FUNCTION_NAMES").split(",")) }
+      { "new_apps_stopped" => Jobs.new(deps).budget_stop }
     end
 
     # Clients are made only for what the function's environment names. A
