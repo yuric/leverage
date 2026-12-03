@@ -35,7 +35,7 @@ struct SubscriptionContent: View {
         .sheet(isPresented: Binding(get: { model.sheet != nil }, set: { if !$0 { model.dismiss() } })) {
             SubscriptionSheet(model: model, email: email)
         }
-        .task { await model.loadPlans() }
+        .task { await model.loadOnOpen() }
         .task(id: isWaiting) {
             if isWaiting { await model.waitForPayment() }
         }
@@ -135,7 +135,8 @@ struct SubscriptionPlanCards: View {
                     .foregroundStyle(Tokens.Palette.text2)
             }
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(details.includes, id: \.self) { bullet($0) }
+                // The feature lines, then the plan's own (FR-191).
+                ForEach(Array(details.cardLines.enumerated()), id: \.offset) { bullet($0.element) }
                 if !details.support.isEmpty { bullet(details.support) }
             }
             .frame(maxHeight: .infinity, alignment: .top)

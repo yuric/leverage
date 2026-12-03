@@ -120,16 +120,14 @@ class AdminChangeTest < ActiveSupport::TestCase
     assert_equal %w[delete lock unlock], AdminChange.order(:field).pluck(:field)
   end
 
-  test "setting changes take a positive whole number, are audited and reject stale authorization" do
-    assert_equal 1, Setting.live_apps_per_account
-    ["", "0", "-1", "1.5", "3extra", "999999999999999999999"].each do |input|
-      assert_raises(ActiveRecord::RecordInvalid) { Setting.set_live_apps_per_account!(@session, input) }
+  test "plan feature fields are recorded as feature_<feature>@<plan key> and no other shape is" do
+    %w[feature_agents@plus feature_hosted_apps@none feature_api_tokens@pro feature_imaginarium@a_1].each do |field|
+      assert AdminChange.new(actor_id: @actor.id, field: field).valid?, "#{field} should be valid"
     end
-    Setting.set_live_apps_per_account!(@session, "3")
-    assert_equal 3, Setting.live_apps_per_account
-    assert_equal [@actor.id, nil, "live_apps_per_account"], AdminChange.pluck(:actor_id, :target_id, :field).sole
-    @session.destroy!
-    assert_raises(AdminChange::Forbidden) { Setting.set_live_apps_per_account!(@session, "4") }
-    assert_equal 3, Setting.live_apps_per_account
+    %w[feature_agents feature_agents@ feature_nothing@plus feature_agents@Plus feature_agents@p feature_agents@plus@none
+      feature_agents@plus\n].each do |field|
+      refute AdminChange.new(actor_id: @actor.id, field: field).valid?, "#{field.inspect} should be refused"
+    end
+    assert AdminChange.new(actor_id: @actor.id, field: "live_apps_per_account").valid?, "recorded rows stay valid"
   end
 end

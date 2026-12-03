@@ -56,12 +56,12 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
 
 /// `SubscriptionPlansStoring` on one small JSON file beside
 /// `subscription.json`, mode 0600: the plan list the subscription service
-/// last answered with, written in the service's own shape. It holds nothing
-/// private, and it is kept outside the event log.
+/// last answered with, its features and No subscription's settings included
+/// (FR-191), written in the service's own shape. A file kept before plan
+/// features, with `plans` alone, still reads. It holds nothing private, and
+/// it is kept outside the event log.
 public final class SubscriptionPlansStore: SubscriptionPlansStoring, @unchecked Sendable {
     public static let fileName = "subscription-plans.json"
-
-    private struct Document: Codable { let plans: [SubscriptionPlanDetails] }
 
     private let folder: URL
     private let file: URL
@@ -74,25 +74,23 @@ public final class SubscriptionPlansStore: SubscriptionPlansStoring, @unchecked 
     }
 
     /// The stored list; nil when the file is missing or cannot be read.
-    public func load() -> [SubscriptionPlanDetails]? {
+    public func load() -> SubscriptionPlanList? {
         lock.withLock {
-            guard let data = FileManager.default.contents(atPath: file.path),
-                  let document = try? JSONDecoder().decode(Document.self, from: data)
-            else { return nil }
-            return document.plans
+            guard let data = FileManager.default.contents(atPath: file.path) else { return nil }
+            return try? JSONDecoder().decode(SubscriptionPlanList.self, from: data)
         }
     }
 
     /// Writes the list beside its place and moves it in, so a failed write
     /// keeps the list that was there.
-    public func save(_ plans: [SubscriptionPlanDetails]) throws {
+    public func save(_ plans: SubscriptionPlanList) throws {
         try lock.withLock {
             do {
                 try FileManager.default.createDirectory(
                     at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.sortedKeys]
-                try encoder.encode(Document(plans: plans)).write(to: file, options: .atomic)
+                try encoder.encode(plans).write(to: file, options: .atomic)
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
             } catch {
                 throw SubscriptionStoreError.writeFailed(path: file.path)

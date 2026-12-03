@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_000003) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_000004) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -118,6 +118,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000003) do
     t.index ["account_id", "kind"], name: "index_hosting_requests_on_account_id_and_kind", unique: true
     t.index ["available_at"], name: "index_hosting_requests_on_available_at"
     t.check_constraint "kind::text = 'state'::text AND (state::text = ANY (ARRAY['active'::character varying, 'disabled'::character varying]::text[])) AND version > 0 OR kind::text = 'teardown'::text AND state IS NULL AND version IS NULL", name: "valid_hosting_request"
+  end
+
+  create_table "plan_features", force: :cascade do |t|
+    t.string "plan_key"
+    t.string "feature", null: false
+    t.boolean "enabled", default: true, null: false
+    t.integer "max_count"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["feature"], name: "index_plan_features_on_feature_without_plan", unique: true, where: "(plan_key IS NULL)"
+    t.index ["plan_key", "feature"], name: "index_plan_features_on_plan_and_feature", unique: true, where: "(plan_key IS NOT NULL)"
+    t.check_constraint "max_count IS NULL OR max_count > 0", name: "positive_feature_count"
   end
 
   create_table "plans", force: :cascade do |t|
@@ -246,6 +258,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000003) do
   add_foreign_key "checkout_attempts", "plans", column: "plan", primary_key: "key"
   add_foreign_key "checkout_attempts", "users"
   add_foreign_key "gate_codes", "users", on_delete: :cascade
+  add_foreign_key "plan_features", "plans", column: "plan_key", primary_key: "key"
   add_foreign_key "stripe_customers", "users"
   add_foreign_key "subscriptions", "plans", column: "plan", primary_key: "key"
   add_foreign_key "subscriptions", "users"

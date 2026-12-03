@@ -22,7 +22,8 @@ class HostingCallsController < ActionController::API
   before_action :authenticate
   rescue_from(InvalidRequest) { error(:bad_request, "invalid_request", "The request body is not the documented JSON object.") }
 
-  # GET /hosting/v1/accounts/{account_id}/live-apps-limit (FR-102, HA-18).
+  # GET /hosting/v1/accounts/{account_id}/live-apps-limit (FR-196, HA-18): the
+  # hosted apps count of the account's plan features.
   def live_apps_limit
     account_id = request.path_parameters[:account_id].to_s
     unless Hosting::ACCOUNT_ID.match?(account_id)
@@ -32,7 +33,7 @@ class HostingCallsController < ActionController::API
     user = User.find_by(id: account_id)
     return error(:not_found, "not_found", "No such account.") unless user
 
-    render json: { account_id: user.hosting_account_id, live_apps_limit: Setting.live_apps_per_account }
+    render json: { account_id: user.hosting_account_id, live_apps_limit: PlanFeature.live_apps_limit(user) }
   end
 
   # POST /hosting/v1/gate-codes/redeem (FR-182, HA-14).

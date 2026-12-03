@@ -25,8 +25,9 @@ public struct SubscriptionPlan: Hashable, Codable, Sendable {
 /// its name, the price of one period in the currency's minor unit, what it
 /// includes and its support line. A retired plan (`offered` false) is still
 /// listed, so an existing subscriber's plan can be named, but it is not
-/// shown as a card and Checkout does not take it. Fields the app does not
-/// know are ignored.
+/// shown as a card and Checkout does not take it. Its feature settings and
+/// the service's lines for them (FR-191) are empty in an answer from before
+/// plan features. Fields the app does not know are ignored.
 public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendable {
     public let key: String
     public let name: String
@@ -38,13 +39,21 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
     public let includes: [String]
     public let support: String
     public let offered: Bool
+    /// What the plan unlocks (FR-189); a feature left out is on and unlimited.
+    public let features: PlanFeatureSettings
+    /// The service's words for the features that are on, in the list's order.
+    public let featureLines: [String]
 
     public var id: String { key }
     public var plan: SubscriptionPlan { SubscriptionPlan(key: key) }
+    /// What a plan card and the Subscription page list: the feature lines,
+    /// then the plan's own lines (FR-191).
+    public var cardLines: [String] { featureLines + includes }
 
     public init(
         key: String, name: String, amountCents: Int, currency: String = "usd", interval: String = "month",
-        includes: [String] = [], support: String = "", offered: Bool = true
+        includes: [String] = [], support: String = "", offered: Bool = true,
+        features: PlanFeatureSettings = PlanFeatureSettings(), featureLines: [String] = []
     ) {
         self.key = key
         self.name = name
@@ -54,11 +63,14 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
         self.includes = includes
         self.support = support
         self.offered = offered
+        self.features = features
+        self.featureLines = featureLines
     }
 
     enum CodingKeys: String, CodingKey {
-        case key, name, currency, interval, includes, support, offered
+        case key, name, currency, interval, includes, support, offered, features
         case amountCents = "amount_cents"
+        case featureLines = "feature_lines"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -71,6 +83,8 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
         includes = try container.decodeIfPresent([String].self, forKey: .includes) ?? []
         support = try container.decodeIfPresent(String.self, forKey: .support) ?? ""
         offered = try container.decodeIfPresent(Bool.self, forKey: .offered) ?? true
+        features = (try? container.decodeIfPresent(PlanFeatureSettings.self, forKey: .features)) ?? PlanFeatureSettings()
+        featureLines = (try? container.decodeIfPresent([String].self, forKey: .featureLines)) ?? []
     }
 }
 
@@ -95,8 +109,8 @@ extension Array where Element == SubscriptionPlanDetails {
 /// the next read and when it fails.
 public protocol SubscriptionPlansStoring: AnyObject, Sendable {
     /// The stored list; nil when none was stored or it cannot be read.
-    func load() -> [SubscriptionPlanDetails]?
-    func save(_ plans: [SubscriptionPlanDetails]) throws
+    func load() -> SubscriptionPlanList?
+    func save(_ plans: SubscriptionPlanList) throws
 }
 
 /// A plan list kept in memory: gone when the app quits.
@@ -104,12 +118,12 @@ public final class InMemorySubscriptionPlansStore: SubscriptionPlansStoring, @un
     public static let shared = InMemorySubscriptionPlansStore()
 
     private let lock = NSLock()
-    private var stored: [SubscriptionPlanDetails]?
+    private var stored: SubscriptionPlanList?
 
     public init() {}
 
-    public func load() -> [SubscriptionPlanDetails]? { lock.withLock { stored } }
-    public func save(_ plans: [SubscriptionPlanDetails]) throws { lock.withLock { stored = plans } }
+    public func load() -> SubscriptionPlanList? { lock.withLock { stored } }
+    public func save(_ plans: SubscriptionPlanList) throws { lock.withLock { stored = plans } }
 }
 
 /// A subscription payment that did not go through (FR-017, FR-018): the
@@ -458,11 +472,16 @@ public enum SubscriptionServiceError: Error, Equatable, Sendable {
 /// changes the plan, cancels the subscription, and opens Stripe's customer
 /// portal.
 public protocol SubscriptionServiceClient: Sendable {
+    /// Whether this build has a subscription service at all. One that has
+    /// none applies no plan feature: everything is on and nothing is
+    /// counted (FR-192).
+    var isAvailable: Bool { get }
     /// What is this owner's subscription?
     func subscription() async throws -> SubscriptionSnapshot
-    /// The plans, in the order the page shows them, retired ones included.
-    /// Needs no sign-in at the service.
-    func plans() async throws -> [SubscriptionPlanDetails]
+    /// The plans, in the order the page shows them, retired ones included,
+    /// with the features and No subscription's settings (FR-191). Needs no
+    /// sign-in at the service.
+    func plans() async throws -> SubscriptionPlanList
     /// Opens Checkout for `plan`, or the owner's open session for it (FR-011).
     func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout
     /// Expires the owner's open Checkout Session, if there is one (FR-010).
@@ -479,14 +498,21 @@ public protocol SubscriptionServiceClient: Sendable {
     func cancelSubscription() async throws -> SubscriptionSnapshot
 }
 
+extension SubscriptionServiceClient {
+    public var isAvailable: Bool { true }
+}
+
 /// The client of a build with no hosted session, so no subscription
-/// service: there is no subscription, and nothing can be bought.
+/// service: there is no subscription, nothing can be bought, and no plan
+/// feature is applied.
 public struct NoSubscriptionService: SubscriptionServiceClient {
     public init() {}
 
+    public var isAvailable: Bool { false }
+
     public func subscription() async throws -> SubscriptionSnapshot { .none }
 
-    public func plans() async throws -> [SubscriptionPlanDetails] { [] }
+    public func plans() async throws -> SubscriptionPlanList { .empty }
 
     public func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout {
         throw SubscriptionServiceError.notSetUp

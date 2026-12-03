@@ -82,7 +82,8 @@ struct SubscriptionTests {
     func stub() async throws {
         let service = NoSubscriptionService()
         #expect(try await service.subscription() == .none)
-        #expect(try await service.plans().isEmpty)
+        #expect(try await service.plans() == .empty)
+        #expect(!service.isAvailable)
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.openCheckout(for: .plus) }
         await #expect(throws: SubscriptionServiceError.notSetUp) { try await service.cancelCheckout() }
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.openPortal(nil) }

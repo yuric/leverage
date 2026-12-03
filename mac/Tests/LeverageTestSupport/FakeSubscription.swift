@@ -11,17 +11,22 @@ extension SubscriptionPlan {
 
 /// A `SubscriptionPlansStoring` in memory, for tests.
 public final class FakeSubscriptionPlansStore: SubscriptionPlansStoring, @unchecked Sendable {
-    public let stored: Locked<[SubscriptionPlanDetails]?>
+    public let stored: Locked<SubscriptionPlanList?>
     /// Every list `save` was given, in order.
-    public let saves = Locked<[[SubscriptionPlanDetails]]>([])
+    public let saves = Locked<[SubscriptionPlanList]>([])
 
-    public init(stored: [SubscriptionPlanDetails]? = nil) {
-        self.stored = Locked(stored)
+    public init(list: SubscriptionPlanList? = nil) {
+        self.stored = Locked(list)
     }
 
-    public func load() -> [SubscriptionPlanDetails]? { stored.value }
+    /// A store holding a list of these plans alone, with no features.
+    public convenience init(stored plans: [SubscriptionPlanDetails]?) {
+        self.init(list: plans.map { SubscriptionPlanList(plans: $0) })
+    }
 
-    public func save(_ plans: [SubscriptionPlanDetails]) throws {
+    public func load() -> SubscriptionPlanList? { stored.value }
+
+    public func save(_ plans: SubscriptionPlanList) throws {
         saves.update { $0.append(plans) }
         stored.value = plans
     }
@@ -71,8 +76,11 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
             key: "plus", name: "Plus", amountCents: 2000, includes: ["Everything in Leverage"],
             support: "Private email support, answered within three business days"),
     ]
-    /// What `plans` answers; the sample plans until a test sets another.
-    public let plansAnswer = Locked<Result<[SubscriptionPlanDetails], any Error>>(.success(FakeSubscriptionService.samplePlans))
+    /// What `plans` answers; the sample plans, with no features, until a test sets another.
+    public let plansAnswer = Locked<Result<SubscriptionPlanList, any Error>>(
+        .success(SubscriptionPlanList(plans: FakeSubscriptionService.samplePlans)))
+    /// What `isAvailable` answers.
+    public let available = Locked(true)
     public let planReads = Locked(0)
     public let reads = Locked(0)
     /// What `openCheckout` answers, given the plan.
@@ -114,6 +122,13 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
 
     public init() {}
 
+    public var isAvailable: Bool { available.value }
+
+    /// Answers the plan list with these plans and no features.
+    public func answerPlans(_ plans: [SubscriptionPlanDetails]) {
+        plansAnswer.value = .success(SubscriptionPlanList(plans: plans))
+    }
+
     /// Answers every read with `state`.
     public func answer(_ state: SubscriptionState, paymentMethod: SubscriptionPaymentMethod? = nil) {
         answer.value = .success(SubscriptionSnapshot(state, paymentMethod: paymentMethod))
@@ -124,7 +139,7 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
         return try answer.value.get()
     }
 
-    public func plans() async throws -> [SubscriptionPlanDetails] {
+    public func plans() async throws -> SubscriptionPlanList {
         planReads.update { $0 += 1 }
         return try plansAnswer.value.get()
     }

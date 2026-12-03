@@ -1,9 +1,52 @@
 <% content_for :title, "Settings · Leverage Admin" %>
 <h1>Settings</h1>
-<%= form_with url: admin_settings_path, method: :patch, class: "admin-panel settings-form" do |form| %>
-  <%= form.label :live_apps_per_account, "Live apps per account" %>
-  <%= form.number_field :live_apps_per_account, value: @limit, min: 1, step: 1, required: true,
-    aria: admin_field_validity(:live_apps_per_account) %>
-  <%= admin_field_error(:live_apps_per_account) %>
+<%= form_with url: admin_settings_path, method: :patch, class: "admin-panel plan-features-form" do |form| %>
+  <h2 id="plan-features-title">Plan features</h2>
+  <p class="field-help" id="plan-features-help">
+    What No subscription and each plan include. Leave a number blank for unlimited. A feature that is off keeps its number.
+  </p>
+  <% @errors&.each_key do |field| %>
+    <%= admin_field_error(field) %>
+  <% end %>
+  <div class="table-scroll">
+    <table class="users-table plan-features-table" aria-labelledby="plan-features-title" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th scope="col" role="columnheader">Feature</th>
+          <% @columns.each do |column| %>
+            <th scope="col" role="columnheader">
+              <%= column[:name] %><% if column[:retired] %> <span class="plan-retired">Retired</span><% end %>
+            </th>
+          <% end %>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        <% PlanFeature::CATALOG.each do |entry| %>
+          <tr role="row">
+            <th scope="row" role="rowheader"><%= entry.name %></th>
+            <% @columns.each do |column| %>
+              <% cell = @cells.fetch([column[:id], entry.key]) %>
+              <% name = "features[#{column[:id]}][#{entry.key}]" %>
+              <% dom = "features_#{column[:id]}_#{entry.key}" %>
+              <td role="cell">
+                <span class="feature-cell">
+                  <%= hidden_field_tag "#{name}[enabled]", "0", id: nil %>
+                  <span class="feature-on">
+                    <%= check_box_tag "#{name}[enabled]", "1", cell[:enabled], id: "#{dom}_enabled" %>
+                    <label for="<%= dom %>_enabled">On<span class="visually-hidden">: <%= column[:name] %>, <%= entry.name %></span></label>
+                  </span>
+                  <% if entry.counted? %>
+                    <%= label_tag "#{dom}_limit", "Number for #{column[:name]}, #{entry.name} (blank is unlimited)", class: "visually-hidden" %>
+                    <%= number_field_tag "#{name}[limit]", cell[:raw], id: "#{dom}_limit", min: 1, step: 1, placeholder: "Unlimited",
+                      aria: admin_field_validity(error_field(column, entry)) %>
+                  <% end %>
+                </span>
+              </td>
+            <% end %>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
   <div class="form-actions"><%= form.submit "Save", class: "button-primary" %></div>
 <% end %>
