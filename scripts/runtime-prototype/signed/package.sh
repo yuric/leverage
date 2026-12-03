@@ -36,11 +36,14 @@ app="$stage/Leverage Workspace Probe.app"
 media="$out/seed"
 resources="$app/Contents/Resources"
 mkdir -p "$resources" "$app/Contents/MacOS" "$media/packages"
-# Package a pristine base. Customer workspaces, SSH keys, and test permits
-# are never inputs to the signed application.
-qemu-img convert -f qcow2 -O raw "$base" "$out/base.raw"
-gzip -n -1 -c "$out/base.raw" > "$resources/base.raw.gz"
-rm -- "$out/base.raw"
+# Only the hosted-app rehearsal masks a unit that waits for a network device.
+if $hosted; then
+  python3 -I "$source_dir/../prepare-offline-base.py" "$base" "$resources/base.raw.gz"
+else
+  qemu-img convert -f qcow2 -O raw "$base" "$out/base.raw"
+  gzip -n -1 -c "$out/base.raw" > "$resources/base.raw.gz"
+  rm -- "$out/base.raw"
+fi
 cp "$pg" "$media/postgres.tar"
 cp "$api" "$media/api.tar"
 # Only package the exact offline dependency closure verified by the build

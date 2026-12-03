@@ -21,6 +21,14 @@ argument. The output contains the signed guest app under
 `stage/Leverage Workspace Probe.app`. The package's tools, exact-input
 hashes and test release UUID apply here as well.
 
+Packaging uses e2fsprogs 1.47.2 (`debugfs` and `e2fsck`) to mask
+`systemd-networkd-wait-online.service` in the pinned Ubuntu image. The
+guest has no network device. The packager checks the original and final
+unit and the root filesystem before it signs the app. Put the build
+tools on the packaging Mac's PATH or set `LEVERAGE_OFFLINE_TOOLS_IMAGE`
+to the immutable local Docker image ID containing those versions. The
+optional tools container runs offline on the build machine.
+
 Use the same Developer ID Application identity and its 10-character team
 ID to stage the outer app in a new private directory.
 
