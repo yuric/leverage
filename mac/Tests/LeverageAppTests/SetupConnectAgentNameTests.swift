@@ -31,6 +31,25 @@ struct SetupConnectAgentNameTests {
         return (context, window, host)
     }
 
+    /// The login picker's selected login, read from the picker itself (a pop-up button labelled
+    /// Login), apart from the name field.
+    private func pickedLogin(in host: NSView) -> String? {
+        AXProbe.all(in: host).first {
+            AXProbe.role($0) == NSAccessibility.Role.popUpButton.rawValue
+                && (AXProbe.label($0) == AgentsCopy.loginLabel.text || AXProbe.title($0) == AgentsCopy.loginLabel.text)
+        }.flatMap(AXProbe.stringValue)
+    }
+
+    private func popUps(in host: NSView) -> [String] {
+        AXProbe.all(in: host).filter { AXProbe.role($0) == NSAccessibility.Role.popUpButton.rawValue }.map(AXProbe.text(of:))
+    }
+
+    private func close(_ window: NSWindow, _ context: ScreenContext) {
+        window.contentView = nil
+        window.close()
+        context.feed.stop()
+    }
+
     private func nameField(in host: NSView) -> String? {
         AXProbe.all(in: host).first { AXProbe.role($0) == NSAccessibility.Role.textField.rawValue }.flatMap(AXProbe.stringValue)
     }
@@ -45,20 +64,20 @@ struct SetupConnectAgentNameTests {
     @Test("OB-41 the Connect agent sheet opens on the next login with no agent, its name field filled with the login's name")
     func opensOnTheNextLogin() async {
         let (context, window, host) = await openSheet(seats: [SetupPoints.claudeAgent])
-        defer { window.close() }
+        defer { close(window, context) }
         #expect(context.setup.presentation == .checklist)
         #expect(await settled(host, "Codex, Team"), "name field: \(nameField(in: host) ?? "none")")
-        #expect(AXProbe.texts(in: host).contains { $0.contains("Codex, Team") && !$0.contains("Claude") },
-                "the login picked is Codex, Team: \(AXProbe.texts(in: host))")
+        #expect(pickedLogin(in: host) == "Codex, Team", "the login picker: \(popUps(in: host))")
     }
 
     @Test("OB-41 the sheet's name is numbered as in OB-15 when an agent already has it")
     func numberedWhenTaken() async {
         // An agent connected by prompt already holds the login's name.
         let namesake = Fixtures.seat(UUID(), name: "Codex, Team", role: .general, provider: .grok)
-        let (_, window, host) = await openSheet(seats: [SetupPoints.claudeAgent, namesake])
-        defer { window.close() }
+        let (context, window, host) = await openSheet(seats: [SetupPoints.claudeAgent, namesake])
+        defer { close(window, context) }
         #expect(await settled(host, "Codex, Team 2"), "name field: \(nameField(in: host) ?? "none")")
+        #expect(pickedLogin(in: host) == "Codex, Team", "the login picker: \(popUps(in: host))")
     }
 
     @Test("OB-41 off the checklist Connect agent prefers no login and fills in no name")

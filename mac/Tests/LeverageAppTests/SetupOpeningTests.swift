@@ -17,8 +17,11 @@ struct SetupOpeningTests {
     private actor Gate {
         private var isOpen = false
         private var waiting: [CheckedContinuation<Void, Never>] = []
+        /// Whether a read has reached the gate.
+        private(set) var entered = false
 
         func wait() async {
+            entered = true
             if isOpen { return }
             await withCheckedContinuation { waiting.append($0) }
         }
@@ -36,6 +39,13 @@ struct SetupOpeningTests {
         let host: NSView
         let rig: ShellRig
         let gate: Gate
+
+        /// Unmounts the shell, so its tasks end, and stops the event feed its reads started.
+        @MainActor func close() {
+            window.contentView = nil
+            window.close()
+            context.feed.stop()
+        }
     }
 
     private func mount(
@@ -75,17 +85,65 @@ struct SetupOpeningTests {
         }
     }
 
+    /// Waits until the shell's own first read has reached the gate and is held there.
+    private func readIsHeld(_ shell: Shell) async -> Bool {
+        let deadline = ContinuousClock.now + Patience.scaled(.seconds(5))
+        while ContinuousClock.now < deadline {
+            if await shell.gate.entered { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return await shell.gate.entered
+    }
+
+    /// The hosted view drawn into a bitmap.
+    private func pixels(_ view: NSView) -> Data? {
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep.bitmapData.map { Data(bytes: $0, count: rep.bytesPerPlane * max(rep.numberOfPlanes, 1)) }
+    }
+
+    /// What the window shows while setup has not decided: exactly what the shell's command menu host
+    /// shows round empty content, in pixels and in what an assistive client can reach.
+    private func expectEmptyWindow(_ shell: Shell, _ comment: Comment) {
+        #expect(shell.context.setup.presentation == .undecided, comment)
+        let rig = ShellRig()
+        let reference = ScreenContext(
+            owner: rig.owner, feed: EventFeed(owner: rig.owner),
+            health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
+        let (blankWindow, blank) = ProbeWindow.host(
+            CommandMenuHost(context: reference) { Color.clear }.frame(width: 1100, height: 760), width: 1100, height: 760)
+        defer {
+            blankWindow.contentView = nil
+            blankWindow.close()
+            reference.feed.stop()
+        }
+        let drawn = pixels(shell.host)
+        #expect(drawn != nil && drawn == pixels(blank), "\(comment): the window is drawn empty")
+        func described(_ root: NSView) -> [String] {
+            root.layoutSubtreeIfNeeded()
+            return accessible(in: root).map { "\(AXProbe.role($0) ?? "?") \(AXProbe.text(of: $0))" }
+        }
+        let elements = described(shell.host)
+        #expect(elements == described(blank), "\(comment): nothing an assistive client can see: \(elements)")
+    }
+
+    /// What an assistive client reaches: the accessibility children alone, without the views
+    /// SwiftUI keeps hidden from it (the closed command menu's field).
+    private func accessible(in root: NSObject, depth: Int = 0) -> [NSObject] {
+        guard depth < 40 else { return [] }
+        let children = (root.value(forKey: "accessibilityChildren") as? [Any] ?? []).compactMap { $0 as? NSObject }
+        return children.flatMap { [$0] + accessible(in: $0, depth: depth + 1) }
+    }
+
     // MARK: OB-8
 
     @Test("OB-8 a new installation's window shows neither the app nor the assistant until its first read answers, then the assistant")
     func nothingBeforeTheFirstRead() async {
         let shell = mount(choice: .notChosen)
-        defer { shell.window.close() }
-        try? await Task.sleep(for: .milliseconds(400))
-        #expect(shell.context.setup.presentation == .undecided, "the read is held back")
-        #expect(!shows(SetupAssistantCopy.setUpLater.text, in: shell), "no assistant yet")
-        #expect(!shows(ShellCopy.tabBoard.text, in: shell), "no side pane or app yet")
-        #expect(!shows(ShellCopy.addTask.text, in: shell))
+        defer { shell.close() }
+        #expect(await readIsHeld(shell), "the shell's own first read is out")
+        expectEmptyWindow(shell, "a new installation")
 
         await shell.gate.open()
         #expect(await settle(shell) { shows(SetupAssistantCopy.setUpLater.text, in: shell) }, "the assistant opens")
@@ -96,10 +154,9 @@ struct SetupOpeningTests {
     @Test("OB-8 a workspace that already has setup shows the app with the checklist once the first read answers, never the assistant")
     func checklistAfterTheFirstRead() async {
         let shell = mount(choice: .skipped)
-        defer { shell.window.close() }
-        try? await Task.sleep(for: .milliseconds(400))
-        #expect(!shows(ShellCopy.tabBoard.text, in: shell))
-        #expect(!shows(SetupAssistantCopy.setUpLater.text, in: shell))
+        defer { shell.close() }
+        #expect(await readIsHeld(shell), "the shell's own first read is out")
+        expectEmptyWindow(shell, "a workspace that already has setup")
 
         await shell.gate.open()
         #expect(await settle(shell) { shows(ShellCopy.tabBoard.text, in: shell) }, "the app opens")
@@ -110,9 +167,9 @@ struct SetupOpeningTests {
     @Test("OB-8 when the first read fails the same window shows the app as it is, and a later read brings the checklist, not the assistant")
     func failedFirstRead() async {
         let shell = mount(choice: .notChosen, failing: true)
-        defer { shell.window.close() }
-        try? await Task.sleep(for: .milliseconds(300))
-        #expect(!shows(ShellCopy.tabBoard.text, in: shell))
+        defer { shell.close() }
+        #expect(await readIsHeld(shell), "the shell's own first read is out")
+        expectEmptyWindow(shell, "a first read that will fail")
 
         await shell.gate.open()
         #expect(await settle(shell) { shows(ShellCopy.tabBoard.text, in: shell) }, "the app shows as it is")
@@ -131,7 +188,7 @@ struct SetupOpeningTests {
     @Test("OB-7 on the checklist, steps turning true move the mounted shell's navigator nowhere and keep the checklist")
     func checklistStepsDoNotMoveTheOwner() async {
         let shell = mount(choice: .skipped)
-        defer { shell.window.close() }
+        defer { shell.close() }
         await shell.gate.open()
         #expect(await settle(shell) { shell.context.setup.presentation == .checklist })
         shell.context.navigator.show(.credentials)

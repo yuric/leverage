@@ -16,6 +16,18 @@ struct CommandMenuTaskActionTests {
     private let seat = NamedSeat(id: UUID(uuidString: "55555555-5555-4555-8555-55555555aaaa")!, name: "Claude")
     private let blockedTagID = UUID(uuidString: "66666666-6666-4666-8666-66666666aaaa")!
     private let warningTagID = UUID(uuidString: "77777777-7777-4777-8777-77777777aaaa")!
+    /// Every context a test makes, so that each test stops the event feeds it started.
+    private let contexts = Contexts()
+
+    @MainActor
+    private final class Contexts {
+        var made: [ScreenContext] = []
+
+        func stopFeeds() {
+            made.forEach { $0.feed.stop() }
+            made = []
+        }
+    }
 
     private func tag(_ id: UUID, kind: String, revision: Int) throws -> OwnerTaskTag {
         let decoder = JSONDecoder()
@@ -52,7 +64,7 @@ struct CommandMenuTaskActionTests {
             $0.resumeTask = { _, key in TaskScreenFixtures.plain(.resume, key: key) }
             $0.setDelegate = { _, _, key in TaskScreenFixtures.plain(.setDelegate, key: key) }
             $0.clearDelegate = { _, key in TaskScreenFixtures.plain(.clearDelegate, key: key) }
-            $0.updateTag = { _, _, key in TaskScreenFixtures.plain(.removeTag, key: key) }
+            $0.updateTag = { _, action, key in TaskScreenFixtures.plain(Self.command(for: action), key: key) }
             $0.draftContract = { _, key in
                 .completed(DraftContractResult(jobID: UUID()), key: key.value, command: .draftContract)
             }
@@ -60,7 +72,19 @@ struct CommandMenuTaskActionTests {
         let context = ScreenContext(
             owner: rig.owner, feed: EventFeed(owner: rig.owner),
             health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
+        contexts.made.append(context)
         return (rig, context)
+    }
+
+    /// The command the server records for each tag action (registry.json, each operation's `commands`).
+    private nonisolated static func command(for action: OwnerTagAction) -> CommandName {
+        switch action {
+        case .add: .addTag
+        case .change: .changeTag
+        case .resolve: .resolveTag
+        case .remove: .removeTag
+        case .offerAgain: .offerBlockedTaskAgain
+        }
     }
 
     private func writes(_ rig: ShellRig) -> [ContractOperation] {
@@ -84,6 +108,7 @@ struct CommandMenuTaskActionTests {
 
     @Test("every task command is offered by the menu and leaves what its button leaves")
     func everyCommand() async throws {
+        defer { contexts.stopFeeds() }
         for action in TaskPageCommand.allCases {
             // An exhaustive switch: a new case does not compile until it is covered here.
             switch action {
@@ -133,18 +158,16 @@ struct CommandMenuTaskActionTests {
         }
     }
 
-    /// One tag action from the menu to the API: a fresh page holding one tag, the menu row, the sheet it
-    /// opens, and the sheet's own control. The fake answers as the server does (tag_entry.rb): only the
-    /// displayed task, tag and revision are accepted.
+    /// One tag action from the menu to the API, through the mounted task page: a fresh page holding one
+    /// tag, the menu row, the sheet the page presents for it, and that sheet's own control. The fake answers
+    /// as the server does (tag_entry.rb): only the displayed task, tag and revision are accepted.
     private func tagWrite(
         _ command: TaskPageCommand, tagKind: String, revision: Int
-    ) async throws -> (call: FakeCall?, model: TaskPageModel, titles: [String]) {
+    ) async throws -> (call: FakeCall?, model: TaskPageModel, sheetTitle: Bool) {
         let summary = TaskScreenFixtures.summary(.backlog, id: taskID, title: "Example task")
         var page = TaskPage(task: summary, reviewerSeatExists: true, asOfSeq: 5)
-        let shown = try tag(blockedTagID, kind: tagKind, revision: revision)
-        page.tags = [shown]
-        let served = page
-        let (rig, context) = makeRig(showing: served)
+        page.tags = [try tag(blockedTagID, kind: tagKind, revision: revision)]
+        let (rig, context) = makeRig(showing: page)
         let taskID = taskID, tagID = blockedTagID
         rig.owner.script {
             $0.updateTag = { task, action, key in
@@ -153,40 +176,53 @@ struct CommandMenuTaskActionTests {
                 default: nil
                 }
                 guard task == taskID, current?.0 == tagID, current?.1 == revision else {
-                    return .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .changeTag)
+                    return .refused(
+                        Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value,
+                        command: Self.command(for: action))
                 }
-                return TaskScreenFixtures.plain(.changeTag, key: key)
+                return TaskScreenFixtures.plain(Self.command(for: action), key: key)
             }
         }
+
+        // The page is open and drawn before the owner opens the menu.
         context.navigator.open(task: taskID)
+        let (window, host) = ProbeWindow.host(TaskPageView().environment(context), width: 900, height: 700)
+        defer {
+            window.sheets.forEach { window.endSheet($0) }
+            window.contentView = nil
+            window.close()
+        }
         let model = context.taskPageModel(for: taskID)
-        await model.load()
+        #expect(await ShellFixtures.eventually(timeout: .seconds(5)) {
+            host.layoutSubtreeIfNeeded()
+            return model.page != nil && AXProbe.contains("Example task", in: host)
+        }, "the task page is drawn")
+
         let menu = CommandMenuModel(context: context)
         let entry = try #require(menu.entries.first { $0.destination == .taskAction(command) })
         await menu.perform(entry)
-        #expect(model.tagCommand == command)
         #expect(writes(rig).isEmpty, "choosing the command writes nothing")
 
-        let (window, host) = ProbeWindow.host(TaskTagSheet(model: model, command: command).environment(context), width: 500, height: 300)
-        defer { window.close() }
-        let found = await ShellFixtures.eventually(timeout: .seconds(3)) {
+        // The sheet the page itself presents.
+        #expect(await ShellFixtures.eventually(timeout: .seconds(5)) {
             host.layoutSubtreeIfNeeded()
-            return AXProbe.all(in: host).contains { AXProbe.label($0)?.contains("Sample statement") == true }
-        }
-        #expect(found, "the sheet lists the displayed tag")
-        let control = AXProbe.all(in: host).first {
+            return window.attachedSheet?.contentView.map { AXProbe.contains("Sample statement", in: $0) } == true
+        }, "the page presents its tag sheet, listing the displayed tag")
+        let sheet = try #require(window.attachedSheet?.contentView)
+        let titled = AXProbe.texts(in: sheet).contains(command.title)
+        let control = try #require(AXProbe.all(in: sheet).first {
             AXProbe.role($0) == NSAccessibility.Role.button.rawValue && AXProbe.label($0)?.contains("Sample statement") == true
-        }
-        if let control {
-            #expect(AXProbe.press(control))
-            _ = await ShellFixtures.eventually(timeout: .seconds(3)) { !writes(rig).isEmpty }
-        }
-        let titles = AXProbe.texts(in: host)
-        return (rig.owner.calls.first { $0.operation.method == .post }, model, titles)
+        }, "the sheet's control for the tag: \(AXProbe.texts(in: sheet))")
+        #expect(AXProbe.press(control))
+        #expect(await ShellFixtures.eventually(timeout: .seconds(5)) { !writes(rig).isEmpty }, "the sheet's control writes")
+        #expect(await ShellFixtures.eventually(timeout: .seconds(5)) { model.tagCommand == nil && !model.isBusy },
+                "the sheet closes once the write worked")
+        return (rig.owner.calls.first { $0.operation.method == .post }, model, titled)
     }
 
     @Test("Change tag kind from the menu turns a displayed Blocked tag into Warning, and a Warning into Blocked, on its shown revision")
     func changeTagKind() async throws {
+        defer { contexts.stopFeeds() }
         for (current, requested) in [("blocked", "warning"), ("warning", "blocked")] {
             let result = try await tagWrite(.changeTag, tagKind: current, revision: 7)
             let call = try #require(result.call, "\(current)")
@@ -194,27 +230,31 @@ struct CommandMenuTaskActionTests {
             #expect(call.path == ["id": taskID.contractString, "tid": blockedTagID.contractString])
             #expect(call.body?["revision"] == .number(7))
             #expect(call.body?["kind"] == .string(requested), "\(current) becomes \(requested)")
-            #expect(result.model.tagCommand == nil, "the sheet closes once the write worked")
+            #expect(result.sheetTitle, "the sheet is the Change tag kind sheet")
         }
     }
 
     @Test("Remove tag and Resolve tag from the menu write on the displayed tag and revision")
     func removeAndResolveTag() async throws {
+        defer { contexts.stopFeeds() }
         let remove = try await tagWrite(.removeTag, tagKind: "warning", revision: 4)
         let removed = try #require(remove.call)
         #expect(removed.operation == .removeTag)
         #expect(removed.path == ["id": taskID.contractString, "tid": blockedTagID.contractString])
         #expect(removed.body?["revision"] == .number(4))
+        #expect(remove.sheetTitle, "the sheet is the Remove tag sheet")
 
         let resolve = try await tagWrite(.resolveTag, tagKind: "blocked", revision: 9)
         let resolved = try #require(resolve.call)
         #expect(resolved.operation == .resolveTaskTag)
         #expect(resolved.path == ["id": taskID.contractString, "tid": blockedTagID.contractString])
         #expect(resolved.body?["revision"] == .number(9))
+        #expect(resolve.sheetTitle, "the sheet is the Resolve tag sheet")
     }
 
     @Test("the menu names the four tag commands")
     func tagCommandTitles() async throws {
+        defer { contexts.stopFeeds() }
         let (_, context) = makeRig(showing: try backlogPage())
         context.navigator.open(task: taskID)
         await context.taskPageModel(for: taskID).load()
@@ -227,6 +267,7 @@ struct CommandMenuTaskActionTests {
 
     @Test("a command the page does not allow has no menu row: no Continue without the owner's pause, no clear without a delegate")
     func disallowedCommandsAreAbsent() async throws {
+        defer { contexts.stopFeeds() }
         let plain = TaskScreenFixtures.page(TaskScreenFixtures.summary(.working, id: taskID, title: "Example task"))
         let (_, context) = makeRig(showing: plain)
         context.navigator.open(task: taskID)

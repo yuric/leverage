@@ -18,15 +18,28 @@ struct SetupAssistantRowsTests {
     /// A model the catalog offers for the token's provider, as the server checks it.
     private let catalogModel = ModelCatalog.tokenEntry(for: .openrouter)?.models.first?.id ?? ""
 
-    private func token(model: String? = nil) -> CredentialWithReading {
+    private static let verifiedAt = Date(timeIntervalSince1970: 1_780_000_000)
+
+    /// A verified token; `model` is passed as given, so nil stays nil as it does in a database
+    /// written before tokens had a model.
+    private func token(model: String?) -> CredentialWithReading {
         CredentialWithReading(credential: Credential(
             id: tokenID, kind: .apiToken, provider: .openrouter, name: "Spare", position: 3,
-            model: model ?? catalogModel, lastVerifiedAt: Date(timeIntervalSince1970: 1_780_000_000),
-            runSpendCeiling: "2.00"))
+            model: model, lastVerifiedAt: Self.verifiedAt, runSpendCeiling: "2.00"))
     }
 
+    /// The Claude and Codex logins of `SetupFixtures.twoLogins`, verified, as the server requires
+    /// before it connects an agent to them.
+    private static let verifiedLogins = CredentialsList(
+        credentials: [
+            Fixtures.credential(Fixtures.loginID, name: "Personal", provider: .claude, lastVerifiedAt: verifiedAt, position: 1),
+            Fixtures.credential(
+                Fixtures.secondLoginID, name: "Team", provider: .codex, lastVerifiedAt: verifiedAt, position: 2),
+        ], asOfSeq: 11)
+
     /// Connect the way the server answers (connect_seat.rb): the credential must exist, be verified,
-    /// share the request's provider, and a token needs a ceiling and its own catalog model.
+    /// share the request's provider, a token needs a ceiling and its own catalog model, and a login's
+    /// model and effort are the tool's default or the catalog's.
     private func strictConnect(_ owner: FakeOwnerAPI, credentials: [CredentialWithReading]) {
         owner.script {
             $0.connectSeat = { body, key in
@@ -38,6 +51,13 @@ struct SetupAssistantRowsTests {
                     guard let ceiling = found.runSpendCeiling, !ceiling.isEmpty, let model = body.model,
                           ModelCatalog.tokenEntry(for: found.provider)?.model(model) != nil, model == found.model
                     else { return .refused(refusal, key: key.value, command: .connectSeat) }
+                } else {
+                    // A login's model and effort are empty (the tool's default) or the catalog's.
+                    let model = body.model ?? "", effort = body.effort ?? ""
+                    let entry = ModelCatalog.entry(for: found.provider)
+                    guard model.isEmpty || entry?.model(model) != nil,
+                          effort.isEmpty || (!model.isEmpty && entry?.efforts(for: model).contains(effort) == true)
+                    else { return .refused(refusal, key: key.value, command: .connectSeat) }
                 }
                 return .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat)
             }
@@ -45,7 +65,7 @@ struct SetupAssistantRowsTests {
     }
 
     private func credentials(_ extra: [CredentialWithReading]) -> CredentialsList {
-        CredentialsList(credentials: SetupFixtures.twoLogins.credentials + extra, asOfSeq: 3)
+        CredentialsList(credentials: Self.verifiedLogins.credentials + extra, asOfSeq: 3)
     }
 
     // MARK: OB-15
@@ -53,7 +73,7 @@ struct SetupAssistantRowsTests {
     @Test("OB-15 an API token that carries out work has its own General row, switched on, named after it")
     func tokenRow() async throws {
         let rig = await AssistantRig.make(
-            credentials: credentials([token()]), seats: SetupFixtures.twoAgents, choice: .started)
+            credentials: credentials([token(model: catalogModel)]), seats: SetupFixtures.twoAgents, choice: .started)
         rig.model.back()
         #expect(rig.model.screen == .agents)
         #expect(rig.model.agentRows.count == 3, "one row for each login, and one for the token")
@@ -66,20 +86,21 @@ struct SetupAssistantRowsTests {
         #expect(rig.model.agentRows.prefix(2).map(\.isConnected) == [true, true], "a login that has an agent is shown as connected")
     }
 
-    @Test("OB-15 an API token with no model carries out nothing and gets no row")
-    func tokenWithoutModelHasNoRow() async {
+    @Test("OB-15 an API token with no model carries out nothing and gets no row", arguments: [nil, ""] as [String?])
+    func tokenWithoutModelHasNoRow(model: String?) async {
         let rig = await AssistantRig.make(
-            credentials: credentials([token(model: "")]), seats: SetupFixtures.twoAgents, choice: .started)
+            credentials: credentials([token(model: model)]), seats: SetupFixtures.twoAgents, choice: .started)
         rig.model.back()
-        #expect(rig.model.agentRows.count == 2)
+        #expect(rig.model.screen == .agents)
+        #expect(rig.model.agentRows.map(\.credential.id) == [Fixtures.loginID, Fixtures.secondLoginID])
     }
 
     @Test("OB-15 Start agents connects the token's General agent on the app, with its model, and sends no separate start")
     func startAgentsConnectsTheTokenAgent() async {
-        let rig = await AssistantRig.make(
-            credentials: credentials([token()]), seats: SetupFixtures.twoAgents, choice: .started)
+        let served = credentials([token(model: catalogModel)])
+        let rig = await AssistantRig.make(credentials: served, seats: SetupFixtures.twoAgents, choice: .started)
         rig.model.back()
-        strictConnect(rig.owner, credentials: credentials([token()]).credentials)
+        strictConnect(rig.owner, credentials: served.credentials)
         await rig.model.startAgents()
         #expect(rig.model.agentFailure == nil, "the server's checks pass: a verified token and a catalog model")
         let bodies = Fixtures.calls(rig.owner, .connectSeat).compactMap { call -> [String: JSONValue]? in
@@ -100,13 +121,17 @@ struct SetupAssistantRowsTests {
 
     @Test("OB-15 a login with no agent is connected by the same request: the app runs it, which is what starts it")
     func loginConnectionAsksTheServerToStartIt() async {
-        let rig = await AssistantRig.twoLogins()
-        rig.owner.script {
-            $0.connectSeat = { _, key in .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat) }
-        }
+        // The fake judges the request against the same credentials the workspace serves.
+        let logins = Self.verifiedLogins
+        let rig = await AssistantRig.make(credentials: logins, choice: .started)
+        strictConnect(rig.owner, credentials: logins.credentials)
         await rig.model.startAgents()
+        #expect(rig.model.agentFailure == nil, "the server's checks pass: verified logins, each with its own provider")
         let ids = Fixtures.calls(rig.owner, .connectSeat).compactMap { $0.body?["credential_id"]?.stringValue }
         #expect(ids == [Fixtures.loginID.contractString, Fixtures.secondLoginID.contractString])
+        let providers = Fixtures.calls(rig.owner, .connectSeat).compactMap { $0.body?["provider"]?.stringValue }
+        #expect(providers == ["claude", "codex"])
+        #expect(rig.model.agentRows.map(\.isConnected) == [true, true])
         #expect(Fixtures.calls(rig.owner, .startSeat).isEmpty)
     }
 

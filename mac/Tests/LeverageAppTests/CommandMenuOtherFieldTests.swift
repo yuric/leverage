@@ -38,7 +38,11 @@ struct CommandMenuOtherFieldTests {
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.orderBack(nil)
-        defer { window.close() }
+        defer {
+            window.contentView = nil
+            window.close()
+            context.feed.stop()
+        }
         host.layoutSubtreeIfNeeded()
         let monitor = try #require(Self.monitor(in: host))
         let digit = try #require(NSEvent.keyEvent(
