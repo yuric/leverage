@@ -9,7 +9,9 @@ module Leverage
       # folder. In Finishing, waiving a deploy also closes its
       # build_unavailable or deploy_failed hold and fails its unfinished
       # requests; waiving a started one asks the helper to take down only
-      # what that deploy created (remove_app, scope deploy, its last grant).
+      # what that deploy created (remove_app, scope deploy, its last grant),
+      # and waiving one that never started asks it to remove the app whose
+      # place a push grant may hold (scope app; HostedApps.teardown_of).
       class WaiveAction < Entry
         HOLDS = (%w[action_stopped action_unconfirmed] + HostedApps::HOLD_REASONS).freeze
 
@@ -41,14 +43,14 @@ module Leverage
           return waive_in_review(ctx) if @task.state == "in_review"
 
           last = Actions.last_open?(@action)
-          started = @action.state == "started" && HostedApps.deploy?(@action)
+          teardown = HostedApps.teardown_of(@task, @action)
           HostedApps.withdraw(ctx, @task, [ HostedApps::BUILD, HostedApps::DEPLOY_APP ], action: @action) if HostedApps.deploy?(@action)
           waived = Actions.waive(ctx, @action)
           Finishing.settle(ctx, @task, by: waived) if last
           answered_holds.each { |hold| Holds.close(ctx, hold: hold, task: @task, choice: "waive") }
           Actions.action_check_error_holds(@action).each { |hold| Holds.close(ctx, hold: hold, task: @task) }
           Finishing.settle(ctx, @task, by: waived) unless last
-          HostedApps.queue_removal(ctx, @task, @action, scope: "deploy", grant_id: @action.grant_id) if started
+          HostedApps.tear_down(ctx, @task, @action, teardown)
         end
 
         private

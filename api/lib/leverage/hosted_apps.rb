@@ -294,12 +294,12 @@ module Leverage
       last.present? && (removed.nil? || removed < last.seq)
     end
 
-    # Gate 10: a deploy waived or cancelled after it started whose
-    # teardown (tear_down_started) failed or fell silent: its Live app
-    # change failed item for a removal is open and no removal is being
-    # made. Remove app asks for the same teardown again.
+    # Gate 10: a deploy waived or cancelled whose teardown (tear_down)
+    # failed or fell silent: its Live app change failed item for a removal
+    # is open and no removal is being made. Remove app asks for the same
+    # teardown again (teardown_scope).
     def failed_teardown?(action)
-      return false unless deploy?(action) && %w[waived revoked].include?(action.state) && action.grant_id.present?
+      return false unless deploy?(action) && %w[waived revoked].include?(action.state)
       return false unless change_items(action).any? { |item| item.facts["change"] == "remove" }
 
       !HelperRequest.where(workspace_id: action.workspace_id, kind: REMOVE_APP, state: UNFINISHED)
@@ -326,10 +326,34 @@ module Leverage
       Transitions::Entry.new(command).state_refusal(task.state, app_guards(action)).nil?
     end
 
-    # FR-180: a started deploy that ends (Waive, Cancel) asks the helper to
-    # take down only what that deploy created.
-    def tear_down_started(ctx, task, action)
-      queue_removal(ctx, task, action, scope: "deploy", grant_id: action.grant_id) if deploy?(action) && action.state == "started"
+    # FR-180: a deploy that ends (Waive, Cancel) asks the helper to take
+    # down what it created: removal, read before the action ends.
+    def tear_down(ctx, task, action, removal = teardown_of(task, action))
+      queue_removal(ctx, task, action, **removal) if removal
+    end
+
+    # The removal a deploy that ends now needs, or nil. A started one: only
+    # what that deploy created, by its grant. One approved, or stopped
+    # after its approval, whose deploy_app request the helper took up may
+    # have been granted a push, which holds the app's place on the hosting
+    # service before any start is recorded (hosting-api.md, push grants):
+    # the whole app, which has never been live.
+    def teardown_of(task, action)
+      return unless deploy?(action)
+      return { scope: "deploy", grant_id: action.grant_id } if action.state == "started"
+
+      { scope: "app" } if reserved_place?(task, action)
+    end
+
+    def reserved_place?(task, action)
+      %w[approved stopped].include?(action.state) &&
+        requests(task, DEPLOY_APP).where("params->>'action_id' = ?", action.id).where.not(picked_up_at: nil).exists?
+    end
+
+    # The removal Remove app asks for again after a teardown failed: by the
+    # grant when a start recorded one, else the whole app.
+    def teardown_scope(action)
+      action.grant_id.present? ? { scope: "deploy", grant_id: action.grant_id } : { scope: "app" }
     end
 
     # --- Set app share and Remove app results (FR-187) -----------------------
@@ -377,11 +401,11 @@ module Leverage
       end
     end
 
-    # A teardown that a Waive or a Cancel queued (scope deploy, the action
-    # no longer open) offers Try again, which is Remove app (gate 10); the
-    # card offers every other change again.
+    # A teardown that a Waive or a Cancel queued (the action no longer
+    # open) offers Try again, which is Remove app (gate 10); the card offers
+    # every other change again.
     def change_choices(request, action)
-      teardown = request.kind == REMOVE_APP && request.params["scope"] == "deploy" && %w[waived revoked].include?(action.state)
+      teardown = request.kind == REMOVE_APP && %w[waived revoked].include?(action.state)
       teardown ? %w[try_again open_task other] : %w[open_task other]
     end
 

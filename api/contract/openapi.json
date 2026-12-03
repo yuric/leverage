@@ -7854,7 +7854,7 @@
       "post": {
         "operationId": "report_request_progress",
         "summary": "Reports one check's state while a request runs.",
-        "description": "One check of a run_add_checks, verify or open_sign_in request, by the check names of HelperCheckResult, while the request runs (milestone 2 plan IN-23), or the step of a snapshot_work, build_image or deploy_app request, sent at least every 30 seconds while the helper works on it, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180). It writes no event; report_request_result reports the outcome of the others, and the hosted calls of these three.",
+        "description": "One check of a run_add_checks, verify or open_sign_in request, by the check names of HelperCheckResult, while the request runs (milestone 2 plan IN-23), or the step of a snapshot_work, build_image, deploy_app, set_share or remove_app request, sent at least every 30 seconds while the helper works on it, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180, FR-187). It writes no event; report_request_result reports the outcome of the others, set_share and remove_app among them, and the hosted calls of the first three.",
         "tags": [
           "helper"
         ],
@@ -30353,7 +30353,7 @@
       "HostedRequestProgress": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The helper's heartbeat on a snapshot_work, build_image or deploy_app request: the step it is on, sent at least every 30 seconds while it works, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180). The step belongs to the request's kind: snapshot for snapshot_work; build for build_image; upload, start_database and health_check for deploy_app.",
+        "description": "The helper's heartbeat on a snapshot_work, build_image, deploy_app, set_share or remove_app request: the step it is on, sent at least every 30 seconds while it works, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180, FR-187). The step belongs to the request's kind: snapshot for snapshot_work; build for build_image; upload, start_database and health_check for deploy_app; share for set_share; remove for remove_app.",
         "properties": {
           "step": {
             "type": "string",
@@ -30362,7 +30362,9 @@
               "build",
               "upload",
               "start_database",
-              "health_check"
+              "health_check",
+              "share",
+              "remove"
             ]
           }
         },

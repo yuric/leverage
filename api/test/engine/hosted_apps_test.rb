@@ -632,8 +632,89 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
     share = request("set_share")
     silent(share)
-    share.update_columns(updated_at: Time.current - 10)
+    assert apply("report_request_progress", @helper, { "id" => share.id, "step" => "share" }).completed?
+    assert_equal [ { "step" => "share" } ], share.reload.progress
     assert_equal [], timer.result.fetch("timed_out_request_ids")
+  end
+
+  test "the progress the helper reports on a Remove app keeps it from timing out (FR-187)" do
+    at(:done)
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    removal = request("remove_app")
+    silent(removal)
+    before = last_seq
+    assert apply("report_request_progress", @helper, { "id" => removal.id, "step" => "remove" }).completed?
+    assert_equal [], events_since(before).map(&:type)
+    assert_equal [], timer.result.fetch("timed_out_request_ids")
+    assert_nil card[:helper_step], "the card's checklist follows the deploy's requests only"
+  end
+
+  test "a Share or Remove app reports its own step and no other" do
+    at(:done)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    share = request("set_share")
+    assert_raises(T::Invalid) { apply("report_request_progress", @helper, { "id" => share.id, "step" => "remove" }) }
+    assert_raises(T::Invalid) { apply("report_request_progress", @helper, { "id" => share.id, "step" => "upload" }) }
+    assert finish(share).completed?
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    removal = request("remove_app")
+    assert_raises(T::Invalid) { apply("report_request_progress", @helper, { "id" => removal.id, "step" => "share" }) }
+    assert finish(removal).completed?
+    assert_equal "invalid_state", refused(apply("report_request_progress", @helper, { "id" => removal.id, "step" => "remove" }))
+  end
+
+  # --- a place the hosting service may hold for a deploy that never started (C3) --
+
+  # The helper picked up the deploy request, so it may have been granted a
+  # push, which reserves the app's place on the hosting service, before the
+  # server recorded any start.
+  def picked_up_deploy
+    at(:approved)
+    asked = request("deploy_app")
+    asked.update_columns(state: "picked_up", picked_up_at: Time.current)
+    asked
+  end
+
+  test "waiving a deploy the helper took up but never started asks to remove the app it may have reserved" do
+    asked = picked_up_deploy
+    silent(asked)
+    assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
+    assert held("deploy_failed")
+    assert apply("waive_action", @owner, { "id" => @action.id }).completed?
+    assert_equal "waived", @action.reload.state
+    teardown = request("remove_app")
+    assert_equal [ "app", nil, @workspace_id ], teardown.params.values_at("scope", "grant_id", "workspace_id")
+  end
+
+  test "cancelling a task whose deploy the helper took up but never started asks to remove the app it may have reserved" do
+    picked_up_deploy
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
+  end
+
+  test "a deploy the helper stopped after taking it up asks for the removal when waived" do
+    asked = picked_up_deploy
+    assert apply("stop_action", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "cause" => "push_grant_refused" }).completed?
+    assert_equal "stopped", @action.reload.state
+    assert apply("waive_action", @owner, { "id" => @action.id }).completed?
+    assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
+  end
+
+  test "a failed removal of a reserved app offers Try again, which asks for it again" do
+    picked_up_deploy
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    assert finish(request("remove_app"), "failed").completed?
+    item = change_items.sole
+    assert_equal %w[try_again open_task other], item.choices
+    assert_equal [ true, false ], card.values_at(:remove_offered, :share_offered)
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    again = request("remove_app")
+    assert_equal [ "app", nil ], again.params.values_at("scope", "grant_id")
+    assert finish(again).completed?
+    assert_equal "resolved", item.reload.state
+    assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id })), "nothing is left to remove"
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
   end
 
   # --- a teardown after Waive or Cancel that fails (gate 10) --------------------

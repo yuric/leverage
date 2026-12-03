@@ -2630,6 +2630,18 @@ skeleton's pull request description, as rule AR-004 asks.
     stay deferred, not ruled out. Recorded in the hosted apps PRD's
     answer 4 and in ADR 0030's fourth amendment. The owner can correct the
     wording of this record.
+40. **Hosted apps snapshot caps and clean-up.** *Chosen meanwhile:* a
+    snapshot holds at most 100,000 entries and 1 GiB of files, the image
+    caps the hosting service already applies, and one past them is
+    reported as a failed copy, with no new cause or wording. The helper
+    removes a task's snapshot and local images only once its app is
+    removed, since the server's answer to a receipt does not tell a valid
+    one from one that failed its check, after which Retry deploy needs
+    both; a live app's, and those of a deploy waived before its deploy
+    request, stay until the owner deletes them. Docker's build cache is
+    not pruned, as it is the owner's for every project. *Alternative:* a
+    cause of its own for a folder that is too large, and a clean-up when
+    the action ends, which needs the server to tell the helper.
 
 ## Waiting for the owner
 

@@ -27,7 +27,10 @@ files beside it, in `state/`:
                             the length of its standard input (never the
                             bytes) and whether the configuration names a
                             credential store or helpers
-  state/docker-images.json  each tag the stand-in holds, with its digest
+  state/docker-images.json  each tag the stand-in holds, with its digest;
+                            `image ls --filter reference=<repository>`
+                            lists that repository's tags, one a line, and
+                            `image rm <tag>...` removes them
   state/docker-contexts.json  each built tag, with the context's files the
                             build kept, after the ignore file
   state/docker-pushed.json  each pushed reference, with its digest; a push
@@ -248,6 +251,20 @@ def main(argv):
         return 0
     if command == "push" and len(argv) == 2:
         return push(argv[1], scenario)
+    if argv[:2] == ["image", "ls"]:
+        wanted = option(argv, "--filter") or ""
+        repository = wanted[len("reference="):] if wanted.startswith("reference=") else None
+        for tag in sorted(load("docker-images.json", {})):
+            if repository is None or tag.rsplit(":", 1)[0] == repository:
+                print(tag)
+        return 0
+    if argv[:2] == ["image", "rm"] and len(argv) > 2:
+        images = load("docker-images.json", {})
+        missing = [reference for reference in argv[2:] if reference not in images]
+        for reference in argv[2:]:
+            images.pop(reference, None)
+        save("docker-images.json", images)
+        return fail("Error response from daemon: No such image: " + missing[0]) if missing else 0
     return fail("stand-in docker: unknown command " + " ".join(argv[:2]))
 
 

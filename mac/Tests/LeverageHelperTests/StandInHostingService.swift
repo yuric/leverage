@@ -47,6 +47,8 @@ final class StandInHostingService: @unchecked Sendable {
     private var unavailableAnswers = 0
     private var shareRefusal: (Int, String)?
     private var grantsExpired = false
+    private var grantDelay: TimeInterval = 0
+    private var removalReadsUntilDone = 2
 
     // The service's own state.
     private var apps: [String: HostedApp] = [:]  // by task
@@ -74,6 +76,11 @@ final class StandInHostingService: @unchecked Sendable {
     /// Every grant's `expires_at` has passed: a deploy is refused `409
     /// grant_expired`.
     func expireGrants() { lock.withLock { grantsExpired = true } }
+    /// Each push grant is answered only after `seconds`, as a slow network
+    /// or a busy hosting service would.
+    func delayGrants(by seconds: TimeInterval) { lock.withLock { grantDelay = seconds } }
+    /// A removal is done at its `reads`-th read, not its second.
+    func slowRemovals(reads: Int) { lock.withLock { removalReadsUntilDone = reads } }
     /// The text of every receipt the stand-in signed, in order.
     var receipts: [String] { lock.withLock { Array(receiptTexts.values) } }
 
@@ -179,6 +186,7 @@ final class StandInHostingService: @unchecked Sendable {
     }
 
     private func pushGrant(_ body: [String: JSONValue]) -> StubURLProtocol.Answer {
+        if grantDelay > 0 { Thread.sleep(forTimeInterval: grantDelay) }
         if let (status, code) = grantRefusal { return error(status, code) }
         guard let task = string(body, "task_id"), let digest = string(body, "image_digest"),
               let action = string(body, "action_id"), let workspace = string(body, "workspace_id"),
@@ -346,7 +354,7 @@ final class StandInHostingService: @unchecked Sendable {
         guard let app = apps[task] else { return error(404, "not_found") }
         let reads = (removalReads[task] ?? 0) + 1
         removalReads[task] = reads
-        let done = reads >= 2 || app.state == .removed
+        let done = reads >= removalReadsUntilDone || app.state == .removed
         let left = HostedApp(
             appID: app.appID, name: app.name, address: app.address, state: done ? .removed : .removing,
             shared: false, databaseFull: false)

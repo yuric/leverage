@@ -120,6 +120,14 @@ struct HostedAppsModelsTests {
         #expect(live.step == .unknown("teleporting") && live.helperStep == nil && live.cause == "a_new_cause")
     }
 
+    @Test("every step a hosted request may report, Share's and Remove app's included, is a case (FR-187)")
+    func hostedProgressSteps() throws {
+        let steps = try #require(ContractDocument.schema("HostedRequestProgress")?["properties"]?["step"]?["enum"]?
+            .arrayValue).compactMap(\.stringValue)
+        #expect(steps.contains("share") && steps.contains("remove"))
+        for step in steps { #expect(HostedRequestProgress.Step(rawValue: step)?.rawValue == step, "\(step)") }
+    }
+
     @Test("pending reads each change the contract lists; null, missing or unknown reads nil (FR-187)")
     func liveAppPending() throws {
         let listed = try #require(ContractDocument.schema("LiveApp")?["properties"]?["pending"]?["enum"]?.arrayValue)

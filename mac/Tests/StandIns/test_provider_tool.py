@@ -1756,6 +1756,19 @@ class StandInDocker(StandInTestCase):
         self.assertNotEqual(self.build(self.work)[1], first)
         self.assertRegex(first, r"^sha256:[0-9a-f]{64}$")
 
+    def test_image_ls_lists_one_repository_and_image_rm_removes_its_tags(self):
+        self.build(self.work, tag="leverage-app-a:building")
+        self.assertEqual(self.docker("tag", "leverage-app-a:building", "leverage-app-a:abc").returncode, 0)
+        self.build(self.work, tag="leverage-app-b:building")
+        listed = self.docker("image", "ls", "--filter", "reference=leverage-app-a", "--format",
+                             "{{.Repository}}:{{.Tag}}")
+        self.assertEqual(listed.stdout.split(), ["leverage-app-a:abc", "leverage-app-a:building"])
+        self.assertEqual(self.docker("image", "rm", "leverage-app-a:abc", "leverage-app-a:building").returncode, 0)
+        listed = self.docker("image", "ls", "--filter", "reference=leverage-app-a")
+        self.assertEqual(listed.stdout, "")
+        self.assertNotEqual(self.docker("image", "rm", "leverage-app-a:abc").returncode, 0)
+        self.assertEqual(self.docker("image", "ls").stdout.split(), ["leverage-app-b:building"])
+
     def test_a_build_without_the_single_platform_flags_fails(self):
         result = self.docker("buildx", "build", "--platform", "linux/amd64", "--provenance=false",
                              "--sbom=false", "--file", "x", "--tag", "t", "--metadata-file", "m", self.work)

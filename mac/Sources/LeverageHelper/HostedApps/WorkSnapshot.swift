@@ -35,15 +35,33 @@ import Glibc
 /// `.env.<anything>`, `.DS_Store` and `.leverage-snapshot`. A work folder's
 /// secrets, history and installed packages so never reach a snapshot or an
 /// image.
+///
+/// A work folder with more entries, or more bytes in its files, than
+/// `limits` allows is not copied (`tooLarge`): the hosting service refuses
+/// an image past the same caps (hosting-api.md, static site caps), and a
+/// reference to a folder far larger than an app would otherwise fill the
+/// support folder. A task keeps one snapshot: taking a new one removes the
+/// task's earlier ones.
 struct WorkSnapshot: Sendable {
     enum Failure: Error, Equatable, Sendable {
         case notAFolder
         case copyFailed
+        case tooLarge
+    }
+
+    /// The most entries, and the most bytes of regular files, a snapshot
+    /// holds, the excluded ones not counted.
+    struct Limits: Equatable, Sendable {
+        var entries: Int
+        var bytes: Int64
+
+        static let standard = Limits(entries: 100_000, bytes: 1 << 30)
     }
 
     static let archiveVersion = "leverage-snapshot-v1"
 
     let supportFolder: URL
+    var limits: Limits = .standard
 
     var root: URL { supportFolder.appendingPathComponent("snapshots", isDirectory: true) }
 
@@ -58,10 +76,12 @@ struct WorkSnapshot: Sendable {
 
     /// Copies `work` into a read-only snapshot and answers its hash and
     /// path. A snapshot of the same bytes already taken for the task is
-    /// kept and answered again.
+    /// kept and answered again; every other snapshot of the task is
+    /// removed.
     func take(work: URL, taskID: UUID) throws(Failure) -> (hash: String, path: URL) {
         let source = work.resolvingSymlinksInPath()
         guard Self.isFolder(source) else { throw .notAFolder }
+        try Self.measure(source, within: limits)
         let manager = FileManager.default
         let taskFolder = folder(taskID: taskID)
         let staging = taskFolder.appendingPathComponent(".taking-\(UUID().uuidString.lowercased())", isDirectory: true)
@@ -69,10 +89,12 @@ struct WorkSnapshot: Sendable {
             try manager.createDirectory(
                 at: taskFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try Self.copyTree(from: source, to: staging)
+            // The folder may have grown while it was copied.
+            try Self.measure(staging, within: limits)
             try Self.makeReadOnly(staging)
         } catch {
             Self.remove(staging)
-            throw .copyFailed
+            throw error as? Failure == .tooLarge ? .tooLarge : .copyFailed
         }
         let hash: String
         do {
@@ -84,6 +106,7 @@ struct WorkSnapshot: Sendable {
         let final = location(taskID: taskID, hash: hash)
         if Self.isFolder(final), (try? Self.hash(final)) == hash {
             Self.remove(staging)
+            removeOthers(taskID: taskID, keeping: final)
             return (hash, final)
         }
         Self.remove(final)
@@ -93,7 +116,47 @@ struct WorkSnapshot: Sendable {
             Self.remove(staging)
             throw .copyFailed
         }
+        removeOthers(taskID: taskID, keeping: final)
         return (hash, final)
+    }
+
+    /// Removes every snapshot of the task, and any half-made copy.
+    func removeAll(taskID: UUID) {
+        Self.remove(folder(taskID: taskID))
+    }
+
+    /// Removes the task's snapshots but `kept`. A copy another take is
+    /// still making (`.taking-`) is left to that take.
+    private func removeOthers(taskID: UUID, keeping kept: URL) {
+        let taskFolder = folder(taskID: taskID)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: taskFolder.path)) ?? []
+        for name in names where name != kept.lastPathComponent && !name.hasPrefix(".taking-") {
+            Self.remove(taskFolder.appendingPathComponent(name, isDirectory: true))
+        }
+    }
+
+    /// Throws `tooLarge` as soon as `folder` holds more entries, or more
+    /// bytes of regular files, than `limits` allows, the excluded ones not
+    /// counted; a walk of a far larger folder stops there.
+    static func measure(_ folder: URL, within limits: Limits) throws(Failure) {
+        var count = 0
+        var bytes: Int64 = 0
+        var pending = [folder.path]
+        while let current = pending.popLast() {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: current) else { throw .copyFailed }
+            for name in names where !isExcluded(name: name) {
+                let full = current + "/" + name
+                var info = stat()
+                guard lstat(full, &info) == 0 else { throw .copyFailed }
+                count += 1
+                switch info.st_mode & S_IFMT {
+                case S_IFDIR: pending.append(full)
+                case S_IFREG: bytes += Int64(info.st_size)
+                default: break
+                }
+                if count > limits.entries || bytes > limits.bytes { throw .tooLarge }
+            }
+        }
     }
 
     // MARK: - The hash

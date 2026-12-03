@@ -115,9 +115,10 @@ struct WorkSnapshotTests {
         try write("changed\n", to: work.appendingPathComponent("a-b"))
         let again = try snapshots.take(work: work, taskID: task)
         #expect(again.hash != taken.hash)
-        #expect(try WorkSnapshot.hash(taken.path) == Self.goldenHash, "the first snapshot is untouched")
+        // A task keeps one snapshot: the earlier one is removed, not changed.
+        #expect(!FileManager.default.fileExists(atPath: taken.path.path), "the earlier snapshot is removed")
         let left = try FileManager.default.contentsOfDirectory(atPath: snapshots.folder(taskID: task).path)
-        #expect(left.allSatisfy { !$0.hasPrefix(".taking-") })
+        #expect(left == [again.hash])
     }
 
     @Test("a work reference that is no folder is refused as not a folder")

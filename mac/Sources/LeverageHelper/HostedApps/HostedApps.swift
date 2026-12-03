@@ -1,6 +1,12 @@
 import Foundation
 import LeverageKit
 
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
 /// How long the Hosted apps requests wait, and how often they look. Tests
 /// shorten them.
 struct HostedTimings: Sendable {
@@ -34,30 +40,32 @@ protocol HostedSessionSource: Sendable {
 
 /// The helper's part of Hosted apps (FR-173 to FR-180, FR-187): the
 /// requests `snapshot_work`, `build_image`, `deploy_app`, `set_share` and
-/// `remove_app`. The first three are answered by their own commands, each
-/// naming the request, with the step reported at least every 30 seconds
-/// while the helper works; the server refuses a result for them, so none
-/// is sent. A refused or lost command is logged, and the server's
-/// 120-second timer takes it from there. Share and Remove app answer a
-/// result as the other requests do: the server writes app.share_set or
-/// app.removed only from a finished one, and a failed one opens Live app
-/// change failed (FR-187).
+/// `remove_app`. Each reports its step at least every 30 seconds while the
+/// helper works on it, so the server's 120-second timer measures silence.
+/// The first three are answered by their own commands, each naming the
+/// request; the server refuses a result for them, so none is sent. A
+/// refused or lost command is logged, and the timer takes it from there.
+/// Share and Remove app answer a result as the other requests do: the
+/// server writes app.share_set or app.removed only from a finished one,
+/// and a failed one opens Live app change failed (FR-187).
 struct HostedApps: Sendable {
     let api: any HelperAPI
     let hosting: (any HostingAPI)?
     let settings: HelperSettings
     let timings: HostedTimings
     let log: Log
+    let snapshotLimits: WorkSnapshot.Limits
 
     init(
         api: any HelperAPI, hosting: (any HostingAPI)?, settings: HelperSettings,
-        timings: HostedTimings = .standard, log: Log
+        timings: HostedTimings = .standard, log: Log, snapshotLimits: WorkSnapshot.Limits = .standard
     ) {
         self.api = api
         self.hosting = hosting
         self.settings = settings
         self.timings = timings
         self.log = log
+        self.snapshotLimits = snapshotLimits
     }
 
     /// Whether the request is answered by its own commands, not a result.
@@ -65,7 +73,7 @@ struct HostedApps: Sendable {
         [.snapshotWork, .buildImage, .deployApp].contains(kind)
     }
 
-    var snapshots: WorkSnapshot { WorkSnapshot(supportFolder: settings.supportFolder) }
+    var snapshots: WorkSnapshot { WorkSnapshot(supportFolder: settings.supportFolder, limits: snapshotLimits) }
 
     var docker: DockerTool {
         DockerTool(program: DockerTool.locate(settings: settings), home: settings.home, timings: timings)
@@ -106,6 +114,31 @@ struct HostedApps: Sendable {
         return nil
     }
 
+    /// Whether `work` is one of the task's own folders, the only ones a
+    /// deploy is built from (FR-172): `~/Leverage/Imaginarium/<task id>`,
+    /// which Send to Ready makes and names as the work reference, or
+    /// `<work root>/<task id>`, which a builder makes for a task with no
+    /// reference. The work reference is text a builder submits, so any
+    /// other folder, the home folder among them, is refused like a folder
+    /// that does not exist. The folders above it may be links; the task's
+    /// folder itself may not.
+    static func isTaskFolder(_ work: URL, taskID: UUID, home: String, workRoot: URL) -> Bool {
+        let path = work.standardizedFileURL.path
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return false }
+        let resolved = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().path
+        let parents = [
+            URL(fileURLWithPath: home, isDirectory: true)
+                .appendingPathComponent("Leverage", isDirectory: true)
+                .appendingPathComponent("Imaginarium", isDirectory: true),
+            workRoot,
+        ]
+        return parents.contains { parent in
+            parent.resolvingSymlinksInPath().appendingPathComponent(taskID.contractString, isDirectory: true).path
+                == resolved
+        }
+    }
+
     func snapshot(_ request: HelperRequest) async -> Bool {
         guard let taskID = request.params.taskID else {
             log.warning("snapshot request \(request.id.contractString) names no task")
@@ -114,12 +147,17 @@ struct HostedApps: Sendable {
         let taken: (hash: String, path: URL)
         do {
             taken = try await withHeartbeat(request, .snapshot) {
-                guard let work = Self.workFolder(request, home: settings.home) else { throw WorkSnapshot.Failure.notAFolder }
+                guard let work = Self.workFolder(request, home: settings.home),
+                      Self.isTaskFolder(work, taskID: taskID, home: settings.home, workRoot: settings.workRoot)
+                else { throw WorkSnapshot.Failure.notAFolder }
                 return try snapshots.take(work: work, taskID: taskID)
             }
         } catch let failure as WorkSnapshot.Failure {
+            // A folder past the caps is a copy that failed: the owner sees
+            // that reason and Try again (FR-173).
             let cause: SnapshotFailureCause = failure == .notAFolder ? .workReferenceNotAFolder : .copyFailed
-            log.warning("the work snapshot of task \(taskID.contractString) failed: \(cause.rawValue)")
+            let detail = failure == .tooLarge ? " (over the snapshot's caps)" : ""
+            log.warning("the work snapshot of task \(taskID.contractString) failed: \(cause.rawValue)\(detail)")
             await send("report_snapshot_failed") { key in
                 try await api.reportSnapshotFailed(
                     taskID: taskID, ReportSnapshotFailedRequest(helperRequestID: request.id, cause: cause), key: key)
@@ -227,10 +265,12 @@ struct HostedApps: Sendable {
             log.warning("deploy request \(request.id.contractString) lacks its action, task, workspace or digest")
             return false
         }
-        // Before Start action every failure stops the action (FR-180).
-        await progress(request, .upload)
+        // Before Start action every failure stops the action (FR-180). The
+        // snapshot's re-hash and the grant are covered by the heartbeat.
         let manifest: HostedManifest
-        switch approvedManifest(request, taskID: taskID) {
+        let approved = (try? await withHeartbeat(request, .upload) { approvedManifest(request, taskID: taskID) })
+            ?? .refused(.manifestInvalid)
+        switch approved {
         case .read(let read): manifest = read
         case .refused(let cause):
             log.warning("the approved snapshot of task \(taskID.contractString) gives no manifest: \(cause.rawValue)")
@@ -239,10 +279,12 @@ struct HostedApps: Sendable {
         guard let hosting else { return await stop(request, actionID, .pushGrantRefused) }
         let grant: PushGrant
         do {
-            grant = try await callHosting {
-                try await hosting.requestPushGrant(PushGrantRequest(
-                    workspaceID: workspaceID, taskID: taskID, actionID: actionID, imageDigest: digest,
-                    catalogEntry: params.catalogEntry, manifest: manifest))
+            grant = try await withHeartbeat(request, .upload) {
+                try await callHosting {
+                    try await hosting.requestPushGrant(PushGrantRequest(
+                        workspaceID: workspaceID, taskID: taskID, actionID: actionID, imageDigest: digest,
+                        catalogEntry: params.catalogEntry, manifest: manifest))
+                }
             }
         } catch {
             log.warning("no push grant for task \(taskID.contractString): \(Self.describe(error))")
@@ -362,8 +404,11 @@ struct HostedApps: Sendable {
         guard let hosting, let actionID = params.actionID, let taskID = params.taskID,
               let workspaceID = params.workspaceID, let shared = params.shared else { return false }
         do {
-            _ = try await callHosting {
-                try await hosting.setShare(workspaceID: workspaceID, taskID: taskID, actionID: actionID, shared: shared)
+            _ = try await withHeartbeat(request, .share) {
+                try await callHosting {
+                    try await hosting.setShare(
+                        workspaceID: workspaceID, taskID: taskID, actionID: actionID, shared: shared)
+                }
             }
             return true
         } catch {
@@ -389,6 +434,20 @@ struct HostedApps: Sendable {
             return false
         }
         let grantID = Self.removalGrant(of: request)
+        let removed = (try? await withHeartbeat(request, .remove) {
+            await followRemoval(hosting, workspaceID: workspaceID, taskID: taskID, actionID: actionID, grantID: grantID)
+        }) ?? false
+        if removed { await cleanUp(taskID: taskID) }
+        return removed
+    }
+
+    /// Asks for the removal every look until the hosting service reports it
+    /// done. `404 not_found` names no app for the task, or no grant of it:
+    /// nothing is there to take down, which counts as done, as for the place
+    /// a push grant held for a deploy that never started (FR-180).
+    private func followRemoval(
+        _ hosting: any HostingAPI, workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?
+    ) async -> Bool {
         let deadline = ContinuousClock.now + timings.followAtMost
         while !Task.isCancelled, ContinuousClock.now < deadline {
             do {
@@ -397,6 +456,9 @@ struct HostedApps: Sendable {
                         workspaceID: workspaceID, taskID: taskID, actionID: actionID, grantID: grantID)
                 }
                 if removal.removal.state == .done { return true }
+            } catch HostingError.refused(404, "not_found") {
+                log.info("the hosting service has no app of task \(taskID.contractString) to remove")
+                return true
             } catch let error as HostingError where !error.isWorthRetrying {
                 log.warning("the app of task \(taskID.contractString) was not removed: \(Self.describe(error))")
                 return false
@@ -404,6 +466,17 @@ struct HostedApps: Sendable {
             try? await Task.sleep(for: timings.lookEvery)
         }
         return false
+    }
+
+    /// Once the task's app is removed nothing of it is deployed again (the
+    /// hosting service keeps a removed app's binding to its task), so its
+    /// snapshots and local images go too. A failed clean-up is logged and
+    /// changes nothing else.
+    func cleanUp(taskID: UUID) async {
+        snapshots.removeAll(taskID: taskID)
+        if await !docker.removeImages(taskID: taskID) {
+            log.warning("the local images of task \(taskID.contractString) were not all removed")
+        }
     }
 
     // MARK: - Calls
