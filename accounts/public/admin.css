@@ -814,6 +814,54 @@
   font-size: .875rem;
 }
 
+.table-scroll {
+  overflow-x: auto;
+}
+
+.admin .plan-features-form {
+  margin-block-start: 1rem;
+}
+
+.plan-features-table {
+  min-width: 40rem;
+}
+
+.plan-features-table .feature-cell {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem .6rem;
+}
+
+.plan-features-table .feature-on {
+  align-items: center;
+  display: inline-flex;
+  gap: .3rem;
+}
+
+.plan-features-table input[type="number"] {
+  box-sizing: border-box;
+  width: 6.5rem;
+}
+
+.plan-retired {
+  color: var(--warn);
+  font-size: .72rem;
+  font-weight: 680;
+  margin-inline-start: .3rem;
+}
+
+.plan-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.admin .plan-features-lines {
+  margin-block: 1rem;
+  max-width: 36rem;
+}
+
 @media (prefers-color-scheme: dark) {
   .admin-document {
     color-scheme: dark;

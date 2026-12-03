@@ -886,7 +886,10 @@ extends nor records the session because of this check.
 `GET /hosting/v1/accounts/{account_id}/live-apps-limit`, from
 `leverage-hosting`.
 
-Response `200 OK` (FR-102, AD-16):
+Response `200 OK` (FR-196, AD-16). The limit is the Hosted apps count of
+the account's plan features (its plan, or No subscription when it has no
+subscription that is active, payment due or cancelled but not yet ended):
+0 when the feature is off and 2147483647 when it is unlimited.
 
 ```json
 { "account_id": "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18", "live_apps_limit": 1 }

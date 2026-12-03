@@ -11,6 +11,8 @@ struct AgentFloorContent: View {
     let openTask: (UUID) -> Void
     let openItem: (UUID) -> Void
     var didRevealAgent: (UUID) -> Void = { _ in }
+    /// The plan's count of agents while the roster is over it (FR-194).
+    var overPlanLimit: Int?
 
     @State private var showsDisabled = false
 
@@ -18,6 +20,9 @@ struct AgentFloorContent: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 notice
+                if let overPlanLimit {
+                    OverPlanCountNote(limit: overPlanLimit)
+                }
                 Spacer(minLength: 0)
                 Button(AgentsCopy.connect.text, action: connect)
                     .buttonStyle(PrimaryButtonStyle())

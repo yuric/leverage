@@ -33,6 +33,10 @@ module Hosting
     # HA-18: take a place under the limit, atomically, so two grants at once
     # cannot both pass it.
     def reserve_place(account_id, limit)
+      # An account with no record yet passes `below`, so a limit of 0
+      # (Hosted apps off, FR-196) is refused here.
+      return false unless limit.positive?
+
       @kv.update(:records, account_key(account_id),
                  set: { "account_id" => account_id }, add: { "places" => 1 },
                  condition: { below: { "places" => limit }, not_in: { "state" => %w[disabled tearing_down torn_down] } })

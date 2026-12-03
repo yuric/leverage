@@ -317,3 +317,23 @@ The plans were fixed in the service's code and in the app before. Now:
 4. **Checkout and plan changes accept only offered plans.** Billing is
    configured when the Stripe secrets are set and every offered plan has
    a Price.
+
+## Addendum: plan features
+
+Added on 2026-12-02 at the owner's decision that each plan unlocks a
+fixed list of features. The contract, with the list, the defaults and the
+answer of `GET /subscription/plans`, is
+[docs/subscription/plan-features.md](../subscription/plan-features.md)
+(FR-189 to FR-197). In the service:
+
+1. **A `plan_features` table holds the settings**: one row for each plan,
+   or for No subscription (no plan key), and feature, with On and a count
+   where blank is unlimited. The feature list is fixed in code. A new plan
+   copies No subscription's rows. A missing row is on and unlimited.
+2. **The admin Settings page is the grid** that replaces the single live
+   apps per account setting, which stays in `settings` unread. Each changed
+   cell is one admin change, `feature_<feature>@<plan key or none>`.
+3. **The live apps limit is the Hosted apps count** of the owner's plan,
+   read by the hosting service as before. Its one change is to refuse
+   the first app at a limit of 0, which the earlier setting never
+   allowed.

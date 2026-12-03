@@ -104,11 +104,11 @@ struct SubscriptionPageModelTests {
             SubscriptionPlanDetails(key: "team", name: "Team", amountCents: 750, includes: ["All of it"], support: "Chat"),
             SubscriptionPlanDetails(key: "old", name: "Old", amountCents: 100, offered: false),
         ]
-        rig.service.plansAnswer.value = .success(list)
+        rig.service.answerPlans(list)
         await rig.page.loadPlans()
         #expect(rig.subscription.plans == list)
         #expect(rig.page.offeredPlans.map(\.key) == ["team"])
-        #expect(rig.plansStore.stored.value == list)
+        #expect(rig.plansStore.stored.value == SubscriptionPlanList(plans: list))
         #expect(!rig.page.plansUnreadable)
         #expect(SubscriptionCopy.planWithPrice(SubscriptionPlan(key: "team"), plans: list, clock: Fixture.clock) == "Team, $7.50 a month")
         #expect(SubscriptionCopy.planWithPrice(SubscriptionPlan(key: "gone"), plans: list, clock: Fixture.clock) == "Gone")
@@ -133,7 +133,7 @@ struct SubscriptionPageModelTests {
         await rig.page.loadPlans()
         #expect(rig.page.plansUnreadable)
         #expect(SubscriptionCopy.plansUnreadable.text == "The plans could not be read. Check your connection and try again.")
-        rig.service.plansAnswer.value = .success(FakeSubscriptionService.samplePlans)
+        rig.service.answerPlans(FakeSubscriptionService.samplePlans)
         await rig.page.loadPlans()
         #expect(!rig.page.plansUnreadable)
         #expect(rig.page.offeredPlans.count == 3)
@@ -154,7 +154,7 @@ struct SubscriptionPageModelTests {
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
         var list = FakeSubscriptionService.samplePlans
         list.append(SubscriptionPlanDetails(key: "legacy", name: "Legacy", amountCents: 500, offered: false))
-        rig.service.plansAnswer.value = .success(list)
+        rig.service.answerPlans(list)
         await rig.page.loadPlans()
         rig.page.showChangePlan()
         #expect(rig.page.sheet == .changePlan)

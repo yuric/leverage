@@ -226,18 +226,4 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     assert_select "[role=status]", "Stripe didn't answer, so the account was not deleted. Try again in a few minutes."
     assert User.exists?(@ada.id)
   end
-
-  test "settings start at one and allow only positive integers with targetless audit" do
-    sign_in(@admin)
-    assert_equal 1, Setting.live_apps_per_account
-    %w[0 -1 2.5 abc].each do |invalid|
-      admin_patch "/admin/settings", live_apps_per_account: invalid
-      assert_response :unprocessable_entity
-      assert_equal 1, Setting.live_apps_per_account
-    end
-    admin_patch "/admin/settings", live_apps_per_account: "4"
-    assert_response :redirect
-    assert_equal 4, Setting.live_apps_per_account
-    assert AdminChange.exists?(actor_id: @admin.id, target_id: nil, field: "live_apps_per_account")
-  end
 end

@@ -2415,6 +2415,32 @@ skeleton's pull request description, as rule AR-004 asks.
     Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
     change the spike did not test. Keep it, or ask for the full check.
 
+32. **Plan features (FR-189 to FR-197).** On 2026-12-02 the owner asked
+    for every plan, and No subscription, to turn each feature on or off
+    and give it a count, editable live on the admin page and shown in the
+    plan text, with defaults chosen for them. Claude chose these, each
+    open to the owner's change:
+    - The six features and their defaults in
+      [plan-features.md](subscription/plan-features.md#defaults). No
+      subscription gets 3 agents, enough to finish the Core loop, and 1
+      hosted app, by the owner's decision of 2026-12-01 that everybody
+      gets one free app.
+    - The Mac's checks fail open: a build with no subscription service, a
+      plan list never read, a plan missing from the list, a feature
+      missing from the answer and a failed count read all limit nothing.
+    - A lower count never removes, pauses or stops anything; it shows
+      "Over your plan's N".
+    - Only the hosted apps count is enforced by a service. The other
+      checks run in the open-source app.
+    - Paid recommendations in Needs you are not a plan feature: they queue
+      on the local server, which has no plan, when an item opens.
+    - An admin change is recorded as `feature_<feature>@<plan key or
+      none>`, since admin changes record no value. `none` is therefore
+      refused as a plan key.
+    - Chat and delegation locks the Chat tab only. Setting a task's
+      delegate on the task page or from the command menu, and mentions in
+      a task's Comments, stay available when it is off.
+
 ## Waiting for the owner
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner
