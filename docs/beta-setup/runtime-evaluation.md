@@ -393,6 +393,19 @@ exported the layout at 163 s. Its digest was
 `sha256:38af3b016639dd4460242135d1c11b148eef579485dd2113367986c94ed4794d`.
 The independent fresh run took 160.79 s and produced a different digest.
 
+`systemd-networkd-wait-online.service` was waiting for a device the
+builder lacks. On the same Mac, masking that unit in a private copy of
+the pinned guest reduced the 160.79 s lifecycle to 49.14 s and 59.36 s
+on fresh writable disks. Both resulting ARM64 artifacts passed the host
+checks. Two builds with the repository's offline image preparer produced
+identical compressed bytes, SHA-256
+`a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2`.
+A fresh run of the signed app built from e2bd4dd0 took 44.80 s. It
+verified the snapshot at 12 s and exported at 14 s. The Mac verified
+`sha256:9ecc890b13d588890ded6eecacd254c464a772b6302dfc03e30ad229016fbaf2`.
+The repository approval fixture then passed all 23 assertions and the
+workspace log replay for that exact archive.
+
 After each VM exited, a separate native Crane process used a grant from
 the local hosting controller. The registry first refused the anonymous
 push. The pusher refused a substituted layout, uploaded the approved
@@ -401,7 +414,11 @@ credentials. The hosting controller refused the absent image, the
 alternate digest and another account, queued the approved digest, and
 returned the same deploy on replay. Both local runs passed 23 assertions
 and the workspace log audit. The fixture's registry had basic
-authentication. No deployed registry grant was issued.
+authentication. A separate five-minute, signed, single-repository grant
+on a fresh local registry denied anonymous and other-repository writes
+with 401. It stored the independently built approved digest with 201
+and returned exactly those manifest bytes with 200. No deployed
+registry grant was issued.
 
 This was a development Mac with Docker installed. It hosted the
 disposable control-plane fixtures separately. The signed direct-VZ build

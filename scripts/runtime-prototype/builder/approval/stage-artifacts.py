@@ -9,9 +9,7 @@ from pathlib import Path
 
 archive, state = map(Path, sys.argv[1:])
 checker = runpy.run_path(str(Path(__file__).resolve().parents[1] / "verify-artifact.py"))
-approved = checker["verify"](archive)
-with archive.open("rb") as source:
-    files = checker["read_archive"](checker["checked_bytes"](source))
+approved, files = checker["verify"](archive)
 
 layout = state / "approved"
 blobs = layout / "blobs" / "sha256"

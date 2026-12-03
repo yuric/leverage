@@ -66,8 +66,9 @@ def verify(path):
         raise ValueError("incorrect snapshot contents")
     if json.loads(files["site/leverage-app.json"]) != {"stack": "static_site"}:
         raise ValueError("incorrect static-site manifest")
-    return manifest["digest"]
+    return manifest["digest"], archive
 
 
 if __name__ == "__main__":
-    print(verify(Path(sys.argv[1])))
+    digest, _ = verify(Path(sys.argv[1]))
+    print(digest)
