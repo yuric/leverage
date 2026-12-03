@@ -24,6 +24,13 @@ module Fakes
       nil
     end
 
+    # All or nothing: every condition is checked before any item is written.
+    def put_all(puts)
+      puts.each { |table, item, condition| check!(@tables[table][key_of(table, item)], condition) }
+      puts.each { |table, item, _| @tables[table][key_of(table, item)] = Fakes.copy(item) }
+      nil
+    end
+
     def update(table, key, set: {}, add: {}, remove: [], condition: nil, returning: :new)
       current = @tables[table][key_of(table, key)]
       check!(current, condition)

@@ -8,13 +8,30 @@ module Hosting
       @store = deps.store
     end
 
+    # The teardown worker's timeout (service.yaml). A removal that has not
+    # ended this long after its worker was last started is started again
+    # by the next Remove app, Take down or Waive: Lambda's retries of the
+    # worker may all have failed, and nothing else would ever end it. The
+    # helper repeats its call every 2 seconds, so a younger removal is left
+    # to its worker. Every step is safe to repeat, also beside a worker
+    # that is still running.
+    RESTART_AFTER = 900
+
     # Marks the app removing and hands the work to the teardown worker.
     def start(app)
       return app if app["state"] == "removed"
-      unless app["state"] == "removing"
-        app = @store.update_app(app["app_id"], set: { "state" => "removing" }, condition: { not_in: { "state" => %w[removed] } })
-        @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_app" => app["app_id"] })
+      if app["state"] == "removing"
+        return app unless restart_due?(app["removal_started_at"])
+        # Only one of several calls at once starts the worker again.
+        app = @store.update_app(app["app_id"], set: { "removal_started_at" => Time3339.format(@deps.now) },
+                                               condition: { equals: { "state" => "removing",
+                                                                      "removal_started_at" => app["removal_started_at"] } })
+        @deps.log.call({ "event" => "removal_restarted", "app_id" => app["app_id"] })
+      else
+        app = @store.update_app(app["app_id"], set: { "state" => "removing", "removal_started_at" => Time3339.format(@deps.now) },
+                                               condition: { not_in: { "state" => %w[removed removing] } })
       end
+      @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_app" => app["app_id"] })
       app
     rescue ConditionFailed
       @store.app(app["app_id"])
@@ -56,13 +73,24 @@ module Hosting
     # must go (it never went live, or this deploy is what is live), or
     # {scope: "deploy", done:, app:}: only that deploy's version, image and
     # files go, by the teardown worker, and the live version stays.
+    #
+    # A deploy that is live although it failed (a step after the switch,
+    # the receipt, failed) is what answers. If the app was live before it,
+    # the app, its database and that deploy all stay and nothing goes
+    # (HA-11: an earlier live version stays, with its database); only a
+    # first deploy takes the whole app with it.
     def remove_deploy(app, grant)
       return { scope: "app" } unless app["state"] == "live"
       deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
-      return { scope: "app" } if deploy && deploy["deploy_id"] == app["live_deploy_id"]
+      if deploy && deploy["deploy_id"] == app["live_deploy_id"]
+        return { scope: "app" } unless deploy.values_at("previous_version", "previous_digest", "previous_site_prefix").any?
+        return { scope: "deploy", done: true, app: app }
+      end
 
-      unless %w[running done].include?(grant["removal"])
-        @store.update_grant(grant["grant_id"], set: { "removal" => "running" })
+      running = grant["removal"] == "running"
+      if grant["removal"] != "done" && (!running || restart_due?(grant["removal_started_at"]))
+        @deps.log.call({ "event" => "removal_restarted", "grant_id" => grant["grant_id"] }) if running
+        @store.update_grant(grant["grant_id"], set: { "removal" => "running", "removal_started_at" => Time3339.format(@deps.now) })
         @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_deploy" => grant["grant_id"] })
       end
       { scope: "deploy", done: grant["removal"] == "done", app: @store.app(app["app_id"]) }
@@ -85,6 +113,13 @@ module Hosting
       digest = grant["image_digest"]
       @deps.registry.delete_image(app["app_id"], digest) if digest != app["live_digest"]
       @store.update_grant(grant_id, set: { "removal" => "done" })
+    end
+
+    private
+
+    # A removal started before removal_started_at was recorded is due.
+    def restart_due?(started_at)
+      started_at.nil? || @deps.now - Time.iso8601(started_at) > RESTART_AFTER
     end
   end
 

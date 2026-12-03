@@ -15,10 +15,12 @@ module Hosting
 
     # edge: the key value store CloudFront's viewer function reads
     # (EdgeSites), or nil where a function never writes a name entry.
-    def initialize(kv, edge: nil, log: ->(_line) {})
+    # clock: the time a deploy is judged stale by (DEPLOY_STALE_SECONDS).
+    def initialize(kv, edge: nil, log: ->(_line) {}, clock: -> { Time.now.utc })
       @kv = kv
       @edge = edge
       @log = log
+      @clock = clock
     end
 
     attr_reader :kv
@@ -100,13 +102,16 @@ module Hosting
       @kv.scan(:records).select { |item| item["sk"] == "APP" }
     end
 
-    # Binds the task to the app, then writes the app. Returns false when
-    # another call bound the task first.
+    # Binds the task to the app and writes the app, in one transaction, so
+    # no failure leaves a binding to an app that does not exist. Returns
+    # false when another call bound the task first.
     def create_app(app)
-      @kv.put(:records, task_key(app["account_id"], app["workspace_id"], app["task_id"])
-        .merge("app_id" => app["app_id"]), condition: { absent: true })
-      @kv.put(:records, app.merge("pk" => "APP##{app["app_id"]}", "sk" => "APP",
-                                  "gsi1pk" => "ACCOUNT##{app["account_id"]}", "gsi1sk" => "APP##{app["app_id"]}"))
+      @kv.put_all([
+                    [:records, task_key(app["account_id"], app["workspace_id"], app["task_id"]).merge("app_id" => app["app_id"]),
+                     { absent: true }],
+                    [:records, app.merge("pk" => "APP##{app["app_id"]}", "sk" => "APP",
+                                         "gsi1pk" => "ACCOUNT##{app["account_id"]}", "gsi1sk" => "APP##{app["app_id"]}"), nil]
+                  ])
       true
     rescue ConditionFailed
       false
@@ -213,12 +218,23 @@ module Hosting
       deploy(grant(grant_id)["deploy_id"])
     end
 
+    # A deploy that is queued or running, and whose step started more than
+    # this long ago, has no worker: the deploy worker's timeout is 900
+    # seconds (service.yaml) and each step stamps step_started_at. Such a
+    # deploy is failed when it is read, so the owner sees it end and a
+    # late worker (a retry, or an event Lambda held back) does nothing.
+    DEPLOY_STALE_SECONDS = 1200
+    UNFINISHED = %w[queued running].freeze
+
     def deploy(deploy_id)
-      @kv.get(:records, { "pk" => "DEPLOY##{deploy_id}", "sk" => "DEPLOY" })
+      deploy = @kv.get(:records, deploy_key(deploy_id))
+      stale?(deploy) ? fail_stale(deploy) : deploy
     end
 
-    def update_deploy(deploy_id, set: {})
-      @kv.update(:records, { "pk" => "DEPLOY##{deploy_id}", "sk" => "DEPLOY" }, set: set)
+    # condition: in the store's condition language; the deploy worker's
+    # writes of a step hold only while the deploy has not finished.
+    def update_deploy(deploy_id, set: {}, condition: nil)
+      @kv.update(:records, deploy_key(deploy_id), set: set, condition: condition)
     end
 
     # --- Figures (HA-20) ---------------------------------------------------
@@ -248,6 +264,27 @@ module Hosting
     end
 
     private
+
+    def deploy_key(deploy_id)
+      { "pk" => "DEPLOY##{deploy_id}", "sk" => "DEPLOY" }
+    end
+
+    def stale?(deploy)
+      deploy && UNFINISHED.include?(deploy["state"]) && deploy["step_started_at"] &&
+        @clock.call - Time.iso8601(deploy["step_started_at"]) > DEPLOY_STALE_SECONDS
+    end
+
+    # Only if the deploy is still as it was read: a worker that stamped a
+    # step since keeps it.
+    def fail_stale(deploy)
+      @log.call({ "event" => "deploy_stale", "deploy_id" => deploy["deploy_id"], "step" => deploy["step"] })
+      update_deploy(deploy["deploy_id"], set: {
+                      "state" => "failed", "failure" => { "code" => "internal", "message" => "the deploy stopped without finishing" },
+                      "finished_at" => Time3339.format(@clock.call)
+                    }, condition: { equals: deploy.slice("state", "step", "step_started_at") })
+    rescue ConditionFailed
+      @kv.get(:records, deploy_key(deploy["deploy_id"]))
+    end
 
     def account_key(account_id)
       { "pk" => "ACCOUNT##{account_id}", "sk" => "ACCOUNT" }

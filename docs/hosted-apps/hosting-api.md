@@ -355,8 +355,8 @@ reports to the server at least every 30 seconds.
   | `migrate` | Sends the new version the migrate event (`web_app` with a database only) | Check it answers |
   | `health_check` | Calls the new version's health check path until it answers 2xx, for at most 120 seconds | Check it answers |
   | `switch` | Points the app's route at the new version | Check it answers |
-  | `cleanup` | Deletes the previous version, then its image | Check it answers |
   | `receipt` | Signs the receipt | Check it answers |
+  | `cleanup` | Not reported: once the deploy has `succeeded`, about 95 seconds after the receipt, when no router uses the previous version or files any longer, the worker deletes the previous version, then its image, or a static site's previous files. A failure here is logged and leaves the deploy `succeeded` | none |
 
 - `failure` is null, or `{"code": "<code>", "message": "<plain words>"}`
   once `state` is `failed`. The codes, and the cause the helper reports in
@@ -378,6 +378,10 @@ reports to the server at least every 30 seconds.
 
 - `receipt` is null until `state` is `succeeded`, and then
   [the receipt](#the-receipt).
+- A deploy that is `queued` or `running` and whose `step_started_at` is
+  more than 20 minutes old has no worker left (the deploy worker stops
+  after 15 minutes, and each step sets `step_started_at`): it is read as
+  `failed` with `internal`, and a worker that starts it late does nothing.
 
 A failed deploy changes nothing that was live: the live version, its route
 and its database stay (HA-11). A failed first deploy keeps the app
@@ -541,7 +545,10 @@ Request:
   is `reserved` (no deploy ever went live), that is the whole app, and its
   place is released. When an earlier version is live, it is only the
   version that deploy published, and its image if no live version uses
-  it; the live version, its route and its database stay.
+  it; the live version, its route and its database stay. When that
+  deploy failed after its `switch` and so is what is live, and the app was
+  live before it, nothing goes: the answer is `200` with `removal.state`
+  `done` and the app `live`, its database kept.
 
 Response `202 Accepted` while the removal runs, `200 OK` once it is done:
 
@@ -565,7 +572,9 @@ or `grant_id` names no grant of the app; `409 binding_mismatch`.
 Idempotency: safe to repeat, and the helper repeats it every 2 seconds
 until it answers `200` with `removal.state` `done`. A removal of an app
 already `removed` answers `200 done`. Each step of a removal is safe to
-repeat.
+repeat. A removal still running 15 minutes after its worker was started
+(the worker's timeout) is started again by the next call, so one whose
+worker failed every attempt does not stay `removing`.
 
 ## Account service calls
 
@@ -731,7 +740,8 @@ body.
 Removes the whole app as Remove app does with `grant_id` null. Response
 `202 Accepted` while it runs, `200 OK` once it is `removed`:
 `{"app_id": "...", "state": "removing"}`. Idempotent; the account service
-repeats it until `200`.
+repeats it until `200`, and a call 15 minutes after the removal's worker
+was started starts it again, as for Remove app.
 
 ### Set an account's state
 

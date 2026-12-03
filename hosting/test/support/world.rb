@@ -34,7 +34,7 @@ class World
     @lines = []
     @kv = Fakes::KV.new
     @edge = Fakes::Edge.new(@journal)
-    @store = Hosting::Store.new(@kv, edge: @edge, log: ->(line) { @lines << line })
+    @store = Hosting::Store.new(@kv, edge: @edge, log: ->(line) { @lines << line }, clock: -> { @time })
     @accounts = Fakes::Accounts.new
     @accounts.sessions[TOKEN] = { "account_id" => ACCOUNT, "verified" => true, "locked" => false }
     @accounts.sessions[OTHER_TOKEN] = { "account_id" => OTHER_ACCOUNT, "verified" => true, "locked" => false }

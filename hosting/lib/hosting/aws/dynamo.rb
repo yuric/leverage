@@ -24,6 +24,20 @@ module Hosting
         raise ConditionFailed
       end
 
+      # Several puts ([table, item, condition or nil]) in one transaction:
+      # all are written or none.
+      def put_all(puts)
+        items = puts.map do |table, item, condition|
+          put = { table_name: @tables.fetch(table), item: item }
+          put.merge!(self.class.condition_expression(condition, Store::KEYS.fetch(table))) if condition
+          { put: put }
+        end
+        @client.transact_write_items(transact_items: items)
+        nil
+      rescue ::Aws::DynamoDB::Errors::TransactionCanceledException => e
+        transaction_failed(e)
+      end
+
       # Returns the item as written, or with returning: :old as it was (nil
       # when there was none).
       def update(table, key, set: {}, add: {}, remove: [], condition: nil, returning: :new)
@@ -48,10 +62,7 @@ module Hosting
         @client.transact_write_items(transact_items: items + [{ update: update }])
         nil
       rescue ::Aws::DynamoDB::Errors::TransactionCanceledException => e
-        codes = Array(e.cancellation_reasons).map(&:code)
-        raise ConditionFailed if codes.include?("ConditionalCheckFailed")
-        raise Busy if codes.include?("TransactionConflict")
-        raise
+        transaction_failed(e)
       end
 
       def delete(table, key, condition: nil)
@@ -154,6 +165,15 @@ module Hosting
       end
 
       private
+
+      # A failed condition is ConditionFailed; another transaction on the
+      # same items is Busy, worth trying again.
+      def transaction_failed(error)
+        codes = Array(error.cancellation_reasons).map(&:code)
+        raise ConditionFailed if codes.include?("ConditionalCheckFailed")
+        raise Busy if codes.include?("TransactionConflict")
+        raise error
+      end
 
       # Numbers come back as BigDecimal; the store's items use integers.
       def normalize(value)

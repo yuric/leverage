@@ -27,6 +27,18 @@ module Hosting
     UNPACK_WAIT = 610
     UNPACK_FAILURES = %w[image_invalid image_not_found].freeze
 
+    FINISHED = %w[succeeded failed].freeze
+
+    # Each router keeps an app's name entry for Router::CACHE_SECONDS and
+    # then may wait Router::OTHER_WAIT on the version it read. The version
+    # and files the switch replaced are deleted only after both and a
+    # margin, so no router invokes a version that is gone (a 502) or reads
+    # files that are gone (a 404). The deploy has succeeded by then. (A
+    # method: the router's file loads after this one.)
+    def self.cleanup_pause
+      Router::CACHE_SECONDS + Router::OTHER_WAIT + 5
+    end
+
     def initialize(deps)
       @deps = deps
       @store = deps.store
@@ -48,11 +60,16 @@ module Hosting
     # the removal's deletes see what the deploy made or this check sees the
     # removal. If finishing fails, the run raises, and Lambda's two retries
     # of the deploy worker (DeployRetries in service.yaml) run it again.
+    #
+    # A succeeded deploy then deletes the version, image and files it
+    # replaced (clean_up!), after the routers have stopped using them, and
+    # a retry of a succeeded deploy finishes that if it did not end.
     def run(deploy_id)
       @deploy = @store.deploy(deploy_id) or return nil
-      result = %w[succeeded failed].include?(@deploy["state"]) ? @deploy : run_steps(deploy_id)
+      run_steps(deploy_id) unless FINISHED.include?(@deploy["state"])
+      clean_up!
       finish_removal!
-      result
+      @deploy
     end
 
     private
@@ -65,8 +82,14 @@ module Hosting
       steps.each do |step|
         fence!
         @step = step
-        @deploy = @store.update_deploy(deploy_id, set: { "state" => "running", "step" => step,
-                                                          "step_started_at" => Time3339.format(@deps.now) })
+        begin
+          @deploy = @store.update_deploy(deploy_id, set: { "state" => "running", "step" => step,
+                                                            "step_started_at" => Time3339.format(@deps.now) },
+                                                    condition: { not_in: { "state" => FINISHED } })
+        rescue ConditionFailed
+          # Failed since this run read it (Store::DEPLOY_STALE_SECONDS).
+          return @deploy = @store.deploy(deploy_id)
+        end
         send("step_#{step}")
       end
       @deploy
@@ -99,11 +122,11 @@ module Hosting
 
     def steps
       if @manifest["stack"] == "static_site"
-        %w[image function switch cleanup receipt]
+        %w[image function switch receipt]
       elsif @manifest["database"]
-        %w[image database function migrate health_check switch cleanup receipt]
+        %w[image database function migrate health_check switch receipt]
       else
-        %w[image function health_check switch cleanup receipt]
+        %w[image function health_check switch receipt]
       end
     end
 
@@ -226,17 +249,29 @@ module Hosting
       @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "switched" => true })
     end
 
-    # The previous version goes before its image: deleting an image a
-    # version uses would make that version Inactive.
-    def step_cleanup
-      previous_version = @deploy["previous_version"]
-      if previous_version && previous_version != @deploy["version"]
+    # After the receipt, so a failure here never fails a deploy that is
+    # live and signed (HA-11): it is logged, and the deploy stays
+    # succeeded. The previous version goes before its image: deleting an
+    # image a version uses would make that version Inactive. Nothing the
+    # app now serves is deleted, whatever a later deploy did meanwhile.
+    def clean_up!
+      return unless @deploy["state"] == "succeeded" && !@deploy["cleaned_up"]
+      previous = @deploy.values_at("previous_version", "previous_site_prefix", "previous_digest")
+      @deps.sleeper.call(self.class.cleanup_pause) if previous.any?
+      app = @store.app(app_id)
+      previous_version, previous_prefix, previous_digest = previous
+      if previous_version && ![@deploy["version"], app["live_version"]].include?(previous_version)
         @deps.functions.delete_version(function_name, previous_version)
       end
-      previous_prefix = @deploy["previous_site_prefix"]
-      @deps.sites.delete_prefix(previous_prefix) if previous_prefix && previous_prefix != @deploy["site_prefix"]
-      previous_digest = @deploy["previous_digest"]
-      @deps.registry.delete_image(app_id, previous_digest) if previous_digest && previous_digest != digest
+      if previous_prefix && ![@deploy["site_prefix"], app["live_site_prefix"]].include?(previous_prefix)
+        @deps.sites.delete_prefix(previous_prefix)
+      end
+      if previous_digest && ![digest, app["live_digest"]].include?(previous_digest)
+        @deps.registry.delete_image(app_id, previous_digest)
+      end
+      @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "cleaned_up" => true })
+    rescue StandardError => e
+      @deps.log.call({ "event" => "deploy_cleanup_failed", "deploy_id" => @deploy["deploy_id"], "error" => e.class.name })
     end
 
     def step_receipt
