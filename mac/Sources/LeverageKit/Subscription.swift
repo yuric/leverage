@@ -512,8 +512,8 @@ public protocol SubscriptionServiceClient: Sendable {
     func cancelCheckout() async throws
     /// Whether `checkout`, named by the plan and expiry the service gave
     /// it, is still open (FR-010). Reads and changes nothing, so it never
-    /// ends another Checkout. Nil when the service has no such Checkout
-    /// for this owner.
+    /// ends another Checkout. Nil when the service cannot name such a
+    /// Checkout of this owner: it has none, or more than one.
     func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus?
     /// Opens Stripe's customer portal, at `flow` when one is given.
     func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL

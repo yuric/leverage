@@ -416,12 +416,18 @@ struct SubscriptionPageModelTests {
         #expect(rig.service.cancels.value == 0, "the app never ends a Checkout on its own")
     }
 
-    @Test("a Checkout the service no longer knows ends the wait as an expired one does")
-    func unknownCheckoutEndsTheWait() async {
+    @Test("a Checkout the service cannot name keeps the sheet waiting, and a payment made in it is still confirmed")
+    func unknownCheckoutKeepsWaiting() async {
         let (rig, _) = await waitingRig()
         answerStatus(rig, nil)
+        for _ in 0..<3 {
+            await rig.page.checkWaiting()
+            #expect(rig.page.sheet == .waiting(.plus), "only a definite expiry closes the sheet")
+        }
+        #expect(rig.page.failure == nil)
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
         await rig.page.checkWaiting()
-        #expect(rig.page.sheet == nil)
+        #expect(rig.page.sheet == .subscribed(.plus))
         #expect(rig.service.cancels.value == 0)
     }
 
@@ -545,6 +551,46 @@ struct SubscriptionPageModelTests {
         #expect(rig.page.sheet == nil)
         #expect(rig.page.failure == nil && !rig.page.canRetry, "no Try again is left for a sheet that is gone")
         #expect(rig.service.cancels.value == 1)
+    }
+
+    @Test("a poll under way when Cancel is pressed finds the payment; the Cancel's later failure leaves no Try again")
+    func pollFindsPaymentDuringCancel() async throws {
+        let (rig, _) = await waitingRig()
+        let (readGate, releaseRead) = AsyncStream<Void>.makeStream()
+        rig.service.readGate.value = readGate
+        let check = Task { await rig.page.checkWaiting() }
+        try #require(await ShellFixtures.eventually { rig.service.reads.value == 1 })
+        let (cancelGate, releaseCancel) = AsyncStream<Void>.makeStream()
+        rig.service.cancelGate.value = cancelGate
+        rig.service.cancelFailure.value = SubscriptionServiceError.unreachable
+        let cancel = Task { await rig.page.cancelCheckout() }
+        try #require(await ShellFixtures.eventually { rig.service.cancels.value == 1 })
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        releaseRead.finish()
+        await check.value
+        #expect(rig.page.sheet == .subscribed(.plus))
+        releaseCancel.finish()
+        await cancel.value
+        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(rig.page.failure == nil && !rig.page.canRetry, "no Try again on the paid sheet")
+    }
+
+    @Test("the payment shown when the app comes to the front during a Cancel is kept, and the Cancel's failure dropped")
+    func foregroundFindsPaymentDuringCancel() async throws {
+        let (rig, _) = await waitingRig()
+        let (cancelGate, releaseCancel) = AsyncStream<Void>.makeStream()
+        rig.service.cancelGate.value = cancelGate
+        rig.service.cancelFailure.value = SubscriptionServiceError.unreachable
+        let cancel = Task { await rig.page.cancelCheckout() }
+        try #require(await ShellFixtures.eventually { rig.service.cancels.value == 1 })
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        await rig.subscription.refresh()
+        rig.page.noteSubscription()
+        #expect(rig.page.sheet == .subscribed(.plus))
+        releaseCancel.finish()
+        await cancel.value
+        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(rig.page.failure == nil && !rig.page.canRetry)
     }
 
     @Test("a Cancel that failed is forgotten when the next poll finds the payment")

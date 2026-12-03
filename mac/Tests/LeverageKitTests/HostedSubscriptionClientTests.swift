@@ -201,23 +201,24 @@ struct HostedSubscriptionClientTests {
         #expect(first.body == nil)
     }
 
-    @Test("a Checkout status for another attempt, of an unknown kind, or for a Checkout with no expiry is not understood")
+    @Test("a Checkout status for another attempt, of an unknown kind, with no checkout field, or for a Checkout with no expiry is not understood")
     func checkoutStatusChecked() async throws {
         let host = "checkout-status-checked.subscription.test"
         let client = client(host, answers: [
             Self.json(200, #"{"checkout":{"plan":"pro","expires_at":"2026-12-01T10:00:00Z","status":"open"}}"#),
             Self.json(200, #"{"checkout":{"plan":"plus","expires_at":"2026-12-02T10:00:00Z","status":"open"}}"#),
             Self.json(200, #"{"checkout":{"plan":"plus","expires_at":"2026-12-01T10:00:00Z","status":"paid"}}"#),
+            Self.json(200, #"{}"#),
         ])
         let page = URL(string: "https://checkout.stripe.com/c/pay/cs_test_plus")!
         let checkout = SubscriptionCheckout(url: page, plan: .plus, expiresAt: Self.utc("2026-12-01T10:00:00Z"))
-        for _ in 0..<3 {
+        for _ in 0..<4 {
             await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.checkoutStatus(of: checkout) }
         }
         await #expect(throws: SubscriptionServiceError.invalidResponse) {
             _ = try await client.checkoutStatus(of: SubscriptionCheckout(url: page, plan: .plus))
         }
-        #expect(StubURLProtocol.requests(host: host).count == 3, "a Checkout with no expiry cannot be named, so nothing is sent")
+        #expect(StubURLProtocol.requests(host: host).count == 4, "a Checkout with no expiry cannot be named, so nothing is sent")
     }
 
     // MARK: the customer portal

@@ -83,6 +83,8 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
     public let available = Locked(true)
     public let planReads = Locked(0)
     public let reads = Locked(0)
+    /// When set, `subscription` waits for this stream to finish before it answers.
+    public let readGate = Locked<AsyncStream<Void>?>(nil)
     /// What `openCheckout` answers, given the plan.
     public let checkoutAnswer = Locked<@Sendable (SubscriptionPlan) throws -> SubscriptionCheckout>({ _ in
         throw SubscriptionServiceError.notSetUp
@@ -147,6 +149,7 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
 
     public func subscription() async throws -> SubscriptionSnapshot {
         reads.update { $0 += 1 }
+        if let gate = readGate.value { for await _ in gate {} }
         return try answer.value.get()
     }
 

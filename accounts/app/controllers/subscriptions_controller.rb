@@ -51,7 +51,8 @@ class SubscriptionsController < ActionController::API
   # plan and expiry the service gave it (FR-010). It reads and changes
   # nothing: a row still open past its expiry by this clock is read from
   # Stripe, and the webhook or the next Checkout call records it. An
-  # attempt this account has no row for is answered as none.
+  # attempt this account has no row for, or two rows share the name of, is
+  # answered as none rather than guessed.
   def checkout
     plan = params[:plan]
     expires_at = begin
@@ -61,7 +62,8 @@ class SubscriptionsController < ActionController::API
     end
     return problem("Name the Checkout by its plan and expiry.", :unprocessable_entity) unless plan.is_a?(String) && expires_at
 
-    attempt = CheckoutAttempt.current_environment.where(user: @user, plan: plan, expires_at: expires_at).order(:id).last
+    matches = CheckoutAttempt.current_environment.where(user: @user, plan: plan, expires_at: expires_at).limit(2).to_a
+    attempt = matches.sole if matches.one?
     render json: { checkout: attempt && { plan: attempt.plan, expires_at: attempt.expires_at.utc.iso8601, status: checkout_status(attempt) } }
   end
 

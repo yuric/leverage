@@ -79,7 +79,20 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
                 }
             }
 
+            /// Null when the service cannot name such a Checkout; the field
+            /// itself must be there.
             let checkout: Checkout?
+
+            enum CodingKeys: String, CodingKey { case checkout }
+
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                guard container.contains(.checkout) else {
+                    throw DecodingError.keyNotFound(
+                        CodingKeys.checkout, .init(codingPath: [], debugDescription: "no checkout"))
+                }
+                checkout = try container.decodeIfPresent(Checkout.self, forKey: .checkout)
+            }
         }
         guard let expiresAt = checkout.expiresAt else { throw SubscriptionServiceError.invalidResponse }
         let data = try await request("GET", path: "subscription/checkout", status: 200, query: [

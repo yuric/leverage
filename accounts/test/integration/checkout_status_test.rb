@@ -100,6 +100,18 @@ class CheckoutStatusTest < ActionDispatch::IntegrationTest
     assert_equal({ "checkout" => nil }, response.parsed_body, "the plan is part of the name")
   end
 
+  test "two attempts sharing a plan and expiry are not told apart: the answer is none, never a guess" do
+    at = 1.hour.from_now.change(usec: 0)
+    attempt(status: "expired", expires_at: at)
+    attempt(status: "open", expires_at: at)
+
+    ask(plan: "plus", expires_at: at)
+
+    assert_response :ok
+    assert_equal({ "checkout" => nil }, response.parsed_body)
+    assert_not_requested :any, /api\.stripe\.com/
+  end
+
   test "a request that does not name the attempt is refused" do
     [{}, { plan: "plus" }, { expires_at: Time.current.utc.iso8601 }, { plan: "plus", expires_at: "tomorrow" }].each do |params|
       get "/subscription/checkout", params: params, headers: { "Authorization" => "Bearer #{@token}", "Accept" => "application/json" }

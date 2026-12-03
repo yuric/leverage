@@ -279,7 +279,7 @@ require a native session bearer of a verified, enabled account.
 | `GET /subscription/plans` | None | 200 with the ordered catalog, feature list and No subscription settings |
 | `GET /subscription` | Native session bearer | 200 with `subscription` |
 | `POST /subscription/checkout` | `plan`: an offered catalog key | 201 with `checkout` (`url`, `plan`, `expires_at`) |
-| `GET /subscription/checkout` | `plan` and `expires_at` as the Checkout answer gave them | 200 with `checkout` (`plan`, `expires_at`, `status`: `open`, `complete` or `expired`), or `null` when the account has no such Checkout; it changes nothing |
+| `GET /subscription/checkout` | `plan` and `expires_at` as the Checkout answer gave them | 200 with `checkout` (`plan`, `expires_at`, `status`: `open`, `complete` or `expired`), or `null` when the account has no such Checkout or more than one matches; it changes nothing |
 | `DELETE /subscription/checkout` | Native session bearer | 204; the open Checkout Session is expired |
 | `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`) |
 | `GET /subscription/receipts` | Native session bearer | 200 with `receipts` |
@@ -292,8 +292,9 @@ The Mac's "Finish paying in your browser" sheet asks
 `GET /subscription/checkout` on each poll about the Checkout it opened. The
 service answers from its Checkout attempt row; a row still open past its
 expiry by the service's clock is read from Stripe, and the webhook or the
-next Checkout call records the result. The sheet closes when the answer is
-`expired` or `null` and the subscription has no plan.
+next Checkout call records the result. The sheet closes on its own only
+when the answer is `expired` and the subscription has no plan; on `null` it
+keeps waiting for the payment or the owner's Cancel.
 
 Each catalog entry carries its stable key, name, monthly amount and currency,
 feature lines, included lines, support and offered state. Divide
