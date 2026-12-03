@@ -182,11 +182,12 @@ The pull requests hold the detail; git history keeps it.
   [#103](https://github.com/yuric/leverage/pull/103),
   [#105](https://github.com/yuric/leverage/pull/105),
   [#109](https://github.com/yuric/leverage/pull/109).
-  Stripe test-mode acceptance passed on 2026-12-02. Codex ran it on a Stripe
-  sandbox, live billing untouched. Changing the plan moved an active
+  Codex reported a Stripe test-mode check on 2026-12-02 on a Stripe
+  sandbox, live billing untouched: changing the plan moved an active
   subscription from Plus ($20/month) to Pro ($100/month) after the admin
   page showed $100/month; No plan left it active and Stripe cancelled it at
-  the original period end.
+  the original period end. That is not a completed Checkout: see the beta
+  go-live entry below.
 - **Update App above the account menu** (FR-001,
   [ADR 0027](adr/0027-owner-initiated-mac-updates.md)): it uses the existing
   release channel. The owner selected in-place installation for signed
@@ -222,19 +223,16 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 As GitHub showed on 2026-12-02:
 
-- **Hosted apps** are in this build by the owner's decision of 1 December
-  2026. Their [PRD](hosted-apps/PRD.md), with proposed answers to its
-  fifteen open questions, and
-  [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
-  wait for the owner; the spike is the first step after.
 - **Hosted apps (milestone 9)** are in this build by the owner's decision
   of 1 December 2026. On 1 December 2026 Claude, as the owner's delegated
   judge, accepted their [PRD](hosted-apps/PRD.md) as revised in
   [#125](https://github.com/yuric/leverage/pull/125), with its fifteen
   proposed answers and
   [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md),
-  open to the owner's override; the bar for a month with 10 apps in use
-  waits for the owner. The main PRD holds them as FR-170 to FR-188. The
+  open to the owner's override. The owner set the cost bar at $800 a month
+  on 2 December 2026; at the bar only new apps and deploys stop (see
+  [the list of what waits](#hosted-apps-what-waits-for-the-owner)). The
+  main PRD holds them as FR-170 to FR-188. The
   contract, the server, the hosting service with its CloudFormation, the
   account service's part and the Mac side are in one pull request from
   `feat/hosted-apps-integrate`. Nothing has run on AWS, and merging
@@ -242,7 +240,7 @@ As GitHub showed on 2026-12-02:
   sign-in and for the
   [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy).
   On 2 December 2026 the owner decided to create the AWS Organization in
-  the shared account 138035228493, which becomes its management account,
+  the shared account, which becomes its management account,
   and to deploy as root; [ADR 0030's amendment](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision) records it and its
   guard gap: service control policies never bind the management account,
   so it runs no Hosted apps workload. Deploys cannot succeed
@@ -285,9 +283,11 @@ As GitHub showed on 2026-12-02:
     [#128](https://github.com/yuric/leverage/pull/128)). Account email
     is delivered since `ses:SendRawEmail` was granted on 2026-12-02;
     before that SES refused every message. The owner's account is an
-    admin. Billing is on in the Stripe sandbox, by the owner's decision of
-    2026-12-03: "I already want the charging to happen so we can actually
-    test billing fully." Live mode is still off. The scope of the earlier
+    admin. Production runs Stripe sandbox (test-mode) keys, by the owner's
+    decision of 2026-12-03: "I already want the charging to happen so we
+    can actually test billing fully." No Checkout has yet been completed
+    there; the owner withdrew "Checkout worked". Live mode is off. The
+    scope of the earlier
     beta-billing memo, no plan gating and one home for plans, is
     superseded: #142 made the plans table that home.
   - `v0.1.0-beta.3` (`ba239252`, build `2d72875a`) is the approved Mac
@@ -300,6 +300,44 @@ As GitHub showed on 2026-12-02:
     [#139](https://github.com/yuric/leverage/pull/139); a candidate runs
     the rehearsal tools of its own commit, so beta-2 could not pass. The
     `leverage-production` Sparkle key exists on the release Mac.
+
+### Go-live decisions awaiting the owner
+
+Claude made these sixteen decisions on 2 December 2026 (UTC) while the
+owner was away, as the owner's delegated judge. Each waits for the owner to
+confirm it or roll it back. Where the source names no rollback, none is
+recorded here.
+
+| # | Decision | Rollback |
+| --- | --- | --- |
+| 1 | Released Mac beta-2 from current main and withdrew beta-1. Beta-1 (built from #69) failed its CAIO rehearsal and predates the in-app Subscription page, so it could not take a payment in the app. A passing rehearsal publishes the download. Superseded by 15. | `scripts/mac_release_channel.py withdraw --build-id <id>` |
+| 2 | Quit an orphaned app on CAIO that Codex's beta-1 rehearsal left behind. It would have blocked the next rehearsal and held no containers or volumes. | None stated |
+| 3 | Deleted three dead CloudFormation stacks of the account service (one empty, two rolled back). The owner approved it. The container image repository is retained and still serves production. | None stated |
+| 4 | Granted the owner's hosted account the admin role. | None stated |
+| 5 | Did not work around the email permission, by changing the app to another message form or by marking the owner's email verified. Resolved on 2 December: the IAM fix was applied with the owner's login. | Nothing changed |
+| 6 | Took over from the Codex deploy thread and told it to stand down. | None stated |
+| 7 | Fixed a runner race that blocked the release ([#129](https://github.com/yuric/leverage/pull/129)): one line, and a test that fails on the base. Re-ran main's failed CI job. | Revert #129 |
+| 8 | Opened [#128](https://github.com/yuric/leverage/pull/128) for `ses:SendRawEmail`, because #127 auto-merged before the second push reached it. | Revert #128 |
+| 9 | Left a second timing flake alone: "lease_expired on a heartbeat ends the tool and the flow" failed once under full-lane load. Worth a look. | Nothing changed |
+| 10 | Did not create the Sparkle update key. Every future in-app update is signed with it, so creating it was the owner's. [#130](https://github.com/yuric/leverage/pull/130) makes the build say so. The key now exists on the release Mac. | Nothing changed |
+| 11 | Did not skip the CAIO rehearsal when CAIO stopped accepting the release Mac's login. Checked beta-2's image on the release Mac without launching it: checksum, `hdiutil verify`, staple, Gatekeeper, deep code signature and the new update public key in Info.plist. All passed. | Nothing skipped |
+| 12 | Left a watcher running for up to 8 hours that would resume beta-2 at its rehearsal and publish the download if it passed. Superseded by 15. | `scripts/mac_release_channel.py withdraw --build-id <id>` |
+| 13 | Opened [#132](https://github.com/yuric/leverage/pull/132) recording the go-live status in this file, with auto-merge. | Revert #132 |
+| 14 | Changed the CAIO rehearsal check ([#139](https://github.com/yuric/leverage/pull/139)): it accepts an App Translocation copy only when it holds the rehearsal's lock, matches the installed executable and Info.plist byte for byte, and passes a deep code signature check. | Revert #139 |
+| 15 | Withdrew beta-2 and released beta-3 from main (`ba239252`, build `2d72875a`), which passed and is the public download. A release runs the rehearsal tools of its own commit, so beta-2 could never pass. | `scripts/mac_release_channel.py withdraw --build-id <id>` |
+| 16 | Finished the release by hand. GitHub Actions was degraded and its API returned 404 for new runs, which stopped the release script several times after each step had taken effect. Claude checked the result, ran CAIO's public-download check directly, saved its receipt and archived `in-flight.json` so the next release starts fresh. | None stated |
+
+One mistake to know about: Claude executed Codex's IAM change set with a
+profile that cannot change IAM roles, so the update and its rollback both
+failed. The worker role was never modified; the rollback was finished by
+skipping it, and the stack is in `UPDATE_ROLLBACK_COMPLETE`. Nothing in
+production changed.
+
+**Claude's change to the go-live plan, open to the owner's override.** The
+plan had the owner rehearse a real payment (pay, receipt, refund, cancel)
+once Stripe live mode was on. Stripe forbids testing in live mode with real
+payment details, so the rehearsal is a sandbox rehearsal plus watching the
+first genuine purchase.
 
 ### Gates before the first Hosted apps deploy
 
@@ -325,8 +363,11 @@ owner's delegated judge, ruled on each on 2026-12-02, open to override,
 and the texts below say what the pull request now does. The places cited
 are those of that pull request.
 
-1. **Cost has no ceiling.** Closed, with the egress worst case stated, not
-   bounded. `infra/hosted-apps/alarms.yaml` has an `AWS::Budgets` budget,
+1. **Cost has no ceiling.** Closed as built, with the egress worst case
+   stated, not bounded. The owner's decision of 2026-12-03, "Stop new apps
+   only", replaces the stop described here: live apps will keep serving
+   and spend can pass $800, and no figure here is a maximum. The README's
+   Budget stop lists what is still to rework. As built: `infra/hosted-apps/alarms.yaml` has an `AWS::Budgets` budget,
    `leverage-hosting-monthly`, of $800 (`MonthlyBudget`, the owner's bar of
    2026-12-02), emailing
    `AlarmEmail` at 50, 80 and 100 percent spent and on a forecast over
@@ -522,14 +563,37 @@ them.
   - A seat with Work on tasks off: "Finish what it holds (Recommended)". It
     cannot claim new work or create tasks while off, but may finish a job
     or review it holds.
-  - A General seat that drafted a task's contract: "No, allow it". It is
-    not kept from that task's approval jobs, and may approve that task's
-    actions.
+  - A General seat that drafted a task's contract: "No, allow it". It may
+    approve that task's actions. This needs no code change: `own_draft_check?`
+    in `api/lib/leverage/jobs.rb` (lines 250 to 296, read on 2026-12-03)
+    returns false for any job that is not the `task.before_ready` rule
+    check, so the drafter is kept only from its own pre-Ready check, and
+    approval jobs already reach it.
   - The billing-status sentence and the home-folder path in `main`'s
     history: "Accept history as is (Recommended)". `main` is not
     rewritten.
   - The email address on commits made on GitHub: "Leave it". The setting
     stays as it is.
+- **The owner's earlier answers, recorded now.** Dated where the owner
+  gave a date.
+  - 2026-12-01, Directing agents: "keep the mention limits and delegation
+    switches too". The six features stay as accepted.
+  - Directing agents proposals: "Skip 3, 7,8, 11". Triage, Cycles, Project
+    pulse and Teammates/channels are ruled out for now.
+  - Auto-merge: every pull request gets auto-merge; only the five docs
+    checks are required on `main`; a Codex pull request gets auto-merge
+    only after Claude approves it.
+  - Codex builds and Claude is the gate. Every pull request or milestone
+    gets an adversarial review on the strongest model, without waiting for
+    CI.
+  - Root deploys in the shared AWS account are approved for Leverage.
+    Anything that touches the owner's other projects in that account is
+    checked first.
+  - 2026-12-02: Claude judges, and the owner then reviews and confirms.
+    Every decision marked "Decided by Claude" waits for that confirmation.
+  - Gemini: keep it, and show no warning when a Gemini login is added. This
+    closes question 20.
+  - The admin page's source: "Keep it public". Said on 2026-12-01.
 - **Approval eval budget (2026-11-24).** The owner added three main runs
   per model across Orchestrator and General mode so Codex and Antigravity
   can repeat both. [ADR
@@ -1906,10 +1970,9 @@ skeleton's pull request description, as rule AR-004 asks.
     [DEPLOY.md](DEPLOY.md#the-first-run) and the README link both. The app
     shows no warning when a Gemini login is added, as the PRD's [Gemini login
     decision](PRD.md#open-decisions) says. (a) Answered 2026-12-03: "No
-    note"; the Age of Lever page carries no terms note. (b) Still open: the
-    PRD change that would show a warning when a Gemini login is added, since
-    a person building from the public repository adds one without having read
-    it.
+    note"; the Age of Lever page carries no terms note. (b) Answered: keep
+    Gemini, and show no warning when a Gemini login is added. The PRD's
+    Gemini login decision stands, and this closes question 20.
 
 21. **The provider names and the marks beside them on the Age of Lever
     page.** Answered 2026-12-03: "Keep the glyphs". The page names Codex,
@@ -2334,12 +2397,12 @@ run is also listed here until the owner has read it.
 | Item | What is waiting |
 | --- | --- |
 | AI-assistance boxes on merged pull requests | Both boxes are unticked on every merged pull request until the owner reads it and ticks the second. Pull requests 3 to 7 were merged on the owner's instruction before the run started; 8 to 10 and 12 to 16 (the PRD gate, the skeleton and milestones 1 to 5) in the delegated run after an adversarial review, and pull request 9 lists the choices made for the owner in the PRD; 17 to 33 before Claude Code handed the run to Codex; 34 to 36 and 38 to 44 while Codex managed the run, whose descriptions record their review only in Codex's own words until the first independent review in [#45](https://github.com/yuric/leverage/pull/45). Pull request 37 is Dependabot's and has no AI-assistance section. |
-| ADRs added in the delegated run | The owner has not read [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) (pinned versions, test tools, code units), [ADR 0003](adr/0003-contract-format.md) (contract format, `structure.sql`, the two database roles, `json_schemer`), [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md) (one app bundle), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) (the Core loop's code units and build lanes), [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) (owner sign-in and tokens), [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) (the sweep and the `leverage_api` role), [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) (how a run moves to another account), [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md) (detectors and replies), [ADR 0010](adr/0010-daily-backup-and-restore.md) (backup and restore), [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md) (the gate and the writers), [ADR 0012](adr/0012-how-task-text-reaches-a-checker.md) (how task text reaches a checker) or [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) (eval suites). Later ADRs have rows of their own below. |
+| ADRs added in the delegated run | The owner has not read [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) (pinned versions, test tools, code units), [ADR 0003](adr/0003-contract-format.md) (contract format, `structure.sql`, the two database roles, `json_schemer`), [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md) (one app bundle), [ADR 0005](adr/0005-code-units-of-the-core-loop.md) (the Core loop's code units and build lanes), [ADR 0006](adr/0006-owner-sign-in-and-tokens.md) (owner sign-in and tokens), [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) (the sweep and the `leverage_api` role), [ADR 0008](adr/0008-how-a-run-moves-to-another-account.md) (how a run moves to another account), [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md) (detectors and replies), [ADR 0010](adr/0010-daily-backup-and-restore.md) (backup and restore), [ADR 0011](adr/0011-gating-reads-and-the-transition-function-writes.md) (the gate and the writers), [ADR 0012](adr/0012-how-task-text-reaches-a-checker.md) (how task text reaches a checker) or [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) (eval suites). Later ADRs have rows of their own below. [ADR 0024](adr/0024-tokens-through-opencode.md) was accepted by the owner himself on 2026-12-01; [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) and [ADR 0031](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md) were accepted by Claude as the owner's delegated judge, open to his override, and wait for him. |
 | Signed Mac update rehearsal | On a separate Mac, install a Developer ID release into Applications and update to a newer approved build of the same marketing version. Verify normal quit during download, extraction and the ready dialog. Check that Sparkle finishes cancellation before exit. Verify confirmed replacement and relaunch, helper shutdown and workspace migration. The disposable signing test verifies the two signatures and rejects altered bytes. |
 | [ADR 0027](adr/0027-owner-initiated-mac-updates.md) | Read the implementation of the owner-selected Mac update strategy, including release signing and source ordering. |
 | Hosted apps (milestone 9) | Everything of Hosted apps that waits for the owner is in the one list, [Hosted apps: what waits for the owner](#hosted-apps-what-waits-for-the-owner), below this table. |
-| [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision; question 30 was answered on 2026-12-02. Stripe test-mode acceptance passed on 2026-12-02. |
-| Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. |
+| [Admin page v1 (#105)](https://github.com/yuric/leverage/pull/105), merged, and [ADR 0026](adr/0026-store-profile-images-on-s3-with-active-storage.md) | The owner reads the profile storage decision; question 30 was answered on 2026-12-02. |
+| Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
@@ -2369,8 +2432,7 @@ run is also listed here until the owner has read it.
 | Native Handoff controls | Drag a row in the live app and verify keyboard and cancellation behavior. |
 | General role and landing prompt | Read the choices in question 15, including the limits for a custom review-pass check, a task given back across providers and the orchestrator offline notice during General work. |
 | App round 2 ([#35](https://github.com/yuric/leverage/pull/35)) | Read the choices in question 17, including the limits on tasks agents add and the two new Needs you items. |
-| Imaginarium gallery ([#36](https://github.com/yuric/leverage/pull/36)) | Accept or change FR-030 to FR-041 and the build's answers to the gallery's open questions (question 18). |
-| The providers' terms for people who add a login | Decide whether the PRD's decision that no warning is shown when a Gemini login is added still stands (question 20b). The owner answered on 2026-12-03 that the Age of Lever page carries no terms note. |
+| Imaginarium gallery ([#36](https://github.com/yuric/leverage/pull/36)) | Accept or change the wording of FR-030 to FR-041 (question 18). The owner answered the gallery's four open questions on 2026-12-03 (question 28); the code changes follow. |
 | The review fixes of 2026-11-25 ([#45](https://github.com/yuric/leverage/pull/45), merged) | Read the choices in question 22, among them the PRD readings UX-13a, UX-13b, UX-13c, UX-11d, UX-17, DB-55 and DB-57. The most visible: with one General agent and the shipped specific-details rule on, a task that agent adds now ends its check in error instead of being checked by the agent itself. |
 | ADR and decision text written in the review fixes | Consequences added to the accepted [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) (Dependabot's coverage and the written-out Ruby tag), [ADR 0010](adr/0010-daily-backup-and-restore.md) (the migrate step, the refused later dump, restored events with transaction id 0) and [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) (what CI binds eval results to), one sentence changed in [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) (where `LEVERAGE_API_DB_PASSWORD` is kept), and the reworded decision UX-5. No decision is superseded. The owner reads and keeps, rewords or rejects them. |
 | The stricter log audit against real data | The review fixes make `leverage:verify_log`, and so `bin/restore`, refuse some groups it passed. Nobody has run it against the owner's database or a kept backup. Run `leverage:verify_log` from these fixes against the live database and the newest backup before they are deployed. |
@@ -2385,16 +2447,24 @@ The owner decided these on 2 and 3 December 2026. The code and template
 changes they need are separate pull requests.
 
 - **The budget stop.** At the $800 bar the owner chose "Stop new apps
-  only": new apps and new deploys are refused, and live apps keep
-  serving. The budget stop built today takes every app offline
-  ([Budget stop](../infra/hosted-apps/README.md#budget-stop)) and changes
-  to this in a deploy pull request.
+  only", and the decision is closed: new apps and new deploys are refused,
+  existing apps keep serving, and spend can pass $800. The budget stop
+  built today takes every app offline and changes to this in a deploy pull
+  request; [Budget stop](../infra/hosted-apps/README.md#budget-stop) lists
+  what is still to rework. Open risk, not closed: nothing in the product
+  caps what live apps cost, and AWS Budgets data lags by hours. No figure
+  in these documents is a maximum.
 - **The alerts.** "You can start emailing me at 100 and then email me at
-  every additional $40 after 100 ... until 800." They go to several
-  recipients. The addresses are set at deploy, not recorded here.
+  every additional $40 after 100 ... until 800." One at $100, then one
+  every $40 through $780, then one at $800: 19, and none beyond $800. They
+  go to several recipients. The addresses are set at deploy, not recorded
+  here.
 - **The apps domain.** "lets use ageoflever.com for now
-  `<appname>.ageoflever.com`", with no renaming ("Forget about renaming for
-  now") and the service's own hosts still reserved. Recorded in
+  `<appname>.ageoflever.com`", for now, with renaming deferred ("Forget
+  about renaming for now"; renaming by the user and in the admin page is
+  wanted backlog) and the service's own hosts still reserved. The cookie
+  and safe-browsing risks of sharing the domain are open and wait for the
+  owner. Recorded in
   [ADR 0030's amendment of 2026-12-03](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-03-apps-live-under-ageoflevercom-owners-decision).
 - **The spike.** "run the Hosted apps spike in the apps member account".
   The operator signs in as a "New operator IAM user (Recommended)" of that
@@ -2418,7 +2488,7 @@ changes they need are separate pull requests.
    [decisions.md](../api/contract/decisions.md#hosted-apps)).
 2. **ADR 0030's amendment of 2026-12-02.** Read [the amendment](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision),
    which records the owner's decision to create the AWS Organization in
-   the shared account 138035228493 as its management account and to
+   the shared account as its management account and to
    deploy as root, and states the guard gap: service control policies
    never apply to the management account, so it runs no Hosted apps
    workload, and the account service and the other projects there stay
@@ -2443,10 +2513,12 @@ changes they need are separate pull requests.
    hosting service's own pages need it as the service stack's
    `AbuseAddress` at deploy
    ([provisioning step 11](../infra/hosted-apps/README.md#provisioning-order)).
-5. **The apps domain.** Decided on 2026-12-03: `ageoflever.com`, apps at
-   `<name>.ageoflever.com`; nothing is bought and nothing is submitted to
-   the Public Suffix List. What waits is the DNS and certificate for
-   `*.ageoflever.com` beside the records already there, at deploy.
+5. **The apps domain.** Decided on 2026-12-03, for now: `ageoflever.com`,
+   apps at `<name>.ageoflever.com`; nothing is bought and nothing is
+   submitted to the Public Suffix List, which is deferred, not ruled out.
+   What waits is the owner's answer on the cookie and safe-browsing risks,
+   and the DNS and certificate for `*.ageoflever.com` beside the records
+   already there, at deploy.
 6. **Where the spike runs.** Decided on 2026-12-03: in the apps member
    account, with a new operator IAM user (the Hosted apps list above).
    What waits is creating that account and user; the maintainer then runs

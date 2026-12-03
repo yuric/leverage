@@ -166,7 +166,7 @@ S3 (AD-9); and `/admin` asks for the password at sign-in only.
 
 ## Source
 
-Decided by the owner on 2026-12-03: "Keep it public". The admin page's source
+Decided by the owner on 2026-12-01: "Keep it public". The admin page's source
 stays in this public repository with the rest of the account service.
 
 ## Open questions
