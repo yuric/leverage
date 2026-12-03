@@ -22,10 +22,22 @@ class AnalyticsRuleSpendPrivacyTest < ActiveSupport::TestCase
 
   def t(text) = AnalyticsWorld.t(text)
 
-  def read(period = "all_time", figure: nil, value: nil)
+  # checked: false leaves the contract check to the caller, which the
+  # privacy test makes only after its scan.
+  def read(period = "all_time", figure: nil, value: nil, checked: true)
     answer = A.call(world.workspace_id, period: period, time_zone: ZONE, as_of: AS_OF, figure: figure, value: value)
-    assert_matches_component(figure ? "AnalyticsTaskList" : "Analytics", answer)
+    assert_matches_component(component(figure), answer) if checked
     answer
+  end
+
+  def component(figure) = figure ? "AnalyticsTaskList" : "Analytics"
+
+  # The contract check without the body: only where and what kind of error,
+  # so a failure prints no value the read holds.
+  def assert_matches_component_quietly(name, body)
+    errors = openapi_schemer.ref("#/components/schemas/#{name}").validate(JSON.parse(JSON.generate(body)))
+      .map { |error| error.values_at("data_pointer", "type").join(" ") }
+    assert_empty errors, "#{name} does not match the contract"
   end
 
   # One model check of rule on task, run by one rule_check job, with a
@@ -70,20 +82,22 @@ class AnalyticsRuleSpendPrivacyTest < ActiveSupport::TestCase
     world.event("review.failed", at: t("2027-03-12T02:00:02Z"), task: task, actor: reviewer, subject: [ "review", review.id ],
       payload: { failed_criterion_ids: [], failed_rule_check_id: check.id, lease_seat_id: builder.id, wait_cause: nil })
 
-    summary = read("last_7_days")
-    drill = read("last_7_days", figure: "failed_reviews", value: rule.id)
-
-    lists = A::FIGURES.keys.map do |figure|
+    # Scanned before any assertion that could print a response body.
+    summary = read("last_7_days", checked: false)
+    drill = read("last_7_days", figure: "failed_reviews", value: rule.id, checked: false)
+    lists = A::FIGURES.keys.to_h do |figure|
       takes, values = A::FIGURES.fetch(figure)
       value = takes == :required ? (values == :round ? "1" : "build") : nil
-      read("last_7_days", figure: figure, value: value)
+      [ figure, read("last_7_days", figure: figure, value: value, checked: false) ]
     end
-    text = JSON.generate([ summary, drill, *lists ])
+    text = JSON.generate([ summary, drill, *lists.values ])
     assert_includes text, "Visible title"
     secrets = [ PROMPT_MARKER, "7Q3K", world.scenario.token_for(builder), world.scenario.token_for(reviewer),
                 builder.reload.token_hash, reviewer.reload.token_hash, world.owner.password_digest ]
     assert secrets.all?(&:present?), "every marker the scan looks for exists"
     secrets.each_with_index { |secret, index| refute text.include?(secret), "the read holds marker #{index}" }
+    assert_matches_component_quietly(component(nil), summary)
+    [ drill, *lists.values ].each { |list| assert_matches_component_quietly(component("list"), list) }
 
     # The rule's row, its failed review and its drill-down are in what was scanned.
     row = summary.dig(:rule_checks, :rules).sole

@@ -175,7 +175,8 @@ which own the app records and offer the account service an admin API
    confirmation, revokes native grants and sessions, and unlock restores
    sign-in"; `accounts/test/integration/admin_plans_test.rb` "confirmed plan
    uses the fetched price and records the attempt before Stripe changes the
-   plan".)
+   plan"; `accounts/test/integration/admin_profile_images_test.rb` "Use
+   default purges the stored file and returns to the initials".)
 
 ## Build order
 

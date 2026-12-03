@@ -388,7 +388,9 @@ transition.
   with `Replay.diff`; `api/test/engine/directing_replay_test.rb` "directing
   replay follows attempts, capabilities, labels and each response
   independently" and "a delegation and a blocked release rebuild without
-  reading the mutable tag rows".)
+  reading the mutable tag rows"; `api/test/engine/mention_flow_test.rb` "a
+  reply's run ceiling is recorded on one attempt and never opens a task
+  budget hold", which changes the stored flag and finds the difference.)
 
 ## Build order
 
