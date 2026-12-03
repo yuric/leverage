@@ -66,6 +66,24 @@ or the old app restarts. Give source and target separate backup
 directories and retain source backups. Only the owner can remove
 the source volume.
 
+A dated backup can be restored for read-only inspection while Docker is
+unavailable. Defer writable cutover until the source can be fenced.
+A new flag ignored by an older beta is insufficient. Reopen a retired
+beta against its original data, restart Docker after backup-based staging,
+and have the new client verify the expected server identity before use.
+Keep the target locked if exclusive ownership cannot be proved.
+
+Rehearse a crash or disk-full error during dump, restore, verification,
+fencing and enablement. On relaunch, resume from a durable checkpoint;
+the source data survives and exactly one verified runtime can accept
+writes. Hold API writes, sweep and backup on the target until its event
+high-water mark matches the last verified dump and the source is fenced.
+After any target writer is enabled, use reverse restore for rollback.
+The candidate's recovery tool maps a separately restored, checked data
+volume into a dedicated Compose project. This recovery path still needs
+the retained Compose runtime. Never point the retired beta at a staging
+volume it cannot identify.
+
 Before new writes, rollback can restart the source after stopping
 the target. After new writes, freeze and stop the target, dump and verify
 the latest workspace, and restore it to a separate compatible Compose
@@ -110,7 +128,8 @@ Test these source states separately:
   the same-schema cutover and rollback above.
 - **Beta with Docker stopped or removed.** Recover the source via restart
   and Retry or a verified dated backup acknowledged by the owner.
-  Defer the cutover when neither source can be verified.
+  A backup alone permits read-only staging. Defer writable cutover until
+  the original engine and older app startup can be fenced and rechecked.
 - **Upgraded Mac after Docker starts again.** Confirm only the target
   serves the endpoint, runs sweep and backs up. Confirm the same
   exclusivity in the opposite direction after rollback.

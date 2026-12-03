@@ -221,7 +221,8 @@ size and disk growth with all host and guest processes included.
 
 Prototype the shared builder and trusted pusher before comparing signed
 workspace candidates. Stop the guest workspace work if VM recovery
-cannot preserve acknowledged commits or misses the agreed host budget.
+cannot preserve acknowledged commits. Record a host budget overrun for
+owner review.
 Stop either path on a boundary leak, failed scoped push, unsafe cutover,
 or unsupported minimum Mac. These component probes have no comparable full-run budgets.
 [Decision and acceptance gates](../adr/0032-evaluate-an-app-managed-linux-runtime.md)
@@ -248,7 +249,9 @@ or unsupported minimum Mac. These component probes have no comparable full-run b
 - With Docker stopped, prompt for restart and retry a verified export.
   When the engine was removed or cannot be recovered, show a verified
   external backup's date and ask the owner to confirm that recovery
-  point. Defer cutover if neither source can be verified.
+  point for read-only staging. Keep writes disabled until the source can be
+  fenced, including after Docker restarts or a retired app relaunches.
+  Inject interruption and disk exhaustion at each checkpoint in the ADR.
 - Verify API and database bindings from the host, a Dockerfile `RUN`
   step and a second guest. Test the host gateway and every configured
   alias, including `host.lima.internal` where present, plus workspace and
