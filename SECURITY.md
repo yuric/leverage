@@ -9,7 +9,7 @@ to it with **Update App** or the download on the
 | Version | Status | Security fixes |
 | --- | --- | --- |
 | v0.1.0-beta.6 | Approved, newest | Yes |
-| v0.1.0-beta.5 | Withdrawn before publication | No |
+| v0.1.0-beta.5 | Withdrawn, never approved | No |
 | v0.1.0-beta.4 | Approved, superseded | No: update to the newest beta |
 | v0.1.0-beta.3 | Approved, superseded | No: update to the newest beta |
 | v0.1.0-beta.2 and earlier | Withdrawn | No |
