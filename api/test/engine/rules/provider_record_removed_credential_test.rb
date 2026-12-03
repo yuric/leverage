@@ -32,12 +32,29 @@ class ProviderRecordRemovedCredentialTest < ActiveSupport::TestCase
     @codex = add_login("codex", "Made-up Codex")
     @gemini = add_login("gemini", "Made-up Gemini")
     @builder = scenario.seat(credential: @claude)
-    task = scenario.task(state: "in_review", builder: @builder)
-    scenario.append("credential.switched", task: task, subject: @codex,
-      payload: { from_credential_id: @claude.id, model: nil, seat_id: @builder.id, review_id: nil, job_id: nil })
-    scenario.append("credential.switched", task: task, subject: @gemini,
-      payload: { from_credential_id: @codex.id, model: nil, seat_id: @builder.id, review_id: nil, job_id: nil })
-    task.update!(credential_id: @gemini.id)
+    built(@builder, [ @claude, @codex, @gemini ])
+  end
+
+  # A task the builder claims on the first credential and that is handed
+  # off to each next one by a limit while the builder holds it (Working),
+  # then submitted. The builder's run ends on its own credential.
+  def built(builder, credentials)
+    task = scenario.task(state: "working", builder: builder)
+    assert_equal credentials.first.id, task.credential_id
+    credentials.each_cons(2) do |from, to|
+      assert_completed report_limit(from, builder, task: task, reset_at: from_now(3600))
+      assert_equal to.id, task.reload.credential_id, "the work is handed off while the builder holds the task"
+      scenario.run(builder, on: to)
+    end
+    assert_completed seat_command(builder, "acknowledge_briefing", { "id" => task.id,
+      "briefing_hash" => Leverage::Briefing.hash_for(task.reload, seat: builder) })
+    criterion = Criterion.find_by!(task_id: task.id, kind: "build")
+    assert_completed seat_command(builder, "pass_criterion", { "id" => task.id, "cid" => criterion.id,
+      "evidence" => { "kind" => "link", "value" => "https://example.test/made-up-proof" } })
+    assert_completed seat_command(builder, "submit", { "id" => task.id, "handoff_note" => "A made-up note.",
+      "work_reference" => nil })
+    scenario.run(builder)
+    assert_equal "in_review", task.reload.state
     task
   end
 
@@ -177,7 +194,8 @@ class ProviderRecordRemovedCredentialTest < ActiveSupport::TestCase
   # row, a removal, or an Add that Remove ended). The record reads the Add
   # whose checks passed.
   test "an id whose first Add failed under another provider keeps the provider of the Add that passed" do
-    task = handed_off_task
+    scenario.with_shipped_rules
+    claude = add_login("claude", "Made-up Claude")
     id = SecureRandom.uuid
     failed = assert_completed(owner_command("add_credential",
       { "credential_id" => id, "kind" => "api_token", "provider" => "grok_api", "name" => "Made-up Grok token",
@@ -186,25 +204,26 @@ class ProviderRecordRemovedCredentialTest < ActiveSupport::TestCase
       "result" => result_body(checks: [ check("token_works", passed: false, failure: "rejected") ]) })
     refute Credential.exists?(id)
     added = assert_completed(owner_command("add_credential",
-      { "credential_id" => id, "kind" => "login", "provider" => "codex", "name" => "Made-up Codex Again",
+      { "credential_id" => id, "kind" => "login", "provider" => "codex", "name" => "Made-up Codex",
         "masked_label" => nil, "model" => nil, "effort" => nil, "strength_rank" => nil }))
     assert_completed helper_command("report_request_result",
       { "id" => added.result.fetch("helper_request_id"), "result" => result_body })
-    again = Credential.find(id)
-    scenario.append("credential.switched", task: task, subject: again,
-      payload: { from_credential_id: @gemini.id, model: nil, seat_id: @builder.id, review_id: nil, job_id: nil })
-    task.update!(credential_id: @gemini.id)
+    codex = Credential.find(id)
+    gemini = add_login("gemini", "Made-up Gemini")
+    task = built(scenario.seat(credential: claude), [ claude, codex, gemini ])
+    assert_equal [ codex.id ], Credential.where(provider: %w[codex openai_api]).pluck(:id), "the task's only OpenAI record"
 
-    assert_completed remove(again)
+    assert_completed remove(codex)
 
     assert_equal 2, HelperRequest.where(kind: "run_add_checks", credential_id: id).count
     assert_equal %w[anthropic openai google], groups(task)
+    refute Leverage::Rules::ProviderRule.allowed?(task.id, "codex")
     assert Leverage::Rules::ProviderRule.allowed?(task.id, "grok_api")
   end
 
-  # The same rows, written so that the failed Adds come last: a token Add
-  # whose checks failed, and one an earlier version marked finished with a
-  # failed check. Neither is read, whatever order the rows are in.
+  # The same rows, with the failed Adds finished after the one that passed,
+  # so that they sort last: a token Add whose checks failed, and one an
+  # earlier version marked finished with a failed check. Neither is read.
   test "a failed Add of the same id is never read, in any row order" do
     scenario.with_shipped_rules
     claude = scenario.credential(provider: "claude")
@@ -212,9 +231,9 @@ class ProviderRecordRemovedCredentialTest < ActiveSupport::TestCase
     passed_at = scenario.database_now
     scenario.helper_request(kind: "run_add_checks", credential: codex, state: "finished", at: passed_at,
       params: { "provider" => "codex", "credential_kind" => "login" }, result: result_body)
-    failed = [ "grok_api", "failed" ], [ "gemini_api", "finished" ]
-    failed.each do |provider, state|
-      scenario.helper_request(kind: "run_add_checks", credential: codex, state: state, at: passed_at - 60,
+    failed = [ "grok_api", "failed", 60 ], [ "gemini_api", "finished", 120 ]
+    failed.each do |provider, state, later|
+      scenario.helper_request(kind: "run_add_checks", credential: codex, state: state, at: passed_at + later,
         params: { "provider" => provider, "credential_kind" => "api_token" },
         result: result_body(checks: [ check("token_works", passed: false, failure: "rejected") ]))
     end
