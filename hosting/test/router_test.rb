@@ -204,6 +204,27 @@ class RouterTest < Minitest::Test
     assert_equal [5, 5, 5, 30], waits
   end
 
+  # HA-17: an app holds RESERVED_CONCURRENCY instances, so while one wakes
+  # Lambda throttles the requests beyond them. A throttle is answered as the
+  # app not answering yet, never as the app's error.
+  def test_a_throttled_invoke_is_answered_like_a_wake
+    share(true)
+    @w.time += 61
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:invoke, "TooManyRequestsException")
+    @w.deps.functions = Hosting::AwsAdapters::Functions.new(client: client)
+    @w.lines.clear
+
+    page = @w.visit("GET", @host, "/", headers: PAGE)
+    assert_equal [503, "5"], [page.status, page.headers["retry-after"]]
+    assert_includes page.body, "Waking up"
+    api = @w.visit("GET", @host, "/api/items", headers: { "accept" => "application/json" })
+    assert_equal [503, "5", ""], [api.status, api.headers["retry-after"], api.body]
+    post = @w.visit("POST", @host, "/api/items", body: "{}")
+    assert_equal [503, "5", ""], [post.status, post.headers["retry-after"], post.body]
+    assert_equal [[1, 0]] * 3, @w.lines.map { |line| line.values_at("woke", "error") }
+  end
+
   # HA-20: one line per request, no address, a weekly salted key.
   def test_one_line_per_request_without_the_address
     share(true)
