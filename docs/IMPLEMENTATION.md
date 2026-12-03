@@ -2780,3 +2780,10 @@ changes they need are separate pull requests.
    helper's result with the new Needs you item Live app change failed,
    Stop in place of Waive while a deploy waits for approval, and the
    teardowns that leave no app stranded.
+9. **Update App failure and fallback wording.** Chosen, no PRD change: a
+   failed update names its phase (feed, download, verification, install, macOS
+   too old), and a copy that cannot install in place shows why before anything
+   opens, with Open Download and Cancel buttons, so the download opens on a
+   second choice. A release with no source revision is a fourth reason. The
+   PRD does not fix any failure text. If you want the download to open
+   straight after the notice, say so.

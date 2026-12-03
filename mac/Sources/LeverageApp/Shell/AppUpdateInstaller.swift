@@ -8,8 +8,24 @@ import Sparkle
 @MainActor
 final class AppUpdateInstaller {
     enum Outcome: Equatable {
-        case started, downloadedInBrowser, unavailable, failed, busy, bundleChangedOnDisk
+        case started, browserFallback(BrowserReason), unavailable, failed, busy, bundleChangedOnDisk
     }
+
+    /// Why Update App cannot install in place and offers the verified download instead.
+    enum BrowserReason: Error, Equatable {
+        case sourceBuild, notInApplications, changedSinceLaunch, releaseNeedsDownload
+
+        var notice: ShellCopy {
+            switch self {
+            case .sourceBuild: .updateWhySourceBuild
+            case .notInApplications: .updateWhyNotInApplications
+            case .changedSinceLaunch: .updateWhyChangedSinceLaunch
+            case .releaseNeedsDownload: .updateWhyNeedsDownload
+            }
+        }
+    }
+
+    typealias Inspection = Result<Installation, BrowserReason>
 
     struct Installation: Equatable {
         let bundleURL: URL
@@ -45,8 +61,8 @@ final class AppUpdateInstaller {
     typealias Authorization = @MainActor () async -> Bool
     typealias Start = @MainActor (Target, @escaping Authorization) -> Outcome
 
-    private let installation: @MainActor () -> Installation?
-    private let original: Installation?
+    private let installation: @MainActor () -> Inspection
+    private let original: Inspection
     private let openDownload: @MainActor (URL) -> Bool
     private let startInPlace: Start?
     private var activating = false
@@ -59,11 +75,11 @@ final class AppUpdateInstaller {
         #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
         self.init(installation: Self.signedInstallation, openDownload: { NSWorkspace.shared.open($0) })
         #else
-        self.init(installation: { nil }, openDownload: { NSWorkspace.shared.open($0) })
+        self.init(installation: { .failure(.sourceBuild) }, openDownload: { NSWorkspace.shared.open($0) })
         #endif
     }
 
-    init(installation: @escaping @MainActor () -> Installation?,
+    init(installation: @escaping @MainActor () -> Inspection,
          openDownload: @escaping @MainActor (URL) -> Bool, startInPlace: Start? = nil) {
         self.installation = installation
         self.original = installation()
@@ -77,21 +93,25 @@ final class AppUpdateInstaller {
         activating = true
         defer { activating = false }
         guard await currentOffer() == update, !quitting, !Task.isCancelled else { return .unavailable }
-        guard let original else { return openDownload(ReleaseGate.downloadURL) ? .downloadedInBrowser : .failed }
-        guard installation() == original else { return .bundleChangedOnDisk }
+        let original: Installation
+        switch self.original {
+        case .failure(let reason): return .browserFallback(reason)
+        case .success(let installed): original = installed
+        }
+        guard installation() == self.original else { return .bundleChangedOnDisk }
         guard let revision = update.sourceRevision, revision > original.sourceRevision, let target = Target(update) else {
-            return openDownload(ReleaseGate.downloadURL) ? .downloadedInBrowser : .failed
+            return .browserFallback(.releaseNeedsDownload)
         }
         let authorize: Authorization = { [weak self] in
-            guard let self, !self.quitting, self.installation() == original, await currentOffer() == update, !Task.isCancelled else {
+            guard let self, !self.quitting, self.installation() == .success(original), await currentOffer() == update, !Task.isCancelled else {
                 return false
             }
-            return !self.quitting && self.installation() == original
+            return !self.quitting && self.installation() == .success(original)
         }
         if let startInPlace { return startInPlace(target, authorize) }
         #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
         if session?.isActive == true { return .busy }
-        let updater = session ?? SparkleSession(bundle: .main)
+        let updater = session ?? SparkleSession(bundle: .main, openDownload: openDownload)
         session = updater
         do {
             try updater.check(target: target, authorize: authorize)
@@ -104,6 +124,9 @@ final class AppUpdateInstaller {
         #endif
     }
 
+    /// Opens the verified Mac download, once the owner has read why.
+    func openVerifiedDownload() -> Bool { openDownload(ReleaseGate.downloadURL) }
+
     func prepareToQuit() async {
         quitting = true
         #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
@@ -112,13 +135,12 @@ final class AppUpdateInstaller {
     }
 
     #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
-    private static func signedInstallation() -> Installation? {
+    /// The checks that make this an eligible signed installation, each failing with its reason.
+    private static func signedInstallation() -> Inspection {
         let bundleURL = Bundle.main.bundleURL.standardizedFileURL
         let expectedPaths = ["/Applications/Leverage.app",
                              FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Leverage.app").path]
-        guard expectedPaths.contains(bundleURL.path), bundleURL.resolvingSymlinksInPath() == bundleURL else { return nil }
 
-        // Check the code and secured Info.plist without hashing the bundled API archive.
         let noFlags = SecCSFlags()
         let identityFlags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSDoNotValidateResources)
         var requirement: SecRequirement?
@@ -126,28 +148,34 @@ final class AppUpdateInstaller {
         var running: SecCode?
         var runningStatic: SecStaticCode?
         var runningRequirement: SecRequirement?
-        var onDisk: SecStaticCode?
+        // A copy without a valid Developer ID signature is a source build wherever it sits.
         guard SecRequirementCreateWithString(developerID as CFString, noFlags, &requirement) == errSecSuccess,
               let requirement,
               SecCodeCopySelf(noFlags, &running) == errSecSuccess, let running,
               SecCodeCheckValidity(running, noFlags, requirement) == errSecSuccess,
               SecCodeCopyStaticCode(running, noFlags, &runningStatic) == errSecSuccess, let runningStatic,
               SecCodeCopyDesignatedRequirement(runningStatic, noFlags, &runningRequirement) == errSecSuccess,
-              let runningRequirement,
-              SecStaticCodeCreateWithPath(bundleURL as CFURL, noFlags, &onDisk) == errSecSuccess, let onDisk,
+              let runningRequirement else { return .failure(.sourceBuild) }
+        guard expectedPaths.contains(bundleURL.path), bundleURL.resolvingSymlinksInPath() == bundleURL else {
+            return .failure(.notInApplications)
+        }
+
+        // Check the code and secured Info.plist without hashing the bundled API archive.
+        var onDisk: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(bundleURL as CFURL, noFlags, &onDisk) == errSecSuccess, let onDisk,
               SecStaticCodeCheckValidity(onDisk, identityFlags, runningRequirement) == errSecSuccess,
               let runningInfo = signingInformation(runningStatic), let diskInfo = signingInformation(onDisk),
               let codeHash = runningInfo[kSecCodeInfoUnique as String] as? Data,
-              codeHash == diskInfo[kSecCodeInfoUnique as String] as? Data,
-              let info = diskInfo[kSecCodeInfoPList as String] as? [String: Any],
+              codeHash == diskInfo[kSecCodeInfoUnique as String] as? Data else { return .failure(.changedSinceLaunch) }
+        guard let info = diskInfo[kSecCodeInfoPList as String] as? [String: Any],
               let buildID = info["LeverageBuildID"] as? String,
               UUID(uuidString: buildID)?.uuidString.lowercased() == buildID,
               let revision = info["LeverageSourceRevision"] as? Int, revision > 0,
               info["CFBundleVersion"] as? String == String(revision),
               let sparkleKey = info["SUPublicEDKey"] as? String, Data(base64Encoded: sparkleKey)?.count == 32,
               info["SURequireSignedFeed"] as? Bool == true,
-              info["SUVerifyUpdateBeforeExtraction"] as? Bool == true else { return nil }
-        return Installation(bundleURL: bundleURL, buildID: buildID, sourceRevision: revision, codeHash: codeHash)
+              info["SUVerifyUpdateBeforeExtraction"] as? Bool == true else { return .failure(.sourceBuild) }
+        return .success(Installation(bundleURL: bundleURL, buildID: buildID, sourceRevision: revision, codeHash: codeHash))
     }
 
     private static func signingInformation(_ code: SecStaticCode) -> [String: Any]? {
@@ -167,8 +195,9 @@ private final class SparkleSession: NSObject, SPUUpdaterDelegate {
     private var started = false
     var isActive: Bool { updater.sessionInProgress }
 
-    init(bundle: Bundle) {
+    init(bundle: Bundle, openDownload: @escaping @MainActor (URL) -> Bool) {
         driver = FreshUpdateDriver(hostBundle: bundle, delegate: nil)
+        driver.openDownload = openDownload
         super.init()
         updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: driver, delegate: self)
     }
@@ -215,6 +244,8 @@ class FreshUpdateDriver: SPUStandardUserDriver {
     private var quitWaiters: [CheckedContinuation<Void, Never>] = []
     private var mayHaveStagedUpdate = false
     private(set) var authorizedToInstall = false
+    /// Opens the verified download from a failure alert that offers it.
+    var openDownload: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
     static var invalidRelease: NSError {
         NSError(domain: "Leverage.AppUpdate", code: 1, userInfo: [
@@ -328,8 +359,24 @@ class FreshUpdateDriver: SPUStandardUserDriver {
 
     private func reportUnavailable() {
         Task { @MainActor in
-            if !quitting { NSAlert(error: Self.invalidRelease).runModal() }
+            if !quitting { presentFailure(.noLongerAvailable, acknowledgement: {}) }
         }
+    }
+
+    /// Tells the owner which phase failed, with the verified download as a way forward
+    /// where it helps. Tests replace this to read the failure instead of showing an alert.
+    func presentFailure(_ failure: UpdateFailure, acknowledgement: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = ShellCopy.updateApp.text
+        alert.informativeText = failure.message
+        alert.alertStyle = .warning
+        if failure.offersDownload {
+            alert.addButton(withTitle: ShellCopy.updateOpenDownload.text)
+            alert.addButton(withTitle: ShellCopy.updateCancel.text)
+        }
+        let first = alert.runModal() == .alertFirstButtonReturn
+        if failure.offersDownload, first { _ = openDownload(ReleaseGate.downloadURL) }
+        acknowledgement()
     }
 
     func prepareToQuit(sessionInProgress: Bool) async {
@@ -355,13 +402,13 @@ class FreshUpdateDriver: SPUStandardUserDriver {
     override func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
         mayHaveStagedUpdate = false
         if quitting { acknowledgement(); return }
-        super.showUpdaterError(error, acknowledgement: acknowledgement)
+        presentFailure(UpdateFailure(error: error), acknowledgement: acknowledgement)
     }
 
     override func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
         mayHaveStagedUpdate = false
         if quitting { acknowledgement(); return }
-        super.showUpdateNotFoundWithError(error, acknowledgement: acknowledgement)
+        presentFailure(UpdateFailure(error: error), acknowledgement: acknowledgement)
     }
 
     override func dismissUpdateInstallation() {

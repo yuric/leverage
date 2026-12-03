@@ -10,6 +10,8 @@ struct SidePane: View {
     @State private var projectListAttempt = 0
     @Environment(AppModel.self) private var app: AppModel?
     @State private var updateNotice: ShellCopy?
+    /// Set when the notice says why Update App cannot install and offers the download.
+    @State private var updateOffersDownload = false
     @State private var openingUpdate = false
     @State private var editingView: ViewEditorDraft?
     @State private var removingView: ViewWithCount?
@@ -49,7 +51,10 @@ struct SidePane: View {
                                 case .bundleChangedOnDisk: updateNotice = .updateBundleChanged
                                 case .unavailable: updateNotice = .updateNoLongerAvailable
                                 case .busy: updateNotice = .updateBusy
-                                case .started, .downloadedInBrowser: break
+                                case .browserFallback(let reason):
+                                    updateOffersDownload = true
+                                    updateNotice = reason.notice
+                                case .started: break
                                 }
                             }
                         }
@@ -67,8 +72,16 @@ struct SidePane: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .glass(.nav, radius: Tokens.Radius.window - Tokens.Spacing.window)
         .alert(ShellCopy.updateApp.text, isPresented: Binding(
-            get: { updateNotice != nil }, set: { if !$0 { updateNotice = nil } }
-        )) { } message: {
+            get: { updateNotice != nil }, set: { if !$0 { updateNotice = nil; updateOffersDownload = false } }
+        )) {
+            if updateOffersDownload {
+                Button(ShellCopy.updateOpenDownload.text) {
+                    updateOffersDownload = false
+                    if app?.openVerifiedDownload() == false { Task { updateNotice = .updateOpenFailed } }
+                }
+                Button(ShellCopy.updateCancel.text, role: .cancel) { updateOffersDownload = false }
+            }
+        } message: {
             if let updateNotice { Text(updateNotice.text) }
         }
         .task { await context.health.run() }

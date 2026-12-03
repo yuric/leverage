@@ -17,23 +17,32 @@ struct AppUpdateInstallerTests {
 
     @Test func sourceBuildOpensOnlyCanonicalDownloadAndRechecksOffer() async {
         var opened: [URL] = []
-        let driver = AppUpdateInstaller(installation: { nil }, openDownload: { opened.append($0); return true })
+        let driver = AppUpdateInstaller(installation: { .failure(.sourceBuild) }, openDownload: { opened.append($0); return true })
         #expect(await driver.activate(update, currentOffer: { nil }) == .unavailable)
+        // The reason comes first: nothing opens until the owner chooses the download.
+        #expect(await driver.activate(update, currentOffer: { update }) == .browserFallback(.sourceBuild))
         #expect(opened.isEmpty)
-        #expect(await driver.activate(update, currentOffer: { update }) == .downloadedInBrowser)
+        #expect(driver.openVerifiedDownload())
         #expect(opened == [ReleaseGate.downloadURL])
     }
 
-    @Test func sourceBuildReportsAnUnopenedDownload() async {
-        let driver = AppUpdateInstaller(installation: { nil }, openDownload: { _ in false })
-        #expect(await driver.activate(update, currentOffer: { update }) == .failed)
+    @Test func eachIneligibleInstallationReportsItsOwnReason() async {
+        for reason in [AppUpdateInstaller.BrowserReason.sourceBuild, .notInApplications, .changedSinceLaunch] {
+            let driver = AppUpdateInstaller(installation: { .failure(reason) }, openDownload: { _ in true })
+            #expect(await driver.activate(update, currentOffer: { update }) == .browserFallback(reason))
+        }
+    }
+
+    @Test func anUnopenedDownloadIsReported() {
+        let driver = AppUpdateInstaller(installation: { .failure(.sourceBuild) }, openDownload: { _ in false })
+        #expect(!driver.openVerifiedDownload())
     }
 
     @Test func staleSignedBundleCannotStartOrContinueAnInstall() async {
         var onDisk = installed
         var authorize: AppUpdateInstaller.Authorization?
         let driver = AppUpdateInstaller(
-            installation: { onDisk }, openDownload: { _ in false },
+            installation: { .success(onDisk) }, openDownload: { _ in false },
             startInPlace: { _, authorization in authorize = authorization; return .started }
         )
         #expect(await driver.activate(update, currentOffer: { update }) == .started)
@@ -49,7 +58,7 @@ struct AppUpdateInstallerTests {
         var authorize: AppUpdateInstaller.Authorization?
         let offered = Locked<ReleaseUpdate?>(update)
         let driver = AppUpdateInstaller(
-            installation: { installed }, openDownload: { _ in false },
+            installation: { .success(installed) }, openDownload: { _ in false },
             startInPlace: { item, authorization in target = item; authorize = authorization; return .started }
         )
         #expect(await driver.activate(update, currentOffer: { offered.value }) == .started)
@@ -67,13 +76,13 @@ struct AppUpdateInstallerTests {
         #expect(await authorize?() == false)
     }
 
-    @Test func publicBuildUsesDownloadForLegacyReleaseWithoutSourceRevision() async {
+    @Test func publicBuildOffersDownloadForLegacyReleaseWithoutSourceRevision() async {
         let legacy = ReleaseUpdate(
             buildID: update.buildID, version: update.version, tag: update.tag, sequence: update.sequence
         )
-        let driver = AppUpdateInstaller(installation: { installed }, openDownload: { $0 == ReleaseGate.downloadURL },
+        let driver = AppUpdateInstaller(installation: { .success(installed) }, openDownload: { $0 == ReleaseGate.downloadURL },
             startInPlace: { _, _ in .failed })
-        #expect(await driver.activate(legacy, currentOffer: { legacy }) == .downloadedInBrowser)
+        #expect(await driver.activate(legacy, currentOffer: { legacy }) == .browserFallback(.releaseNeedsDownload))
     }
 }
 
@@ -178,7 +187,27 @@ private final class PromptDriver: FreshUpdateDriver {
 }
 
 @MainActor
+private final class FailureDriver: FreshUpdateDriver {
+    var failures: [UpdateFailure] = []
+    override func presentFailure(_ failure: UpdateFailure, acknowledgement: @escaping () -> Void) {
+        failures.append(failure)
+        acknowledgement()
+    }
+}
+
+@MainActor
 extension AppUpdateInstallerTests {
+    @Test func sparkleErrorsAreToldByPhaseAndAcknowledged() {
+        let driver = FailureDriver(hostBundle: .main, delegate: nil)
+        var acknowledged = 0
+        driver.showUpdaterError(NSError(domain: "SUSparkleErrorDomain", code: 3001), acknowledgement: { acknowledged += 1 })
+        driver.showUpdateNotFoundWithError(NSError(domain: "SUSparkleErrorDomain", code: 1001, userInfo: [
+            "SPUNoUpdateFoundReasonKey": NSNumber(value: 3)]), acknowledgement: { acknowledged += 1 })
+        driver.showUpdaterError(FreshUpdateDriver.invalidRelease, acknowledgement: { acknowledged += 1 })
+        #expect(driver.failures == [.verificationFailed, .macOSTooOld, .noLongerAvailable])
+        #expect(acknowledged == 3)
+    }
+
     @Test func frameworkParsesSignedFeedAndQuitCancelsUnansweredOrSuspendedReadyReply() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

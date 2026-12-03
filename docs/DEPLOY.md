@@ -185,7 +185,9 @@ An installation directly in Applications or the owner's Applications folder
 can install a newer approved build in place. Choosing Update App is the
 owner's consent: Sparkle's window shows the download and installation, and
 the app relaunches without asking again. The helper stops as part of the
-ordinary quit sequence. A source build opens the verified download. A release
+ordinary quit sequence. A copy that cannot update in place, such as a source build, says
+why and then opens the verified download. A failed update names the phase
+that failed: the feed, the download, verification or installation. A release
 withdrawal still uses the Update required screen. Development checks cover
 the update callbacks, signed feed and installer bytes. A complete upgrade
 between two Developer ID builds, including workspace migration after relaunch,
