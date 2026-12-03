@@ -110,6 +110,23 @@ class ProvidersContractTest < Minitest::Test
     assert_match(/answered a plain prompt in one maintainer run on 2026-12-03, grok 1\.0\.100/i, harnesses.fetch("grok").fetch("sources").fetch(field).fetch("note"))
   end
 
+  # Whether a reply's isolated invocation passes a flag meant to restrict
+  # the tool (FR-131): read-only flags, a read-only agent or plan mode. Only
+  # Antigravity's runs with full tools. The fact says what is passed, not
+  # that it holds; the orchestrator alias prefers a harness that sets it.
+  def test_reply_restricts_tools_is_explicit_and_sourced_to_the_isolated_invocation
+    field = "reply_restricts_tools"
+    harnesses.each do |name, descriptor|
+      assert_includes [ true, false ], descriptor[field], name
+      refute_empty meta_errors("harnesses", descriptor.except(field)), name
+      fact = descriptor.fetch("sources").fetch(field)
+      assert_match(%r{mac/Sources/LeverageRunner/Harnesses/}, fact.fetch("source"), name)
+      assert_match(/not verified/i, fact.fetch("note"), name)
+    end
+    assert_equal({ "agy" => false, "claude_code" => true, "codex" => true, "grok" => true, "opencode" => true },
+      harnesses.transform_values { |descriptor| descriptor.fetch(field) })
+  end
+
   def test_a_file_is_named_after_what_it_describes
     providers.each { |name, descriptor| assert_equal name, descriptor["provider"] }
     harnesses.each { |name, descriptor| assert_equal name, descriptor["harness"] }

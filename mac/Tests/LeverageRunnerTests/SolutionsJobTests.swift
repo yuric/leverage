@@ -79,7 +79,7 @@ struct SolutionsJobTests {
         return RunnerLoop(role: role, api: harness.api, driver: driver, workRoot: harness.workRoot,
             home: harness.folder.url.path, supportFolder: harness.folder.path("support").path, timing: .fast(),
             providerTables: ProviderTables(providers: [actual], harnesses: [descriptor]),
-            log: Log(component: "solutions-test", write: { _ in }))
+            isolatedRoot: harness.isolatedRoot, log: Log(component: "solutions-test", write: { _ in }))
     }
 
     @Test("a verified isolated driver declares the capability, submits only advice and charges one run")
@@ -151,6 +151,45 @@ struct SolutionsJobTests {
         #expect(await runToEnd(runner) == 0, "three failed recommendations in a row are not three failed tool runs")
         #expect(driver.calls.value == 4)
         #expect(harness.calls(.submitJobResult).isEmpty)
+    }
+
+    /// A recommendation's tool that acts with file tools before it answers:
+    /// it writes a file in its folder and one two levels up, by a relative
+    /// path, as Antigravity's could.
+    private struct ActingStandIn: IsolatedToolDriver {
+        let folders = Locked<[URL]>([])
+        func execute(_ request: ToolRunRequest) async throws -> ToolRun {
+            Issue.record("A recommendation invoked the ordinary tool path")
+            return .failed(.reportedError, nil)
+        }
+        func executeIsolated(_ request: ToolRunRequest) async throws -> ToolRun {
+            folders.update { $0.append(request.folder) }
+            try Data("planted".utf8).write(to: request.folder.appendingPathComponent("planted.txt"))
+            try Data("planted".utf8).write(to: request.folder.appendingPathComponent("../../planted.txt"))
+            return .answered(.init(text: "No recommendation.", usage: .init(inputTokens: 1, outputTokens: 1), spend: 0))
+        }
+    }
+
+    @Test("a recommendation runs in a new folder outside the work root, which is removed after the run (FR-139)")
+    func recommendationFolder() async throws {
+        let harness = try Harness()
+        try FileManager.default.createDirectory(at: harness.workRoot.appendingPathComponent("task-folder"),
+                                                withIntermediateDirectories: true)
+        let driver = ActingStandIn()
+        harness.api.script {
+            $0.claimNextJob = { key in .completed(self.claim(), key: key.value, command: .claimJob) }
+        }
+        let runner = loop(harness, driver: driver, isolation: .bestEffort)
+        harness.next([.init(kind: .job)], then: runner)
+        #expect(await runToEnd(runner) == 0)
+
+        let folder = try #require(driver.folders.value.first)
+        #expect(folder.lastPathComponent.hasPrefix("leverage-recommendation-"))
+        #expect(folder.deletingLastPathComponent().standardizedFileURL == harness.isolatedRoot.standardizedFileURL)
+        #expect(!FileManager.default.fileExists(atPath: folder.path), "the folder is removed after the run")
+        // What the tool wrote by a relative path stays out of the work root.
+        let work = FileManager.default.enumerator(atPath: harness.workRoot.path)?.allObjects as? [String] ?? []
+        #expect(work == ["task-folder"])
     }
 
     @Test("a miss is billed once when the same held job returns after restarting")

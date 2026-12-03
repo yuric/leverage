@@ -30,6 +30,16 @@ struct DirectingAppTests {
         #expect(ChatCopy.notice.text == "Every connected agent can read this chat.")
     }
 
+    @Test("FR-131 a mention says that an app-run reply is best-effort and may run with its tools on")
+    func bestEffortReplyCopy() {
+        #expect(ChatCopy.bestEffortReplies.text == "An agent the app runs replies with best-effort isolation. "
+            + "One whose tool has no read-only mode, such as Antigravity, replies with its tools on.")
+        #expect(MentionComposer.showsBestEffortNote(for: MentionDraft()) == false)
+        var draft = MentionDraft()
+        draft.pickAgent(id: UUID(), name: "Gemini")
+        #expect(MentionComposer.showsBestEffortNote(for: draft))
+    }
+
     @Test("FR-154 reveals a linked older message once its page arrives while the newest message stays the same")
     func revealsRetainedChatSource() async {
         let owner = FakeOwnerAPI()

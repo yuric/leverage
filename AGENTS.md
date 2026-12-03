@@ -600,7 +600,7 @@ The whole product, from the repository root (Docker and Swift, nothing
 else):
 
 ```bash
-scripts/e2e_core_loop.sh                             # 12 cases including mentions over HTTP, MCP and an app-run seat, and a delegated claim
+scripts/e2e_core_loop.sh                             # 15 cases including mentions over HTTP, MCP and four app-run seats, and a delegated claim
 scripts/e2e_workspace_export_erasure.sh              # Mac only: erase content and inspect both real export files
 scripts/e2e_workspace_export_erasure.sh --saved-view-refresh  # Mac only: time the saved list and count on the local API
 scripts/e2e_handoff.sh                               # six interrupted runs and a restart case, one compose project each

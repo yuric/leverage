@@ -4,15 +4,30 @@ import LeverageTestSupport
 import Testing
 
 extension LeverageEndToEnd {
-    /// FR-131, owner's decision of 2026-12-03 (ADR 0032): a seat the app runs
-    /// on Claude Code replies to a mention through the real runner, with its
-    /// tool's read-only flags (best-effort isolation, not verified). The
-    /// stand-in Claude Code refuses a mention without those flags.
+    /// FR-131, the owner's decisions of 2026-12-03 (ADR 0032): a seat the app
+    /// runs replies to a mention through the real helper and runner, with its
+    /// harness's isolated invocation (best-effort isolation, not verified).
+    /// Each stand-in refuses a mention without that invocation or outside a
+    /// folder the runner made for it. opencode, which needs an API token and
+    /// the stand-in provider, is covered at the runner's level
+    /// (`IsolatedRunStandInTests`).
     @Suite("An app-run mention reply", .timeLimit(.minutes(Patience.minutes(4))))
     struct AppRunMentionEndToEndTests {
-        @Test("an app-run Claude Code seat replies to a mention through the runner, with its read-only flags")
-        func appRunReply() async throws {
-            let folder = try TestFolder("app-run-mention")
+        struct Case: Sendable, CustomTestStringConvertible {
+            let provider: Provider
+            let tool: String
+            var testDescription: String { tool }
+        }
+
+        static let cases = [
+            Case(provider: .claude, tool: "claude"), Case(provider: .codex, tool: "codex"),
+            Case(provider: .gemini, tool: "agy"), Case(provider: .grok, tool: "grok"),
+        ]
+
+        @Test("an app-run seat replies to a mention through the runner, with its harness's isolated invocation",
+              arguments: cases)
+        func appRunReply(_ test: Case) async throws {
+            let folder = try TestFolder("app-run-mention-\(test.tool)")
             let tools = try StandIns.copy(into: folder.url)
             let owner = try await EndToEnd.owner()
             try folder.record(secrets: [
@@ -28,8 +43,8 @@ extension LeverageEndToEnd {
             let helper = try RunningHelper(token: helperToken, folder: folder, tools: tools)
 
             try await withCleanup {
-                let claude = try await owner.addLogin(.claude, name: "Claude (app-run mention)")
-                let seat = try await owner.connect("Replier", role: .builder, login: claude)
+                let login = try await owner.addLogin(test.provider, name: "\(test.tool) (app-run mention)")
+                let seat = try await owner.connect("Replier \(test.tool)", role: .builder, login: login)
                 try await owner.waitUntilRunning([seat])
                 // The runner declares mention on startup and takes the mention at its next poll.
                 let opening = "Please read this, \(folder.url.lastPathComponent)."
@@ -47,15 +62,26 @@ extension LeverageEndToEnd {
                 #expect(reply.message.authorSeatID == seat)
                 #expect(reply.message.text == "The stand-in read the message.")
 
-                // The one Claude Code run that answered it had the isolated
-                // invocation's flags, a folder of its own and no seat token.
+                // The one run that answered it had the isolated invocation,
+                // a folder of its own outside the work root and no seat token.
                 let runs = try tools.calls().filter {
-                    $0.tool == "claude" && $0.argv.contains { $0.hasPrefix("LEVERAGE MENTION") }
+                    $0.tool == test.tool && $0.argv.contains { $0.hasPrefix("LEVERAGE MENTION") }
                 }
                 let run = try #require(runs.last)
                 #expect(runs.count == 1)
-                #expect(Self.value(after: "--tools", in: run.argv) == "")
-                #expect(Self.value(after: "--permission-mode", in: run.argv) == "dontAsk")
+                switch test.tool {
+                case "claude":
+                    #expect(Self.value(after: "--tools", in: run.argv) == "")
+                    #expect(Self.value(after: "--permission-mode", in: run.argv) == "dontAsk")
+                case "codex":
+                    #expect(Self.value(after: "--sandbox", in: run.argv) == "read-only")
+                case "grok":
+                    #expect(Self.value(after: "--permission-mode", in: run.argv) == "plan")
+                default:
+                    // Antigravity has no restricting flag: no --mode at all.
+                    #expect(!run.argv.contains("--mode"))
+                }
+                #expect(URL(fileURLWithPath: run.cwd).lastPathComponent.hasPrefix("leverage-mention-"))
                 #expect(run.env[EnvironmentKeys.seatToken] == nil)
                 #expect(!run.env.keys.contains { $0.hasPrefix("LEVERAGE_") })
 

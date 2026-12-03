@@ -14,6 +14,7 @@
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
   "best_effort_isolation": true,
+  "reply_restricts_tools": true,
   "tool": {
     "name": "codex",
     "version_arguments": [
@@ -126,6 +127,11 @@
       "source": "https://github.com/yuric/leverage/blob/5167fb39b55e9b3ac7385a3a8068e99a8adeeffe/docs/directing/PRD.md?plain=1#L274-L285",
       "evidence": "PRD",
       "note": "The owner allowed best-effort isolation on 2026-12-03. A reply or recommendation runs exec with --sandbox read-only, --ephemeral and --skip-git-repo-check, -C on a new empty folder. The shell and the MCP servers in the account's configuration are not turned off; the sandbox only keeps writes out. Isolation is not verified."
+    },
+    "reply_restricts_tools": {
+      "source": "https://github.com/yuric/leverage/blob/f44b6e75f17c6db0ac1d55c4b2712954decf9cb7/mac/Sources/LeverageRunner/Harnesses/Codex/CodexTranslation.swift#L36-L48",
+      "evidence": "help",
+      "note": "A reply or recommendation passes --sandbox read-only. The shell and the account's MCP servers stay on; the sandbox keeps writes out. That it holds is not verified."
     }
   }
 }

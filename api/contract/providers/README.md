@@ -155,6 +155,12 @@ stand-ins' copy from the descriptors. Never edit them by hand.
   does: it replies with full tools. An app-run seat on a harness with it
   false cannot reply in chat or give a recommendation, and the server
   refuses both to it.
+- Also record `reply_restricts_tools`: true when that isolated invocation
+  passes a flag meant to restrict the tool (read-only flags, a read-only
+  agent or plan mode), false when it runs with full tools, as
+  Antigravity's does. Source it to the translation's `isolatedArguments`
+  and say in its note that the restriction is not verified. The
+  `orchestrator` alias prefers a seat whose harness sets it (FR-154).
 - It carries `"schema_version": 1`. The generator refuses any version it
   does not read, so a new version changes the schema, the generator and
   this guide together.
@@ -319,8 +325,8 @@ step 10), with nothing calling them for a run yet:
 
 1. `api/contract/harnesses/<harness>.json`: `runtime` `cli_tool`, the
    logins it `accepts`, `can_review`, `can_act`, `can_run_commands`,
-   `can_disable_file_and_shell_tools`, `best_effort_isolation` and
-   the `tool` block, each with its source. A harness today runs a login,
+   `can_disable_file_and_shell_tools`, `best_effort_isolation`,
+   `reply_restricts_tools` and the `tool` block, each with its source. A harness today runs a login,
    so it comes with a login provider (next recipe) or replaces an
    existing provider's harness. `tool.extra_search_folders` lists the
    folders, relative to the home folder and with no `.` or `..` part,

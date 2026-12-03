@@ -615,7 +615,10 @@ units that do not run on the owner's Mac.
   [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md)
 - **Owns:** nothing stored. It makes `<work root>/<task id>/` when a task
   names no folder, and `<work root>/jobs/<random id>/` for each tool run
-  of a job, removed after the run. It runs no tool in a folder that
+  of a check or draft job, removed after the run. A mention reply's or a
+  recommendation's run gets a new folder in the system's temporary folder
+  instead, `leverage-mention-<id>` or `leverage-recommendation-<id>`, also
+  removed after it ([ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md)). It runs no tool in a folder that
   `WorkFolder.mayRunTool` refuses (see
   [Trust boundaries](#trust-boundaries)).
 - **Depends on:** LeverageKit.

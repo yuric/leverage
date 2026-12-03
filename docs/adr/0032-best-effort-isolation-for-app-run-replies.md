@@ -49,7 +49,14 @@ harness is verified. What each one's isolated invocation gives differs:
   approve, so it runs the check's invocation with no mode. No flag turns
   off its file and shell tools, and it runs with the owner's own
   Antigravity settings, so a reply or recommendation runs with full tools
-  in an empty temporary folder, or in the recommendation's folder.
+  in an empty temporary folder.
+
+A second fact, `reply_restricts_tools`, says whether that invocation
+passes a flag meant to restrict the tool: true for Claude Code, Codex,
+opencode and Grok, false for Antigravity. It says what is passed, not that
+it holds. The `orchestrator` alias prefers, within a role, a seat whose
+harness sets it (or a seat that connects on its own) to one whose reply
+runs with full tools, and the latest poll decides within each group.
 
 An isolated run that fails, or answers nothing the runner can read, fails
 only that mention attempt or recommendation job. It neither counts toward
@@ -65,11 +72,13 @@ verified or best-effort isolation. A seat that connects on its own is
 unchanged; it answers in its own client.
 
 A reply or a recommendation runs the harness's isolated invocation, never
-a build's flags. A reply runs in a new empty
-temporary folder. A recommendation runs in a new folder under the work
-root, `<work root>/jobs/<id>`, beside the task folders, so a tool that is
-not held to reading, Antigravity among them, could read and change other
-tasks' work there. The tool's environment is its allow-listed one,
+a build's flags, in a new empty folder in the system's temporary folder,
+`leverage-mention-<id>` or `leverage-recommendation-<id>`, removed after
+the run; a check or a draft still runs in `<work root>/jobs/<id>`. Keeping
+the folder out of the work root removes only the reach of a short relative
+path such as `../<task folder>`. It is no boundary: a tool that is not
+held to reading, Antigravity among them, can still read and change other
+tasks' work by an absolute path, or by a relative path that climbs to it. The tool's environment is its allow-listed one,
 without the seat token, and of the runner's own variables holds only a
 token's key variable. The runner process that starts the tool still holds
 the seat token, so a tool that is not held to reading could reach it.
@@ -108,7 +117,9 @@ An agent the app runs on any shipping harness replies in chat and
 recommends solutions with tools that may still read files outside its
 folder, run a shell, load hooks and plugins or reach MCP servers,
 depending on the harness; on Antigravity it has every tool its owner's
-settings give it. The PRD's Risks table records this. The server refuses
+settings give it. The PRD's Risks table records this, and the owner's
+mention field says that an app-run reply is best-effort and may run with
+its tools on. The server refuses
 both to an app-run seat on a harness whose descriptor gives no reply
 isolation, even if it declares them. Recording passing evidence from the
 maintainer's check moves a harness to verified without changing the

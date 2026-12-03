@@ -144,6 +144,17 @@ module Leverage
         seat.credential_id.nil? || !reply_isolation(seat_review_provider(seat)).nil?
       end
 
+      # Whether a seat's reply runs with a flag meant to restrict its tools
+      # (FR-131): its harness's reply_restricts_tools. A seat that connects on
+      # its own answers in its own client and runs nothing Leverage starts,
+      # so it counts as restricted here; Antigravity's reply does not.
+      def reply_restricts_tools?(seat)
+        return true if seat.credential_id.nil?
+
+        harness = harness_for(seat_review_provider(seat))
+        !harness.nil? && table.harnesses.fetch(harness).fetch("reply_restricts_tools") == true
+      end
+
       # Whether the provider has a tool to install: a command-line harness
       # accepts it.
       def installs_tool?(provider)

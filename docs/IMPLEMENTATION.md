@@ -2516,7 +2516,7 @@ skeleton's pull request description, as rule AR-004 asks.
     - No flag turns off Antigravity's file and shell tools, and it runs
       with the owner's own Antigravity settings, so its reply or
       recommendation runs the check's invocation, with no mode and full
-      tools, in an empty temporary folder or the recommendation's folder.
+      tools, in an empty temporary folder.
     - Grok passes `--permission-mode plan`, which answered a plain prompt
       in one maintainer run on 2026-12-03, grok 1.0.100; whether it turns
       every tool off is not verified.

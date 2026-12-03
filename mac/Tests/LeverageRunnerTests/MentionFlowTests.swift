@@ -303,7 +303,7 @@ struct MentionFlowTests {
             home: harness.folder.url.path, supportFolder: harness.folder.path("support").path, timing: .fast(),
             interruption: interruption, providerTables: ProviderTables(
                 providers: [Provider.claude.descriptor], harnesses: [descriptor]),
-            log: Log(component: "mention-test", write: { _ in }))
+            isolatedRoot: harness.isolatedRoot, log: Log(component: "mention-test", write: { _ in }))
     }
 
     private struct StandIn: IsolatedToolDriver {

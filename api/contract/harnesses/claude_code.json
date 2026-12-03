@@ -14,6 +14,7 @@
   "can_run_commands": true,
   "can_disable_file_and_shell_tools": false,
   "best_effort_isolation": true,
+  "reply_restricts_tools": true,
   "tool": {
     "name": "claude",
     "version_arguments": [
@@ -128,6 +129,11 @@
       "source": "https://github.com/yuric/leverage/blob/5167fb39b55e9b3ac7385a3a8068e99a8adeeffe/docs/directing/PRD.md?plain=1#L274-L285",
       "evidence": "PRD",
       "note": "The owner allowed best-effort isolation on 2026-12-03. A reply or recommendation runs the check's invocation: -p with --output-format json, --no-session-persistence, --permission-mode dontAsk, --strict-mcp-config with no MCP configuration, --setting-sources user and --tools \"\", in a new empty folder. Hooks and plugins in the account folder's user settings and managed settings still load. Isolation is not verified."
+    },
+    "reply_restricts_tools": {
+      "source": "https://github.com/yuric/leverage/blob/f44b6e75f17c6db0ac1d55c4b2712954decf9cb7/mac/Sources/LeverageRunner/Harnesses/ClaudeCode/ClaudeCodeTranslation.swift#L38-L51",
+      "evidence": "help",
+      "note": "A reply or recommendation passes --tools \"\" and --permission-mode dontAsk (the check's arguments). Hooks and plugins in the account's user settings still load; that the flags turn every tool off is not verified."
     }
   }
 }
