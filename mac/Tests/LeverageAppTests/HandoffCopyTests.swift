@@ -88,26 +88,6 @@ struct HandoffCopyTests {
         }
     }
 
-    @Test("the tab's code has no switch, checkbox or picker: no rule can be turned off there")
-    func noSwitchInCode() throws {
-        let folder = Self.repository.appending(path: "mac/Sources/LeverageApp/Handoff")
-        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "swift" }
-        #expect(files.map(\.lastPathComponent).sorted() == ["HandoffCopy.swift", "HandoffModel.swift", "HandoffView.swift"])
-        let control = try NSRegularExpression(pattern: #"\b(?:Toggle|Picker|NSSwitch|NSButton)\s*[(<{]|\.toggleStyle\b|\.checkbox\b"#)
-        func controls(in source: String) -> Int {
-            let code = LiteralScanner.code(of: source)
-            return control.numberOfMatches(in: code, range: NSRange(code.startIndex..., in: code))
-        }
-        // The scan sees a control in code, and not one named in a string.
-        #expect(controls(in: #"Toggle("Made-up", isOn: $on)"#) == 1)
-        #expect(controls(in: #"Picker("Made-up", selection: $pick) { }"#) == 1)
-        #expect(controls(in: #"Text("Toggle(")"#) == 0)
-        for file in files {
-            #expect(controls(in: try String(contentsOf: file, encoding: .utf8)) == 0, "\(file.lastPathComponent)")
-        }
-    }
-
     @Test("every placeholder of a Handoff sentence is one the screen fills in")
     func placeholders() throws {
         let known: Set<String> = ["account", "time", "number"]

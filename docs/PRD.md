@@ -954,7 +954,7 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
 - [x] A login found signed out during a run hands off like a limit. With no candidate available, the task is held with `credential_signed_out` until a login is verified.
 - [x] Removing a credential that a seat uses or that open work records is refused.
 - [ ] Refreshing usage spends no reset and changes no sign-in.
-- [x] The Handoff tab shows the fixed rules and the one order, and has no switch for any rule.
+- [ ] The Handoff tab shows the fixed rules and the one order, and has no switch for any rule.
 
 The limit and sign-out lines are shown by replaying recorded provider replies with a near reset time. Recorded replies are scrubbed of account emails, account ids, tokens and the providers' plan identifiers before they are committed. A usage reply recorded from a real account is not committed: the repository holds made-up replies that follow its shape.
 
@@ -1031,7 +1031,7 @@ Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
 - [x] A stand-in run finds the token in no argument, not in the runner's environment, in no file and no log line, and in no child environment except the command-line harness's key variable. No settings folder made for a run remains after the run or the next helper start. The secret scan passes.
 - [x] `scripts/check_model_catalog.py` rejects a model with no evidence, no price or, where it is required, no tool support. The server refuses a model the snapshot does not list. `scripts/refresh_models.py` is run only by the maintainer, never in continuous integration.
 - [x] While every token provider says it does not carry out work, no token is an available candidate.
-- [x] The Candidates and Eligibility tests cover a harness that cannot act and one that cannot run commands.
+- [ ] The Candidates and Eligibility tests cover a harness that cannot act and one that cannot run commands.
 - [ ] Own loop: a stand-in model that reaches outside the work folder by a path or a symbolic link, or writes during a review, is refused. A loop past its turn cap ends as a failure. Connect does not offer a build on the loop.
 - [ ] The network scan in continuous integration finds no provider host.
 - [ ] The provider rule's tests cover both answers to the aggregator decision.
@@ -1128,7 +1128,7 @@ app applies them are in [docs/subscription/plan-features.md](subscription/plan-f
 
 ### Acceptance criteria for Subscription
 
-- [x] The row, the menu, the appearance settings, and the Rules tab work with no subscription service at all.
+- [ ] The row, the menu, the appearance settings, and the Rules tab work with no subscription service at all.
 - [ ] With Stripe in test mode, an owner with no subscription chooses Plus, pays in the browser with Stripe's test card, and the app shows "You're on Plus" without being restarted.
 - [ ] With Stripe's test card that fails on renewal, the row, the banner and one Needs you item appear, a run in progress goes on, and all three clear when the card is updated.
 - [ ] A search of the repository, the logs and the event log after those runs finds no card number, security code or Stripe secret key.
@@ -1676,7 +1676,7 @@ Version 1 is done when every line below is shown to hold.
 
 - [ ] A task added through the form reaches Done through a builder seat and a reviewer seat that the app started from the owner's connected logins, with no manual database change and no terminal.
 - [ ] Every command in that run that has a row in the lifecycle table wrote the events the table names for it, plus only the rule check, job, hold, Needs you, `credential.switched` and `action.lease_granted` events this PRD requires alongside them, and the replay test passes on its log.
-- [x] The task page shows steps that sum to the task's lifetime to within one second.
+- [ ] The task page shows steps that sum to the task's lifetime to within one second.
 - [ ] Every line of Acceptance criteria for Credentials holds. The line on a Claude reset grant is shown only if a test account with a reset grant exists.
 - [ ] Each of the Claude, Codex, Gemini and Grok logins can be added and verified through the pop-up.
 - [x] One task reaches Done with its builder connected through the MCP server.
@@ -1685,12 +1685,12 @@ Version 1 is done when every line below is shown to hold.
 - [ ] A login found signed out during a run hands off to the next available credential. With none available, the task is held with `credential_signed_out`, a Needs you item asks the owner to sign in again, and the work continues once a login is verified.
 - [ ] One account reaches its limit while the next one in the order is signed out: the task is held, the Mac app notifies the owner, and after the owner signs in again the work continues with its passed criteria and evidence intact.
 - [ ] In each of the four interrupted runs above, the recovery time is recorded and is no longer than the recovery time ceiling, and the app tells the owner what happened in plain language.
-- [x] With the acceptance-criteria rule on, no call can move a task without criteria into Ready. With it off, the same call succeeds.
+- [ ] With the acceptance-criteria rule on, no call can move a task without criteria into Ready. With it off, the same call succeeds.
 - [x] A model-checked rule blocks a submit. The reason reaches the builder and the check's attempts show queue time and run time.
 - [x] Stopping the orchestrator seat the app runs, while no General seat counts for the orchestrator, opens one workspace-level Needs you item within 120 seconds. Starting it again queues the waiting checks without any click.
 - [x] An override on a failed check is recorded with who, when and why, and lets the task proceed: for a refused submit, claim or move to Ready, on the seat's next request.
 - [x] Editing a rule creates a new version. Earlier checks still show the version they ran against.
-- [x] A reviewer from any provider that has built the task is refused while the provider rule is on, including a provider the work reached by handoff.
+- [ ] A reviewer from any provider that has built the task is refused while the provider rule is on, including a provider the work reached by handoff.
 - [x] A reviewer whose credential hits a limit never continues on a credential of a provider that has built the task.
 - [x] A command sent after a lease's due time is refused before the sweep runs. The steps show waiting in Ready from the due time.
 - [x] A reviewer whose runner is stopped loses the review, and another reviewer claims it.

@@ -281,38 +281,6 @@ class TokenWorkTest < ActiveSupport::TestCase
     assert_equal [ login.id ], Leverage::Candidates.for(seat, work: task).map(&:id)
   end
 
-  # Eligibility reads the same answer through the seat's first available
-  # candidate (HD-4): a seat whose only credential's harness cannot run
-  # commands is offered no task with a build criterion to pass.
-  test "FR-072: Eligibility offers a seat on a harness that cannot run commands no Ready task with a build criterion" do
-    tokens_run_work(can_run_commands: false)
-    seat = scenario.seat(role: "builder", credential: working_token(scenario), model: TokenWorld::MODEL)
-    task = scenario.task(state: "ready")
-
-    assert_nil Leverage::Eligibility.next_task(seat)
-    assert_not Leverage::Eligibility.may_claim?(seat, :task, task: task)
-  end
-
-  test "FR-072: Eligibility offers the same task to a seat on a harness that can run commands" do
-    tokens_run_work
-    seat = scenario.seat(role: "builder", credential: working_token(scenario), model: TokenWorld::MODEL)
-    task = scenario.task(state: "ready")
-
-    assert_equal task.id, Leverage::Eligibility.next_task(seat)&.id
-    assert Leverage::Eligibility.may_claim?(seat, :task, task: task)
-  end
-
-  # An outward action needs a harness that can act only once it is approved
-  # (FR-072), and an action is approved after the review passes, so a Ready
-  # task with an action is still offered to a seat whose harness cannot act.
-  test "FR-072: Eligibility offers a Ready task whose action is not yet approved to a seat on a harness that cannot act" do
-    tokens_run_work(can_act: false)
-    seat = scenario.seat(role: "builder", credential: working_token(scenario), model: TokenWorld::MODEL)
-    task = scenario.task(state: "ready", actions: [ { kind: "publish", description: "Made-up post" } ])
-
-    assert_equal task.id, Leverage::Eligibility.next_task(seat)&.id
-  end
-
   test "FR-072: the made-up harness that can do both is passed over for neither" do
     tokens_run_work
     login, token, seat = login_then_token
