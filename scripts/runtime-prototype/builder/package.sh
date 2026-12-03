@@ -33,9 +33,7 @@ printf '%s\n' 'Excluded made-up fixture' > "$media/context/.env"
 COPYFILE_DISABLE=1 tar --no-xattrs --format ustar -cf "$media/snapshot.tar" -C "$media" context defs
 /bin/rm -r "$media/context" "$media/defs"
 
-qemu-img convert -f qcow2 -O raw "$1" "$scratch/base.raw"
-gzip -n -1 -c "$scratch/base.raw" > "$app/Contents/Resources/base.raw.gz"
-/bin/rm "$scratch/base.raw"
+python3 -I "$source_dir/../prepare-offline-base.py" "$1" "$app/Contents/Resources/base.raw.gz"
 cp "$2" "$media/buildkit.tgz"
 cp "$source_dir/guest.sh" "$media/"
 cat > "$media/user-data" <<'CLOUD'
