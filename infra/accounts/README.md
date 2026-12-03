@@ -158,7 +158,11 @@ and never put a live key in a test.
 5. Update the service stack with `EnableBilling=true`,
    `StripeApiKeySecretArn`, `StripeWebhookSecretArn`, `StripePriceStarter`,
    `StripePricePlus` and `StripePricePro`. The stack refuses billing without
-   all five. Wait for the web service to stabilize.
+   all five. Wait for the web service to stabilize. The three Price ids
+   seed the plans table once, when its migration runs; after that the
+   plans and their Prices are changed on the admin page's Plans page
+   (AD-18 of the [admin page](../../docs/admin/PRD.md#requirements)), not
+   through the stack.
 6. Send a test event from the Stripe dashboard and confirm a 200 delivery.
    Then run the sandbox checks of the
    [billing handoff](../../docs/subscription/billing-handoff.md#owner-decisions-and-sandbox-acceptance).

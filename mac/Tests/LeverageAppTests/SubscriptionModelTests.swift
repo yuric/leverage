@@ -25,6 +25,8 @@ struct SubscriptionModelTests {
             now: { day("2027-02-01") }, calendar: calendar, locale: Locale(identifier: "en_US"))
     }()
 
+    static let plans = FakeSubscriptionService.samplePlans
+
     static let declined = SubscriptionPaymentDue(
         plan: .plus, amountCents: 2000, declinedOn: day("2027-01-15"), payBy: day("2027-01-29"))
 
@@ -33,7 +35,11 @@ struct SubscriptionModelTests {
         store: FakeSubscriptionStore? = nil, notifier: FakeNotifier = FakeNotifier()
     ) -> (SubscriptionModel, FakeSubscriptionStore) {
         let store = store ?? FakeSubscriptionStore(stored: stored)
-        return (SubscriptionModel(store: store, service: service, notifier: notifier, clock: Self.clock), store)
+        let plansStore = FakeSubscriptionPlansStore(stored: Self.plans)
+        return (
+            SubscriptionModel(
+                store: store, plansStore: plansStore, service: service, notifier: notifier, clock: Self.clock),
+            store)
     }
 
     // MARK: the state on this Mac
@@ -92,20 +98,20 @@ struct SubscriptionModelTests {
             (.cancelled(plan: .plus, endsOn: Self.day("2027-01-31")), SubscriptionLine(text: "No subscription", isProblem: false)),
         ]
         for (state, line) in lines {
-            #expect(SubscriptionModel.rowLine(for: state, clock: Self.clock) == line, "\(state)")
+            #expect(SubscriptionModel.rowLine(for: state, plans: Self.plans, clock: Self.clock) == line, "\(state)")
         }
     }
 
     @Test("the menu's header names the plan with its price, or No subscription")
     func menuLine() {
         let renews = Self.day("2027-02-15")
-        #expect(SubscriptionModel.menuLine(for: .none, clock: Self.clock) == "No subscription")
-        #expect(SubscriptionModel.menuLine(for: .active(plan: .starter, renewsOn: renews), clock: Self.clock) == "Starter, $7 a month")
-        #expect(SubscriptionModel.menuLine(for: .active(plan: .plus, renewsOn: renews), clock: Self.clock) == "Plus, $20 a month")
-        #expect(SubscriptionModel.menuLine(for: .active(plan: .pro, renewsOn: renews), clock: Self.clock) == "Pro, $100 a month")
-        #expect(SubscriptionModel.menuLine(for: .paymentDue(Self.declined), clock: Self.clock) == "Plus, $20 a month")
+        #expect(SubscriptionModel.menuLine(for: .none, plans: Self.plans, clock: Self.clock) == "No subscription")
+        #expect(SubscriptionModel.menuLine(for: .active(plan: .starter, renewsOn: renews), plans: Self.plans, clock: Self.clock) == "Starter, $7 a month")
+        #expect(SubscriptionModel.menuLine(for: .active(plan: .plus, renewsOn: renews), plans: Self.plans, clock: Self.clock) == "Plus, $20 a month")
+        #expect(SubscriptionModel.menuLine(for: .active(plan: .pro, renewsOn: renews), plans: Self.plans, clock: Self.clock) == "Pro, $100 a month")
+        #expect(SubscriptionModel.menuLine(for: .paymentDue(Self.declined), plans: Self.plans, clock: Self.clock) == "Plus, $20 a month")
         #expect(
-            SubscriptionModel.menuLine(for: .cancelled(plan: .pro, endsOn: Self.day("2027-01-31")), clock: Self.clock)
+            SubscriptionModel.menuLine(for: .cancelled(plan: .pro, endsOn: Self.day("2027-01-31")), plans: Self.plans, clock: Self.clock)
                 == "No subscription")
     }
 
@@ -120,7 +126,7 @@ struct SubscriptionModelTests {
 
     @Test("a payment due makes one Subscription item with the amount, the plan, both dates and two buttons")
     func item() throws {
-        let row = try #require(SubscriptionModel.needsYouRow(for: .paymentDue(Self.declined), clock: Self.clock))
+        let row = try #require(SubscriptionModel.needsYouRow(for: .paymentDue(Self.declined), plans: Self.plans, clock: Self.clock))
         #expect(row.id == SubscriptionModel.itemID)
         #expect(row.kind == .subscriptionPaymentFailed)
         #expect(row.chip == "Subscription")
@@ -135,7 +141,7 @@ struct SubscriptionModelTests {
     func noItem() {
         let renews = Self.day("2027-02-15")
         for state in [SubscriptionState.none, .active(plan: .plus, renewsOn: renews), .cancelled(plan: .plus, endsOn: renews)] {
-            #expect(SubscriptionModel.needsYouRow(for: state, clock: Self.clock) == nil)
+            #expect(SubscriptionModel.needsYouRow(for: state, plans: Self.plans, clock: Self.clock) == nil)
         }
     }
 

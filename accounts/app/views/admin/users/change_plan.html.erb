@@ -5,7 +5,7 @@
   <% if @plan == "none" && @price.present? %>
     <p><strong>No plan</strong> (<%= @price %>) ends the subscription at the end of its paid period.</p>
   <% elsif @price.present? %>
-    <p><strong><%= @plan.capitalize %></strong> costs <strong><%= @price %></strong>. Stripe prorates the change.</p>
+    <p><strong><%= @plan_name %></strong> costs <strong><%= @price %></strong>. Stripe prorates the change.</p>
   <% end %>
 
   <% if @confirmation.present? %>

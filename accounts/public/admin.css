@@ -689,6 +689,55 @@
   width: 8rem;
 }
 
+.admin .plan-editor {
+  display: grid;
+  gap: .4rem;
+  max-width: 36rem;
+}
+
+.plan-editor input:not([type="checkbox"], [type="hidden"], [type="submit"]),
+.plan-editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.plan-editor textarea {
+  background: var(--control);
+  border: 1px solid var(--input-line);
+  border-radius: .55rem;
+  color: var(--ink);
+  font: inherit;
+  padding: .45rem .55rem;
+  resize: vertical;
+}
+
+.plan-editor textarea[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+
+.plan-editor label {
+  margin-block-start: .6rem;
+}
+
+.plan-editor .checkbox-field {
+  align-items: center;
+  display: flex;
+  gap: .5rem;
+  margin-block-start: .6rem;
+}
+
+.plan-editor .checkbox-field input {
+  min-height: auto;
+}
+
+.plan-editor .checkbox-field label {
+  margin: 0;
+}
+
+.plan-editor .form-actions {
+  margin-block-start: 1rem;
+}
+
 .admin .admin-status {
   background: var(--paper);
   border: 1px solid var(--line);

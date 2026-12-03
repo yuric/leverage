@@ -179,7 +179,8 @@ enum Live {
             releaseGate: releaseGate, hostedAccount: hostedAccount, server: server, helper: helper, sessions: sessions,
             notifier: UserNotifier.make(bundleURL: settings.bundleURL, environment: environment),
             inboxCursor: InboxCursorStore(folder: support), setupProgress: SetupProgressStore(folder: support),
-            subscriptionStore: SubscriptionStore(folder: support), subscriptionService: subscriptionService,
+            subscriptionStore: SubscriptionStore(folder: support),
+            subscriptionPlansStore: SubscriptionPlansStore(folder: support), subscriptionService: subscriptionService,
             hosting: hosting, lock: lock)
         #else
         return UnavailableRuntime()
@@ -220,6 +221,7 @@ private struct LiveRuntime: AppRuntime {
     /// subscription service at the account host in the public build, where
     /// the hosted session is (ADR 0023).
     let subscriptionStore: any SubscriptionStoring
+    let subscriptionPlansStore: any SubscriptionPlansStoring
     let subscriptionService: any SubscriptionServiceClient
     /// The hosting service, in the public build only (FR-181).
     let hosting: (any HostingAPI)?

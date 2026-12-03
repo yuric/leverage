@@ -41,20 +41,29 @@ final class SubscriptionModel {
     /// How many answers of the service this model has taken, so the page
     /// reads the receipts again after each, also one that changed nothing.
     private(set) var answers = 0
+    /// The plans as the service last listed them, retired ones included, in
+    /// its order; the list kept on this Mac until a read succeeds.
+    private(set) var plans: [SubscriptionPlanDetails]
+    /// A read of the plans has finished, whether or not it worked.
+    private(set) var plansRead = false
+    var offeredPlans: [SubscriptionPlanDetails] { plans.offered }
     var state: SubscriptionState { snapshot.state }
     var paymentMethod: SubscriptionPaymentMethod? { snapshot.paymentMethod }
 
     @ObservationIgnored private let store: any SubscriptionStoring
+    @ObservationIgnored private let plansStore: any SubscriptionPlansStoring
     @ObservationIgnored private let service: any SubscriptionServiceClient
     @ObservationIgnored private let notifier: any Notifying
     @ObservationIgnored let clock: SubscriptionClock
     @ObservationIgnored private let log = Log(component: "subscription")
 
     init(
-        store: any SubscriptionStoring, service: any SubscriptionServiceClient, notifier: any Notifying,
-        clock: SubscriptionClock = .system
+        store: any SubscriptionStoring, plansStore: any SubscriptionPlansStoring = InMemorySubscriptionPlansStore(),
+        service: any SubscriptionServiceClient, notifier: any Notifying, clock: SubscriptionClock = .system
     ) {
         self.store = store
+        self.plansStore = plansStore
+        plans = plansStore.load() ?? []
         self.service = service
         self.notifier = notifier
         self.clock = clock
@@ -66,15 +75,15 @@ final class SubscriptionModel {
 
     // MARK: what the window shows
 
-    var rowLine: SubscriptionLine { Self.rowLine(for: state, clock: clock) }
-    var menuLine: String { Self.menuLine(for: state, clock: clock) }
+    var rowLine: SubscriptionLine { Self.rowLine(for: state, plans: plans, clock: clock) }
+    var menuLine: String { Self.menuLine(for: state, plans: plans, clock: clock) }
     var paymentDue: SubscriptionPaymentDue? {
         if case .paymentDue(let due) = state { return due }
         return nil
     }
 
     var needsYouRow: NeedsYouRow? {
-        var row = Self.needsYouRow(for: state, clock: clock)
+        var row = Self.needsYouRow(for: state, plans: plans, clock: clock)
         row?.localNotes = snapshot.localNotes
         return row
     }
@@ -96,22 +105,29 @@ final class SubscriptionModel {
         return state.plan
     }
 
-    static func rowLine(for state: SubscriptionState, clock: SubscriptionClock) -> SubscriptionLine {
+    static func rowLine(
+        for state: SubscriptionState, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
+    ) -> SubscriptionLine {
         if case .paymentDue = state { return SubscriptionLine(text: SubscriptionCopy.cardDeclined.text, isProblem: true) }
-        let text = currentPlan(of: state, clock: clock)?.name ?? SubscriptionCopy.noSubscription.text
+        let text = currentPlan(of: state, clock: clock).map { plans.name(for: $0) } ?? SubscriptionCopy.noSubscription.text
         return SubscriptionLine(text: text, isProblem: false)
     }
 
-    static func menuLine(for state: SubscriptionState, clock: SubscriptionClock) -> String {
-        currentPlan(of: state, clock: clock).map(SubscriptionCopy.planWithPrice) ?? SubscriptionCopy.noSubscription.text
+    static func menuLine(
+        for state: SubscriptionState, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
+    ) -> String {
+        currentPlan(of: state, clock: clock).map { SubscriptionCopy.planWithPrice($0, plans: plans, clock: clock) }
+            ?? SubscriptionCopy.noSubscription.text
     }
 
-    static func needsYouRow(for state: SubscriptionState, clock: SubscriptionClock) -> NeedsYouRow? {
+    static func needsYouRow(
+        for state: SubscriptionState, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
+    ) -> NeedsYouRow? {
         guard case .paymentDue(let due) = state else { return nil }
         var row = NeedsYouRow(
             id: itemID, kind: .subscriptionPaymentFailed, taskID: nil, credentialID: nil,
             heading: SubscriptionCopy.paymentFailedHeading.text,
-            body: SubscriptionCopy.paymentFailedBody(due, clock: clock),
+            body: SubscriptionCopy.paymentFailedBody(due, plans: plans, clock: clock),
             buttons: [
                 NeedsYouButton(action: .updatePaymentMethod, label: SubscriptionCopy.updatePaymentMethod.text),
                 NeedsYouButton(action: .openSubscription, label: SubscriptionCopy.openSubscription.text),
@@ -135,6 +151,27 @@ final class SubscriptionModel {
         }
         guard !Task.isCancelled else { return }
         await adopt(answer)
+    }
+
+    /// Asks the service for its plans, shows the list and keeps it on this
+    /// Mac. A read that fails keeps the list the Mac had.
+    func refreshPlans() async {
+        do {
+            let answer = try await service.plans()
+            guard !Task.isCancelled else { return }
+            if answer != plans {
+                plans = answer
+                do {
+                    try plansStore.save(answer)
+                } catch {
+                    log.warning("the plans could not be kept on this Mac: \(error.localizedDescription)")
+                }
+            }
+        } catch {
+            if error is CancellationError { return }
+            log.warning("the plans could not be read: \(error.localizedDescription)")
+        }
+        plansRead = true
     }
 
     /// Shows a subscription the service answered with, from a read, a plan
@@ -184,9 +221,11 @@ final class SubscriptionModel {
             signal.finish()
         }
         await refresh()
+        await refreshPlans()
         for await _ in activations {
             if Task.isCancelled { return }
             await refresh()
+            await refreshPlans()
         }
     }
 }

@@ -6,11 +6,47 @@ import Testing
 /// FR-023, ADR 0023).
 @Suite("Subscription")
 struct SubscriptionTests {
-    @Test("the three plans are Starter at $7, Plus at $20 and Pro at $100 a month, keyed as the service keys them")
-    func plans() {
-        #expect(SubscriptionPlan.allCases.map(\.rawValue) == ["starter", "plus", "pro"])
-        #expect(SubscriptionPlan.allCases.map(\.name) == ["Starter", "Plus", "Pro"])
-        #expect(SubscriptionPlan.allCases.map(\.monthlyDollars) == [7, 20, 100])
+    static let planListJSON = """
+        {"plans":[
+          {"key":"pro","name":"Pro","amount_cents":10000,"currency":"usd","interval":"month",
+           "includes":["Everything in Leverage"],"support":"Private email support, answered within one business day",
+           "offered":true,"future_field":{"a":1}},
+          {"key":"legacy","name":"Legacy","amount_cents":750,"currency":"usd","interval":"month",
+           "includes":[],"support":"Email","offered":false}
+        ],"unknown_top_level":true}
+        """
+
+    @Test("a plan is its key, written as a bare string, so stored and served states read as before")
+    func planKey() throws {
+        #expect(SubscriptionPlan(key: "plus").key == "plus")
+        let data = try JSONEncoder().encode(SubscriptionPlan(key: "plus"))
+        #expect(String(decoding: data, as: UTF8.self) == #""plus""#)
+        #expect(try JSONDecoder().decode(SubscriptionPlan.self, from: Data(#""team""#.utf8)) == SubscriptionPlan(key: "team"))
+        let old = Data(#"{"status":"active","plan":"starter","renews_on":"2027-01-15T10:30:00Z"}"#.utf8)
+        let state = try JSONDecoder.subscription.decode(SubscriptionState.self, from: old)
+        #expect(state.plan == SubscriptionPlan(key: "starter"))
+        let again = try JSONEncoder.subscription.encode(state)
+        let object = try #require(JSONSerialization.jsonObject(with: again) as? [String: Any])
+        #expect(object["plan"] as? String == "starter")
+    }
+
+    @Test("the service's plan list decodes, ignoring fields it does not know, with a retired plan marked")
+    func planListDecoding() throws {
+        struct Answer: Decodable { let plans: [SubscriptionPlanDetails] }
+        let plans = try JSONDecoder().decode(Answer.self, from: Data(Self.planListJSON.utf8)).plans
+        #expect(plans == [
+            SubscriptionPlanDetails(
+                key: "pro", name: "Pro", amountCents: 10000, currency: "usd", interval: "month",
+                includes: ["Everything in Leverage"],
+                support: "Private email support, answered within one business day", offered: true),
+            SubscriptionPlanDetails(
+                key: "legacy", name: "Legacy", amountCents: 750, support: "Email", offered: false),
+        ])
+        #expect(plans.offered.map(\.key) == ["pro"])
+        #expect(plans[0].plan == SubscriptionPlan(key: "pro"))
+        #expect(plans.name(for: SubscriptionPlan(key: "legacy")) == "Legacy")
+        #expect(plans.name(for: SubscriptionPlan(key: "team")) == "Team")
+        #expect(plans.details(for: SubscriptionPlan(key: "team")) == nil)
     }
 
     @Test("each state is written with its status and read back as it was")
@@ -46,6 +82,7 @@ struct SubscriptionTests {
     func stub() async throws {
         let service = NoSubscriptionService()
         #expect(try await service.subscription() == .none)
+        #expect(try await service.plans().isEmpty)
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.openCheckout(for: .plus) }
         await #expect(throws: SubscriptionServiceError.notSetUp) { try await service.cancelCheckout() }
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.openPortal(nil) }

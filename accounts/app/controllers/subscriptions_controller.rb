@@ -21,7 +21,7 @@ class SubscriptionsController < ActionController::API
 
   def change_plan
     plan = params[:plan]
-    return problem("Choose starter, plus or pro.", :unprocessable_entity) unless Billing::PLANS.include?(plan)
+    return problem("Choose one of the plans.", :unprocessable_entity) unless offered?(plan)
 
     case Billing::Changes.change_plan(@user, plan)
     when :no_subscription then problem("There is no subscription to change.", :conflict)
@@ -38,7 +38,7 @@ class SubscriptionsController < ActionController::API
 
   def create_checkout
     plan = params[:plan]
-    return problem("Choose starter, plus or pro.", :unprocessable_entity) unless Billing::PLANS.include?(plan)
+    return problem("Choose one of the plans.", :unprocessable_entity) unless offered?(plan)
 
     result = Billing::Checkout.open(@user, plan)
     return problem("You already have a subscription. Change the plan instead.", :conflict) if result == :subscribed
@@ -73,6 +73,11 @@ class SubscriptionsController < ActionController::API
 
     next_payment = Billing::NextPayment.for(@user, row)
     next_payment ? shown.merge(next_payment: next_payment) : shown
+  end
+
+  # Checkout and Change plan accept only a plan that is offered now.
+  def offered?(plan)
+    plan.is_a?(String) && Plan.offered.exists?(key: plan)
   end
 
   def authenticate

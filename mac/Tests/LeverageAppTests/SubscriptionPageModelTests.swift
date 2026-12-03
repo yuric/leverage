@@ -42,11 +42,14 @@ struct SubscriptionPageModelTests {
         let subscription: SubscriptionModel
         let page: SubscriptionPageModel
 
+        let plansStore: FakeSubscriptionPlansStore
+
         @MainActor
-        init(stored: SubscriptionSnapshot = .none) {
+        init(stored: SubscriptionSnapshot = .none, plans: [SubscriptionPlanDetails]? = Fixture.plans) {
             store = FakeSubscriptionStore(stored: stored)
+            plansStore = FakeSubscriptionPlansStore(stored: plans)
             subscription = SubscriptionModel(
-                store: store, service: service, notifier: FakeNotifier(), clock: Fixture.clock)
+                store: store, plansStore: plansStore, service: service, notifier: FakeNotifier(), clock: Fixture.clock)
             let opened = opened
             let browserWorks = browserWorks
             page = SubscriptionPageModel(
@@ -71,14 +74,93 @@ struct SubscriptionPageModelTests {
 
     // MARK: what the page shows
 
-    @Test("with no subscription, or one that has ended, the page offers the three plans: Pro, Starter, Plus (FR-007)")
+    @Test("with no subscription, or one that has ended, the page offers the service's plans in its order (FR-007)")
     func choose() {
         #expect(Rig().page.content == .choose)
         let ended = Rig(stored: SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Fixture.day("2027-01-31"))))
         #expect(ended.page.content == .choose)
-        #expect(SubscriptionCopy.planOrder == [.pro, .starter, .plus])
-        #expect(SubscriptionCopy.planOrder.map(SubscriptionCopy.choose) == ["Choose Pro", "Choose Starter", "Choose Plus"])
-        #expect(SubscriptionCopy.planOrder.map(SubscriptionCopy.price) == ["$100", "$7", "$20"])
+        let rig = Rig()
+        let plans = rig.page.offeredPlans
+        #expect(plans.map(\.key) == ["pro", "starter", "plus"])
+        #expect(plans.map { SubscriptionCopy.choose($0.plan, plans: plans) } == ["Choose Pro", "Choose Starter", "Choose Plus"])
+        #expect(plans.map { SubscriptionCopy.price($0, clock: Fixture.clock) } == ["$100", "$7", "$20"])
+    }
+
+    @Test("a price is formatted from cents and currency: whole amounts without .00, others with two places")
+    func priceFormat() {
+        func price(_ cents: Int, _ currency: String) -> String {
+            SubscriptionCopy.price(SubscriptionPlanDetails(key: "x", name: "X", amountCents: cents, currency: currency), clock: Fixture.clock)
+        }
+        #expect(price(2000, "usd") == "$20")
+        #expect(price(750, "usd") == "$7.50")
+        #expect(price(900, "eur") == "€9")
+        #expect(price(10000, "usd") == "$100")
+    }
+
+    @Test("the plans come from the service: a changed list shows at once, is kept, and retired plans are not offered")
+    func plansFromService() async {
+        let rig = Rig()
+        let list = [
+            SubscriptionPlanDetails(key: "team", name: "Team", amountCents: 750, includes: ["All of it"], support: "Chat"),
+            SubscriptionPlanDetails(key: "old", name: "Old", amountCents: 100, offered: false),
+        ]
+        rig.service.plansAnswer.value = .success(list)
+        await rig.page.loadPlans()
+        #expect(rig.subscription.plans == list)
+        #expect(rig.page.offeredPlans.map(\.key) == ["team"])
+        #expect(rig.plansStore.stored.value == list)
+        #expect(!rig.page.plansUnreadable)
+        #expect(SubscriptionCopy.planWithPrice(SubscriptionPlan(key: "team"), plans: list, clock: Fixture.clock) == "Team, $7.50 a month")
+        #expect(SubscriptionCopy.planWithPrice(SubscriptionPlan(key: "gone"), plans: list, clock: Fixture.clock) == "Gone")
+    }
+
+    @Test("a plans read that fails keeps the list from before and shows no failure")
+    func plansFailureWithCache() async {
+        let rig = Rig()
+        rig.service.plansAnswer.value = .failure(SubscriptionServiceError.unreachable)
+        await rig.page.loadPlans()
+        #expect(rig.page.offeredPlans.map(\.key) == ["pro", "starter", "plus"])
+        #expect(!rig.page.plansUnreadable)
+        #expect(rig.plansStore.saves.value.isEmpty)
+    }
+
+    @Test("with no list at all and a failed read, the page says the plans could not be read, and Try again reads them")
+    func plansFailureWithoutCache() async {
+        let rig = Rig(plans: nil)
+        #expect(rig.page.offeredPlans.isEmpty)
+        #expect(!rig.page.plansUnreadable, "not before a read has finished")
+        rig.service.plansAnswer.value = .failure(SubscriptionServiceError.unreachable)
+        await rig.page.loadPlans()
+        #expect(rig.page.plansUnreadable)
+        #expect(SubscriptionCopy.plansUnreadable.text == "The plans could not be read. Check your connection and try again.")
+        rig.service.plansAnswer.value = .success(FakeSubscriptionService.samplePlans)
+        await rig.page.loadPlans()
+        #expect(!rig.page.plansUnreadable)
+        #expect(rig.page.offeredPlans.count == 3)
+        #expect(rig.service.planReads.value == 2)
+    }
+
+    @Test("a plan list kept on this Mac is shown by a new model before the service is read")
+    func plansKeptAcrossLaunches() {
+        let plansStore = FakeSubscriptionPlansStore(stored: Fixture.plans)
+        let model = SubscriptionModel(
+            store: FakeSubscriptionStore(), plansStore: plansStore, service: FakeSubscriptionService(),
+            notifier: FakeNotifier(), clock: Fixture.clock)
+        #expect(model.plans == Fixture.plans)
+    }
+
+    @Test("Change plan lists only the offered plans, with the current one marked")
+    func changePlanOffersOfferedOnly() async {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        var list = FakeSubscriptionService.samplePlans
+        list.append(SubscriptionPlanDetails(key: "legacy", name: "Legacy", amountCents: 500, offered: false))
+        rig.service.plansAnswer.value = .success(list)
+        await rig.page.loadPlans()
+        rig.page.showChangePlan()
+        #expect(rig.page.sheet == .changePlan)
+        #expect(rig.page.offeredPlans.map(\.key) == ["pro", "starter", "plus"])
+        #expect(rig.subscription.currentPlan == .plus)
+        #expect(rig.subscription.plans.count == 4)
     }
 
     @Test("an active subscription shows its plan and price, the next payment, what it includes and how to cancel (FR-012)")
@@ -246,9 +328,9 @@ struct SubscriptionPageModelTests {
         rig.service.answer(.active(plan: .plus, renewsOn: Self.renews), paymentMethod: Self.visa)
         try #require(await ShellFixtures.eventually { rig.page.sheet == .subscribed(.plus) })
         await wait.value
-        #expect(SubscriptionCopy.youreOn(.plus) == "You're on Plus")
+        #expect(SubscriptionCopy.youreOn(.plus, plans: Fixture.plans) == "You're on Plus")
         #expect(SubscriptionCopy.subscribedBody(
-            .plus, renewsOn: Self.renews, email: ShellFixtures.madeUpEmail, clock: Fixture.clock)
+            .plus, plans: Fixture.plans, renewsOn: Self.renews, email: ShellFixtures.madeUpEmail, clock: Fixture.clock)
             == "$20 a month. Your next payment is on February 15, 2027. A receipt is on its way to \(ShellFixtures.madeUpEmail).")
         rig.page.dismiss()
         #expect(rig.page.sheet == nil)
@@ -522,8 +604,8 @@ struct SubscriptionPageModelTests {
         await rig.page.loadReceipts()
         #expect(rig.service.receiptReads.value == 1)
         #expect(rig.page.receipts == .loaded([Self.receipts[1], Self.receipts[0], Self.receipts[2]]))
-        #expect(SubscriptionCopy.receiptAmount(Self.receipts[1], clock: Fixture.clock) == "$21.63, Plus")
-        #expect(SubscriptionCopy.receiptAmount(Self.receipts[2], clock: Fixture.clock) == "$7.00")
+        #expect(SubscriptionCopy.receiptAmount(Self.receipts[1], plans: Fixture.plans, clock: Fixture.clock) == "$21.63, Plus")
+        #expect(SubscriptionCopy.receiptAmount(Self.receipts[2], plans: Fixture.plans, clock: Fixture.clock) == "$7.00")
         #expect(SubscriptionCopy.date(Self.receipts[1].paidOn, clock: Fixture.clock) == "January 15, 2027")
         #expect(SubscriptionCopy.paid.text == "Paid" && SubscriptionCopy.view.text == "View")
         #expect(rig.store.saves.value.isEmpty, "receipts are never kept on this Mac")

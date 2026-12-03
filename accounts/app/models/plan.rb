@@ -1,0 +1,130 @@
+# A subscription plan (owner, 2026-12-02). An admin edits the plans on the
+# admin page; the Mac reads them from GET /subscription/plans, so a plan's
+# name, price, lines, support, order, or a new or retired plan reaches every
+# Mac without an app download. `key` is what subscriptions store and what
+# the app sends. A retired plan (offered false) is still listed, so the app
+# can name an existing subscriber's plan, but Checkout and Change plan
+# refuse it. Plans are never deleted.
+class Plan < ApplicationRecord
+  KEY = /\A[a-z][a-z0-9_]{1,30}\z/
+  INTERVALS = %w[month].freeze
+  MAX_INCLUDES = 8
+  # What GET /subscription/plans answers: never a Stripe id or a timestamp.
+  PUBLIC = %w[key name amount_cents currency interval includes support offered].freeze
+  # The fields an admin save records in AdminChange, as plan_<field>.
+  FIELDS = %w[key name amount_cents currency interval includes support position offered stripe_price_id].freeze
+  SYMBOLS = { "usd" => "$", "eur" => "€", "gbp" => "£", "cad" => "CA$", "aud" => "A$", "jpy" => "¥" }.freeze
+  # Currencies whose minor unit is the major unit (Stripe's zero-decimal list).
+  ZERO_DECIMAL = %w[bif clp djf gnf jpy kmf krw mga pyg rwf ugx vnd vuv xaf xof xpf].freeze
+
+  NAMES = { "amount_cents" => "Amount", "stripe_price_id" => "Stripe Price", "includes" => "Includes" }.freeze
+
+  attr_readonly :key
+
+  scope :ordered, -> { order(:position, :key) }
+  scope :offered, -> { where(offered: true) }
+
+  normalizes :currency, with: ->(value) { value.to_s.strip.downcase }
+  normalizes :stripe_price_id, with: ->(value) { value.to_s.strip.presence }
+
+  validates :key, format: { with: KEY, message: "must start with a lowercase letter and use 2 to 31 lowercase letters, digits or underscores" },
+    uniqueness: true
+  validates :name, presence: true, length: { maximum: 40 }
+  validates :amount_cents, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 2_147_483_647 }
+  validates :currency, format: { with: /\A[a-z]{3}\z/, message: "must be a three-letter ISO 4217 code" }
+  validates :interval, inclusion: { in: INTERVALS }
+  validates :support, presence: true, length: { maximum: 160 }
+  validates :position, numericality: { only_integer: true, greater_than_or_equal_to: -2_147_483_648, less_than_or_equal_to: 2_147_483_647 }
+  validate :includes_lines
+  validate :price_belongs_to_one_plan
+  validate :one_plan_stays_offered
+
+  before_save :keep_former_price
+
+  def self.human_attribute_name(attribute, options = {})
+    NAMES[attribute.to_s] || super
+  end
+
+  # The admin pages address a plan by its key.
+  def to_param = key
+
+  # The key of the plan whose current or former Price this is.
+  def self.key_for_price(price_id)
+    return if price_id.blank?
+
+    where(stripe_price_id: price_id).or(where("? = ANY (former_stripe_price_ids)", price_id)).pick(:key)
+  end
+
+  # Whether every offered plan has a Price, and there is at least one: one
+  # query, since every Stripe call asks it.
+  def self.billable?
+    offered.pick(Arel.sql("COUNT(*) > 0 AND COUNT(*) = COUNT(stripe_price_id)")) == true
+  end
+
+  # "$20", "$7.50", "€9", or "12.50 CHF" for a currency without a symbol.
+  def self.amount_text(cents, currency)
+    currency = currency.to_s.downcase
+    major = ZERO_DECIMAL.include?(currency) ? BigDecimal(cents) : BigDecimal(cents) / 100
+    number = (major % 1).zero? ? major.to_i.to_s : format("%.2f", major)
+    symbol = SYMBOLS[currency]
+    symbol ? "#{symbol}#{number}" : "#{number} #{currency.upcase}"
+  end
+
+  def price_text
+    "#{self.class.amount_text(amount_cents, currency)} a #{interval}"
+  end
+
+  def public_attributes
+    attributes.slice(*PUBLIC)
+  end
+
+  # One line per entry; blank lines are dropped.
+  def includes_text=(text)
+    self.includes = text.to_s.lines.map(&:strip).reject(&:empty?)
+  end
+
+  def includes_text
+    includes.to_a.join("\n")
+  end
+
+  # Whether another plan uses this plan's Price, now or before.
+  def price_taken?
+    return false unless stripe_price_id
+
+    others = Plan.where.not(id: id)
+    others.where(stripe_price_id: stripe_price_id).or(others.where("? = ANY (former_stripe_price_ids)", stripe_price_id)).exists?
+  end
+
+  private
+
+  def includes_lines
+    lines = includes
+    return errors.add(:includes, "must be a list of lines") unless lines.is_a?(Array) && lines.all?(String)
+
+    errors.add(:includes, "can have at most #{MAX_INCLUDES} lines") if lines.size > MAX_INCLUDES
+    errors.add(:includes, "lines must each have 1 to 120 characters") unless lines.all? { |line| line.strip.length.between?(1, 120) }
+  end
+
+  def price_belongs_to_one_plan
+    return unless will_save_change_to_stripe_price_id?
+
+    errors.add(:stripe_price_id, "belongs to another plan") if price_taken?
+  end
+
+  def one_plan_stays_offered
+    return unless persisted? && will_save_change_to_offered? && !offered
+
+    errors.add(:offered, "cannot be turned off for the last offered plan") unless Plan.offered.where.not(id: id).exists?
+  end
+
+  # A plan moved to a new Price keeps the old one, so the webhook and the
+  # receipts still map existing subscribers' Price back to it.
+  def keep_former_price
+    return unless will_save_change_to_stripe_price_id?
+
+    previous = stripe_price_id_in_database
+    former = former_stripe_price_ids.to_a - [stripe_price_id]
+    former << previous if previous.present? && !former.include?(previous)
+    self.former_stripe_price_ids = former
+  end
+end

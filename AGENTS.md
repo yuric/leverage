@@ -108,7 +108,7 @@ above that row. Source builds open the verified download. Signed builds
 use Sparkle's install and relaunch dialog. A full upgrade between two
 Developer ID builds still awaits rehearsal on a separate Mac.
 Subscription opens the Subscription page: the
-three plans and Stripe Checkout in the browser, or the plan, the next
+plans the subscription service lists and Stripe Checkout in the browser, or the plan, the next
 payment with the amount Stripe will charge, the payment method with
 Update through Stripe's customer portal, the receipts with View, and
 Change plan and Cancel subscription, which the service carries out
@@ -184,10 +184,11 @@ research, and the following code and checks.
   the workspace on disk, locked.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
   A verified admin can manage hosted accounts in the browser at `/admin`,
-  including profiles, roles, subscriptions and the live apps per account
-  setting, and open, make private, allow share for and take down apps
+  including profiles, roles, subscriptions, the subscription plans and
+  the live apps per account setting, and open, make private, allow share for and take down apps
   ([admin page](docs/admin/PRD.md#what-ships-first)).
-  It also holds the subscription service (ADR 0023): Stripe Checkout,
+  It also holds the subscription service (ADR 0023): the plans table,
+  which the app reads from `GET /subscription/plans`, Stripe Checkout,
   the customer portal, the owner's subscription state with the next
   payment's amount, receipts, plan changes, cancellation and signed Stripe
   events, tested with Stripe stubbed and off until its Stripe secrets and

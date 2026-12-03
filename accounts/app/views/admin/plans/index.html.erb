@@ -1,0 +1,33 @@
+<% content_for :title, "Plans · Leverage Admin" %>
+<div class="users-heading">
+  <div>
+    <h1>Plans</h1>
+    <p class="account-count">The Mac shows the offered plans in this order.</p>
+  </div>
+  <%= link_to "New plan", new_admin_plan_path, class: "button-primary" %>
+</div>
+
+<table class="users-table plans-table" aria-label="Plans" role="table">
+  <thead role="rowgroup">
+    <tr role="row">
+      <th scope="col" role="columnheader">Plan</th>
+      <th scope="col" role="columnheader">Key</th>
+      <th scope="col" role="columnheader">Price</th>
+      <th scope="col" role="columnheader">Status</th>
+      <th scope="col" role="columnheader">Subscribers</th>
+      <th scope="col" role="columnheader">Actions</th>
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    <% @plans.each do |plan| %>
+      <tr class="<%= "locked-row" unless plan.offered %>" role="row">
+        <td class="account-name" role="cell"><%= plan.name %></td>
+        <td role="cell"><code><%= plan.key %></code></td>
+        <td class="tabular" role="cell"><%= plan.price_text %></td>
+        <td role="cell"><%= plan.offered ? "Offered" : "Retired" %></td>
+        <td class="tabular" role="cell"><%= number_with_delimiter(@subscribers.fetch(plan.key, 0)) %></td>
+        <td role="cell"><%= link_to "Edit", edit_admin_plan_path(plan), class: "button", aria: { label: "Edit #{plan.name}" } %></td>
+      </tr>
+    <% end %>
+  </tbody>
+</table>

@@ -55,7 +55,8 @@ The menu, opened from that row:
 
 ![The left pane with the menu open above the row: the email and Plus at $20 a month, then Subscription, Settings and Sign out](menu.png)
 
-With no subscription, the Subscription page offers the three plans:
+With no subscription, the Subscription page offers the plans the service
+lists, here the three it starts with:
 
 ![Three plan cards: Pro at $100, Starter at $7 and Plus at $20 a month, each with what it includes, Support, and a Choose button](choose.png)
 

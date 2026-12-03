@@ -118,7 +118,7 @@ module Admin
       # lock. The authorization transaction has finished before Stripe I/O.
       still_confirmed = ->(current) {
         current.stripe_subscription_id == confirmed[3] && !current.ending? &&
-          Billing::PLANS.include?(current.plan) && (@plan == "none" || Billing.price_for(@plan) == confirmed[4])
+          current.plan.present? && (@plan == "none" || Billing.price_for(@plan) == confirmed[4])
       }
       result = if @plan == "none"
         Billing::Changes.cancel(@user, &still_confirmed)
@@ -134,7 +134,7 @@ module Admin
     def review_plan
       raise Billing::NotConfigured unless Billing.configured?
       row = Subscription.for(@user)
-      unless row&.ongoing? && !row.ending? && Billing::PLANS.include?(row.plan)
+      unless row&.ongoing? && !row.ending? && row.plan.present?
         return problem("This subscription cannot be changed.", :conflict)
       end
 
@@ -143,12 +143,12 @@ module Admin
       else
         price_id = Billing.price_for(@plan)
         price = Billing.client.v1.prices.retrieve(price_id)
-        # The operator provisions recurring monthly USD Prices (billing runbook).
-        unless price.id == price_id && price.currency == "usd" && price.unit_amount.is_a?(Integer) &&
+        # A plan's Price is recurring and monthly (Admin::PlansController).
+        unless price.id == price_id && price.currency.is_a?(String) && price.unit_amount.is_a?(Integer) &&
             price.recurring&.interval == "month" && price.recurring.interval_count == 1
           raise Billing::NotConfigured
         end
-        @price = helpers.number_to_currency(BigDecimal(price.unit_amount) / 100) + " per month"
+        @price = Plan.amount_text(price.unit_amount, price.currency) + " per month"
       end
       @confirmation = Rails.application.message_verifier(:admin_plan).generate(
         [@admin_session.id, @user.id, @plan, row.stripe_subscription_id, price_id], purpose: :plan_change, expires_in: 15.minutes)
@@ -176,7 +176,8 @@ module Admin
     def select_plan
       input = action_name == "review_plan" ? request.query_parameters : request.request_parameters
       @plan = input["plan"]
-      problem("Choose a plan.") unless @plan == "none" || Billing::PLANS.include?(@plan)
+      @plan_name = @plan.is_a?(String) && Plan.offered.where(key: @plan).pick(:name)
+      problem("Choose a plan.") unless @plan == "none" || @plan_name
     end
 
     def plan_unavailable

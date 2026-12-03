@@ -6,15 +6,15 @@ import LeverageKit
 /// the Subscription page and its sheets (FR-001, FR-002, FR-007 to FR-018).
 /// They always say "subscription", never "account" (FR-025).
 ///
-/// What each plan includes is ADR 0023's decision; its wording on the cards
-/// is a placeholder for the owner to write (`planSupport`).
+/// Plans are not named here: a plan's name, price, what it includes and its
+/// support line come from the subscription service's plan list.
 enum SubscriptionCopy: OwnerFacingCopy {
     case noSubscription, cardDeclined
     case chip, paymentFailedHeading, keepsWorking
     case updatePaymentMethod, openSubscription
     // The plans (FR-007)
-    case choosePlanHeading, choosePlanNote, aMonth, wholeApp, support, payWith
-    case starterSupport, plusSupport, proSupport
+    case choosePlanHeading, choosePlanNote, aMonth, support, payWith
+    case plansUnreadable
     // Subscribe (FR-008)
     case youCanPayWith, applePay, applePayDetail, link, linkDetail, card, cardDetail, checkoutNote
     case cancel, continueToCheckout
@@ -44,13 +44,9 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .choosePlanHeading: "Choose a subscription"
         case .choosePlanNote: "Every plan includes support. You can change plans or cancel at any time."
         case .aMonth: "a month"
-        case .wholeApp: "Everything in Leverage"
         case .support: "Support"
         case .payWith: "Pay with Apple Pay, Link or a card, through Stripe."
-        // Placeholders for the owner to write (ADR 0023, "Plans").
-        case .starterSupport: "Community support through GitHub"
-        case .plusSupport: "Private email support, answered within three business days"
-        case .proSupport: "Private email support, answered within one business day"
+        case .plansUnreadable: "The plans could not be read. Check your connection and try again."
         case .youCanPayWith: "You can pay with"
         case .applePay: "Apple Pay"
         case .applePayDetail: "In Safari, with Touch ID or your iPhone"
@@ -109,51 +105,61 @@ enum SubscriptionCopy: OwnerFacingCopy {
         }
     }
 
-    /// The plans in the order the page shows them (FR-007).
-    static let planOrder: [SubscriptionPlan] = [.pro, .starter, .plus]
+    /// The plan's price of a month, from the list: "$20", "$7.50". A whole
+    /// amount has no ".00".
+    static func price(_ details: SubscriptionPlanDetails, clock: SubscriptionClock) -> String {
+        let digits = details.amountCents % 100 == 0 ? 0 : 2
+        let style = Decimal.FormatStyle.Currency(code: details.currency.uppercased(), locale: clock.locale)
+            .precision(.fractionLength(digits))
+        return (Decimal(details.amountCents) / 100).formatted(style)
+    }
+
+    /// The listed plan's price, if the list has the plan.
+    static func price(_ plan: SubscriptionPlan, plans: [SubscriptionPlanDetails], clock: SubscriptionClock) -> String? {
+        plans.details(for: plan).map { price($0, clock: clock) }
+    }
 
     /// The plan with its price, as the menu's header shows it: "Plus, $20 a month".
-    static func planWithPrice(_ plan: SubscriptionPlan) -> String {
-        "\(plan.name), $\(plan.monthlyDollars) a month"
+    /// A plan the list does not have is named by its key alone.
+    static func planWithPrice(_ plan: SubscriptionPlan, plans: [SubscriptionPlanDetails], clock: SubscriptionClock) -> String {
+        guard let price = price(plan, plans: plans, clock: clock) else { return plans.name(for: plan) }
+        return "\(plans.name(for: plan)), \(price) \(aMonth.text)"
     }
 
-    /// The plan's price alone: "$20".
-    static func price(_ plan: SubscriptionPlan) -> String { "$\(plan.monthlyDollars)" }
-
-    /// The support a plan includes (ADR 0023); the wording is a placeholder.
-    static func planSupport(_ plan: SubscriptionPlan) -> SubscriptionCopy {
-        switch plan {
-        case .starter: .starterSupport
-        case .plus: .plusSupport
-        case .pro: .proSupport
-        }
+    static func choose(_ plan: SubscriptionPlan, plans: [SubscriptionPlanDetails]) -> String {
+        "Choose \(plans.name(for: plan))"
     }
 
-    static func choose(_ plan: SubscriptionPlan) -> String { "Choose \(plan.name)" }
-
-    static func subscribeTitle(_ plan: SubscriptionPlan) -> String { "Subscribe to \(plan.name)" }
+    static func subscribeTitle(_ plan: SubscriptionPlan, plans: [SubscriptionPlanDetails]) -> String {
+        "Subscribe to \(plans.name(for: plan))"
+    }
 
     /// "$20 a month, starting today. Cancel at any time." (FR-008)
-    static func startingToday(_ plan: SubscriptionPlan) -> String {
-        "\(price(plan)) a month, starting today. Cancel at any time."
+    static func startingToday(_ plan: SubscriptionPlan, plans: [SubscriptionPlanDetails], clock: SubscriptionClock) -> String {
+        guard let price = price(plan, plans: plans, clock: clock) else { return "Starting today. Cancel at any time." }
+        return "\(price) \(aMonth.text), starting today. Cancel at any time."
     }
 
     /// What the waiting sheet says while Checkout is open (FR-010).
-    static func waitingBody(_ plan: SubscriptionPlan) -> String {
-        "Stripe's checkout for \(planWithPrice(plan)), is open in your browser. "
+    static func waitingBody(_ plan: SubscriptionPlan, plans: [SubscriptionPlanDetails], clock: SubscriptionClock) -> String {
+        "Stripe's checkout for \(planWithPrice(plan, plans: plans, clock: clock)), is open in your browser. "
             + "This window updates by itself when the payment goes through."
     }
 
-    static func youreOn(_ plan: SubscriptionPlan) -> String { "You're on \(plan.name)" }
+    static func youreOn(_ plan: SubscriptionPlan, plans: [SubscriptionPlanDetails]) -> String {
+        "You're on \(plans.name(for: plan))"
+    }
 
     /// What the paid sheet says: the price and the next payment's date (FR-010).
     static func subscribedBody(
-        _ plan: SubscriptionPlan, renewsOn: Date?, email: String?, clock: SubscriptionClock
+        _ plan: SubscriptionPlan, plans: [SubscriptionPlanDetails], renewsOn: Date?, email: String?,
+        clock: SubscriptionClock
     ) -> String {
-        var text = "\(price(plan)) a month."
-        if let renewsOn { text += " Your next payment is on \(date(renewsOn, clock: clock))." }
-        if let email { text += " A receipt is on its way to \(email)." }
-        return text
+        var parts: [String] = []
+        if let price = price(plan, plans: plans, clock: clock) { parts.append("\(price) \(aMonth.text).") }
+        if let renewsOn { parts.append("Your next payment is on \(date(renewsOn, clock: clock)).") }
+        if let email { parts.append("A receipt is on its way to \(email).") }
+        return parts.joined(separator: " ")
     }
 
     /// An amount of US cents, as "$20.00".
@@ -175,20 +181,29 @@ enum SubscriptionCopy: OwnerFacingCopy {
 
     /// "$21.63 on January 15, 2027": the amount Stripe will charge, with tax,
     /// proration and credit, when the service reports it in US dollars;
-    /// otherwise the plan's price.
+    /// otherwise the plan's price from the list; with neither, the day alone.
     static func nextPaymentLine(
-        _ plan: SubscriptionPlan, payment: SubscriptionNextPayment?, on day: Date, clock: SubscriptionClock
+        _ plan: SubscriptionPlan, plans: [SubscriptionPlanDetails], payment: SubscriptionNextPayment?, on day: Date,
+        clock: SubscriptionClock
     ) -> String {
-        let cents = payment.flatMap { $0.currency.lowercased() == "usd" ? $0.amountCents : nil }
-            ?? plan.monthlyDollars * 100
-        return "\(money(cents: cents, clock: clock)) on \(date(day, clock: clock))"
+        let amount: String?
+        if let payment, payment.currency.lowercased() == "usd" {
+            amount = money(cents: payment.amountCents, clock: clock)
+        } else if let details = plans.details(for: plan) {
+            amount = money(cents: details.amountCents, currency: details.currency, clock: clock)
+        } else {
+            amount = nil
+        }
+        return amount.map { "\($0) on \(date(day, clock: clock))" } ?? date(day, clock: clock)
     }
 
     /// A receipt's amount and plan: "$20.00, Plus", or the amount alone when
     /// its price is not one of the plans.
-    static func receiptAmount(_ receipt: SubscriptionReceipt, clock: SubscriptionClock) -> String {
+    static func receiptAmount(
+        _ receipt: SubscriptionReceipt, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
+    ) -> String {
         let amount = money(cents: receipt.amountCents, currency: receipt.currency, clock: clock)
-        return receipt.plan.map { "\(amount), \($0.name)" } ?? amount
+        return receipt.plan.map { "\(amount), \(plans.name(for: $0))" } ?? amount
     }
 
     /// "$20.00, declined on December 15, 2026"
@@ -205,10 +220,15 @@ enum SubscriptionCopy: OwnerFacingCopy {
         "\(date(day, clock: clock)). No further payment is taken."
     }
 
-    /// "Everything in Leverage, and private email support, answered within …"
-    static func includesLine(_ plan: SubscriptionPlan) -> String {
-        let support = planSupport(plan).text
-        return "\(wholeApp.text), and \(support.prefix(1).lowercased())\(support.dropFirst())"
+    /// "Everything in Leverage, and private email support, answered within …",
+    /// from the list; nil when the list does not have the plan.
+    static func includesLine(_ plan: SubscriptionPlan, plans: [SubscriptionPlanDetails]) -> String? {
+        guard let details = plans.details(for: plan) else { return nil }
+        let support = details.support
+        let lowered = "\(support.prefix(1).lowercased())\(support.dropFirst())"
+        if details.includes.isEmpty { return support.isEmpty ? nil : support }
+        let included = details.includes.joined(separator: ", ")
+        return support.isEmpty ? included : "\(included), and \(lowered)"
     }
 
     /// The banner of a failed payment (FR-017).
@@ -295,8 +315,10 @@ enum SubscriptionCopy: OwnerFacingCopy {
 
     /// The Needs you item's words of a failed payment: the amount, the plan,
     /// the day it was declined and the day to update the payment method by.
-    static func paymentFailedBody(_ due: SubscriptionPaymentDue, clock: SubscriptionClock) -> String {
-        "\(money(cents: due.amountCents, clock: clock)) for \(due.plan.name) was declined on "
+    static func paymentFailedBody(
+        _ due: SubscriptionPaymentDue, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
+    ) -> String {
+        "\(money(cents: due.amountCents, clock: clock)) for \(plans.name(for: due.plan)) was declined on "
             + "\(date(due.declinedOn, clock: clock)). "
             + "Update your payment method by \(date(due.payBy, clock: clock)). \(SubscriptionCopy.keepsWorking.text)"
     }
