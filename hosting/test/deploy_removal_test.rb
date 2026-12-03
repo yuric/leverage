@@ -470,9 +470,9 @@ class DeployRemovalTest < Minitest::Test
 
     %w[removing removed].each do |state|
       @w.store.update_app(app_id, set: { "state" => state })
-      assert_raises(Hosting::ConditionFailed, state) { begin_unpack.call(app_id, deploy_id, "2026-12-01T10:20:40.000Z", "0a") }
+      assert_raises(Hosting::ConditionFailed, state) { begin_unpack.call(app_id, deploy_id, nil, "2026-12-01T10:20:40.000Z", "0a") }
     end
-    assert_raises(Hosting::ConditionFailed) { begin_unpack.call("aaaaaaaaaaaa", deploy_id, "2026-12-01T10:20:40.000Z", "0a") }
+    assert_raises(Hosting::ConditionFailed) { begin_unpack.call("aaaaaaaaaaaa", deploy_id, nil, "2026-12-01T10:20:40.000Z", "0a") }
     assert_empty @w.kv.scan(:records).select { |item| item["sk"].start_with?("UNPACK#") }
   end
 
@@ -515,7 +515,7 @@ class DeployRemovalTest < Minitest::Test
     deploy = @w.deploy!(manifest: STATIC)
     app_id, name = deploy["app"].values_at("app_id", "name")
     began_at = @w.time
-    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", Hosting::Time3339.format(began_at + 1000), "0a")
+    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", nil, Hosting::Time3339.format(began_at + 1000), "0a")
     @w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
 
     error = assert_raises(Hosting::RemovalUnfinished) { @w.run_teardown_worker }
@@ -536,7 +536,7 @@ class DeployRemovalTest < Minitest::Test
     @w = World.new
     deploy = @w.deploy!(manifest: STATIC)
     app_id = deploy["app"]["app_id"]
-    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", Hosting::Time3339.format(@w.time), "0a")
+    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", nil, Hosting::Time3339.format(@w.time), "0a")
     began_at = @w.time
     @w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
     @w.run_teardown_worker

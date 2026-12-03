@@ -704,6 +704,9 @@ class FailureAlarmsTest(unittest.TestCase):
                                  "hands the cleanup to a teardown worker again (jobs.rb, sweep)",
         "deploy_cleanup_pending": "not a failure: a shared site's previous files are kept while the edge may name them, "
                                   "and the hourly sweep finishes the cleanup after the hourly mend",
+        "deploy_duplicate_worker": "not a failure: a second delivery of the deploy worker met the first one's "
+                                   "publication and stopped; the first goes on with the deploy "
+                                   "(deployer.rb, record_version)",
         "deploy_restored": "not a failure: a Waive put back the version that was live before a failed update (HA-11)",
         "removal_restarted": "not a failure: the next Remove app, Waive or Take down, or the hourly sweep, starts a "
                              "removal whose worker failed every attempt again",

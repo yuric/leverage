@@ -47,6 +47,11 @@ module Hosting
   # (Deployer::DEADLINE): nothing was written (Store#switch!).
   class PastDeadline < StandardError; end
 
+  # A second delivery of the deploy worker that met the first one's
+  # publication (Deployer#record_version): it stops without touching the
+  # deploy, which the first delivery goes on with.
+  class DuplicateWorker < StandardError; end
+
   # A deploy step that cannot go on; code is a failure code of the deploy
   # object.
   class DeployFailure < StandardError

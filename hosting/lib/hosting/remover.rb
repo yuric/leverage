@@ -252,10 +252,7 @@ module Hosting
           if live && live["previous_deploy_id"] == deploy["deploy_id"]
             @store.update_deploy(live["deploy_id"], set: { "previous_retired" => true })
           end
-          version = deploy["version"]
-          if version && version != app["live_version"]
-            @deps.functions.delete_version(Deployer.function_name(app["app_id"]), version)
-          end
+          delete_versions!(app, deploy)
           prefix = deploy["site_prefix"] || (grant.dig("manifest", "stack") == "static_site" && Deployer.site_prefix(deploy))
           if prefix && prefix != app["live_site_prefix"] && !EdgeSites.delete_retired(@deps, app["name"], prefix)
             raise RemovalUnfinished, "the edge may still serve #{prefix}"
@@ -281,6 +278,15 @@ module Hosting
           (publishing ? [{ "until" => publishing }] : [])
       end
       wait_until_ended(in_flight, "the worker of #{deploy_id} may still be making its version or files")
+    end
+
+    # The deploy's version as recorded, and any version described with the
+    # deploy's ID whose publication answered nothing (Deployer#record_version),
+    # unless it is the live one.
+    def delete_versions!(app, deploy)
+      name = Deployer.function_name(app["app_id"])
+      versions = ([deploy["version"]] + @deps.functions.versions_described(name, deploy["deploy_id"])).compact.uniq
+      (versions - [app["live_version"]]).each { |version| @deps.functions.delete_version(name, version) }
     end
 
     # Another deletion of the image holds its mark: it is not known to have

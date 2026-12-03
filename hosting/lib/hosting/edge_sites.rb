@@ -31,17 +31,15 @@ module Hosting
     # Looks at the key value store, a pause of SETTLE apart, before
     # delete_retired leaves a site's previous files for later.
     RETIRE_LOOKS = 4
-    # Set on a name entry by every publication before it writes the edge
-    # (Store#claim_edge_publish): the epoch second until which that write
-    # may still land. It is taken only while the entry names the prefix to
-    # be published, so once a redeploy or a Waive moved the entry away
-    # from a prefix, no new publication of it can begin; and delete_retired
-    # counts no look while a claim may still land.
-    CLAIM = "edge_publish_until".freeze
-    # How long a publication may take from its claim to its write's
-    # answer: one ETag read and one write of the key value store, each
-    # tried at most a few times (aws/edge.rb).
-    CLAIM_SECONDS = 30
+    # The fence every write of the key value store is held to. Each write
+    # names the store's ETag, which any write changes, and is checked
+    # against the name entry after that ETag is read: the entry must still
+    # be publishable with the prefix written (publish). A withdrawal and a
+    # retirement each change the ETag once the entry has moved
+    # (Edge#invalidate), so a write that passed its check before then
+    # fails on its stale ETag, and its next attempt checks the entry again
+    # and stops. A completed withdrawal or retirement therefore wins over
+    # every write still in flight.
 
     module_function
 
@@ -58,44 +56,45 @@ module Hosting
 
     # Makes the edge match one entry, from its versions before (old) and
     # after (entry) the write. mark: sets (true) or clears (false) STALE on
-    # the entry without a sync. claim: prefix -> whether the entry still
-    # names it, after claiming its publication (Store#claim_edge_publish).
-    def sync(edge, old, entry, reread:, mark:, log:, claim:)
+    # the entry without a sync. reread: the entry as it is now, a strongly
+    # consistent read. Returns publish's outcome, :withdrawn, or nil when
+    # nothing was to be done.
+    def sync(edge, old, entry, reread:, mark:, log:)
       return unless edge
       if publishable?(entry)
-        publish(edge, entry, reread: reread, mark: mark, log: log, claim: claim)
+        publish(edge, entry, reread: reread, mark: mark, log: log)
       elsif maybe_published?(old) || maybe_published?(entry)
         withdraw(edge, entry["name"], entry[STALE] == true, mark: mark)
       end
     end
 
-    # Each publish of a prefix is claimed first, only while the entry still
-    # names it (CLAIM): a caller that read the entry earlier, such as the
-    # hourly mend, publishes nothing the entry has moved away from. After
-    # each publish, or a claim refused, the entry is read again. When it is
-    # no longer publishable (a Make private landed meanwhile) the name is
-    # withdrawn; when its target moved (a redeploy switched it, and this
-    # publish of the old prefix landed after the redeploy's own), the new
-    # target is published.
-    def publish(edge, entry, reread:, mark:, log:, claim:)
+    # Every write is fenced (see above): it lands only while the entry,
+    # read after the store's ETag, is publishable with this prefix. A
+    # caller that read the entry earlier, such as the hourly mend,
+    # publishes nothing the entry has moved away from or been withdrawn
+    # from. After each attempt the entry is read again. When it is no
+    # longer publishable (a Make private landed meanwhile) the name is
+    # withdrawn; when its target moved, the new target is published.
+    # Returns :published, :withdrawn, :failed (logged) or :unsettled.
+    def publish(edge, entry, reread:, mark:, log:)
       name = entry["name"]
       ATTEMPTS.times do
         target = entry["target"]
-        published = false
         begin
-          if claim.call(target)
-            edge.put(name, target)
-            published = true
-          end
+          written = edge.put(name, target, fence: lambda {
+            now = reread.call
+            publishable?(now) && now["target"] == target
+          }) == :written
         rescue StandardError => e
           log.call({ "event" => "edge_publish_failed", "name" => name, "error" => e.class.name })
-          return
+          return :failed
         end
         entry = reread.call
         return withdraw(edge, name, !entry.nil? && entry[STALE] == true, mark: mark) unless publishable?(entry)
-        return if published && entry["target"] == target
+        return :published if written && entry["target"] == target
       end
       log.call({ "event" => "edge_publish_unsettled", "name" => name })
+      :unsettled
     end
 
     # stale: the entry carries STALE, which a withdrawal that succeeds
@@ -104,14 +103,20 @@ module Hosting
     # be at the edge; and when the read after a successful publish raises,
     # a Make private that landed meanwhile is not followed by a withdrawal.
     # Either way the site can stay at the edge until that reconcile.
+    #
+    # The withdrawal then changes the store's ETag once more
+    # (Edge#invalidate), whether or not the name was there, so a write of
+    # the name already past its fence fails and checks the entry again.
     def withdraw(edge, name, stale, mark:)
       begin
         edge.delete(name)
+        edge.invalidate
       rescue StandardError
         mark.call(true)
         raise
       end
       mark.call(false) if stale
+      :withdrawn
     end
 
     # Deletes a site's previous files, which a redeploy or a Waive moved
@@ -122,30 +127,33 @@ module Hosting
     # files go only after two looks SETTLE apart both found it not naming
     # them under the app's name, so every edge location has had SETTLE to
     # follow it. A look that finds it naming them syncs the entry once
-    # more; a look that fails counts as naming them. A look while a
-    # publication's claim on the entry may still land (CLAIM) does not
-    # count either: that publication may have read the entry before it
-    # moved, and its write could land after the files went. No claim of
-    # this prefix can begin once the entry moved away from it, so the
-    # first counted look comes after every write of it that could still
-    # land. Files still named after RETIRE_LOOKS are kept, and false is
-    # returned for a later try (the hourly sweep, after the hourly mend).
-    # With no edge (a function that never writes a name entry), nothing can
-    # serve them.
+    # more; a look that fails counts as naming them. Before the first look
+    # the store's ETag is changed (Edge#invalidate): the entry has already
+    # moved away from the prefix, so a write of it still in flight fails,
+    # and its next attempt's fence stops it; a write that landed before is
+    # seen by the looks. If that change fails, the files are kept. Files
+    # still named after RETIRE_LOOKS are kept, and false is returned for a
+    # later try (the hourly sweep, after the hourly mend). With no edge (a
+    # function that never writes a name entry), nothing can serve them.
     def delete_retired(deps, name, prefix)
       edge = deps.store.edge
+      if edge.nil?
+        deps.sites.delete_prefix(prefix)
+        return true
+      end
+      begin
+        edge.invalidate
+      rescue StandardError => e
+        deps.log.call({ "event" => "edge_list_failed", "name" => name, "error" => e.class.name })
+        return false
+      end
       clear = 0
       resynced = false
       RETIRE_LOOKS.times do |look|
-        if edge.nil?
-          deps.sites.delete_prefix(prefix)
-          return true
-        elsif names?(deps, edge, name, prefix)
+        if names?(deps, edge, name, prefix)
           clear = 0
           resync(deps, name) unless resynced
           resynced = true
-        elsif deps.store.edge_claimed?(name)
-          clear = 0
         else
           clear += 1
           if clear == 2
@@ -174,17 +182,22 @@ module Hosting
     # Makes the whole edge match the name table: finds what is missing,
     # moved or should not be there from a scan of the table (entries) and
     # a list of the edge, then mends each such name from its entry as it is
-    # now (resync, Store#resync_edge). The scan may be stale by then: a
-    # redeploy or a Waive may have moved the entry and retired the prefix
-    # the scan read, so nothing is published from the scan itself.
-    # Returns the names found.
+    # now (resync, Store#resync_edge), so nothing is published from the
+    # scan itself. Counts only what was done; a name whose mend failed is
+    # counted as failed, and after the rest the call raises, so the hourly
+    # job's failure alarm sees it.
     def reconcile(edge, entries, resync:)
       wanted = entries.select { |entry| publishable?(entry) }.to_h { |entry| [entry["name"], entry["target"]] }
       held = edge.list
-      withdrawn = held.keys - wanted.keys
-      published = wanted.keys.reject { |name| held[name] == wanted[name] }
-      (withdrawn + published).each { |name| resync.call(name) }
-      { "withdrawn" => withdrawn.length, "published" => published.length }
+      amiss = (held.keys - wanted.keys) + wanted.keys.reject { |name| held[name] == wanted[name] }
+      outcomes = amiss.map do |name|
+        resync.call(name)
+      rescue StandardError
+        :failed
+      end
+      failed = outcomes.count { |outcome| %i[failed unsettled].include?(outcome) }
+      raise "the edge mend failed for #{failed} of #{amiss.length} names" if failed.positive?
+      { "withdrawn" => outcomes.count(:withdrawn), "published" => outcomes.count(:published) }
     end
   end
 end

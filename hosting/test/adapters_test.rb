@@ -133,8 +133,11 @@ class AdaptersTest < Minitest::Test
     assert_equal "succeeded", store.fail_deploy("deploy_d", set: { "state" => "failed" })["state"]
     assert_equal [:get_item, true], [client.api_requests.last[:operation_name], client.api_requests.last[:params][:consistent_read]]
 
-    assert_equal "deploy_d#0a1b", store.begin_unpack("appa", "deploy_d", "2026-12-01T10:20:40.000Z", "0a1b")
-    app, record = client.api_requests.last[:params][:transact_items]
+    assert_equal "deploy_d#0a1b", store.begin_unpack("appa", "deploy_d", "grant_g", "2026-12-01T10:20:40.000Z", "0a1b")
+    app, deploy_check, grant_check, record = client.api_requests.last[:params][:transact_items]
+    # The deploy has not ended and its grant is not revoked (a Waive).
+    assert_equal [{ "pk" => { s: "DEPLOY#deploy_d" }, "sk" => { s: "DEPLOY" } }, { "pk" => { s: "GRANT#grant_g" }, "sk" => { s: "GRANT" } }],
+                 [deploy_check, grant_check].map { |check| check[:condition_check][:key] }
     assert_equal [{ "pk" => { s: "APP#appa" }, "sk" => { s: "APP" } },
                   "attribute_exists(#c1) AND (attribute_not_exists(#c2) OR NOT #c2 IN (:c3, :c4))",
                   { "#c1" => "pk", "#c2" => "state" }, { ":c3" => { s: "removing" }, ":c4" => { s: "removed" } }],
@@ -176,14 +179,31 @@ class AdaptersTest < Minitest::Test
     vpc = { subnet_ids: %w[subnet-aaaa subnet-bbbb], security_group_ids: ["sg-apps"] }
     version = functions.publish(function_name: "app-aaaaaaaaaaaa", role: "arn:aws:iam::123456789012:role/leverage-hosting-app",
                                 image_uri: "repo@sha256:#{"a" * 64}", architectures: ["arm64"], memory_size: 512, timeout: 60,
-                                vpc_config: vpc, environment: { "PORT" => "8080" })
+                                vpc_config: vpc, environment: { "PORT" => "8080" }, description: "deploy_d")
     assert_equal "3", version
+    assert_equal "deploy_d", client.api_requests.find { |r| r[:operation_name] == :publish_version }[:params][:description]
     config = client.api_requests.find { |r| r[:operation_name] == :update_function_configuration }[:params]
     assert_equal vpc, config[:vpc_config]
     assert_equal "arn:aws:iam::123456789012:role/leverage-hosting-app", config[:role]
     code = client.api_requests.find { |r| r[:operation_name] == :update_function_code }[:params]
     assert_equal "repo@sha256:#{"a" * 64}", code[:image_uri]
     refute client.api_requests.any? { |r| %i[create_function_url_config add_permission].include?(r[:operation_name]) }
+  end
+
+  # A deploy's versions are found by their description, page by page; a
+  # function that is not there has none.
+  def test_a_deploys_versions_are_found_by_their_description
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:list_versions_by_function, [
+                            { versions: [{ version: "$LATEST", description: "" }, { version: "2", description: "deploy_a" }],
+                              next_marker: "m" },
+                            { versions: [{ version: "3", description: "deploy_b" }, { version: "4", description: "deploy_a" }] },
+                            "ResourceNotFoundException"
+                          ])
+    functions = Hosting::AwsAdapters::Functions.new(client: client)
+    assert_equal %w[2 4], functions.versions_described("app-aaaaaaaaaaaa", "deploy_a")
+    assert_equal [nil, "m"], client.api_requests.map { |r| r[:params][:marker] }
+    assert_equal [], functions.versions_described("app-aaaaaaaaaaaa", "deploy_a")
   end
 
   # The router and the deployer stop waiting on a throttled invoke as on a
@@ -433,6 +453,26 @@ class AdaptersTest < Minitest::Test
     assert_equal %w[e1 e2], puts_sent
     assert_nil edge.delete("gone")
     assert_equal({ "a" => "sites/a/", "b" => "sites/b/" }, edge.list)
+  end
+
+  # Each attempt of a write asks its fence after reading the ETag; a write
+  # refused by the fence sends nothing. invalidate writes the fence key,
+  # which the list leaves out.
+  def test_the_edge_store_fences_every_attempt
+    arn = "arn:aws:cloudfront::123456789012:key-value-store/made-up"
+    client = Aws::CloudFrontKeyValueStore::Client.new(stub_responses: true, region: "us-east-1")
+    store = { kvs_arn: arn, item_count: 1, total_size_in_bytes: 9, created: Time.utc(2026, 12, 1) }
+    client.stub_responses(:describe_key_value_store, [store.merge(etag: "e1"), store.merge(etag: "e2"), store.merge(etag: "e3")])
+    client.stub_responses(:put_key, ["ConflictException", { etag: "e3", item_count: 1, total_size_in_bytes: 9 }])
+    client.stub_responses(:list_keys, [{ items: [{ key: "a", value: "sites/a/" }, { key: "_fence", value: "x" }] }])
+    edge = Hosting::AwsAdapters::Edge.new(client: client, arn: arn)
+    asked = [true, false]
+    assert_equal :fenced, edge.put("a", "sites/a/", fence: -> { asked.shift })
+    assert_empty asked, "the fence was asked again after the conflict"
+    assert_equal 1, client.api_requests.count { |r| r[:operation_name] == :put_key }, "nothing sent after the fence refused"
+    edge.invalidate
+    assert_equal "_fence", client.api_requests.select { |r| r[:operation_name] == :put_key }.last[:params][:key]
+    assert_equal({ "a" => "sites/a/" }, edge.list)
   end
 
   # Only a fresh datapoint says anything about the cluster; otherwise the

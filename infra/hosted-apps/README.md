@@ -472,12 +472,25 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   router answer must never be kept. Every function that writes a name
   entry updates the store (the control, jobs and deploy roles hold
   `leverage-hosting-edge-writes`), and the hourly figures reconcile
-  it. `infra/hosted-apps/test_viewer_function.mjs` runs the viewer
+  it. Every write names the store's ETag and is checked against the name
+  entry after reading it; a withdrawal, and the deletion of a site's
+  previous files, write the key `_fence` to change the ETag, so a write
+  still in flight fails and is checked again
+  ([hosting-api.md](../../docs/hosted-apps/hosting-api.md)). No app's
+  name holds `_`, so the viewer function never looks `_fence` up.
+  `infra/hosted-apps/test_viewer_function.mjs` runs the viewer
   function's code with Node; CI runs it in the accounts job.
 - The edge store can keep a site that is no longer shared until the
   hourly reconcile in two cases: when both the store's delete and the
   name entry's withdrawal-pending mark fail, or when the read of the
-  entry after a successful publish fails.
+  entry after a successful publish fails. The hourly job fails, and its
+  alarm fires, when any name's mend fails.
+- A deploy's switch is not sent after minute 15 of the deploy, and the
+  worker waits for its answer no longer than the time left. DynamoDB may
+  still commit a transaction whose answer did not come, a little after
+  minute 15; the worker reads the deploy back and, when the switch
+  committed, mends the edge and goes on to the receipt. So minute 15 is
+  the submission deadline, not a hard cutoff for going live.
 - The router's reserved concurrency (`RouterConcurrency`, 50) caps every
   app's visits together, not each app's: one busy app slows the others.
 - A WAFv2 web ACL, `leverage-hosting-apps`, is on the distribution, with a
@@ -569,6 +582,8 @@ neither list holds.
 - `database_close_step_failed`: a best-effort step of closing a full
   database, which HA-12 does not count on.
 - `budget_stop` and `edge_reconciled`: not failures.
+- `deploy_duplicate_worker`: not a failure; a second delivery of the
+  deploy worker met the first one's publication and stopped.
 
 An invoke of the site unpacker that fails in transport, before Lambda
 receives it, has no Lambda metric; the deploy worker's
@@ -1099,6 +1114,11 @@ deploy, the verification deployment included.
 - How long a put or delete in the edge store takes to reach every edge
   location (checklist item 15); AWS documents seconds. Deferred to the
   first deploy.
+- That a write to the edge store naming a stale ETag always fails, which
+  the edge's fence rests on. Deferred to the first deploy.
+- How long after its answer was lost a DynamoDB transaction can still
+  commit, which bounds how late after minute 15 a switch can land.
+  Deferred to the first deploy.
 - That `aws-sdk-cloudfrontkeyvaluestore` signs with SigV4a from Lambda's
   Ruby runtime without `aws-crt`, as it does in the test image. Deferred
   to the first deploy.

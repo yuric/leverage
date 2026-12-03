@@ -205,6 +205,17 @@ module Hosting
                    ], timeout: time_left(deadline))
       sync_written(app_name, old)
       deploy.merge(replaced, "switched" => true)
+    rescue ConditionFailed, PastDeadline
+      raise
+    rescue StandardError
+      # No answer (a timeout or a lost connection): the transaction may
+      # have committed. The deploy is read back; when its switched mark is
+      # there, the switch happened and the edge is mended from the name
+      # entry as it is now. Otherwise the error stands.
+      read = deploy(deploy["deploy_id"])
+      raise unless read && read["switched"]
+      resync_edge(app_name)
+      read
     end
 
     # The shortest time a call is started with (the adapter's own floor,
@@ -248,34 +259,18 @@ module Hosting
     # Makes the edge match the entry as it is now, as a write of it would.
     # held: the edge may hold the name whatever the entry says (the hourly
     # mend found it there), so a name not to be published is withdrawn,
-    # and one with no entry at all is deleted.
+    # and one with no entry at all is deleted. Returns the sync's outcome
+    # (EdgeSites.sync).
     def resync_edge(name, held: false)
       return unless @edge
       entry = name(name)
-      return @edge.delete(name) if entry.nil? && held
-      return unless entry
+      if entry.nil?
+        return unless held
+        @edge.delete(name)
+        @edge.invalidate
+        return :withdrawn
+      end
       sync_edge(name, held ? { "name" => name, EdgeSites::STALE => true } : entry, entry)
-    end
-
-    # Claims the publication of prefix under the name for
-    # EdgeSites::CLAIM_SECONDS (EdgeSites::CLAIM), only while the entry
-    # names that prefix. Returns whether it does: false once a redeploy or
-    # a Waive moved the entry away from it, when nothing may publish it. A
-    # claim already there that lasts as long covers this one.
-    def claim_edge_publish(name, prefix)
-      key = { "name" => name }
-      claimed_until = @clock.call.to_i + EdgeSites::CLAIM_SECONDS
-      @kv.update(:names, key, set: { EdgeSites::CLAIM => claimed_until },
-                              condition: { equals: { "target" => prefix }, below: { EdgeSites::CLAIM => claimed_until } })
-      true
-    rescue ConditionFailed
-      entry = @kv.get(:names, key)
-      !entry.nil? && entry["target"] == prefix
-    end
-
-    # Whether a publication claimed under the name may still land.
-    def edge_claimed?(name)
-      name(name).to_h[EdgeSites::CLAIM].to_i >= @clock.call.to_i
     end
 
     # An update's SET and ADD on an item, as DynamoDB applies them: ADD to
@@ -397,14 +392,17 @@ module Hosting
     end
 
     # One deploy per grant: the grant takes the deploy's ID only if it has
-    # none. Returns the deploy the grant is bound to. The grant then loses
-    # its expiry (ttl): a Waive of that deploy names the grant, however
-    # long after (hosting-api.md, Remove app). A grant that started
-    # nothing still goes after 30 days.
+    # none, and the deploy is written in the same transaction, so a grant
+    # never names a deploy that is not there. Returns the deploy the grant
+    # is bound to. Grants carry no expiry: a Waive names the grant, however
+    # long after its issuance (hosting-api.md, Remove app).
     def bind_deploy(grant_id, deploy)
-      @kv.update(:records, grant_key(grant_id), set: { "deploy_id" => deploy["deploy_id"] }, remove: ["ttl"],
-                                                condition: { exists: true, equals: { "deploy_id" => nil } })
-      @kv.put(:records, deploy.merge("pk" => "DEPLOY##{deploy["deploy_id"]}", "sk" => "DEPLOY"))
+      @kv.write_all([
+                      { update: :records, key: grant_key(grant_id), set: { "deploy_id" => deploy["deploy_id"] },
+                        condition: { exists: true, equals: { "deploy_id" => nil } } },
+                      { put: :records, item: deploy.merge(deploy_key(deploy["deploy_id"])),
+                        condition: { absent: true } }
+                    ])
       deploy
     rescue ConditionFailed
       deploy(grant(grant_id)["deploy_id"])
@@ -480,12 +478,19 @@ module Hosting
     # (Remover#clear_site). `request` tells two requests of one deploy
     # apart (the deploy worker delivered twice): each has its own record,
     # and the answer to one never ends the other's. Returns the record's ID.
-    def begin_unpack(app_id, deploy_id, ends_by, request)
+    #
+    # The same transaction checks that the deploy has not ended and its
+    # grant is not revoked: a Waive revokes the grant and fails the deploy
+    # before its removal reads these records (Remover#run_deploy_removal),
+    # so no unpack it does not see can begin after it.
+    def begin_unpack(app_id, deploy_id, grant_id, ends_by, request)
       wanted = { exists: true, not_in: { "state" => %w[removing removed] } }
       unpack_id = "#{deploy_id}##{request}"
       @kv.update_checked(:records, unpack_key(app_id, unpack_id),
                          set: { "unpack_id" => unpack_id, "deploy_id" => deploy_id, "until" => ends_by },
-                         checks: [[:records, app_key(app_id), wanted]])
+                         checks: [[:records, app_key(app_id), wanted],
+                                  [:records, deploy_key(deploy_id), { not_in: { "state" => %w[succeeded failed] } }],
+                                  [:records, grant_key(grant_id), { not_in: { "revoked" => [true] } }]])
       unpack_id
     end
 
@@ -579,11 +584,12 @@ module Hosting
     end
 
     # Makes the edge match a name entry, from its versions before (old)
-    # and now (entry), every publication claimed first (EdgeSites).
+    # and now (entry); every write is fenced by a read of the entry
+    # (EdgeSites).
     def sync_edge(name, old, entry)
       key = { "name" => name }
       EdgeSites.sync(@edge, old, entry, reread: -> { @kv.get(:names, key) }, mark: ->(on) { mark_edge_stale(name, on) },
-                                        log: @log, claim: ->(prefix) { claim_edge_publish(name, prefix) })
+                                        log: @log)
     end
 
     def grant_key(grant_id)

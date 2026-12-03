@@ -40,7 +40,8 @@ class DeployerTest < Minitest::Test
       assert_equal "arn:aws:iam::123456789012:role/leverage-hosting-app", config[:role]
       assert_equal({ subnet_ids: %w[subnet-aaaa subnet-bbbb], security_group_ids: ["sg-apps"] }, config[:vpc_config])
       assert_equal [["arm64"], 512, 60], config.values_at(:architectures, :memory_size, :timeout)
-      assert_equal %i[architectures environment function_name image_uri memory_size role timeout vpc_config], config.keys.sort
+      assert_equal %i[architectures description environment function_name image_uri memory_size role timeout vpc_config], config.keys.sort
+      assert_match(/\Adeploy_[a-z2-7]{26}\z/, config[:description], "a version names its deploy")
     end
     assert_equal "123456789012.dkr.ecr.us-east-1.amazonaws.com/apps/#{publishes.first[:function_name].delete_prefix("app-")}@sha256:#{World::DIGEST}",
                  publishes.first[:image_uri]

@@ -7,10 +7,14 @@
   or unpacking its files waits for that work and then removes it, so
   nothing is left behind until the app is removed. This includes the files
   of a static redeploy whose unpacker never answered.
-- Hosted apps: a deploy that reaches its 15-minute deadline during its
-  switch no longer goes live after it.
-- Hosted apps: Waive finds the grant of a started deploy however long after
-  the deploy, and a grant the app does not know is refused as
+- Hosted apps: a deploy's switch is no longer sent after its 15-minute
+  deadline, and a switch whose answer was lost is read back instead of
+  failing the deploy.
+- Hosted apps: a deploy whose start answered nothing is answered when the
+  start is repeated, and a second delivery of the deploy worker no longer
+  publishes a version beside the first.
+- Hosted apps: Waive finds a grant however long after its issue, also
+  one whose push failed, and a grant the app does not know is refused as
   `grant_not_found` rather than as a missing app.
 - Hosted apps: a static deploy that fails because the site unpacker was
   throttled or never answered is logged and raises an alarm.

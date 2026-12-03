@@ -160,6 +160,9 @@ module Hosting
         send("step_#{step}")
       end
       @deploy
+    rescue DuplicateWorker
+      @deps.log.call({ "event" => "deploy_duplicate_worker", "deploy_id" => deploy_id, "step" => @step })
+      @deploy = @store.deploy(deploy_id)
     rescue DeployFailure => e
       fail_deploy(e.code, e.message)
     rescue StandardError => e
@@ -467,7 +470,7 @@ module Hosting
       {
         function_name: function_name, role: @config.app_role_arn,
         image_uri: "#{@deps.registry.repository_uri(app_id)}@sha256:#{digest}",
-        architectures: ["arm64"], memory_size: MEMORY, timeout: TIMEOUT,
+        architectures: ["arm64"], memory_size: MEMORY, timeout: TIMEOUT, description: @deploy["deploy_id"],
         vpc_config: { subnet_ids: @config.app_subnet_ids, security_group_ids: [@config.app_security_group_id] },
         environment: environment
       }
@@ -475,18 +478,25 @@ module Hosting
 
     # Set on the deploy while its worker publishes a version: the time by
     # which that worker has certainly stopped (Store::DEPLOY_STALE_SECONDS
-    # from when it began). A Waive's removal waits for it to go before it
-    # reads the version to delete (Remover#run_deploy_removal).
+    # from when it began), with the publication's owner (PUBLISHER), a
+    # token of that one attempt. A Waive's removal waits for it to go
+    # before it reads the versions to delete (Remover#run_deploy_removal).
     PUBLISHING = "publishing_until".freeze
+    PUBLISHER = "publisher".freeze
 
-    # The mark is written only while the deploy has not ended, so once a
-    # Waive has failed the deploy no publication begins; one that began
-    # before records its version and removes the mark in one write, even
-    # though the deploy has failed meanwhile, so the Waive deletes it. A
-    # publish that raised removes the mark: it made no version this worker
-    # knows of. The concurrency is reserved after the version is recorded,
-    # on every run, so a retry that finds the version recorded reserves it
-    # too.
+    # The mark is written only while the deploy has not ended and no other
+    # attempt holds it (none, or one past its time), so once a Waive has
+    # failed the deploy no publication begins, and a second delivery of
+    # the worker never publishes beside the first: it stops
+    # (DuplicateWorker) and leaves the deploy to the first. Each version
+    # carries its deploy's ID as its description, so a version whose
+    # publication answered nothing (a lost connection) is still found by
+    # the deploy's removal (Remover#run_deploy_removal). The version is
+    # recorded and the mark removed in one write, only by the mark's
+    # owner, even though the deploy has failed meanwhile, so the Waive
+    # deletes it. A publish that raised removes its own mark. The
+    # concurrency is reserved after the version is recorded, on every run,
+    # so a retry that finds the version recorded reserves it too.
     def publish_version
       record_version unless @deploy["version"]
       @deps.functions.reserve_concurrency(function_name, RESERVED_CONCURRENCY)
@@ -495,19 +505,39 @@ module Hosting
     def record_version
       @password ||= current_password if @manifest["database"]
       raise DeployFailure, "database_failed" if @manifest["database"] && @password.nil?
+      owner = SecureRandom.uuid
       begin
-        @store.update_deploy(@deploy["deploy_id"], set: { PUBLISHING => Time3339.format(@deps.now + Store::DEPLOY_STALE_SECONDS) },
-                                                   condition: { not_in: { "state" => FINISHED } })
+        @store.update_deploy(@deploy["deploy_id"], set: { PUBLISHING => Time3339.format(@deps.now + Store::DEPLOY_STALE_SECONDS),
+                                                          PUBLISHER => owner },
+                                                   condition: { not_in: { "state" => FINISHED },
+                                                                below: { PUBLISHING => Time3339.format(@deps.now) } })
       rescue ConditionFailed
-        raise DeployFailure.new("superseded", "the deploy ended before its version was published")
+        raise DeployFailure.new("superseded", "the deploy ended before its version was published") if
+          FINISHED.include?(@store.deploy(@deploy["deploy_id"])["state"])
+        raise DuplicateWorker
       end
+      owned = { equals: { PUBLISHER => owner } }
       begin
         version = @deps.functions.publish(function_configuration)
       rescue StandardError
-        @store.update_deploy(@deploy["deploy_id"], remove: [PUBLISHING])
+        release_publication(owned)
         raise
       end
-      @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "version" => version }, remove: [PUBLISHING])
+      begin
+        @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "version" => version }, remove: [PUBLISHING, PUBLISHER],
+                                                             condition: owned)
+      rescue ConditionFailed
+        # The mark outlived its time and another attempt holds it: that
+        # one goes on, and the deploy's removal finds this version by its
+        # description.
+        raise DuplicateWorker
+      end
+    end
+
+    def release_publication(owned)
+      @store.update_deploy(@deploy["deploy_id"], remove: [PUBLISHING, PUBLISHER], condition: owned)
+    rescue ConditionFailed
+      nil
     end
 
     # The site unpacker function copies the files and checks the site's caps
@@ -564,7 +594,7 @@ module Hosting
     def begin_unpack
       ends_by = @deps.now + UNPACK_WAIT + UNPACKER_TIMEOUT + UNPACK_MARGIN
       request = @deps.random.bytes(8).unpack1("H*")
-      [@store.begin_unpack(app_id, @deploy["deploy_id"], Time3339.format(ends_by), request), ends_by]
+      [@store.begin_unpack(app_id, @deploy["deploy_id"], @deploy["grant_id"], Time3339.format(ends_by), request), ends_by]
     rescue ConditionFailed
       fence!
       raise DeployFailure, "app_removed"

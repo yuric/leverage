@@ -43,7 +43,24 @@ module Hosting
                                                  architectures: config.fetch(:architectures)))
           @client.wait_until(:function_active_v2, { function_name: name }, max_attempts: WAIT_ATTEMPTS, delay: WAIT_SECONDS)
         end
-        @client.publish_version(function_name: name).version
+        @client.publish_version(function_name: name, description: config.fetch(:description)).version
+      end
+
+      # The function's versions whose description is the one given: a
+      # deploy's versions (Deployer#record_version). None when there is no
+      # function.
+      def versions_described(name, description)
+        versions = []
+        marker = nil
+        loop do
+          page = @client.list_versions_by_function(function_name: name, marker: marker)
+          versions.concat(page.versions.select { |version| version.description == description }.map(&:version))
+          marker = page.next_marker
+          break if marker.nil? || marker.empty?
+        end
+        versions
+      rescue ::Aws::Lambda::Errors::ResourceNotFoundException
+        []
       end
 
       def reserve_concurrency(name, count)

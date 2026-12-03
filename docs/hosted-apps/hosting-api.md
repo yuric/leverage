@@ -318,7 +318,11 @@ Request:
 digest_mismatch`.
 
 Response `202 Accepted` for a new deploy, `200 OK` when the grant already
-has one: [the deploy object](#the-deploy-object).
+has one: [the deploy object](#the-deploy-object). The grant's binding to
+its deploy and the deploy itself are written in one transaction, so a
+call whose answer was lost is repeated and answered the deploy. While
+that deploy is still `queued`, a repeat asks its worker again; a second
+delivery of the worker never publishes beside the first one.
 
 Refusals, besides the session's: `404 not_found` for a grant of another
 account or none; `409 grant_expired` after the grant's `expires_at`; `409
@@ -395,12 +399,16 @@ reports to the server at least every 30 seconds.
   [the receipt](#the-receipt).
 - No step up to and including `switch` begins more than 15 minutes after
   `started_at`: a worker that would (one delivered late, or a retry) fails
-  the deploy with `internal` instead. The switch checks this again before
-  each of its own calls, and its write waits no longer than the time
-  left, so a worker that entered it just before minute 15 does not switch
-  after it. A deploy already switched goes on to its receipt. The helper
-  follows a deploy for 17 minutes, so a deploy it stopped following can no
-  longer go live.
+  the deploy with `internal` instead. The deadline is enforced where the
+  switch is submitted: its transaction is not sent after minute 15, and
+  the worker waits for its answer no longer than the time left. A
+  transaction sent in time whose answer did not come may still have
+  committed, a little after minute 15, so the switch is not a hard cutoff
+  at minute 15. The worker reads such a deploy back: when its switch
+  committed, the edge is mended from the name entry and the deploy goes on
+  to its receipt; otherwise it fails. A deploy already switched goes on to
+  its receipt. The helper follows a deploy for 17 minutes; that a late
+  commit always lands within them is not verified against DynamoDB.
 - A deploy that is `queued` or `running` and whose `step_started_at` is
   more than 16 minutes old has no worker left (the deploy worker stops
   after 15 minutes, and each step sets `step_started_at`): its own
@@ -586,10 +594,14 @@ Request:
   name it), nothing goes and the answer is `200 done` with the app
   `live`. A Waive first revokes the grant and fails a deploy that has not
   ended, so a deploy still queued or running never switches or gets a
-  receipt afterwards. A worker already publishing the deploy's version or
+  receipt afterwards; the record of a site unpack is written only while the
+  deploy has not ended and its grant is not revoked, so no unpack begins
+  after the Waive. A worker already publishing the deploy's version or
   unpacking its files when the Waive came records them afterwards, so the
   removal first waits until neither may still be under way, and stays
-  `running` meanwhile; a static deploy's files go even when its unpacker
+  `running` meanwhile. It deletes the deploy's recorded version and every
+  version of the app's function whose description is the deploy's ID, so
+  a version whose publication answered nothing goes too; a static deploy's files go even when its unpacker
   never answered. An image goes only if neither the live version nor
   the version a Waive of it would put back uses it; while another
   deletion of the same image may still land, the removal stays `running`
@@ -616,10 +628,9 @@ scope `deploy` the app object shows the app as it is left, `live` or
 
 Refusals, besides the session's: `404 not_found` when the task has no app;
 `404 grant_not_found` when the task has an app but `grant_id` names no
-grant of it; `409 binding_mismatch`. A grant that started a deploy is
-kept as long as the record of its app, so a Waive of that deploy finds it
-however late; a grant that started nothing goes 30 days after it was
-issued.
+grant of it; `409 binding_mismatch`. A grant is kept from its issue as
+long as the record of its app, so a Waive finds it however late, also one
+whose push failed and that started nothing.
 
 Idempotency: safe to repeat, and the helper repeats it every 2 seconds
 until it answers `200` with `removal.state` `done`. A removal of an app
@@ -1131,12 +1142,19 @@ updates the store at once; a withdrawal that fails fails the call, which
 is then tried again, and a publish that fails leaves the site on the
 router. The hourly figures reconcile the whole store with the name table,
 mending each name they find amiss from its entry as it is then, not as
-their scan read it. Every publish first claims the name entry for 30
-seconds, only while the entry names the prefix it publishes, so nothing
-publishes a prefix the entry has moved away from. A site's previous files
-are deleted only after two looks at the store itself, 60 seconds apart,
-found it not naming them while no claim could still land; a look that
-fails keeps them. So the edge never serves files that are gone.
+their scan read it, and the hourly job fails when a mend failed. Every
+write of the store names the store's current ETag and is checked against
+the name entry after that ETag is read: it is made only while the entry
+is publishable and names the prefix written. A withdrawal, and a
+deletion of a site's previous files, change the store's ETag once the
+entry has moved, so a write already past its check fails on its stale
+ETag, and its next attempt finds the entry moved and stops: a completed
+withdrawal wins over every write still in flight. A site's previous files
+are deleted only after that change and two looks at the store itself, 60
+seconds apart, that found it not naming them; a look that fails keeps
+them. So the edge never serves files that are gone. That a write with a
+stale ETag always fails rests on the key value store's documented
+behavior and has not been tried on AWS.
 A file from the bucket carries `Cache-Control: public, max-age=60` for
 the browser. A WAF rate rule limits each address to `WafRateLimit`
 requests in 5 minutes (1,000 by default), shared static sites and the

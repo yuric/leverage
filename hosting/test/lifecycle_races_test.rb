@@ -77,37 +77,6 @@ class LifecycleRacesTest < Minitest::Test
     refute_includes @w.journal[deleted..], [:edge_put, name, retired], "the repair published files that are gone"
   end
 
-  # A publication claims the name entry before it writes the edge, only
-  # while the entry still names that prefix; a retirement counts no look
-  # while a claim may still land. So a publish that read the old prefix
-  # and is held up after its claim cannot land after the files went.
-  def test_a_retirement_counts_no_look_while_a_publication_of_the_prefix_may_land
-    first = @w.deploy!(manifest: STATIC)
-    app_id = first["app"]["app_id"]
-    name = first["app"]["name"]
-    share
-    earlier = "sites/#{app_id}/#{first["deploy_id"]}/"
-    assert @w.store.claim_edge_publish(name, earlier), "the entry names the prefix: the claim is taken"
-    claimed_until = @w.store.name(name)[Hosting::EdgeSites::CLAIM]
-    assert_operator claimed_until, :>, @w.time.to_i
-    @w.deploy!(manifest: STATIC, digest: World::OTHER_DIGEST)
-    refute @w.store.claim_edge_publish(name, earlier), "no claim of a prefix the entry no longer names"
-
-    deleted_at = nil
-    sites = @w.sites
-    world = @w
-    original_delete = sites.method(:delete_prefix)
-    sites.define_singleton_method(:delete_prefix) do |prefix|
-      deleted_at = world.time.to_i if prefix == earlier
-      original_delete.call(prefix)
-    end
-    assert Hosting::EdgeSites.delete_retired(@w.deps, name, earlier)
-    assert deleted_at
-    assert_operator deleted_at, :>=, claimed_until + Hosting::EdgeSites::SETTLE,
-                    "both counted looks came after the claim had run out"
-    assert_empty files_under(earlier)
-  end
-
   # --- Review finding 6: a Waive and a redeploy still making things -------
 
   # The Waive lands while the redeploy's worker is publishing its version.
@@ -261,8 +230,6 @@ class LifecycleRacesTest < Minitest::Test
     deploy = @w.deploy!
     grant = @w.store.grant(deploy["grant_id"])
     assert_nil grant["ttl"], "a grant with a deploy does not expire"
-    _, unstarted = @w.grant(digest: World::OTHER_DIGEST)
-    refute_nil @w.store.grant(unstarted["grant_id"])["ttl"], "a grant that started nothing still expires"
     status, body = waive("grant_#{"a" * 26}")
     assert_equal [404, "grant_not_found"], [status, body.dig("error", "code")]
     status, body = @w.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/00000000-0000-4000-8000-000000000999/app/remove",
@@ -285,6 +252,220 @@ class LifecycleRacesTest < Minitest::Test
       refute_nil line, error.name
       assert_equal [started["deploy_id"], reason], line.values_at("deploy_id", "reason")
     end
+  end
+
+  # --- Review of #265 ------------------------------------------------------
+
+  # Finding 6: the grant's binding and the deploy are one write. A start
+  # whose answer was lost after that write is asked again and answers the
+  # deploy, which exists, and its worker is asked again.
+  def test_a_start_whose_bind_answer_was_lost_answers_the_deploy_when_asked_again
+    _, grant = @w.grant
+    @w.registry.push(grant["app"]["app_id"], World::DIGEST)
+    kv = @w.kv
+    lost = false
+    original_put = kv.method(:put)
+    original_all = kv.method(:write_all)
+    kv.define_singleton_method(:put) do |table, item, **options|
+      if item["sk"] == "DEPLOY" && !lost
+        lost = true
+        raise "made-up lost answer"
+      end
+      original_put.call(table, item, **options)
+    end
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      original_all.call(writes, **options)
+      if !lost && writes.any? { |write| write[:item].to_h["sk"] == "DEPLOY" }
+        lost = true
+        raise "made-up lost answer"
+      end
+      nil
+    end
+    start = -> { @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST }) }
+    assert_equal 500, start.call.first
+    assert lost
+    kv.define_singleton_method(:put, original_put)
+    kv.define_singleton_method(:write_all, original_all)
+    status, deploy = start.call
+    assert_equal [200, "queued"], [status, deploy["state"]]
+    refute_nil @w.store.deploy(deploy["deploy_id"])
+    assert(@w.functions.async.any? { |name, payload| name == "leverage-hosting-deploy" && payload["deploy_id"] == deploy["deploy_id"] },
+           "the worker is asked again")
+  end
+
+  # Finding 5: a grant keeps no expiry from its issue: a first push that
+  # failed leaves a grant a Waive still finds, which then removes the app
+  # and gives its place back.
+  def test_a_grant_whose_push_failed_is_still_waivable
+    _, grant = @w.grant
+    assert_nil @w.store.grant(grant["grant_id"])["ttl"]
+    status, body = waive(grant["grant_id"])
+    assert_equal [202, "app"], [status, body["removal"]["scope"]]
+  end
+
+  # Finding 3: a Waive that lands just before the deploy worker records its
+  # unpack: the record is refused, so no unpacker starts after the
+  # removal read the records, and no files are left.
+  def test_no_unpack_begins_after_a_waive_of_its_deploy
+    @w.deploy!(manifest: STATIC)
+    grant, started = started_deploy(digest: World::OTHER_DIGEST, files: { "index.html" => "<h1>new</h1>" })
+    store = @w.store
+    world = @w
+    original = store.method(:begin_unpack)
+    waived = false
+    # The image's deletion has not taken effect when the unpacker reads it.
+    @w.registry.define_singleton_method(:delete_image) { |*| nil }
+    store.define_singleton_method(:begin_unpack) do |*arguments, **options|
+      unless waived
+        waived = true
+        world.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove",
+                   { "action_id" => World::ACTION, "grant_id" => grant["grant_id"] })
+        world.run_teardown_worker
+      end
+      original.call(*arguments, **options)
+    end
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    assert waived
+    assert_equal "done", @w.store.grant(grant["grant_id"])["removal"]
+    assert_equal "superseded", @w.store.deploy(started["deploy_id"]).dig("failure", "code")
+    assert_empty files_under("sites/#{started["app"]["app_id"]}/#{started["deploy_id"]}/")
+  end
+
+  # Finding 7: a switch whose transaction was written but whose answer was
+  # lost is read back: the deploy goes on to its receipt rather than fail
+  # while it is what answers.
+  def test_a_switch_whose_answer_was_lost_is_read_back
+    @w.deploy!
+    _, started = started_deploy(digest: World::OTHER_DIGEST)
+    kv = @w.kv
+    original = kv.method(:write_all)
+    lost = false
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      original.call(writes, **options)
+      if !lost && writes.any? { |write| write.dig(:set, "switched") }
+        lost = true
+        raise "made-up lost answer"
+      end
+      nil
+    end
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    assert lost
+    assert_equal "succeeded", @w.store.deploy(started["deploy_id"])["state"]
+    assert_equal started["deploy_id"], @w.store.app(started["app"]["app_id"])["live_deploy_id"]
+  end
+
+  # Finding 4: a second delivery of the deploy worker never shares the
+  # first one's publication, and a Waive collects what the first one
+  # publishes.
+  def test_a_second_worker_does_not_share_a_publication
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    grant, started = started_deploy(digest: World::OTHER_DIGEST)
+    functions = @w.functions
+    world = @w
+    original = functions.method(:publish)
+    held = false
+    functions.define_singleton_method(:publish) do |config|
+      unless held
+        held = true
+        Hosting::Deployer.new(world.deps).run(started["deploy_id"]) # the second delivery
+        world.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove",
+                   { "action_id" => World::ACTION, "grant_id" => grant["grant_id"] })
+        begin
+          world.run_teardown_worker
+        rescue Hosting::RemovalUnfinished
+          nil
+        end
+      end
+      original.call(config)
+    end
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    Hosting::Remover.new(@w.deps).run_deploy_removal(grant["grant_id"])
+    assert_equal "done", @w.store.grant(grant["grant_id"])["removal"]
+    assert_equal ["1"], @w.functions.functions["app-#{app_id}"][:versions].keys
+  end
+
+  # Finding 4: a publication whose answer was lost made a version no record
+  # names; the version carries its deploy, and a Waive finds it by that.
+  def test_a_waive_finds_a_version_whose_publication_answer_was_lost
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    grant, started = started_deploy(digest: World::OTHER_DIGEST)
+    functions = @w.functions
+    original = functions.method(:publish)
+    functions.define_singleton_method(:publish) do |config|
+      original.call(config)
+      raise "made-up lost answer"
+    end
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    functions.define_singleton_method(:publish, original)
+    assert_equal "function_failed", @w.store.deploy(started["deploy_id"]).dig("failure", "code")
+    assert @w.functions.functions["app-#{app_id}"][:versions].key?("2")
+    waive(grant["grant_id"])
+    @w.run_teardown_worker
+    assert_equal "done", @w.store.grant(grant["grant_id"])["removal"]
+    assert_equal ["1"], @w.functions.functions["app-#{app_id}"][:versions].keys
+  end
+
+  # Finding 1: Share off that completes while a repair's write is in
+  # flight wins: the write fails on the edge's changed version and checks
+  # the entry again, so nothing is published after the withdrawal, even if
+  # the writer stopped before it read the entry back.
+  def test_a_withdrawal_wins_over_a_write_in_flight
+    first = @w.deploy!(manifest: STATIC)
+    name = first["app"]["name"]
+    share
+    world = @w
+    @w.edge.before_write = lambda do
+      world.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share",
+                 { "action_id" => World::ACTION, "shared" => false })
+    end
+    @w.journal.clear
+    @w.store.resync_edge(name, held: true)
+    withdrawn = @w.journal.index([:edge_delete, name])
+    refute_nil withdrawn
+    refute_includes @w.journal[withdrawn..], [:edge_put, name, "sites/#{first["app"]["app_id"]}/#{first["deploy_id"]}/"],
+                    "a write landed after the withdrawal"
+    assert_empty @w.edge.entries
+  end
+
+  # Finding 2: a writer that passed its check, then stalled while a Waive
+  # put the earlier files back and deleted the retired ones, resumes; its
+  # write must not land.
+  def test_a_stalled_writer_never_publishes_retired_files
+    first = @w.deploy!(manifest: STATIC)
+    app_id = first["app"]["app_id"]
+    name = first["app"]["name"]
+    share
+    restore = failing_receipts
+    second = @w.deploy!(manifest: STATIC, digest: World::OTHER_DIGEST)
+    restore.call
+    retired = "sites/#{app_id}/#{second["deploy_id"]}/"
+    world = @w
+    @w.edge.before_write = lambda do
+      world.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove",
+                 { "action_id" => World::ACTION, "grant_id" => second["grant_id"] })
+      world.run_teardown_worker
+    end
+    @w.journal.clear
+    @w.store.resync_edge(name, held: true)
+    assert_empty files_under(retired)
+    deleted = @w.journal.index([:delete_prefix, retired])
+    refute_nil deleted
+    refute_includes @w.journal[deleted..], [:edge_put, name, retired], "the stalled write landed after the files went"
+    assert_equal({ name => "sites/#{app_id}/#{first["deploy_id"]}/" }, @w.edge.entries)
+  end
+
+  # Finding 8: a repair whose write failed is not counted as published,
+  # and the hourly job reports the failure for its alarm.
+  def test_a_failed_repair_reaches_the_hourly_job
+    @w.deploy!(manifest: STATIC)
+    share
+    @w.edge.entries.clear
+    @w.edge.define_singleton_method(:put) { |*, **| raise "made-up key value store failure" }
+    Hosting::Jobs.new(@w.deps).send(:reconcile_edge)
+    assert(@w.lines.any? { |line| line["event"] == "edge_reconcile_failed" })
+    refute(@w.lines.any? { |line| line["event"] == "edge_reconciled" && line["published"].to_i.positive? })
   end
 
   private
