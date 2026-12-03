@@ -669,6 +669,12 @@ units that do not run on the owner's Mac.
   `PendingTokens` holds a pasted value until Add checks it. The vault
   saves successful tokens by credential ID. `CredentialCleanup` cancels
   work for a forgotten credential and handles local deletion.
+  `StartupCredentialSweep` runs once before the request loop's first look:
+  it reads `GET /v1/helper/credentials` (the workspace and its credential
+  ids) and deletes a saved token or account folder marked with that
+  workspace whose id is not listed. A failed, late or empty list deletes
+  nothing. Tokens carry the mark as their Keychain item's comment, folders
+  as a `.leverage-workspace` file; what has no mark is never deleted.
 - **Owns:** the account folders, the tools Leverage installed, and the
   runs' logs, under the support folder (see [Data](#data)).
 - **Depends on:** LeverageKit, Foundation and macOS Security when available.

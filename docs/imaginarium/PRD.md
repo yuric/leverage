@@ -154,5 +154,6 @@ the build keeps the answers it made meanwhile, listed after each question.
   deleted.
 - **The specific-details check.** Decided: "Skip unedited (Recommended)".
   Catalog prompts are written to pass it, so it does not run on a prompt
-  the owner has not edited. Today every Send to Ready runs the usual rule
-  checks, at a model-check cost.
+  the owner has not edited. Built: the rule records not applicable while a
+  gallery task's title, details and criteria are its entry's, with any
+  fill-ins (FR-038).

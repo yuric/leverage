@@ -75,6 +75,7 @@ module Leverage
         "install_tool" => "v1/owner/tools#install",
         # Helper.
         "get_helper_next" => "v1/helper/next#show",
+        "list_helper_credentials" => "v1/helper/credentials#index",
         "report_request_progress" => "v1/helper/requests#progress",
         "report_request_result" => "v1/helper/requests#result",
         "issue_seat_token" => "v1/helper/seats#seat_token",

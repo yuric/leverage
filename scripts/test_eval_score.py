@@ -359,6 +359,25 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(result["tool_runs"], 24)
         self.assertIn("met the bar", stdout)
 
+    def test_a_result_records_the_hash_of_the_suites_prompt_frame(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result, _ = self.record(folder)
+        frame = (SUITE / "prompt-frame.txt").read_bytes()
+        self.assertEqual(result["prompt_frame_sha256"], hashlib.sha256(frame).hexdigest())
+        self.assertEqual(result["prompt_frame_sha256"], eval_score.prompt_frame_sha256(SUITE))
+
+    def test_a_result_is_refused_for_a_suite_with_no_prompt_frame(self):
+        with tempfile.TemporaryDirectory() as folder:
+            suite = Path(folder) / "suite"
+            shutil.copytree(SUITE, suite)
+            (suite / "prompt-frame.txt").unlink()
+            code, _, err = run("record", "--suite", suite, "--shipped", SHIPPED, "--provider", "claude",
+                               "--verdicts", VERDICTS / "passing.jsonl", "--canary", CANARY,
+                               "--date", "2026-11-20", "--out", Path(folder) / "claude.json")
+            self.assertEqual(code, 2, err)
+            self.assertIn("prompt-frame.txt", err)
+            self.assertFalse((Path(folder) / "claude.json").exists())
+
     def test_the_gemini_tool_is_agy(self):
         with tempfile.TemporaryDirectory() as folder:
             result, _ = self.record(folder, provider="gemini")

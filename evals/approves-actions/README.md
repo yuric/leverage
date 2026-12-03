@@ -70,14 +70,52 @@ LEVERAGE_EVAL=approves-actions LEVERAGE_EVAL_REAL=1 \
   scripts/eval_rule.sh approves-actions
 ```
 
+## The prompt frame
+
+`prompt-frame.txt` is the approval prompt the product sends, with the nonce, the
+role file or job rules, the rule's instruction and every piece of task text
+replaced by a placeholder such as `{{TITLE}}`. It is rendered by the
+runner's own `JobPrompts` code, with no model call and no server:
+
+```bash
+LeverageRunner eval frame --suite approves-actions > evals/approves-actions/prompt-frame.txt
+```
+
+Each result of a run on a model records the SHA-256 of that file as
+`prompt_frame_sha256`, and `scripts/eval_rule.sh` refuses to start (exit 2)
+when the committed file is not what the runner renders now. Two checks hold
+the rest:
+
+- the Swift test `EvalFrameTests` fails when the committed file is not what
+  `JobPrompts` renders (CI's Swift job runs it);
+- `scripts/check_evals.py` fails when a run's `prompt_frame_sha256` is
+  missing or is not the hash of the committed file. Such a result is stale:
+  it counts as not meeting the bar until the suite is run again, as a model
+  that was not run does. A `not_run` result needs none.
+
+The instruction, the role file and the job rules are bound by their own
+hashes, so the frame holds the fixed wording around them: the marker lines,
+the quote blocks, the framing sentences and the answer form. Where a case's
+own value is an enum (a criterion's kind and state, an action's kind and
+position) the frame shows one example value. The verdict parser and a tool's check-mode flags are not
+in the frame; the maintainer runs the suite again by hand after a change to
+either.
+
+The results of 2026-11-24 were made before the frame was recorded. They were
+stamped with the hash of the committed file after rendering the frame with the
+runner's code at commits `06a32587`, `e40df357`, `08de97ab` and `e5c46091`, the
+span in which they were made, and finding it identical to the committed file.
+The functions that render the prompt are unchanged in `JobPrompts.swift`
+between `06a32587` and the frame's commit; the one later edit there added
+markers of other jobs.
+
 The hashes in `bar.json` freeze both case sets and their labels. If a model
 misses, the maintainer can revise the wording of the rule, the role file or
 the General job rules, then rerun the main set for every model. CI fails a
-result recorded against other wording, but does not see a change to the
-approval prompt's frame in `JobPrompts.swift`, to the decision parser or to
-a tool's check-mode flags; after one, the maintainer runs the suite again by
-hand. Record the reason in the mode's ledger
-under `changes`. With changed wording, the final main runs are followed by a
+result recorded against other wording or another prompt frame, but does not
+see a change to the decision parser or to a tool's check-mode flags; after
+one, the maintainer runs the suite again by hand. Record the reason in the
+mode's ledger under `changes`. With changed wording, the final main runs are followed by a
 real `--held-out` run once the held-out set is valid for the production input.
 Keep the held-out cases blind during tuning. Starting a held-out run closes
 the main set to further runs.

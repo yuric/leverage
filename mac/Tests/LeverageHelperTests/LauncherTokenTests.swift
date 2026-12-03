@@ -264,4 +264,7 @@ private struct FailingVault: TokenVault {
     func store(_ token: ProviderToken, credentialID: UUID) throws { throw Unavailable() }
     func read(credentialID: UUID) throws -> ProviderToken? { throw Unavailable() }
     func delete(credentialID: UUID) throws { throw Unavailable() }
+    func savedItems() throws -> [TokenVaultItem] { throw Unavailable() }
+    func mark(credentialID: UUID, workspaceID: UUID) throws { throw Unavailable() }
+    func delete(credentialID: UUID, markedWith workspaceID: UUID) throws { throw Unavailable() }
 }
