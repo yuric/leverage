@@ -355,7 +355,7 @@ keys the placement guard tests (measurement 7), whether apps resolve only
 the cluster endpoint (measurement 5), the edge's CloudFront Function, key
 value store, cache key and origin access control, and how fast the store
 propagates (checklist item 15), the WAF rule (item 16), the budget stop
-and whether AWS Budgets reaches its topic (item 17), whether the AWS
+of new apps and whether AWS Budgets reaches its topics (item 17), whether the AWS
 Budgets budget deploys in a member account, and what the Lambda Web
 Adapter answers to a pass-through event. A second adversarial review
 reopened gates 1, 2, 4 and 6 and parts of 3, 5 and 8; Claude, as the
@@ -384,18 +384,24 @@ Tests run the generated front under Node against a passing, a failing and a
 throwing migration.
 
 1. **Cost has no ceiling.** Closed as built, with the egress worst case
-   stated, not bounded. The owner's decision of 2026-12-03, "Stop new apps
-   only", replaces the stop described here: live apps will keep serving
-   and spend can pass $800, and no figure here is a maximum. The README's
-   Budget stop lists what is still to rework. As built: `infra/hosted-apps/alarms.yaml` has an `AWS::Budgets` budget,
-   `leverage-hosting-monthly`, of $800 (`MonthlyBudget`, the owner's bar of
-   2026-12-02), emailing
-   `AlarmEmail` at 50, 80 and 100 percent spent and on a forecast over
-   $800. At 100 percent it also publishes to the service stack's topic
-   `leverage-hosting-budget-stop`, whose function records a stop,
-   withdraws every site from the edge and sets the router's and control's
-   reserved concurrency to 0, with alarms when it runs and when it fails;
-   the README's Budget stop says how to restore (tested in `jobs_test.rb`).
+   stated, not bounded, and the exposure the owner accepted with "Stop new
+   apps only" (2026-12-03): live apps keep serving and billing past the
+   $800 bar with no product ceiling, no alert fires beyond $800, and no
+   figure here is a maximum. `infra/hosted-apps/alarms.yaml` has the stop
+   budget `leverage-hosting-monthly` of $800 (`MonthlyBudget`), whose one
+   notification, at 100 percent spent, publishes to the service stack's
+   topic `leverage-hosting-budget-stop`; its function writes the stop
+   record, and the control API then refuses push grants and deploys not
+   yet started with `403 budget_reached`, a redeploy of a live app among
+   them, until the owner removes the record. Nothing is withdrawn from the
+   edge and no function is throttled (tested in `jobs_test.rb`,
+   `control_api_test.rb` and `router_test.rb`). Four budgets hold the 19
+   spend alerts, $100, every $40 through $780 and $800, which publish to
+   `leverage-hosting-spend-alerts`; it emails every `AlertEmails` address
+   and posts to the owner's SMS forwarder at `SmsForwarderUrl`, which is
+   not in the repository. `check-guardrails.sh` checks the stop budget and
+   the 19 alerts. The README's Budget stop has the incident response for
+   spend past $800, not yet rehearsed.
    Shared static sites are served by CloudFront from the sites bucket,
    behind origin access control and through its cache, chosen per app by
    the viewer function from a key value store that holds only live,
@@ -415,8 +421,8 @@ throwing migration.
    hour (about $4.30) of cached files or about $6 an hour through the
    router; addresses add up, the router path tops out near 1 TB an hour
    for one-second answers, and the cached path has no ceiling of ours. The
-   budget stop ends both only once AWS Budgets reads the spend, hours and
-   up to about a day late.
+   budget stop ends neither: live apps keep serving past the bar until
+   someone acts by hand.
 2. **The public control API has the database administrator's role and no
    throttle.** Closed. Control runs alone as `leverage-hosting`, narrowed
    to records, push grants, starting deploys and teardowns, and the
@@ -2621,17 +2627,19 @@ changes they need are separate pull requests.
 
 - **The budget stop.** At the $800 bar the owner chose "Stop new apps
   only", and the decision is closed: new apps and new deploys are refused,
-  existing apps keep serving, and spend can pass $800. The budget stop
-  built today takes every app offline and changes to this in a deploy pull
-  request; [Budget stop](../infra/hosted-apps/README.md#budget-stop) lists
-  what is still to rework. Open risk, not closed: nothing in the product
-  caps what live apps cost, and AWS Budgets data lags by hours. No figure
-  in these documents is a maximum.
+  a redeploy of a live app among them, existing apps keep serving, and
+  spend can pass $800. Built as
+  [Budget stop](../infra/hosted-apps/README.md#budget-stop) describes, with
+  its incident response for spend past $800, not yet rehearsed. Open risk,
+  not closed: nothing in the product caps what live apps cost, no alert
+  fires beyond $800, and AWS Budgets data lags by hours. No figure in
+  these documents is a maximum.
 - **The alerts.** "You can start emailing me at 100 and then email me at
   every additional $40 after 100 ... until 800." One at $100, then one
   every $40 through $780, then one at $800: 19, and none beyond $800. They
-  go to several recipients. The addresses are set at deploy, not recorded
-  here.
+  go to several recipients by email and, through the owner's forwarder, by
+  SMS. The addresses, numbers and forwarder are set at deploy, not
+  recorded here.
 - **The apps domain.** "lets use ageoflever.com for now
   `<appname>.ageoflever.com`", for now, with renaming deferred ("Forget
   about renaming for now"; renaming by the user and in the admin page is

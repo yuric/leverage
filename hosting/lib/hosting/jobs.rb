@@ -106,26 +106,17 @@ module Hosting
       reconcile_edge
     end
 
-    # Budget's stop (gate 1): an SNS message from the month's budget at all
-    # of it spent records the stop, withdraws every site from the edge, so
-    # CloudFront's cache serves none, and sets the reserved concurrency of
-    # the router and the control API to 0, so no visit and no Mac call runs
-    # until the owner restores them (infra/hosted-apps/README.md, Budget
-    # stop). Each step runs even when one before it failed; any failure is
-    # raised at the end, which the stop's error alarm reports.
-    def budget_stop(function_names)
-      steps = { "record" => -> { @store.stop! }, "edge" => -> { @store.reconcile_edge } }
-      function_names.each { |name| steps[name] = -> { @deps.functions.reserve_concurrency(name, 0) } }
-      failed = steps.filter_map do |what, run|
-        run.call
-        nil
-      rescue StandardError => e
-        @deps.log.call({ "event" => "budget_stop_step_failed", "step" => what, "error" => e.class.name })
-        what
-      end
-      @deps.log.call({ "event" => "budget_stop", "functions" => function_names, "failed" => failed })
-      raise "the budget's stop failed at #{failed.join(", ")}" unless failed.empty?
-      function_names
+    # Budget's stop (gate 1, HA-13): "Stop new apps only". An SNS message
+    # from the month's budget at all of it spent records the stop, and the
+    # control API then refuses new apps and new deploys until the owner
+    # removes the record (infra/hosted-apps/README.md, Budget stop). Live
+    # apps keep serving: nothing is withdrawn from the edge and no function
+    # is throttled. A failed write raises, which the stop's error alarm
+    # reports.
+    def budget_stop
+      @store.stop_new_apps!
+      @deps.log.call({ "event" => "budget_stop" })
+      true
     end
 
     private

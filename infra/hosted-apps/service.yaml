@@ -497,19 +497,18 @@ Resources:
         Variables:
           RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
 
-  # The budget's stop (gate 1): the alarms stack's budget publishes to this
-  # topic at all of the month's budget spent, and the function records the
-  # stop, withdraws every site from the edge store, so CloudFront's cache
-  # serves none, and sets the router's and the control API's reserved
-  # concurrency to 0, so no visit and no Mac call runs until the owner
-  # restores them (README, Budget stop). Only AWS Budgets of this account
-  # may publish to the topic.
+  # The budget's stop (gate 1, HA-13): "Stop new apps only". The alarms
+  # stack's budget publishes to this topic at all of the month's budget
+  # spent, and the function records the stop; the control API then refuses
+  # new apps and new deploys until the owner removes the record (README,
+  # Budget stop). Live apps keep serving and billing. Only AWS Budgets of
+  # this account may publish to the topic.
   BudgetStop:
     Type: AWS::Lambda::Function
     DependsOn: BudgetStopLogs
     Properties:
       FunctionName: leverage-hosting-budget-stop
-      Description: At the month's budget, sets the router's and control's reserved concurrency to 0.
+      Description: At the bar, records the stop of new apps and new deploys. Live apps keep serving.
       Role: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/leverage-hosting-budget-stop'
       Runtime: !Ref Runtime
       Architectures: [arm64]
@@ -519,10 +518,7 @@ Resources:
       Timeout: 30
       Environment:
         Variables:
-          STOP_FUNCTION_NAMES: leverage-hosting-router,leverage-hosting-control
-          NAMES_TABLE: !ImportValue LeverageHostingNamesTable
           RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
-          EDGE_STORE_ARN: !GetAtt EdgeStore.Arn
   BudgetStopTopic:
     Type: AWS::SNS::Topic
     Properties:
