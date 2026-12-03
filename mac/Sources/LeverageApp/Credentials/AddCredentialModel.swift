@@ -460,6 +460,8 @@ final class AddCredentialModel {
         // have taken Add; once it has, the check holds it (FR-193).
         var holdsReservedSlot = isToken && tokenCheck == nil
         defer { if holdsReservedSlot { tokenAdds.notTaken(request.credentialID) } }
+        // Retry sends the same Add under the same key while it is unsettled.
+        var addUnsettled = false
         if isToken && tokenCheck == nil {
             do {
                 try Task.checkCancellation()
@@ -494,11 +496,13 @@ final class AddCredentialModel {
                         guard let answered = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
                         result = answered
                     } catch {
-                        // An Add with no answer may have been taken: its slot
-                        // is held until the server's record of the key is read.
-                        if !CommandKey.wasAnswered(error) {
-                            tokenAdds.unanswered(request.credentialID, key: key)
+                        // An Add whose answer does not say whether the server
+                        // took it keeps its key and its slot until a count
+                        // settles it (UnfinishedTokenAdds).
+                        if !UnfinishedTokenAdds.refusedTaking(error) {
+                            tokenAdds.unsettled(request, key: key)
                             holdsReservedSlot = false
+                            addUnsettled = true
                         }
                         throw error
                     }
@@ -558,7 +562,7 @@ final class AddCredentialModel {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            if CommandKey.wasAnswered(error) { addKey = nil }
+            if CommandKey.wasAnswered(error) && !addUnsettled { addKey = nil }
             if let retired = request.retryLoginID, retryLoginID == retired,
                let transport = error as? TransportError, transport.code == .notFound {
                 await recoverChangedLogin(request, retired: retired)

@@ -2637,12 +2637,13 @@ skeleton's pull request description, as rule AR-004 asks.
     app counts the token Adds it started whose checks have not ended, and
     counts and sends Add one token at a time, keeping answer 32 (the
     checks run in the app, and the local server has no plan). An Add whose
-    answer was lost is counted while the server's record of its key
-    (`get_owner_command`) shows it pending or taken with its check still
-    running. Left open: a token still being checked from before the app
-    restarted is not counted, since the credential list holds only added
-    tokens, and nor is a lost Add the server records only after the next
-    count read its key. The alternative: the app sends the plan's
+    answer does not say whether the server took it keeps its key and its
+    slot, and the next count sends the same Add again under that key: the
+    server answers it from its record once any first call still in its
+    transaction has ended, and a first call that never arrived is carried
+    out then, as the owner's Add asked. Left open: a token still being
+    checked from before the app restarted is not counted, since the
+    credential list holds only added tokens. The alternative: the app sends the plan's
     count with `add_credential` and the server refuses under the
     workspace lock, which needs a contract field and a refusal code.
 
