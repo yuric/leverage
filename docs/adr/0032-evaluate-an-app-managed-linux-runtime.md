@@ -33,6 +33,14 @@ The beta and candidates lack comparable budgets. First launch means public
 sign-in to interactive board. Peak and steady idle include all host and
 guest processes. Component timings below use different endpoints.
 
+On the same M3 Ultra, the released beta.6 took 11.515 seconds from the
+Sign in click to the Task board and Add task, including a manual Set up
+later action. In 12 samples after the board opened, the Mac app and its
+descendants used 159.59–160.84 MiB summed RSS, and the four workspace
+containers reported 542.38–586.78 MiB combined working set. Those
+samples exclude the shared Docker VM. The signed app occupied 215,024
+KiB. Peak and full-host idle comparisons remain open.
+
 | Option | Measured size | First launch | Peak | Idle | Runtimes and updates | Workspace / live-app rehearsal |
 | --- | --- | --- | --- | --- | --- | --- |
 | Shipping Compose or interim guided Docker download | App 208.6 MiB; Desktop 2.10 GiB excluding VM | Not measured; development health 9.67 s | Not measured | Not measured; containers sampled at 372.31 MiB | 1 runtime: Desktop supplies the workspace, builder and pusher. Docker maintains Desktop; Leverage pins its images | Docker-free gate does not apply; shipped live-app path uses Docker |

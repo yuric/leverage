@@ -517,6 +517,20 @@ The debug process took 216 seconds through shutdown. From form
 observation to the populated board marker took 27.92 seconds,
 including task creation and the driver's setup and refresh work.
 
+The signed package entry point then masked the unused network wait in
+the private, NIC-free guest. Two preparations of its pinned base yielded
+identical compressed bytes with SHA-256
+`a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2`.
+The fresh private app from packaging source 1794c923 occupied 675,028
+KiB. Its disk image SHA-256 was
+`a7ed09ff9044f081a778d8f36674d028194779d5294539f62919ab7cb9129c24`.
+The same test from a read-only mount took 84 s through clean shutdown.
+The observer saw the secure form and board 28 s apart, with the new
+task present at sequence 16 and the remote session revoked. A separate
+session on the same Mac tested an independently prepared mask and
+measured 89 s through shutdown (94.87 s including observer compilation).
+These are debug-process lifecycles on a development Mac.
+
 This run exercised the hosted account's workspace grant. Production
 hosted-app registry grant issuance was disabled in this configuration.
 A customer build still needs public release authorization, notarization,

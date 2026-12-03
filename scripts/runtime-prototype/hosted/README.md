@@ -27,7 +27,9 @@ guest has no network device. The packager checks the original and final
 unit and the root filesystem before it signs the app. Put the build
 tools on the packaging Mac's PATH or set `LEVERAGE_OFFLINE_TOOLS_IMAGE`
 to the immutable local Docker image ID containing those versions. The
-optional tools container runs offline on the build machine.
+optional tools container runs offline on the build machine. The two
+e2fsprogs utilities are GPL-2 build tools. They stay on the packaging
+machine.
 
 Use the same Developer ID Application identity and its 10-character team
 ID to stage the outer app in a new private directory.
