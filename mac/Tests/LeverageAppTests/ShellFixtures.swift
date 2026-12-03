@@ -45,18 +45,30 @@ enum ShellFixtures {
         EventRecord(id: UUID(), workspaceID: UUID(), seq: seq, at: Date(), type: .taskCreated, actorKind: .owner)
     }
 
-    /// Waits, at most `timeout` times the run's patience, until `condition`
-    /// holds; returns whether it did.
+    /// Waits until `condition` holds; returns whether it did. It gives up
+    /// only when both `timeout` times the run's patience has passed and the
+    /// wait has looked as many times as that time holds 10 ms looks.
+    ///
+    /// Every app test runs on the main actor, and with the tests in
+    /// parallel a sibling's drawing or fixture work can keep the main actor
+    /// for seconds. Time spent that way is not the code under test being
+    /// slow, so the clock alone would end the wait before the code under
+    /// test had a turn; the count of looks, which each give it one, does not
+    /// run out while the main actor is busy elsewhere.
     @MainActor
     static func eventually(
         timeout: Duration = .seconds(20), _ condition: @MainActor () -> Bool
     ) async -> Bool {
-        let deadline = ContinuousClock.now + Patience.scaled(timeout)
-        while ContinuousClock.now < deadline {
+        let patient = Patience.scaled(timeout)
+        let deadline = ContinuousClock.now + patient
+        let step = Duration.milliseconds(10)
+        var looks = Int(patient / step)
+        while looks > 0 || ContinuousClock.now < deadline {
             if condition() { return true }
             // Every app test runs on the main actor: a looser look leaves
             // it to the code under test.
-            try? await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(for: step)
+            looks -= 1
         }
         return condition()
     }

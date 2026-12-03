@@ -84,12 +84,10 @@ struct SavedViewsFlowTests {
                 && model.views.first?.count == 0
         })
         feed.noteRead(asOfSeq: 1)
-        let committed = ContinuousClock.now
         count.value = 1
         signal.value = true
-        while feed.revision == 0 || model.selected?.view.count != 1 {
-            guard ContinuousClock.now - committed < .seconds(5) else { break }
-            try await Task.sleep(for: .milliseconds(10))
+        _ = await ShellFixtures.eventually(timeout: .seconds(5)) {
+            feed.revision != 0 && model.selected?.view.count == 1
         }
         #expect(feed.revision == 1)
         #expect(model.views.first?.count == 1)
@@ -103,12 +101,8 @@ struct SavedViewsFlowTests {
             model.selected.map { $0.asOf > afterEvent.asOf && $0.view.count == 1 } == true
                 && model.views.first?.count == 1
         })
-        let threshold = ContinuousClock.now
         count.value = 0
-        while model.selected?.view.count != 0 {
-            guard ContinuousClock.now - threshold < .seconds(3) else { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        _ = await ShellFixtures.eventually(timeout: .seconds(3)) { model.selected?.view.count == 0 }
         #expect(model.views.first?.count == 0)
         #expect(model.selected?.tasks.isEmpty == true)
         #expect(feed.revision == 1)
