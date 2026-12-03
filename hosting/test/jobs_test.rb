@@ -16,42 +16,38 @@ class JobsTest < Minitest::Test
     assert_equal [["app-#{deploy["app"]["app_id"]}", { "leverage" => "warm" }, "1"]], @w.functions.async
   end
 
-  # Gate 1 (H1): the budget's stop at all of the month spent withdraws
-  # every site from the edge, so CloudFront's cache serves none, and sets
-  # the router's and the control API's reserved concurrency to 0. Nothing
-  # is published again until the owner removes the stop.
-  def test_the_budget_stop_stops_the_edge_and_the_public_functions
+  # Gate 1 (HA-13, HA-21): at the $800 bar the budget's stop is "Stop new
+  # apps only". It records the stop and nothing else: live apps keep
+  # serving, the edge keeps every shared site, no function is throttled,
+  # and Share still publishes. The control API refuses new apps and new
+  # deploys while the record is there (control_api_test.rb).
+  def test_the_budget_stop_records_the_stop_and_leaves_live_apps_serving
     deploy = @w.deploy!(manifest: { "stack" => "static_site" })
     share = ->(on) { @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => on }) }
     share.call(true)
-    refute_empty @w.edge.entries
+    name = deploy["app"]["name"]
+    assert_equal [name], @w.edge.entries.keys
     concurrency = Fakes::Concurrency.new
     @w.deps.functions = concurrency
-    names = %w[leverage-hosting-router leverage-hosting-control]
 
-    assert_equal names, @jobs.budget_stop(names)
-    assert_equal({ "leverage-hosting-router" => 0, "leverage-hosting-control" => 0 }, concurrency.reserved)
+    assert_equal true, @jobs.budget_stop
+    assert @w.store.new_apps_stopped?
+    assert_empty concurrency.reserved, "no function is throttled"
+    assert_equal [name], @w.edge.entries.keys, "the shared site stays at the edge"
+    assert_equal({ "event" => "budget_stop" }, @w.lines.last)
+
+    @jobs.figures
+    assert_equal [name], @w.edge.entries.keys, "the hourly mend keeps it"
+    assert_equal 200, share.call(false).first
     assert_empty @w.edge.entries
-    assert_equal({ "event" => "budget_stop", "functions" => names, "failed" => [] }, @w.lines.last)
-
-    share.call(false)
-    share.call(true)
-    @jobs.figures
-    assert_empty @w.edge.entries, "nothing is published while the stop holds"
-
-    @w.kv.delete(:records, { "pk" => "STOP", "sk" => "STOP" })
-    @jobs.figures
-    assert_equal [deploy["app"]["name"]], @w.edge.entries.keys, "the next figures publish again"
+    assert_equal 200, share.call(true).first
+    assert_equal [name], @w.edge.entries.keys, "Share still publishes while the stop holds"
   end
 
-  def test_each_step_of_the_budget_stop_runs_when_one_fails
-    @w.edge.down = true
-    concurrency = Fakes::Concurrency.new
-    @w.deps.functions = concurrency
-    error = assert_raises(RuntimeError) { @jobs.budget_stop(%w[leverage-hosting-router leverage-hosting-control]) }
-    assert_match(/failed at edge/, error.message)
-    assert @w.store.stopped?
-    assert_equal({ "leverage-hosting-router" => 0, "leverage-hosting-control" => 0 }, concurrency.reserved)
+  def test_the_budget_stop_can_run_twice
+    assert_equal true, @jobs.budget_stop
+    assert_equal true, @jobs.budget_stop
+    assert @w.store.new_apps_stopped?
   end
 
   def test_salts_cover_this_week_and_the_next_and_expire

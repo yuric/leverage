@@ -155,6 +155,25 @@ Every page uses `Referrer-Policy: same-origin`, so a browser posts its
 forms with a verifiable Origin for Rails' CSRF check and sends no referrer
 to other origins.
 
+Hosted apps share the registrable domain, so a browser sends the session
+cookie on a request an app's page starts (ADR 0030). Every route that can
+change state is therefore one of four kinds, listed in
+`test/integration/cross_site_request_test.rb`, which fails on a route it
+does not list:
+
+- a browser form or the admin page, on the session cookie, which needs
+  Rails' authenticity token and a matching Origin;
+- a Mac call, authenticated only by a native session's bearer token in the
+  Authorization header, which a cross-site form cannot set; the cookie is
+  never read, and a JSON body or a `_method` override with `.json` still
+  needs the bearer;
+- Stripe's webhook, on its signature;
+- the hosting service's calls, on their signed AWS identity header.
+
+The session cookie (`__Host-leverage_browser` in production) is host-only,
+`Secure` in production, `HttpOnly` and `SameSite=Lax`. Lax does not stop a
+same-site request, which is why the token and the Origin check apply.
+
 A changed email stays verified. The mail worker delivers a notice to the
 former address. When a Stripe Customer email update is pending, Retry on
 the profile, save the profile again, or run `bin/rails accounts:sync_stripe_emails`

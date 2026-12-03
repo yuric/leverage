@@ -26,7 +26,7 @@ Python 3.
 | `leverage-hosting-database` | [Database](database.yaml) | Apps | The shared Aurora PostgreSQL Serverless v2 cluster, at most 2 ACU, its parameter group and its administrator secret. |
 | `leverage-hosting-receipt-key-N` | [Receipt key](receipt-key.yaml) | Apps | One P-256 receipt key per stack, `hosting-p256-N`. |
 | `leverage-hosting-service` | [Service](service.yaml) | Apps | The hosting functions, their function URLs and schedules, CloudFront and the optional DNS alias. |
-| `leverage-hosting-alarms` | [Alarms](alarms.yaml) | Apps | The monthly cost budget, the alarm topic, the key it is encrypted with, and the alarms. |
+| `leverage-hosting-alarms` | [Alarms](alarms.yaml) | Apps | The stop budget at the $800 bar, the 19 spend alerts and their topic, the alarm topic, the key both are encrypted with, and the alarms. |
 
 Stacks in the apps account read each other through exports named
 `LeverageHosting…`. Role, table, bucket, secret and cluster names are
@@ -124,7 +124,12 @@ fixed, so the roles stack can name them before they exist.
     `AppsSecurityGroupId` from the network stack's outputs. This attaches
     the placement guard. Run step 7 of [the spike](#the-spike-as-an-operator-checklist)
     against it before the first app.
-13. Deploy the alarms stack and confirm the subscription email. Then set
+13. Deploy the alarms stack with `--capabilities CAPABILITY_AUTO_EXPAND`
+    (its `Fn::ForEach` makes one subscription per `AlertEmails` address),
+    with `AlertEmails` and, when the owner's SMS forwarder runs,
+    `SmsForwarderUrl` ([The alerts](#the-alerts)). Every recipient
+    confirms the subscription email, and the forwarder its first message.
+    Then set
     one alarm to `ALARM` with `aws cloudwatch set-alarm-state` and check
     that its email arrives, which proves CloudWatch can use the topic's
     key; the next evaluation sets it back.
@@ -224,8 +229,8 @@ refuses a `FirewallConfig` that sets the default and the stack rolls back
   sends no answer CloudFront may keep: `no-store`, or `private` for a
   shared app's own caching. The cache key holds no cookie, which is why a
   router answer must never be kept. Every function that writes a name
-  entry updates the store (the control, jobs, deploy and budget stop roles
-  hold `leverage-hosting-edge-writes`), and the hourly figures reconcile
+  entry updates the store (the control, jobs and deploy roles hold
+  `leverage-hosting-edge-writes`), and the hourly figures reconcile
   it. `infra/hosted-apps/test_viewer_function.mjs` runs the viewer
   function's code with Node; CI runs it in the accounts job.
 - The edge store can keep a site that is no longer shared until the
@@ -295,7 +300,8 @@ stop unless the profile is in that account.
   groups' rules, the DNS Firewall's association, rules and fail-closed
   setting, the cluster's capacity (at most 2 ACU), Data API, roles and
   extensions, a monthly budget equal to the alarms stack's
-  `MonthlyBudget` parameter, the router's and the
+  `MonthlyBudget` parameter whose one notification is at all of it spent,
+  the owner's 19 spend alerts and no other, the router's and the
   control API's reserved concurrency, the control role's lack of database
   and app rights, the site unpacker role's actions, the receipt keys'
   spec, state, signing deny, `leverage:key-id` tag and alias, and the app
@@ -326,56 +332,108 @@ then one every $40 through $780, then one at $800, 19 in all, and none
 beyond $800 ("You can start emailing me at 100 and then email me at every
 additional $40 after 100 ... until 800.").
 
-Open risk, recorded and not closed: nothing in the product caps what live
-apps cost, and AWS Budgets reads spend hours late, so a flood can pass the
-bar before any alert or refusal. No figure in this guide is a maximum.
+**No alert fires beyond $800.** Past the bar, live apps keep serving and
+billing, and nothing in the product stops them: there is no product
+ceiling on spend. This is the open exposure the owner accepted with "Stop
+new apps only". AWS Budgets also reads spend hours late, so a flood can
+pass the bar before any alert or refusal. No figure in this guide is a
+maximum.
 
-Still to rework, in a later deploy pull request. Everything below this
-paragraph, and the places it names, still describes the stop built today,
-which takes every app offline at the bar and emails at 50, 80 and 100
-percent of the budget:
+### The alerts
 
-- the rest of this section, including its restore commands;
-- `alarms.yaml`: the percentage thresholds, the subscription of the stop
-  topic, the `leverage-hosting-budget-stopped` and `-stop-errors` alarms and
-  their descriptions, and the `MonthlyBudget` description;
-- spike item 17 and the Costs paragraph below;
-- ADR 0030's text on the budget stop and
-  [IMPLEMENTATION.md](../../docs/IMPLEMENTATION.md#in-flight), gate 1.
+The alarms stack's four budgets `leverage-hosting-alerts-1` to `-4` hold
+the 19 alerts, five to a budget at most, as AWS Budgets' FAQ allows. Each
+is actual spend over a dollar figure, and each publishes to the topic
+`leverage-hosting-spend-alerts`, encrypted with the alarm topic's key.
+The topic reaches:
+
+- by email, every address in the stack's `AlertEmails` parameter, comma
+  separated; each must confirm its subscription;
+- by SMS, through the owner's forwarder, when `SmsForwarderUrl` is set:
+  an HTTPS address that receives each SNS message, confirms its
+  subscription by fetching the `SubscribeURL` of the first message, and
+  texts the alert to the numbers it holds. The forwarder is the owner's
+  and is not in this repository; neither are the numbers or the addresses.
+  It should check each message's SNS signature before it texts.
+
+### The stop
 
 At all of the month's budget spent, the budget `leverage-hosting-monthly`
-publishes to the service stack's topic `leverage-hosting-budget-stop`, as
-well as emailing. Its function `leverage-hosting-budget-stop`:
+(`MonthlyBudget`, $800) publishes to the service stack's topic
+`leverage-hosting-budget-stop`, and only there. Its function
+`leverage-hosting-budget-stop` writes the stop record (`pk` and `sk` both
+`STOP`) in `leverage-hosting-records`, and does nothing else. While the
+record is there the control API refuses `403 budget_reached`:
 
-1. writes the stop record (`pk` and `sk` both `STOP`) in
-   `leverage-hosting-records`, so no site is published while it is there;
-2. withdraws every name from the edge store, so CloudFront's cache serves
-   no site;
-3. sets the reserved concurrency of `leverage-hosting-router` and
-   `leverage-hosting-control` to 0, so no visit and no Mac call runs.
+- every push grant, for a new app and for a redeploy of an app already
+  there alike, so no app is made and no place taken;
+- every deploy not yet started, even under a grant issued before the stop.
 
-Each step runs even when one before it failed. The alarm
-`leverage-hosting-budget-stopped` emails when it runs, and
-`leverage-hosting-budget-stop-errors` when a step failed; then do that
-step by hand. AWS Budgets reads spend a few times a day, so the stop comes
-after the budget is passed, possibly by many hours.
+A deploy already started runs to its end. Everything else goes on: live
+apps serve, the edge keeps the shared static sites, and Share, Remove app,
+reads and the admin page work. On the Mac, a refused grant stops the
+deploy action before Start action; a refused start reports the deploy
+failed.
 
-To restore, once the cause is understood and the budget raised or the
-month over:
+The alarm `leverage-hosting-budget-stopped` emails `AlarmEmail` when the
+stop runs, and `leverage-hosting-budget-stop-errors` when it failed; then
+write the record by hand:
 
 ```bash
-aws lambda put-function-concurrency --function-name leverage-hosting-router \
-  --reserved-concurrent-executions 50   # the service stack's RouterConcurrency
-aws lambda put-function-concurrency --function-name leverage-hosting-control \
-  --reserved-concurrent-executions 10   # the service stack's ControlConcurrency
-aws dynamodb delete-item --table-name leverage-hosting-records \
-  --key '{"pk": {"S": "STOP"}, "sk": {"S": "STOP"}}'
-aws lambda invoke --function-name leverage-hosting-figures figures-out.json
+aws dynamodb put-item --table-name leverage-hosting-records \
+  --item '{"pk": {"S": "STOP"}, "sk": {"S": "STOP"}, "stopped": {"BOOL": true}}'
 ```
 
-The last line runs the hourly figures now, which publish the shared static
-sites again. A service stack update does not restore the concurrency:
-CloudFormation does not see the change the stop made.
+The record stays until the owner removes it, also into a new month. To
+let new apps and deploys through again, once the cause is understood and
+the bar raised or the month over:
+
+```bash
+aws dynamodb delete-item --table-name leverage-hosting-records \
+  --key '{"pk": {"S": "STOP"}, "sk": {"S": "STOP"}}'
+```
+
+### When spend passes $800
+
+Not yet rehearsed. The stop refuses only new apps and deploys, so spend
+past the bar is ended by hand:
+
+1. Who is told: every `AlertEmails` address and the forwarder's numbers
+   get the $800 alert; `AlarmEmail` gets `leverage-hosting-budget-stopped`.
+   No later alert comes, so the owner watches Cost Explorer from then on.
+   The owner decides each step below.
+2. Find what spends: Cost Explorer by service for the apps account, the
+   alarms `leverage-hosting-waf-rate-blocks`,
+   `leverage-hosting-router-throttles` and
+   `leverage-hosting-cluster-awake-3h`, and the admin page's views and
+   wake-ups per app.
+3. Switch off the app that spends: Make private or Take down on its page
+   in the admin page (AD-7). Make private sends visitors to the gate and
+   takes a shared static site off the edge.
+4. If one app is not the cause, or it does not stop, switch off every
+   app's traffic through the router:
+
+   ```bash
+   aws lambda put-function-concurrency --function-name leverage-hosting-router \
+     --reserved-concurrent-executions 0
+   ```
+
+   and, for shared static sites, which CloudFront serves from the bucket
+   without the router, disable the distribution (the service stack's
+   `DistributionId`): `aws cloudfront get-distribution-config`, set
+   `Enabled` to false in the `DistributionConfig` it prints, and
+   `aws cloudfront update-distribution` with that file and its `ETag` as
+   `--if-match`. Every app is then offline.
+5. To restore, enable the distribution again the same way and set the
+   router back to the service stack's `RouterConcurrency` (50 by default):
+
+   ```bash
+   aws lambda put-function-concurrency --function-name leverage-hosting-router \
+     --reserved-concurrent-executions 50
+   ```
+
+   A service stack update does not restore the concurrency: CloudFormation
+   does not see a change made by hand.
 
 ## The spike, as an operator checklist
 
@@ -430,11 +488,17 @@ otherwise the runtime is reconsidered.
   viewer function.
 - [ ] 16. The WAF rule blocks an address past `WafRateLimit` requests in 5
   minutes. Record how soon.
-- [ ] 17. The budget stop: invoke `leverage-hosting-budget-stop` with a
-  test event. Pass: the stop record exists, the edge store is empty, both
-  functions are at 0 and the alarm emails; then restore as in
-  [Budget stop](#budget-stop). Whether AWS Budgets' message reaches the
-  topic is shown only by a real breach.
+- [ ] 17. The budget stop, "Stop new apps only": invoke
+  `leverage-hosting-budget-stop` with a test event. Pass: the stop record
+  exists and the alarm emails; a push grant for a new task and one for a
+  live app's redeploy are refused `403 budget_reached`; a live app still
+  answers, a shared static site still comes from the cache, the router's
+  and the control API's reserved concurrency are unchanged, and Share and
+  Remove app still work. Then remove the record as in
+  [The stop](#the-stop) and check that a grant is issued again. Publish one
+  test message to `leverage-hosting-spend-alerts` and check that every
+  `AlertEmails` address and the SMS forwarder receive it. Whether AWS
+  Budgets' own messages reach both topics is shown only by real spend.
 
 ## Costs
 
@@ -444,12 +508,11 @@ These stacks add the WAF's $6 a month and its $0.60 per million
 requests. The database: the cluster is capped at 2 ACU (`MaxCapacity` of
 the database stack) until the spike measures real use, which bounds a
 month awake at about 2 × $0.12 × 730 = $175; the alarm
-`leverage-hosting-cluster-awake-3h` fires after 3 hours awake. The budget
-`leverage-hosting-monthly` emails `AlarmEmail`, as built today, at 50, 80
-and 100 percent of $800 spent (`MonthlyBudget`, the owner's bar of
-2026-12-02) and when the month is forecast to pass it, and at 100 percent
-runs the [budget stop](#budget-stop), which the owner's decision replaces
-(see Still to rework there).
+`leverage-hosting-cluster-awake-3h` fires after 3 hours awake. The
+[alerts](#the-alerts) go out at $100, every $40 through $780 and at $800,
+and none beyond; at $800 (`MonthlyBudget`, the owner's bar of
+2026-12-02) the [stop](#the-stop) refuses new apps and new deploys, and
+live apps keep serving and billing.
 
 Traffic out is not bounded by these. With the WAF rule at 1,000 requests
 in 5 minutes, one address can fetch the largest static file, 4 MB, about
@@ -458,12 +521,12 @@ CloudFront's $0.085 a GB, and about $6 an hour through the router's 6 MB
 answers. Addresses add up. The router path tops out near its 50
 concurrent answers of at most 6 MB: about 1 TB an hour (about $90 an
 hour) if each answer takes a second, and more if answers are quicker. The
-cached path has no ceiling of ours. The budget stop built today ends both, but only once AWS Budgets has read
-the spend, which can be hours, up to about a day, after the budget is passed:
-a flood from many addresses can cost hundreds of dollars or more before
-it. Under the owner's "Stop new apps only", live apps keep serving, so
-the later stop would not end such a flood either, and these figures are
-not a maximum.
+cached path has no ceiling of ours. The budget stop ends neither: under
+the owner's "Stop new apps only", live apps keep serving past the bar, so
+such a flood runs until someone acts as in
+[When spend passes $800](#when-spend-passes-800), and AWS Budgets reads
+the spend hours, up to about a day, late. These figures are not a
+maximum.
 
 ## Unverified
 

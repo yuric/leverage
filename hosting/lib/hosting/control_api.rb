@@ -106,6 +106,7 @@ module Hosting
       digest = Check.digest(fields, "image_digest")
       entry = Check.catalog_entry(fields["catalog_entry"])
       manifest = Check.manifest(fields["manifest"])
+      refuse_past_the_bar!
 
       app = @store.app_for_task(account_id, workspace_id, task_id)
       new_app = app.nil?
@@ -138,6 +139,13 @@ module Hosting
         "credentials" => { "username" => credentials[:username], "password" => credentials[:password] },
         "issued_at" => grant["issued_at"], "expires_at" => grant["expires_at"]
       ))
+    end
+
+    # HA-13, HA-21: at the $800 bar the budget's stop holds, and new apps
+    # and new deploys, a redeploy of a live app among them, are refused
+    # until the owner removes it. Live apps keep serving.
+    def refuse_past_the_bar!
+      raise Error.new(403, "budget_reached") if @store.new_apps_stopped?
     end
 
     def check_binding!(app, action_id)
@@ -201,6 +209,7 @@ module Hosting
       raise Error.new(409, "app_removed") if %w[removing removed].include?(app["state"])
       raise Error.new(409, "grant_superseded") unless app["latest_grant_id"] == grant_id
       raise Error.new(409, "grant_expired") if @deps.now > Time.iso8601(grant["expires_at"])
+      refuse_past_the_bar!
       raise Error.new(409, "image_not_found") unless @deps.registry.image(app["app_id"], digest)
 
       now = Time3339.format(@deps.now)
