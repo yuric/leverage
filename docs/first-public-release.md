@@ -2,17 +2,18 @@
 
 Product requirements · November 29, 2026 · Implementation in progress
 
-## Download-only beta
+## Beta download and public signup
 
 The website offers the Mac installer when an individually tagged beta has been
 notarized, tested on a separate Apple Silicon Mac, published as a GitHub prerelease and verified by
 an anonymous download. Its installation rehearsal ends at the hosted
-sign-in screen on CAIO. The account and board acceptance tests below apply
-when public signup opens.
-The beta site has no Sign up button. Hosted signup and the first-user
-invitation have separate release gates.
+sign-in screen on CAIO. The marketing homepage offers **Sign up** at both
+`ageoflever.com` and `www.ageoflever.com`, independently of the release-gated
+Mac download and beta access request. Signup opens
+`https://accounts.ageoflever.com/signup`. The first-user invitation still has
+its own release gate.
 
-### TODO before opening public signup
+### TODO before inviting a first public user
 
 The [Privacy](../marketing-page/privacy.html) and
 [Terms](../marketing-page/terms.html) pages exist as drafts awaiting the
@@ -35,10 +36,10 @@ A first-time visitor goes to ageoflever.com, downloads Leverage in one click, cr
 
 | Entry point | Required behavior |
 | --- | --- |
-| Sticky header | Show **Download for Mac (Apple Silicon)** and **Sign up** together. Keep both reachable while scrolling, on a narrow screen, with keyboard navigation and at increased text size. Preserve access to the existing navigation and visible keyboard focus. |
+| Sticky header | Show **Download for Mac (Apple Silicon)** when a release is approved and **Sign up** together. Keep signup reachable while scrolling, on a narrow screen, with keyboard navigation and at increased text size. Preserve access to the existing navigation and visible keyboard focus. |
 | Below the Leverage screenshot | Repeat **Download for Mac (Apple Silicon)** immediately below the preview. Both Download buttons fetch the same file directly, including for signed-out visitors. |
 | Before download | Show Apple Silicon, the exact macOS and Docker Desktop versions tested for this release, and internet access for setup. Link to short install instructions. Before the rehearsal, confirm the intended first user’s Mac matches the test configuration. Expand the compatibility claim only as additional combinations pass. On Intel, Windows or mobile, keep requirements and signup readable. |
-| Website signup | **Sign up** on either marketing hostname opens the registration form at `https://accounts.ageoflever.com/signup`. After verification, sign in to the hosted account page, which confirms the signed-in address and offers the download once released. Refreshing it preserves a valid browser session. |
+| Website signup | **Sign up** in the header and main content on either marketing hostname opens the registration form at `https://accounts.ageoflever.com/signup`, whether or not a Mac download is available. After verification, sign in to the hosted account page, which confirms the signed-in address and offers the download once released, or the existing beta request as a next step while unavailable. Refreshing it preserves a valid browser session. |
 | Mac first launch | Sign in with the same verified email and password inside Leverage. **Sign up** and **Forgot password** open the hosted forms in the system browser. After verification or recovery, return to the Mac app and sign in. A canceled attempt can be retried. |
 | Help | From install instructions and first-run errors, offer setup help and a working support route. Use the repository’s issue tracker for ordinary problems and private reporting for security issues. Tell users which app/macOS/Docker versions to include and to omit credentials, codes and personal workspace content. |
 

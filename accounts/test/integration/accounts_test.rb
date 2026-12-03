@@ -200,9 +200,11 @@ class AccountsTest < ActionDispatch::IntegrationTest
     previous = ENV.delete("LEVERAGE_PUBLIC_DOWNLOAD_ENABLED")
     get "/account"
     assert_select "a", text: "Download for Mac (Apple Silicon)", count: 0
+    assert_select "a[href=?]", "https://ageoflever.com/#beta-request", text: "Request beta access while the Mac download is unavailable"
     ENV["LEVERAGE_PUBLIC_DOWNLOAD_ENABLED"] = "true"
     get "/account"
     assert_select "a[href=?]", "https://ageoflever.com/download/mac", text: "Download for Mac (Apple Silicon)"
+    assert_select "a[href=?]", "https://ageoflever.com/#beta-request", count: 0
     assert_select "a[href^=?]", "https://ageoflever.com/", text: /requirements/i
   ensure
     ENV["LEVERAGE_PUBLIC_DOWNLOAD_ENABLED"] = previous
