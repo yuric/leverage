@@ -29,7 +29,7 @@ subprocess.run(["shasum", "-a", "256", matches[0]], check=True)
 MOUNT
   echo "signed_source=$(plutil -extract LVRehearsalSource raw "$app/Contents/Info.plist")"
   echo "observer_source=$(git -C "$source_dir" rev-parse HEAD)"
-  shasum -a 256 "$source_dir"/{ObserveWindow.swift,check-app.sh}
+  shasum -a 256 "$source_dir"/{ObserveWindow.swift,check-app.sh,run-observed-app.py}
   codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^(Identifier|CodeDirectory|CDHash)='
 } > "$run/provenance"
 mkdir "$run"/{home,tmp,support,inputs,tools}
@@ -40,25 +40,13 @@ start=$SECONDS
 env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$run/home" CFFIXED_USER_HOME="$run/home" TMPDIR="$run/tmp" LANG=en_US.UTF-8 \
   LEVERAGE_SUPPORT_DIR="$run/support" LEVERAGE_TOOL_DIR="$run/tools" LEVERAGE_NOTIFICATIONS=off LEVERAGE_TOKEN_STORE=memory \
   LEVERAGE_PRIVATE_AX_REQUIRED=1 LEVERAGE_PRIVATE_REHEARSAL_INPUTS="$run/inputs" \
-  "$app/Contents/MacOS/LeverageApp" > "$run/private.log" 2>&1 &
-child=$!
-# The checkout's observer can wait for startup and cleanup, but a stuck
-# app must not keep this developer check alive indefinitely.
-python3 -I - "$child" "$run" <<'DEADLINE' &
-import os, signal, sys, time
-from pathlib import Path
-pid = int(sys.argv[1])
-time.sleep(720)
-Path(sys.argv[2], "deadline").write_text("Private app deadline reached. Session revocation unconfirmed.\n")
-for sig in (signal.SIGTERM, signal.SIGKILL):
-    try:
-        os.kill(pid, sig)
-    except ProcessLookupError:
-        break
-    time.sleep(5)
-DEADLINE
-watchdog=$!
-trap 'kill "$watchdog" 2>/dev/null || true' EXIT
+  /usr/bin/python3 -I "$source_dir/run-observed-app.py" "$app/Contents/MacOS/LeverageApp" "$run" > "$run/private.log" 2>&1 &
+supervisor=$!
+while [[ ! -s "$run/app-pid" ]] && kill -0 "$supervisor" 2>/dev/null && [[ $((SECONDS-start)) -lt 15 ]]; do
+  sleep 0.1
+done
+if [[ ! -s "$run/app-pid" ]]; then wait "$supervisor" || true; exit 1; fi
+child=$(cat "$run/app-pid")
 observe() {
   local phase=$1 ready=$2 done=$3
   while kill -0 "$child" 2>/dev/null && [[ ! -f "$run/inputs/$ready" && $((SECONDS-start)) -lt 650 ]]; do sleep 1; done
@@ -76,7 +64,7 @@ observe() {
 }
 result=0
 observe form form-ready form-observed && observe board ready observed || result=1
-wait "$child" || result=1
+wait "$supervisor" || result=1
 [[ ! -e "$run/deadline" ]] || result=1
 grep -E '^PRIVATE_GUEST|^LEVERAGE_PROBE_(OK|TIMING|DENIED|HOSTED)|^Private app check failed' "$run/private.log" > "$run/board-receipt" || result=1
 printf 'debug_process_through_shutdown_seconds=%s\n' "$((SECONDS-start))" >> "$run/board-receipt"
