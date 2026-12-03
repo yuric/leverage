@@ -1,41 +1,57 @@
 #!/usr/bin/env python3
-"""Write a CycloneDX 1.5 software bill of materials from the pinned files.
+"""Write a CycloneDX 1.5 software bill of materials for the Mac installer.
 
-The SBOM lists what the repository pins and nothing else: every gem in
-api/, accounts/ and hosting/ Gemfile.lock (with its SHA-256 from the lock's
-CHECKSUMS section), every container image a Dockerfile or compose file
-names by digest, and the Sparkle revision pinned in mac/Package.swift.
-It reads files only: no network, no package manager, no build. It does not
-see anything a build pulls in without a pin (system packages the images
-install, the Swift toolchain, SwiftPM packages other than Sparkle), and it
-says nothing about how the release was built (see docs/DEPLOY.md).
+The SBOM lists what the disk image ships or is built from, as pinned in the
+repository: the gems in api/Gemfile.lock (the API image the app bundles),
+the container images api/Dockerfile and compose.yaml name by digest (the
+base image, and the PostgreSQL image the bundled compose file starts), and
+the Sparkle revision pinned in mac/Package.swift. The hosted accounts and
+hosting services and the test compose files are not part of the installer
+and are left out. It reads files only: no network, no package manager, no
+build. It does not see what a build pulls in without a pin (system packages
+the image installs, the Swift toolchain, SwiftPM packages other than
+Sparkle), and it says nothing about how the release was built (see
+docs/DEPLOY.md).
 
-The output is sorted and carries no timestamp unless --timestamp is given,
-so two runs on the same files match byte for byte.
+With --from-commit it reads those files from `git archive` of that commit,
+so the working directory and ignored files cannot change the result. The
+output is sorted and carries no timestamp unless --timestamp is given, so
+two runs on the same files match byte for byte.
 
-Usage: python3 -I scripts/make_sbom.py [--root DIR] [--output FILE]
-           [--version V] [--commit SHA] [--timestamp ISO8601]
+Usage: python3 -I scripts/make_sbom.py [--root DIR] [--from-commit SHA]
+           [--output FILE] [--version V] [--commit SHA] [--timestamp ISO8601]
        python3 -I scripts/make_sbom.py --check FILE   (same options)
-Standard library only. Without --output the SBOM goes to standard output;
-with it, the file's SHA-256 is printed. --check exits 1 when FILE differs
-from what the files now produce. Exits 2 on a missing pinned file.
+Standard library and git (for --from-commit) only. Without --output the SBOM
+goes to standard output; with it, the file is written whole or not at all
+and its SHA-256 is printed. --check compares bytes and exits 1 on any
+difference. Exits 2 on a missing pinned file or a Sparkle pin that is not
+exactly one.
 """
 
 import argparse
 import hashlib
+import io
 import json
+import os
 import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 import uuid
 from pathlib import Path
 
-LOCKS = ("api/Gemfile.lock", "accounts/Gemfile.lock", "hosting/Gemfile.lock")
+LOCKS = ("api/Gemfile.lock",)
+IMAGE_FILES = ("api/Dockerfile", "compose.yaml")
 PACKAGE_SWIFT = "mac/Package.swift"
-SKIP_DIRS = {".git", ".build", ".claude", "node_modules", "dist", "vendor", "tmp"}
+SPARKLE_PATH = "sparkle-project/sparkle"
+SCOPE = ("What the Mac installer ships or builds from. The hosted accounts and hosting services "
+         "and the test compose files are not included.")
 CHECKSUM = re.compile(r"^  (\S+) \(([^)]+)\) sha256=([0-9a-f]{64})$")
 SPEC = re.compile(r"^    (\S+) \(([^)]+)\)$")
-IMAGE = re.compile(r"(?<![\w./-])((?:[a-z0-9.-]+/)*[a-z0-9._-]+)(?::([\w.-]+))?@sha256:([0-9a-f]{64})")
-SPARKLE = re.compile(r'\.package\(url:\s*"([^"]+)",\s*revision:\s*"([0-9a-f]{40})"\)\s*//\s*(\S+)')
+FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+\S+)?\s*(?:#.*)?$", re.IGNORECASE)
+IMAGE_KEY = re.compile(r"^\s*image:\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s#]+))\s*(?:#.*)?$")
+PACKAGE = re.compile(r'\.package\(url:\s*"([^"]+)",\s*revision:\s*"([0-9a-f]{40})"\)\s*//\s*(\S+)')
 
 
 class SbomError(Exception):
@@ -87,38 +103,55 @@ def gems(root, lock):
     return components
 
 
+def image_operand(file, line):
+    if file.endswith("Dockerfile"):
+        match = FROM.match(line)
+        return match[1] if match else None
+    match = IMAGE_KEY.match(line)
+    return (match[1] or match[2] or match[3]) if match else None
+
+
+def split_image(operand):
+    """(repository, tag, digest) of a reference that carries a digest, else None."""
+    reference, at, digest = operand.partition("@sha256:")
+    if not at or not re.fullmatch(r"[0-9a-f]{64}", digest) or "$" in reference:
+        return None
+    name, _, last = reference.rpartition("/")
+    base, colon, tag = last.partition(":")
+    repository = f"{name}/{base}" if name else base
+    return repository, (tag if colon else ""), digest
+
+
 def images(root):
-    """Container images named with a digest, one component per image and digest."""
+    """Container images named with a digest, one component per repository and digest."""
     found = {}
-    for path in sorted(root.rglob("*")):
-        relative = path.relative_to(root)
-        if SKIP_DIRS & set(relative.parts) or not path.is_file():
-            continue
-        if path.name != "Dockerfile" and not re.fullmatch(r"compose[\w.-]*\.ya?ml", path.name):
-            continue
-        for line in read(root, relative.as_posix()).splitlines():
-            stripped = line.strip()
-            if not (stripped.startswith("FROM ") or stripped.startswith("image:")):
-                continue
-            match = IMAGE.search(stripped)
-            if match:
-                key = (match[1], match[2] or "", match[3])
-                found.setdefault(key, set()).add(relative.as_posix())
+    for file in IMAGE_FILES:
+        for line in read(root, file).splitlines():
+            operand = image_operand(file, line)
+            parts = split_image(operand) if operand else None
+            if parts:
+                repository, tag, digest = parts
+                entry = found.setdefault((repository, digest), {"tags": set(), "files": set()})
+                if tag:
+                    entry["tags"].add(tag)
+                entry["files"].add(file)
     components = []
-    for (image, tag, digest), files in sorted(found.items()):
-        purl = f"pkg:oci/{image.rsplit('/', 1)[-1]}@sha256%3A{digest}?repository_url={image}"
-        if tag:
-            purl += f"&tag={tag}"
+    for (repository, digest), entry in sorted(found.items()):
+        tags = sorted(entry["tags"])
+        purl = f"pkg:oci/{repository.rsplit('/', 1)[-1]}@sha256%3A{digest}?repository_url={repository}"
+        if tags:
+            purl += f"&tag={tags[0]}"
         components.append({
-            "bom-ref": f"image:{image}@sha256:{digest}",
+            "bom-ref": f"image:{repository}@sha256:{digest}",
             "type": "container",
-            "name": image,
-            "version": tag or f"sha256:{digest}",
+            "name": repository,
+            "version": tags[0] if tags else f"sha256:{digest}",
             "purl": purl,
             "hashes": [{"alg": "SHA-256", "content": digest}],
             "properties": [
                 {"name": "leverage:digest-kind", "value": "image manifest digest"},
-                {"name": "leverage:files", "value": ",".join(sorted(files))},
+                {"name": "leverage:files", "value": ",".join(sorted(entry["files"]))},
+                {"name": "leverage:tags", "value": ",".join(tags)},
             ],
         })
     if not components:
@@ -127,11 +160,16 @@ def images(root):
 
 
 def sparkle(root):
-    match = SPARKLE.search(read(root, PACKAGE_SWIFT))
-    if not match:
-        raise SbomError(f"{PACKAGE_SWIFT} does not pin Sparkle by revision")
-    url, revision, version = match.groups()
-    path = re.sub(r"^https://github\.com/", "", url).removesuffix(".git")
+    active = "\n".join(line for line in read(root, PACKAGE_SWIFT).splitlines()
+                       if not line.lstrip().startswith("//"))
+    pins = []
+    for url, revision, version in PACKAGE.findall(active):
+        path = re.sub(r"^https://github\.com/", "", url).removesuffix(".git")
+        if path.lower() == SPARKLE_PATH:
+            pins.append((url, path, revision, version))
+    if len(pins) != 1:
+        raise SbomError(f"{PACKAGE_SWIFT} must pin Sparkle by revision exactly once, found {len(pins)}")
+    url, path, revision, version = pins[0]
     return {
         "bom-ref": f"swiftpm:{path}@{revision}",
         "type": "library",
@@ -146,6 +184,26 @@ def sparkle(root):
     }
 
 
+def archived(repo, commit):
+    """The pinned files of one commit, extracted from `git archive` into a folder."""
+    paths = [*LOCKS, *IMAGE_FILES, PACKAGE_SWIFT]
+    result = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit, *paths],
+                            capture_output=True)
+    if result.returncode:
+        raise SbomError(f"git archive {commit} failed: {result.stderr.decode(errors='replace').strip()}")
+    folder = tempfile.TemporaryDirectory()
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as tar:
+        for member in tar.getmembers():
+            if member.isdir():
+                continue
+            if not member.isfile() or member.name not in paths:
+                raise SbomError(f"unexpected entry in the archive: {member.name}")
+            target = Path(folder.name) / member.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(tar.extractfile(member).read())
+    return folder
+
+
 def build(root, version=None, commit=None, timestamp=None):
     components = []
     for lock in LOCKS:
@@ -153,12 +211,15 @@ def build(root, version=None, commit=None, timestamp=None):
     components += images(root)
     components.append(sparkle(root))
     components.sort(key=lambda component: component["bom-ref"])
+    refs = [component["bom-ref"] for component in components]
+    if len(refs) != len(set(refs)):
+        raise SbomError("two components share a bom-ref")
     subject = {"bom-ref": "leverage", "type": "application", "name": "Leverage"}
     if version:
         subject["version"] = version
     if commit:
         subject["properties"] = [{"name": "leverage:source-commit", "value": commit}]
-    metadata = {"component": subject}
+    metadata = {"component": subject, "properties": [{"name": "leverage:scope", "value": SCOPE}]}
     if timestamp:
         metadata["timestamp"] = timestamp
     document = {
@@ -173,9 +234,23 @@ def build(root, version=None, commit=None, timestamp=None):
     return json.dumps(document, indent=2, sort_keys=True) + "\n"
 
 
+def write_whole(path, data):
+    """Write the bytes beside the target and rename them into place."""
+    path = Path(path)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+    parser.add_argument("--from-commit", metavar="SHA")
     parser.add_argument("--output")
     parser.add_argument("--check", metavar="FILE")
     parser.add_argument("--version")
@@ -183,25 +258,31 @@ def main(argv=None):
     parser.add_argument("--timestamp")
     args = parser.parse_args(argv)
     try:
-        text = build(Path(args.root), args.version, args.commit, args.timestamp)
+        if args.from_commit:
+            folder = archived(args.root, args.from_commit)
+            with folder:
+                text = build(Path(folder.name), args.version, args.commit or args.from_commit, args.timestamp)
+        else:
+            text = build(Path(args.root), args.version, args.commit, args.timestamp)
     except SbomError as error:
         print(f"make_sbom: {error}", file=sys.stderr)
         return 2
+    data = text.encode("utf-8")
     if args.check:
         try:
-            current = Path(args.check).read_text(encoding="utf-8")
+            current = Path(args.check).read_bytes()
         except OSError as error:
             print(f"make_sbom: cannot read {args.check}: {error.strerror}", file=sys.stderr)
             return 2
-        if current != text:
+        if current != data:
             print(f"make_sbom: {args.check} is not what the pinned files produce", file=sys.stderr)
             return 1
         return 0
     if args.output:
-        Path(args.output).write_text(text, encoding="utf-8")
-        print(f"{hashlib.sha256(text.encode()).hexdigest()}  {Path(args.output).name}")
+        write_whole(args.output, data)
+        print(f"{hashlib.sha256(data).hexdigest()}  {Path(args.output).name}")
     else:
-        sys.stdout.write(text)
+        sys.stdout.buffer.write(data)
     return 0
 
 

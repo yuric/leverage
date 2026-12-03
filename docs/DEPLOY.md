@@ -170,12 +170,16 @@ Keep [CAIO available for the release rehearsal](mac-release-rehearsal.md). Run t
 resolving a failed prerequisite.
 
 `scripts/build_mac_release.sh` also writes a CycloneDX SBOM beside the
-disk image, `<artifact>.cdx.json`, from `scripts/make_sbom.py`. It lists
-the gems in the three `Gemfile.lock` files with their checksums, the
-container images named by digest, and the pinned Sparkle revision, and
-prints its SHA-256 after the disk image's. The SBOM is not yet a release
-asset, and it omits what a build pulls in without a pin. Build provenance
-attestation is not done.
+disk image, `<artifact>.cdx.json`, from `scripts/make_sbom.py`, and prints
+its SHA-256 after the disk image's. It is made from `git archive` of the
+commit recorded in the signed app, so the working directory cannot change
+it, and replaces the earlier disk image and SBOM together. It lists only
+what the installer ships or builds from: the gems in `api/Gemfile.lock`
+with their checksums, the images `api/Dockerfile` and `compose.yaml` name
+by digest, and the pinned Sparkle revision. The hosted accounts and
+hosting services are not in it. The SBOM is not yet a release asset, and it
+omits what a build pulls in without a pin. Build provenance attestation is
+not done.
 
 ### Release status and rollback
 

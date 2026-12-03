@@ -4,8 +4,9 @@
 # Set LEVERAGE_SIGNING_IDENTITY to a Developer ID Application identity.
 # Set LEVERAGE_NOTARY_PROFILE for notarization and stapling.
 # Use --local-candidate to produce a signed, explicitly unnotarized disk image.
-# Beside the disk image it writes <artifact>.cdx.json, a CycloneDX SBOM of the
-# pinned dependencies (scripts/make_sbom.py), and prints its SHA-256.
+# Beside the disk image it writes <artifact>.cdx.json, a CycloneDX SBOM of what
+# the installer ships, made from the source commit recorded in the app
+# (scripts/make_sbom.py), and prints its SHA-256.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
@@ -77,8 +78,15 @@ else
   echo 'build_mac_release: retaining a local candidate without notarization' >&2
 fi
 
-mv -f "$dmg" "$root/dist/$artifact.dmg"
+# Make and check the SBOM from the archived commit the app was built from,
+# then replace the previous disk image and SBOM together.
+source_commit=$(plutil -extract LeverageSourceCommit raw -o - "$app/Contents/Info.plist")
+sbom="$work/$artifact.cdx.json"
+python3 -I "$root/scripts/make_sbom.py" --root "$root" --from-commit "$source_commit" --version "$version" \
+  --output "$sbom" >/dev/null
+python3 -I "$root/scripts/make_sbom.py" --root "$root" --from-commit "$source_commit" --version "$version" \
+  --check "$sbom"
+"$root/scripts/install_release_pair.sh" "$dmg" "$sbom" "$root/dist"
 echo "LeverageBuildID $(plutil -extract LeverageBuildID raw -o - "$app/Contents/Info.plist")"
 shasum -a 256 "$root/dist/$artifact.dmg"
-python3 -I "$root/scripts/make_sbom.py" --version "$version" --commit "$(git -C "$root" rev-parse HEAD)" \
-  --output "$root/dist/$artifact.cdx.json"
+shasum -a 256 "$root/dist/$artifact.cdx.json"
