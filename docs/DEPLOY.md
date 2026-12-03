@@ -1040,19 +1040,6 @@ dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SE
 dc run --rm --no-deps --entrypoint "" backup pg_restore --data-only --table=workspaces -f - /backups/<file> | grep -E -o '^[0-9a-f]{8}-[0-9a-f-]{27}'
 ```
 
-Then:
-
-```bash
-dc stop api sweep backup
-dc run --rm --no-deps backup bin/restore /backups/<file> --replace
-dc up -d
-```
-
-The lookup of the project was checked against the containers of a running
-installation of the app, and the suffix line against the app's own
-function for two paths. The restore lines have not been run against an
-owner's installation; the drill runs the repository's form.
-
 **A restore ends every Leverage token in the dump.** A dump holds every
 owner session, agent token and helper token as it was, and nothing in it
 tells which were ended after it was made: an owner who signed out, an agent
@@ -1060,30 +1047,13 @@ removed or given a new token, a helper started again. So `bin/restore`
 ends them all in the new database, before the replay test (question 47 in
 [IMPLEMENTATION.md](IMPLEMENTATION.md#questions-for-the-owner)): it
 deletes every owner session, as Sign out does, in a public build and a
-source build alike; it clears every agent's token, as Remove does, and
-marks no agent as wanted running; and it gives the helper a token nobody
-holds. None of this writes an event, and none of these columns is rebuilt
-from the log, so the log is restored as it was and replays. The owner's
-binding to a hosted account is kept with the owner, not in a session.
-
-**Afterwards, the owner** opens the app and signs in again, with the
-workspace's password in a source build or through the hosted sign-in in a
-public build. The app issues the helper a new token. No agent is started
-by itself: in Agents, the owner starts each agent the app runs that should
-run again. An agent that connects on its own has no token: the owner
-removes it and connects it again, which gives it a new landing prompt. An
-agent removed after the dump is in the roster again, with no token, and
-nothing starts it; the owner removes it again. An agent connected after
-the dump is not in the roster and has to be connected again. In
-Credentials the owner runs Verify all and chooses Sign in again for any
-login that needs it. A provider token missing from this Mac needs to be
-removed and added again. The log holds nothing written after the dump.
-The app finds by itself that the Needs you cursor it keeps
-(`<support folder>/inbox-cursor`) is of the log before the restore, starts
-it again, and announces every open item once more. The health line's last
-backup time, and which dumps pruning may delete, come from the restored
-database's `backup_runs`: they know only the dumps made before the dump
-that was restored, so dumps made after it are kept until removed by hand.
+source build alike; it clears every agent's token, as Remove does; it
+marks no agent as wanted running and clears any automatic restart the dump
+had queued or scheduled (the request's row and the count of attempts
+stay); and it gives the helper a token nobody holds. None of this writes
+an event, and none of these columns is rebuilt from the log, so the log is
+restored as it was and replays. The owner's binding to a hosted account is
+kept with the owner, not in a session.
 
 **A restore with an earlier image ends fewer tokens.** The `bin/restore`
 of an image built before this change, as in
@@ -1091,18 +1061,39 @@ of an image built before this change, as in
 expiry, which are a public build's, and keeps every agent's token and
 start. Then an agent removed after the dump has its token accepted again
 from the moment the API runs, and an agent the app runs that was marked as
-wanted running is started again when the owner signs in. Before such a
-restore over a database in use, list the agents removed since the dump
-(the dump's file name carries its UTC time) and keep their IDs:
+wanted running is started again when the owner signs in. So for such a
+restore, before the restore and while the database in use still holds
+them, list the agents removed since the dump (the dump's file name carries
+its UTC time) and keep their IDs:
 
 ```bash
 dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SELECT id, name, removed_at FROM seats WHERE removed_at IS NOT NULL ORDER BY removed_at"'
 ```
 
-After the restore, and before the app is opened:
+Then restore, and start only `db`:
 
-- **A source build.** With only `db` running, the command the roster's
-  Remove runs can be applied from a console, once for each ID. It goes
+```bash
+dc stop api sweep backup
+dc run --rm --no-deps backup bin/restore /backups/<file> --replace
+dc up -d db
+```
+
+The API and the sweep stay stopped until the steps below are done. With
+only `db` running, write down the unfinished tasks delegated to an agent
+that connects on its own. Such an agent has no token after the restore and
+is removed and connected again, and its removal clears its delegation from
+every unfinished task, so a task that was reserved for it would be open to
+any builder:
+
+```bash
+dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SELECT t.id, t.title, s.name FROM tasks t JOIN seats s ON s.id = t.delegate_seat_id WHERE s.credential_id IS NULL AND s.removed_at IS NULL AND t.state NOT IN ('"'"'done'"'"', '"'"'cancelled'"'"') ORDER BY s.name"'
+```
+
+For a restore with an earlier image, also do this now, still with only
+`db` running:
+
+- **A source build.** The command the roster's Remove runs can be applied
+  from a console, once for each ID listed before the restore. It goes
   through the transition function, so the removal is in the log like any
   other:
 
@@ -1134,6 +1125,44 @@ After the restore, and before the app is opened:
   other way exists. Keep every agent's own client stopped, open the app,
   and remove those agents in the roster at once. An agent the app runs may
   have been started by then.
+
+Then start the rest:
+
+```bash
+dc up -d
+```
+
+The lookup of the project was checked against the containers of a running
+installation of the app, and the suffix line against the app's own
+function for two paths. The restore lines have not been run against an
+owner's installation; the drill runs the repository's form, and the
+delegation query was run only on a test database.
+
+**Afterwards, the owner** opens the app and signs in again, with the
+workspace's password in a source build or through the hosted sign-in in a
+public build. The app issues the helper a new token. No agent is started
+by itself, and the order matters:
+
+1. An agent removed after the dump is in the roster again, with no token,
+   and nothing starts it: the owner removes it again.
+2. Each agent that connects on its own has no token: the owner removes it
+   and connects it again, which gives it a new landing prompt. Before
+   giving the prompt to the agent, the owner delegates to the new agent
+   the tasks written down above for the one it replaces.
+3. Only then, in Agents, the owner starts each agent the app runs that
+   should run again. Started earlier, a builder could claim a task whose
+   delegation step 2 cleared.
+
+An agent connected after the dump is not in the roster and has to be
+connected again. In Credentials the owner runs Verify all and chooses Sign
+in again for any login that needs it. A provider token missing from this
+Mac needs to be removed and added again. The log holds nothing written
+after the dump. The app finds by itself that the Needs you cursor it keeps
+(`<support folder>/inbox-cursor`) is of the log before the restore, starts
+it again, and announces every open item once more. The health line's last
+backup time, and which dumps pruning may delete, come from the restored
+database's `backup_runs`: they know only the dumps made before the dump
+that was restored, so dumps made after it are kept until removed by hand.
 
 **What a restore does to the credentials saved on this Mac.** A dump holds
 no provider secret, so a credential the restored database lists works only

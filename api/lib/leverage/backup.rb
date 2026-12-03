@@ -309,15 +309,19 @@ module Leverage
     # the owner signs in again; every seat's token_hash is cleared, as
     # Remove and a stopped run clear it, so an agent that connects on its
     # own is connected again; no seat is wanted running, so no agent the
-    # app runs starts again until the owner's Start; and the helper's
-    # token_hash becomes the digest of a token nobody holds, until the app
-    # issues it a new one at its start. The owner's binding to a hosted
+    # app runs starts again until the owner's Start, and no seat waits on
+    # an automatic restart of the dump (its deadline and request are
+    # cleared; the request row and the attempt count stay, for the log),
+    # which would otherwise keep SeatRestarts.recovering? true and the
+    # owner's Start from being started again after a new helper; and the
+    # helper's token_hash becomes the digest of a token nobody holds, until
+    # the app issues it a new one at its start. The owner's binding to a hosted
     # account is in users, and stays. None of these columns is rebuilt from
     # the log, and none of their writers writes an event, so the log and the
     # replay test are as they were.
     def end_bearer_tokens!
       Session.delete_all
-      Seat.where.not(token_hash: nil).or(Seat.where(wanted_running: true)).update_all(token_hash: nil, wanted_running: false)
+      Seat.update_all(token_hash: nil, wanted_running: false, run_restart_request_id: nil, run_restart_due_at: nil)
       Helper.find_each { |helper| helper.update_columns(token_hash: Tokens.digest(Tokens.issue(:helper))) }
     end
 

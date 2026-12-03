@@ -2919,9 +2919,10 @@ skeleton's pull request description, as rule AR-004 asks.
     had been running (O23). Chosen, as the reversible answer: `bin/restore`
     ends them all in the restored database. Every owner session is deleted,
     as Sign out deletes one, so the owner signs in again; every agent's
-    token is cleared and no agent is wanted running, so an agent that
-    connects on its own is removed and connected again, and an agent the
-    app runs waits for the owner's Start; the helper's token is replaced,
+    token is cleared, no agent is wanted running and no restart the dump
+    had queued is kept, so an agent that connects on its own is removed
+    and connected again, and an agent the app runs waits for the owner's
+    Start; the helper's token is replaced,
     and the app issues it a new one at its start. No event is written and
     the log replays as before ([Restoring](DEPLOY.md#restoring)). The
     alternative is to keep what the dump holds and have the maintainer end
