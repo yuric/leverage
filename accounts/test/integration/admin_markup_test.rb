@@ -15,7 +15,7 @@ class AdminMarkupTest < ActionDispatch::IntegrationTest
     target = User.create!(email_address: "target@example.test", password: PASSWORD)
     get "/admin"
     assert_response :success
-    assert_select 'table thead th[scope="col"]', count: 6
+    assert_select 'table thead th[scope="col"]', count: 7
     selects = css_select("tr select")
     assert_equal 4, selects.size
     selects.each { |select| assert_select %[label[for="#{select['id']}"]], count: 1 }
@@ -25,6 +25,7 @@ class AdminMarkupTest < ActionDispatch::IntegrationTest
     %w[Edit Lock Delete].each do |action|
       assert_select %[a[aria-label="#{action} #{target.email_address}"]], count: 1
     end
+    assert_select %[a[aria-label="Apps of #{target.email_address}"]], count: 1
     assert_select 'script[src="/admin.js"][defer]', count: 1
     assert_select '[style], script:not([src])', count: 0
   end
