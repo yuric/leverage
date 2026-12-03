@@ -97,5 +97,5 @@ customer app, notarization, hosted-account exchange, board journey and
 approved live-app build and push have their own release acceptance in
 [ADR 0032](../../../docs/adr/0032-evaluate-an-app-managed-linux-runtime.md).
 
-The [private native sign-in rehearsal](../hosted/README.md) builds a
+The [private guest-backed sign-in rehearsal](../hosted/README.md) builds a
 separate variant that opens the actual Mac app against this guest.

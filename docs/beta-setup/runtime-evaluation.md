@@ -541,6 +541,21 @@ coverage, and an approved live-app build and push. The [private
 procedure](../../scripts/runtime-prototype/hosted/README.md) uses a
 compile-time choice and leaves the shipped runtime selection in place.
 
+The next package bound the clean guest and app source, ebadc443, to
+the signed bundle. The new disk image SHA-256 was
+`4caed56703340a4687c424cc231d9811635d98c9c9665e29de8b81f30d0a4e4a`.
+The checker confirmed the read-only mount and recorded the app code
+hash and its own source hashes. Its window-only Accessibility walk
+found only Sign in and a secure field on the form. In the same process
+it found Task board, Add task and the new task title on the board.
+Both walks had zero errors and cutoffs. The authenticated API decoded
+the task at sequence 16. The new session was revoked and the guest shut
+down cleanly in the 93 s run. A second run requested ordinary AppKit
+Quit after the observer found the task. The interrupted run confirmed
+revocation and a clean guest exit. Dirty package source, a mismatched
+signed guest revision and launching without the private driver inputs
+were each refused.
+
 The signed private debug app uses a compiled-in manifest and a one-time
 permit snapshot. The sign-in model uses memory-backed sessions, with no
 subscription or hosting client, and the checker deletes the single-boot
