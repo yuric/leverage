@@ -133,15 +133,21 @@ class RuleChecksHttpTest < ActionDispatch::IntegrationTest
     assert_equal "backlog", task.reload.state
     check = RuleCheck.find_by!(task_id: task.id, rule_id: rule("acceptance_criteria").id)
     assert_equal "failed", check.result
+    # The check is made an hour before the override, so a "when" read
+    # from the check's own time cannot pass for the override's.
+    made = check.created_at - 1.hour
+    check.update_columns(created_at: made)
 
     reason = "The reviewer's criterion is enough for this made-up task."
     assert_equal "completed", owner_post("override_check", ids: { "id" => check.id }, body: { "reason" => reason }).fetch("outcome")
+    event = Event.where(workspace_id: @scenario.workspace_id, type: "check.overridden", subject_id: check.id).sole
+    assert_equal [ "owner", @scenario.owner.id ], [ event.actor_kind, event.actor_id ]
+    assert_operator event.at - made, :>=, 3600
     check.reload
-    assert_equal [ @scenario.owner.id, reason ], [ check.overridden_by_user_id, check.override_reason ]
-    assert check.overridden_at
+    assert_equal [ @scenario.owner.id, reason, event.at ], [ check.overridden_by_user_id, check.override_reason, check.overridden_at ]
     overridden = get_task(task).fetch("rule_checks").find { |row| row.fetch("id") == check.id }
     assert_equal [ @scenario.owner.id, reason ], overridden.values_at("overridden_by_user_id", "override_reason")
-    assert overridden.fetch("overridden_at")
+    assert_equal event.at, Time.iso8601(overridden.fetch("overridden_at"))
     assert_equal "backlog", task.reload.state, "the override itself moves nothing"
 
     assert_equal "completed", owner_post("complete_contract", ids: { "id" => task.id }, body: NO_BUILD).fetch("outcome")

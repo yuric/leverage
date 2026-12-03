@@ -1689,15 +1689,15 @@ Version 1 is done when every line below is shown to hold.
 - [ ] A model-checked rule blocks a submit. The reason reaches the builder and the check's attempts show queue time and run time.
 - [ ] Stopping the orchestrator seat the app runs, while no General seat counts for the orchestrator, opens one workspace-level Needs you item within 120 seconds. Starting it again queues the waiting checks without any click.
 - [ ] An override on a failed check is recorded with who, when and why, and lets the task proceed: for a refused submit, claim or move to Ready, on the seat's next request.
-- [x] Editing a rule creates a new version. Earlier checks still show the version they ran against.
+- [ ] Editing a rule creates a new version. Earlier checks still show the version they ran against.
 - [ ] A reviewer from any provider that has built the task is refused while the provider rule is on, including a provider the work reached by handoff.
 - [ ] A reviewer whose credential hits a limit never continues on a credential of a provider that has built the task.
-- [x] A command sent after a lease's due time is refused before the sweep runs. The steps show waiting in Ready from the due time.
+- [ ] A command sent after a lease's due time is refused before the sweep runs. The steps show waiting in Ready from the due time.
 - [x] A reviewer whose runner is stopped loses the review, and another reviewer claims it.
 - [x] A task with an outward action cannot have it approved before its review passes, and is not Done until the action is reported done or waived.
 - [x] A builder whose lease expires after an approval leaves the task held with a Needs you item, and no other seat can claim it.
 - [x] Every outward action the orchestrator approved appears under Decided for you.
-- [x] Cancelling a task with a pending check withdraws the check, and the holder's next call is refused with `task_cancelled`.
+- [ ] Cancelling a task with a pending check withdraws the check, and the holder's next call is refused with `task_cancelled`.
 - [ ] Repeating each agent call with the same key writes no second event.
 - [ ] No seat can read or change anything outside what the Roles table allows.
 - [x] A database restore from backup passes the replay test.
