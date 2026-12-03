@@ -1,5 +1,11 @@
 import Foundation
 
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
 /// The stand-in tools of `mac/Tests/StandIns/` (plan PV-7): the four
 /// providers' tools, the stand-in runner, the stand-in installer and archive,
 /// and the scripts `SubprocessTests` runs.
@@ -32,22 +38,59 @@ public enum StandIns {
     public static let statusOrganisation = "Stand-in Example Org"
 
     /// Copies the stand-ins into `folder/StandIns` and returns the copy.
+    ///
+    /// Each file is written through `createFile(at:permissions:)`, not
+    /// `FileManager.copyItem`: on Linux, Foundation opens the copy without
+    /// close-on-exec, so a program another test started meanwhile kept the
+    /// copy open for writing, and running the copied tool then failed with
+    /// ETXTBSY ("Text file busy", exit 126 through `/bin/sh`).
     public static func copy(into folder: URL) throws -> StandInTools {
         let root = folder.appendingPathComponent("StandIns", isDirectory: true)
         let files = FileManager.default
         try files.createDirectory(at: root, withIntermediateDirectories: true)
         for name in try files.contentsOfDirectory(atPath: sourceFolder.path)
         where !["state", "__pycache__"].contains(name) {
-            try files.copyItem(
-                at: sourceFolder.appendingPathComponent(name),
-                to: root.appendingPathComponent(name))
+            try copyItem(sourceFolder.appendingPathComponent(name), to: root.appendingPathComponent(name))
         }
         let tools = StandInTools(root: root)
-        // Keep the programs runnable whatever the copy did to their modes.
+        // Keep the programs runnable whatever the source's modes are.
         for program in toolNames.map(tools.tool) + [tools.docker] + StandInTools.scripts.map(tools.file) {
             try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
         }
         return tools
+    }
+
+    /// Creates a new file for writing, with its descriptor closed on exec,
+    /// so that no program started while it is open keeps it open.
+    public static func createFile(at url: URL, permissions: mode_t) throws -> FileHandle {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, permissions)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    /// Copies a folder, a regular file (bytes and permission bits) or a
+    /// symbolic link.
+    private static func copyItem(_ source: URL, to destination: URL) throws {
+        let files = FileManager.default
+        let attributes = try files.attributesOfItem(atPath: source.path)
+        let mode = mode_t((attributes[.posixPermissions] as? Int) ?? 0o644)
+        switch attributes[.type] as? FileAttributeType {
+        case .typeDirectory?:
+            try files.createDirectory(at: destination, withIntermediateDirectories: false)
+            for name in try files.contentsOfDirectory(atPath: source.path) {
+                try copyItem(source.appendingPathComponent(name), to: destination.appendingPathComponent(name))
+            }
+            try files.setAttributes([.posixPermissions: Int(mode)], ofItemAtPath: destination.path)
+        case .typeSymbolicLink?:
+            try files.createSymbolicLink(
+                atPath: destination.path, withDestinationPath: files.destinationOfSymbolicLink(atPath: source.path))
+        default:
+            let handle = try createFile(at: destination, permissions: mode)
+            try handle.write(contentsOf: Data(contentsOf: source))
+            try handle.close()
+            // open() applies the umask; keep the source's bits.
+            try files.setAttributes([.posixPermissions: Int(mode)], ofItemAtPath: destination.path)
+        }
     }
 }
 

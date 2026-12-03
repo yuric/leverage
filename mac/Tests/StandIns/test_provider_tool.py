@@ -1288,6 +1288,7 @@ class Leftovers(StandInTestCase):
         decoy = subprocess.Popen(["/bin/sh", "-c", "exec /bin/cat"], stdin=subprocess.PIPE,
                                  start_new_session=True)
         try:
+            self.assertTrue(shows_command(decoy.pid, re.compile(r"(^|/)cat$")), "the decoy runs cat")
             os.makedirs(self.state("runner"), exist_ok=True)
             with open(self.state("runner", "4242.json"), "w") as handle:
                 json.dump({"pid": 4242, "child_pid": decoy.pid}, handle)
@@ -1301,12 +1302,28 @@ class Leftovers(StandInTestCase):
     def test_a_recorded_child_still_sleeping_is_a_leftover(self):
         child = subprocess.Popen(["/bin/sleep", "600"], stdin=subprocess.DEVNULL, start_new_session=True)
         try:
+            # Popen returns once the exec has begun; until it ends, ps shows no
+            # arguments ("[python3]" on Linux), and no reading can tell a sleep.
+            self.assertTrue(shows_command(child.pid, RECORDED_CHILD), "the child runs sleep 600")
             os.makedirs(self.state("runner"), exist_ok=True)
             with open(self.state("runner", "4242.json"), "w") as handle:
                 json.dump({"pid": 4242, "child_pid": child.pid}, handle)
             self.assertIn(child.pid, self.leftovers())
         finally:
             kill_group(child)
+
+
+def shows_command(pid, pattern, seconds=10):
+    """Whether ps shows the process running a command `pattern` finds
+    within `seconds`: a process just started may still be in its exec."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        command = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True,
+                                 text=True).stdout.strip()
+        if pattern.search(command):
+            return True
+        time.sleep(0.05)
+    return False
 
 
 def process_alive(pid, seconds=5):
