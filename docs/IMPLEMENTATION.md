@@ -400,6 +400,36 @@ or throws, which the hosting service counts as `migration_failed`
 Tests run the generated front under Node against a passing, a failing and a
 throwing migration.
 
+What the spike has and has not shown. The repository records the spike's
+defects and measurements named above (the grant script on Aurora PostgreSQL
+17, the adapter's pass-through answer, node-postgres's `sslmode`, and the
+two stacks' template defects) and no result for any other checklist item
+in the repository: all seventeen boxes in the operator checklist are unticked, and every
+entry under Unverified is open. The Ruby hosting service in `hosting/`
+has never run on AWS; its tests use in-memory fakes and stubbed clients.
+So the first deploy still assumes, and no document here proves:
+
+- that the wake after more than 24 hours is under 30 seconds (Done when 3,
+  checklist item 2), and that an app with reserved concurrency of 2 wakes
+  as HA-17 says;
+- that the cluster still pauses with the database guard running: the
+  guard makes four passes of Data API statements a minute while the
+  cluster is awake (gate 4), and no measurement of the pause with it
+  running is recorded (checklist item 3);
+- the edge, the WAF rule and the budget stop (checklist items 15 to 17),
+  which gate 1 relies on;
+- that the hosting service's own calls work on AWS as its fakes assume: the
+  admin API's caller identity from a function URL
+  (`hosting/lib/hosting/http.rb`), the account service accepting its
+  identity header, DynamoDB accepting every condition and transaction,
+  the `ruby3.4` arm64 zip loading its gems, and the key value store
+  client signing without `aws-crt`;
+- lock within a minute and teardown after an outage (Done when 9), and the
+  cost model against a measured sample (Done when 7).
+
+Where a gate below says Closed, it means the change is built and tested
+against stand-ins, not that AWS has been seen to behave as it assumes.
+
 1. **Cost has no ceiling.** Closed as built, with the egress worst case
    stated, not bounded, and the exposure the owner accepted with "Stop new
    apps only" (2026-12-03): live apps keep serving and billing past the
@@ -440,6 +470,9 @@ throwing migration.
    for one-second answers, and the cached path has no ceiling of ours. The
    budget stop ends neither: live apps keep serving past the bar until
    someone acts by hand.
+   The stop budget, the stop topic, the WAF rule and the edge have not
+   been run on AWS (checklist items 15 to 17), so this gate rests on
+   tests and templates.
 2. **The public control API has the database administrator's role and no
    throttle.** Closed. Control runs alone as `leverage-hosting`, narrowed
    to records, push grants, starting deploys and teardowns, and the
@@ -495,6 +528,8 @@ throwing migration.
    read, and nothing caps one app's CPU below the cluster's
    `MaxCapacity`. What `rds_superuser` can do to a login-owned database
    waits for checklist item 14 of the spike.
+   Whether the guard's own Data API statements let the cluster pause is
+   not measured, which the idle-cost premise of HA-17 and HA-21 depends on.
 5. **Lock then Unlock can leave apps shared (FR-098).** Closed.
    `HostingRequest.set_state` never replaces an undelivered `disabled`
    with `active`. A confirmed Lock queues the Unlock that came while it
@@ -537,6 +572,12 @@ throwing migration.
    `hosted_request_timeout` covers `set_share` and `remove_app` with the
    same 120 seconds of silence, in Finishing, Done and Cancelled. A silent
    request ends as failed and opens Live app change failed.
+   A Share or Remove app request cannot report progress, because
+   `report_request_progress` accepts a step only for a snapshot, build or
+   deploy request (`api/lib/leverage/transitions/entries/report_request_progress.rb`),
+   so a change that takes longer than the 120 seconds, a removal waiting for
+   a sleeping cluster for instance, can be shown as failed. How long a real
+   removal takes is unmeasured.
 10. **A failed teardown after Waive or Cancel opens an item that never
     closes.** Closed. The guard `teardown_failed` lets Remove app queue the
     same scoped teardown again. That teardown's Live app change failed

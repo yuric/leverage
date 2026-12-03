@@ -178,6 +178,14 @@ Decided in the design review on 1 December 2026, for HA-16.
    (HA-23, HA-24).
 10. Each guard of HA-25 refuses an attempt to break it.
 
+None of the ten has been shown on AWS with the hosting service: the
+service has never run there, and the spike's measurements are the only AWS
+evidence. Items 2 and 6 rely on the edge (checklist items 15 and 16), item
+3 on a measured wake after 24 hours and on the cluster pausing with the
+database guard running, item 7 on the measured sample of answer 10, and
+item 9 on a lock and a teardown after an outage run end to end. A box
+ticked in the spike's checklist does not meet one of these on its own.
+
 ## Build order
 
 1. The spike in [The spike](#the-spike). The bar is a wake under 30
