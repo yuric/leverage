@@ -125,7 +125,9 @@ Resources:
       LogGroupName: /leverage/hosting/router
       RetentionInDays: 14
   # One generated value; the router derives the gate cookie's key and the
-  # CloudFront origin header from it with HMAC labels (README, Router key).
+  # CloudFront origin header from it with HMAC labels. A change of key
+  # writes a new version, which the router reads only once the service
+  # stack's RouterKeyVersion names it (README, Router key).
   RouterKey:
     Type: AWS::SecretsManager::Secret
     DeletionPolicy: Retain
@@ -138,22 +140,6 @@ Resources:
         GenerateStringKey: key
         PasswordLength: 64
         ExcludePunctuation: true
-  # The router's second key slot. A change of key writes the new key here,
-  # or back in the first slot, never into the slot in use; the service
-  # stack's RouterKeySlot then switches the router and CloudFront's header
-  # together (README, Changing the key).
-  RouterKeyB:
-    Type: AWS::SecretsManager::Secret
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      Name: leverage-hosting/router-b
-      Description: The router's second key slot; the service stack's RouterKeySlot chooses it.
-      GenerateSecretString:
-        SecretStringTemplate: '{}'
-        GenerateStringKey: key
-        PasswordLength: 64
-        ExcludePunctuation: true
 Outputs:
   NamesTable: {Value: !Ref Names, Export: {Name: LeverageHostingNamesTable}}
   RecordsTable: {Value: !Ref Records, Export: {Name: LeverageHostingRecordsTable}}
@@ -161,4 +147,3 @@ Outputs:
   SitesBucket: {Value: !Ref Sites, Export: {Name: LeverageHostingSitesBucket}}
   RouterLogGroup: {Value: !Ref RouterLog, Export: {Name: LeverageHostingRouterLogGroup}}
   RouterSecretArn: {Value: !Ref RouterKey, Export: {Name: LeverageHostingRouterSecret}}
-  RouterSecretBArn: {Value: !Ref RouterKeyB, Export: {Name: LeverageHostingRouterSecretB}}
