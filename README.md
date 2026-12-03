@@ -62,13 +62,10 @@ Install the public Mac build:
 1. You need an Apple Silicon Mac, macOS 14 or later, and Docker Desktop
    ([installation help](https://ageoflever.com/help.html),
    [prerequisites](docs/DEPLOY.md#prerequisites)).
-2. Choose Download for Mac at <https://ageoflever.com/download/mac> when a
-   beta is available, open the disk image, drag Leverage into Applications
-   and open it.
+2. Choose Download for Mac at <https://ageoflever.com/download/mac>, open
+   the disk image, drag Leverage into Applications and open it.
 3. The app starts Docker Desktop if needed and starts its server. Opening a
-   board needs an active Leverage account and a reachable account service;
-   while hosted sign-in is offline the installer beta stops at the sign-in
-   screen.
+   board needs an active Leverage account and a reachable account service.
 
 Run the app from source, on a Mac with Docker Desktop running and Xcode 26
 or later ([prerequisites](docs/DEPLOY.md#prerequisites)):
