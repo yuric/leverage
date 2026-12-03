@@ -2,6 +2,10 @@
 # Sourced by workspace-vz.sh --migration after creating a private run directory.
 # All paths and project names below derive from that disposable directory.
 
+local_docker() {
+  env -i PATH="$PATH" HOME="$HOME" docker "$@"
+}
+
 source_compose() {
   env -i PATH="$PATH" HOME="$HOME" API_IMAGE_TAG="${api_image##*:}" \
     LEVERAGE_BACKUP_DIR="$source_backups" docker --context "$docker_context" compose \
@@ -10,17 +14,21 @@ source_compose() {
 }
 
 migration_cleanup() {
+  local status=0
+  if [[ "$1" == 0 ]]; then
+    source_compose down --volumes >/dev/null || status=1
+  else
+    source_compose logs --no-color > "$run_dir/source-failure.log" 2>&1 || true
+    source_compose down >/dev/null 2>&1 || status=1
+    printf 'Rehearsal failed. Volume %s retained if created. Diagnostics: %s\n' \
+      "${source_project}_db-data" "$run_dir" >&2
+  fi
   if limactl list --format '{{.Status}}' "$instance" 2>/dev/null | grep -qx Running; then
     guest sudo systemctl stop leverage-probe-api >/dev/null 2>&1 || true
     guest sudo systemctl stop leverage-probe-db >/dev/null 2>&1 || true
-    limactl stop "$instance" >/dev/null
+    limactl stop "$instance" >/dev/null || status=1
   fi
-  if [[ "$1" == 0 ]]; then
-    source_compose down --volumes >/dev/null
-  else
-    source_compose down >/dev/null 2>&1 || true
-    printf 'Rehearsal failed. The disposable source volume and diagnostics were kept at %s.\n' "$run_dir" >&2
-  fi
+  return "$status"
 }
 
 source_psql() {
@@ -46,12 +54,23 @@ fingerprint() {
     FROM events;
     SELECT md5(string_agg(id::text, ',' ORDER BY id)) FROM workspaces;
     SELECT md5(string_agg(id::text || ':' || workspace_id::text, ',' ORDER BY id)) FROM users;
+    SELECT 'workspaces', count(*) FROM workspaces UNION ALL
+    SELECT 'users', count(*) FROM users UNION ALL
+    SELECT 'projects', count(*) FROM projects UNION ALL
+    SELECT 'tasks', count(*) FROM tasks UNION ALL
+    SELECT 'criteria', count(*) FROM criteria UNION ALL
+    SELECT 'reviews', count(*) FROM reviews UNION ALL
+    SELECT 'comments', count(*) FROM comments ORDER BY 1;
   "
 }
 
 source_available() {
   source_compose up -d --no-build --pull never --wait db api sweep backup
-  local listener
+  local listener container manifest
+  container=$(source_compose ps -q api)
+  test -n "$container"
+  manifest=$(local_docker --context "$docker_context" inspect --format '{{.ImageManifestDescriptor.Digest}}' "$container")
+  test "$manifest" = "$guest_digest"
   listener=$(source_compose port api 3000)
   [[ "$listener" =~ ^127[.]0[.]0[.]1:[0-9]+$ ]]
   printf '%s\n' "${listener##*:}" > "$run_dir/port"
@@ -81,7 +100,7 @@ assert_source_stopped() {
 fence_source() {
   source_compose down
   assert_source_stopped
-  docker --context "$docker_context" volume inspect "${source_project}_db-data" >/dev/null
+  local_docker --context "$docker_context" volume inspect "${source_project}_db-data" >/dev/null
   printf 'Source containers removed; synthetic source volume retained.\n'
 }
 
@@ -90,7 +109,7 @@ restore_target() {
   guest sudo bash -ec 'umask 077; cat > "$1"; chown 1000:1000 "$1"' copy "$path/$name.dump" < "$run_dir/$name.dump" || return
   local sum
   sum=$(guest sudo sha256sum "$path/$name.dump" | cut -d ' ' -f 1) || return
-  check_archive "$run_dir/$name.dump" "$sum"
+  check_archive "$run_dir/$name.dump" "$sum" || return
   local tasks
   tasks=$(guest sudo ctr -n workspace tasks list -q) || return
   test "$tasks" = db || return
@@ -99,19 +118,37 @@ restore_target() {
     /rails/bin/docker-entrypoint bin/restore "/backups/$name.dump" </dev/null
 }
 
-assert_target_empty() {
-  local found
-  found=$(target_psql postgres -c "SELECT count(*) FROM pg_database WHERE datname = 'leverage_production' OR datname LIKE 'leverage_production_restoring_%'")
-  test "$found" = 0
-  test "$(guest sudo ctr -n workspace tasks list -q)" = db
+target_databases() {
+  target_psql postgres -c 'SELECT datname FROM pg_database ORDER BY datname'
+}
+
+target_replay() {
+  guest sudo ctr -n workspace run --rm --net-host --env-file /var/lib/leverage-workspace-probe/backup.env \
+    "$api_image" replay bin/rails leverage:verify_log </dev/null
+}
+
+assert_target_api_role() {
+  local role denial
+  role=$(target_psql leverage_production -c "
+    SELECT count(*) > 0 AND bool_and(usename = 'leverage_api')
+    FROM pg_stat_activity WHERE application_name = 'leverage-probe-api'
+  ")
+  test "$role" = t
+  denial=$(guest sudo ctr -n workspace tasks exec --exec-id "delete-proof-$$" api sh -c '
+    psql "$API_DATABASE_URL/leverage_production" -XAt -v ON_ERROR_STOP=1 \
+      -c "SELECT current_user;" -c "DELETE FROM events WHERE FALSE;"
+  ' </dev/null 2>&1) && return 1
+  grep -Fxq leverage_api <<< "$denial"
+  grep -Fq 'permission denied for table events' <<< "$denial"
+  printf 'The serving API uses leverage_api and a DELETE on events is denied.\n'
 }
 
 rehearse_migration() {
   source_dir="$run_dir/docker-source" source_backups="$run_dir/source-backups"
   local repo endpoint
   source_project="leverage-migration-$(basename "$run_dir" | tr '[:upper:].' '[:lower:]-')"
-  docker_context=$(docker context show)
-  endpoint=$(docker context inspect "$docker_context" --format '{{.Endpoints.docker.Host}}')
+  docker_context=$(local_docker context show)
+  endpoint=$(local_docker context inspect "$docker_context" --format '{{.Endpoints.docker.Host}}')
   if [[ "$endpoint" != unix://* ]]; then
     printf 'The migration rehearsal requires a local Docker socket.\n' >&2
     return 1
@@ -124,16 +161,16 @@ rehearse_migration() {
   # Prove the local Docker tag resolves to the platform manifest already
   # imported into the guest. Compose never builds or pulls during this test.
   local docker_digest guest_digest
-  docker_digest=$(docker --context "$docker_context" image inspect --platform linux/arm64 "$api_image" --format '{{.Id}}')
+  docker_digest=$(local_docker --context "$docker_context" image inspect --platform linux/arm64 "$api_image" --format '{{.Id}}')
   guest_digest=$(guest sudo ctr -n workspace images ls |
     awk -v ref="$api_image" '$1 == ref {print $3; found=1} END {exit !found}')
   test "$docker_digest" = "$guest_digest"
   assert_source_stopped
-  if docker --context "$docker_context" volume inspect "${source_project}_db-data" >/dev/null 2>&1; then
+  if local_docker --context "$docker_context" volume inspect "${source_project}_db-data" >/dev/null 2>&1; then
     printf 'The disposable source volume already exists.\n' >&2
     return 1
   fi
-  trap 'migration_cleanup "$?"' EXIT
+  trap 'migration_cleanup 1' EXIT
   source_available
   freeze_source first
 
@@ -149,14 +186,21 @@ rehearse_migration() {
 
   guest sudo bash -s < "$run_dir/guest-setup.sh"
   guest sudo bash -s -- "$pg_image" "$api_image" db < "$run_dir/guest-start.sh"
-  assert_target_empty
+  local initial_databases
+  for attempt in {1..20}; do
+    if initial_databases=$(target_databases 2>/dev/null); then break; fi
+    sleep .25
+  done
+  test -n "$initial_databases"
+  if grep -Fxq leverage_production <<< "$initial_databases"; then return 1; fi
   if restore_target fault > "$run_dir/restore-fault.log" 2>&1; then
     printf 'The restore accepted an incompatible schema.\n' >&2
     return 1
   fi
   grep -Fq 'the dump was made by a later version of Leverage' "$run_dir/restore-fault.log"
-  assert_target_empty
-  printf 'Incompatible schema refused; no target workspace was exposed.\n'
+  test "$(target_databases)" = "$initial_databases"
+  test "$(guest sudo ctr -n workspace tasks list -q)" = db
+  printf 'Incompatible schema refused; database list unchanged and no target workspace exposed.\n'
 
   # Rollback before target API, sweep or backup has ever started.
   source_available
@@ -169,14 +213,22 @@ rehearse_migration() {
 
   restore_target final
   test "$(fingerprint target_psql)" = "$(cat "$run_dir/final.fingerprint")"
-  guest sudo ctr -n workspace run --rm --net-host --env-file /var/lib/leverage-workspace-probe/backup.env \
-    "$api_image" replay bin/rails leverage:verify_log </dev/null
+  target_replay
   assert_source_stopped
   start_services api
   python3 -I "$run_dir/journey.py" "$run_dir"
   test "$(fingerprint target_psql)" = "$(cat "$run_dir/final.fingerprint")"
-  printf 'Target owner and both task IDs match; event history matches the final source snapshot.\n'
-  printf 'Migration rehearsal passed. This synthetic target was never given sweep or backup writers.\n'
+  assert_target_api_role
+  local before after
+  before=$(target_psql leverage_production -c 'SELECT count(*) FROM events')
+  python3 -I "$run_dir/journey.py" "$run_dir" target
+  python3 -I "$run_dir/journey.py" "$run_dir"
+  after=$(target_psql leverage_production -c 'SELECT count(*) FROM events')
+  test "$after" -eq "$((before + 1))"
+  target_replay
+  assert_source_stopped
+  printf 'Target retained source identity and tasks, acknowledged a new task, and passed replay.\n'
   migration_cleanup 0
-  trap - EXIT
+  trap cleanup EXIT
+  printf 'Migration rehearsal passed; original source never reopened after the target write.\n'
 }

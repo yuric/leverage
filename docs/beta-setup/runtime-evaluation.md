@@ -134,12 +134,12 @@ to require Docker Desktop.
   no helper tokens or release permit.
   Budget image imports, guest and kernel updates, resize and
   recovery, build cache and backups outside the VM disk.
-- The plain VM only proves startup. No release image was imported
+- The original bare Lima VM proved startup. No release image was imported
   into it and no public workspace was launched.
 
-### Direct Apple Virtualization launch observation
+### Direct Apple Virtualization launch observation, December 3, 2026
 
-A separate developer probe booted a clone of the populated #177 disk
+A one-off developer probe, not reproducible from this repository, booted a clone of the populated #177 disk
 with a small Swift launcher using Apple Virtualization.framework. The
 disk had been prepared in Lima. The launcher was ad-hoc signed with
 the virtualization entitlement, targeted macOS 14.0, and ran on macOS
@@ -149,11 +149,37 @@ launch ran without a Lima or Docker command.
 The host received an authenticated HTTP 200 and the original synthetic
 task ID over a virtio socket. The guest reported all four workspace
 services active, the restricted database role for API and sweep, and
-17 events passing replay and audit. The full launcher run took 157.21 s.
-That is an elapsed rehearsal measurement, rather than time to an
-interactive board. The probe used development sign-in, an existing
+17 events passing replay and audit. The full launcher lifecycle took
+157.21 s from process start through boot, checks and exit. Per-stage
+timings were not captured. The earlier 8.29–14.73 s measures cold SSH
+readiness from a bare Lima guest. The probe used development sign-in, an existing
 guest disk and no notarized release. It did not test macOS 14 hardware,
 hosted signup, or provisioning and updating a guest from the public app.
+
+### Populated same-schema migration rehearsal, December 3, 2026
+
+The [repeatable migration rehearsal](../../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)
+used a disposable Compose source and a fresh Lima/VZ destination with
+the same ARM64 API manifest,
+`sha256:a6cd551b8c525f875039900664374eae577dd177b10536447d5a823ab2a0472a`.
+The initial run took 102.75 s including provisioning. The source replayed
+and audited 16 events. The stock restore refused a valid archive marked
+with a future schema migration. The original source volume reopened,
+accepted another task and replayed 17 events. The matching 17-event
+snapshot and both tasks were available from the destination under the
+same local owner session after source removal.
+
+The follow-up took 76.65 s including provisioning. It compared the
+complete PostgreSQL database-name list before and after the fault. At cutover it compares event history, the
+workspace and owner identities, and row counts for workspaces, users,
+projects, tasks, criteria, reviews and comments. It excludes operational
+records such as sessions, sweep and backup runs from the count comparison,
+and normalizes the event transaction ID that restore deliberately resets.
+The destination proves the running API uses `leverage_api`, rejects a
+zero-row event DELETE as that role, accepts a new task and replays
+18 events. Reverse restore and a failed migration from an older schema
+remain to be tested. This development exercise has no installed-app
+startup fence, public signing or hosted account.
 
 ## Forced restart follow-up
 
@@ -228,6 +254,27 @@ The existing hosting suite also passed in an isolated, network-disabled
 container (159 runs, 7,681 assertions). Its stand-in test specifically
 refuses an absent image and a grant/digest mismatch. Those controls were
 tested separately from the guest pusher.
+
+### Authenticated local approval and registry, December 3, 2026
+
+A second disposable test used the standalone BuildKit 0.35.1 worker and
+Crane 0.22.1 from the guest with a real authenticated local registry.
+It retained two actual Linux ARM64 OCI artifacts. A credential-free
+push received 401. With local credentials the registry accepted both
+artifacts and independently returned their different digests.
+
+The workspace and hosting tests used the real approval protocol and
+local adapters. The workspace queued no deployment before owner approval,
+refused an alternate digest at approval, and queued one request after
+approval. The hosting controller issued a grant (201), refused an
+absent artifact (409 `image_not_found`), refused to deploy the uploaded
+alternate digest (409 `digest_mismatch`), refused another account (404),
+and queued the approved digest (202). Replaying that request returned
+the same deployment record (200). Workspace replay passed. The targeted
+integration had 23 assertions, all passing. The alternate push itself
+succeeded with local credentials. No remote ECR IAM grant or deployment
+of an app was exercised. The signed clean-Mac build and real scoped
+push acceptance remain open.
 
 First diagnose the forced-stop SSH failure on the disposable guest and
 measure the exact beta on the same idle comparison hardware. Save host

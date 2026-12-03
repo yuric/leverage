@@ -35,13 +35,13 @@ check_archive() {
   actual=$(shasum -a 256 < "$1" | cut -d ' ' -f 1)
   [[ "$actual" == "$2" ]] || { printf 'Checksum mismatch for %s\n' "$1" >&2; exit 1; }
 }
-check_archive "$base_image" "$base_checksum"
-check_archive "$pg_archive" "$pg_checksum"
-check_archive "$api_archive" "$api_checksum"
-if [[ "$api_image" != docker.io/library/leverage-api:* ]]; then
+if [[ ! "$api_image" =~ ^docker[.]io/library/leverage-api:[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
   printf 'Expected a tagged docker.io/library/leverage-api image.\n' >&2
   exit 1
 fi
+check_archive "$base_image" "$base_checksum"
+check_archive "$pg_archive" "$pg_checksum"
+check_archive "$api_archive" "$api_checksum"
 
 run_dir=$(mktemp -d /tmp/lv-workspace-vz.XXXXXX)
 export LIMA_HOME="$run_dir/lima"
@@ -232,18 +232,21 @@ def call(path, token=None, body=None):
         return json.load(response)
 
 receipt = root / "private-session.json"
-second_task = root / "private-second-task.json"
+additional_tasks = root / "private-additional-tasks.json"
+added = json.loads(additional_tasks.read_text()) if additional_tasks.exists() else []
 if len(sys.argv) == 3:
     title_by_action = {
         "acknowledge": "Docker-free workspace acknowledged before forced stop",
         "rollback": "Docker-free workspace acknowledged after source rollback",
+        "target": "Docker-free workspace acknowledged on the restored target",
     }
-    second_title = title_by_action[sys.argv[2]]
+    task_title = title_by_action[sys.argv[2]]
     token = json.loads(receipt.read_text())["token"]
-    result = call("/v1/owner/tasks", token, body={"title": second_title, "state": "ideas"})
+    result = call("/v1/owner/tasks", token, body={"title": task_title, "state": "ideas"})
     assert result["outcome"] == "completed"
-    second_task.write_text(json.dumps([result["result"]["task_id"], second_title]))
-    print(f"The API acknowledged the second task ({sys.argv[2]}).")
+    added.append([result["result"]["task_id"], task_title])
+    additional_tasks.write_text(json.dumps(added))
+    print(f"The API acknowledged a new task ({sys.argv[2]}).")
     sys.exit(0)
 
 assert call("/v1/health")["status"] == "ok"
@@ -262,9 +265,7 @@ else:
     token, task_id = saved["token"], saved["task_id"]
 assert call("/v1/owner/setup")["owner_exists"]
 board = json.dumps(call("/v1/owner/board", token))
-tasks = [(task_id, title)]
-if second_task.exists():
-    tasks.append(json.loads(second_task.read_text()))
+tasks = [(task_id, title)] + added
 for identifier, expected_title in tasks:
     assert identifier in board, "task absent from board"
     page = call("/v1/owner/tasks/" + identifier, token)

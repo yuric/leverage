@@ -72,7 +72,7 @@ inspection. To reclaim that disk, set `LIMA_HOME` to its `lima` folder
 and run `limactl delete workspace`. Delete the remaining private rehearsal
 directory when finished with the dump.
 
-## Rehearse a populated Docker cutover
+## Rehearse a synthetic Docker cutover
 
 On a development Mac with Docker, keep the exact same tagged ARM64 API
 image in the local engine and add `--migration` before the six arguments
@@ -91,24 +91,28 @@ owner and task through the API. It then stops all source writers, verifies
 and backs up the source, and removes its containers while retaining the
 volume. The first restore uses a valid archive made from a separate
 scratch database marked with a future schema migration. The stock restore
-must reject it and leave neither the intended target database nor a
-staging database. Only then does the source reopen and accept another
+must reject it and leave the full target database list unchanged. Only then does the source reopen and accept another
 task.
 
 After a second source freeze, the stock restore loads the current dump in
 the same fresh VZ database service, with the API, sweep and backup stopped.
 The script checks the final source event count, high-water mark and
-history hash, the workspace and owner identity hashes, and independent
-event replay before starting the target API. The same local owner session
-then reads both task IDs. The synthetic Compose project and volume are
+history hash, workspace and owner identity hashes, durable row counts,
+and independent event replay before starting the target API. The same
+local owner session reads both task IDs, creates a third task, and reads
+all three. The API must use the restricted role, which cannot delete
+events. Replay must pass again after the target write. The synthetic Compose project and volume are
 removed at cleanup. The private archives and stopped guest are retained
 for inspection and use the cleanup instructions above. If an unexpected
-error ends the rehearsal, the stopped synthetic source volume is retained
-for diagnosis.
+error ends the rehearsal, the script prints the retained synthetic
+source volume name and captures logs before removing its containers.
+After inspection, remove only the printed disposable volume with
+`docker volume rm`.
 
 This is a same-schema development rehearsal. The only source startup path
 is the script's private Compose project. The test does not fence an older
-installed app or perform reverse restore after target writes.
+installed app. It leaves reverse restore after target writes open and
+never reopens the source after that write.
 
 ## Scope
 
