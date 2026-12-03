@@ -431,3 +431,7 @@ jobs:
         run: python3 -I scripts/check_image_secrets.py
       - name: Self-test of the image secret check
         run: python3 -I scripts/test_check_image_secrets.py
+      # The Hosted apps cost model: its arithmetic, its inputs' provenance,
+      # the $800 bar of Done when 7 and the tables in docs/hosted-apps/cost-model.md.
+      - name: Self-test of the Hosted apps cost model
+        run: python3 -I scripts/test_hosted_apps_cost_model.py
