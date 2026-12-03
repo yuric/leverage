@@ -290,7 +290,7 @@ final class AddCredentialModel {
 
     /// A failed try is showing, and nothing is running.
     var canRetry: Bool {
-        step == .checking && failure != nil && !isWorking && !isInstalling && (!isToken || !trimmedToken.isEmpty)
+        step == .checking && failure != nil && !isWorking && !isInstalling && !isCheckingInstallStatus && (!isToken || !trimmedToken.isEmpty)
     }
 
     var installNote: String? {
@@ -523,14 +523,13 @@ final class AddCredentialModel {
     /// Start a confirmed install, or check the existing request without a long poll.
     func install() async {
         guard let provider, installAsk?.canInstall == true, installTask == nil, !installFinished else { return }
-        let checking = pendingInstall != nil && !offerInstallRetry
-        let shortCheck = checking || offerInstallRetry
+        let retryPending = offerInstallRetry
         installFailure = nil
         offerInstallRetry = false
         installQueued = false
-        isInstalling = !shortCheck
-        isCheckingInstallStatus = shortCheck
-        let task = Task { await self.runInstall(provider: provider, checking: checking, shortCheck: shortCheck) }
+        isCheckingInstallStatus = pendingInstall != nil
+        isInstalling = !isCheckingInstallStatus
+        let task = Task { await self.runInstall(provider: provider, retryPending: retryPending) }
         installTask = task
         let installed = await task.value
         installTask = nil
@@ -544,59 +543,79 @@ final class AddCredentialModel {
         }
     }
 
-    private func runInstall(provider: Provider, checking: Bool, shortCheck: Bool) async -> Bool {
+    private func runInstall(provider: Provider, retryPending: Bool) async -> Bool {
+        let previous = pendingInstall
         do {
-            let requestID: UUID
-            if checking, let pendingInstall {
-                requestID = pendingInstall
-            } else {
-                let key = installKey ?? IdempotencyKey()
-                installKey = key
-                let outcome = try await api.installTool(provider: provider, key: key)
-                _ = try outcome.completedResult()
-                guard let id = outcome.helperRequestID else { throw LeverageClientError.invalidBody }
-                pendingInstall = id
-                requestID = id
-                installKey = nil
-            }
-            let answer: HelperRequest?
-            if shortCheck {
-                answer = try await api.helperRequest(id: requestID, wait: 0, changedAfter: nil).request
-            } else {
-                let follower = HelperRequestFollower(api: api, timing: timing)
-                answer = try await follower.follow(requestID, giveUpAfter: timing.quickGiveUpAfter) { [weak self] request in
-                    self?.installQueued = request.state == .queued
+            try Task.checkCancellation()
+            // Replay an unanswered submission with its original key and body. A
+            // replacement may already exist even if the old request has ended.
+            if let previous, installKey == nil {
+                let request = try await api.helperRequest(id: previous, wait: 0, changedAfter: nil).request
+                try Task.checkCancellation()
+                if !retryPending || request.state == .finished || request.state == .failed {
+                    return showInstallResult(request)
                 }
             }
-            guard let request = answer else {
+            let key = installKey ?? IdempotencyKey()
+            installKey = key
+            let id: UUID
+            do {
+                let outcome = try await api.installTool(provider: provider, previousRequestID: previous, key: key)
+                _ = try outcome.completedResult()
+                guard let requestID = outcome.helperRequestID else { throw LeverageClientError.invalidBody }
+                id = requestID
+                installKey = nil
+            } catch {
+                if CommandKey.wasAnswered(error) { installKey = nil }
+                throw error
+            }
+            try Task.checkCancellation()
+            pendingInstall = id
+            if id == previous {
+                let request = try await api.helperRequest(id: id, wait: 0, changedAfter: nil).request
+                try Task.checkCancellation()
+                return showInstallResult(request)
+            }
+
+            isCheckingInstallStatus = false
+            isInstalling = true
+            let follower = HelperRequestFollower(api: api, timing: timing)
+            let answer = try await follower.follow(id, giveUpAfter: timing.quickGiveUpAfter) { [weak self] request in
+                if !Task.isCancelled { self?.installQueued = request.state == .queued }
+            }
+            try Task.checkCancellation()
+            guard let answer else {
                 installFailure = (installQueued ? CredentialsCopy.installQueuedCheckStatus : .installStillWaiting).text
                 return false
             }
-            switch request.state {
-            case .queued, .pickedUp:
-                offerInstallRetry = true
-                installFailure = (request.state == .queued ? CredentialsCopy.installQueuedRetry : .installPendingRetry).text
-                return false
-            case .finished, .failed:
-                pendingInstall = nil
-                if request.succeeded { return true }
-                installFailure = Self.installFailureLine(for: request)
-                return false
-            }
+            return showInstallResult(answer)
         } catch is CancellationError {
             return false
         } catch {
-            if CommandKey.wasAnswered(error) { installKey = nil }
-            if let transport = error as? TransportError, transport.code == .notFound, shortCheck {
+            guard !Task.isCancelled else { return false }
+            if let transport = error as? TransportError, transport.code == .notFound, pendingInstall != nil {
                 pendingInstall = nil
                 installFailure = CredentialsCopy.installRequestMissing.text
             } else {
-                // Retrying a submission checks the existing installation on the server before queuing another.
-                offerInstallRetry = shortCheck && pendingInstall != nil
+                offerInstallRetry = isCheckingInstallStatus && pendingInstall != nil
                 installFailure = pendingInstall == nil
                     ? ShellCopy.sentence(for: error).text
                     : (offerInstallRetry ? CredentialsCopy.installStatusRetry : .installStatusUnavailable).text
             }
+            return false
+        }
+    }
+
+    private func showInstallResult(_ request: HelperRequest) -> Bool {
+        switch request.state {
+        case .queued, .pickedUp:
+            offerInstallRetry = true
+            installFailure = (request.state == .queued ? CredentialsCopy.installQueuedRetry : .installPendingRetry).text
+            return false
+        case .finished, .failed:
+            pendingInstall = nil
+            if request.succeeded { return true }
+            installFailure = Self.installFailureLine(for: request)
             return false
         }
     }

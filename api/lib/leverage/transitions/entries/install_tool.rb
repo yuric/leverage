@@ -3,14 +3,15 @@ module Leverage
     module Entries
       # install_tool (PRD L605; milestone 2 plan IN-23, PV-5): after the
       # owner confirmed what will be installed and from where, queues an
-      # install_tool request with the provider as params, or returns an
-      # outstanding install for the same harness. It writes no event. Only a provider a command-line harness runs has a tool
+      # install_tool request with the provider as params, or recovers a
+      # previous install for the same harness. It writes no event.
+      # Only a provider a command-line harness runs has a tool
       # (Providers.installs_tool?): every login provider, with its own
       # tool, and every API provider whose wire family opencode accepts,
       # with opencode (ADR 0024 item 1). A provider no harness runs, or an
       # install the owner did not confirm, is 422 invalid.
       #
-      # Params: "provider" (the path's), "confirmed".
+      # Params: "provider" (the path's), "confirmed", optional "previous_request_id".
       class InstallTool < Entry
         # Allows for the helper's bounded download, installer, version probe and result retries.
         PICKUP_WINDOW = 15.minutes
@@ -35,8 +36,15 @@ module Leverage
         def outstanding_install(ctx)
           harness = Providers.harness_for(@provider)
           providers = Providers.names.select { |provider| Providers.harness_for(provider) == harness }
-          outstanding = HelperRequest.where(workspace_id: ctx.workspace.id, kind: "install_tool", state: SeatRuns::UNFINISHED)
-            .where("params->>'provider' IN (?)", providers).order(:requested_at, :id).lock
+          installs = HelperRequest.where(workspace_id: ctx.workspace.id, kind: "install_tool")
+            .where("params->>'provider' IN (?)", providers).lock
+          if (id = ctx.request.params["previous_request_id"])
+            previous = installs.find_by(id: id)
+            raise NotFound unless previous
+            # The helper may have finished after the app read its status.
+            return previous unless SeatRuns::UNFINISHED.include?(previous.state)
+          end
+          outstanding = installs.where(state: SeatRuns::UNFINISHED).order(:requested_at, :id)
           outstanding.each do |request|
             return request if request.picked_up_at.nil? || ctx.at < request.picked_up_at + PICKUP_WINDOW
 

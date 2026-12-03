@@ -283,9 +283,22 @@ public struct AddCredentialRequest: Encodable, Equatable, Sendable {
 /// `InstallToolRequest`: sent only after the owner confirmed.
 public struct InstallToolRequest: Encodable, Equatable, Sendable {
     public let confirmed: Bool
+    public let previousRequestID: UUID?
 
-    public init() {
+    public init(previousRequestID: UUID? = nil) {
         confirmed = true
+        self.previousRequestID = previousRequestID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case confirmed
+        case previousRequestID = "previous_request_id"
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(confirmed, forKey: .confirmed)
+        try container.encodeIfPresent(previousRequestID?.contractString, forKey: .previousRequestID)
     }
 }
 

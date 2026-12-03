@@ -169,11 +169,8 @@ struct ToolInstaller: Sendable {
             log.warning("Installed tool for \(entry.id) failed its version check")
             return failed(.noAnswer)
         }
-        let folder = URL(fileURLWithPath: path).deletingLastPathComponent().path
-        let location = folder.hasPrefix(settings.home + "/") ? "~" + folder.dropFirst(settings.home.count)
-            : URL(fileURLWithPath: folder).lastPathComponent
-        let version = tool.version.split(whereSeparator: { !$0.isNumber && $0 != "." }).first ?? ""
-        log.info("Found the installed executable for \(entry.id) in \(location); version \(version)")
+        // The executable path and its version output can contain account data.
+        log.info("Installed executable for \(entry.id) passed its version check")
         return HelperRequestResult(
             outcome: .finished, checks: [HelperCheckResult(check: .toolInstalled, passed: true)],
             toolVersion: tool.version)
@@ -257,8 +254,7 @@ final class InstallerRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sen
         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         guard let url = request.url, HTTPSDownload.accepts(finalURL: url, for: installer) else {
-            let host = request.url?.host ?? "unknown"
-            Log(component: "helper").warning("Installer redirect address refused: host \(host.prefix(128))")
+            Log(component: "helper").warning("Installer redirect address refused")
             lock.withLock { rejected = true }
             completionHandler(nil)
             return

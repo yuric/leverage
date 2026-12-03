@@ -204,8 +204,8 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.verifyCredential(credentialID: credentialID, key: key) }
     }
 
-    func installTool(provider: Provider, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await guarded { try await base.installTool(provider: provider, key: key) }
+    func installTool(provider: Provider, previousRequestID: UUID?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.installTool(provider: provider, previousRequestID: previousRequestID, key: key) }
     }
 
     // The Handoff milestone's calls.

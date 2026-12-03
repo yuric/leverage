@@ -161,6 +161,34 @@ struct ToolInstallerTests {
         #expect(delegate.refused)
     }
 
+    #if canImport(Darwin)
+    @Test("fetch writes an approved redirect and refuses another before sending it", arguments: [true, false])
+    func fetchRedirect(allowed: Bool) async throws {
+        let label = allowed ? "approved" : "refused"
+        let source = URL(string: "https://\(label)-source.example.test/install.sh")!
+        let cdn = URL(string: "https://\(label)-cdn.example.test/script")!
+        let installer = Installer(kind: .script(shell: "/bin/sh"), url: source,
+            allowedHosts: allowed ? [source.host!, cdn.host!] : [source.host!])
+        let bytes = Data("echo redirected\n".utf8)
+        _ = StubURLProtocol.session(host: cdn.host!, answer: .init(status: 200, body: bytes))
+        let session = StubURLProtocol.session(host: source.host!, answer: .init(
+            status: 302, body: Data(), headers: ["Location": cdn.absoluteString]))
+        let download = HTTPSDownload(installer: installer, session: session)
+        let rig = try HelperRig()
+        let into = try rig.folder.folder("downloads")
+        defer { withExtendedLifetime(rig) {} }
+        if allowed {
+            let file = try await download.fetch(source, into: into)
+            #expect(try Data(contentsOf: file) == bytes)
+            #expect(StubURLProtocol.requests(host: cdn.host!).map(\.url) == [cdn])
+        } else {
+            await #expect(throws: ToolInstaller.Failure.refusedAddress) { _ = try await download.fetch(source, into: into) }
+            #expect(StubURLProtocol.requests(host: cdn.host!).isEmpty)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: into.path).isEmpty)
+        }
+    }
+    #endif
+
     @Test("installer request results distinguish download address refusal and a network failure", arguments: [
         (ToolInstaller.Failure.refusedAddress, HelperCheckFailure.rejected), (.unreachable, .unreachable),
     ])

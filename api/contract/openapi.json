@@ -19683,6 +19683,11 @@
           "confirmed": {
             "type": "boolean",
             "const": true
+          },
+          "previous_request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "On Retry, the install request last observed for this harness. Return its result if it has already ended."
           }
         },
         "required": [

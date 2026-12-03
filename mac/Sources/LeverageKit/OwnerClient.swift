@@ -178,9 +178,9 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
         try await transport.command(.reorderCredentials, body: request, key: key)
     }
 
-    public func installTool(provider: Provider, key: IdempotencyKey) async throws -> PlainOutcome {
+    public func installTool(provider: Provider, previousRequestID: UUID?, key: IdempotencyKey) async throws -> PlainOutcome {
         try await transport.command(
-            .installTool, path: ["provider": provider.rawValue], body: InstallToolRequest(), key: key)
+            .installTool, path: ["provider": provider.rawValue], body: InstallToolRequest(previousRequestID: previousRequestID), key: key)
     }
 
     public func setSpendCeiling(credentialID: UUID, ceiling: String, key: IdempotencyKey) async throws

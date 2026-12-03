@@ -325,7 +325,9 @@ For a missing tool with a documented installer, Add credential and setup
 offer Install and a manual command to copy into Terminal. The helper log
 names download, execution, executable discovery and version checking.
 If the app stops waiting for an install, use Check install status to
-follow the same request. If you install manually while Add is still
+follow the same request. If the helper stopped after picking it up, Retry
+install can start a replacement 15 minutes after pickup. The manual command
+is available throughout. If you install manually while Add is still
 checking, it detects the executable and continues. If Add has timed out,
 choose Retry to check the installed tool.
 

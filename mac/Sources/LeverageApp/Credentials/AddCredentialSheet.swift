@@ -308,6 +308,9 @@ struct CredentialInstallActions: View {
                 if model.canRetry {
                     Text(CredentialsCopy.manualRecheck.text)
                         .font(.system(size: Tokens.FontSize.small))
+                } else if model.isWorking {
+                    Text(CredentialsCopy.manualContinues.text)
+                        .font(.system(size: Tokens.FontSize.small))
                 }
                 Text(verbatim: manual.text)
                     .font(.system(size: Tokens.FontSize.small, design: .monospaced))
@@ -332,6 +335,7 @@ struct CredentialInstallActions: View {
                         AccessibilityNotification.Announcement(CredentialsCopy.installCopied.text).post()
                     }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .help(CredentialsCopy.copyShortcut.text)
                     if copied {
                         Text(CredentialsCopy.installCopied.text)
                             .font(.system(size: Tokens.FontSize.small))
