@@ -289,8 +289,10 @@ research, and the following code and checks.
   `e2e_core_loop.sh` (the whole loop with stand-in tools, including the
   Prompt connection, model report, task
   creation and Deliver cases), `e2e_handoff.sh`
-  (six runs interrupted by a limit or a sign-out and one restart case,
-  with stand-in tools),
+  (nine runs interrupted by a limit or a sign-out and one restart case,
+  with stand-in tools; six runs keep a capture, which
+  `render_handoff_captures.sh` shows with the app's Needs you watcher and
+  Activity, on a Mac and in CI's macOS job),
   `e2e_rule_checks.sh` (nine runs, including two General agents taking a
   task from the form to Done and two builders giving a task back),
   `e2e_questions_approvals.sh` (nine stand-in cases, including an access solution pick through MCP),
@@ -648,7 +650,7 @@ else):
 scripts/e2e_core_loop.sh                             # 15 cases including mentions over HTTP, MCP and four app-run seats, and a delegated claim
 scripts/e2e_workspace_export_erasure.sh              # Mac only: erase content and inspect both real export files
 scripts/e2e_workspace_export_erasure.sh --saved-view-refresh  # Mac only: time the saved list and count on the local API
-scripts/e2e_handoff.sh                               # six interrupted runs and a restart case, one compose project each
+scripts/e2e_handoff.sh                               # nine interrupted runs and a restart case, one compose project each
 scripts/e2e_rule_checks.sh                           # nine runs, one compose project each
 scripts/e2e_questions_approvals.sh                   # nine runs with stand-ins, including MCP
 scripts/e2e_credentials.sh                          # three stand-in Credentials cases
