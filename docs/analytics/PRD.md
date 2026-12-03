@@ -217,12 +217,16 @@ part, and a median with nothing to measure shows a dash.
     none.
 - **No side effects.** Opening the section and every read write no event,
   no command row and no step.
-- **Speed.** The read meets FR-168's bar on the seed below. Measured by
-  hand with `LEVERAGE_ANALYTICS_SPEED=1` on the 10,000-task seed: p95
-  1.20 s on a native arm64 PostgreSQL, and p50 0.94 s and p95 1.00 s on a
-  later run, in Docker on an Apple Silicon Mac, native arm64. CI does not
-  time it: without that switch the test seeds 200 tasks and times
-  nothing, so a slower read would pass CI unnoticed.
+- **Speed.** The read meets FR-168's bar on the seed below. Measured with
+  `LEVERAGE_ANALYTICS_SPEED=1` on the 10,000-task seed: p95 1.20 s on a
+  native arm64 PostgreSQL, 1.46 s in Docker on a busy Mac, and p50 0.94 s
+  and p95 1.00 s on a later run in Docker on an Apple Silicon Mac, native
+  arm64. Those runs timed the query object. The test now times the owner's
+  authenticated `GET /v1/owner/analytics` through the controller and JSON;
+  read alternately with the query object on that seed in Docker, the HTTP
+  read took p50 1.37 s against 1.33 s. CI runs the test with that switch
+  after the other API tests and fails at 2 s. Without the switch the test
+  seeds 200 tasks, makes the HTTP read and times nothing.
 - **Where the time goes.** Measured on that later run with statement
   timings and `EXPLAIN (ANALYZE, BUFFERS)`: a read runs 44 statements,
   none of them per task or per row, so there is no N+1.

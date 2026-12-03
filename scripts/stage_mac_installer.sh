@@ -62,4 +62,5 @@ run=$(gh workflow run stage-mac-installer.yml -R "$repo" --ref main -f release_t
 printf '%s\n' "$run"
 run_id=${run##*/}
 [[ $run_id =~ ^[0-9]+$ ]] || { echo 'GitHub did not return a run ID. Use a current gh CLI.' >&2; exit 1; }
-gh run watch "$run_id" -R "$repo" --exit-status --compact
+# The new run can be missing for a few seconds; this retries the lookup.
+scripts/wait_workflow_run.sh "$repo" "$run_id"

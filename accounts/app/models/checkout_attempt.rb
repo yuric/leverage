@@ -1,5 +1,7 @@
 # One Stripe Checkout Session the owner opened for a plan (FR-009 to
-# FR-011). A partial unique index allows one open attempt per owner.
+# FR-011), with the Price it was opened at; a row the previous release
+# wrote has no Price. A partial unique index allows one open attempt per
+# owner.
 class CheckoutAttempt < ApplicationRecord
   belongs_to :user
 

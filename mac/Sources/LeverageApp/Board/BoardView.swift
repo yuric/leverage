@@ -50,6 +50,14 @@ struct BoardView: View {
     }
 }
 
+/// Where the finished task is shown Done while the spotlight's note is for
+/// it: its card, with its lane and place there, or its row in the list, with
+/// the row's place.
+enum LitPlace: Hashable {
+    case card(UUID, lane: BoardLane, index: Int)
+    case row(BoardListGroup.Row.ID, index: Int)
+}
+
 /// The board's filters, any read failure, and the lanes side by side.
 struct BoardContent: View {
     @Bindable var model: BoardModel
@@ -57,14 +65,33 @@ struct BoardContent: View {
     let projects: [Project]
     let open: (UUID) -> Void
     @Environment(ScreenContext.self) private var context: ScreenContext?
-    @State private var isManagingLabels = false
     @State private var labelTask: TaskPageModel?
     @State private var viewDraft: ViewEditorDraft?
 
-    /// The finished task's card, while the setup checklist shows.
-    private var litCardID: UUID? {
-        guard let setup = context?.setup, setup.presentation == .checklist else { return nil }
-        return setup.facts.doneTask?.id
+    /// What the spotlight lights and the board scrolls to: the finished task,
+    /// only while the spotlight's note is for it and only once the board
+    /// shows it Done. Setup can learn that the task is Done before the board
+    /// does; the scroll follows the place as well as the task, so it runs
+    /// again when the card moves to the Done lane, and not at all once the
+    /// owner has turned the spotlight off.
+    private var litPlace: LitPlace? {
+        guard let setup = context?.setup, let id = setup.facts.doneTask?.id,
+              SetupGuide.visibleNote(setup, navigator: navigator)?.target == .doneTask else { return nil }
+        if navigator.boardLayout == .list {
+            let rows = listGroups.flatMap(\.rows)
+            return rows.firstIndex { $0.id.task == id && $0.card.state == .done }.map { .row(rows[$0].id, index: $0) }
+        }
+        for lane in lanes {
+            if let index = lane.cards.firstIndex(where: { $0.id == id && $0.state == .done }) {
+                return .card(id, lane: lane.lane, index: index)
+            }
+        }
+        return nil
+    }
+
+    private var litRow: BoardListGroup.Row.ID? {
+        if case .row(let id, _) = litPlace { return id }
+        return nil
     }
 
     private var listGroups: [BoardListGroup] {
@@ -95,9 +122,10 @@ struct BoardContent: View {
             viewContents
         }
         .sheet(item: $viewDraft, content: viewEditor)
-        .sheet(isPresented: $isManagingLabels, content: labelsManager)
+        .sheet(isPresented: $navigator.isManagingLabels, content: labelsManager)
         .sheet(isPresented: Binding(get: { labelTask != nil }, set: { if !$0 { labelTask = nil } }),
                content: labelsEditor)
+        .setupSheetOpen(viewDraft != nil || navigator.isManagingLabels || labelTask != nil)
         .onChange(of: listGroups.flatMap(\.rows).map(\.id), initial: true) { _, ids in
             guard navigator.boardLayout == .list else { return }
             if let selected = navigator.selectedListRowID, ids.contains(selected),
@@ -153,7 +181,7 @@ struct BoardContent: View {
                     viewDraft = draft(.new(position: position))
                 }
             }
-            Button(WorkspaceLabelCopy.manage.text) { isManagingLabels = true }
+            Button(WorkspaceLabelCopy.manage.text) { navigator.isManagingLabels = true }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -192,14 +220,13 @@ struct BoardContent: View {
         ScrollViewReader { reader in
             ScrollView([.horizontal, .vertical]) { cards }
                 .spotlightAnchor(.boardLanes)
-                .task(id: litCardID) {
-                    guard let id = litCardID else { return }
-                    if navigator.boardLayout == .list {
-                        if let row = listGroups.flatMap(\.rows).first(where: { $0.id.task == id }) {
-                            reader.scrollTo(row.id, anchor: .center)
-                        }
-                    } else {
-                        reader.scrollTo(id, anchor: .center)
+                .task(id: litPlace) {
+                    switch litPlace {
+                    case .card(let id, _, _): reader.scrollTo(id, anchor: .center)
+                    // A row can be wider and taller than the lanes show: its
+                    // top-left corner, where the title is, is brought in.
+                    case .row(let id, _): reader.scrollTo(id, anchor: .topLeading)
+                    case nil: break
                     }
                 }
                 .onChange(of: navigator.selectedBoardTaskID) { _, id in
@@ -215,7 +242,7 @@ struct BoardContent: View {
         if navigator.boardLayout == .list {
             BoardListRows(groups: listGroups, projects: projects, asOf: context?.activeSavedRead?.asOf ?? model.asOf,
                           selected: navigator.selectedListRowID, select: navigator.selectListRow, open: open,
-                          setLabels: { id in beginSettingLabels(id) })
+                          setLabels: { id in beginSettingLabels(id) }, litRow: litRow)
         } else {
             BoardLanes(lanes: lanes,
                        open: open, selected: navigator.selectedBoardTaskID)
@@ -225,7 +252,7 @@ struct BoardContent: View {
 
     @ViewBuilder private func labelsManager() -> some View {
         if let context {
-            LabelManagerSheet(model: context.workspaceLabels, dismiss: { isManagingLabels = false })
+            LabelManagerSheet(model: context.workspaceLabels, dismiss: { navigator.isManagingLabels = false })
         }
     }
 
