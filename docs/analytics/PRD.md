@@ -219,9 +219,28 @@ part, and a median with nothing to measure shows a dash.
   no command row and no step.
 - **Speed.** The read meets FR-168's bar on the seed below. Measured by
   hand with `LEVERAGE_ANALYTICS_SPEED=1` on the 10,000-task seed: p95
-  1.20 s on a native arm64 PostgreSQL. CI does not time it: without that
-  switch the test seeds 200 tasks and times nothing, so a slower read
-  would pass CI unnoticed.
+  1.20 s on a native arm64 PostgreSQL, and p50 0.94 s and p95 1.00 s on a
+  later run, in Docker on an Apple Silicon Mac, native arm64. CI does not
+  time it: without that switch the test seeds 200 tasks and times
+  nothing, so a slower read would pass CI unnoticed.
+- **Where the time goes.** Measured on that later run with statement
+  timings and `EXPLAIN (ANALYZE, BUFFERS)`: a read runs 44 statements,
+  none of them per task or per row, so there is no N+1.
+  PostgreSQL spends 98% of the read's time (about 920 of 945 ms) and
+  Ruby about 15 ms. Twelve statements that each begin with the same filtered-task
+  and step CTE (`WITH ftasks`) take about 490 ms, the spend statement
+  (`work_events`, which reads and sorts 90,000 events with a window
+  function) about 270 ms, the rule check statement (`first_attempts`)
+  about 150 ms, and the other 30 about 10 ms together. The plans read
+  `events` by its `(workspace_id, type, ...)` index. They scan the small
+  tables (`tasks`, `jobs`, `rule_checks`, `rule_check_attempts`)
+  sequentially because All time over All projects needs every row. No
+  missing index or N+1 accounts for a large share, so nothing was
+  changed. A faster read would need that CTE computed once for
+  all sections and a narrower spend read, which is a rewrite of
+  the statements, not an index. One run on an emulated x86 PostgreSQL
+  (on ARM) was much slower. Its cause is unconfirmed: these figures were
+  not measured under emulation and do not explain it.
 
 ### Speed seed
 
