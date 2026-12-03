@@ -370,26 +370,41 @@ module Leverage
         .where("payload ->> 'seat_id' = ?", seat.id).select(:task_id)
     end
 
-    # Whether the seat held the task's builder lease when it was cancelled:
-    # the lease granted last before task.cancelled, not ended by a release,
-    # an expiry or a submit.
+    # Whether the seat held the task when it was cancelled (PRD Terms,
+    # Holder; L207): the task's holder when the owner sent the cancel, as
+    # the log gives it by the replay's holder rules (Replay.task_holder,
+    # DB-43), from the task's events before the cancelling command's first
+    # (its key, time and actor): Cancel withdraws a provisional claim's
+    # checks before task.cancelled (EN-30). Those rules, which the tables
+    # agree with (leverage:verify_log):
+    #
+    #   sets    task.claimed (seat_id); an event naming lease_seat_id (a
+    #           failed review's or a rework's fresh lease, Offer task
+    #           again, an approved action's lease); the blocking
+    #           check.queued of a provisional claim (claimant_seat_id)
+    #   clears  task.submitted, task.released, task.lease_expired,
+    #           task.returned (a contract edit), task.done, a failed review
+    #           or a return for rework with no fresh lease, the action
+    #           event that leaves the builder only Deploy a live app
+    #           (FR-179); a provisional claim's lapse: its checks failed,
+    #           erred or were all withdrawn, a hold opened, or its checks
+    #           passed in a command that wrote no task.claimed (HD-4)
     def held_when_cancelled?(task, seat)
       return false unless task.state == "cancelled"
 
-      holder = nil
-      Event.where(workspace_id: task.workspace_id, task_id: task.id).order(:seq).each do |event|
-        grantee = Leases.builder_grantee(event)
-        if grantee
-          holder = grantee
-        elsif %w[task.released task.lease_expired task.submitted].include?(event.type)
-          holder = nil
-        elsif event.type == "task.cancelled"
-          return holder == seat.id
-        end
-      end
-      false
+      events = Event.where(workspace_id: task.workspace_id, task_id: task.id).order(:seq).to_a
+      cancelled = events.rindex { |event| event.type == "task.cancelled" }
+      return false unless cancelled
+
+      first = cancelled
+      first -= 1 while first.positive? && same_command?(events[first - 1], events[cancelled])
+      deploys = Action.where(workspace_id: task.workspace_id, task_id: task.id, kind: HostedApps::DEPLOY).pluck(:id).to_set
+      Replay.task_holder(events.first(first), at: events[cancelled].at, deploys: deploys) == seat.id
     end
 
+    def same_command?(event, other)
+      %i[command_id at actor_kind actor_id].all? { |field| event.public_send(field) == other.public_send(field) }
+    end
     # Whether the seat held the review when its task was cancelled.
     def reviewed_when_cancelled?(review, seat)
       holder = nil
@@ -407,7 +422,6 @@ module Leverage
     end
 
     private_class_method :lost_task_refusal, :lost_review_refusal, :open_reviews, :builder_at_rank?, :reviewed?,
-      :open_hold_task_ids, :held_when_cancelled?,
-      :reviewed_when_cancelled?
+      :open_hold_task_ids, :held_when_cancelled?, :same_command?, :reviewed_when_cancelled?
   end
 end

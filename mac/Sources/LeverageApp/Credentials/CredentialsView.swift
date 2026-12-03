@@ -29,14 +29,13 @@ struct CredentialsView: View {
                 await model.keepCurrent()
             }
             .onDisappear { model.detach() }
-            .setupSheetOpen(navigator.isAddCredentialPresented || recovery != nil)
-            .sheet(item: $recovery) { item in
+            .spotlightSheet(item: $recovery) { item in
                 AddCredentialSheet(pendingLogin: item.login, retryImmediately: item.retry) {
                     recovery = nil
                     Task { await model.load() }
                 }.environment(context)
             }
-            .sheet(isPresented: $navigator.isAddCredentialPresented) {
+            .spotlightSheet(isPresented: $navigator.isAddCredentialPresented) {
                 AddCredentialSheet(finish: {
                     navigator.isAddCredentialPresented = false
                     Task { await model.load() }
@@ -53,7 +52,6 @@ struct CredentialsContent: View {
     /// How many API tokens there are and the plan's count, while the list is over it (FR-194).
     var overTokenCount: PlanOverCount?
     @State private var editingLogin: PendingLogin?
-    @State private var removingLogin: PendingLogin?
     @State private var renaming: CredentialRow?
     @State private var changingCeiling: CredentialRow?
 
@@ -104,7 +102,7 @@ struct CredentialsContent: View {
                                             recover(login, true)
                                         }
                                         Button(CredentialsCopy.editName.text) { editingLogin = login }
-                                        Button(CredentialsCopy.remove.text, role: .destructive) { removingLogin = login }
+                                        Button(CredentialsCopy.remove.text, role: .destructive) { model.askToRemovePendingLogin(login.id) }
 
                                     }
                                 }
@@ -115,26 +113,25 @@ struct CredentialsContent: View {
                         }
                     }
                 }
-                .sheet(item: $changingCeiling) { row in
+                .spotlightSheet(item: $changingCeiling) { row in
                     SpendCeilingSheet(model: model, row: row)
                 }
             }
         }
-        .sheet(item: $editingLogin) { login in RenameCredentialSheet(model: model, login: login) }
-        .confirmationDialog(
-            removingLogin.map { CredentialsCopy.removeTitle.filled(["name": $0.name]) } ?? "",
-            isPresented: Binding(get: { removingLogin != nil }, set: { if !$0 { removingLogin = nil } }),
-            titleVisibility: .visible, presenting: removingLogin
+        .spotlightSheet(item: $editingLogin) { login in RenameCredentialSheet(model: model, login: login) }
+        .spotlightConfirmationDialog(
+            model.pendingLoginRemoval.map { CredentialsCopy.removeTitle.filled(["name": $0.name]) } ?? "",
+            isPresented: Binding(get: { model.pendingLoginRemoval != nil },
+                                 set: { if !$0 { model.cancelPendingLoginRemoval() } }),
+            titleVisibility: .visible, presenting: model.pendingLoginRemoval
         ) { login in
             Button(CredentialsCopy.remove.text, role: .destructive) { Task { await model.remove(login.id, pending: true) } }
-            Button(CredentialsCopy.cancel.text, role: .cancel) { removingLogin = nil }
+            Button(CredentialsCopy.cancel.text, role: .cancel) { model.cancelPendingLoginRemoval() }
         }
-        .sheet(item: $renaming) { row in
+        .spotlightSheet(item: $renaming) { row in
             RenameCredentialSheet(model: model, row: row)
         }
-        .setupSheetOpen(renaming != nil || changingCeiling != nil || model.pendingRemoval != nil ||
-                        editingLogin != nil || removingLogin != nil)
-        .confirmationDialog(
+        .spotlightConfirmationDialog(
             model.pendingRemoval.map { CredentialsCopy.removeTitle.filled(["name": $0.name]) } ?? "",
             isPresented: removing, titleVisibility: .visible, presenting: model.pendingRemoval
         ) { row in

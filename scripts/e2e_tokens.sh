@@ -2,8 +2,9 @@
 # The switch-on cases for API tokens that carry out work (FR-065, FR-069,
 # FR-071, FR-077, FR-082; ADR 0024 item 21): a token that stops working, a
 # token at its spend limit, a run that crosses its per-run ceiling, a run
-# that crosses its task's cap, a model with no price, and a Claude login
-# handing off to a Claude API token. Each
+# that crosses its task's cap, a model with no price, a Claude login
+# handing off to a Claude API token, and an opencode failure no rule names,
+# whose sign-in probe from the runner reaches the stand-in (FR-074). Each
 # runs on a fresh API, sweep and backup with the real helper and runner; the
 # token runs on the stand-in opencode and every token check reaches the
 # stand-in provider API. No case reaches a real provider.
@@ -36,6 +37,7 @@ tests=(
   TokenWorkEndToEndTests/testTaskCapHoldsWithBudget
   TokenWorkEndToEndTests/testUnpricedModelNeverStarts
   TokenWorkEndToEndTests/testLoginToClaudeAPIToken
+  TokenWorkEndToEndTests/testUnrecognizedFailureProbesStandIn
 )
 run_id="leverage-e2e-tokens-$$"
 own_image=""

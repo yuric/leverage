@@ -1,5 +1,6 @@
 <h1>Sign in to Leverage</h1>
 <%= form_with url: session_path, scope: :session do |form| %>
+  <%= hidden_field_tag :gate, @gate if @gate %>
   <%= form.label :email_address, "Email address" %>
   <%= form.email_field :email_address, required: true, autocomplete: "username" %>
   <%= form.label :password %>

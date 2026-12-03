@@ -108,6 +108,9 @@ final class AppUpdateInstaller {
     #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
     private var session: SparkleSession?
     #endif
+    /// The signed-in session's setup, if any, which the updater's failure alert
+    /// reports to so the spotlight steps aside while it shows (OB-34).
+    var setup: @MainActor () -> SetupModel? = { nil }
 
     convenience init() {
         #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
@@ -158,7 +161,7 @@ final class AppUpdateInstaller {
         if let startInPlace { return startInPlace(target, authorize) }
         #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
         if session?.isActive == true { return .busy }
-        let updater = session ?? SparkleSession(bundle: .main, openDownload: openDownload)
+        let updater = session ?? SparkleSession(bundle: .main, openDownload: openDownload, setup: { [weak self] in self?.setup() })
         session = updater
         do {
             try updater.check(target: target, authorize: authorize)
@@ -260,9 +263,10 @@ private final class SparkleSession: NSObject, SPUUpdaterDelegate {
     private var started = false
     var isActive: Bool { updater.sessionInProgress }
 
-    init(bundle: Bundle, openDownload: @escaping @MainActor (URL) -> Bool) {
+    init(bundle: Bundle, openDownload: @escaping @MainActor (URL) -> Bool, setup: @escaping @MainActor () -> SetupModel?) {
         driver = FreshUpdateDriver(hostBundle: bundle, delegate: nil)
         driver.openDownload = openDownload
+        driver.setup = setup
         super.init()
         updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: driver, delegate: self)
     }
@@ -313,6 +317,8 @@ class FreshUpdateDriver: SPUStandardUserDriver {
     private(set) var phase: UpdatePhase = .feed
     /// Opens the download a failure alert offers.
     var openDownload: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    /// The signed-in session's setup, told while a failure alert shows.
+    var setup: @MainActor () -> SetupModel? = { nil }
 
     static var invalidRelease: NSError {
         NSError(domain: "Leverage.AppUpdate", code: 1, userInfo: [
@@ -458,7 +464,7 @@ class FreshUpdateDriver: SPUStandardUserDriver {
     /// Tells the owner which phase failed, with the recovery that failure offers.
     func presentFailure(_ failure: UpdateFailure, acknowledgement: @escaping () -> Void) {
         let recovery = failure.recovery(pinnedTo: target?.assetURL)
-        let choseDownload = alertRunner(failure)
+        let choseDownload = WorkspaceExportFlow.whileShown(setup()) { alertRunner(failure) }
         acknowledgement()
         guard choseDownload, case .openDownload = recovery else { return }
         Task { @MainActor in await openDownload(after: recovery) }
