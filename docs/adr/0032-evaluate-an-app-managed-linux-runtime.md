@@ -39,7 +39,9 @@ later action. In 12 samples after the board opened, the Mac app and its
 descendants used 159.59–160.84 MiB summed RSS, and the four workspace
 containers reported 542.38–586.78 MiB combined working set. Those
 samples exclude the shared Docker VM. The signed app occupied 215,024
-KiB. Peak and full-host idle comparisons remain open.
+KiB. The signed private workspace app occupied 675,028 KiB, an
+increase of 460,004 KiB for the app bundle alone. The managed builder
+is a separate package. Peak and full-host idle comparisons remain open.
 
 | Option | Measured size | First launch | Peak | Idle | Runtimes and updates | Workspace / live-app rehearsal |
 | --- | --- | --- | --- | --- | --- | --- |
