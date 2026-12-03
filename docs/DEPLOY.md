@@ -763,7 +763,10 @@ the app does, checks that the backup made no dump of it, and restores the
 same dump again. Last it rolls the restored database back one migration,
 migrates it forward in place, then makes a dump at that older schema and
 restores it over the live database with `--replace`, replaying the log
-each time; it does not run the packaged `prepare_public_upgrade!`, which
+each time (if the newest migration is irreversible, so that `db:rollback`
+fails with `ActiveRecord::IrreversibleMigration`, it prints that it skipped
+this last part, restores the earlier dump and replays it, and passes; any
+other rollback failure fails it); it does not run the packaged `prepare_public_upgrade!`, which
 needs a public build's release permit. It runs on a project of its own and removes it; its
 `--from-project` option, for the end-to-end runs, takes only a project
 whose name starts with `leverage-e2e-`, never the owner's or the app's.

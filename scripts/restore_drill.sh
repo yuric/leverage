@@ -228,8 +228,16 @@ newest=$(C run --rm --no-deps --entrypoint "" api sh -c \
   'ls db/migrate | sed "s/_.*//" | sort | tail -n 1' | tr -d '\r')
 [[ "$newest" =~ ^[0-9]{14}$ ]] || fail "could not read the newest migration version: $newest"
 has_newest() { query "$DATABASE" "SELECT count(*) FROM schema_migrations WHERE version = '$newest'"; }
+# Rolls back the newest migration. Returns 0 when it did, 3 when it is
+# irreversible (the only failure that is no failure of the drill).
 roll_back() {
-  C run --rm --no-deps api bin/rails db:rollback STEP=1 || fail "db:rollback exited non-zero"
+  local out status=0
+  out=$(C run --rm --no-deps api bin/rails db:rollback STEP=1 2>&1) || status=$?
+  printf '%s\n' "$out"
+  if [ "$status" -ne 0 ]; then
+    grep -q "ActiveRecord::IrreversibleMigration" <<<"$out" && return 3
+    fail "db:rollback exited $status"
+  fi
   [ "$(has_newest)" = "0" ] || fail "the newest migration $newest is still recorded after the rollback"
 }
 verify_log() {
@@ -237,7 +245,19 @@ verify_log() {
 }
 [ "$(has_newest)" = "1" ] || fail "the restored database does not record the newest migration $newest"
 step "7. the database holds $count events; rolling back migration $newest"
-roll_back
+forward_part=true
+roll_back || forward_part=false
+if ! $forward_part; then
+  step "7. SKIPPED the forward-migration part: the newest migration $newest is irreversible"
+  # A failed rollback may have changed the database: put back the dump of
+  # the earlier steps and replay it.
+  C run --rm --no-deps backup bin/restore "/backups/$dump" --replace ||
+    fail "bin/restore --replace exited non-zero after the skipped rollback"
+  verify_log "after restoring the earlier dump"
+  skipped_figures=$(figures)
+  [ "$skipped_figures" = "$before" ] || fail "the events differ after the skipped part: before $before, after $skipped_figures"
+fi
+if $forward_part; then
 
 step "7a. migrating the non-empty database forward in place"
 C run --rm --no-deps api bin/rails db:migrate || fail "db:migrate exited non-zero"
@@ -248,7 +268,7 @@ migrated=$(figures)
 step "events after the in-place migration: $migrated"
 
 step "7b. rolling back again, making a dump at the older schema, and restoring it over the live database"
-roll_back
+roll_back || fail "the newest migration was reversible a moment ago and is not now"
 C run --rm --no-deps backup bin/backup --once
 old_dump=$(query "$DATABASE" "SELECT file_name FROM backup_runs ORDER BY ran_at DESC, id DESC LIMIT 1")
 [[ "$old_dump" =~ ^leverage-[0-9]{8}T[0-9]{9}Z\.dump$ ]] || fail "the newest row names an unexpected file: $old_dump"
@@ -265,3 +285,4 @@ verify_log "after restoring the older dump"
 final=$(figures)
 [ "$final" = "$before" ] || fail "the events restored from the older dump differ: before $before, after $final"
 step "events after restoring the older dump over the live database: $final"
+fi
