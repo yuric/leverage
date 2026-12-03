@@ -25,8 +25,10 @@
 # every service on the empty cluster, as the app does when it opens: the
 # backup must make no dump of the empty database, so the newest dump is
 # still the one made before the loss, and it restores again. Last it makes
-# the database again at the migration before the newest, fills it with the
-# seeded walk, dumps it, migrates it forward in place, and restores that
+# the database again at the schema before the newest migration (every
+# migration but the newest, run on a new database with db/structure.sql
+# moved aside, so that no migration's down is ever needed), fills it with
+# the seeded walk, dumps it, migrates it forward in place, and restores that
 # dump over it: without --replace it must be refused with its message and
 # keep the dump's own backup_runs row; with --replace that row must be gone
 # (the live database was replaced, not merely migrated) and the restored
@@ -229,15 +231,26 @@ step "events after the second restore: $again"
 # ways an upgrade does it. The log of the steps above is kept for them
 # alone: it may hold rows that an earlier schema rejects (a seat that
 # declares a capability the earlier schema does not allow), so it is never
-# rolled back. Instead the database is made again, migrated only up to the
-# migration before the newest, and filled by the seeded walk there.
+# rolled back. Instead the database is made again at the schema before the
+# newest migration, and filled by the seeded walk there.
+#
+# That schema is built by running every migration but the newest on a
+# database just created, with db/structure.sql moved aside in the container
+# that migrates (the image is not changed). With the file in place, Rails
+# loads it into the new database first, the newest migration with it, and
+# db:migrate VERSION=<the one before> then runs the newest migration's
+# down: an irreversible newest migration would stop the drill, and a
+# reversible one would be tested backwards. The check below fails the drill
+# if any migration was reverted, whatever the reason.
 migrations=$(C run --rm --no-deps --entrypoint "" api sh -c \
-  'ls db/migrate | sed "s/_.*//" | sort | tail -n 2' | tr -d '\r')
-earlier=$(printf '%s\n' "$migrations" | head -n 1)
+  'ls db/migrate | sed "s/_.*//" | sort' | tr -d '\r')
+earlier=$(printf '%s\n' "$migrations" | tail -n 2 | head -n 1)
 newest=$(printf '%s\n' "$migrations" | tail -n 1)
 [[ "$earlier" =~ ^[0-9]{14}$ && "$newest" =~ ^[0-9]{14}$ && "$earlier" < "$newest" ]] ||
-  fail "could not read the two newest migration versions: $migrations"
-recorded() { query "$DATABASE" "SELECT count(*) FROM schema_migrations WHERE version = '$1'"; }
+  fail "could not read the two newest migration versions: $(printf '%s\n' "$migrations" | tail -n 2)"
+all_but_newest=$(printf '%s\n' "$migrations" | sed '$d')
+# Every version schema_migrations records, in order, one a line.
+versions() { query "$DATABASE" "SELECT version FROM schema_migrations ORDER BY version"; }
 # Whether backup_runs holds the row of the named dump. bin/backup writes
 # that row after pg_dump has finished, so the dump itself never holds it:
 # the row is in the live database until the dump replaces it.
@@ -248,13 +261,17 @@ verify_log() {
 
 step "7. making $DATABASE again at migration $earlier, the one before the newest ($newest), and filling it"
 query postgres "DROP DATABASE $DATABASE" >/dev/null
-C run --rm --no-deps api bin/rails db:create >/dev/null
-C run --rm --no-deps api bin/rails db:migrate VERSION="$earlier" >/dev/null ||
-  fail "db:migrate VERSION=$earlier exited non-zero"
-[ "$(recorded "$earlier")" = "1" ] && [ "$(recorded "$newest")" = "0" ] ||
-  fail "the database is not at migration $earlier"
+# shellcheck disable=SC2016 # expanded by the container's shell
+built=$(C run --rm --no-deps --entrypoint "" api sh -c \
+  'mv db/structure.sql /tmp/structure.sql && bin/rails db:create && bin/rails db:migrate VERSION="$1"' sh "$earlier" 2>&1) ||
+  fail "the migrations up to $earlier did not run on a new database: $built"
+if grep -Eq '(^|[^a-z])(reverting|reverted)([^a-z]|$)' <<<"$built"; then
+  fail "building the schema at $earlier reverted a migration; it must only run migrations forward: $built"
+fi
+[ "$(versions)" = "$all_but_newest" ] ||
+  fail "the database does not record exactly the migrations before $newest: $(versions | tr '\n' ' ')"
 C run --rm --no-deps api bin/rails runner script/drill/seed.rb ||
-  fail "the seeded walk could not fill a database at migration $earlier"
+  fail "the seeded walk could not fill a database at migration $earlier: today's walk needs what migration $newest adds"
 fixture=$(figures)
 read -r fixture_count _seq _md5 <<<"$fixture"
 [ "$fixture_count" -gt 0 ] || fail "the seeded walk wrote no event at migration $earlier"
@@ -267,7 +284,8 @@ old_dump=$(query "$DATABASE" "SELECT file_name FROM backup_runs ORDER BY ran_at 
 [[ "$old_dump" =~ ^leverage-[0-9]{8}T[0-9]{9}Z\.dump$ ]] || fail "the newest row names an unexpected file: $old_dump"
 [ "$old_dump" != "$dump" ] || fail "no new dump was made at migration $earlier"
 C run --rm --no-deps api bin/rails db:migrate || fail "db:migrate exited non-zero"
-[ "$(recorded "$newest")" = "1" ] || fail "migration $newest is not recorded after db:migrate"
+[ "$(versions)" = "$migrations" ] ||
+  fail "the database does not record every migration after db:migrate: $(versions | tr '\n' ' ')"
 verify_log "after the in-place migration"
 migrated=$(figures)
 [ "$migrated" = "$fixture" ] || fail "the events changed in the migration: before $fixture, after $migrated"
@@ -277,7 +295,9 @@ step "events after the in-place migration: $migrated"
 step "7b. the dump at the earlier schema restored over the live database"
 refusal=$(C run --rm --no-deps backup bin/restore "/backups/$old_dump" 2>&1) &&
   fail "bin/restore replaced a database that holds events without --replace"
-grep -q "holds events. Nothing was changed." <<<"$refusal" ||
+refused="The restore did not finish: The database $DATABASE holds events. Nothing was changed."
+refused="$refused To replace it with the dump, run bin/restore again with --replace."
+[ "$(grep -F "The restore did not finish" <<<"$refusal" | tr -d '\r')" = "$refused" ] ||
   fail "bin/restore failed without --replace, but not with its refusal: $refusal"
 [ "$(has_row_of "$old_dump")" = "1" ] || fail "the refused restore removed the backup_runs row of $old_dump"
 [ "$(figures)" = "$fixture" ] || fail "the refused restore changed the events"
@@ -286,8 +306,8 @@ C run --rm --no-deps backup bin/restore "/backups/$old_dump" --replace ||
   fail "bin/restore --replace exited non-zero on the dump at migration $earlier"
 [ "$(has_row_of "$old_dump")" = "0" ] ||
   fail "the backup_runs row of $old_dump is still there: --replace did not replace the live database"
-[ "$(recorded "$newest")" = "1" ] ||
-  fail "the restored database does not record migration $newest: the dump was not migrated forward"
+[ "$(versions)" = "$migrations" ] ||
+  fail "the restored database does not record every migration, so the dump was not migrated forward: $(versions | tr '\n' ' ')"
 verify_log "after restoring the dump at the earlier schema"
 final=$(figures)
 [ "$final" = "$fixture" ] || fail "the events restored from $old_dump differ: before $fixture, after $final"

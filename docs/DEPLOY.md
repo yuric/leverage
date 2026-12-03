@@ -592,8 +592,11 @@ and so cannot remove: the helper is killed outright during an Add, the
 app quits between a Remove and its cleanup record, or the database is
 restored from a dump older than a credential, or replaced. What is left
 is a Keychain item (service `leverage API token`, account the credential
-ID) or a folder `<support folder>/accounts/<credential id>/`. Delete it
-by hand: the item in Keychain Access, the folder in the Finder.
+ID) or a folder `<support folder>/accounts/<credential id>/`. A helper
+with the start-up sweep deletes the ones marked with its workspace when it
+starts. Before deleting one by hand, confirm that no installation on this
+Mac lists its credential, as described after [Restoring](#restoring): an
+item marked with another workspace is that workspace's credential.
 
 ## Where the log is, and what destroys it
 
@@ -826,57 +829,148 @@ volume removed, the restore into the new, empty cluster, and the same
 count, highest position and checksum of the events afterwards. It then
 removes the volume again, starts every service on the empty cluster as
 the app does, checks that the backup made no dump of it, and restores the
-same dump again. Last it makes the database again at the migration before
-the newest, fills it with the same seeded walk there, makes a dump, and
-migrates the database forward in place; then it restores that dump over
-it. Without `--replace` the restore must refuse with its message and leave
-the dump's own `backup_runs` row in place (the row is written after the
-dump, so the dump never holds it); with `--replace` that row must be gone,
-proving the live database was replaced and not merely migrated, and the
-restored database must record the newest migration and hold the same
-events, which replay. The log of the earlier steps is never rolled back:
-an end-to-end log can hold rows that an earlier schema rejects. The walk
-is today's code run against the earlier schema, not an earlier build's. The
+same dump again. Last it makes the database again at the schema before the
+newest migration: it runs every migration but the newest on a database it
+has just created, with `db/structure.sql` moved aside in that container.
+With the file in place, `db:migrate VERSION=<the one before>` on a new
+database loads it, newest migration included, and then runs the newest
+migration's `down`, so the drill would need that migration to be
+reversible and would test nothing where it is not. It fills the database
+with the same seeded walk there, makes a dump, and migrates the database
+forward in place; then it restores that dump over it. Without `--replace`
+the restore must refuse with its message and leave the dump's own
+`backup_runs` row in place (the row is written after the dump, so the dump
+never holds it); with `--replace` that row must be gone, proving the live
+database was replaced and not merely migrated, and the restored database
+must record the newest migration and hold the same events, which replay.
+The log of the earlier steps is never rolled back: an end-to-end log can
+hold rows that an earlier schema rejects. The walk is today's code run
+against the earlier schema, not an earlier build's, so a migration that
+today's walk cannot do without fails the drill at that step, by name. The
 drill does not run the packaged `prepare_public_upgrade!`, which needs a
 public build's release permit. It runs on a project of its own and removes it; its
 `--from-project` option, for the end-to-end runs, takes only a project
 whose name starts with `leverage-e2e-`, never the owner's or the app's.
 
-For the app, quit `Leverage.app` first so that it does not start the
-services again, and run the same three lines with the app's own files:
+For the app, the same three lines run on the app's own files, and which
+files depends on the installation. The standard support folder uses the
+Compose project `leverage-app`; any other support folder
+(`LEVERAGE_SUPPORT_DIR`) uses `leverage-app-<suffix>`, or the name in
+`LEVERAGE_COMPOSE_PROJECT`
+([the Mac-side variables](#running-the-server-without-the-app)). A command
+given another installation's folder or project stops, or replaces, that
+workspace's database. So name the installation first, in the terminal you
+will use, and read what it prints before any other command:
 
 ```bash
-server="$HOME/Library/Application Support/leverage/server"
-dc() { docker compose --project-directory "$server" -f "$server/compose.yaml" -p leverage-app "$@"; }
+support="$HOME/Library/Application Support/leverage"  # or this installation's LEVERAGE_SUPPORT_DIR
+server="$support/server"
+project=$(docker ps -a --filter "label=com.docker.compose.project.config_files=$server/compose.yaml" --format '{{.Label "com.docker.compose.project"}}' | sort -u)
+echo "server folder: $server"
+echo "Compose project: $project"
+grep '^LEVERAGE_BACKUP_DIR=' "$server/.env"
+dc() { docker compose --project-directory "$server" -f "$server/compose.yaml" -p "${project:?no Compose project was found}" "$@"; }
+dc ps -a
+```
+
+The project is not typed: it is read from Docker, as the project of the
+containers that were made from this server folder's compose file. Go on
+only when the lines print one project name, a `LEVERAGE_BACKUP_DIR` that
+is the `backups` folder of the same support folder, and the `db`, `api`,
+`sweep` and `backup` containers of that project. When no name is printed,
+Docker holds no container made from this folder: stop, open this
+installation's app once so that it makes them, quit it and start again.
+When two names are printed, stop: two projects were started from one
+folder, and which one holds the workspace has to be found first. These
+lines only read. `dc`, `$support`, `$server` and `$project` are used under
+these names in the rest of this guide.
+
+Then quit `Leverage.app`, so that it does not start the services again,
+and run:
+
+```bash
 dc stop api sweep backup
 dc run --rm --no-deps backup bin/restore /backups/<file> --replace
 dc up -d
 ```
 
-These app-form lines have not been run against an owner's installation;
-the drill runs the repository's form.
+The lookup of the project was checked against the containers of a running
+installation of the app. The three restore lines have not been run against
+an owner's installation; the drill runs the repository's form.
 
 **Afterwards, the owner** opens the app, which issues the helper a new
 token. In Credentials the owner runs Verify all and chooses Sign in again
 for any login that needs it. A provider token missing from this Mac needs
-to be removed and added again. When the helper next starts, it deletes
-every saved token in the Keychain and every settings folder under
-`<support folder>/accounts/` that is marked with this workspace and whose
-credential the restored database does not list, provided it lists at least
-one (a settings folder is also deleted when the database names its login
-as discarded). So the credentials added after the dump lose their secret
-and their sign-in on this Mac, and have to be added, or signed in, again,
-even if a later dump that lists them is restored. A token or folder with
-no workspace mark, saved before marks were kept, or marked with another
-workspace, stays on this Mac and is deleted by hand (see
-[Where things live](#where-things-live)). Leverage tokens issued after the
-dump no longer match, and the log holds nothing written after the dump. The app finds by
-itself that the Needs you cursor it keeps (`<support folder>/inbox-cursor`)
-is of the log before the restore, starts it again, and announces every
-open item once more. The health line's last backup time, and which dumps
-pruning may delete, come from the restored database's `backup_runs`: they
-know only the dumps made before the dump that was restored, so dumps made
-after it are kept until removed by hand.
+to be removed and added again. Leverage tokens issued after the dump no
+longer match, and the log holds nothing written after the dump. The app
+finds by itself that the Needs you cursor it keeps
+(`<support folder>/inbox-cursor`) is of the log before the restore, starts
+it again, and announces every open item once more. The health line's last
+backup time, and which dumps pruning may delete, come from the restored
+database's `backup_runs`: they know only the dumps made before the dump
+that was restored, so dumps made after it are kept until removed by hand.
+
+**A restore brings agents' tokens back.** A dump holds every agent's row
+as it was, with the hash of the token the agent then had. An agent removed
+after the dump is therefore in the roster again, not removed, and the
+token it had is accepted again from the moment the API runs. For an agent
+that connected on its own, that is the token inside the landing prompt it
+was given. An agent the app runs is issued a new token each time it is
+started, which ends the restored one. No command ends a token while the
+API is stopped: Remove in the roster is the only way, and it needs the
+running app. So, before a restore over a database in use, list the agents
+removed since the dump (the dump's file name carries its UTC time):
+
+```bash
+dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SELECT id, name, removed_at FROM seats WHERE removed_at IS NOT NULL ORDER BY removed_at"'
+```
+
+After the restore, remove each of them again as the first thing once the
+app is open, before starting any agent's client. Until then the earlier
+token signs in; the API answers only on this Mac, at `127.0.0.1`. An agent
+connected after the dump is not in the roster and has to be connected
+again.
+
+**What a restore does to the credentials saved on this Mac.** A dump holds
+no provider secret, so a credential the restored database lists works only
+if its token or sign-in is still on this Mac. What happens to the ones the
+database no longer lists depends on the build whose helper starts next:
+
+- **A helper with the start-up sweep** (pull request #158: the public
+  builds from `v0.1.0-beta.5` on) deletes, when it starts, every saved
+  token in the Keychain and every settings folder under
+  `<support folder>/accounts/` that is marked with this workspace and
+  whose credential the restored database does not list, provided the
+  database lists at least one (a settings folder is also deleted when the
+  database names its login as discarded). So a credential added after the
+  dump loses its secret and its sign-in on this Mac, and has to be added,
+  or signed in, again, even if a later dump that lists it is restored
+  afterwards. The same helper marks an unmarked token or folder of a
+  credential the database does list.
+- **An earlier helper** (`v0.1.0-beta.4` and before) has no such sweep and
+  keeps no marks. It deletes nothing when it starts: the token or folder
+  of a credential added after the dump stays on this Mac, though
+  Credentials no longer lists it.
+
+Under either helper, a token or folder with no workspace mark, or marked
+with another workspace, stays. Never delete an item because it is marked
+with another workspace: a second installation on this Mac shares the
+Keychain, and that item is its working credential. A leftover does no
+harm beyond the secret staying on this Mac, and a helper with the sweep
+deletes the ones marked with this workspace when it next starts. To remove
+one by hand, first confirm that it is an orphan. Its Keychain account
+(service `leverage API token`), or its folder's name under
+`<support folder>/accounts/`, is a credential ID. Name each installation
+on this Mac in turn, as above, and list what its database holds:
+
+```bash
+dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SELECT workspace_id, id, name FROM credentials ORDER BY id"'
+```
+
+Only an ID that no installation lists is an orphan; delete that item in
+Keychain Access, or that folder in the Finder. The workspace mark is the
+Keychain item's comment and, for a folder, its `.leverage-workspace` file;
+reading a mark in Keychain Access has not been checked on an installation.
 
 ## Running the server without the app
 
@@ -1212,7 +1306,9 @@ The outcomes are in [Measurements](IMPLEMENTATION.md#measurements).
 ## Stopping and rolling back
 
 Quit the app to stop the helper and the agents. To stop the server's
-containers and keep the database:
+containers and keep the database, for the standard support folder (for
+any other, name the installation as under [Restoring](#restoring) and run
+`dc stop`):
 
 ```bash
 docker compose -p leverage-app stop
@@ -1232,29 +1328,143 @@ steps of an upgrade, and of going back, are under
 ## Upgrading the app
 
 An upgrade replaces `Leverage.app` and migrates the owner's database to the
-new build's schema. Each step below is what the code does today. The `dc`
-helper is defined under [Restoring](#restoring).
+new build's schema. The app has no way back: a new build's migrations stay
+applied, and going back is the terminal procedure under
+[Rolling back](#rolling-back), which restores a dump and loses the log
+written after it. The steps below were read from today's code and from the
+tagged betas, and say so where builds differ. None of the terminal steps
+has been run on an owner's installation; [Tested, and not](#tested-and-not)
+says what has been run, and where.
 
-**Before.** Make a dump of your own and keep it outside the app's rotation:
-`dc exec backup bin/backup --once`, then copy the newest `leverage-*.dump`
-out of `<support folder>/backups`. The daily backup keeps only the newest
-14 dumps. To be able to go back, also keep a copy of the current
-`Leverage.app` somewhere other than where it is installed: Update App
-installs the new build in its place.
+Every terminal step uses `dc`, `$support`, `$server` and `$project` as
+[Restoring](#restoring) defines them when it names the installation. Run
+those lines first in each terminal you open, and check what they print:
+with a second installation on this Mac, the wrong project is another
+workspace.
 
-**Replace.** In a public build, choose **Update App**
-([FR-001](PRD.md#subscription)) and leave the app open: on an installation
-directly in Applications or the owner's Applications folder it downloads the
-approved build, installs it and relaunches without a further prompt. Do not
-quit while it does: a quit cancels the download, and a quit before the
-installation is confirmed skips it. A source build opens the verified
-download instead; quit the old app, then replace it in Finder. Quitting
-stops the helper and its agents but not the Docker services: `api`, `sweep`
-and `backup` keep running until the new build stops or recreates them. To
-stop them by hand, run `dc stop api sweep backup`.
+### Before upgrading
 
-**Open.** On launch the new public build checks its release status, stops
-the `api` and `sweep` of the earlier build, starts `db` and runs
+Do this while the earlier build is still the one installed and the new one
+has never been opened. What is kept here is all a roll back has to work
+with.
+
+1. Name the installation ([Restoring](#restoring)), and make a folder for
+   what you keep, outside the support folder and outside Applications:
+
+   ```bash
+   keep="$HOME/leverage-before-upgrade"
+   mkdir -p "$keep" && chmod 700 "$keep"
+   ```
+
+2. Record the earlier build's image by its ID, and give it a tag of its
+   own:
+
+   ```bash
+   before=$(docker inspect --format '{{.Image}}' "$(dc ps -aq api)")
+   echo "$before" | tee "$keep/image-id"
+   docker image tag "$before" leverage-api:before-upgrade
+   ```
+
+   The ID is the earlier build; a tag may not be. A public build's tag
+   (`release-<build>-arm64`) is its own, but every source build of one
+   version uses the same tag (`leverage-api:0.1.0`), so building the new
+   one moves that tag to the new image. The `api` container still names,
+   by ID, the image it was made from until the new build makes it again,
+   which is why the ID is read from the container. The tag
+   `before-upgrade` keeps Docker from pruning the image as unused; a tag
+   of that name left from an earlier upgrade is moved. A public build
+   carries its image in its bundle. A source build does not, so save its
+   image too:
+
+   ```bash
+   docker image save leverage-api:before-upgrade | gzip > "$keep/leverage-api-before-upgrade.tar.gz"
+   ```
+
+3. Keep a copy of the installed app, with its own path in place of
+   `/Applications/Leverage.app`: Update App installs the new build in its
+   place.
+
+   ```bash
+   ditto /Applications/Leverage.app "$keep/Leverage.app"
+   ```
+
+4. Make a dump while nothing writes. A source build needs it: its upgrade
+   makes no dump, so this one is the only way back. For a public build it
+   is a second copy, because the upgrade makes its own when the schema
+   changes ([When the new build opens](#when-the-new-build-opens)). Quit
+   the app, then:
+
+   ```bash
+   dc stop api sweep backup
+   dc run --rm --no-deps backup bin/backup --once
+   ```
+
+   The order matters. A dump made while the API runs holds the database
+   as it was when `pg_dump` began, so work a seat submits after that
+   moment, and the API acknowledges, is in no dump. With the three
+   services stopped, everything the API acknowledged is in it. The
+   command prints `Backed up to /backups/leverage-<UTC time>.dump`. Copy
+   that file twice:
+
+   ```bash
+   cp "$support/backups/leverage-<UTC time>.dump" "$keep/"
+   cp "$support/backups/leverage-<UTC time>.dump" "$support/backups/mine-before-upgrade.dump"
+   ```
+
+   The first copy is safe from anything that happens to the support
+   folder. The second is the one a roll back restores: the daily rotation
+   deletes the original once 14 newer dumps exist, and every
+   `bin/backup --once` counts as one, but it never deletes a file under a
+   name it did not write. A public build is then opened again, for Update
+   App.
+
+### Replacing the app
+
+**A public build, with Update App.** Choose **Update App**
+([FR-001](PRD.md#subscription)) and leave the app open until it relaunches.
+The build that is running carries out the update, so what it asks depends
+on that build:
+
+- `v0.1.0-beta.4` and later ask nothing more: Sparkle's window shows the
+  check, the download and the installation, and the app relaunches.
+- `v0.1.0-beta.2` and `v0.1.0-beta.3` show two of Sparkle's own questions,
+  one when the update is found and one when it is ready to install. Choose
+  to install in both. Declining either leaves the earlier build installed
+  and nothing changed; choose Update App again when you are ready.
+
+Do not quit while it runs: a quit cancels the download, and a quit before
+the installation is confirmed skips it.
+
+**When the browser opens the download instead.** Update App opens the
+verified download, `https://ageoflever.com/download/mac`, and installs
+nothing, when the running app is a source build, when it is not installed as `Leverage.app` directly in Applications or in the
+owner's Applications folder (or is reached there through a symbolic link),
+when its signature or updater settings do not pass the app's own check, or
+when the offered build does not carry a higher source revision than the
+installed one. Then the owner replaces the app: let the download finish,
+open the disk image, quit Leverage, drag the new `Leverage.app` over the
+old one in the folder it is installed in, and open it. Until that is done
+the earlier build is still the one installed. `v0.1.0-beta.1` has no
+Update App and is replaced the same way.
+
+**A source build.** After step 4 above the app is quit and the three
+services are stopped. Replace `Leverage.app` with the new build
+(`dist/Leverage.app`) in Finder and open it.
+
+Update App can also answer with a sentence in the side pane and change
+nothing: "This copy of Leverage changed on disk. Quit and reopen Leverage
+before updating.", "An update is already open. Finish or cancel it before
+trying again.", "This update is no longer available." (the offer changed
+or was withdrawn) or "Leverage could not open the update. Try again."
+
+Quitting the app stops the helper and its agents but not the Docker
+services: `api`, `sweep` and `backup` keep running until the new build
+stops or recreates them, or until `dc stop api sweep backup`.
+
+### When the new build opens
+
+On launch the new public build checks its release status, stops the `api`
+and `sweep` of the earlier build, starts `db` and runs
 `Leverage::Backup.prepare_public_upgrade!` in the backup service before it
 starts the API. That call:
 
@@ -1277,9 +1487,12 @@ hand. The `before-upgrade-*.dump` files are not in `backup_runs`, so the
 daily rotation never prunes them: delete them by hand when the upgrade has
 proved itself. The packaged check is run by public builds only. A source
 build makes no dump of its own: its API migrates the live database when it
-starts, so the dump of the Before step is the only way back.
+starts, so the dump of [Before upgrading](#before-upgrading) is the only
+way back.
 
-**Verify.** Open the app, then replay the log:
+### Verifying
+
+Open the app, then replay the log:
 
 ```bash
 dc exec -T api bin/rails leverage:verify_log
@@ -1289,82 +1502,159 @@ It prints `replay ok, audit ok` for each workspace and exits non-zero
 otherwise. Also check `dc exec -T api curl -fsS localhost:3000/up` and the
 roster.
 
-**Roll back.** There is no downgrade: a new build's migrations stay applied,
-and `bin/restore` migrates any dump forward to the schema of the image it
-runs in. Going back therefore means restoring a dump made before the
-upgrade with the earlier build's image, which loses the log written since
-that dump. The steps:
+### Rolling back
 
-1. While the new build still runs, make a dump of the current database
-   (`dc exec backup bin/backup --once`) and copy it out of the backups
-   folder. It holds the work since the upgrade, and only the new build or
-   a later one can restore it.
-2. Quit the app, then stop the writers: `dc stop api sweep backup`.
-3. Read the earlier build's image tag from the copy you kept, and check
-   that Docker has that image:
+There is no downgrade, in the app or outside it. `bin/restore` migrates
+any dump forward to the schema of the image it runs in, so going back
+means restoring a dump made before the upgrade with the earlier build's
+image, and then opening the earlier app. It costs the log written since
+that dump, it brings back the tokens of agents removed since, and it can
+cost credentials their saved secrets. Follow the steps in order, and stop
+at the first one that does not print what it should: nothing is destroyed
+before step 7.
 
-   ```bash
-   earlier=$(/usr/libexec/PlistBuddy -c 'Print :LeverageAPIImageTag' /path/to/earlier/Leverage.app/Contents/Info.plist)
-   docker image inspect "leverage-api:$earlier" >/dev/null && echo present
-   ```
-
-   A public build carries its image: if it is missing, load it with
-   `docker image load --input /path/to/earlier/Leverage.app/Contents/Resources/leverage-api.tar.gz`.
-   A source build carries none; build it again from that build's source
-   with `scripts/build_app.sh`.
-4. Read what happens to credentials (below) before you go on.
-5. Restore the `before-upgrade-*.dump`, or your own dump from Before, with
-   the earlier image named on the command line, so that `.env`'s tag,
-   which still names the new build, is not used:
+1. Name the installation ([Restoring](#restoring)). Check that the earlier
+   image is in Docker under the ID recorded before the upgrade:
 
    ```bash
-   API_IMAGE_TAG="$earlier" dc run --rm --no-deps backup bin/restore /backups/<file> --replace
+   keep="$HOME/leverage-before-upgrade"
+   before=$(cat "$keep/image-id")
+   [ "$(docker image inspect --format '{{.Id}}' leverage-api:before-upgrade)" = "$before" ] && echo "the earlier image is here"
    ```
 
-   Run with the new build's image instead, the restore would migrate the
-   dump forward again and the earlier build could not open the result.
-6. Check that the database is at the earlier build's schema: the two
-   versions these print must be the same.
+   When it prints nothing, load the image, tag it and run the check again:
+   `docker image load --input` with a public build's
+   `$keep/Leverage.app/Contents/Resources/leverage-api.tar.gz`, or a source
+   build's `$keep/leverage-api-before-upgrade.tar.gz`, then
+   `docker image tag "$before" leverage-api:before-upgrade`. Without the
+   earlier image, stop: restoring with the new build's image only makes
+   the new schema again.
+
+   With no ID recorded, a public build's image can still be named safely
+   by its own tag, the `LeverageAPIImageTag` of the earlier app's
+   `Info.plist`, after loading its bundle's archive. A source build's
+   cannot: the tag `leverage-api:<version>` does not say which build it
+   holds. Build that source again under a tag of its own
+   (`API_IMAGE_TAG=before-upgrade scripts/build_app.sh` in a checkout of
+   that commit), and use the app it builds as the earlier app.
+
+2. See whether a restore is needed at all. This prints `same schema` when
+   the database records exactly the migrations the earlier image has:
 
    ```bash
-   dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SELECT max(version) FROM schema_migrations"'
-   docker run --rm --entrypoint "" "leverage-api:$earlier" sh -c 'ls db/migrate | sed "s/_.*//" | sort | tail -n 1'
+   diff <(dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SELECT version FROM schema_migrations ORDER BY version"') \
+        <(docker run --rm --entrypoint "" leverage-api:before-upgrade sh -c 'ls db/migrate | sed "s/_.*//" | sort') && echo "same schema"
    ```
 
-7. Put the earlier `Leverage.app` back in place of the new one and open
-   it. It writes its own tag into `.env` and starts its services. An
-   earlier public build is still subject to its release status: a
-   withdrawn build does not serve work.
+   If it does, the upgrade migrated nothing and nothing has to be lost:
+   skip steps 3 and 5 to 8. What the new build wrote stays in the
+   database, the shipped rules it updated among it; how an earlier build
+   reads those has not been checked.
 
-What happens to credentials: when the earlier app's helper starts, it
-deletes the saved tokens and settings folders of this workspace whose
-credentials the restored database does not list, as described after
-[Restoring](#restoring). A credential added after the dump therefore loses
-its token or sign-in on this Mac and has to be added or signed in again,
-even if you later restore the dump of step 1. A credential removed after
-the dump is listed again but has no secret on this Mac: remove it and add
-it again. Agents connected after the dump have to connect again.
+3. Write down what the restore will bring back and take away, and read
+   the two paragraphs under [Restoring](#restoring) that explain why: the
+   agents removed since the dump you will restore (their tokens work again
+   until you remove them again), the agents connected since (gone), and
+   the credentials added or removed since (their secrets on this Mac).
+
+4. Quit the app, stop everything that writes, and check that only `db` is
+   still running:
+
+   ```bash
+   dc stop api sweep backup
+   dc ps
+   ```
+
+5. Only now make the recovery dump, and copy the file it names into
+   `$keep`:
+
+   ```bash
+   dc run --rm --no-deps backup bin/backup --once
+   ```
+
+   Made after the stop, it holds every piece of work the new build
+   acknowledged. Made before it, a submission could arrive after the dump
+   and be lost with the database. It is at the new schema: only the new
+   build, or a later one, can restore it. If the command fails, stop.
+
+6. Choose the dump to restore, in `<support folder>/backups`: your own
+   `mine-before-upgrade.dump`, or the public build's
+   `before-upgrade-<build>-<schema hash>.dump` (the first one, not a
+   `-retry` file, which was made after an attempt at the migration that
+   did not finish).
+
+7. Restore it with the earlier image, named on the command line so that it
+   takes the place of the tag in `.env`, which still names the new build:
+
+   ```bash
+   API_IMAGE_TAG=before-upgrade dc run --rm --no-deps backup bin/restore /backups/<file> --replace
+   ```
+
+   This is the command that destroys: when the restored copy has passed
+   the replay test, the live database is dropped and the copy takes its
+   name. A failure before that leaves the database as it was. Run with the
+   new build's image instead, it would migrate the dump forward again, and
+   the earlier build could not open the result.
+
+8. Run the comparison of step 2 again. It must print `same schema`. If it
+   does not, the wrong image did the restore: do not open any app, and go
+   back to step 1. The dumps are still in place.
+
+9. Put the earlier app's tag on the earlier image, and check it:
+
+   ```bash
+   earlier=$(/usr/libexec/PlistBuddy -c 'Print :LeverageAPIImageTag' "$keep/Leverage.app/Contents/Info.plist")
+   docker image tag "$before" "leverage-api:$earlier"
+   [ "$(docker image inspect --format '{{.Id}}' "leverage-api:$earlier")" = "$before" ] && echo "the earlier app will start the earlier image"
+   ```
+
+   For a source build this moves the version's tag back from the new
+   image, which the earlier app would otherwise start and which would
+   migrate the database forward again. For a public build it changes
+   nothing: the tag is already that image's own.
+
+10. Put the earlier app back where the new one is installed
+    (`ditto "$keep/Leverage.app" /Applications/Leverage.app`, after moving
+    the new one away) and open it. It writes its own tag into `.env` and
+    starts its services. An earlier public build is still subject to its
+    release status: a withdrawn build does not serve work.
+
+11. Before starting any agent, remove again the agents of step 3 that had
+    been removed, then run Verify all in Credentials, sign in again or add
+    again what needs it, and connect again the agents that are gone.
 
 An earlier public build that finds a newer schema refuses to start rather
 than open it. An earlier source build has no such check: its API starts on
-the newer schema. Do not open an earlier source build before step 6 passes.
+the newer schema. Do not open an earlier source build before step 8 has
+printed `same schema`.
 
-These steps have not been run against an owner's installation, and no two
-Developer ID builds have been rolled back on a Mac.
+### Tested, and not
 
-**Tested, and not.** `api/test/integration/backup_restore_test.rb` runs
+`api/test/integration/backup_restore_test.rb` runs
 `prepare_public_upgrade!` against a populated database whose schema is
 taken back by more than twenty migrations: the dump is made and proved,
 the live database migrates, the log replays, and a newer schema is
-refused. `scripts/restore_drill.sh` fills a database at the migration
-before the newest, migrates it forward in place, and restores a dump made
-there over the live database, which it proves was replaced. The app's
+refused. `scripts/restore_drill.sh` fills a database at the schema before
+the newest migration, migrates it forward in place, and restores a dump
+made there over the live database, which it proves was replaced. The app's
 in-place update has development checks only
-(`mac/Tests/LeverageAppTests/AppUpdateInstallerTests.swift`). **Not yet
-rehearsed:** a full upgrade between two Developer ID builds on a separate Mac,
-that is the real Update App, relaunch and migration of a real workspace
-together ([Release status and rollback](#release-status-and-rollback)), and
-the roll back above.
+(`mac/Tests/LeverageAppTests/AppUpdateInstallerTests.swift`).
+
+**Never run on an installation:** the steps of
+[Before upgrading](#before-upgrading) and of
+[Rolling back](#rolling-back), on a public build or a source build; the
+restore with an earlier build's image; a full upgrade between two
+Developer ID builds on a separate Mac, that is the real Update App,
+relaunch and migration of a real workspace together
+([Release status and rollback](#release-status-and-rollback)); and
+Sparkle's two questions in `v0.1.0-beta.2` and `v0.1.0-beta.3`, which were
+read from those tags' code, not seen.
+
+**Not built.** The app offers no roll back and no restore. A source build
+checks no schema before it migrates or starts, and source builds of one
+version share an image tag. A restore brings back the tokens of agents
+removed after the dump, and nothing ends a token while the API is
+stopped. Each is worked around by hand above.
 
 ## Operations
 
