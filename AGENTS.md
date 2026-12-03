@@ -104,8 +104,8 @@ row at the foot of the side pane shows the signed-in owner's email and
 the subscription's plan, "No subscription" or "Card declined", and
 opens a menu headed by the plan and its price, with Subscription,
 Settings and Sign out. A newer approved Mac build shows Update App just
-above that row. Source builds open the verified download. Signed builds
-use Sparkle's install and relaunch dialog. A full upgrade between two
+above that row. Source builds open the verified download. In signed
+builds one click downloads, installs and relaunches. A full upgrade between two
 Developer ID builds still awaits rehearsal on a separate Mac.
 Subscription opens the Subscription page: the
 plans the subscription service lists and Stripe Checkout in the browser, or the plan, the next
