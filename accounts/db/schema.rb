@@ -97,6 +97,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_200012) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "stripe_price_id", limit: 255
+    t.string "public_id", limit: 36
+    t.index ["public_id"], name: "index_checkout_attempts_on_public_id", unique: true
     t.index ["stripe_session_id"], name: "index_checkout_attempts_on_stripe_session_id", unique: true
     t.index ["user_id", "livemode"], name: "index_checkout_attempts_one_open", unique: true, where: "((status)::text = 'open'::text)"
     t.index ["user_id"], name: "index_checkout_attempts_on_user_id"

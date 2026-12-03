@@ -31,7 +31,8 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
   # header, which no cross-site form can set; the cookie is never read.
   BEARER = [
     "POST /workspace_grants", "POST /workspace_grants/redeem", "POST /subscription/checkout",
-    "DELETE /subscription/checkout", "POST /subscription/portal", "POST /subscription/plan", "POST /subscription/cancel",
+    "DELETE /subscription/checkout", "DELETE /subscription/checkout/:attempt", "POST /subscription/portal",
+    "POST /subscription/plan", "POST /subscription/cancel",
     "POST /subscription/review", "POST /subscription/confirm", "POST /hosting_tokens"
   ].freeze
   # Stripe's events: the Stripe-Signature over the raw body.

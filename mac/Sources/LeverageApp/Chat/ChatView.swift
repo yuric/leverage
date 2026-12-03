@@ -39,7 +39,7 @@ struct ChatContent: View {
         .task(id: context.navigator.chatMessageID) {
             await model.follow(revealing: context.navigator.chatMessageID)
         }
-        .confirmationDialog(
+        .spotlightConfirmationDialog(
             ChatCopy.confirmDelete.text,
             isPresented: Binding(get: { model.pendingDeletion != nil },
                                  set: { if !$0 { model.pendingDeletion = nil } }),

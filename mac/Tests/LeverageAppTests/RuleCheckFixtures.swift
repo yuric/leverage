@@ -23,12 +23,13 @@ extension TaskScreenFixtures {
         hook: RuleHook = .taskBeforeReady, checker: RuleChecker = .model, onFail: RuleOnFail? = .block,
         result: CheckResult? = .passed, effect: RuleEffect? = nil, reason: String? = nil,
         queue: Double? = nil, run: Double? = nil, saved: Date = date(12, 9), overriddenAt: Date? = nil,
-        overrideReason: String? = nil, canOverride: Bool = false, canRerun: Bool = false
+        overrideReason: String? = nil, canOverride: Bool = false, canRerun: Bool = false, version: Int = 1,
+        attempts: [CheckAttempt] = []
     ) -> RuleCheckRow {
         RuleCheckRow(
-            id: id, ruleID: ruleID, ruleName: rule, ruleVersionID: UUID(), version: 1, versionSavedAt: saved,
+            id: id, ruleID: ruleID, ruleName: rule, ruleVersionID: UUID(), version: version, versionSavedAt: saved,
             hook: hook, momentName: hook.momentName, checker: checker, onFail: onFail, result: result,
-            effect: effect, reason: reason, queueSeconds: queue, runSeconds: run, overriddenAt: overriddenAt,
+            effect: effect, reason: reason, attempts: attempts, queueSeconds: queue, runSeconds: run, overriddenAt: overriddenAt,
             overrideReason: overrideReason, canOverride: canOverride, canRerun: canRerun)
     }
 

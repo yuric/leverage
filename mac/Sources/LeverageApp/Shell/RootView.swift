@@ -66,8 +66,7 @@ struct AppShell: View {
                 app
             }
         }
-        .setupSheetOpen(navigator.isAddTaskPresented)
-        .sheet(isPresented: $navigator.isAddTaskPresented) {
+        .spotlightSheet(isPresented: $navigator.isAddTaskPresented) {
             AddTaskSheet().environment(context)
         }
         .environment(context)

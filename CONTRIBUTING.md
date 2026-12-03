@@ -39,7 +39,8 @@ wise: it is the best way to find out whether the change fits the project's
 3. Update the documentation the change affects, and if it is user-visible,
    add a changelog entry as a file of its own in `changelog.d/`, as
    [changelog.d/README.md](changelog.d/README.md) describes, rather than
-   editing [CHANGELOG.md](CHANGELOG.md).
+   editing [CHANGELOG.md](CHANGELOG.md). Fragments are folded into
+   `CHANGELOG.md` at release, not in your pull request.
 4. Give the pull request a title that follows
    [Conventional Commits](https://www.conventionalcommits.org/), for example
    `docs: clarify the acceptance criteria`. The title is checked

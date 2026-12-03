@@ -148,9 +148,58 @@ final class TestFolder: Sendable {
 final class RunningHelper: Sendable {
     let process: RunningSubprocess
     let logFile: URL
+    /// The listener whose address the helper gets when the test names no
+    /// provider API; it lives as long as the helper.
+    let providerSink: ProviderSink?
 
-    init(token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL? = nil) throws {
+    /// A helper always gets a validated loopback provider address (FR-074):
+    /// `providerAPIBase` when the test names its stand-in provider API, else
+    /// the address of a listener this harness owns, which closes every
+    /// connection unanswered. An omitted address can then never select a
+    /// real provider's endpoint, and no other program can answer for it.
+    ///
+    /// `executable` is the helper program; a test of the launch itself
+    /// gives a program that reports what it was given.
+    init(
+        token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL? = nil,
+        executable: String? = nil
+    ) throws {
+        let base: URL
+        let sink: ProviderSink?
+        if let providerAPIBase {
+            base = providerAPIBase
+            sink = nil
+        } else {
+            let made = try ProviderSink()
+            base = made.endpoint
+            sink = made
+        }
+        do {
+            let request = try Self.request(
+                token: token, folder: folder, tools: tools, providerAPIBase: base,
+                executable: try executable ?? EndToEnd.program("LeverageHelper").path)
+            logFile = folder.logs.appendingPathComponent("helper.log")
+            process = try Self.launch(request)
+        } catch {
+            sink?.close()
+            throw error
+        }
+        providerSink = sink
+    }
+
+    /// The launch request of the helper, with `executable` the program to run.
+    ///
+    /// The helper's runner is `runner_launch_check.sh`, which starts the
+    /// real runner only when the runner's environment carries
+    /// `providerAPIBase` (FR-074). A helper that dropped the address would
+    /// otherwise start a runner whose token sign-in probe goes to the
+    /// provider's catalog URL; with the check nothing starts, the check
+    /// leaves `launch-check/refused`, and the test fails before any send.
+    static func request(
+        token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL, executable: String
+    ) throws -> SubprocessRequest {
         try FileManager.default.createDirectory(at: folder.logs, withIntermediateDirectories: true)
+        let check = try launchCheck(folder: folder, tools: tools, providerAPIBase: providerAPIBase)
         let inherited = ProcessInfo.processInfo.environment
         var environment = [
             EnvironmentKeys.lang: "en_US.UTF-8",
@@ -158,27 +207,43 @@ final class RunningHelper: Sendable {
             EnvironmentKeys.apiURL: EndToEnd.apiURL.absoluteString,
             EnvironmentKeys.helperToken: token,
             EnvironmentKeys.supportDir: folder.support.path,
-            EnvironmentKeys.runnerPath: try EndToEnd.program("LeverageRunner").path,
+            EnvironmentKeys.runnerPath: check.path,
         ]
         if let tools {
             environment[EnvironmentKeys.path] = "/usr/bin:/bin:/usr/sbin:/sbin"
             environment[EnvironmentKeys.home] = try folder.folder("home").path
             environment[EnvironmentKeys.toolDir] = tools.bin.path
             environment[EnvironmentKeys.tokenStore] = "memory"
-            if let providerAPIBase {
-                environment[EnvironmentKeys.providerAPIBase] = providerAPIBase.absoluteString
-            }
         } else {
             environment[EnvironmentKeys.path] = inherited[EnvironmentKeys.path] ?? "/usr/bin:/bin"
             environment[EnvironmentKeys.home] = inherited[EnvironmentKeys.home] ?? NSHomeDirectory()
         }
+        environment[EnvironmentKeys.providerAPIBase] = providerAPIBase.absoluteString
         if let tmp = inherited[EnvironmentKeys.tmpdir] { environment[EnvironmentKeys.tmpdir] = tmp }
-        logFile = folder.logs.appendingPathComponent("helper.log")
-        process = try Self.launch(SubprocessRequest(
-            executable: try EndToEnd.program("LeverageHelper").path,
+        return SubprocessRequest(
+            executable: executable,
             arguments: [],
             environment: environment,
-            gracePeriod: .seconds(20)))
+            gracePeriod: .seconds(20))
+    }
+
+    /// Writes the values `runner_launch_check.sh` compares, beside the
+    /// support folder, and returns the script: the stand-ins' own, or a copy
+    /// of them made for a helper run with the real tools.
+    static func launchCheck(folder: TestFolder, tools: StandInTools?, providerAPIBase: URL) throws -> URL {
+        let values = folder.url.appendingPathComponent("launch-check", isDirectory: true)
+        try FileManager.default.createDirectory(at: values, withIntermediateDirectories: true)
+        try Data(providerAPIBase.absoluteString.utf8).write(
+            to: values.appendingPathComponent("provider-api-base"), options: .atomic)
+        try Data(try EndToEnd.program("LeverageRunner").path.utf8).write(
+            to: values.appendingPathComponent("runner"), options: .atomic)
+        return try (tools ?? StandIns.copy(into: folder.folder("launch-check-tools"))).runnerLaunchCheck
+    }
+
+    /// Whether the runner check refused to start a runner of this test.
+    static func runnerRefused(folder: TestFolder) -> Bool {
+        FileManager.default.fileExists(
+            atPath: folder.url.appendingPathComponent("launch-check/refused").path)
     }
 
     static func launch(_ request: SubprocessRequest) throws -> RunningSubprocess {
@@ -195,8 +260,85 @@ final class RunningHelper: Sendable {
     func stop() async -> SubprocessResult {
         process.stop()
         let result = await process.wait()
+        providerSink?.close()
         try? (result.standardOutput + result.standardError).write(to: logFile)
         return result
+    }
+}
+
+/// A loopback listener the harness owns (FR-074): the provider address of a
+/// helper whose test names no stand-in provider API. It accepts and at once
+/// closes each connection, so a request sent there is answered by nothing
+/// and its token reaches no other program on the Mac; it counts them.
+final class ProviderSink: @unchecked Sendable {
+    let endpoint: URL
+    private let socket: Int32
+    private let lock = NSLock()
+    private var closed = false
+    private var count = 0
+
+    init() throws {
+        #if canImport(Glibc)
+        let made = Glibc.socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #else
+        let made = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        #endif
+        guard made >= 0 else { throw EndToEndFailure("the provider sink has no socket: \(errno)") }
+        var address = sockaddr_in()
+        #if canImport(Darwin)
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        #endif
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { general in
+                bind(made, general, length) == 0 && listen(made, 16) == 0
+                    && getsockname(made, general, &length) == 0
+            }
+        }
+        let port = UInt16(bigEndian: address.sin_port)
+        guard bound, port > 0, let endpoint = URL(string: "http://127.0.0.1:\(port)") else {
+            #if canImport(Glibc)
+            _ = Glibc.close(made)
+            #else
+            _ = Darwin.close(made)
+            #endif
+            throw EndToEndFailure("the provider sink could not listen on loopback: \(errno)")
+        }
+        socket = made
+        self.endpoint = endpoint
+        let thread = Thread { [self] in serve() }
+        thread.start()
+    }
+
+    /// The connections made to the sink so far.
+    var connections: Int { lock.withLock { count } }
+
+    /// Stops listening; the port is free once the serving thread sees it.
+    func close() {
+        lock.withLock { closed = true }
+    }
+
+    private func serve() {
+        var entry = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
+        while !lock.withLock({ closed }) {
+            guard poll(&entry, 1, 100) > 0 else { continue }
+            let connection = accept(socket, nil, nil)
+            guard connection >= 0 else { continue }
+            lock.withLock { count += 1 }
+            #if canImport(Glibc)
+            _ = Glibc.close(connection)
+            #else
+            _ = Darwin.close(connection)
+            #endif
+        }
+        #if canImport(Glibc)
+        _ = Glibc.close(socket)
+        #else
+        _ = Darwin.close(socket)
+        #endif
     }
 }
 

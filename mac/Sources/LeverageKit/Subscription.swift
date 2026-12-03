@@ -479,12 +479,22 @@ public struct SubscriptionCheckout: Equatable, Sendable {
     public let url: URL
     public let plan: SubscriptionPlan
     public let expiresAt: Date?
+    /// The service's id of this Checkout attempt, which names it to the
+    /// status read and to Cancel. Nil from a service that answers none.
+    public let attempt: String?
 
-    public init(url: URL, plan: SubscriptionPlan, expiresAt: Date? = nil) {
+    public init(url: URL, plan: SubscriptionPlan, expiresAt: Date? = nil, attempt: String? = nil) {
         self.url = url
         self.plan = plan
         self.expiresAt = expiresAt
+        self.attempt = attempt
     }
+}
+
+/// What the service knows of one Checkout the app opened (FR-010): still
+/// open, paid, or ended with nothing paid.
+public enum SubscriptionCheckoutStatus: String, Equatable, Sendable {
+    case open, complete, expired
 }
 
 /// A page of Stripe's customer portal the service can open straight at
@@ -536,8 +546,18 @@ public protocol SubscriptionServiceClient: Sendable {
     func plans() async throws -> SubscriptionPlanList
     /// Opens Checkout for `plan`, or the owner's open session for it (FR-011).
     func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout
-    /// Expires the owner's open Checkout Session, if there is one (FR-010).
-    func cancelCheckout() async throws
+    /// Expires `checkout`'s session while it is the owner's open Checkout
+    /// (FR-010), so a newer Checkout is never ended, and answers what became
+    /// of it: `expired`, or `complete` when a payment won the race. A Cancel
+    /// the service cannot confirm throws, as does one of a Checkout with no
+    /// attempt id, which an older service gives: nothing names it to end.
+    func cancelCheckout(_ checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus
+    /// Whether `checkout`, named by its attempt id, or else by the plan and
+    /// expiry the service gave it, is still open (FR-010). Reads and changes
+    /// nothing, so it never ends another Checkout. Nil when the service
+    /// cannot name such a Checkout of this owner: it has none, or the plan
+    /// and expiry match more than one.
+    func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus?
     /// Opens Stripe's customer portal, at `flow` when one is given.
     func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL
     /// The owner's paid receipts, newest first (FR-012).
@@ -583,7 +603,13 @@ public struct NoSubscriptionService: SubscriptionServiceClient {
         throw SubscriptionServiceError.notSetUp
     }
 
-    public func cancelCheckout() async throws { throw SubscriptionServiceError.notSetUp }
+    public func cancelCheckout(_ checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus {
+        throw SubscriptionServiceError.notSetUp
+    }
+
+    public func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
+        throw SubscriptionServiceError.notSetUp
+    }
 
     public func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {
         throw SubscriptionServiceError.notSetUp
