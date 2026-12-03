@@ -40,3 +40,30 @@ catalog from the hosted Plans page.
 - Check the preview with retired plans, ordered feature and custom lines,
   support copy and HTML-sensitive text. Check the native views with one,
   three and more than three offered plans and at a narrow window width.
+
+## Ordering, billing and layout details
+
+The admin table, preview and catalog endpoint use position then stable key.
+Under the existing transaction lock shared by admin writes, a move reads the
+current order, checks the requested neighbor and exchanges the two rows.
+Keep the numeric slots when all positions are distinct. If a tie prevents
+using those slots, assign consecutive positions starting at one in the new
+order. Update timestamps and record one AD-17 plan_position entry per changed
+row, with actor and no target or values, in the same transaction. Write only
+ordering fields. A stale Edit form submitted with its original position leaves
+the current position alone. A deliberate numeric edit from a stale position
+requires reopening the editor. A successful or stale move redirects (303)
+with a notice or alert. An unknown target returns 404 and malformed input 400.
+
+Use saved values and the shared feature-line resolver for the preview. Price
+formatting may follow the reader's locale, but the amount and currency agree.
+The last offered plan cannot retire. Clearing or replacing a Price preserves
+its former mapping for renewals. A current retired plan is named on the
+subscription page. Change plan lists offered alternatives. Checkout and Change
+plan validate the offered key on the server if a cached card was retired.
+The Mac refreshes on page open, foregrounding and its existing periodic read.
+
+Test the fourth plan with a stubbed active, licensed monthly Stripe Price.
+Test a 360-point chooser and the change sheet with enough cards for multiple
+rows. Aim for at least 180 points per card when space permits. Keep the sheet
+dismissal action reachable while the cards scroll.
