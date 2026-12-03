@@ -473,6 +473,76 @@ class BackupRestoreTest < CommittingTestCase
     assert_equal before, log_figures
   end
 
+  # A dump cannot know what was revoked after it was made: an owner signed
+  # out, an agent removed or given a new token, a helper started again. So
+  # the restore ends every bearer token the dump holds, of every kind, and
+  # no agent the app runs is started again without the owner's Start
+  # (question 47). The log is not touched, so the replay test still passes.
+  test "a restore ends every owner session, seat token and helper token the dump holds, and starts no agent" do
+    walk = Walk.new(seed: 47).run
+    id = walk.workspace_id
+    local = walk.scenario.owner_session
+    hosted = walk.scenario.owner_session
+    hosted.update!(expires_at: 7.days.from_now)
+    seats = Seat.where(workspace_id: id).order(:created_at, :id).to_a
+    assert_operator seats.size, :>=, 2, walk.to_s
+    tokens = seats.to_h { |seat| [ seat.id, Leverage::Tokens.issue(:seat) ] }
+    seats.each { |seat| seat.update!(token_hash: Leverage::Tokens.digest(tokens.fetch(seat.id)), wanted_running: true) }
+    helper_token = Leverage::Tokens.issue(:helper)
+    Helper.where(workspace_id: id).update_all(token_hash: Leverage::Tokens.digest(helper_token))
+    owner_token = walk.scenario.token_for(local)
+    assert Leverage::Tokens.find(owner_token, kind: :owner), "the local session signs in before the dump"
+    # An app-run seat whose automatic restart was queued when the dump was
+    # made: the request row and the attempt count stay, for the log.
+    app_run = seats.find { |seat| seat.credential_id && !seat.removed_at }
+    assert app_run, walk.to_s
+    restart = HelperRequest.create!(workspace_id: id, kind: "start_seat", seat_id: app_run.id,
+      credential_id: app_run.credential_id, state: "queued", requested_at: Time.current, params: {})
+    app_run.update!(run_state: "stopped", run_stop_reason: "error", run_restart_request_id: restart.id,
+      run_restart_due_at: 1.minute.from_now)
+    walked = events_of(id)
+
+    run = B.run!(folder: @folder, keep: 14)
+    out, = capture_io { B.restore(File.join(@folder, run.file_name), target: target(@scratch), workspace_id: id) }
+
+    assert_match(/workspace #{id}: #{walked.size} events, replay ok, audit ok/, out)
+    on_database(@scratch) do
+      assert_equal without_xact_id(walked), without_xact_id(events_of(id)), "the log is restored as it was"
+      refute Session.exists?(local.id), "a source build's session signed out after the dump is not revived"
+      refute Session.exists?(hosted.id)
+      assert_nil Leverage::Tokens.find(owner_token, kind: :owner)
+      seats.each do |seat|
+        restored = Seat.find(seat.id)
+        assert_nil restored.token_hash, "#{seat.name}: its token ends, as Remove ends it"
+        refute restored.wanted_running, "#{seat.name}: no restored agent starts without the owner's Start"
+        assert_nil Leverage::Tokens.find(tokens.fetch(seat.id), kind: :seat)
+      end
+      assert Helper.exists?(workspace_id: id)
+      assert_nil Leverage::Tokens.find(helper_token, kind: :helper), "the app issues the helper a new token at its start"
+      restored = Seat.find(app_run.id)
+      assert_nil restored.run_restart_request_id, "a restart queued before the dump is not this seat's any more"
+      assert_nil restored.run_restart_due_at
+      assert HelperRequest.exists?(restart.id), "the request row stays, for the log"
+      assert_empty Leverage::Replay.diff(id)
+
+      # The app starts the helper, the owner starts the agent, and the
+      # helper starts again before it picks that start up: the agent still
+      # gets a start, and is never left waiting on the restored restart.
+      owner = User.find_by!(workspace_id: id)
+      apply = lambda do |name, params|
+        outcome = T.apply(T::Request.new(command: name, workspace_id: id, caller_kind: "owner", caller_id: owner.id,
+          key: "after-restore-#{SecureRandom.hex(4)}", request_hash: SecureRandom.hex(32), params: params))
+        assert outcome.completed?, "#{name} was #{outcome.outcome}"
+      end
+      apply.call("issue_helper_token", "name" => "Made-up Mac")
+      apply.call("start_seat", "id" => app_run.id)
+      apply.call("issue_helper_token", "name" => "Made-up Mac")
+      refute Leverage::SeatRestarts.recovering?(Seat.find(app_run.id))
+      assert HelperRequest.where(seat_id: app_run.id, kind: "start_seat", state: %w[queued picked_up]).exists?,
+        "the owner's Start is not lost to the restored restart"
+    end
+  end
+
   test "a restore over a restored log needs --replace, and with it replaces the log" do
     walk = Walk.new(seed: 32).run
     task = Task.where(workspace_id: walk.workspace_id).first

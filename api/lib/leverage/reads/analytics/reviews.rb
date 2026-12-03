@@ -20,18 +20,26 @@ module Leverage
 
         module_function
 
-        # first_review: the tasks whose first review passed with no
-        # review.failed, no task.returned_for_rework and no failed check at
-        # task.before_done, in one pass over those events.
+        # first_review: of the tasks in done, those whose first review
+        # passed with no review.failed, no task.returned_for_rework and no
+        # failed check at task.before_done, in one pass over those events.
+        # Every such event of a Done task counts, whenever it was written:
+        # a review failed before the period still means the task was not
+        # Done at the first review. Only the Done tasks' events are read,
+        # so Today for one project reads a few tasks' events, not every
+        # review in the workspace; first_review_condition asks only about
+        # a task in done, so the answer is the same.
         def first_review_cte
           <<~SQL
             first_review AS (
               SELECT task_id FROM events
-              WHERE workspace_id = :w AND type IN ('review.passed', 'review.failed', 'task.returned_for_rework')
+              WHERE workspace_id = :w AND task_id IN (SELECT task_id FROM done)
+                AND type IN ('review.passed', 'review.failed', 'task.returned_for_rework')
               GROUP BY task_id HAVING bool_and(type = 'review.passed')
               EXCEPT
               SELECT task_id FROM rule_checks
-              WHERE workspace_id = :w AND hook = 'task.before_done' AND result = 'failed' AND task_id IS NOT NULL
+              WHERE workspace_id = :w AND task_id IN (SELECT task_id FROM done)
+                AND hook = 'task.before_done' AND result = 'failed'
             )
           SQL
         end
