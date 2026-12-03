@@ -27,7 +27,7 @@
   <%= admin_field_error(:stripe_price_id) %>
 
   <% unless billing %>
-    <%= form.label :amount_cents, "Amount, as Stripe counts it: hundredths (cents), or whole units for a zero-decimal currency such as JPY" %>
+    <%= form.label :amount_cents, "Amount, in hundredths (cents), or in whole units for a zero-decimal currency such as JPY or UGX" %>
     <%= form.number_field :amount_cents, min: 1, step: 1, required: true, aria: admin_field_validity(:amount_cents) %>
     <%= admin_field_error(:amount_cents) %>
 

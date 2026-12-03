@@ -290,24 +290,20 @@ require a native session bearer of a verified, enabled account.
 Each catalog entry carries its stable key, name, monthly amount and currency,
 feature lines, included lines, support and offered state. Divide
 `amount_cents` by `minor_units_per_major` to obtain the monthly amount in
-major currency units: 1 for Stripe's zero-decimal currencies, otherwise 100,
-including ISK and UGX, which Stripe's API carries as two-decimal amounts.
-The Mac scales every amount Stripe reports (receipts, the next payment and a
-declined payment) by Stripe's units for its currency, and a plan's price by
-the units the list gives for it. The list includes retired plans so a
+major currency units: 1 for the currencies in `Plan::ZERO_DECIMAL`
+(including UGX), otherwise 100. Stripe's API carries UGX in hundredths
+(`Plan::STRIPE_HUNDREDTHS`), so a plan that takes its amount from a Stripe
+Price stores it divided by 100: a 5,000 UGX Price (`unit_amount` 500000) is
+stored as 5000. Amounts Stripe reports (receipts, `next_payment`,
+`payment_due`) are passed on in Stripe's units, and the Mac scales them by
+Stripe's units for their currency. The list includes retired plans so a
 subscriber can still see their plan. Administrators manage the catalog under
 [Plans](../docs/admin/plan-catalog.md).
 
-Upgrading past the change that counts UGX in hundredths runs the migration
-`ScaleHandEnteredUgxPlanAmounts`. A UGX plan with no current or former
-Stripe Price had its amount typed in whole shillings, so the migration
-multiplies it by 100 and the price reads as before. A UGX plan with a Price
-is left as it is, because its amount came from the Price, already in
-hundredths. The migration names each such plan in its output; an operator
-compares the plan's price on the admin page with its Price in Stripe, since
-an amount typed while billing was off cannot be told apart from one copied
-from the Price. An amount too large to scale stops the migration and
-changes nothing; lower it on the admin page and migrate again.
+No stored amount is rewritten by an upgrade or a rollback, so every release
+shows the same price for the same row. A UGX plan that took its amount from
+a Price before this conversion still holds Stripe's `unit_amount` and reads
+100 times too high, as it did before.
 
 `subscription` has the shape the Mac's `SubscriptionState` decodes, with
 dates in ISO 8601 UTC whole seconds:

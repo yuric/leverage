@@ -46,21 +46,27 @@ class SubscriptionAmountUnitsTest < ActionDispatch::IntegrationTest
       "pay_by" => "2026-12-29T08:00:00Z", "period_ends_on" => "2027-01-15T00:00:00Z" }, state.fetch("payment_due"))
   end
 
-  # Stripe's API carries ISK and UGX as two-decimal amounts: 5 UGX is 500.
-  test "units per major unit are those of Stripe's API amounts" do
+  # A plan's amount counts zero-decimal currencies whole, as every release
+  # has; Stripe's API carries UGX in hundredths: 5 UGX is 500.
+  test "a plan's units are unchanged, and a Stripe amount converts to them" do
+    currencies = %w[jpy krw usd huf isk ugx]
+    assert_equal({ "jpy" => 1, "krw" => 1, "usd" => 100, "huf" => 100, "isk" => 100, "ugx" => 1 },
+      currencies.index_with { |currency| Plan.minor_units_per_major(currency) })
     assert_equal({ "jpy" => 1, "krw" => 1, "usd" => 100, "huf" => 100, "isk" => 100, "ugx" => 100 },
-      %w[jpy krw usd huf isk ugx].index_with { |currency| Plan.minor_units_per_major(currency) })
-    assert_equal "5000 UGX", Plan.amount_text(500_000, "ugx")
+      currencies.index_with { |currency| Plan.stripe_units_per_major(currency) })
+    assert_equal [5000, 1500, 2000, nil], [Plan.amount_from_stripe(500_000, "ugx"), Plan.amount_from_stripe(1500, "jpy"),
+      Plan.amount_from_stripe(2000, "usd"), Plan.amount_from_stripe(500_050, "ugx")]
     assert_equal "1234.56 HUF", Plan.amount_text(123_456, "huf")
   end
 
-  test "a shilling plan's price reaches GET /subscription/plans in hundredths" do
-    Plan.create!(key: "shilling", name: "Shilling", amount_cents: 500_000, currency: "ugx", interval: "month",
+  test "a shilling plan entered by hand reads as every release has shown it" do
+    plan = Plan.create!(key: "shilling", name: "Shilling", amount_cents: 5000, currency: "ugx", interval: "month",
       includes: ["Everything in Leverage"], support: "Email", position: 9, offered: false)
 
     get "/subscription/plans"
     assert_response :success
-    shilling = response.parsed_body.fetch("plans").find { |plan| plan["key"] == "shilling" }
-    assert_equal [500_000, "ugx", 100], shilling.values_at("amount_cents", "currency", "minor_units_per_major")
+    shilling = response.parsed_body.fetch("plans").find { |entry| entry["key"] == "shilling" }
+    assert_equal [5000, "ugx", 1], shilling.values_at("amount_cents", "currency", "minor_units_per_major")
+    assert_equal "5000 UGX a month", plan.price_text
   end
 end

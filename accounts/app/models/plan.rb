@@ -14,11 +14,13 @@ class Plan < ApplicationRecord
   # The fields an admin save records in AdminChange, as plan_<field>.
   FIELDS = %w[key name amount_cents currency interval includes support position offered stripe_price_id].freeze
   SYMBOLS = { "usd" => "$", "eur" => "€", "gbp" => "£", "cad" => "CA$", "aud" => "A$", "jpy" => "¥" }.freeze
-  # Currencies whose Stripe API amounts are in major units (Stripe's
-  # zero-decimal list). ISK and UGX are not here: Stripe's API carries them
-  # as two-decimal amounts, so 5 UGX is 500 (docs.stripe.com/currencies,
-  # "Special cases"). The Mac scales receipts and payments by the same list.
-  ZERO_DECIMAL = %w[bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf].freeze
+  # Currencies whose minor unit is the major unit (Stripe's zero-decimal list).
+  # A plan's amount counts them whole, as every release has.
+  ZERO_DECIMAL = %w[bif clp djf gnf jpy kmf krw mga pyg rwf ugx vnd vuv xaf xof xpf].freeze
+  # Zero-decimal currencies whose Stripe API amounts are still in hundredths
+  # (docs.stripe.com/currencies, "Special cases": 5 UGX is 500). An amount
+  # Stripe reports in one is converted to whole units before a plan keeps it.
+  STRIPE_HUNDREDTHS = %w[ugx].freeze
 
   NAMES = { "amount_cents" => "Amount", "stripe_price_id" => "Stripe Price", "includes" => "Includes" }.freeze
 
@@ -96,10 +98,22 @@ class Plan < ApplicationRecord
     ZERO_DECIMAL.include?(currency.to_s.downcase) ? 1 : 100
   end
 
+  # The minor units in one major unit of an amount Stripe's API carries.
+  def self.stripe_units_per_major(currency)
+    STRIPE_HUNDREDTHS.include?(currency.to_s.downcase) ? 100 : minor_units_per_major(currency)
+  end
+
+  # A Stripe amount in a plan's units, or nil when it does not convert
+  # exactly (Stripe charges UGX in whole shillings, so it always does).
+  def self.amount_from_stripe(amount, currency)
+    units, stripe_units = minor_units_per_major(currency), stripe_units_per_major(currency)
+    amount * units / stripe_units if (amount * units) % stripe_units == 0
+  end
+
   # "$20", "$7.50", "€9", or "12.50 CHF" for a currency without a symbol.
-  def self.amount_text(cents, currency)
+  def self.amount_text(cents, currency, units: minor_units_per_major(currency))
     currency = currency.to_s.downcase
-    major = BigDecimal(cents) / minor_units_per_major(currency)
+    major = BigDecimal(cents) / units
     number = (major % 1).zero? ? major.to_i.to_s : format("%.2f", major)
     symbol = SYMBOLS[currency]
     symbol ? "#{symbol}#{number}" : "#{number} #{currency.upcase}"

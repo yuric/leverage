@@ -169,11 +169,13 @@ module Admin
         return price_refused("Use a recurring Price billed every month.")
       end
       return price_refused("Use a licensed Price, not a metered one.") unless price.recurring.usage_type == "licensed"
-      unless price.unit_amount.is_a?(Integer) && price.unit_amount.positive? && price.currency.is_a?(String)
+      amount = Plan.amount_from_stripe(price.unit_amount, price.currency) if price.unit_amount.is_a?(Integer)
+      unless amount&.positive? && price.currency.is_a?(String)
         return price_refused("Use a Price with a fixed amount.")
       end
 
-      @plan.amount_cents = price.unit_amount
+      # Stripe carries UGX in hundredths; a plan keeps it in whole shillings.
+      @plan.amount_cents = amount
       @plan.currency = price.currency
       true
     end

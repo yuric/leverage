@@ -251,6 +251,14 @@ class AdminPlanPagesTest < ActionDispatch::IntegrationTest
     assert_select "td", "€49 a month"
   end
 
+  test "a shilling Price, which Stripe carries in hundredths, gives the plan its amount in whole shillings" do
+    stripe_price("price_test_team", amount: 500_000, currency: "ugx")
+    admin_post "/admin/plans", plan: FORM.merge(key: "team")
+    assert_redirected_to "/admin/plans"
+    plan = Plan.find_by!(key: "team")
+    assert_equal [5000, "ugx", "5000 UGX a month"], [plan.amount_cents, plan.currency, plan.price_text]
+  end
+
   test "a Price that is not an active, licensed, monthly recurring Price is refused and nothing is saved" do
     stub_stripe(:get, "/prices/price_missing", { error: { type: "invalid_request_error", message: "No such price" } }, status: 404)
     stripe_price("price_inactive", active: false)

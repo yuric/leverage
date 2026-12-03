@@ -119,17 +119,37 @@ struct SubscriptionAmountTests {
                 SubscriptionCopy.nextPaymentLine(.plus, plans: plans, payment: $0, on: Self.renews, clock: Fixture.clock)
             }
         }
+        // The service keeps a shilling plan's amount whole and says so; Stripe
+        // carries the same 5,000 UGX as 500000.
         let shilling = "UGX\u{A0}5,000 on February 15, 2027"
-        #expect(lines(try Self.plan(amount: 500_000, currency: "ugx", units: 100), 500_000, "ugx") == [shilling, shilling])
-        #expect(lines(try Self.plan(amount: 500_000, currency: "ugx", units: nil), 500_000, "ugx") == [shilling, shilling])
+        #expect(lines(try Self.plan(amount: 5000, currency: "ugx", units: 1), 500_000, "ugx") == [shilling, shilling])
         let yen = "¥1,500 on February 15, 2027"
         #expect(lines(try Self.plan(amount: 1500, currency: "jpy", units: 1), 1500, "jpy") == [yen, yen])
     }
 
-    @Test("a plan list kept from an older service never scales an amount Stripe reports")
-    func keptListDoesNotScaleStripeAmounts() throws {
-        // The service before this change listed shillings with 1 unit per
-        // shilling; the Mac keeps that list when a later read fails.
+    @Test("a plan list from before minor_units_per_major reads as the service that sent it showed it")
+    func listWithoutUnits() throws {
+        // GET /subscription/plans as the service answered before it named
+        // the units (56cfde26), which showed shillings and yen whole and
+        // dollars in cents; a list the Mac kept from it has the same shape.
+        let old = #"{"plans":["#
+            + #"{"key":"plus","name":"Plus","amount_cents":5000,"currency":"ugx","interval":"month","#
+            + #""includes":["Everything in Leverage"],"support":"Email","offered":true},"#
+            + #"{"key":"pro","name":"Pro","amount_cents":1500,"currency":"jpy","interval":"month","#
+            + #""includes":[],"support":"Email","offered":true},"#
+            + #"{"key":"starter","name":"Starter","amount_cents":750,"currency":"usd","interval":"month","#
+            + #""includes":[],"support":"Email","offered":true}]}"#
+        let list = try JSONDecoder().decode(SubscriptionPlanList.self, from: Data(old.utf8))
+        #expect(list.plans.map { SubscriptionCopy.price($0, clock: Fixture.clock) } == ["UGX\u{A0}5,000", "¥1,500", "$7.50"])
+        // The same price from a list that names its units.
+        let named = try Self.plan(amount: 5000, currency: "ugx", units: 1)
+        #expect(SubscriptionCopy.price(named[0], clock: Fixture.clock) == "UGX\u{A0}5,000")
+    }
+
+    @Test("a plan list's units never scale an amount Stripe reports")
+    func listUnitsDoNotScaleStripeAmounts() throws {
+        // The service lists shillings with 1 unit per shilling; Stripe
+        // carries them in hundredths.
         let kept = try Self.plan(amount: 5000, currency: "ugx", units: 1)
         let clock = Fixture.clock
         #expect(SubscriptionCopy.receiptAmount(Self.receipt(500_000, "ugx", plan: .plus), plans: kept, clock: clock)
@@ -148,16 +168,22 @@ struct SubscriptionAmountTests {
             == "UGX\u{A0}5,000 on February 15, 2027")
     }
 
-    @Test("the Mac's zero-decimal list is the account service's Plan::ZERO_DECIMAL")
+    @Test("the Mac's currency lists are the account service's Plan::ZERO_DECIMAL and STRIPE_HUNDREDTHS")
     func zeroDecimalMatchesService() throws {
         let plan = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("accounts/app/models/plan.rb")
         let source = try String(contentsOf: plan, encoding: .utf8)
-        let line = try #require(source.split(separator: "\n").first { $0.contains("ZERO_DECIMAL = %w[") })
-        let inner = try #require(line.split(separator: "[").last?.split(separator: "]").first)
-        #expect(StripeAmountUnits.zeroDecimalCurrencies == Set(inner.split(separator: " ").map(String.init)))
-        #expect(!StripeAmountUnits.zeroDecimalCurrencies.contains("ugx"))
+        func list(_ name: String) throws -> Set<String> {
+            let line = try #require(source.split(separator: "\n").first { $0.contains("\(name) = %w[") })
+            let inner = try #require(line.split(separator: "[").last?.split(separator: "]").first)
+            return Set(inner.split(separator: " ").map(String.init))
+        }
+        let whole = try list("ZERO_DECIMAL")
+        let hundredths = try list("STRIPE_HUNDREDTHS")
+        #expect(SubscriptionPlanDetails.planWholeCurrencies == whole)
+        #expect(StripeAmountUnits.zeroDecimalCurrencies == whole.subtracting(hundredths))
+        #expect(hundredths == ["ugx"])
         #expect(!StripeAmountUnits.zeroDecimalCurrencies.contains("isk"))
     }
 
