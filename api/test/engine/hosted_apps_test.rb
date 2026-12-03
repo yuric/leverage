@@ -700,6 +700,28 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
   end
 
+  test "a deploy returned for rework after the helper took it up still asks for the removal when the task is cancelled" do
+    picked_up_deploy
+    criteria = Criterion.where(task_id: @task.id, kind: "build").pluck(:id)
+    assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => criteria }).completed?
+    assert_equal "contracted", @action.reload.state
+    assert_nil request("remove_app"), "the place stays for the deploy's next approval"
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
+  end
+
+  test "a new helper token asks for a teardown again instead of failing it" do
+    picked_up_deploy
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    teardown = request("remove_app")
+    teardown.update_columns(state: "picked_up", picked_up_at: Time.current, progress: [ { "step" => "remove" } ])
+    assert apply("issue_helper_token", @owner, { "name" => "Made-up helper" }).completed?
+    teardown.reload
+    assert_equal [ "queued", nil, [] ], [ teardown.state, teardown.picked_up_at, teardown.progress ]
+    assert finish(teardown, "failed").completed?
+    assert_equal %w[try_again open_task other], change_items.sole.choices
+  end
+
   test "a failed removal of a reserved app offers Try again, which asks for it again" do
     picked_up_deploy
     assert apply("cancel", @owner, { "id" => @task.id }).completed?

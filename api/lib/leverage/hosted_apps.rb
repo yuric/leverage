@@ -333,11 +333,12 @@ module Leverage
     end
 
     # The removal a deploy that ends now needs, or nil. A started one: only
-    # what that deploy created, by its grant. One approved, or stopped
-    # after its approval, whose deploy_app request the helper took up may
-    # have been granted a push, which holds the app's place on the hosting
+    # what that deploy created, by its grant. One that never started but
+    # whose deploy_app request the helper took up, in any round, may have
+    # been granted a push, which holds the app's place on the hosting
     # service before any start is recorded (hosting-api.md, push grants):
-    # the whole app, which has never been live.
+    # the whole app, which has never been live. Return for rework keeps the
+    # action, and with it that place, for its next approval.
     def teardown_of(task, action)
       return unless deploy?(action)
       return { scope: "deploy", grant_id: action.grant_id } if action.state == "started"
@@ -346,7 +347,7 @@ module Leverage
     end
 
     def reserved_place?(task, action)
-      %w[approved stopped].include?(action.state) &&
+      !ENDED.include?(action.state) &&
         requests(task, DEPLOY_APP).where("params->>'action_id' = ?", action.id).where.not(picked_up_at: nil).exists?
     end
 
@@ -413,7 +414,8 @@ module Leverage
     # failed, with no result, as if the helper had reported it so: Live app
     # change failed opens, as the timer, and the card stops showing it as
     # being made. Nothing else ends a set_share or remove_app request with
-    # no result (a new helper token fails its requests with one).
+    # no result (a new helper token fails a set_share request with one and
+    # queues a remove_app request again).
     def time_out_change(ctx, request, due_at)
       Timers.as_timer(ctx, "hosted_request_timeout", due_at) do |timer_ctx|
         finish(timer_ctx, request, state: "failed")
