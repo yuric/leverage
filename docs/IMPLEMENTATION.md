@@ -2167,7 +2167,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | Question | The owner's answer | The build today |
     | --- | --- | --- |
     | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Ordinary per-task work folder. |
-    | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Built: held with `no_image_tool` until an enabled agent declares `image_tool` (FR-038, question 33). |
+    | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Built: held with `no_image_tool` until an enabled agent declares `image_tool` (FR-038, question 34). |
     | Renaming or deleting the project | "Keep today's (Recommended)". | Server refuses to delete its content; gallery says unavailable if deleted; Done and Cancelled task content can be deleted. |
     | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Every Send to Ready runs the usual rule checks, at a model-check cost. |
 
@@ -2440,7 +2440,7 @@ skeleton's pull request description, as rule AR-004 asks.
     Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
     change the spike did not test. Keep it, or ask for the full check.
 
-33. **How a picture prompt waits for an image tool** (question 28). The
+34. **How a picture prompt waits for an image tool** (question 28). The
     owner chose "Hold until one connects". No agent reported an image tool,
     so Claude chose the smallest design that uses the existing holds and
     Needs you items, each open to the owner's change:

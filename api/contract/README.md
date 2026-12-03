@@ -1293,7 +1293,7 @@ and `HostedRequestProgress` and `RequestProgress` for the progress call.
 ## What the Imaginarium's image-tool wait added
 
 The owner's answer "Hold until one connects" for picture prompts (FR-038;
-IMPLEMENTATION.md questions 28 and 33).
+IMPLEMENTATION.md questions 28 and 34).
 
 - `registry.json`: the hold reason `no_image_tool` (no lease, in Blocked,
   `wait_owner`) with its Needs you item `no_image_tool`, and the seat
