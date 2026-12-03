@@ -68,18 +68,57 @@ class User < ApplicationRecord
   # Checkout Session could not be expired in Stripe, :last_admin for the only
   # verified, unlocked admin, or false for an invalid credential.
   def self.delete_with_password(user_session, password)
-    user = user_session.user
-    return false unless password.is_a?(String) && password.bytesize <= 72 && user.authenticate(password)
+    digest = confirm_password(user_session.user, password)
+    digest && delete_confirmed(user_session, digest)
+  end
 
-    digest = user.password_digest
-    delete_now(user) do |locked|
-      next false unless locked.password_digest == digest && UserSession.exists?(user_session.id)
-      locked.last_usable_admin? ? :last_admin : true
+  # The password digest a correct password confirms, else false. The
+  # deletion's rate limit holds its counter lock only around this check.
+  def self.confirm_password(user, password)
+    password.is_a?(String) && password.bytesize <= 72 && user.authenticate(password) ? user.password_digest : false
+  end
+
+  # The deletion after confirm_password, refused as an invalid credential
+  # when the password changed or the session ended since.
+  def self.delete_confirmed(user_session, digest)
+    user = user_session.user
+    deleting(user) do
+      delete_now(user) do |locked|
+        next false unless locked.password_digest == digest && UserSession.exists?(user_session.id)
+        locked.last_usable_admin? ? :last_admin : true
+      end
     end
   rescue ActiveRecord::RecordNotFound
     false
   end
 
+  CHECKOUT_CLOSES = 2
+
+  # Runs a deletion step until it no longer finds an open Checkout Session.
+  # Between steps the session is expired in Stripe with no lock held, so a
+  # slow Stripe never holds up admin actions, other deletions or the
+  # account's own row. A payment that won the race shows as a subscription,
+  # which the next step refuses. Returns the step's outcome, or
+  # :billing_unavailable when Stripe fails or a session is still open after
+  # CHECKOUT_CLOSES expiries.
+  def self.deleting(user)
+    outcome = yield
+    CHECKOUT_CLOSES.times do
+      break unless outcome == :checkout_open
+
+      Billing::Checkout.close(user)
+      outcome = yield
+    end
+    outcome == :checkout_open ? :billing_unavailable : outcome
+  rescue Stripe::StripeError, Billing::NotConfigured => error
+    Rails.logger.warn("Account deletion could not expire its Checkout (#{error.class.name})")
+    :billing_unavailable
+  end
+
+  # One deletion step, under the admin lock and the account's row lock,
+  # with no call to Stripe. The block checks the caller's precondition and
+  # answers true to go on. Returns :checkout_open while a Checkout Session
+  # is open, for deleting to expire it and try again.
   def self.delete_now(user, by_admin: false)
     with_admin_access_lock do
       user.with_lock do
@@ -88,11 +127,10 @@ class User < ApplicationRecord
         # Billing sync takes the same row lock, so no subscription changes
         # between this check and the delete.
         next :subscription_running if user.billed_subscription?
-        # An open Checkout Session is expired first, so a late payment cannot
-        # start a subscription that no account here knows of. A payment that
-        # won the race shows as a subscription and refuses the deletion.
-        Billing::Checkout.cancel(user) if CheckoutAttempt.open_for(user)
-        next :subscription_running if user.billed_subscription?
+        # Checkout creation also takes the row lock, so no session opens
+        # between this check and the delete: none can start a subscription
+        # that no account here knows of.
+        next :checkout_open if CheckoutAttempt.open_for(user)
 
         AccountDeletionNotice.create!(email_address: user.email_address, available_at: Time.current, by_admin: by_admin)
         # The account's apps go too: the worker sends this teardown request
@@ -104,9 +142,6 @@ class User < ApplicationRecord
     end
   rescue ActiveRecord::RecordNotFound
     false
-  rescue Stripe::StripeError, Billing::NotConfigured => error
-    Rails.logger.warn("Account deletion could not expire its Checkout (#{error.class.name})")
-    :billing_unavailable
   end
 
   # A live subscription counts whatever environment the service runs in, a
