@@ -2630,7 +2630,7 @@ skeleton's pull request description, as rule AR-004 asks.
     stay deferred, not ruled out. Recorded in the hosted apps PRD's
     answer 4 and in ADR 0030's fourth amendment. The owner can correct the
     wording of this record.
-40. **Hosted apps snapshot caps and clean-up.** *Chosen meanwhile:* a
+46. **Hosted apps snapshot caps and clean-up.** *Chosen meanwhile:* a
     snapshot holds at most 100,000 entries and 1 GiB of files, the image
     caps the hosting service already applies, and one past them is
     reported as a failed copy, with no new cause or wording. The helper
