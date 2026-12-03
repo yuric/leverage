@@ -49,7 +49,13 @@ systemd-run --quiet --unit=probe-db "${ctr[@]}" run --rm --net-host --env-file /
 query() {
   "${ctr[@]}" tasks exec --exec-id "q-$$-$RANDOM" db psql -XAt -v ON_ERROR_STOP=1 -U leverage -d postgres -c "$1" </dev/null
 }
-for i in $(seq 1 90); do if query 'select 1' >/dev/null 2>&1; then break; fi; sleep 1; done
+# initdb starts a temporary Unix-socket server. Only the final server
+# accepts TCP; wait for that transition before issuing the first SQL query.
+for i in $(seq 1 90); do
+  if "${ctr[@]}" tasks exec --exec-id "ready-$$-$i" db pg_isready -q -h 127.0.0.1 -U leverage -d postgres </dev/null; then break; fi
+  if [[ "$i" == 90 ]]; then exit 1; fi
+  sleep 1
+done
 test "$(query 'select 1')" = 1
 stage missing-permit
 if timeout 45 "${ctr[@]}" run --rm --net-host --env-file /run/api.env "$api" denied >/run/denial.log 2>&1; then exit 1; fi
