@@ -7,6 +7,9 @@ import Foundation
 public protocol HelperAPI: Sendable {
     /// `get_helper_next`: the next request; with `wait`, a long poll.
     func next(wait: Int?) async throws -> HelperNext
+    /// `list_helper_credentials`: the workspace and its credential ids, read
+    /// once at start-up before the first `next`.
+    func listCredentials() async throws -> HelperCredentialList
     /// `report_request_progress`: one check's state while a request runs.
     func reportRequestProgress(requestID: UUID, _ progress: HelperCheckProgress, key: IdempotencyKey)
         async throws -> PlainOutcome

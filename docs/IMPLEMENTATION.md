@@ -555,15 +555,13 @@ Hard-to-reverse choices are recorded as ADRs in [adr/](adr/). Smaller choices
 an agent made without the owner are listed here until the owner has seen
 them.
 
-- **Imaginarium gallery defaults (2026-11-24).** Gallery tasks use the
-  app's ordinary per-task work folder. Every Send to Ready runs the usual
-  rule checks. Picture prompts ask the owner to use an agent with an
-  image tool. The gallery creates tasks in its recorded project, whose
-  content can no longer be deleted
+- **Imaginarium gallery defaults (2026-11-24).** The build answered the
+  gallery's open questions for itself. The gallery creates tasks in its
+  recorded project, whose content can no longer be deleted
   ([DB-55](../api/contract/decisions.md#data-db), question 22). See the
   [gallery's decided questions](imaginarium/PRD.md#decided-questions); the
-  owner answered them on 2026-12-03 (question 28), and the code changes
-  follow.
+  owner answered them on 2026-12-03, and question 28's table says which of
+  his answers are built.
 - **The owner's answers of 2026-12-03.** Each replaces a row that waited
   for the owner. Where an answer needs a code change, a separate pull
   request makes it.
@@ -573,13 +571,30 @@ them.
   - Local secrets the server does not list: "Yes, with guards". The helper
     deletes a Keychain item or accounts folder the server does not list at
     start-up only when the database is the same workspace and holds at
-    least one credential.
+    least one credential. Done: the helper reads `list_helper_credentials`
+    before its first request and deletes only a token or folder it
+    marked with the workspace that read answered for; an unmarked one,
+    saved before marks, is marked when listed and kept otherwise.
   - Eval results and the prompt frame: "Yes, bind them (Recommended)".
     Eval results are bound to the rendered check and approval prompt
     frame.
+    Built: each suite's `prompt-frame.txt` is the prompt `JobPrompts`
+    renders with the case text and shipped wording as placeholders
+    (`LeverageRunner eval frame`, no model call). Each run records its
+    hash as `prompt_frame_sha256`; `EvalFrameTests`, `check_evals.py` and
+    `eval_rule.sh` fail or refuse on a mismatch, and a mismatched result is
+    stale until rerun. The eight recorded runs of 2026-11-24 were stamped
+    after the frame, rendered with the code of four commits in their span,
+    matched the committed file. The parser and a tool's flags stay outside
+    the check ([ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md#2026-12-03-prompt-frame-update)).
   - A seat with Work on tasks off: "Finish what it holds (Recommended)". It
     cannot claim new work or create tasks while off, but may finish a job
-    or review it holds.
+    or review it holds. The join call now lists `claim_next_job` for a
+    seat with Work off only while it holds a job, and a turned-off seat's
+    join answer reads `create: false`
+    ([UX-13d](../api/contract/decisions.md#app-round-2-ux)); the rest was
+    already so, and the PRD's Permissions section now says it in full.
+    How a job result from a turned-off seat is read is question 34.
   - A General seat that drafted a task's contract: "No, allow it". It may
     approve that task's actions. This needs no code change: `own_draft_check?`
     in `api/lib/leverage/jobs.rb` (lines 250 to 296, read on 2026-12-03)
@@ -2024,7 +2039,6 @@ skeleton's pull request description, as rule AR-004 asks.
     | Finishing task and a lapsed review lease | A General builder an open review still names is not free for a waiting Finishing task until that review lease ends. | Block only on a lapsed task lease. |
     | Owner identity read (`get_owner_identity`, [Account menu](../api/contract/decisions.md#account-menu)) | Stays final, as pull request 41 shipped it. | Mark provisional until subscription work settles the account row. |
     | Repair of old step rows | Migration `20261125190000` rebuilds steps of promoted Imaginarium ideas from the log; `bin/restore` repairs only a dump not recording it. | Rake task at every start and before every restore (hides drift from `leverage:verify_log`). |
-    | Join answer of a seat with Work on tasks off, or turned off | Unchanged: `claim_next_job` unlisted with Work off even while holding a job; `permissions.create` shows the stored permission for a turned-off seat. | List `claim_next_job` while a job is held; `create: false` when turned off. |
 
     **Log audit.**
 
@@ -2056,7 +2070,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | Other folders holding secrets | `~/.ssh` and providers' own folders under home not refused; DEPLOY.md says so. | Refuse them, or accept an agent-written work reference only for owner-chosen folders (PRD change). |
     | Three give-backs in a row end the runner | Whatever the work, code 4; one task whose work reference is a link stops each app-run builder meeting it. | Count only repeats of the same task or review (alternating stuck work could spin). |
     | Released work offered back to the releasing seat | Runner-only fix; server still offers it (see [Waiting for the owner](#waiting-for-the-owner)). | Eligibility stops offering it (PRD change). |
-    | Rolling back an Add whose result may have reached the server | Helper removes what the Add saved; if the server took it, the credential is listed without its secret and Verify shows it. | Keep the secret; start-up reconcile deletes local secrets the server does not list. |
+    | Rolling back an Add whose result may have reached the server | Helper removes what the Add saved; if the server took it, the credential is listed without its secret and Verify shows it. The start-up sweep the owner chose on 2026-12-03 also deletes what a rollback left. | Keep the secret; start-up reconcile deletes local secrets the server does not list. |
     | Usage figure that cannot be believed (negative, fractional, not finite, above 9e15) | Reads as 0 tokens: answer kept, run cost under-reported. | Treat as a failed tool run. |
     | Two new start-up screens | "Leverage could not use its folder" and "Leverage's database needs its password back"; server-failed sentence names `logs/app.log`; PRD names no copy. | Write the copy into a PRD first, or reuse the server-failed screen. |
     | Names for another support folder | `leverage-app-<8 hex>`, `owner-session-<8 hex>` from an FNV-1a hash of the path; `LEVERAGE_COMPOSE_PROJECT` still wins. | Refuse to start with `LEVERAGE_SUPPORT_DIR` set and no `LEVERAGE_COMPOSE_PROJECT`. |
@@ -2169,7 +2183,16 @@ skeleton's pull request description, as rule AR-004 asks.
     | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Ordinary per-task work folder. |
     | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Send to Ready not refused; tile and sheet say it needs an agent with an image tool. |
     | Renaming or deleting the project | "Keep today's (Recommended)". | Server refuses to delete its content; gallery says unavailable if deleted; Done and Cancelled task content can be deleted. |
-    | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Every Send to Ready runs the usual rule checks, at a model-check cost. |
+    | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Built: the rule records not applicable while a gallery task's contract is its entry's, with any fill-ins (FR-038). |
+
+    Building "Skip unedited", Claude chose what counts as unedited: the
+    entry's title, its prompt with each Make it yours fill-in given text
+    that is not blank, and its Done when checks in order followed by the
+    review. Changing a fill-in is not an edit; Edit prompt, a changed title
+    or check, or a blank fill-in is. The server decides it from the task's
+    catalog entry and version, so a later Edit contract back to the
+    entry's own text skips the check again. Alternative: only the
+    defaults count as unedited, or the app says whether the owner edited.
 
 29. **OpenRouter in the tokens' switch-on.** Answered 2026-12-01: OpenRouter
     counts as its own provider and carries out work through opencode
@@ -2455,6 +2478,16 @@ skeleton's pull request description, as rule AR-004 asks.
     decides whether production should run with a list of test accounts
     until the live cutover, and whether `none` is the cutover's pause.
     See [Pausing purchases](../infra/accounts/README.md#pausing-purchases).
+
+34. **A job result from a turned-off seat.** The owner's answer of
+    2026-12-03 to "A seat with Work on tasks off, or turned off" says the
+    seat "may finish a job or review it holds". For Work on tasks off that
+    is what the server does. For a seat the owner has turned off, UX-13b
+    still refuses its job result `forbidden` and leaves the job to its run
+    timeout; the question the owner answered asked only about the join
+    call, `permissions.create` and a held review. Claude kept UX-13b
+    unchanged, the smaller reading. The alternative is to accept a
+    turned-off seat's result until the job's run timeout.
 
 ## Waiting for the owner
 
