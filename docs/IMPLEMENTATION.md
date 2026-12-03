@@ -371,7 +371,7 @@ grant script failed on Aurora PostgreSQL 17 until the administrator grants
 itself each login and leaves `NOSUPERUSER` and `NOREPLICATION` out of
 `ALTER ROLE`; a migration with no readable answer counted as done; the
 database URL's `sslmode=require` failed every node-postgres connection, so
-it is now `sslmode=no-verify` (question 32); app names now skip HA-26's
+it is now `sslmode=no-verify` (question 33); app names now skip HA-26's
 reserved names; and `check-guardrails.sh` now checks the budget against the
 alarms stack's `MonthlyBudget`. Still to do before a web app with a
 database can deploy: the events front that the Mac generates
@@ -2404,17 +2404,6 @@ skeleton's pull request description, as rule AR-004 asks.
       Separate test commits (C5 carry-forward 10) were not made for
       `12aa29b3`. History is not rewritten, and the failing-before
       evidence is in the C5 report.
-32. **The TLS check of an app's database connection.** The spike found
-    that node-postgres, the usual driver of the npm web apps, fails every
-    connection with `sslmode=require`, because it then checks the
-    certificate against Node's store, which lacks the RDS authority.
-    Chosen, the smallest change: the hosting service now hands apps
-    `sslmode=no-verify`, TLS without a certificate check, which is what
-    libpq's `require` already meant in the design. The alternative, a
-    full check, needs the RDS certificate bundle in the generated
-    Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
-    change the spike did not test. Keep it, or ask for the full check.
-
 32. **Plan features (FR-189 to FR-197).** On 2026-12-02 the owner asked
     for every plan, and No subscription, to turn each feature on or off
     and give it a count, editable live on the admin page and shown in the
@@ -2440,6 +2429,16 @@ skeleton's pull request description, as rule AR-004 asks.
     - Chat and delegation locks the Chat tab only. Setting a task's
       delegate on the task page or from the command menu, and mentions in
       a task's Comments, stay available when it is off.
+33. **The TLS check of an app's database connection.** The spike found
+    that node-postgres, the usual driver of the npm web apps, fails every
+    connection with `sslmode=require`, because it then checks the
+    certificate against Node's store, which lacks the RDS authority.
+    Chosen, the smallest change: the hosting service now hands apps
+    `sslmode=no-verify`, TLS without a certificate check, which is what
+    libpq's `require` already meant in the design. The alternative, a
+    full check, needs the RDS certificate bundle in the generated
+    Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
+    change the spike did not test. Keep it, or ask for the full check.
 
 ## Waiting for the owner
 
