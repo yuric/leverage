@@ -56,9 +56,16 @@ module Fakes
       @tables[table].values.map { |item| Fakes.copy(item) }
     end
 
-    # The items found for the keys, in no particular order.
+    # [items found, unread keys]: the fake reads every key.
     def batch_get(table, keys)
-      keys.filter_map { |key| @tables[table][key_of(table, key)] }.map { |item| Fakes.copy(item) }
+      [keys.filter_map { |key| @tables[table][key_of(table, key)] }.map { |item| Fakes.copy(item) }, []]
+    end
+
+    # All the updates or none.
+    def transact(updates)
+      updates.each { |update| check!(@tables[update[:table]][key_of(update[:table], update[:key])], update[:condition]) }
+      updates.each { |update| self.update(update[:table], update[:key], set: update[:set] || {}, add: update[:add] || {}) }
+      nil
     end
 
     private

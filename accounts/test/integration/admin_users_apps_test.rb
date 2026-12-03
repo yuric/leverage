@@ -102,6 +102,35 @@ class AdminUsersAppsTest < ActionDispatch::IntegrationTest
     assert_admin_called(:get, "/admin/v1/accounts/#{@owner.id}/apps")
   end
 
+  # A row's Open is the profile's own Open, so an open from the row goes
+  # through the same gate and its record (FR-182, FR-103) as one from the
+  # profile.
+  test "a row's apps offer the same Details and Open as the profile's" do
+    stub_admin(:get, "/admin/v1/accounts/#{@owner.id}/apps",
+      { account_id: @owner.id, account_state: "active",
+        apps: [{ app_id: APP_ID, name: "pocket-to-do-7k2q", address: "https://#{HOST}", state: "live", shared: false,
+                 admin_private: false, awake: false, views_7d: 0, last_visit_at: nil, deployed_at: nil }] })
+    links = lambda do |path, scope|
+      get path
+      assert_response :success
+      css_select("#{scope} a").map { |link| [link.text, link["href"], link["rel"], link["target"]] }
+    end
+    profile = links.call("/admin/users/#{@owner.id}", "#apps")
+    assert_includes profile, ["Open", "https://#{HOST}", "noopener noreferrer", "_blank"]
+    assert_equal profile, links.call("/admin/users/#{@owner.id}/apps", "#apps-#{@owner.id}")
+  end
+
+  # Below 48rem the table's headings are hidden, so each value names itself
+  # the way Role and Plan do; the row's apps take the full width.
+  test "on a narrow screen the count keeps its label" do
+    css = Rails.root.join("public/admin.css").read
+    narrow = css[/@media \(max-width: 47\.999rem\) \{.*?\n\}/m]
+    assert narrow, "the narrow layout's rules"
+    assert_includes narrow, '.live-apps::before { content: "Live apps"; }'
+    assert_match(/\.role-cell::before,\s*\.plan-cell::before,\s*\.live-apps::before \{[^}]*display: block;/, narrow)
+    assert_match(/\.apps-row td \{\s*grid-column: 1 \/ -1;/, narrow)
+  end
+
   test "the row's apps say when they could not be read" do
     stub_request(:get, "#{HostingStub::ADMIN_URL}/admin/v1/accounts/#{@owner.id}/apps").to_timeout
     get "/admin/users/#{@owner.id}/apps"

@@ -111,12 +111,12 @@ module Hosting
     end
 
     # The users list's count per account, for a page of accounts in one
-    # call (AD-4): each account's places under the live apps limit, an app
-    # holding one from its first push grant until it is taken down (HA-18).
+    # call (AD-4): each account's apps in the live state. An account the
+    # store could not read in time is left out.
     def count_apps(account_ids)
       Check.bad("account_ids") unless account_ids.is_a?(Array) && (1..MAX_COUNTED_ACCOUNTS).cover?(account_ids.length)
       ids = account_ids.map { |account_id| Check.pattern(account_id, Check::ACCOUNT_ID, "account_ids") }.uniq
-      Http.json(200, { "live_apps" => @store.places(ids) })
+      Http.json(200, { "live_apps" => @store.live_counts(ids) })
     end
 
     def awake?(figures)

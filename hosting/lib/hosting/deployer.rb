@@ -169,6 +169,7 @@ module Hosting
       rescue ConditionFailed
         raise DeployFailure, "app_removed"
       end
+      @store.count_live(app_id, @app["account_id"])
       @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "switched" => true })
     end
 

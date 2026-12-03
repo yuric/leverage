@@ -6,9 +6,20 @@ module Hosting
     # The key-value adapter of Hosting::Store on DynamoDB, with the store's
     # condition language turned into condition expressions.
     class Dynamo
-      def initialize(client:, tables:)
+      # BatchGetItem's keys left unprocessed are asked for again at most
+      # this many times in all, within this many seconds, well under the
+      # account service's 5 second read timeout.
+      BATCH_ATTEMPTS = 4
+      BATCH_DEADLINE = 2.0
+      BATCH_PAUSE = 0.05
+
+      def initialize(client:, tables:, sleeper: ->(seconds) { sleep(seconds) },
+                     clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }, random: Random.new)
         @client = client
         @tables = tables
+        @sleeper = sleeper
+        @clock = clock
+        @random = random
       end
 
       def get(table, key)
@@ -70,19 +81,47 @@ module Hosting
         @client.query(params).each_page.flat_map { |page| page.items.map { |item| normalize(item) } }
       end
 
-      # The items found for at most 100 distinct keys, in one BatchGetItem
-      # with consistent reads, in no particular order. Keys DynamoDB leaves
-      # unprocessed are asked for again.
+      # [items, unread keys] for at most 100 distinct keys: one BatchGetItem,
+      # each item read strongly consistent, items in no particular order.
+      # Keys DynamoDB leaves unprocessed are asked for again after a growing
+      # pause with jitter, within BATCH_ATTEMPTS and BATCH_DEADLINE; those
+      # still unprocessed come back unread.
       def batch_get(table, keys)
         name = @tables.fetch(table)
         items = []
-        request = keys.empty? ? nil : { name => { keys: keys, consistent_read: true } }
-        while request
-          answer = @client.batch_get_item(request_items: request)
+        pending = keys
+        deadline = @clock.call + BATCH_DEADLINE
+        BATCH_ATTEMPTS.times do |attempt|
+          break if pending.empty?
+          if attempt.positive?
+            pause = @random.rand * BATCH_PAUSE * (2**attempt)
+            break if @clock.call + pause >= deadline
+            @sleeper.call(pause)
+          end
+          answer = @client.batch_get_item(request_items: { name => { keys: pending, consistent_read: true } })
           items.concat(Array(answer.responses[name]).map { |item| normalize(item) })
-          request = answer.unprocessed_keys.to_h.empty? ? nil : answer.unprocessed_keys.to_h
+          pending = Array(answer.unprocessed_keys.to_h.dig(name, :keys)).map { |key| normalize(key.to_h) }
         end
-        items
+        [items, pending]
+      end
+
+      # Several updates, each with its own condition, in one transaction:
+      # all are written or none. Each is {table:, key:, set:, add:,
+      # condition:}.
+      def transact(updates)
+        items = updates.map do |update|
+          table = update.fetch(:table)
+          { update: { table_name: @tables.fetch(table), key: update.fetch(:key) }
+            .merge(self.class.update_expression(set: update[:set] || {}, add: update[:add] || {}, remove: [],
+                                                condition: update[:condition], key_attrs: Store::KEYS.fetch(table))) }
+        end
+        @client.transact_write_items(transact_items: items)
+        nil
+      rescue ::Aws::DynamoDB::Errors::TransactionCanceledException => e
+        codes = Array(e.cancellation_reasons).map(&:code)
+        raise ConditionFailed if codes.include?("ConditionalCheckFailed")
+        raise Busy if codes.include?("TransactionConflict")
+        raise
       end
 
       def scan(table)

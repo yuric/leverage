@@ -641,13 +641,25 @@ Response `200 OK`:
 { "live_apps": { "3f6c2a1e-8b4d-4c7a-9e21-5d0b7a6c4f18": 2, "9a1d4e7b-2c5f-4e8a-b3d6-0f7c1a2e5b94": 0 } }
 ```
 
-The count is the account's places under the live apps limit (HA-18): an
-app holds one from its first push grant until it is taken down or its
-failed first deploy is waived, so an app whose first deploy has not
-finished counts too. An account the hosting
-service has never seen counts 0. All the counts come from one consistent
-read of the account records. An empty list, more than 100 IDs or an ID of
-any other shape: `400 invalid_request`.
+The count is the account's apps in state `live`. An app counts from its
+first deploy's switch to a live version until it is taken down, when it
+becomes `removing`; a redeploy does not count it again. An app that is
+`reserved`, whose first deploy has not switched, does not count, though it
+holds a place under the live apps limit (HA-18). An account the hosting
+service has never seen counts 0.
+
+The call is one request to the admin API. The hosting service answers it
+with one DynamoDB `BatchGetItem` of the account records, each record read
+strongly consistent, and asks again for any records DynamoDB leaves
+unprocessed after a growing pause, at most four requests in all, none
+started more than two seconds after the first. Records
+read on different requests may be from different moments, so the counts
+are each correct for their own account, not one snapshot of all of them.
+An account whose record is still unread is left out of `live_apps`; the
+account service shows no count for it.
+
+An empty list, more than 100 IDs or an ID of any other shape: `400
+invalid_request`.
 
 ### Read an app
 
