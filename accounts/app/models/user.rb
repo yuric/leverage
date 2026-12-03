@@ -157,8 +157,9 @@ class User < ApplicationRecord
 
   # Take this transaction lock before any user row locks. Owner deletions and
   # admin actions must agree on which verified, unlocked admins remain.
-  # A savepoint lets delete_now roll back billing changes on a Stripe error
-  # even when invoked within an authorized admin transaction.
+  # The savepoint lets a step nest inside an authorized admin transaction.
+  # The advisory lock lasts until the outermost transaction ends, so no
+  # caller makes a remote call inside one.
   def self.with_admin_access_lock
     transaction(requires_new: true) do
       connection_pool.with_connection { |db| db.execute("SELECT pg_advisory_xact_lock(1718772066, 1)") }
