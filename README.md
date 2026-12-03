@@ -55,6 +55,46 @@ from them.
 | [docs/research/provider-terms/](docs/research/provider-terms/README.md) | What each provider's published terms say about driving its tool from another app and moving work between accounts, read on 2026-11-18. |
 | [docs/research/prd-review/](docs/research/prd-review/README.md) | The adversarial review of the PRD: 89 findings for the owner to accept or reject. |
 
+## Quick start
+
+Install the public Mac build:
+
+1. You need an Apple Silicon Mac, macOS 14 or later, and Docker Desktop
+   ([installation help](https://ageoflever.com/help.html),
+   [prerequisites](docs/DEPLOY.md#prerequisites)).
+2. Choose Download for Mac at <https://ageoflever.com/download/mac> when a
+   beta is available, open the disk image, drag Leverage into Applications
+   and open it.
+3. The app starts Docker Desktop if needed and starts its server. Opening a
+   board needs an active Leverage account and a reachable account service;
+   while hosted sign-in is offline the installer beta stops at the sign-in
+   screen.
+
+Run the app from source, on a Mac with Docker Desktop running and Xcode 26
+or later ([prerequisites](docs/DEPLOY.md#prerequisites)):
+
+```bash
+scripts/build_app.sh     # builds dist/Leverage.app, ad hoc signed
+scripts/smoke_app.sh     # optional: starts it, checks the server and backup
+open dist/Leverage.app
+```
+
+The build needs the network once, for the images. On first open, create the
+sign-in (an email address and a password of at least 8 characters, with no
+recovery), then follow [the first run](docs/DEPLOY.md#the-first-run).
+
+To run only the server, from the repository root
+([details](docs/DEPLOY.md#running-the-server-without-the-app)):
+
+```bash
+python3 -I scripts/make_env.py   # makes .env with secrets of its own
+docker compose build
+docker compose up -d
+curl -s http://127.0.0.1:3000/v1/health
+```
+
+The tests and the other checks are in [AGENTS.md](AGENTS.md#checks).
+
 ## Preview the marketing page locally
 
 From the repository root, serve the static files:
