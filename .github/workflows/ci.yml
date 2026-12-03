@@ -181,21 +181,26 @@ jobs:
       - name: Self-test of usage reply capture
         working-directory: .
         run: python3 -I scripts/test_capture_reader_reply.py
+      - name: Self-test of the complete-run check
+        working-directory: .
+        run: python3 -I scripts/test_swift_test_complete.py
       - name: Build
         run: swift build
       # The runner has three cores. With every test at once, the app tests
       # waited on a crowded main thread and the stand-in tools took longer to
       # start than the tests' ceilings, so the tests run one at a time and
-      # wait longer for what must happen (see AGENTS.md).
+      # wait longer for what must happen (see AGENTS.md). A test process can
+      # leave with status 0 before the run ends, so each run is checked to
+      # have run every listed test it selects.
       - name: Test
         env:
           LEVERAGE_TEST_PATIENCE: "4"
-        run: swift test --no-parallel
+        run: python3 -I ../scripts/swift_test_complete.py --no-parallel
       - name: Test the public release access guard and updater
         env:
           LEVERAGE_PUBLIC_RELEASE: "1"
         run: |
-          swift test --no-parallel --scratch-path "$RUNNER_TEMP/leverage-public" \
+          python3 -I ../scripts/swift_test_complete.py --no-parallel --scratch-path "$RUNNER_TEMP/leverage-public" \
             -Xswiftc -DLEVERAGE_PUBLIC_RELEASE --filter 'LiveTests|AppUpdateInstallerTests|SidebarUpdateTests'
       - name: Build the app bundle with its embedded updater
         working-directory: .
@@ -213,7 +218,7 @@ jobs:
         env:
           LEVERAGE_ONLY: mcp
           LEVERAGE_TEST_PATIENCE: "4"
-        run: swift test --no-parallel --scratch-path "$RUNNER_TEMP/leverage-mcp"
+        run: python3 -I ../scripts/swift_test_complete.py --no-parallel --scratch-path "$RUNNER_TEMP/leverage-mcp"
       # The app bundle, without the API image (that needs this job's Docker,
       # which macOS runners do not have).
       - name: Self-test of the bundle's compose file
