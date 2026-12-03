@@ -369,3 +369,42 @@ background service operation after quit.
 | Owner/operator runbook: [Deployment](../DEPLOY.md) | Replace Compose status/logs and stop, manual backup, staged restore, catalog maintenance and replay/diagnostics with supported runtime controls. Exercise each replacement on the disposable release. |
 | Release/rehearsal scripts: `build_app.sh`, `check_release_bundle_access.sh`, `caio_release_check.py`, and the Mac release wrappers | Build work may still use Docker on CI. Rehearse the signed artifact with a Docker-free Mac and update its support checks for the new bundle, sole workspace and cleanup. |
 | Development/CI scripts: `e2e_*`, `smoke_app.sh`, `restore_drill.sh`, `speed_run.sh`, `eval_rule.sh`, `real_*`, `made_up_provider_check.py`, and `check_*`/`test_*` fixtures | Retain developer Compose when useful and label it development-only. Audit direct and indirect Docker calls in `mac/`, `scripts/` and the deployment runbook at prototype review. Exercise release-entry smoke, restore, MCP and diagnostics with Docker absent, without treating fixture commands as owner prerequisites. |
+
+## Separate signed static-site builder (December 3, 2026)
+
+A private Developer ID Mac process used Virtualization.framework to boot
+a separate Ubuntu ARM64 guest with BuildKit 0.35.1. The Mac launched the
+process with system utilities on its PATH. The guest had loopback only
+and no host mount, Docker engine or registry credentials. Its signed
+read-only media carried the definitions emitted by the Swift AppManifest
+for a synthetic static site. The guest stopped its build daemon before it
+returned the OCI archive over virtio and powered off.
+
+On the first run the Mac verifier rejected the artifact. The fixture
+snapshot now travels as a POSIX archive so its filenames survive the
+read-only media. On a fresh corrected run the guest verified exactly
+three input filenames, including the excluded file and its synthetic
+marker. The Mac checked one ARM64 manifest and its config and layer
+digests, the two allowed output files, and every uncompressed layer byte
+for the forbidden marker. The archive passed. The 167.63 s cold process
+included base expansion, boot, build, transfer and shutdown. Base
+expansion finished at 3 s, the guest began the build stage at 162 s and
+exported the layout at 163 s. Its digest was
+`sha256:38af3b016639dd4460242135d1c11b148eef579485dd2113367986c94ed4794d`.
+The independent fresh run took 160.79 s and produced a different digest.
+
+After each VM exited, a separate native Crane process used a grant from
+the local hosting controller. The registry first refused the anonymous
+push. The pusher refused a substituted layout, uploaded the approved
+layout, compared the registry digest and removed its temporary
+credentials. The hosting controller refused the absent image, the
+alternate digest and another account, queued the approved digest, and
+returned the same deploy on replay. Both local runs passed 23 assertions
+and the workspace log audit. The fixture's registry had basic
+authentication. No deployed registry grant was issued.
+
+This was a development Mac with Docker installed. It hosted the
+disposable control-plane fixtures separately. The signed direct-VZ build
+was static-site only and independent of the shipping helper. The observed
+durations include first-boot provisioning. [Build and verification
+procedure](../../scripts/runtime-prototype/builder/README.md).

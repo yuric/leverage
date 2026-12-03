@@ -235,7 +235,10 @@ rule of a token provider, and every opencode reply file, is `invented`
   task written through the target API. Rollback reopened the original
   volume before target writes. Public packaging, installed-beta cutover
   and a live-app push under production scoped credentials are among the
-  open gates in ADR 0032. The owner’s read of #177 and
+  open gates in ADR 0032. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
+  returned a verified static-site archive to the Mac. Two local approval
+  runs pushed the approved digest after the builder had stopped.
+  The owner’s read of #177 and
   [#181](https://github.com/yuric/leverage/pull/181) is pending.
 
 As GitHub showed on 2026-12-02:
