@@ -57,7 +57,14 @@ func readHealth(_ vm: VZVirtualMachine, boot: Boot) {
     }
 }
 
+func diskKiB(_ disk: URL) throws -> Int64 {
+    var metadata = stat()
+    guard stat(disk.path, &metadata) == 0 else { throw POSIXError(.EIO) }
+    return metadata.st_blocks / 2
+}
+
 func run() throws {
+    let started = ProcessInfo.processInfo.systemUptime
     guard CommandLine.arguments.count == 3, let media = Bundle.main.resourceURL else {
         throw CocoaError(.fileReadInvalidFileName)
     }
@@ -81,6 +88,7 @@ func run() throws {
     guard unpack.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
     try writable.truncate(atOffset: 8 << 30)
     try writable.close()
+    print("LEVERAGE_PROBE_DISK unpacked_kib=\(try diskKiB(disk))")
 
     let configuration = VZVirtualMachineConfiguration()
     configuration.cpuCount = 2
@@ -115,7 +123,14 @@ func run() throws {
         while let end = buffer.firstIndex(of: 10) {
             let line = String(decoding: buffer[..<end], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             buffer.removeSubrange(...end)
-            if line == "LEVERAGE_PROBE_OK" { boot.success = true }
+            if line.hasPrefix("LEVERAGE_PROBE_STAGE ") {
+                let elapsed = ProcessInfo.processInfo.systemUptime - started
+                print("LEVERAGE_PROBE_TIMING \(line.dropFirst("LEVERAGE_PROBE_STAGE ".count)) elapsed_seconds=\(Int(elapsed))")
+            }
+            if line == "LEVERAGE_PROBE_OK" {
+                if let allocated = try? diskKiB(disk) { print("LEVERAGE_PROBE_DISK before_shutdown_kib=\(allocated)") }
+                boot.success = true
+            }
             if line.hasPrefix("LEVERAGE_PROBE_") { FileHandle.standardError.write(Data((line + "\n").utf8)) }
         }
         if buffer.count > 8192 { buffer.removeAll() }

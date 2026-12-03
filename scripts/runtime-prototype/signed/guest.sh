@@ -5,16 +5,17 @@ stage() {
   phase=$1
   printf '\nLEVERAGE_PROBE_STAGE %s\n' "$phase" >/dev/hvc0
 }
-stage media
+phase=media
 finish() {
   status=$?
   if [[ "$status" != 0 ]]; then echo "LEVERAGE_PROBE_FAILED $phase" >/dev/hvc0; fi
   systemctl --no-block poweroff
 }
 trap finish EXIT
-mkdir -p /run/workspace-media /run/probe-permit /run/probe-empty
-mount -o ro /dev/vdb /run/workspace-media
-mount -o ro /dev/vdc /run/probe-permit
+stage media
+mkdir -p /run/workspace-media /run/probe-permit
+mount -o ro LABEL=cidata /run/workspace-media
+mount -o ro LABEL=permit /run/probe-permit
 cd /run/workspace-media
 test ! -e /var/run/docker.sock
 for command in docker dockerd docker-compose; do ! command -v "$command" || exit 1; done
@@ -51,9 +52,10 @@ query() {
 for i in $(seq 1 90); do if query 'select 1' >/dev/null 2>&1; then break; fi; sleep 1; done
 test "$(query 'select 1')" = 1
 stage missing-permit
-if "${ctr[@]}" run --rm --net-host --env-file /run/api.env "$api" denied >/run/denial.log 2>&1; then exit 1; fi
+if timeout 45 "${ctr[@]}" run --rm --net-host --env-file /run/api.env "$api" denied >/run/denial.log 2>&1; then exit 1; fi
 grep -Fq 'Check this build' /run/denial.log
 test "$(query "select count(*) from pg_database where datname='leverage_production'")" = 0
+test "$(query "select count(*) from pg_roles where rolname='leverage_api'")" = 0
 echo 'LEVERAGE_PROBE_DENIED missing permit before database creation' >/dev/hvc0
 stage permitted-start
 systemd-run --quiet --unit=probe-api "${ctr[@]}" run --rm --net-host --env PGAPPNAME=probe-api --env-file /run/api.env \
@@ -64,10 +66,13 @@ test "$(curl --max-time 3 -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:30
 test "$(curl --max-time 3 -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/v1/owner/board)" = 401
 # An anonymous request is denied before querying the database. A well-formed,
 # unissued bearer requires a real session lookup by the serving process.
+test "$(query "select count(*) from pg_database where datname='leverage_production'")" = 1
+test "$(query "select not (rolsuper or rolcreatedb or rolcreaterole or rolbypassrls) from pg_roles where rolname='leverage_api'")" = t
 stage serving-role
+started=$(query 'select clock_timestamp()')
 unknown="lvo_$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
 test "$(curl --max-time 3 -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $unknown" http://127.0.0.1:3000/v1/owner/board)" = 401
-test "$(query "select count(*) > 0 and bool_and(usename='leverage_api') from pg_stat_activity where application_name='probe-api'")" = t
+test "$(query "select count(*) > 0 and bool_and(usename='leverage_api' and datname='leverage_production') and max(query_start) >= '$started'::timestamptz from pg_stat_activity where application_name='probe-api'")" = t
 echo 'LEVERAGE_PROBE_HOSTED health=200 local-setup=404 anonymous-board=401 role=leverage_api' >/dev/hvc0
 stage host-probe
 modprobe vmw_vsock_virtio_transport

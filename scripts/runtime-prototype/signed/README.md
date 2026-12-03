@@ -13,15 +13,16 @@ release-build UUID used by the fixture. Record the SHA-256 of each transferred a
 
 ```bash
 build_id=32ee0f02-9f12-444d-be47-c70e380ff052
-docker build --platform linux/arm64 --provenance=false \
+git rev-parse HEAD
+git archive HEAD:api | docker build --platform linux/arm64 --provenance=false \
   --build-arg LEVERAGE_SIGN_IN_MODE=hosted \
   --build-arg LEVERAGE_RELEASE_BUILD="$build_id" \
-  --tag leverage-api:signed-workspace api
+  --tag leverage-api:signed-workspace -
 docker image save --platform linux/arm64 -o api.tar leverage-api:signed-workspace
 ```
 
 In a fresh development guest booted from the same Ubuntu base, run the
-following commands and copy the resulting six ARM64 Debian archives to
+following commands and copy the resulting two ARM64 Debian archives to
 a new Mac staging folder. The private runtime boots offline. Package
 preparation uses Ubuntu's signed indexes and the packaging script checks
 the [pinned hashes](debian-packages.sha256).
@@ -30,7 +31,7 @@ the [pinned hashes](debian-packages.sha256).
 sudo apt-get update
 sudo apt-get --download-only install --no-install-recommends \
   'containerd=2.2.1-0ubuntu1~24.04.4' \
-  'runc=1.3.4-0ubuntu1~24.04.1' 'nftables=1.0.9-1ubuntu0.2'
+  'runc=1.3.4-0ubuntu1~24.04.1'
 ls /var/cache/apt/archives/*.deb
 ```
 
@@ -45,6 +46,8 @@ it. The app's read-only media contains the clean base, PostgreSQL, the
 hosted-mode API and package closure. It includes no workspace or permit.
 
 ```bash
+export LEVERAGE_POSTGRES_SHA256='expected archive hash from the build machine'
+export LEVERAGE_API_SHA256='expected archive hash from the build machine'
 export LEVERAGE_SIGNING_IDENTITY='your Developer ID Application identity'
 scripts/runtime-prototype/signed/package.sh \
   /path/to/verified-base.img /path/to/postgres.tar /path/to/api.tar \
@@ -64,7 +67,12 @@ scripts/runtime-prototype/signed/fixture-permit.sh "$run/permit.iso"
 hdiutil attach -nobrowse -readonly -mountpoint "$run/mount" \
   /new/output/WorkspaceProbe-private.dmg
 app="$run/mount/Leverage Workspace Probe.app"
-codesign --verify --strict --deep "$app"
+# Compare the image hash with the recorded build before mounting.
+shasum -a 256 /new/output/WorkspaceProbe-private.dmg
+team_id='your signing team ID'
+requirement="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team_id\""
+codesign --verify --strict -R="$requirement" /new/output/WorkspaceProbe-private.dmg
+codesign --verify --strict --deep -R="$requirement" "$app"
 codesign -d --entitlements - "$app"
 env -i PATH=/usr/bin:/bin "$app/Contents/MacOS/WorkspaceProbe" \
   "$run/workspace" "$run/permit.iso"

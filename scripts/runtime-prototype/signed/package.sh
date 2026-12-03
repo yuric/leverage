@@ -11,6 +11,8 @@ if [[ "$(qemu-img --version | head -n 1)" != 'qemu-img version 11.1.3' ]]; then
   echo 'The signed runtime rehearsal requires qemu-img 11.1.3 on the packaging Mac.' >&2
   exit 1
 fi
+: "${LEVERAGE_POSTGRES_SHA256:?Supply the expected SHA-256 of the PostgreSQL archive}"
+: "${LEVERAGE_API_SHA256:?Supply the expected SHA-256 of the clean API build archive}"
 source_dir=$(cd "$(dirname "$0")" && pwd)
 base=$1
 pg=$2
@@ -18,6 +20,11 @@ api=$3
 ref=$4
 packages=$5
 out=$6
+test "$(shasum -a 256 < "$pg" | cut -d' ' -f1)" = "$LEVERAGE_POSTGRES_SHA256"
+test "$(shasum -a 256 < "$api" | cut -d' ' -f1)" = "$LEVERAGE_API_SHA256"
+git -C "$source_dir" rev-parse HEAD
+git -C "$source_dir" status --short -- .
+shasum -a 256 "$base" "$pg" "$api" "$source_dir"/{main.swift,guest.sh,health-bridge.py,package.sh}
 test "$(shasum -a 256 < "$base" | cut -d' ' -f1)" = 3dc8370d923978d4b610fa7964d1b36ba040eefb43198809ca5bc8ac51777b18
 [[ "$ref" =~ ^docker\.io/library/leverage-api:[A-Za-z0-9_.-]+$ ]]
 mkdir "$out"
@@ -74,6 +81,7 @@ find "$app" -type f -exec chmod 644 {} +
 chmod 755 "$app/Contents/MacOS/WorkspaceProbe"
 codesign --force --options runtime --timestamp --entitlements "$source_dir/virtualization.plist" \
   --sign "$LEVERAGE_SIGNING_IDENTITY" "$app"
+codesign --display --verbose=4 "$app" 2>&1 | grep -E 'flags=.*\(runtime\)' >/dev/null
 developer_id='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 codesign --verify --strict --deep -R="$developer_id" "$app"
 codesign --display --entitlements - --xml "$app" 2>/dev/null |

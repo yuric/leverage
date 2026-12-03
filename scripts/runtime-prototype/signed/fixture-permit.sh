@@ -6,7 +6,7 @@ umask 077
 dir=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-scratch=${LEVERAGE_E2E_SCRATCH:-"$work/swift"}
+scratch="$work/swift"
 export LEVERAGE_ONLY=kit
 swift build --build-tests --package-path "$dir/../../../mac" --scratch-path "$scratch" >&2
 bin=$(swift build --show-bin-path --package-path "$dir/../../../mac" --scratch-path "$scratch")
