@@ -64,14 +64,14 @@ offline cache are separate gates.
 run=$(mktemp -d)
 mkdir "$run/mount"
 scripts/runtime-prototype/signed/fixture-permit.sh "$run/permit.iso"
-hdiutil attach -nobrowse -readonly -mountpoint "$run/mount" \
-  /new/output/WorkspaceProbe-private.dmg
-app="$run/mount/Leverage Workspace Probe.app"
-# Compare the image hash with the recorded build before mounting.
-shasum -a 256 /new/output/WorkspaceProbe-private.dmg
+dmg=/new/output/WorkspaceProbe-private.dmg
+expected='SHA-256 from the recorded build of this private image'
+test "$(shasum -a 256 "$dmg" | cut -d ' ' -f 1)" = "$expected"
 team_id='your signing team ID'
 requirement="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team_id\""
-codesign --verify --strict -R="$requirement" /new/output/WorkspaceProbe-private.dmg
+codesign --verify --strict -R="$requirement" "$dmg"
+hdiutil attach -nobrowse -readonly -mountpoint "$run/mount" "$dmg"
+app="$run/mount/Leverage Workspace Probe.app"
 codesign --verify --strict --deep -R="$requirement" "$app"
 codesign -d --entitlements - "$app"
 env -i PATH=/usr/bin:/bin "$app/Contents/MacOS/WorkspaceProbe" \
@@ -82,11 +82,15 @@ hdiutil detach "$run/mount"
 The guest first attempts to start the stock API without a permit and
 checks that the refusal precedes database creation. With the separate
 fixture mounted read-only, the API must answer its health call, refuse
-local owner setup and anonymous board access, and use its restricted
+the local setup-state read and anonymous board access, and use its restricted
 database role for an owner-session lookup. The native host then checks
 the actual HTTP health result over virtio. The guest has no virtual
 network interface or shared directory. The diagnostic exits after the
 guest powers off. It leaves its private synthetic disk under `$run`.
+After retaining the status-only receipt, remove that disk with
+`rm "$run/workspace/workspace.raw"`. The disk contains the synthetic
+database secrets generated for that run. Use the permit ISO created by
+the fixture command above as the third disk.
 
 This package exercises a dependency of the proposed runtime. The signed
 customer app, notarization, hosted-account exchange, board journey and

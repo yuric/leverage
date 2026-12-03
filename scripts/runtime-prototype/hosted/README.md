@@ -1,4 +1,4 @@
-# Native hosted workspace rehearsal
+# Hosted sign-in with the managed Linux guest
 
 This private Mac app opens the ordinary hosted sign-in and Task board
 against a fresh signed workspace guest.
@@ -41,30 +41,30 @@ scripts/runtime-prototype/hosted/disk-image.sh \
 
 ## Run with an authorized disposable account
 
-Prepare two private files with the disposable account's address and
-password. Use an account designated for this rehearsal. Sign-in creates
-a separate hosted session. The driver verifies the actual board model,
-signs out, and checks that this session has ended. Registration and
-password reset are outside the rehearsal.
+Use private files for a designated disposable account's address and
+password, and select the expected Developer ID team. The driver submits
+the ordinary sign-in model. The Accessibility observer checks the
+rendered form and the board in the same process. The driver creates one
+synthetic Ideas task, verifies it in the API and board model, signs out,
+checks the issued session and waits for a clean guest shutdown.
 
 ```bash
-umask 077
-run=$(mktemp -d)
-mkdir "$run/inputs" "$run/home" "$run/support" "$run/tools" "$run/tmp"
-ln -s /private/path/to/disposable-email "$run/inputs/email"
-ln -s /private/path/to/disposable-password "$run/inputs/password"
-app='/new/private-output/Leverage Private Workspace.app'
-env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$run/home" \
-  CFFIXED_USER_HOME="$run/home" TMPDIR="$run/tmp" LANG=en_US.UTF-8 \
-  LEVERAGE_SUPPORT_DIR="$run/support" LEVERAGE_TOOL_DIR="$run/tools" \
-  LEVERAGE_NOTIFICATIONS=off LEVERAGE_TOKEN_STORE=memory \
-  LEVERAGE_PRIVATE_REHEARSAL_INPUTS="$run/inputs" \
-  "$app/Contents/MacOS/LeverageApp" >"$run/private.log" 2>&1
+set -euo pipefail
+dmg=/path/to/private-workspace.dmg
+expected='SHA-256 from the recorded private build'
+test "$(shasum -a 256 "$dmg" | cut -d ' ' -f 1)" = "$expected"
+requirement="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$LEVERAGE_SIGNING_TEAM\""
+codesign --verify --strict -R="$requirement" "$dmg"
+mountpoint=$(mktemp -d)
+hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$dmg"
+trap 'hdiutil detach "$mountpoint"' EXIT
+scripts/runtime-prototype/hosted/check-app.sh \
+  "$mountpoint/Leverage Private Workspace.app" /private/account-email \
+  /private/account-password /new/private-evidence
 ```
 
-The driver keeps the board visible for up to 90 seconds. A Mac observer
-can create `$run/inputs/observed` after inspecting the window, which
-allows sign-out to continue immediately. A successful run exits zero.
-The private disk can contain the disposable account identity. Keep its
-permissions restricted and remove it after retaining the status-only
-receipt. Each run requires a fresh support directory.
+The toolchain and Accessibility access are for this developer check. The
+private debug app requires an explicit support directory and creates its
+own subdirectory. It keeps fixture state separate from public release
+records. The checker removes the disposable guest disk after the app
+exits. The mounted image and test manifest are private diagnostic inputs.

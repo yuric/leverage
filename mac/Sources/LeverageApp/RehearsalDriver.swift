@@ -19,19 +19,31 @@ import LeverageKit
         var accountSession: String?
         do {
             guard let signIn = model.signIn, signIn.mode == .hosted else { throw CocoaError(.fileReadCorruptFile) }
+            let observe = environment["LEVERAGE_PRIVATE_AX_REQUIRED"] == "1"
+            if observe {
+                try Data("sign-in\n".utf8).write(to: files.appendingPathComponent("form-ready"), options: .atomic)
+                for _ in 0..<120 where !FileManager.default.fileExists(atPath: files.appendingPathComponent("form-observed").path) {
+                    try await Task.sleep(for: .seconds(1))
+                }
+                try require(FileManager.default.fileExists(atPath: files.appendingPathComponent("form-observed").path))
+            }
             signIn.email = try input("email")
             signIn.password = try input("password")
             phase = "hosted sign-in and exchange"
             await signIn.submit()
+            accountSession = model.privateAccountSession
             for _ in 0..<100 where model.phase != .ready { try await Task.sleep(for: .milliseconds(100)) }
-            guard let screens = model.screens, model.phase == .ready, let account = screens.runtime.hostedAccount else {
+            guard let screens = model.screens, model.phase == .ready, screens.runtime.hostedAccount != nil else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            accountSession = try account.sessions.load()
             try require(accountSession != nil)
             phase = "authenticated board read"
+            let title = "Private workspace verification task"
+            let task = try await screens.owner.addTask(AddTaskRequest(title: title, state: .ideas), key: IdempotencyKey())
+            guard let id = try task.completedResult()?.taskID else { throw CocoaError(.fileReadCorruptFile) }
             let board = try await screens.owner.board()
-            FileHandle.standardError.write(Data("PRIVATE_NATIVE_BOARD_READ http=200 tasks=\(board.tasks.count) sequence=\(board.asOfSeq)\n".utf8))
+            try require(board.tasks.contains { $0.task.id == id && $0.task.title == title })
+            FileHandle.standardError.write(Data("PRIVATE_NATIVE_BOARD_READ decoded=yes fixture_task=yes sequence=\(board.asOfSeq)\n".utf8))
             phase = "setup assistant"
             for _ in 0..<100 where screens.setup.presentation == .undecided {
                 try await Task.sleep(for: .milliseconds(100))
@@ -47,13 +59,14 @@ import LeverageKit
             for _ in 0..<240 where screens.board.state != .loaded { try await Task.sleep(for: .milliseconds(250)) }
             try require(screens.board.state == .loaded)
             phase = "native row count"
-            try require(board.tasks.count == screens.board.cards.count)
-            print("PRIVATE_NATIVE_BOARD hosted_auth=ok native_board=loaded tasks=\(board.tasks.count) sequence=\(board.asOfSeq)")
+            try require(screens.board.cards.contains { $0.id == id && $0.title == title })
+            print("PRIVATE_NATIVE_BOARD hosted_auth=ok native_board=loaded fixture_task=yes tasks=\(screens.board.cards.count) sequence=\(board.asOfSeq)")
             try Data("board-loaded\n".utf8).write(to: files.appendingPathComponent("ready"), options: .atomic)
             // Permit an external observer to inspect this window before sign-out.
             for _ in 0..<90 where !FileManager.default.fileExists(atPath: files.appendingPathComponent("observed").path) {
                 try await Task.sleep(for: .seconds(1))
             }
+            if observe { try require(FileManager.default.fileExists(atPath: files.appendingPathComponent("observed").path)) }
             outcome = EXIT_SUCCESS
         } catch {
             let reason: String
@@ -62,23 +75,28 @@ import LeverageKit
             else { reason = String(describing: type(of: error)) }
             FileHandle.standardError.write(Data("Private app check failed at \(phase) (\(reason)).\n".utf8))
         }
-        await model.signOut()
-        if let accountSession {
+        let verified = await Task { @MainActor in
+            await model.signOut()
+            guard let accountSession else { return false }
             let client = HostedSessionClient()
             do {
                 _ = try await client.validate(accountSession)
-                try await client.revoke(accountSession)
-                outcome = EXIT_FAILURE
             } catch HostedSessionError.rejected {
-                print("PRIVATE_NATIVE_SIGNOUT hosted_session_revoked=yes")
+                return true
             } catch {
                 try? await client.revoke(accountSession)
-                outcome = EXIT_FAILURE
+                return false
             }
-        }
-        await model.prepareToQuit()
-        await model.stopPrivateGuest()
-        exit(outcome)
+            // If validation succeeded, sign-out was not confirmed. Revoke
+            // this run's session and keep the negative result.
+            try? await client.revoke(accountSession)
+            return false
+        }.value
+        print("PRIVATE_NATIVE_SIGNOUT hosted_session_revoked=" + (verified ? "yes" : "unknown"))
+        await Task { @MainActor in await model.prepareToQuit() }.value
+        let stopped = await model.stoppedPrivateGuestCleanly()
+        print("PRIVATE_NATIVE_GUEST clean_shutdown=" + (stopped ? "yes" : "no"))
+        exit(verified && stopped ? outcome : EXIT_FAILURE)
     }
 }
 #endif

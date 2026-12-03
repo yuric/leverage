@@ -69,6 +69,14 @@ func diskKiB(_ disk: URL) throws -> Int64 {
 func run() throws {
     let started = ProcessInfo.processInfo.systemUptime
     #if LEVERAGE_GUEST_REHEARSAL
+    let parent = getppid()
+    guard parent > 1 else { throw POSIXError(.ESRCH) }
+    let parentExit = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
+    parentExit.setEventHandler { exit(EXIT_FAILURE) }
+    parentExit.resume()
+    defer { withExtendedLifetime(parentExit) {} }
+    #endif
+    #if LEVERAGE_GUEST_REHEARSAL
     guard CommandLine.arguments.count == 5,
           let first = UInt16(CommandLine.arguments[3]), let last = UInt16(CommandLine.arguments[4]),
           first > 1024, last >= first, last - first < 10 else { throw CocoaError(.fileReadInvalidFileName) }

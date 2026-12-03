@@ -12,9 +12,10 @@ actor RehearsalServer: ServerSupervising {
     private let root: URL
     private let guest: URL
     private var child: Process?
+    private(set) var stoppedCleanly = false
     private var current: ServerState = .notStarted
     private var disk: URL { root.appendingPathComponent("guest") }
-    private var record: URL { root.appendingPathComponent("server/release-status") }
+    private var record: URL { root.appendingPathComponent("fixture-release-status") }
 
     init(support: URL, executable: URL) {
         root = support
@@ -26,11 +27,16 @@ actor RehearsalServer: ServerSupervising {
             {"format":1,"revision":1,"minimum_safe_sequence":1,"latest_approved":null,
              "builds":[{"id":"\(syntheticBuild)","version":"runtime-probe","sequence":1,"status":"candidate"}]}
             """.utf8)
-        return ReleaseGate(buildID: syntheticBuild, folder: support.appendingPathComponent("server/release-status"),
+        return ReleaseGate(buildID: syntheticBuild, folder: support.appendingPathComponent("fixture-release-status"),
                            fetch: { fixture })
     }
 
-    func state() async -> ServerState { current }
+    func state() async -> ServerState {
+        if case .running = current, child?.isRunning != true {
+            current = .failed(reason: "The private workspace exited.")
+        }
+        return current
+    }
 
     func start() async -> ServerState {
         guard child == nil else { return current }
@@ -83,7 +89,8 @@ actor RehearsalServer: ServerSupervising {
     func pauseForRelease() async {
         guard let child else { return }
         try? Data().write(to: disk.appendingPathComponent("finish"))
-        for _ in 0..<30 where child.isRunning { try? await Task.sleep(for: .seconds(1)) }
+        for _ in 0..<60 where child.isRunning { try? await Task.sleep(for: .seconds(1)) }
+        stoppedCleanly = !child.isRunning && child.terminationReason == .exit && child.terminationStatus == 0
         if child.isRunning { child.terminate() }
         self.child = nil
         current = .notStarted

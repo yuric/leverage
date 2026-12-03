@@ -45,6 +45,8 @@ class VsockServer(socketserver.ThreadingTCPServer):
 if __name__ == "__main__":
     authority = socketserver.ThreadingTCPServer(("127.0.0.2", 443), Authority)
     workspace = VsockServer((socket.VMADDR_CID_ANY, 52401), Workspace)
+    authority.daemon_threads = True
+    workspace.daemon_threads = True
     threading.Thread(target=authority.serve_forever, daemon=True).start()
     threading.Thread(target=workspace.serve_forever, daemon=True).start()
     # Only this private guest's host can signal the end of its rehearsal.

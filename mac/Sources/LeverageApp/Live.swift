@@ -91,7 +91,9 @@ enum Live {
     static func runtime() -> any AppRuntime {
         // Before any call: what an earlier version's URL cache kept of the
         // app's calls, the owner's session included.
+        #if !LEVERAGE_GUEST_REHEARSAL
         LeftoverURLCache.remove()
+        #endif
         do {
             return try make(settings: .bundled(), environment: ProcessInfo.processInfo.environment)
         } catch LiveError.heldByAnotherCopy(let processID) {
@@ -103,8 +105,12 @@ enum Live {
         } catch {
             // The window says the app could not start; the log says why, in
             // the support folder's log when that folder can be written.
+            #if LEVERAGE_GUEST_REHEARSAL
+            FileHandle.standardError.write(Data("Private rehearsal configuration unavailable.\n".utf8))
+            #else
             appLog(environment: ProcessInfo.processInfo.environment)
                 .error("the app's services could not be made: \(error)")
+            #endif
             return UnavailableRuntime()
         }
     }
@@ -118,6 +124,14 @@ enum Live {
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) throws -> any AppRuntime {
         #if canImport(LeverageAppServices)
+        #if LEVERAGE_GUEST_REHEARSAL
+        guard let explicit = environment[EnvironmentKeys.supportDir], explicit.hasPrefix("/") else {
+            throw LiveError.unavailable("A private support directory is required.")
+        }
+        var environment = environment
+        environment[EnvironmentKeys.supportDir] = URL(fileURLWithPath: explicit)
+            .appendingPathComponent("private-workspace-rehearsal", isDirectory: true).path
+        #endif
         let support = SupportFolder(environment: environment, home: home).url
         let lock: AppLock
         do {
@@ -153,7 +167,7 @@ enum Live {
         #if LEVERAGE_GUEST_REHEARSAL
         let releaseGate: ReleaseGate? = RehearsalServer.gate(support: support)
         let hostedSessions = MemorySessionStore()
-        helperConfiguration.hostedSession = { try? hostedSessions.load() }
+        helperConfiguration.hostedSession = { nil }
         let hostedAccount: HostedAccountAccess? = HostedAccountAccess(sessions: hostedSessions, leases: MemorySessionStore())
         let sessions: any SessionStoring = MemorySessionStore()
         let subscriptionService: any SubscriptionServiceClient = NoSubscriptionService()

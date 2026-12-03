@@ -121,11 +121,10 @@ struct BoardContent: View {
             }
             viewContents
         }
-        .sheet(item: $viewDraft, content: viewEditor)
-        .sheet(isPresented: $navigator.isManagingLabels, content: labelsManager)
-        .sheet(isPresented: Binding(get: { labelTask != nil }, set: { if !$0 { labelTask = nil } }),
-               content: labelsEditor)
-        .setupSheetOpen(viewDraft != nil || navigator.isManagingLabels || labelTask != nil)
+        .spotlightSheet(item: $viewDraft, content: viewEditor)
+        .spotlightSheet(isPresented: $navigator.isManagingLabels, content: labelsManager)
+        .spotlightSheet(isPresented: Binding(get: { labelTask != nil }, set: { if !$0 { labelTask = nil } }),
+                        content: labelsEditor)
         .onChange(of: listGroups.flatMap(\.rows).map(\.id), initial: true) { _, ids in
             guard navigator.boardLayout == .list else { return }
             if let selected = navigator.selectedListRowID, ids.contains(selected),

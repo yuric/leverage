@@ -247,7 +247,7 @@ extension AddChecksTests {
         let stub = StubURLProtocol.session(host: "generativelanguage.googleapis.com", answer: .init(status: 200, json: "{}"))
         let transport = try ProviderHTTP(
             executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
-            protocolClasses: [StubURLProtocol.self])
+            standIn: StubURLProtocol.providerStandIn)
         let checks = AddChecks(
             api: rig.api, settings: rig.settings, timings: timings, prober: FixedPrompt(answer: false), log: quietLog,
             tokens: TokenChecks(pending: pending, vault: vault, http: transport, timeout: Patience.scaled(.seconds(30))))

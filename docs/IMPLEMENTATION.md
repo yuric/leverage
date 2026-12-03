@@ -239,9 +239,10 @@ rule of a token provider, and every opencode reply file, is `invented`
   [#181](https://github.com/yuric/leverage/pull/181) is pending.
   A [signed diagnostic](beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
   booted the hosted API from its own offline media. It refused startup
-  without a permit, accepted a test manifest for one synthetic build and
+  without a permit, accepted the record the Mac ReleaseGate wrote from
+  a local test manifest for one synthetic build and
   served a health request to the Mac over virtio.
-  A [private native app rehearsal](beta-setup/runtime-evaluation.md#native-hosted-sign-in-to-the-task-board-december-3-2026)
+  A [private Mac app rehearsal](beta-setup/runtime-evaluation.md#mac-task-board-with-the-managed-linux-guest-december-3-2026)
   then used an authorized disposable account to sign in to that guest
   and open Task board. The native app revoked its own session on sign-out.
 
@@ -2917,6 +2918,19 @@ skeleton's pull request description, as rule AR-004 asks.
       rules](PRD.md#shipped-rules)): today a Claude login and a working
       Claude API token complete the step, although no agent on either may
       review the other's work.
+
+<!-- markdownlint-disable-next-line MD029 -->
+50. **What the Subscription page says in a build with no subscription
+    service.** The PRD fixes no text; [the billing
+    handoff](subscription/billing-handoff.md#what-the-mac-does) says only
+    that such builds "say subscriptions are not available". The page no
+    longer shows the failure line "The plans could not be read" with Try
+    again, which reads as an error. It shows one sentence and no button:
+    "This build of Leverage has no subscriptions." A service that is
+    configured but cannot be reached keeps the failure line and Try again.
+    Two options:
+    - **Keep the sentence** (chosen, smallest to reverse).
+    - **Keep the failure message** for every build, as before this change.
 
 ## Waiting for the owner
 

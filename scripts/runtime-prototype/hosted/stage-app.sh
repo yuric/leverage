@@ -14,6 +14,15 @@ codesign --verify --strict --deep -R="$requirement" "$1"
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 mkdir "$2"
 out=$(cd "$2" && pwd)
+{
+  git -C "$root" rev-parse HEAD
+  git -C "$root" status --short --untracked-files=no
+  shasum -a 256 "$1/Contents/MacOS/WorkspaceProbe" "$1/Contents/Resources/runtime.iso"
+  sw_vers
+  /usr/sbin/sysctl -n hw.model
+} > "$out/provenance.txt"
+codesign --display --entitlements - --xml "$1" 2>/dev/null |
+  plutil -extract com.apple.security.virtualization raw - | grep -qx true
 app="$out/Leverage Private Workspace.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 build=(swift build --package-path "$root/mac" --scratch-path "$out/swift" -c debug

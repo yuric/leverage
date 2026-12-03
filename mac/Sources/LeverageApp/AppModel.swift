@@ -91,6 +91,7 @@ final class AppModel {
         self.networkChanges = networkChanges
         self.sourceUpdate = sourceUpdate
         self.installer = installer ?? AppUpdateInstaller()
+        self.installer.setup = { [weak self] in self?.screens?.setup }
     }
 
     // MARK: launch
@@ -134,7 +135,14 @@ final class AppModel {
         guard !Task.isCancelled, !isQuitting, generation == activeSessionGeneration, phase == previousPhase else {
             return false
         }
-        availableUpdate = gate.availableUpdate
+        // A fetch that failed, such as one that timed out while the release permit still
+        // holds, keeps the last offer a successful check made. A manifest that was read
+        // keeps it only if it still names that build, even when its updater fields are unreadable.
+        if gate.updateChecked {
+            availableUpdate = gate.availableUpdate
+        } else if let named = gate.unreadableUpdateBuildID, availableUpdate?.buildID != named {
+            availableUpdate = nil
+        }
         guard decision != .allowed else { return true }
         activeSessionGeneration = nil
         availableUpdate = nil
@@ -641,14 +649,22 @@ final class AppModel {
 
     // MARK: quitting
 
+    #if LEVERAGE_GUEST_REHEARSAL
+    var privateAccountSession: String? { try? runtime.hostedAccount?.sessions.load() }
+    func stoppedPrivateGuestCleanly() async -> Bool {
+        guard let server = runtime.server as? RehearsalServer else { return false }
+        return await server.stoppedCleanly
+    }
+    #endif
+
     /// Before the app quits: the events tail ends and the helper is asked to
     /// stop, which stops the runs (PK-8). The owner stays signed in.
-    #if LEVERAGE_GUEST_REHEARSAL
-    func stopPrivateGuest() async { await runtime.server.pauseForRelease() }
-    #endif
 
     func prepareToQuit() async {
         isQuitting = true
+        #if LEVERAGE_GUEST_REHEARSAL
+        await runtime.server.pauseForRelease()
+        #endif
         await installer.prepareToQuit()
         if let lease = hostedLease { _ = try? runtime.hostedAccount?.checkpoint(lease, flush: true) }
         hostedCheck?.cancel()

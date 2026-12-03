@@ -26,8 +26,8 @@ struct LeverageApp: App {
             }
             CommandGroup(after: .newItem) {
                 Button(ExportCopy.menuItem.text) {
-                    let api = model.screens?.owner
-                    Task { await WorkspaceExportFlow.run(api: api) }
+                    let api = model.screens?.owner, setup = model.screens?.setup
+                    Task { await WorkspaceExportFlow.run(api: api, setup: setup) }
                 }
                 .disabled(!model.isSignedIn)
             }
@@ -45,7 +45,10 @@ struct LeverageApp: App {
                 if model.canDeleteHostedAccount {
                     AccountSettingsView(makeDeletion: { [model] in
                         AccountDeletionModel(delete: { try await model.deleteHostedAccount(password: $0) },
-                                             export: { await WorkspaceExportFlow.run(api: model.screens?.owner) })
+                                             export: {
+                                                 await WorkspaceExportFlow.run(
+                                                     api: model.screens?.owner, setup: model.screens?.setup)
+                                             })
                     })
                 }
                 AppVersionView()

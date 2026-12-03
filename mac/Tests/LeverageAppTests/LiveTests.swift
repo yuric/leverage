@@ -4,6 +4,9 @@ import LeverageTestSupport
 import Testing
 
 @testable import LeverageApp
+#if canImport(LeverageAppServices)
+import LeverageAppServices
+#endif
 
 /// What `Live` reads from the app bundle, and the runtime it builds from it
 /// (plan PK-1, PK-8). Nothing here starts Docker, the helper or a Keychain
@@ -49,13 +52,18 @@ struct LiveTests {
         #if LEVERAGE_GUEST_REHEARSAL
         let gate = try #require(runtime.releaseGate)
         #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
-        let record = try Data(contentsOf: folder.url.appendingPathComponent("server/release-status/status.json"))
+        let record = try Data(contentsOf: folder.url.appendingPathComponent("private-workspace-rehearsal/fixture-release-status/status.json"))
         let decoded = try #require(JSONSerialization.jsonObject(with: record) as? [String: Any])
         #expect(decoded["build_id"] as? String == RehearsalServer.syntheticBuild)
         #expect(runtime.server is RehearsalServer)
-        #elseif !LEVERAGE_PUBLIC_RELEASE
+        #expect(!FileManager.default.fileExists(atPath: folder.url.appendingPathComponent("server/release-status/status.json").path))
+        #expect(throws: LiveError.self) { try Live.make(settings: settings, environment: [:], home: folder.url) }
+        #elseif canImport(LeverageAppServices)
+        #expect(runtime.server is ServerSupervisor)
+        #if !LEVERAGE_PUBLIC_RELEASE
         #expect(runtime.releaseGate == nil)
         #expect(runtime.hostedAccount == nil)
+        #endif
         #endif
         #expect(await runtime.server.state() == .notStarted)
     }

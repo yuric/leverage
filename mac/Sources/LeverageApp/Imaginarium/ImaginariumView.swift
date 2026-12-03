@@ -57,7 +57,7 @@ struct ImaginariumContent: View {
                 }
             }
         }
-        .sheet(item: $selected) { selection in
+        .spotlightSheet(item: $selected) { selection in
             ImaginariumTrySheet(entry: selection.entry, catalogVersion: selection.catalogVersion, api: context.owner)
                 .environment(context)
         }
