@@ -1,5 +1,5 @@
 require "test_helper"
-require_relative "../entries/accounts_support"
+require_relative "../entries/handoff_support"
 
 # The providers that have built a task keep the provider of a credential
 # the owner removed (PRD Shipped rules, the provider rule; the release
@@ -8,9 +8,9 @@ require_relative "../entries/accounts_support"
 # provider, so the record reads a removed credential's provider from its
 # Add's run_add_checks request, which Remove keeps.
 class ProviderRecordRemovedCredentialTest < ActiveSupport::TestCase
-  include AccountsSupport
+  include HandoffSupport
 
-  setup { use_scenario }
+  setup { use_scenario(lease_length_seconds: 3600) }
 
   # A login added the way the owner adds one: add_credential, then every
   # check passed.
@@ -55,6 +55,25 @@ class ProviderRecordRemovedCredentialTest < ActiveSupport::TestCase
     refute Leverage::Rules::ProviderRule.allowed?(task.id, "codex")
     reviewer = scenario.seat(role: "reviewer", credential: add_login("codex", "Made-up Codex Two"))
     assert Leverage::Rules::ProviderRule.refuses?(reviewer, task.reload)
+  end
+
+  # The handoff path reads the same record (Handoff.continue_or_hold,
+  # Candidates.passes_for_work?, Gating.provider_allowed?): a reviewer of
+  # another provider that meets a limit never continues on a login of the
+  # removed builder's provider.
+  test "a reviewer's limit never hands the review to a login of a removed builder's provider" do
+    task = handed_off_task
+    grok = add_login("grok", "Made-up Grok")
+    codex_two = add_login("codex", "Made-up Codex Two")
+    reviewer = scenario.seat(role: "reviewer", credential: grok)
+    review = scenario.review(task, reviewer: reviewer)
+    assert_completed remove(@codex)
+
+    written = events_written { assert_completed(report_limit(grok, reviewer, review: review, reset_at: from_now(900))) }
+
+    assert_equal %w[credential.limit_reached review.released], written.map(&:type)
+    refute_equal codex_two.id, review.reload.credential_id
+    assert_nil review.reviewer_seat_id
   end
 
   test "removing the first builder's credential keeps its provider refused" do
