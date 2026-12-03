@@ -117,6 +117,25 @@ class TagLifecycleTest < ActiveSupport::TestCase
     assert_equal [ task, task, task ], seats.map { |seat| Leverage::Eligibility.next_task(seat) }
   end
 
+  test "a Warning tag refuses nothing: claim, Start and Pass criterion and Submit all complete" do
+    ready = scenario.task(state: "ready")
+    add(ready, kind: "warning", statement: "The sample may be late.")
+    assert_equal ready, Leverage::Eligibility.next_task(@builder)
+    assert_completed seat_command(@builder, "claim")
+    acknowledge(@builder, ready)
+    criterion = Criterion.where(task_id: ready.id, kind: "build").first!
+    ids = { "id" => ready.id, "cid" => criterion.id }
+    assert_completed seat_command(@builder, "start_criterion", ids)
+    assert_completed seat_command(@builder, "pass_criterion", ids.merge("evidence" => { "kind" => "link", "value" => "https://example.test/proof" }))
+
+    builder = scenario.seat
+    working = ready_to_submit(builder)
+    add(working, kind: "warning", statement: "Check the sample.")
+    acknowledge(builder, working)
+    assert_completed seat_command(builder, "submit", submit_body(working))
+    assert_equal "in_review", working.reload.state
+  end
+
   test "only the creator's own task in the same named project may be a target" do
     project = scenario.project
     other = scenario.project

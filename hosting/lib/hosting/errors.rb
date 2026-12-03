@@ -22,6 +22,11 @@ module Hosting
   # A transaction that met another on the same items: worth trying again.
   class Busy < StandardError; end
 
+  # A removal that cannot end yet: a site unpacker of the app may still be
+  # writing (Remover#clear_site). The app stays removing, and the next run
+  # of the removal goes on.
+  class RemovalUnfinished < StandardError; end
+
   # An invoke the router or the deployer stopped waiting for.
   class InvokeTimeout < StandardError; end
 

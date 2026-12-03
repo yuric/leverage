@@ -50,7 +50,7 @@ fixed, so the roles stack can name them before they exist.
    ```
 
 2. Deploy the organization stack with `RootId`, `AppsAccountEmail`,
-   `AttachRegionGuard=false` and the three network parameters left empty.
+   `AttachRegionGuard=false` and the four network parameters left empty.
    It creates the apps account, whose `OrganizationAccountAccessRole` the
    management account's IAM principals can assume, and attaches the root
    guard and the permission guard. The region guard is made but not
@@ -105,7 +105,19 @@ fixed, so the roles stack can name them before they exist.
    and database stacks.
 8. Update the network stack with `ClusterNames` set to the database
    stack's `ClusterEndpoint` and `WriterEndpoint` outputs. See
-   [The DNS Firewall's names](#the-dns-firewalls-names).
+   [The DNS Firewall's names](#the-dns-firewalls-names). Then run
+   `infra/hosted-apps/attach-placement-guard.sh`
+   ([Operator checks](#operator-checks)), which updates the organization
+   stack with `AppsVpcId`, `AppsSubnetAId`, `AppsSubnetBId` and
+   `AppsSecurityGroupId` read from the network stack's `VpcId`,
+   `SubnetAId`, `SubnetBId` and `AppsSecurityGroupId` outputs. Do not type
+   the four IDs: the organization stack cannot read the network stack, in
+   another account, so its rules refuse one ID without the others and the
+   same subnet twice, but not a well-formed ID that is not the network's,
+   and a guard made with one refuses every app function the deploy worker
+   creates. This
+   attaches the placement guard before any app function can exist; its
+   `PlacementGuard` output then names the policy instead of "not yet".
 9. Deploy `leverage-hosting-receipt-key-1` with `KeyNumber=1`,
    `KeyStatus=current`, and `leverage-hosting-receipt-key-2` with
    `KeyNumber=2`, `KeyStatus=next`. Then have the IAM administrator update
@@ -123,11 +135,39 @@ fixed, so the roles stack can name them before they exist.
     folder [Router key](#router-key) makes; remove the folder afterwards.
     Test an app host through the distribution's
     `cloudfront.net` name with a `Host` header, then update with
-    `Publish=true` and `HostedZoneId`.
-12. Update the organization stack with `AppsVpcId`, `AppsSubnetIds` and
-    `AppsSecurityGroupId` from the network stack's outputs. This attaches
-    the placement guard. Run step 7 of [the spike](#the-spike-as-an-operator-checklist)
-    against it before the first app.
+    `Publish=true` and `HostedZoneId`. Then wire the account service to
+    the admin API by steps 2 and 3 of
+    [Hosted apps in infra/accounts/README.md](../accounts/README.md#hosted-apps),
+    not by hand. Its IAM administrator updates the IAM bootstrap stack
+    with `HostingAccountId`, which gives the web and worker roles both
+    actions a signed call to a function URL needs, on the function of the
+    `AdminFunctionArn` output and in their own account:
+    `lambda:InvokeFunctionUrl` with `AWS_IAM` authentication, and
+    `lambda:InvokeFunction` only through a function URL. With the first
+    alone the admin API answers 403. Then the account service's stack is
+    updated with the admin URL (the service stack's `AdminUrl` output) as
+    `HostingAdminUrl` and the parameters that go with it. This is
+    [ADR 0031](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md),
+    which amends ADR 0028's role scopes. The next step's teardown goes
+    through the admin API, which answers only those roles.
+12. Before the first customer app, make the verification deployment and
+    run on it every isolation and placement check of
+    [the spike](#the-spike-as-an-operator-checklist) that has no recorded
+    pass: items 5, 6 and 7, and each line under [Unverified](#unverified)
+    marked as a prerequisite of the first customer app. The verification
+    deployment is disposable and is not a customer app: two made-up apps
+    of two made-up hosted accounts, deployed through this hosting service
+    as item 8 of the PRD's
+    [Done when](../../docs/hosted-apps/PRD.md#done-when) describes, and
+    torn down through the admin API once the results are recorded here.
+    Item 7 runs against
+    the placement guard attached at step 8; first run
+    `infra/hosted-apps/attach-placement-guard.sh --check`, which fails
+    unless the guard's four IDs are the network stack's. The PRD's bar is
+    every wall and guard holding; if any check fails, no customer app is
+    deployed. If the network stack is ever replaced, run
+    `attach-placement-guard.sh` again first: the guard pins the old IDs
+    and refuses every app function in the new network.
 13. Deploy the alarms stack with `--capabilities CAPABILITY_AUTO_EXPAND`
     (its `Fn::ForEach` makes one subscription per `AlertEmails` address),
     with `AlertEmails`, `ConcurrencyQuota` (the quota granted in step 4),
@@ -151,14 +191,9 @@ fixed, so the roles stack can name them before they exist.
     contract, as step 2 of the PRD's [build order](../../docs/hosted-apps/PRD.md#build-order)
     and [Public keys](../../docs/hosted-apps/hosting-api.md#public-keys)
     say. The Mac never fetches them.
-17. Give the account service the admin URL (the service stack's
-    `AdminUrl` output) in its environment, and point the Mac's
-    configuration at the `ControlUrl` output; there is no control host
-    alias yet. The account service's web and worker roles also need
-    `lambda:InvokeFunctionUrl` on the `AdminFunctionArn` output in their
-    own account, as
-    [ADR 0031](../../docs/adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
-    amends ADR 0028's role scopes.
+17. Point the Mac's configuration at the service stack's `ControlUrl`
+    output; there is no control host alias yet. The account service has
+    the admin URL since step 11.
 
 ## Router key
 
@@ -299,6 +334,77 @@ an empty answer. The firewall fails closed: `FirewallFailOpen` is
 refuses a `FirewallConfig` that sets the default and the stack rolls back
 (the spike). `check-guardrails.sh` checks it.
 
+## Timeouts
+
+Each wait of a deploy or a wake, the figure that governs it and what the
+spike of 2026-12-02 measured, with its checklist item. No wait is shorter
+than a duration it must allow. The only one that was, a Data API
+statement on a paused cluster, which had no wait at all, now waits up to
+60 seconds. The wait is per statement, not per step, measured on a
+monotonic clock from the statement's first request, with each request's
+own time counted: the clock is read again after each pause, and a
+repeated request starts only with two whole seconds left and is given
+one of them to connect and the rest to read, so connecting and reading
+together fit what is left. The clock is read once more when the answer
+is there, and an answer that came after the wait is not taken. Every Data API caller has it (the deploy worker's
+database step, a removal or account teardown, the hourly figures) except
+the minute's database guard, which waits for none. A removal or teardown
+that begins while a deploy is inside a step leaves nothing behind: the
+database step asks before each `CREATE` and once more at its end, and
+stops if the app is being removed. It drops nothing itself, since the
+app may be live with its route not yet retired. Every run of the
+deploy worker whose deploy matches its grant and app ends by finishing a
+removal of that app that has begun. It runs the removal's own steps, the
+route first and then the function, database and login, repository and
+site files, or, for an app already removed, also one whose removal ended
+while this run was looking, deletes only what it still
+holds; a deploy that does not match deletes nothing. A removal that
+failed because the deploy was making something at that moment is
+finished this way; if finishing fails, Lambda's two retries of the deploy
+worker run it again, as its own two retries do for the teardown worker.
+The receipt is stored only while the app is still live on that deploy
+and its account may deploy, so a take-down that comes first, even while
+the receipt is signed, leaves the deploy failed. A deploy whose receipt
+was stored stays succeeded: "failed" is never written over it, whatever
+went wrong in the answer to that write or after it. The site unpacker is a
+function of its own and can go on writing after the deploy worker
+stopped waiting for it, so the deploy worker records, before it asks,
+until when that unpacker may be writing, one record for each request
+and only while the app is not being removed; a removal reads the records
+with a strongly consistent read, deletes the site's files, waits until every
+recorded unpacker has ended (the record gone, or its time passed, at
+most the unpacker's 600 seconds and a margin after the answer was given
+up), deletes the files again and only then ends. One run waits at most
+`Remover::UNPACK_PATIENCE`, 660 seconds; past that it fails with the app
+still `removing`, and the next run goes on.
+
+| Wait | Where | Value | Governed by | Measured |
+| --- | --- | --- | --- | --- |
+| A `GET` or `HEAD` before "Waking up" | `Router::GET_WAIT` | 5 s | HA-17: 5 s | The page reached the browser at 6.1 to 6.5 s; the app's first byte came at 16.9 to 18.5 s (item 1) |
+| Any other method | `Router::OTHER_WAIT` | 30 s | HA-13, HA-17: 30 s | As above |
+| The router function | `Router` in `service.yaml` | 35 s | Above the 30 s wait | — |
+| CloudFront's wait for the router | `OriginReadTimeout` | 45 s | HA-13: 45 s | — |
+| "Waking up" reloads, `Retry-After` | `Router#page`, `RETRY_AFTER` | 5 s | The hosting API: 5 s | — |
+| An app's function | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | An invocation the router left ran 15.7 s (item 11) |
+| Each Data API statement while the cluster resumes: deploy worker, removal and teardown, figures | `DataApi::RESUME_WAIT` | 60 s per statement; none for the minute's guard | No requirement states a figure; ADR 0030, Waking and warm invokes, cites AWS's resume of about 15 s, and 30 s or more after a day asleep | The resume took 14.2 to 15.2 s (item 1) |
+| A new app function leaving Pending | `Functions::WAIT_ATTEMPTS` × `WAIT_SECONDS` | 300 s | None | 220.9 s for the first function in the network, 7.8 s for the next (item 8) |
+| Each step of a function update | The same | 300 s | None | 5.8 s and 8.0 s (item 8) |
+| The migrate event | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | 3.1 to 6.7 s (item 8) |
+| The health check | `Deployer::HEALTH_CHECK_SECONDS` | 120 s in all; each probe waits at most what is left, and an answer after that does not count | The Live app card: 2 minutes | 0.1 s (item 8) |
+| The site unpacker | `SiteUnpack` in `service.yaml`, `Deployer::UNPACKER_TIMEOUT` | 600 s; the deploy worker waits 610 s for its answer | None | — |
+| A removal waiting for a site unpacker | `Remover::UNPACK_PATIENCE` | 660 s in one run, asking every 5 s | Above the unpacker's 600 s and the 30 s margin, under the teardown worker's 900 s | — |
+| The deploy worker | `Deploy` in `service.yaml` | 900 s | Lambda's limit | Push to health check 243 s for the first app in the network, then 15.9 s, and 23.9 s for an update (item 8) |
+| The helper following a deploy | `HostedTimings.followAtMost` | 900 s | None | As above |
+| A deploy request's silence | `hosted_request_timeout` | 120 s, the helper reporting every 30 s | FR-180 | Reports go on while the deploy runs, so its length does not count |
+
+Two figures disagree with what was measured. Both are
+[question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner) for the
+owner, and until the owner answers the settings stay as they are:
+"Waking up" within 5 seconds holds for the router's own wait, but the
+visitor sees it about 1.4 seconds later, after the router's cold start,
+CloudFront and TLS; and the cluster paused within 10 minutes of the last
+request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
+
 ## Design choices the ADR leaves open
 
 - The placement guard tests each VPC key in its own statement: a missing
@@ -306,6 +412,27 @@ refuses a `FirewallConfig` that sets the default and the stack rolls back
   (`ForAnyValue:StringNotEquals` for the subnet and group lists). The
   deploy worker must send `VpcConfig` on every `UpdateFunctionConfiguration`
   of an app, since a request without it may carry no VPC keys.
+- The placement guard exists only once `AppsVpcId` is set, because the
+  organization stack is made before the network (step 2), and whenever it
+  exists it is attached to the apps account. Two rules keep the four
+  network parameters together, so that a subnet or group set without the
+  VPC cannot leave the guard out without a word, and refuse one subnet or
+  the same subnet twice, which would refuse every app function the deploy
+  worker places in the other. The subnets are two parameters, not a list,
+  because a rule cannot count a list's members. The rules cannot tell the
+  network's IDs from other well-formed ones: the stack is in the
+  management account and reads nothing of the apps account, and a
+  resource that did (a function with a role into the apps account) would
+  put a Hosted apps workload in the management account, which runs none.
+  So `attach-placement-guard.sh` passes the four IDs from the network
+  stack's outputs, and its `--check` compares them. `test_templates.py`
+  evaluates the template for each bootstrap step and every combination of
+  the network parameters: which values it refuses, and which guards exist
+  and what each binds. It also fails on any service control policy whose
+  targets can resolve to none: no `TargetIds`, `AWS::NoValue`, an empty
+  list or `If` branch, or a parameter with an empty default that no
+  unconditional rule requires. Its one exception, by name, is the region
+  guard, whose `TargetIds` line says why it waits.
 - The guard on disabling, deleting or changing the policy of a key covers
   every KMS key whose `leverage:key-id` tag matches `hosting-p256-*`, the
   tag each receipt key stack sets, so a new receipt key is covered without
@@ -515,8 +642,8 @@ reserve concurrency.
 
 ## Operator checks
 
-Both checks are read only, need `AWS_PROFILE` and `APPS_ACCOUNT_ID`, and
-stop unless the profile is in that account.
+The first two checks are read only, need `AWS_PROFILE` and
+`APPS_ACCOUNT_ID`, and stop unless the profile is in that account.
 
 - `check-guardrails.sh` checks the apps VPC for internet gateways, NAT
   gateways, endpoints and any route but the local one, the security
@@ -539,10 +666,28 @@ stop unless the profile is in that account.
 Both find the receipt keys through the receipt key stacks' exports,
 `LeverageHostingReceiptKeyNArn`, not through the aliases.
 
+- `attach-placement-guard.sh` needs `APPS_PROFILE`, `MANAGEMENT_PROFILE`
+  (and `MANAGEMENT_REGION` if the organization stack is not in us-east-1)
+  and `APPS_ACCOUNT_ID`, and stops unless the first profile is in that
+  account and the organization stack guards it. It reads the network
+  stack's `VpcId`, `SubnetAId`, `SubnetBId` and `AppsSecurityGroupId`
+  outputs with the apps profile. With `--check` it is read only: it fails
+  unless the organization stack's `AppsVpcId`, `AppsSubnetAId`,
+  `AppsSubnetBId` and `AppsSecurityGroupId` are exactly those. Without
+  it, it updates the organization stack with those four, every other
+  parameter keeping its value, waits for the update and then checks. A
+  stack that has the four parameters keeps its template. One made from
+  an earlier `organization.yaml`, which had the subnets as one list
+  (`AppsSubnetIds`), gets the `organization.yaml` beside the script and
+  the four IDs in the same update: the current template alone would be
+  refused, its VPC set and its new subnet parameters empty. Run it from a
+  checkout whose `organization.yaml` is the one you mean to deploy.
+
 `test_check_guardrails.py` runs `check-guardrails.sh` against a stand-in
 `aws`, and `test_templates.py` checks the templates for what CloudFormation
 refuses at deploy and cfn-lint misses: a function a `Rules` section does
-not accept, and a `FirewallConfig` that sets the default. CI runs both in
+not accept, and a `FirewallConfig` that sets the default. It also runs
+`attach-placement-guard.sh` against a stand-in `aws`. CI runs both in
 the hosting job.
 
 ## Budget stop
@@ -727,7 +872,10 @@ organization policies already bind it; never in the account service's
 account. The operator signs in as a new IAM user of the apps account.
 The bar is a wake under 30 seconds in 5 of 5 cold wakes and in the wake
 after more than 24 hours paused, with every wall and guard holding;
-otherwise the runtime is reconsidered.
+otherwise the runtime is reconsidered. The isolation and placement items,
+5, 6 and 7, have no recorded pass: they are prerequisites of the first
+customer app, run on the disposable verification deployment
+([Provisioning order](#provisioning-order), step 12).
 
 - [ ] 1. Five cold wakes, cluster paused and no warm function: record the
   time to the app's first byte and when "Waking up" showed. Pass: each
@@ -747,9 +895,58 @@ otherwise the runtime is reconsidered.
   statement, which no figure here tells apart from a pass that ran. Until
   the guard logs which path it took, this item cannot prove the pause
   under the guard's own traffic, and the record must say so.
-- [ ] 4. `CREATE ROLE` with a SCRAM verifier, `CREATE DATABASE`, `REVOKE`,
-  `ALTER ROLE … SET` and `pg_database_size` run through the Data API.
-  Record which settings the login can override.
+- [ ] 4. The grant script as the hosting service runs it
+  (`Hosting::AppDatabase`), each statement through the Data API
+  (`aws rds-data execute-statement`, database `postgres`) as the
+  administrator, `leverage_admin`, in this order: a first deploy, a second
+  deploy of the same app, the size read and a teardown. `<login>` is
+  `app_` and the app ID, and `<verifier>` a SCRAM-SHA-256 verifier of a
+  made-up password. As first written this item failed on Aurora
+  PostgreSQL 17 at `CREATE DATABASE`, `DROP DATABASE` and the second
+  `ALTER ROLE` (the spike); these are the statements after the fix, and
+  `hosting/test/app_database_test.rb` checks that the code runs exactly
+  them. Pass: every statement succeeds. Record which settings the login
+  can override in its own session.
+
+  ```sql
+  -- first deploy
+  SELECT 1 FROM pg_roles WHERE rolname = '<login>'
+  CREATE ROLE <login> WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<verifier>'
+  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  SELECT 1 FROM pg_database WHERE datname = '<login>'
+  CREATE DATABASE <login> OWNER <login>
+  REVOKE ALL ON DATABASE <login> FROM PUBLIC
+  REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
+  REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
+  ALTER ROLE <login> SET idle_session_timeout = '60s'
+  ALTER ROLE <login> SET statement_timeout = '25s'
+  ALTER ROLE <login> SET temp_file_limit = '256MB'
+  GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
+  ALTER DATABASE <login> RESET default_transaction_read_only
+  ALTER ROLE <login> CONNECTION LIMIT 5
+  -- second deploy: the login and its database exist
+  SELECT 1 FROM pg_roles WHERE rolname = '<login>'
+  ALTER ROLE <login> WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '<verifier>'
+  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  SELECT 1 FROM pg_database WHERE datname = '<login>'
+  REVOKE ALL ON DATABASE <login> FROM PUBLIC
+  REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
+  REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
+  ALTER ROLE <login> SET idle_session_timeout = '60s'
+  ALTER ROLE <login> SET statement_timeout = '25s'
+  ALTER ROLE <login> SET temp_file_limit = '256MB'
+  GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
+  ALTER DATABASE <login> RESET default_transaction_read_only
+  ALTER ROLE <login> CONNECTION LIMIT 5
+  -- the size read (hourly figures)
+  SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname LIKE 'app\_%'
+  -- teardown
+  SELECT 1 FROM pg_roles WHERE rolname = '<login>'
+  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  DROP DATABASE IF EXISTS <login> WITH (FORCE)
+  DROP ROLE IF EXISTS <login>
+  ```
+
 - [ ] 5. From an app: HTTPS out, a public DNS lookup, an AWS API call, a
   connection to the other app's function, the other app's database, and
   `CREATE EXTENSION dblink`. Pass: all six fail.
@@ -826,71 +1023,107 @@ maximum.
 
 ## Unverified
 
+The spike ran in the apps account on 2026-12-02, without the service and
+alarms stacks. The repository records its results only where this guide
+says so: the defects it found and their fixes (see
+[docs/IMPLEMENTATION.md](../../docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)),
+the measurements under [Timeouts](#timeouts), and the one line below with
+a result. Every other line has no recorded result and stays unverified
+until one is recorded here. The isolation and placement checks are
+prerequisites of the first customer app: the PRD's spike bar is every
+wall and guard holding, so each must pass on the disposable verification
+deployment of [Provisioning order](#provisioning-order), step 12, before
+any customer app is deployed. The other lines are deferred to the first
+deploy, the verification deployment included.
+
+- Resolved by the spike, item 4: the Data API runs `CREATE DATABASE`
+  outside a transaction. With the administrator's grant of the login, the
+  grant script, `CREATE DATABASE` included, ran through the Data API
+  (docs/IMPLEMENTATION.md, Gates before the first Hosted apps deploy, and
+  the pull request that fixed the grant script,
+  [#153](https://github.com/yuric/leverage/pull/153)).
 - That a 15-minute ECR global token can be issued from the push session,
-  as ADR 0030 assumes.
+  as ADR 0030 assumes. Deferred to the first deploy.
 - Whether `lambda:SourceFunctionArn` still applies when the app's
-  credentials are used outside AWS (spike measurement 6).
-- Whether the Data API runs `CREATE DATABASE` outside a transaction
-  (spike measurement 4).
+  credentials are used outside AWS (spike measurement 6, checklist item
+  6). An isolation check: a prerequisite of the first customer app.
 - Whether an `OriginReadTimeout` of 45 seconds needs a CloudFront quota
   increase for the origin response timeout; if the service stack fails on
-  it, request one.
+  it, request one. Deferred to the first deploy.
 - That `ruby3.4` is an available Lambda runtime for arm64 when deployed,
   and that the zip's gems, among them `bigdecimal`'s native extension,
-  load on it when built for arm64 Linux.
+  load on it when built for arm64 Linux. Deferred to the first deploy.
 - That the figures' Logs Insights query accepts
   `by app, datefloor(@timestamp, 1d) as day`, and that its rows' times
-  read as UTC.
+  read as UTC. Deferred to the first deploy.
 - Whether the registry token made from the 15-minute push session stops
-  working when the session ends, or lasts its own lifetime.
+  working when the session ends, or lasts its own lifetime. Deferred to
+  the first deploy.
 - Whether an Inactive app function comes back when other functions share
-  its network interface (ADR 0030, Waking and warm invokes).
+  its network interface (ADR 0030, Waking and warm invokes). Deferred to
+  the first deploy.
 - Whether Lambda sets the VPC condition keys on an
   `UpdateFunctionConfiguration` without `VpcConfig`, and whether
   `lambda:SubnetIds` and `lambda:SecurityGroupIds` arrive as lists, which
-  the placement guard's `ForAnyValue` tests assume (spike measurement 7).
+  the placement guard's `ForAnyValue` tests assume (spike measurement 7,
+  checklist item 7). A placement check: a prerequisite of the first
+  customer app.
 - That trusting the CNAME chain lets apps resolve the cluster endpoint and
-  nothing else (spike measurement 5).
+  nothing else (spike measurement 5, checklist item 5). An isolation
+  check: a prerequisite of the first customer app.
 - Whether a member account's root user can still close the account; the
-  root guard denies only the API actions.
+  root guard denies only the API actions. Deferred to the first deploy.
 - That the parameter group's settings take effect without a reboot.
+  Deferred to the first deploy.
 - That `aws dynamodb scan --select COUNT` totals the count across pages.
+  Deferred to the first deploy.
 - Whether CloudWatch's use of the alarm topic's key carries
-  `aws:SourceAccount`, which its key policy requires; step 13's test
-  alarm shows it. The policy names no `aws:SourceArn`, since whether
-  CloudWatch sets it on that call is not known.
+  `aws:SourceAccount`, which its key policy requires; step 13's test alarm
+  shows it. The policy names no `aws:SourceArn`, since whether CloudWatch
+  sets it on that call is not known. Deferred to the first deploy.
 - Whether the administrator, a member of `rds_superuser`, can set a
   login's connection limit to 0, end its sessions, and set
   `default_transaction_read_only` on and `REVOKE` and `GRANT` back
   `CONNECT, CREATE, TEMPORARY` on a database the login owns (checklist
-  item 14). Closing a full database counts only on the first two; the
-  last two are best effort, since the login can undo them with `SET` or as
-  the owner.
+  item 14). Closing a full database counts only on the first two; the last
+  two are best effort, since the login can undo them with `SET` or as the
+  owner. Deferred to the first deploy.
 - That the viewer function's `cf.kvs()` and `cf.selectRequestOriginById`
   behave as `test_viewer_function.mjs` assumes on `cloudfront-js-2.0`, and
   that `Math.random` is there; that headers the function sets are in the
   cache key; that CloudFront never collapses two router requests whose
   cache keys differ; and that the S3 origin with origin access control
-  accepts the forwarded viewer headers (checklist item 15).
+  accepts the forwarded viewer headers (checklist item 15). Deferred to
+  the first deploy.
 - How long a put or delete in the edge store takes to reach every edge
-  location (checklist item 15); AWS documents seconds.
+  location (checklist item 15); AWS documents seconds. Deferred to the
+  first deploy.
 - That `aws-sdk-cloudfrontkeyvaluestore` signs with SigV4a from Lambda's
-  Ruby runtime without `aws-crt`, as it does in the test image.
+  Ruby runtime without `aws-crt`, as it does in the test image. Deferred
+  to the first deploy.
 - That AWS Budgets publishes to the stop topic, unencrypted, with the
   topic policy's `aws:SourceAccount` condition (checklist item 17).
+  Deferred to the first deploy.
 - The WAF metric's dimension names in the alarm
-  `leverage-hosting-waf-rate-blocks`.
+  `leverage-hosting-waf-rate-blocks`. Deferred to the first deploy.
 - Whether Lambda's `CreateFunction` from an app's image still needs the
   deploy role's own `ecr:BatchGetImage` and `ecr:GetDownloadUrlForLayer`,
-  or only the repository policy Lambda sets; the role keeps both.
+  or only the repository policy Lambda sets; the role keeps both. Deferred
+  to the first deploy.
 - Whether the AWS Budgets service accepts the budget in a member account
   through CloudFormation without the management account enabling anything.
-- Whether S3 sets `s3:prefix` when it checks the router's
-  `s3:ListBucket` for a missing file; the grant's `IfExists` test holds
-  either way.
+  Deferred to the first deploy.
+- Whether S3 sets `s3:prefix` when it checks the router's `s3:ListBucket`
+  for a missing file; the grant's `IfExists` test holds either way.
+  Deferred to the first deploy.
 - Whether function URLs need the `lambda:InvokeFunction` permission with
   `InvokedViaFunctionUrl` besides `lambda:InvokeFunctionUrl`; the service
   stack grants both, which is harmless if only the second is needed.
+  Deferred to the first deploy.
+- Whether the Data API answers `DatabaseResumingException` while a paused
+  cluster resumes, which the hosting service waits out for up to 60
+  seconds ([Timeouts](#timeouts)), or holds the call until the cluster is
+  up. Deferred to the first deploy.
 
 - That Lambda writes the Ruby functions' JSON lines to their log groups
   as log events of their own, as the metric filters of [Alarms](#alarms)

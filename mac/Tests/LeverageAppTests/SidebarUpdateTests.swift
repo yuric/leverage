@@ -205,6 +205,81 @@ struct SidebarUpdateTests {
         await app.prepareToQuit()
     }
 
+    @Test func aSourceTimeoutKeepsUpdateAppVisibleAndChoosingItAgainChecksAfresh() async throws {
+        let rig = ShellRig()
+        rig.scriptSignIn(ownerExists: true)
+        let owner = rig.owner
+        let update = ReleaseUpdate(buildID: "new-build", version: "0.2.0", tag: "v0.2.0", sequence: 2)
+        let reply = Locked<Result<ReleaseUpdate?, URLError>>(.success(update))
+        let reads = Locked(0)
+        let opened = Locked<[URL]>([])
+        let installer = AppUpdateInstaller(installation: { .failure(.sourceBuild) },
+                                           openDownload: { opened.value.append($0); return true })
+        let app = AppModel(runtime: rig.runtime, makeOwnerAPI: { _, _ in owner },
+                           sourceUpdate: { reads.update { $0 += 1 }; return try reply.value.get() }, installer: installer)
+        try rig.runtime.sessions.save(ShellFixtures.madeUpSessionToken)
+        await app.start()
+        // The window's check shows Update App: the side pane shows it while availableUpdate is set.
+        #expect(await app.refreshUpdate(forceSourceCheck: false) == update)
+        #expect(app.availableUpdate == update)
+        // The owner chooses it and the manifest times out: could not check, not gone.
+        reply.value = .failure(URLError(.timedOut))
+        let outcome = await app.activateUpdate(update)
+        #expect(outcome == .couldNotCheck)
+        #expect(outcome.notice == .updateFeedUnreachable)
+        #expect(opened.value.isEmpty)
+        // Update App is still there, also after the window becomes active again.
+        #expect(app.availableUpdate == update)
+        #expect(await app.refreshUpdate(forceSourceCheck: false) == update)
+        #expect(app.availableUpdate == update)
+        // Choosing it again checks afresh, despite the six-hour wait, and opens the download.
+        reply.value = .success(update)
+        let before = reads.value
+        #expect(await app.activateUpdate(update) == .openedInBrowser(.sourceBuild))
+        #expect(reads.value == before + 1)
+        #expect(opened.value == [ReleaseGate.downloadURL])
+        // A check that reads no offer is a withdrawal, and Update App goes.
+        reply.value = .success(nil)
+        #expect(await app.activateUpdate(update) == .unavailable)
+        #expect(app.availableUpdate == nil)
+        #expect(opened.value == [ReleaseGate.downloadURL])
+        await app.prepareToQuit()
+    }
+
+    @Test func aManifestTimeoutIsUnknownNotWithdrawn() async throws {
+        let rig = ShellRig()
+        rig.scriptSignIn(ownerExists: true)
+        let owner = rig.owner
+        let installedID = "00000000-0000-4000-8000-000000000001"
+        let update = ReleaseUpdate(buildID: "00000000-0000-4000-8000-000000000002", version: "0.2.0",
+                                   tag: "v0.2.0-beta.1", sequence: 2)
+        let reachable = Locked(true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = ReleaseGate(buildID: installedID, folder: folder, fetch: {
+            guard reachable.value else { throw URLError(.timedOut) }
+            return Data("""
+            {"format":1,"revision":1,"minimum_safe_sequence":1,"latest_approved":"\(update.buildID)","builds":[
+              {"id":"\(installedID)","sequence":1,"version":"0.1.0","status":"approved","tag":"v0.1.0"},
+              {"id":"\(update.buildID)","sequence":2,"version":"\(update.version)","status":"approved","tag":"\(update.tag)"}
+            ]}
+            """.utf8)
+        })
+        let runtime = FakeAppRuntime(releaseGate: gate)
+        let opened = Locked<[URL]>([])
+        let installer = AppUpdateInstaller(installation: { .failure(.sourceBuild) },
+                                           openDownload: { opened.value.append($0); return true })
+        let model = AppModel(runtime: runtime, makeOwnerAPI: { _, _ in owner }, installer: installer)
+        try runtime.sessions.save(ShellFixtures.madeUpSessionToken)
+        await model.start()
+        #expect(model.availableUpdate == update)
+        #expect(await model.currentOffer() == .offered(update))
+        reachable.value = false
+        #expect(await model.activateUpdate(update) == .couldNotCheck)
+        #expect(opened.value.isEmpty)
+        await model.prepareToQuit()
+    }
+
     @Test func cancelledFirstVisibilityCheckIsRetriedOnNextActivation() async throws {
         let rig = ShellRig()
         rig.scriptSignIn(ownerExists: true)

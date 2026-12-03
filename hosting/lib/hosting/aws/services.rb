@@ -9,14 +9,76 @@ module Hosting
   module AwsAdapters
     # The RDS Data API with the administrator secret (ADR 0030, Database).
     class DataApi
-      def initialize(client:, cluster_arn:, secret_arn:)
+      # A paused cluster answers DatabaseResumingException, having cancelled
+      # the statement, while it resumes: about 15 seconds, and 30 or more
+      # after a day asleep, by AWS's account (ADR 0030, Waking and warm
+      # invokes), and 14 to 15 seconds in the spike (checklist item 1); the
+      # SDK does not retry it. Each statement waits up to four times 15,
+      # for every caller (the deploy worker, a removal or teardown, the
+      # hourly figures) except the minute's guard, which waits for none.
+      # Every statement they run is safe to repeat.
+      #
+      # The wait is measured on a monotonic clock from the statement's first
+      # request, and counts each request's own time as well as the pauses.
+      # After each pause the clock is read again: another request is made
+      # only with time left, and it is given only that time (a client whose
+      # read timeout is what is left, in whole seconds, and which does not
+      # retry), so a request that starts late cannot answer after the wait
+      # has ended. A request cut off that way raises the cluster's last
+      # DatabaseResumingException. The first request has the default
+      # client's own timeouts: the wait is for a resume, not a limit on a
+      # statement of an awake cluster.
+      RESUME_WAIT = 60
+      RESUME_PAUSE = 5
+      # Of what is left of the wait, a repeated request may spend this
+      # long connecting; the rest is its read timeout.
+      CONNECT_SECONDS = 1
+      RESUMING = ::Aws::RDSDataService::Errors::DatabaseResumingException
+      CLOCK_ID = Process::CLOCK_MONOTONIC
+
+      attr_reader :resume_wait, :client_for_timeout
+
+      # client_for_timeout: a Proc returning a client with the given
+      # connect and read timeouts in seconds, for the requests after a
+      # pause.
+      def initialize(client:, cluster_arn:, secret_arn:, resume_wait: RESUME_WAIT, client_for_timeout: nil,
+                     clock: -> { Process.clock_gettime(CLOCK_ID) }, sleeper: ->(seconds) { sleep(seconds) })
         @client = client
+        @client_for_timeout = client_for_timeout || ->(_connect, _read) { client }
         @cluster_arn = cluster_arn
         @secret_arn = secret_arn
+        @resume_wait = resume_wait
+        @clock = clock
+        @sleeper = sleeper
       end
 
+      # A statement of a resuming cluster is repeated for at most
+      # resume_wait seconds from its first request. A repeated request
+      # starts only with two whole seconds left, has one of them to connect
+      # and the rest to read, so the two together fit what is left, and is
+      # never retried by the SDK. A read timeout bounds each read, not the
+      # whole answer, so the clock is read once more when the answer is
+      # there: one that came after the wait is not taken, and the statement
+      # fails as still resuming.
       def execute(sql)
-        response = @client.execute_statement(resource_arn: @cluster_arn, secret_arn: @secret_arn, database: "postgres", sql: sql)
+        deadline = @clock.call + @resume_wait
+        client = @client
+        resuming = nil
+        begin
+          response = client.execute_statement(resource_arn: @cluster_arn, secret_arn: @secret_arn, database: "postgres", sql: sql)
+          raise resuming if resuming && @clock.call > deadline
+        rescue RESUMING => e
+          resuming = e
+          raise if @clock.call + RESUME_PAUSE >= deadline
+          @sleeper.call(RESUME_PAUSE)
+          left = (deadline - @clock.call).floor
+          raise if left <= CONNECT_SECONDS
+          client = @client_for_timeout.call(CONNECT_SECONDS, left - CONNECT_SECONDS)
+          retry
+        rescue Seahorse::Client::NetworkingError => e
+          # A request given what was left of the wait, cut off at its end.
+          raise resuming || e
+        end
         Array(response.records).map do |record|
           record.map { |field| field.to_h.values.first }
         end

@@ -85,6 +85,12 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
       assert_select "tbody tr", 1
       assert_select "tbody", /Ada Lane/
     end
+    # An @ appears in no name, so these find the account by its email alone.
+    %w[lane@ LANE@EXAMPLE.TEST].each do |prefix|
+      get "/admin", params: { q: prefix }
+      assert_select "tbody tr", 1
+      assert_select "tbody", /Ada Lane/
+    end
     get "/admin", params: { q: "ne@" }
     assert_select "[role=status]", "No account matches ‘ne@’."
     assert_select "a", "Clear search"
