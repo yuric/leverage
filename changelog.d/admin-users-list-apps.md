@@ -14,3 +14,9 @@
   names it, also when the owner's account was deleted after the
   confirmation was shown, and the confirmation page lets its form go on to
   the app's host.
+- Open on the admin page is confirmed and recorded for the admin's own app
+  too; opening one's own app anywhere else is still the owner's visit.
+  Open is offered only for a live app, and the gate opens nothing and
+  records nothing for an app that is not live.
+- Below 48rem, a users list row's apps keep their table's layout, each
+  value labelled with its column.

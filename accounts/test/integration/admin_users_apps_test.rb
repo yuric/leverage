@@ -18,6 +18,11 @@ class AdminUsersAppsTest < ActionDispatch::IntegrationTest
     sign_in(@admin)
   end
 
+  # Open on the admin page: the gate, with the signed admin-page mark.
+  def admin_open_href
+    "/hosting/gate?#{{ admin: Hosting::AdminOpen.token(HOST), host: HOST, return: "/" }.to_query}"
+  end
+
   def count_cell(user)
     row = css_select("tbody tr").find { |tr| tr.text.include?(user.email_address) }
     row.at_css("td.live-apps").text.strip
@@ -98,7 +103,7 @@ class AdminUsersAppsTest < ActionDispatch::IntegrationTest
     assert_select "td", text: "pocket-to-do-7k2q"
     assert_select "td", text: "Awake"
     assert_select "a[href=?]", "/admin/apps/#{APP_ID}", text: "Details"
-    assert_select "a[href=?]", "/hosting/gate?host=#{HOST}&return=%2F", text: "Open"
+    assert_select "a[href=?]", admin_open_href, text: "Open"
     assert_admin_called(:get, "/admin/v1/accounts/#{@owner.id}/apps")
   end
 
@@ -119,7 +124,7 @@ class AdminUsersAppsTest < ActionDispatch::IntegrationTest
     end
     profile = links.call("/admin/users/#{@owner.id}", "#apps")
     assert_equal [["Details", "/admin/apps/#{APP_ID}", nil, nil],
-                  ["Open", "/hosting/gate?host=#{HOST}&return=%2F", "noopener noreferrer", "_blank"]], profile
+                  ["Open", admin_open_href, "noopener noreferrer", "_blank"]], profile
     assert_equal profile, links.call("/admin/users/#{@owner.id}/apps", "#apps-#{@owner.id}")
   end
 
@@ -152,7 +157,25 @@ class AdminUsersAppsTest < ActionDispatch::IntegrationTest
     assert narrow, "the narrow layout's rules"
     assert_includes narrow, '.live-apps::before { content: "Live apps"; }'
     assert_match(/\.role-cell::before,\s*\.plan-cell::before,\s*\.live-apps::before \{[^}]*display: block;/, narrow)
-    assert_match(/\.apps-row td \{\s*grid-column: 1 \/ -1;/, narrow)
+    # Only the row's own cell spans the width; the apps table inside it
+    # keeps its cells, each labelled with its column's heading.
+    assert_match(/\.users-table \.apps-row > td \{\s*grid-column: 1 \/ -1;\s*\}/, narrow)
+    assert_no_match(/\.apps-row td\b/, narrow)
+    assert_match(/\.apps-table td\[data-label\]::before \{\s*color: var\(--muted\);\s*content: attr\(data-label\);\s*display: block;\s*font-size: \.8rem;\s*\}/,
+      narrow)
+  end
+
+  # The labels the narrow layout shows are the table's own headings.
+  test "each cell of a row's apps names its column" do
+    stub_admin(:get, "/admin/v1/accounts/#{@owner.id}/apps",
+      { account_id: @owner.id, account_state: "active",
+        apps: [{ app_id: APP_ID, name: "pocket-to-do-7k2q", address: "https://#{HOST}", state: "live", shared: false,
+                 admin_private: false, awake: true, views_7d: 12, last_visit_at: "2026-12-01T09:00:00.000Z",
+                 deployed_at: "2026-11-30T10:00:00.000Z" }] })
+    get "/admin/users/#{@owner.id}/apps"
+    headings = css_select("#apps-#{@owner.id} thead th").map(&:text)
+    labels = css_select("#apps-#{@owner.id} tbody tr").first.css("td").map { |cell| cell["data-label"] }
+    assert_equal headings[0..-2] + [nil], labels
   end
 
   test "the row's apps say when they could not be read" do

@@ -17,6 +17,11 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     sign_in(@admin)
   end
 
+  # Open on the admin page: the gate, with the signed admin-page mark.
+  def admin_open_href
+    "/hosting/gate?#{{ admin: Hosting::AdminOpen.token(HOST), host: HOST, return: "/" }.to_query}"
+  end
+
   def app_summary(**overrides)
     { app_id: APP_ID, name: "pocket-to-do-7k2q", address: "https://#{HOST}", state: "live", shared: true, awake: false,
       views_7d: 12, last_visit_at: "2026-12-01T09:00:00.000Z", deployed_at: "2026-11-30T10:00:00.000Z" }.merge(overrides)
@@ -48,7 +53,7 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     assert_select "#apps td", text: "Shared"
     assert_select "#apps td", text: "Asleep"
     assert_select "#apps a[href=?]", "/admin/apps/#{APP_ID}", text: "Details"
-    assert_select "#apps a[href=?]", "/hosting/gate?host=#{HOST}&return=%2F", text: "Open"
+    assert_select "#apps a[href=?]", admin_open_href, text: "Open"
     assert_admin_called(:get, "/admin/v1/accounts/#{@owner.id}/apps")
   end
 
@@ -69,8 +74,24 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     assert_select "dd", text: "40"
     assert_select "button", text: "Make private"
     assert_select "a", text: "Take down"
-    assert_select "a[href=?]", "/hosting/gate?host=#{HOST}&return=%2F", text: "Open"
+    assert_select "a[href=?]", admin_open_href, text: "Open"
     assert_select "a[href=?]", "https://#{HOST}", count: 0
+  end
+
+  # Open is offered only for an app with a live deploy: a reserved app's
+  # address answers 404, and one being taken down no longer serves.
+  test "Open is offered only for a live app" do
+    %w[reserved removing removed].each do |state|
+      stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(state: state))
+      get "/admin/apps/#{APP_ID}"
+      assert_response :success
+      assert_select "a", text: "Open", count: 0
+      stub_admin(:get, "/admin/v1/accounts/#{@owner.id}/apps",
+        { account_id: @owner.id, account_state: "active", apps: [app_summary(state: state)] })
+      get "/admin/users/#{@owner.id}"
+      assert_select "#apps td", text: "pocket-to-do-7k2q"
+      assert_select "#apps a", text: "Open", count: 0
+    end
   end
 
   # The page's Open is the profile's Open: through the account service's
@@ -82,7 +103,7 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     2.times do |opened|
       get "/admin/apps/#{APP_ID}"
       open = css_select("a").find { |link| link.text == "Open" }
-      assert_equal "/hosting/gate?host=#{HOST}&return=%2F", open["href"]
+      assert_equal admin_open_href, open["href"]
       get open["href"]
       assert_response :success
       assert_equal opened, AdminChange.count, "a GET only asks"

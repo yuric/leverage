@@ -13,6 +13,21 @@ module Hosting
   module Handlers
     REGION = "us-east-1".freeze
 
+    # An adapter made by its block on its first call, then kept.
+    class Lazy < BasicObject
+      def initialize(&build)
+        @build = build
+      end
+
+      def method_missing(name, ...)
+        (@target ||= @build.call).__send__(name, ...)
+      end
+
+      def respond_to_missing?(name, include_private = false)
+        (@target ||= @build.call).respond_to?(name, include_private)
+      end
+    end
+
     module_function
 
     def router(event:, context:)
@@ -103,7 +118,10 @@ module Hosting
             base_url: ENV["ACCOUNTS_URL"],
             identity: AwsAdapters::StsIdentity.new(credentials_provider: ::Aws::CredentialProviderChain.new.resolve)
           ),
-          registry: (registry unless timeouts), # the router alone needs no registry
+          # The router needs no registry; elsewhere it is built on first use,
+          # so a function that never uses it (the admin API) never waits on
+          # STS for it.
+          registry: (Lazy.new { registry } unless timeouts),
           functions: AwsAdapters::Functions.new(client: lambda_client, client_for_timeout: for_timeout),
           database: ENV["CLUSTER_ARN"] && AwsAdapters::DataApi.new(
             client: ::Aws::RDSDataService::Client.new(region: REGION), cluster_arn: ENV["CLUSTER_ARN"], secret_arn: ENV["CLUSTER_SECRET_ARN"]
