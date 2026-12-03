@@ -291,9 +291,14 @@ final class AddCredentialModel {
             nameLine = AddTokenCopy.nameContainsToken.text
             return
         }
+        let request = AddCredentialRequest(
+            credentialID: credentialID, kind: .apiToken, provider: provider, name: trimmedName,
+            maskedLabel: MaskedLabel.forToken(trimmedToken), model: offersTokenModel ? tokenModel : nil,
+            runSpendCeiling: offersTokenModel ? ceilingValue : nil)
         // A token the server already took is following its check, and is
         // not counted again.
         if pendingTokenCheck == nil {
+            let typed = (name: name, token: token, step: step)
             isWorking = true
             planRefusal = nil
             let refusal = await refusalByPlan()
@@ -302,11 +307,10 @@ final class AddCredentialModel {
                 planRefusal = refusal
                 return
             }
+            // What was checked is what is sent: a field changed, or the
+            // pop-up cancelled, while the count was read sends nothing.
+            guard name == typed.name, token == typed.token, self.provider == provider, step == typed.step else { return }
         }
-        let request = AddCredentialRequest(
-            credentialID: credentialID, kind: .apiToken, provider: provider, name: trimmedName,
-            maskedLabel: MaskedLabel.forToken(trimmedToken), model: offersTokenModel ? tokenModel : nil,
-            runSpendCeiling: offersTokenModel ? ceilingValue : nil)
         await startChecks(request)
     }
 

@@ -116,6 +116,20 @@ struct PlanFeaturesAppTests {
         #expect(resolved.limit(.agents) == 8)
     }
 
+    @Test("a count check whose subscription or plans read fails limits nothing")
+    func countReadFailsOpen() async {
+        let service = FakeSubscriptionService()
+        service.plansAnswer.value = .success(Self.list())
+        service.answer.value = .failure(URLError(.timedOut))
+        let model = Self.subscription(service: service)
+        #expect(await model.entitlementsForCount() == .unlimited, "a subscriber never read is not held to No subscription")
+        service.answer(.none)
+        service.plansAnswer.value = .failure(URLError(.timedOut))
+        #expect(await model.entitlementsForCount() == .unlimited)
+        service.plansAnswer.value = .success(Self.list())
+        #expect(await model.entitlementsForCount().limit(.agents) == 3)
+    }
+
     @Test("while the app runs the subscription and the plans are read again on a timer, every five minutes (FR-197)")
     func readsOnATimer() async {
         #expect(SubscriptionModel.readInterval == .seconds(300))
@@ -264,14 +278,86 @@ struct PlanFeaturesAppTests {
         #expect(Fixtures.calls(owner, .addCredential).count == 1)
     }
 
+    @Test("a name edited or a pop-up cancelled while the count is read sends nothing")
+    func tokenEditedDuringCheck() async {
+        let owner = Fixtures.owner(credentials: Fixtures.credentials())
+        let runtime = FakeAppRuntime()
+        let box = Locked<AddCredentialModel?>(nil)
+        let edit = Locked<(@MainActor (AddCredentialModel) -> Void)?>(nil)
+        let model = AddCredentialModel(
+            api: owner, credentialID: credentialID, onAdded: {}, timing: .quick, helper: runtime.helper,
+            locale: Locale(identifier: "en_US"),
+            planCheck: {
+                if let model = box.value { edit.value?(model) }
+                return Self.noSubscription
+            })
+        box.value = model
+        await model.load()
+        model.pick(.openrouter)
+        model.name = "Team"
+        model.token = Self.token
+        edit.value = { $0.name = "Team \(Self.token)" }
+        await model.addToken()
+        #expect(Fixtures.calls(owner, .addCredential).isEmpty, "the edited name holds the token")
+
+        model.name = "Team"
+        model.token = Self.token
+        edit.value = { $0.cancel() }
+        await model.addToken()
+        #expect(Fixtures.calls(owner, .addCredential).isEmpty, "cancelled while the count was read")
+        #expect(!model.isWorking)
+    }
+
     // MARK: the setup assistant
+
+    @Test("a Connect retried in the setup assistant is counted before the next new agent")
+    func setupRetryCounted() async {
+        let seats = Locked(Self.seats(count: 2, credential: nil))
+        let owner = Fixtures.owner(seats: seats.value, credentials: SetupFixtures.twoLogins, board: SetupFixtures.board([]))
+        let calls = Locked(0)
+        owner.script {
+            $0.seats = { seats.value }
+            $0.connectSeat = { request, key in
+                let call = calls.update { count -> Int in
+                    count += 1
+                    return count
+                }
+                if call == 1 { throw URLError(.notConnectedToInternet) }
+                seats.update { list in
+                    list = SeatsList(
+                        seats: list.seats + [Fixtures.seat(UUID(), name: request.name, credential: nil, run: .running)],
+                        asOfSeq: list.asOfSeq + 1)
+                }
+                return .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat)
+            }
+        }
+        let setup = SetupModel(api: owner, store: FakeSetupProgressStore(stored: .notChosen))
+        await setup.load()
+        let model = SetupAssistantModel(
+            setup: setup, api: owner, helper: FakeAppRuntime().helper, navigator: Navigator(), timing: .quick,
+            planCheck: { Self.noSubscription })
+        await model.startAgents()
+        #expect(calls.value == 1)
+        await model.startAgents()
+        #expect(calls.value == 2, "the retry connects the third agent and the fourth is refused")
+        #expect(model.agentRefusedByPlan)
+        #expect(seats.value.seats.filter { $0.removedAt == nil }.count == 3)
+    }
 
     @Test("Start agents in the setup assistant obeys the same count, and See plans leaves for the Subscription page")
     func setupAgentsCounted() async {
-        let existing = Self.seats(count: 2, credential: nil)
-        let owner = Fixtures.owner(seats: existing, credentials: SetupFixtures.twoLogins, board: SetupFixtures.board([]))
+        let seats = Locked(Self.seats(count: 2, credential: nil))
+        let owner = Fixtures.owner(seats: seats.value, credentials: SetupFixtures.twoLogins, board: SetupFixtures.board([]))
         owner.script {
-            $0.connectSeat = { _, key in .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat) }
+            $0.seats = { seats.value }
+            $0.connectSeat = { request, key in
+                seats.update { list in
+                    list = SeatsList(
+                        seats: list.seats + [Fixtures.seat(UUID(), name: request.name, credential: nil, run: .running)],
+                        asOfSeq: list.asOfSeq + 1)
+                }
+                return .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat)
+            }
         }
         let setup = SetupModel(api: owner, store: FakeSetupProgressStore(stored: .notChosen))
         await setup.load()

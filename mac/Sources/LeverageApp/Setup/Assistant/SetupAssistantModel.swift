@@ -330,18 +330,16 @@ final class SetupAssistantModel {
         agentFailure = nil
         agentRefusedByPlan = false
         // Connect obeys the plan's count here too (FR-193): the agents on the
-        // roster that are not removed, and each one this run connects.
+        // roster that are not removed, read again before each new agent, so
+        // a retried Connect that the server took is counted. A roster that
+        // cannot be read refuses nothing.
         let plan = await planCheck()
-        var current: Int?
-        if plan.limit(.agents) != nil, let seats = try? await api.seats() {
-            current = seats.seats.filter { $0.removedAt == nil }.count
-        }
         var named: [String] = []
         for row in onRows where !row.isConnected {
             let login = row.credential
             let kept = sentAgents[login.id]
-            if kept == nil, let count = current, let limit = plan.limit(.agents),
-               !plan.allowsAdding(.agents, current: count) {
+            if kept == nil, let limit = plan.limit(.agents), let seats = try? await api.seats(),
+               !plan.allowsAdding(.agents, current: seats.seats.filter { $0.removedAt == nil }.count) {
                 agentFailure = SubscriptionCopy.countRefusal(.agents, limit: limit, planName: plan.planName)
                 agentRefusedByPlan = true
                 break
@@ -358,7 +356,6 @@ final class SetupAssistantModel {
                 guard try outcome.completedResult() != nil else { throw LeverageClientError.invalidBody }
                 sentAgents[login.id] = nil
                 connectedHere.insert(login.id)
-                if kept == nil { current = current.map { $0 + 1 } }
             } catch is CancellationError {
                 break
             } catch {

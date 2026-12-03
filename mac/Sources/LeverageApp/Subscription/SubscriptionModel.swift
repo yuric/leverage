@@ -94,10 +94,12 @@ final class SubscriptionModel {
 
     /// Reads the subscription and the plans again, then answers what the
     /// plan allows: what Connect and Add token check a count against (FR-193).
+    /// When either read fails nothing is limited, so an owner whose
+    /// subscription could not be read is never held to No subscription.
     func entitlementsForCount() async -> PlanEntitlements {
-        await refresh()
-        await refreshPlans()
-        return entitlements
+        let read = await refresh()
+        let plansRead = await refreshPlans()
+        return read && plansRead ? entitlements : .unlimited
     }
 
     // MARK: what the window shows
@@ -167,25 +169,30 @@ final class SubscriptionModel {
     // MARK: reading
 
     /// Asks the service for the subscription, shows the answer and keeps it on
-    /// this Mac. A read that fails keeps the state the Mac had.
-    func refresh() async {
+    /// this Mac. A read that fails keeps the state the Mac had. Answers
+    /// whether the read worked.
+    @discardableResult
+    func refresh() async -> Bool {
         let answer: SubscriptionSnapshot
         do {
             answer = try await service.subscription()
         } catch {
             if !(error is CancellationError) { log.warning("the subscription could not be read: \(error.localizedDescription)") }
-            return
+            return false
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return false }
         await adopt(answer)
+        return true
     }
 
     /// Asks the service for its plans, shows the list and keeps it on this
-    /// Mac. A read that fails keeps the list the Mac had.
-    func refreshPlans() async {
+    /// Mac. A read that fails keeps the list the Mac had. Answers whether
+    /// the read worked.
+    @discardableResult
+    func refreshPlans() async -> Bool {
         do {
             let answer = try await service.plans()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
             if answer != planList {
                 planList = answer
                 do {
@@ -195,10 +202,13 @@ final class SubscriptionModel {
                 }
             }
         } catch {
-            if error is CancellationError { return }
+            if error is CancellationError { return false }
             log.warning("the plans could not be read: \(error.localizedDescription)")
+            plansRead = true
+            return false
         }
         plansRead = true
+        return true
     }
 
     /// Shows a subscription the service answered with, from a read, a plan
