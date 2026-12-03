@@ -16,9 +16,9 @@ which the list does not show, so the run must count at least the listed
 tests whose names the filters select and the skips leave, and at most
 those the skips leave.
 
-Usage, from the package folder:
-    python3 -I ../scripts/swift_test_complete.py [swift test arguments]
-e.g. python3 -I ../scripts/swift_test_complete.py --no-parallel --scratch-path .build/x
+Usage, from the repository root:
+    python3 -I scripts/swift_test_complete.py [swift test arguments]
+e.g. python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel
 
 Exit status: the run's own status when it failed; 1 when it ended without
 its summary, with a failing summary, or with fewer or more tests than were

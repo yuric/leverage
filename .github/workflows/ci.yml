@@ -193,14 +193,17 @@ jobs:
       # leave with status 0 before the run ends, so each run is checked to
       # have run every listed test it selects.
       - name: Test
+        working-directory: .
         env:
           LEVERAGE_TEST_PATIENCE: "4"
-        run: python3 -I ../scripts/swift_test_complete.py --no-parallel
+        run: python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel
       - name: Test the public release access guard and updater
+        working-directory: .
         env:
           LEVERAGE_PUBLIC_RELEASE: "1"
         run: |
-          python3 -I ../scripts/swift_test_complete.py --no-parallel --scratch-path "$RUNNER_TEMP/leverage-public" \
+          python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel \
+            --scratch-path "$RUNNER_TEMP/leverage-public" \
             -Xswiftc -DLEVERAGE_PUBLIC_RELEASE --filter 'LiveTests|AppUpdateInstallerTests|SidebarUpdateTests'
       - name: Build the app bundle with its embedded updater
         working-directory: .
@@ -215,10 +218,13 @@ jobs:
           python3 -I scripts/test_sparkle_signing.py \
             --sparkle-bin "$RUNNER_TEMP/leverage-public/artifacts/sparkle/Sparkle/bin"
       - name: Test the MCP server in its own lane
+        working-directory: .
         env:
           LEVERAGE_ONLY: mcp
           LEVERAGE_TEST_PATIENCE: "4"
-        run: python3 -I ../scripts/swift_test_complete.py --no-parallel --scratch-path "$RUNNER_TEMP/leverage-mcp"
+        run: |
+          python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel \
+            --scratch-path "$RUNNER_TEMP/leverage-mcp"
       # The app bundle, without the API image (that needs this job's Docker,
       # which macOS runners do not have).
       - name: Self-test of the bundle's compose file

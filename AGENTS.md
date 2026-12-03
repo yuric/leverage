@@ -622,11 +622,11 @@ failure and no summary, so the Swift job in CI runs each of its
 `swift test` steps through `scripts/swift_test_complete.py`. It fails the
 run unless Swift Testing printed its final summary with a count that
 agrees with `swift test list` for that build and filter. Run a lane
-through it the same way, from `mac`, with the arguments `swift test`
-would take:
+through it the same way, from the repository root, with
+`--package-path mac` and the arguments `swift test` would take:
 
 ```bash
-LEVERAGE_ONLY=app LEVERAGE_TEST_PATIENCE=4 python3 -I ../scripts/swift_test_complete.py --no-parallel
+LEVERAGE_ONLY=app LEVERAGE_TEST_PATIENCE=4 python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel
 ```
 
 The whole product, from the repository root (Docker and Swift, nothing
