@@ -82,7 +82,8 @@ check 'cluster: only plpgsql, pgcrypto, citext and uuid-ossp allowed' \
   '[.[] | select(.ParameterName == "rds.allowed_extensions") | .ParameterValue] == ["plpgsql,pgcrypto,citext,uuid-ossp"]' \
   "$("${aws_cmd[@]}" rds describe-db-cluster-parameters --db-cluster-parameter-group-name leverage-hosting-apps --source user --query Parameters)"
 
-# The cost ceiling and the public functions' caps (gates 1 and 2).
+# The cost bar, its alerts and the public functions' caps (gates 1 and 2).
+# The bar is not a ceiling: live apps keep serving past it.
 # The budget is the alarms stack's MonthlyBudget: the template's default,
 # the owner's bar (HA-21), or the value the stack was deployed with.
 monthly_budget=$("${aws_cmd[@]}" cloudformation describe-stacks --stack-name leverage-hosting-alarms \
@@ -95,6 +96,27 @@ check "the monthly cost budget is the alarms stack's MonthlyBudget, $monthly_bud
   "any(.[]; .BudgetName == \"leverage-hosting-monthly\" and .TimeUnit == \"MONTHLY\"
        and .BudgetLimit.Unit == \"USD\" and (.BudgetLimit.Amount | tonumber) == $monthly_budget)" \
   "$("${aws_cmd[@]}" budgets describe-budgets --account-id "$APPS_ACCOUNT_ID" --query 'Budgets')"
+# "Stop new apps only" (HA-13): the stop budget publishes to the stop topic
+# once, at all of MonthlyBudget spent.
+check 'the stop budget publishes once, at all of MonthlyBudget spent' \
+  'length == 1 and (.[0] | .NotificationType == "ACTUAL" and .ComparisonOperator == "GREATER_THAN"
+     and .ThresholdType == "PERCENTAGE" and .Threshold == 100)' \
+  "$("${aws_cmd[@]}" budgets describe-notifications-for-budget --account-id "$APPS_ACCOUNT_ID" \
+     --budget-name leverage-hosting-monthly --query Notifications)"
+# The owner's alerts (HA-21): $100, then every $40 through $780, then $800,
+# and none beyond $800, in four budgets of at most five alerts.
+alerts='[]'
+for n in 1 2 3 4; do
+  some=$("${aws_cmd[@]}" budgets describe-notifications-for-budget --account-id "$APPS_ACCOUNT_ID" \
+    --budget-name "leverage-hosting-alerts-$n" --query Notifications)
+  alerts=$(jq -c --argjson some "$some" '. + $some' <<<"$alerts")
+done
+check "the spend alerts are the owner's 19: \$100, every \$40 through \$780, \$800" \
+  'all(.[]; .NotificationType == "ACTUAL" and .ComparisonOperator == "GREATER_THAN" and .ThresholdType == "ABSOLUTE_VALUE")
+   and ([.[].Threshold] | sort) == ([range(0; 18) | 100 + 40 * .] + [800])' \
+  "$alerts"
+# The router and the control API keep a reserved concurrency of their own
+# (gate 2); the budget's stop no longer sets it to 0.
 for function in leverage-hosting-router leverage-hosting-control; do
   check "$function: reserved concurrency" '.ReservedConcurrentExecutions >= 1' \
     "$("${aws_cmd[@]}" lambda get-function-concurrency --function-name "$function")"

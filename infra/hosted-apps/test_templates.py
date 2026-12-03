@@ -42,7 +42,8 @@ def resources_of_type(text, resource_type):
     lines = section(text, "Resources")
     blocks, current = [], None
     for line in lines:
-        if re.match(r"^  [A-Za-z0-9]+:\s*$", line):
+        # Any key two spaces in, Fn::ForEach::Name among them.
+        if re.match(r"^  [^\s#-].*:\s*$", line):
             current = [line]
             blocks.append(current)
         elif current is not None:
@@ -84,6 +85,117 @@ class DnsFirewallTest(unittest.TestCase):
                 "    Properties:\n      FirewallFailOpen: DISABLED\n")
         blocks = resources_of_type(text, "AWS::Route53Resolver::FirewallConfig")
         self.assertEqual(["  Fail:"], [block[0] for block in blocks])
+
+
+def notifications(block):
+    """Each notification of a budget block: its settings and the
+    subscribers line under it, both written in flow style."""
+    found = []
+    for i, line in enumerate(block):
+        match = re.match(r"^\s*- Notification: \{(.*)\}\s*$", line)
+        if match:
+            settings = dict(part.strip().split(": ", 1) for part in match.group(1).split(","))
+            subscribers = block[i + 1].strip() if i + 1 < len(block) else ""
+            found.append((settings, subscribers))
+    return found
+
+
+def budget_name(block):
+    for line in block:
+        match = re.match(r"^\s*BudgetName: (\S+)\s*$", line)
+        if match:
+            return match.group(1)
+    return None
+
+
+# The owner's decision of 2026-12-03 (HA-21): an alert at $100, then one
+# every $40 through $780, then one at $800, and none beyond $800.
+OWNERS_ALERTS = [100 + 40 * step for step in range(18)] + [800]
+
+
+class SpendAlertsTest(unittest.TestCase):
+    def setUp(self):
+        self.alarms = (HERE / "alarms.yaml").read_text()
+        self.budgets = {budget_name(block): block
+                        for block in resources_of_type(self.alarms, "AWS::Budgets::Budget")}
+        self.alerts = {name: block for name, block in self.budgets.items()
+                       if name.startswith("leverage-hosting-alerts-")}
+
+    def test_the_alerts_are_the_owners_nineteen(self):
+        self.assertEqual(19, len(OWNERS_ALERTS))
+        self.assertEqual(780, OWNERS_ALERTS[-2])
+        thresholds = sorted(float(settings["Threshold"])
+                            for block in self.alerts.values() for settings, _ in notifications(block))
+        self.assertEqual([float(dollars) for dollars in OWNERS_ALERTS], thresholds)
+
+    def test_each_alert_is_spend_in_dollars_sent_to_the_alerts_topic(self):
+        for name, block in self.alerts.items():
+            for settings, subscribers in notifications(block):
+                with self.subTest(budget=name, threshold=settings["Threshold"]):
+                    self.assertEqual("ACTUAL", settings["NotificationType"])
+                    self.assertEqual("ABSOLUTE_VALUE", settings["ThresholdType"])
+                    self.assertEqual("GREATER_THAN", settings["ComparisonOperator"])
+                    self.assertEqual("Subscribers: [{SubscriptionType: SNS, Address: !Ref SpendAlerts}]", subscribers)
+
+    # AWS Budgets' FAQ allows five alerts a budget (its API reference, ten).
+    def test_no_budget_has_more_than_five_notifications(self):
+        for name, block in self.budgets.items():
+            with self.subTest(budget=name):
+                self.assertLessEqual(len(notifications(block)), 5)
+
+    def test_no_alert_beyond_the_bar_and_no_forecast(self):
+        self.assertNotIn("FORECASTED", self.alarms)
+        for name, block in self.budgets.items():
+            for settings, _ in notifications(block):
+                if settings.get("ThresholdType") == "ABSOLUTE_VALUE":
+                    self.assertLessEqual(float(settings["Threshold"]), 800)
+
+    # The stop budget publishes only to the stop topic, at all of
+    # MonthlyBudget spent; people hear of the bar from the $800 alert.
+    def test_the_stop_budget_publishes_once_at_the_bar(self):
+        found = notifications(self.budgets["leverage-hosting-monthly"])
+        self.assertEqual(1, len(found))
+        settings, subscribers = found[0]
+        self.assertEqual({"NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN",
+                          "Threshold": "100", "ThresholdType": "PERCENTAGE"}, settings)
+        self.assertEqual("Subscribers: [{SubscriptionType: SNS, Address: !ImportValue LeverageHostingBudgetStopTopic}]",
+                         subscribers)
+
+    # No address or phone number is written in the repository: recipients
+    # are parameters set at deploy, and the SMS forwarder is the owner's.
+    def test_recipients_are_parameters(self):
+        parameters = section(self.alarms, "Parameters")
+        self.assertIn("  AlertEmails:", parameters)
+        self.assertIn("  SmsForwarderUrl:", parameters)
+        start = parameters.index("  AlertEmails:")
+        self.assertIn("    Type: CommaDelimitedList", parameters[start:start + 4])
+        for line in parameters:
+            if line.strip().startswith("Default:"):
+                self.assertNotIn("@", line)
+        self.assertIn("Fn::ForEach::AlertEmail", self.alarms)
+
+    def test_the_parser_reads_a_notification(self):
+        block = ["  B:", "    Type: AWS::Budgets::Budget", "        BudgetName: x",
+                 "        - Notification: {NotificationType: ACTUAL, Threshold: 5}",
+                 "          Subscribers: [{SubscriptionType: SNS, Address: !Ref T}]"]
+        self.assertEqual([({"NotificationType": "ACTUAL", "Threshold": "5"},
+                           "Subscribers: [{SubscriptionType: SNS, Address: !Ref T}]")], notifications(block))
+        self.assertEqual("x", budget_name(block))
+
+
+class BudgetStopTest(unittest.TestCase):
+    # "Stop new apps only" (HA-13): the stop records itself and throttles
+    # no function and touches no edge entry.
+    def test_the_stop_throttles_nothing(self):
+        service = (HERE / "service.yaml").read_text()
+        self.assertNotIn("STOP_FUNCTION_NAMES", service)
+        roles = (HERE / "roles.yaml").read_text()
+        [block] = [b for b in resources_of_type(roles, "AWS::IAM::Role") if b[0].strip() == "BudgetStopRole:"]
+        text = "\n".join(block)
+        self.assertNotIn("PutFunctionConcurrency", text)
+        self.assertNotIn("leverage-hosting-names", text)
+        self.assertNotIn("BudgetStopRole", "\n".join(
+            line for line in roles.splitlines() if line.strip().startswith("Roles:")))
 
 
 if __name__ == "__main__":

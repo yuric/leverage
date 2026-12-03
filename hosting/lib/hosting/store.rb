@@ -145,7 +145,7 @@ module Hosting
       key = { "name" => name }
       old = @kv.update(:names, key, set: set, add: add, condition: condition, returning: :old)
       entry = Store.applied(old || key, set: set, add: add)
-      EdgeSites.sync(@edge, old, entry, reread: -> { @kv.get(:names, key) }, stopped: -> { stopped? },
+      EdgeSites.sync(@edge, old, entry, reread: -> { @kv.get(:names, key) },
                                         mark: ->(on) { mark_edge_stale(name, on) }, log: @log)
       entry
     end
@@ -170,21 +170,21 @@ module Hosting
       @kv.query(:names, index: "by-account", key: { "account_id" => account_id })
     end
 
-    # The hourly mend of the edge from the whole name table. While the
-    # budget's stop holds, the edge holds nothing.
+    # The hourly mend of the edge from the whole name table.
     def reconcile_edge
-      @edge && EdgeSites.reconcile(@edge, stopped? ? [] : @kv.scan(:names))
+      @edge && EdgeSites.reconcile(@edge, @kv.scan(:names))
     end
 
-    # --- The budget's stop (gate 1) ----------------------------------------
+    # --- The budget's stop (gate 1, HA-13) ---------------------------------
 
     # Written by the budget's stop and removed only by the owner (infra
-    # README, Budget stop): while it is there no site is published.
-    def stop!
+    # README, Budget stop): while it is there the control API refuses new
+    # apps and new deploys. Live apps keep serving.
+    def stop_new_apps!
       @kv.put(:records, STOP.merge("stopped" => true))
     end
 
-    def stopped?
+    def new_apps_stopped?
       !@kv.get(:records, STOP).nil?
     end
 
