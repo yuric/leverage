@@ -184,10 +184,14 @@ module Hosting
       end
     end
 
-    # The router's one secret (infra/hosted-apps/README.md).
+    # The router's secret, read at the version the service stack pins and
+    # never at whatever version is current, so a key written to the secret
+    # changes nothing until the stack names its version
+    # (infra/hosted-apps/README.md, Router key).
     class RouterSecret
-      def self.read(client:, secret_arn:)
-        JSON.parse(client.get_secret_value(secret_id: secret_arn).secret_string).fetch("key")
+      def self.read(client:, secret_arn:, version_id:)
+        raise ArgumentError, "the router's key version is not set" if version_id.to_s.empty?
+        JSON.parse(client.get_secret_value(secret_id: secret_arn, version_id: version_id).secret_string).fetch("key")
       end
     end
   end

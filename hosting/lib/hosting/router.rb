@@ -10,15 +10,27 @@ module Hosting
     MAX_STATIC_BODY = 4 * 1024 * 1024
     MAX_RESPONSE_BODY = 6 * 1024 * 1024
     RETRY_AFTER = "5".freeze
+    # How long after a router environment first finds an app not answering
+    # in time its GET and HEAD requests are answered as waking when the app
+    # answers with an error, unless the app has answered since:
+    # above the 75 s the spike measured for a database waking after more
+    # than 24 hours asleep (infra/hosted-apps/README.md, Timeouts).
+    WAKE_PATIENCE = 120
     # Headers that are the router's and CloudFront's, never the app's.
     PRIVATE_HEADERS = %w[cookie x-leverage-origin x-leverage-host x-leverage-nonce].freeze
 
-    def initialize(deps, secret:)
+    # The secret is the key of the version the service stack pins; the
+    # previous secret, while a change of key is under way, is the key of
+    # the version before it, whose origin header CloudFront may still send
+    # (infra/hosted-apps/README.md, Changing the key). Gate cookies use the
+    # current key alone.
+    def initialize(deps, secret:, previous_secret: nil)
       @deps = deps
       @gate = Gate.new(Gate.derive(secret, "gate"))
-      @origin = Gate.derive(secret, "origin")
+      @origins = [secret, previous_secret].reject { |key| key.to_s.empty? }.map { |key| Gate.derive(key, "origin") }
       @names = {}
       @salts = {}
+      @wakes = {}
     end
 
     def call(request)
@@ -58,10 +70,11 @@ module Hosting
     end
 
     # CloudFront adds the secret header; a request without it did not come
-    # through the distribution (ADR 0030, Routing and the gate).
+    # through the distribution (ADR 0030, Routing and the gate). Every
+    # value is compared, so the time taken does not tell which one matched.
     def from_cloudfront?(request)
       given = request.header("x-leverage-origin").to_s
-      given.bytesize == @origin.bytesize && OpenSSL.fixed_length_secure_compare(given, @origin)
+      @origins.map { |origin| given.bytesize == origin.bytesize && OpenSSL.fixed_length_secure_compare(given, origin) }.any?
     end
 
     def request_host(request)
@@ -143,14 +156,37 @@ module Hosting
       read = %w[GET HEAD].include?(request.method)
       result = @deps.functions.invoke(Deployer.function_name(entry["app_id"]), entry["target"], event,
                                       timeout: read ? GET_WAIT : OTHER_WAIT)
+      app = !result[:function_error] && result[:payload].to_s.bytesize <= MAX_RESPONSE_BODY && AppEvents.response(result[:payload])
+      return [waiting(request), true] if read && (!app || app[:status] >= 500) && waking?(entry["app_id"])
       return [page(502, "Something went wrong", "The app could not answer."), false] if result[:function_error]
       return [page(502, "Too large", "The app's answer is too large."), false] if result[:payload].to_s.bytesize > MAX_RESPONSE_BODY
-      app = AppEvents.response(result[:payload]) or return [page(502, "Something went wrong", "The app could not answer."), false]
+      return [page(502, "Something went wrong", "The app could not answer."), false] unless app
+      @wakes.delete(entry["app_id"]) if app[:status] < 500
       [Http::Response.new(status: app[:status], headers: app[:headers].merge("cache-control" => app[:headers]["cache-control"] || "no-store"),
                           cookies: app[:cookies].reject { |cookie| Gate.sets_gate?(cookie) },
                           body: request.method == "HEAD" ? "" : app[:body]), false]
     rescue InvokeTimeout
+      note_wake(entry["app_id"])
       [waiting(request), true]
+    end
+
+    # When this router environment first found the app not answering in
+    # time, kept until the app answers or WAKE_PATIENCE ends. A database
+    # waking from a deep sleep can make the app's first requests fail with
+    # its own error rather than wait (the spike: a connect timed out at
+    # 18 s, a wake took about 75 s); until the patience ends, a GET or
+    # HEAD the app answers with an error, or not at all, gets the answer of
+    # a wake instead. A write gets the app's own answer, which may report
+    # a change that happened. Each environment keeps its own record.
+    def note_wake(app_id)
+      now = @deps.now
+      @wakes.delete_if { |_, since| now - since >= WAKE_PATIENCE }
+      @wakes[app_id] ||= now
+    end
+
+    def waking?(app_id)
+      since = @wakes[app_id]
+      !since.nil? && @deps.now - since < WAKE_PATIENCE
     end
 
     # HA-17: a page visit gets "Waking up"; anything else 503 and Retry-After.

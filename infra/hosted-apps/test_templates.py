@@ -879,42 +879,50 @@ class DatabaseConnectionsTest(unittest.TestCase):
 
 
 class RouterKeyTest(unittest.TestCase):
-    # The router reads its key once per execution environment. A change of
-    # key writes the new key to the slot not in use and switches the slot
-    # and CloudFront's header in one service stack update, so a failed
-    # update rolls both back to a pair that still matches, and the new
-    # secret ARN starts every router environment afresh (README, Changing
-    # the key).
+    # The router reads its secret at the version the service stack pins,
+    # never at whatever version is current, so a key written to the secret
+    # changes nothing until a stack update names its version. While a
+    # change is under way it also accepts the origin header of the
+    # previous version, so CloudFront's edge locations can move to the new
+    # header without a 403 (README, Changing the key).
     def setUp(self):
         self.service = (HERE / "service.yaml").read_text()
         self.data = (HERE / "data.yaml").read_text()
         self.roles = (HERE / "roles.yaml").read_text()
 
-    def test_the_data_stack_holds_two_key_slots(self):
-        names = re.findall(r"Name: (leverage-hosting/router\S*)", self.data)
-        self.assertEqual(["leverage-hosting/router", "leverage-hosting/router-b"], names)
-        self.assertIn("Export: {Name: LeverageHostingRouterSecret}", self.data)
-        self.assertIn("Export: {Name: LeverageHostingRouterSecretB}", self.data)
-
-    def test_the_service_stack_chooses_the_slot_with_the_header(self):
-        self.assertNotIn("RouterKeyVersion", self.service)
-        block = parameter_block(self.service, "RouterKeySlot")
-        self.assertIn("AllowedValues: [a, b]", block)
-        self.assertIn("Default: a", block)
+    def router(self):
         [router] = [b for b in block_text(self.service, "AWS::Lambda::Function")
                     if "FunctionName: leverage-hosting-router\n" in b]
-        self.assertIn("ROUTER_SECRET_ARN: !If [RouterKeyInB, !ImportValue LeverageHostingRouterSecretB, "
-                      "!ImportValue LeverageHostingRouterSecret]", router)
-        self.assertIn("RouterKeyInB: !Equals [!Ref RouterKeySlot, b]", self.service)
+        return router
 
-    def test_the_router_may_read_both_slots_and_no_other_secret(self):
+    def test_the_data_stack_holds_one_router_secret(self):
+        names = re.findall(r"Name: (leverage-hosting/router\S*)", self.data)
+        self.assertEqual(["leverage-hosting/router"], names)
+        self.assertIn("Export: {Name: LeverageHostingRouterSecret}", self.data)
+        self.assertNotIn("LeverageHostingRouterSecretB", self.data + self.service)
+
+    def test_the_service_stack_pins_the_version_and_the_previous_one(self):
+        self.assertNotIn("RouterKeySlot", self.service)
+        current = parameter_block(self.service, "RouterKeyVersion")
+        self.assertNotIn("Default:", current, "a version must be named: no default reads the current one")
+        self.assertIn("AllowedPattern: '[0-9A-Za-z-]{32,64}'", current)
+        previous = parameter_block(self.service, "PreviousRouterKeyVersion")
+        self.assertIn("Default: ''", previous)
+        self.assertIn("AllowedPattern: '([0-9A-Za-z-]{32,64})?'", previous)
+        router = self.router()
+        self.assertIn("ROUTER_SECRET_ARN: !ImportValue LeverageHostingRouterSecret\n", router)
+        self.assertIn("ROUTER_KEY_VERSION: !Ref RouterKeyVersion\n", router)
+        self.assertIn("ROUTER_PREVIOUS_KEY_VERSION: !Ref PreviousRouterKeyVersion\n", router)
+
+    def test_the_router_may_read_its_secret_and_no_other(self):
         [router] = [b for b in block_text(self.roles, "AWS::IAM::Role")
                     if "RoleName: leverage-hosting-router\n" in b]
         secrets = re.findall(r"secret:(leverage-hosting/[^']*)'", router)
-        self.assertEqual(["leverage-hosting/router-??????", "leverage-hosting/router-b-??????"], secrets)
+        self.assertEqual(["leverage-hosting/router-??????"], secrets)
 
     # The other half of the pair: CloudFront's header is the parameter
-    # changed with the slot, never a value of its own.
+    # changed with the version, never a value of its own and never the
+    # previous version's.
     def test_cloudfront_sends_the_origin_secret_parameter(self):
         self.assertEqual("!Ref OriginSecret", router_origin_header(self.service))
 
@@ -923,6 +931,222 @@ class RouterKeyTest(unittest.TestCase):
                                         "HeaderName: X-Leverage-Origin, HeaderValue: " + "0" * 64, 1)
         self.assertNotEqual(constant, self.service)
         self.assertNotEqual("!Ref OriginSecret", router_origin_header(constant))
+
+    # The router is updated before CloudFront in one stack update only if
+    # the distribution depends on it: through the router's function URL.
+    def test_cloudfront_depends_on_the_router(self):
+        [distribution] = block_text(self.service, "AWS::CloudFront::Distribution")
+        self.assertIn("DomainName: !Select [2, !Split ['/', !GetAtt RouterUrl.FunctionUrl]]", distribution)
+        [url] = [b for b in block_text(self.service, "AWS::Lambda::Url") if "TargetFunctionArn: !GetAtt Router.Arn" in b]
+        self.assertTrue(url)
+
+
+# A stand-in `aws` for change-router-key.sh: the service stack, the
+# router's secret and the distribution, kept in the JSON file
+# STAND_IN_AWS_STATE names, with every call recorded. A change set records
+# the stack's update count when it is made, and executing it fails once
+# another update has come in between, as CloudFormation's does
+# (ExecutionStatus OBSOLETE). With "race" set, another operator's update
+# lands just after the next change set is made.
+KEY_STAND_IN = r'''#!/usr/bin/env python3
+import json, os, sys
+args, named, words = sys.argv[1:], {}, []
+i = 0
+while i < len(args):
+    if args[i].startswith("--"):
+        value = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith("--") else ""
+        named[args[i]] = value
+        i += 2 if value else 1
+    else:
+        words.append(args[i])
+        i += 1
+path = os.environ["STAND_IN_AWS_STATE"]
+state = json.load(open(path))
+call = " ".join(words)
+state["calls"].append(sys.argv[1:])
+state["commands"].append(call)
+
+def done(text=None, status=0):
+    json.dump(state, open(path, "w"))
+    if text is not None:
+        (sys.stdout if status == 0 else sys.stderr).write(text + "\n")
+    sys.exit(status)
+
+def read_file(value):
+    assert value.startswith("file://"), value
+    return open(value[len("file://"):]).read()
+
+if named.get("--profile") != "apps" or named.get("--region") != "us-east-1":
+    done("stand-in aws: unexpected profile or region", 252)
+if call == "secretsmanager put-secret-value":
+    if named.get("--secret-id") != "leverage-hosting/router" or named.get("--query") != "VersionId":
+        done("stand-in aws: unexpected secret call", 252)
+    version = "%08d-0000-4000-8000-%012d" % (len(state["secrets"]), len(state["secrets"]))
+    state["secrets"][version] = json.loads(read_file(named["--secret-string"]))["key"]
+    done(version)
+if call == "cloudfront wait distribution-deployed":
+    state["distribution_waits"].append(named.get("--id"))
+    done()
+if named.get("--stack-name") != "leverage-hosting-service":
+    done("stand-in aws: no such stack", 254)
+query = named.get("--query", "")
+if call == "cloudformation describe-stacks":
+    if named.get("--output") == "json":
+        done(json.dumps({"Stacks": [{"Parameters": [{"ParameterKey": k, "ParameterValue": v}
+                                                     for k, v in state["parameters"].items()]}]}))
+    if query == "Stacks[0].StackStatus":
+        done(state["status"])
+    for kind in ("Parameter", "Output"):
+        prefix = "Stacks[0].%ss[?%sKey=='" % (kind, kind)
+        if query.startswith(prefix):
+            key = query[len(prefix):].split("'", 1)[0]
+            values = state["parameters"] if kind == "Parameter" else state["outputs"]
+            done(values.get(key) or "None")
+    done("stand-in aws: unexpected query " + query, 252)
+if call == "cloudformation create-change-set":
+    if "--use-previous-template" not in named:
+        done("stand-in aws: the previous template only", 252)
+    given = {p["ParameterKey"]: p for p in json.loads(read_file(named["--parameters"]))}
+    if set(given) != set(state["parameters"]):
+        done("stand-in aws: Parameters must name every parameter of the stack", 254)
+    values = {k: (state["parameters"][k] if p.get("UsePreviousValue") else p["ParameterValue"]) for k, p in given.items()}
+    state["change_sets"][named["--change-set-name"]] = {"values": values, "made_at": state["updates_count"]}
+    if state.get("race"):
+        state["race"] = False
+        state["parameters"]["RouterKeyVersion"] = "ffffffff-0000-4000-8000-ffffffffffff"
+        state["updates_count"] += 1
+    done("arn:made-up:changeSet/" + named["--change-set-name"])
+if call in ("cloudformation wait change-set-create-complete", "cloudformation wait stack-update-complete"):
+    done()
+if call == "cloudformation delete-change-set":
+    state["change_sets"].pop(named["--change-set-name"])
+    done()
+if call == "cloudformation execute-change-set":
+    change = state["change_sets"].pop(named["--change-set-name"])
+    if change["made_at"] != state["updates_count"]:
+        done("stand-in aws: InvalidChangeSetStatus: the change set is OBSOLETE", 254)
+    state["parameters"] = change["values"]
+    state["updates_count"] += 1
+    state["updates"].append(dict(change["values"]))
+    done()
+done("stand-in aws: unexpected call " + call, 252)
+'''
+
+OLD_VERSION = "aaaaaaaa-0000-4000-8000-aaaaaaaaaaaa"
+OLDER_VERSION = "bbbbbbbb-0000-4000-8000-bbbbbbbbbbbb"
+
+
+class RouterKeyChangeTest(unittest.TestCase):
+    """change-router-key.sh against a stand-in aws: the router learns the
+    new key before CloudFront sends its header, the previous header is
+    accepted only until the distribution is deployed, and no other
+    operator's update can leave the two on keys that do not match."""
+
+    SCRIPT = HERE / "change-router-key.sh"
+
+    def setUp(self):
+        import tempfile
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = pathlib.Path(self.folder.name)
+        (self.root / "bin").mkdir()
+        (self.root / "bin" / "aws").write_text(KEY_STAND_IN)
+        (self.root / "bin" / "aws").chmod(0o755)
+        (self.root / "tmp").mkdir()
+        self.state_file = self.root / "state.json"
+
+    def state(self, **changes):
+        state = {
+            "status": "UPDATE_COMPLETE",
+            "parameters": {"AppsDomain": "apps.example", "OriginSecret": origin_of("old-key"),
+                           "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": ""},
+            "outputs": {"DistributionId": "EMADEUP123"},
+            "secrets": {OLD_VERSION: "old-key"}, "change_sets": {}, "updates_count": 0, "updates": [],
+            "distribution_waits": [], "calls": [], "commands": [],
+        }
+        state.update(changes)
+        return state
+
+    def run_script(self, state):
+        import json
+        import os
+        import subprocess
+        self.state_file.write_text(json.dumps(state))
+        env = {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "STAND_IN_AWS_STATE": str(self.state_file),
+               "AWS_PROFILE": "apps", "TMPDIR": str(self.root / "tmp")}
+        run = subprocess.run(["bash", str(self.SCRIPT)], env=env, capture_output=True, text=True, check=False)
+        return run, json.loads(self.state_file.read_text())
+
+    def test_a_change_takes_both_headers_until_the_distribution_is_deployed(self):
+        run, after = self.run_script(self.state())
+        self.assertEqual(0, run.returncode, run.stderr)
+        [new] = [version for version in after["secrets"] if version != OLD_VERSION]
+        first, second = after["updates"]
+        self.assertEqual({"RouterKeyVersion": new, "PreviousRouterKeyVersion": OLD_VERSION,
+                          "OriginSecret": origin_of(after["secrets"][new]), "AppsDomain": "apps.example"}, first)
+        self.assertEqual(dict(first, PreviousRouterKeyVersion=""), second)
+        commands = after["commands"]
+        executes = [n for n, command in enumerate(commands) if command == "cloudformation execute-change-set"]
+        waits = [n for n, command in enumerate(commands) if command == "cloudfront wait distribution-deployed"]
+        self.assertEqual(2, len(executes))
+        self.assertTrue(executes[0] < waits[0] < executes[1], "the previous header goes only once CloudFront is deployed")
+        self.assertEqual(["EMADEUP123"], after["distribution_waits"])
+        self.assertIn(f"now on version {new}", run.stdout)
+        self.assertEqual([], list((self.root / "tmp").iterdir()), "the private folder is removed")
+
+    def test_neither_the_key_nor_the_header_is_on_a_command_line(self):
+        run, after = self.run_script(self.state())
+        self.assertEqual(0, run.returncode, run.stderr)
+        [new] = [version for version in after["secrets"] if version != OLD_VERSION]
+        line = "\n".join(" ".join(call) for call in after["calls"])
+        self.assertNotIn(after["secrets"][new], line)
+        self.assertNotIn(origin_of(after["secrets"][new]), line)
+
+    def test_an_unfinished_change_is_finished_without_a_new_key(self):
+        run, after = self.run_script(self.state(parameters={
+            "AppsDomain": "apps.example", "OriginSecret": origin_of("old-key"),
+            "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": OLDER_VERSION}))
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual([OLD_VERSION], list(after["secrets"]))
+        self.assertEqual([{"AppsDomain": "apps.example", "OriginSecret": origin_of("old-key"),
+                           "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": ""}], after["updates"])
+        self.assertEqual(["EMADEUP123"], after["distribution_waits"])
+
+    def test_a_stack_being_updated_is_left_alone(self):
+        run, after = self.run_script(self.state(status="UPDATE_IN_PROGRESS"))
+        self.assertNotEqual(0, run.returncode)
+        self.assertEqual([OLD_VERSION], list(after["secrets"]))
+        self.assertEqual([], after["updates"])
+
+    # Another operator's update lands between reading the stack and
+    # executing the change set: the change stops, nothing is executed, and
+    # the router and CloudFront stay on the other operator's pair.
+    def test_another_update_meanwhile_stops_the_change(self):
+        run, after = self.run_script(self.state(race=True))
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("changed meanwhile", run.stderr)
+        self.assertEqual([], after["updates"])
+        self.assertEqual("ffffffff-0000-4000-8000-ffffffffffff", after["parameters"]["RouterKeyVersion"])
+        self.assertEqual({}, after["change_sets"])
+
+    # Without the check, CloudFormation's own refusal still stops it.
+    def test_an_obsolete_change_set_is_not_executed(self):
+        script = self.SCRIPT.read_text()
+        unchecked = script.replace('if [[ $(parameter RouterKeyVersion) != "$expected_current"',
+                                   'if false && [[ $(parameter RouterKeyVersion) != "$expected_current"', 1)
+        self.assertNotEqual(script, unchecked)
+        self.SCRIPT = self.root / "unchecked.sh"
+        self.SCRIPT.write_text(unchecked)
+        run, after = self.run_script(self.state(race=True))
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("OBSOLETE", run.stderr)
+        self.assertEqual([], after["updates"])
+
+
+def origin_of(key):
+    import hashlib
+    import hmac
+    return hmac.new(key.encode(), b"origin", hashlib.sha256).hexdigest()
 
 
 def router_origin_header(service):

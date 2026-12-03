@@ -30,17 +30,26 @@ Parameters:
     Type: String
     NoEcho: true
     AllowedPattern: '[0-9a-f]{64}'
-    Description: The origin header value derived from the key in RouterKeySlot's slot (README, Router key).
-  # The data stack's two key slots. OriginSecret is always derived from the
-  # key in this slot, and both are changed in the same update, so a failed
-  # update rolls back to a pair that matches. The router reads its key once
-  # per execution environment; changing the slot changes its secret ARN,
-  # so Lambda starts every environment afresh (README, Changing the key).
-  RouterKeySlot:
+    Description: The origin header value derived from the key of RouterKeyVersion (README, Router key).
+  # The version of the router's secret the router reads, never whatever
+  # version is current, so a key written to the secret changes nothing
+  # until an update names it. OriginSecret is always derived from this
+  # version's key, and both change in the same update, so a failed update
+  # rolls back to a pair that matches. Changing either version changes the
+  # router's environment, so Lambda starts every router environment
+  # afresh (README, Changing the key).
+  RouterKeyVersion:
     Type: String
-    Default: a
-    AllowedValues: [a, b]
-    Description: The key slot the router reads, a (leverage-hosting/router) or b (leverage-hosting/router-b).
+    AllowedPattern: '[0-9A-Za-z-]{32,64}'
+    Description: The version ID of leverage-hosting/router whose key the router uses.
+  # While a change of key is under way, the version before it: the router
+  # also accepts its origin header, which CloudFront's edge locations send
+  # until the new one reaches them. Empty otherwise.
+  PreviousRouterKeyVersion:
+    Type: String
+    Default: ''
+    AllowedPattern: '([0-9A-Za-z-]{32,64})?'
+    Description: The version ID before RouterKeyVersion while a change of key is under way, else empty.
   AbuseAddress:
     Type: String
     AllowedPattern: '[^@\s]+@[^@\s]+'
@@ -115,7 +124,6 @@ Parameters:
     Description: Requests per address per 5 minutes before the WAF blocks it.
 Conditions:
   PublishDNS: !Equals [!Ref Publish, 'true']
-  RouterKeyInB: !Equals [!Ref RouterKeySlot, b]
   HasNextKey: !Not [!Equals [!Ref NextReceiptKey, 0]]
 Rules:
   UsEast1:
@@ -192,7 +200,9 @@ Resources:
           NAMES_TABLE: !ImportValue LeverageHostingNamesTable
           RECORDS_TABLE: !ImportValue LeverageHostingRecordsTable
           SITES_BUCKET: !ImportValue LeverageHostingSitesBucket
-          ROUTER_SECRET_ARN: !If [RouterKeyInB, !ImportValue LeverageHostingRouterSecretB, !ImportValue LeverageHostingRouterSecret]
+          ROUTER_SECRET_ARN: !ImportValue LeverageHostingRouterSecret
+          ROUTER_KEY_VERSION: !Ref RouterKeyVersion
+          ROUTER_PREVIOUS_KEY_VERSION: !Ref PreviousRouterKeyVersion
           ACCOUNTS_URL: !Ref AccountsUrl
           APPS_DOMAIN: !Ref AppsDomain
           ABUSE_ADDRESS: !Ref AbuseAddress

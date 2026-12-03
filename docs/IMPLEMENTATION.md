@@ -2961,6 +2961,22 @@ skeleton's pull request description, as rule AR-004 asks.
     - **Keep the sentence** (chosen, smallest to reverse).
     - **Keep the failure message** for every build, as before this change.
 
+<!-- markdownlint-disable-next-line MD029 -->
+51. **How long the router answers an app's errors as a wake.** After more
+    than 24 hours asleep, the spike saw the app's database connect time
+    out at 18 seconds with a 500, and the wake take about 75 seconds,
+    against the PRD's wake under 30 seconds, which stays the owner's to
+    decide. The router's 5-second wait never reaches that 500 for a
+    `GET` or `HEAD`, but an app that fails at once while its database
+    wakes would show its error. *Chosen meanwhile:* for 120 seconds after
+    a router environment first finds an app not answering in time, until
+    the app answers, a `GET` or `HEAD` the app answers with an error gets
+    the answer of a wake, "Waking up" for a page visit
+    (`Router::WAKE_PATIENCE`); a write gets the app's own answer. Each
+    router environment keeps its own record, so a request that another
+    environment serves can still show the error. The owner can choose
+    another bound, or none, with the answer to the PRD's wake figure.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
