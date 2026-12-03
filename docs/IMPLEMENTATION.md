@@ -221,9 +221,17 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
-- [Beta setup on Mac](beta-setup/PRD.md). The provider installer redirect
-  fix is the first implementation step. The [HTML checklist](beta-setup/index.html)
-  tracks verified work. The Docker-free runtime is in evaluation.
+- [Beta setup on Mac](beta-setup/PRD.md). The [HTML checklist](beta-setup/index.html)
+  tracks the seven tasks. Native signup and unfinished-login recovery are
+  on main. The installer and homepage changes are in review.
+- **Docker-free Mac runtime** is a separate milestone from beta onboarding.
+  The [beta setup brief](beta-setup/PRD.md#verification-and-delivery-order)
+  records the owner's decision that developers and CI may use Docker to
+  prepare release artifacts. [Draft #177](https://github.com/yuric/leverage/pull/177)
+  rehearses Task board persistence, sweep and backup with development
+  sign-in. A one-off manual rehearsal restored its exported dump in a fresh guest and audited
+  the original 16 events. Public packaging, migration and live-app
+  approval rehearsals remain open.
 
 As GitHub showed on 2026-12-02:
 
@@ -2586,6 +2594,11 @@ skeleton's pull request description, as rule AR-004 asks.
     [ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md)
 
 ## Waiting for the owner
+
+The maintainer’s AI-assistance attestations remain open for the merged
+[native signup](https://github.com/yuric/leverage/pull/167),
+[unfinished login recovery](https://github.com/yuric/leverage/pull/169) and
+[beta setup requirements](https://github.com/yuric/leverage/pull/172).
 
 Merged pull requests keep both AI-assistance boxes unticked until the owner
 reads each one and ticks the second box. Every ADR added in the delegated

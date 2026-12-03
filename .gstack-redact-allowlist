@@ -1,0 +1,3 @@
+# The disposable guest expands these shell variables from fresh random values.
+postgres://leverage:$owner@127.0.0.1:5432
+postgres://leverage_api:$api@127.0.0.1:5432
