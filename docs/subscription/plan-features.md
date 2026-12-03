@@ -17,7 +17,7 @@ setting.
 | `agents` | Agents | yes | Connect: the agents in the roster that are not removed, app-run and connected alike |
 | `api_tokens` | API tokens | yes | Credentials > Add token: the API tokens of every provider |
 | `hosted_apps` | Hosted apps | yes | Deploying an app: the live apps, enforced by the hosting service through the live apps limit |
-| `chat` | Chat and delegation | no | The Chat tab: mentions, replies and delegation from the chat (FR-127 to FR-135) |
+| `chat` | Chat and delegation | no | The Chat tab: its mentions, replies and New task (FR-127 to FR-131, FR-135). A task's delegate (FR-133) and mentions in its Comments (FR-132) stay available |
 | `analytics` | Analytics | no | The Analytics section of the Rules tab (FR-155) |
 | `imaginarium` | Imaginarium | no | The Imaginarium tab (FR-030) |
 

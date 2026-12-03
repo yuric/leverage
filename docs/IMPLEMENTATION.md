@@ -2304,7 +2304,11 @@ skeleton's pull request description, as rule AR-004 asks.
     - Paid recommendations in Needs you are not a plan feature: they queue
       on the local server, which has no plan, when an item opens.
     - An admin change is recorded as `feature_<feature>@<plan key or
-      none>`, since admin changes record no value.
+      none>`, since admin changes record no value. `none` is therefore
+      refused as a plan key.
+    - Chat and delegation locks the Chat tab only. Setting a task's
+      delegate on the task page or from the command menu, and mentions in
+      a task's Comments, stay available when it is off.
 
 ## Waiting for the owner
 
