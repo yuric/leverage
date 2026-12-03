@@ -145,20 +145,28 @@ public final class InMemorySubscriptionPlansStore: SubscriptionPlansStoring, @un
 }
 
 /// A subscription payment that did not go through (FR-017, FR-018): the
-/// plan it was for, the amount in US cents, the day it was declined, the
+/// plan it was for, the amount in the minor unit of its currency (US cents
+/// when the service names none), the day it was declined, the
 /// day by which the owner can update the payment method and, when the
 /// service reports it, the end of the period already paid for: the day the
 /// subscription ends if it is cancelled now (FR-015).
 public struct SubscriptionPaymentDue: Codable, Equatable, Sendable {
     public let plan: SubscriptionPlan
     public let amountCents: Int
+    /// A lowercase ISO 4217 code, as Stripe sends it; nil from a service
+    /// that does not name it, which is read as US dollars.
+    public let currency: String?
     public let declinedOn: Date
     public let payBy: Date
     public let periodEndsOn: Date?
 
-    public init(plan: SubscriptionPlan, amountCents: Int, declinedOn: Date, payBy: Date, periodEndsOn: Date? = nil) {
+    public init(
+        plan: SubscriptionPlan, amountCents: Int, currency: String? = nil, declinedOn: Date, payBy: Date,
+        periodEndsOn: Date? = nil
+    ) {
         self.plan = plan
         self.amountCents = amountCents
+        self.currency = currency
         self.declinedOn = declinedOn
         self.payBy = payBy
         self.periodEndsOn = periodEndsOn
@@ -167,6 +175,7 @@ public struct SubscriptionPaymentDue: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case plan
         case amountCents = "amount_cents"
+        case currency
         case declinedOn = "declined_on"
         case payBy = "pay_by"
         case periodEndsOn = "period_ends_on"

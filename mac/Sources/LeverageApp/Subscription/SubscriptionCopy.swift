@@ -208,9 +208,24 @@ enum SubscriptionCopy: OwnerFacingCopy {
         money(cents: cents, currency: "usd", clock: clock)
     }
 
-    /// An amount in cents of a lowercase ISO currency, as Stripe reports it.
+    /// An amount in the minor unit of a lowercase ISO currency, as Stripe
+    /// reports it: divided by the currency's own digits, so 1500 is "¥1,500"
+    /// in yen, "$15.00" in dollars and 1.500 in Kuwaiti dinars.
     static func money(cents: Int, currency: String, clock: SubscriptionClock) -> String {
-        (Decimal(cents) / 100).formatted(.currency(code: currency.uppercased()).locale(clock.locale))
+        let code = currency.uppercased()
+        let digits = minorUnitDigits(code, locale: clock.locale)
+        let major = Decimal(sign: cents < 0 ? .minus : .plus, exponent: -digits, significand: Decimal(abs(cents)))
+        return major.formatted(.currency(code: code).locale(clock.locale))
+    }
+
+    /// How many digits follow the decimal point in the currency's amounts:
+    /// 0 for yen, 2 for dollars, 3 for Kuwaiti dinars. Foundation knows them.
+    private static func minorUnitDigits(_ code: String, locale: Locale) -> Int {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.locale = locale
+        formatter.currencyCode = code
+        return formatter.maximumFractionDigits
     }
 
     static func date(_ date: Date, clock: SubscriptionClock) -> String {
@@ -252,7 +267,12 @@ enum SubscriptionCopy: OwnerFacingCopy {
 
     /// "$20.00, declined on December 15, 2026"
     static func paymentDueLine(_ due: SubscriptionPaymentDue, clock: SubscriptionClock) -> String {
-        "\(money(cents: due.amountCents, clock: clock)), declined on \(date(due.declinedOn, clock: clock))"
+        "\(money(due, clock: clock)), declined on \(date(due.declinedOn, clock: clock))"
+    }
+
+    /// The declined amount in its currency; dollars when the service names none.
+    private static func money(_ due: SubscriptionPaymentDue, clock: SubscriptionClock) -> String {
+        money(cents: due.amountCents, currency: due.currency ?? "usd", clock: clock)
     }
 
     static func declinedOn(_ day: Date, clock: SubscriptionClock) -> String {
@@ -364,7 +384,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
     static func paymentFailedBody(
         _ due: SubscriptionPaymentDue, plans: [SubscriptionPlanDetails], clock: SubscriptionClock
     ) -> String {
-        "\(money(cents: due.amountCents, clock: clock)) for \(plans.name(for: due.plan)) was declined on "
+        "\(money(due, clock: clock)) for \(plans.name(for: due.plan)) was declined on "
             + "\(date(due.declinedOn, clock: clock)). "
             + "Update your payment method by \(date(due.payBy, clock: clock)). \(SubscriptionCopy.keepsWorking.text)"
     }
