@@ -252,9 +252,10 @@ As GitHub showed on 2026-12-02:
   main PRD holds them as FR-170 to FR-188. The
   contract, the server, the hosting service with its CloudFormation, the
   account service's part and the Mac side are in one pull request from
-  `feat/hosted-apps-integrate`. Nothing has run on AWS, and merging
-  deploys nothing: the spike and the deploy wait for the owner's AWS
-  sign-in and for the
+  `feat/hosted-apps-integrate`. Merging deploys nothing. The spike's
+  status is item 6 of
+  [the list of what waits](#hosted-apps-what-waits-for-the-owner). The
+  deploy waits for the
   [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy).
   On 2 December 2026 the owner decided to create the AWS Organization in
   the shared account, which becomes its management account,
@@ -570,7 +571,7 @@ the PRD's milestone list. How the build is run locally is in
 | 6 | Credentials | Merged | [#17](https://github.com/yuric/leverage/pull/17) | Token Add, usage readings, row actions and reordering. Real provider and Keychain acceptance await the owner. See [reader evidence](#credentials-readers-and-recordings), [measurements](#credentials-runs) and question 14. |
 | 7 | Analytics page | Merged | [#131](https://github.com/yuric/leverage/pull/131) | The owner put it in this build on 2026-12-01 (question 1). Requirements FR-155 to FR-169; reasons, data sources and build order in [docs/analytics/PRD.md](analytics/PRD.md). The read, its indexes and the Mac section merged together. The speed bar (2 s at p95, 10,000 tasks) was met by hand on native arm64 PostgreSQL at 1.20 s; CI does not time it |
 | 8 | Directing agents | Merged | [#107](https://github.com/yuric/leverage/pull/107) | Claude approved C1–C6 for FR-121 through FR-154. The [final milestone review](https://github.com/yuric/leverage/pull/107#issuecomment-7348824096) records the requested revisions; the final revision answered every item, Claude re-verified it, and #107 merged. |
-| 9 | Hosted apps | In progress | | The owner put it in this build on 2026-12-01; Claude, as the owner's delegated judge, accepted [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) and ADR 0030 the same day, open to override. Requirements FR-170 to FR-188, with the hosting service's own as HA- IDs in the sub-PRD. The contract step on `feat/hosted-apps` adds the three hold reasons, `awaiting_build`, five helper request kinds, eleven commands and a timer, thirteen calls and golden trace 29. The server, `hosting/`, `infra/hosted-apps/`, the account service's part and the Mac side are in the same pull request; nothing has run on AWS |
+| 9 | Hosted apps | In progress | | The owner put it in this build on 2026-12-01; Claude, as the owner's delegated judge, accepted [docs/hosted-apps/PRD.md](hosted-apps/PRD.md) and ADR 0030 the same day, open to override. Requirements FR-170 to FR-188, with the hosting service's own as HA- IDs in the sub-PRD. The contract step on `feat/hosted-apps` adds the three hold reasons, `awaiting_build`, five helper request kinds, eleven commands and a timer, thirteen calls and golden trace 29. The server, `hosting/`, `infra/hosted-apps/`, the account service's part and the Mac side are in the same pull request. The spike has run; its status is item 6 of [the list of what waits](#hosted-apps-what-waits-for-the-owner) |
 
 Status is one of `Not started`, `In progress`, `In review`, `Merged`,
 `Not in this build`.
@@ -581,27 +582,30 @@ Hard-to-reverse choices are recorded as ADRs in [adr/](adr/). Smaller choices
 an agent made without the owner are listed here until the owner has seen
 them.
 
-**Where a decision is published.** Each decision, the owner's or one made
-for him, is marked for one of three places:
+**Where a decision is published.** Each decision, whether the owner made
+it or someone made it for him, goes in one of four places:
 
-- **This repository**, the default. Every decision this file records is
-  marked so.
-- **The restricted operator record**, which the operator keeps outside
-  this repository, for a decision whose content is private: contact
-  details, account identifiers, credential locations or security
-  findings. This repository names the decision only, as "recorded in the
-  restricted operator record", with none of its content. So far: the
-  recipients of the Hosted apps spend alerts, the account service's alarm
-  address, and the identifiers of the apps account and of the operator IAM
-  user created for the spike. The decisions to use a new operator IAM user and to create the
-  AWS Organization as root are in this repository.
+- **This repository**, the default. Every decision in this file is
+  published here.
+- **Outside this repository, with the operator.** This is for a decision
+  whose content is private: contact details, account identifiers or the
+  places credentials are kept. This repository can say that such a
+  decision was made, but gives none of its content. Kept out so far: the
+  recipients of the Hosted apps spend alerts (see
+  [The alerts](#hosted-apps-what-waits-for-the-owner)), the account
+  service's `AlarmEmail`
+  ([never written in the repository](../infra/accounts/README.md)), and
+  the apps account's identifiers. The decisions to use a new operator IAM
+  user and to create the AWS Organization as root are recorded in this
+  repository.
+- **Only through [SECURITY.md](../SECURITY.md)**, for a security finding
+  that has not been disclosed. It goes through the private reporting
+  channel SECURITY.md describes. Until it is fixed, this repository has no
+  entry for it at all: no title, no name and no reference.
 - **Nowhere**, for a decision about how a session coordinates its own
-  work that changes nothing in the product or this repository, such as
-  the merge order of open pull requests or how often a session updates
-  its private tracker.
-
-A decision lands in this repository whenever it is marked so; its private
-details never do.
+  work, when it changes nothing in the product or in this repository.
+  Examples are the order in which open pull requests are merged, or how
+  often a session updates its private tracker.
 
 - **Imaginarium gallery defaults (2026-11-24).** The build answered the
   gallery's open questions for itself. Gallery tasks sent to Ready build
@@ -676,72 +680,97 @@ details never do.
   - Gemini: keep it, and show no warning when a Gemini login is added. This
     closes question 20.
   - The admin page's source: "Keep it public". Said on 2026-12-01.
-- **Whose choice each part is.** Where an owner's answer and the
-  implementer's choices meet, this says which part is whose.
-  - Plan features (question 32). The owner's: Agents connected and Hosted
-    apps as what a plan limits, an on or off checkbox and a count for each
-    feature on each plan with defaults picked for him, and one free hosted
-    app for everybody (2026-12-01). "Projects / workspaces" and "Directing
-    features" were offered as plan limits and not selected. The
-    implementer's (Claude's): every other number in
-    [the defaults](subscription/plan-features.md#defaults), and the extra
-    locks, which make Chat and delegation, Analytics and Imaginarium
-    features a plan can turn off and turn Chat and delegation and
-    Analytics off for No subscription. Making API tokens a counted feature
-    at all, not only its numbers, is also the implementer's: the owner
-    named agents and hosted apps, not tokens. These wait for the owner with
-    the rest of question 32.
-  - Tags (FR-142 to FR-145). On 2026-12-01 the owner first selected "Tags
-    stop claims" among the Directing agents working assumptions to change,
-    then replaced that selection with his own description of Blocked and
-    Warning tags the same day. FR-142 to FR-145 carry that description,
-    not the first selection.
-- **Approvals the owner gave for edits to accepted records.**
-  - On 2026-12-01 (UTC) the owner approved the edit to the accepted
-    [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md)
-    ("ADR 0009 edit is fine") and the note added to the accepted
-    [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md)
-    ("ADR 0017 note is fine too"). The ADR 0009 edit shipped in
-    [#80](https://github.com/yuric/leverage/pull/80) and the ADR 0017 note
-    in [#83](https://github.com/yuric/leverage/pull/83). #83 also added a
-    note to ADR 0009, which the record does not show the owner approving
-    on its own. Reading either ADR as a whole still waits (see
-    [Waiting for the owner](#waiting-for-the-owner)).
+- **Whose choice each part is.** Where an owner's answer meets choices
+  the implementer made, this says which part came from whom.
+  - Plan features (question 32). From the owner:
+    - Agents connected and Hosted apps are what a plan limits. He was
+      offered "Projects / workspaces" and "Directing features" as plan
+      limits too, and did not choose them.
+    - Each feature on each plan has an on or off checkbox and a count, with
+      defaults picked for him (2026-12-02, question 32).
+    - Everybody gets one free hosted app (2026-12-01,
+      [plan-features.md](subscription/plan-features.md)).
+
+    From the implementer (Claude):
+    - Every other number in
+      [the defaults](subscription/plan-features.md#defaults).
+    - The extra locks. These make Chat and delegation, Analytics and
+      Imaginarium features that a plan can turn off, and turn Chat and
+      delegation and Analytics off for No subscription.
+    - Making API tokens a counted feature at all, as well as their numbers.
+      The owner named agents and hosted apps, not tokens.
+
+    The implementer's choices wait for the owner with the rest of
+    question 32.
+  - Tags (FR-142 to FR-145). On 2026-12-01, among the Directing agents
+    working assumptions to change, the owner first selected "Tags stop
+    claims". The same day he replaced that selection with his own
+    description of Blocked and Warning tags. FR-142 to FR-145 carry his
+    description, not the first selection.
   - Deleting an account with a subscription
     ([#82](https://github.com/yuric/leverage/pull/82),
     [ADR 0023](adr/0023-the-subscription-service.md#deleting-an-account-that-has-a-stripe-customer)).
-    The owner chose the refusal and deletion rule ("go with your plan").
-    Expiring an open Checkout Session at deletion was the
-    managing agent's addition, reported to the owner, who did not object;
-    it is not the owner's decision, and ADR 0023 marks it as the
-    orchestrator's.
-- **Merges that missed a review policy.** Two policies apply. Since
-  2026-11-19 (`4e8c35a7`), in a delegated run every pull request gets an
-  adversarial review by a separate agent before it is merged, and its
-  findings are fixed or answered ([How the build is run](#how-the-build-is-run),
-  [ARCHITECTURE.md](ARCHITECTURE.md#engineering-practices)). On 2026-12-02
-  (UTC) the owner added the instruction above: every pull request or
-  milestone, on the strongest model, without waiting for CI. These merges
-  are history, not exceptions either policy allows. GitHub records no
-  review on any of them:
+    The owner chose the rule that refuses deletion while Stripe would
+    still bill the account, and otherwise deletes it ("go with your
+    plan"). ADR 0023 records that rule as answered by the owner on
+    2026-11-30. Expiring an open Checkout Session at deletion is not the
+    owner's decision: ADR 0023 marks it as an orchestrator decision of
+    2026-11-30. ADR 0023 was still Proposed when #82 edited it
+    (`19e7708f`). It became Accepted in
+    [#116](https://github.com/yuric/leverage/pull/116) (`047ef802`), so
+    the edit needed no approval as an exception.
+- **Approvals the owner gave for edits to accepted records.** On
+  2026-12-01 (UTC) the owner approved two such edits. One was the edit to
+  [ADR 0009](adr/0009-detectors-from-recorded-and-made-replies.md)
+  ("ADR 0009 edit is fine"), which shipped in
+  [#80](https://github.com/yuric/leverage/pull/80). The other was the
+  note added to
+  [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md)
+  ("ADR 0017 note is fine too"), which shipped in
+  [#83](https://github.com/yuric/leverage/pull/83). Both ADRs were
+  Accepted before those pull requests. #83 also added a note to ADR 0009,
+  and the record does not show the owner approving that note separately.
+  Reading either ADR as a whole is still waiting (see
+  [Waiting for the owner](#waiting-for-the-owner)).
+- **The review record of the merges of 2026-12-02 (UTC).** This entry
+  lists the evidence of review for these merges. It records a missed
+  obligation only where the evidence establishes one, and none of the
+  entries below does.
+
+  Two review policies are relevant:
+  - Since 2026-11-19 (`4e8c35a7`), every pull request in a delegated run
+    gets an adversarial review by a separate agent before it is merged
+    ([How the build is run](#how-the-build-is-run),
+    [ARCHITECTURE.md](ARCHITECTURE.md#engineering-practices)).
+  - The owner's answers listed above add a further instruction: every
+    pull request or milestone gets an adversarial review on the strongest
+    model, without waiting for CI. That list gives no date for the
+    instruction, so this file does not establish which of these merges it
+    covered.
+
+  "GitHub review" below means a review submitted on the pull request.
+  "Described review" means a review that the pull request's description
+  or a later pull request reports. Neither GitHub nor this repository
+  records a review that took place in a session.
+
   - [#113](https://github.com/yuric/leverage/pull/113) and
-    [#115](https://github.com/yuric/leverage/pull/115) merged at 00:37
-    and 00:46 UTC on 2026-12-02, before the owner's instruction. Whether
-    a review ran under the earlier policy is not recorded here.
+    [#115](https://github.com/yuric/leverage/pull/115) merged at 00:37 and
+    00:46 UTC. No GitHub review, and no described review.
   - [#118](https://github.com/yuric/leverage/pull/118) merged at 01:02
-    UTC, minutes before the owner's instruction by the session's record,
-    and was reviewed only after the merge.
-  - [#123](https://github.com/yuric/leverage/pull/123), the follow-ups
-    from that review, merged at 01:12 UTC with no review of its own.
-  - [#124](https://github.com/yuric/leverage/pull/124): its first
-    revision had an adversarial review, and its final revision,
-    `b689ad27`, addressed the findings, as the earlier policy asks. That
-    revision had no independent re-review: only the session that wrote it
-    checked it, and it merged two minutes after that commit. Neither
-    policy asks for a re-review after fixes.
+    UTC. No GitHub review. Described review: the description of
+    [#123](https://github.com/yuric/leverage/pull/123) calls its changes
+    "follow-ups from the adversarial review of #118". When that review ran
+    relative to the merge is not recorded.
+  - #123 merged at 01:12 UTC. No GitHub review. It describes no review of
+    its own.
+  - [#124](https://github.com/yuric/leverage/pull/124) merged at 01:30
+    UTC. No GitHub review. Described review: an adversarial review by an
+    Opus 5.5 reviewer asked for changes, and the description says that
+    `b689ad27` addresses all of them. That commit is dated 01:28 UTC, and
+    no review of it is recorded.
   - Dependabot's [#119](https://github.com/yuric/leverage/pull/119) to
     [#122](https://github.com/yuric/leverage/pull/122) merged from 01:28
-    to 01:49 UTC with no review.
+    to 01:49 UTC. No GitHub review, and no described review.
 - **Approval eval budget (2026-11-24).** The owner added three main runs
   per model across Orchestrator and General mode so Codex and Antigravity
   can repeat both. [ADR
@@ -2860,13 +2889,17 @@ changes they need are separate pull requests.
    `*.ageoflever.com` beside the records already there, at deploy.
 6. **Where the spike runs.** Decided on 2026-12-03: in the apps member
    account, with a new operator IAM user (the Hosted apps list above).
-   The spike has run there: [#153](https://github.com/yuric/leverage/pull/153)
-   fixes the defects it found.
-7. **The AWS sign-in.** An operator IAM user was created for the spike;
-   its identifiers are recorded in the restricted operator record. The
-   deploy waits for the spike's measurements that the
+   This item is the one status entry for the spike. The spike has run in
+   the apps member account and found seven defects. The pull request
+   [#153](https://github.com/yuric/leverage/pull/153) fixes all of them.
+   The measurements that the
    [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy)
-   leave unverified.
+   need are still listed as
+   [unverified](../infra/hosted-apps/README.md#unverified). The deploy
+   waits for them.
+7. **The AWS sign-in.** The owner chose a new operator IAM user of the
+   apps account (the Hosted apps list above). This repository does not
+   record how the spike's operator signed in.
 8. **The final review's contract decisions.** Read
    [The final review of Hosted apps](../api/contract/decisions.md#the-final-review-of-hosted-apps):
    no deploy without a receipt key, Share and Remove app recorded from the

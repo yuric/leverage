@@ -18,8 +18,7 @@ for any agent-run delivery, as
 [issue #59](https://github.com/yuric/leverage/issues/59). The waves, task
 scopes and decisions below still apply; the Leverage seat and setup steps
 do not. Live progress was on a private tracker page the orchestrator
-updated. That page is superseded and no longer kept current; this file's
-[Tracker](#tracker) is the record in the repository.
+updated; this file's [Tracker](#tracker) is the record in the repository.
 
 ## Tracker
 
