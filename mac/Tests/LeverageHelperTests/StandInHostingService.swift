@@ -47,7 +47,10 @@ final class StandInHostingService: @unchecked Sendable {
     private var unavailableAnswers = 0
     private var shareRefusal: (Int, String)?
     private var grantsExpired = false
-    private var grantDelay: TimeInterval = 0
+    /// While set, each push grant a `GatedHostingClient` asks waits until a
+    /// test releases it (`holdGrants`).
+    private var grantsHeld = false
+    private var grantWaiters: [CheckedContinuation<Void, Never>] = []
     private var removalReadsUntilDone = 2
 
     // The service's own state.
@@ -61,6 +64,8 @@ final class StandInHostingService: @unchecked Sendable {
     private var newestGrant: [String: String] = [:]  // by task
     private var deploys: [String: (grant: String, steps: [HostedDeploy.Step], done: Int)] = [:]
     private var deployByGrant: [String: String] = [:]
+    /// The grant whose deploy put each task's live version up.
+    private var liveGrant: [String: String] = [:]  // by task
     private var removalReads: [String: Int] = [:]
     private var seen: [Seen] = []
     private var mintedTokens: Set<String> = []
@@ -76,9 +81,36 @@ final class StandInHostingService: @unchecked Sendable {
     /// Every grant's `expires_at` has passed: a deploy is refused `409
     /// grant_expired`.
     func expireGrants() { lock.withLock { grantsExpired = true } }
-    /// Each push grant is answered only after `seconds`, as a slow network
-    /// or a busy hosting service would.
-    func delayGrants(by seconds: TimeInterval) { lock.withLock { grantDelay = seconds } }
+    /// Each push grant from now on waits until `releaseGrants`, as a slow
+    /// network or a busy hosting service would; nothing is reserved before,
+    /// and the service's other calls are answered meanwhile.
+    func holdGrants() { lock.withLock { grantsHeld = true } }
+    /// Sends every held push grant on, and those asked from now on at once.
+    func releaseGrants() {
+        let waiting = lock.withLock {
+            defer { grantsHeld = false; grantWaiters = [] }
+            return grantWaiters
+        }
+        for waiter in waiting { waiter.resume() }
+    }
+    /// How many push grants are held now.
+    var heldGrants: Int { lock.withLock { grantWaiters.count } }
+
+    /// Returns once a push grant may be sent.
+    fileprivate func passGrantGate() async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let held = lock.withLock {
+                if grantsHeld { grantWaiters.append(waiter) }
+                return grantsHeld
+            }
+            if !held { waiter.resume() }
+        }
+    }
+    /// The hosting service no longer has any grant record, as after their
+    /// 30 days: a removal that names one is refused `404 not_found`.
+    func forgetGrants() { lock.withLock { grants.removeAll() } }
+    /// The newest grant of the task.
+    func newestGrant(task: UUID) -> String? { lock.withLock { newestGrant[task.contractString] } }
     /// A removal is done at its `reads`-th read, not its second.
     func slowRemovals(reads: Int) { lock.withLock { removalReadsUntilDone = reads } }
     /// The text of every receipt the stand-in signed, in order.
@@ -186,7 +218,6 @@ final class StandInHostingService: @unchecked Sendable {
     }
 
     private func pushGrant(_ body: [String: JSONValue]) -> StubURLProtocol.Answer {
-        if grantDelay > 0 { Thread.sleep(forTimeInterval: grantDelay) }
         if let (status, code) = grantRefusal { return error(status, code) }
         guard let task = string(body, "task_id"), let digest = string(body, "image_digest"),
               let action = string(body, "action_id"), let workspace = string(body, "workspace_id"),
@@ -321,6 +352,7 @@ final class StandInHostingService: @unchecked Sendable {
                 appID: app.appID, name: app.name, address: app.address, state: .live, shared: app.shared,
                 databaseFull: false, liveImageDigest: grant.digest, deployedAt: "2026-12-01T10:05:40.125Z")
             apps[grant.task] = app
+            liveGrant[grant.task] = deploy.grant
             if receiptTexts[deployID] == nil {
                 receiptTexts[deployID] = signReceipt([
                     "key_id": Self.receiptKeyID, "grant_id": deploy.grant, "address": app.address,
@@ -350,8 +382,18 @@ final class StandInHostingService: @unchecked Sendable {
         return json(200, ["app": encoded(changed)])
     }
 
+    /// hosting-api.md, Remove app: a `grant_id` the service has no record
+    /// of for the task is `404 not_found`, whatever the app; one whose
+    /// deploy is not the live version, while another is, takes down that
+    /// deploy only and leaves the app live.
     private func remove(_ task: String, _ body: [String: JSONValue]) -> StubURLProtocol.Answer {
         guard let app = apps[task] else { return error(404, "not_found") }
+        if let grant = string(body, "grant_id") {
+            guard grants[grant]?.task == task else { return error(404, "not_found") }
+            if app.state == .live, liveGrant[task] != grant {
+                return json(200, ["removal": ["state": "done", "scope": "deploy"], "app": encoded(app)])
+            }
+        }
         let reads = (removalReads[task] ?? 0) + 1
         removalReads[task] = reads
         let done = reads >= removalReadsUntilDone || app.state == .removed
@@ -362,5 +404,36 @@ final class StandInHostingService: @unchecked Sendable {
         return json(done ? 200 : 202, [
             "removal": ["state": done ? "done" : "running", "scope": "app"], "app": encoded(left),
         ])
+    }
+}
+
+/// The stand-in's client as a helper holds it, whose push grants a test can
+/// hold open (`StandInHostingService.holdGrants`): a held grant waits here,
+/// before it reaches the service, so its other calls go on meanwhile.
+struct GatedHostingClient: HostingAPI {
+    let service: StandInHostingService
+    let base: HostingClient
+
+    func requestPushGrant(_ body: PushGrantRequest) async throws -> PushGrant {
+        await service.passGrantGate()
+        return try await base.requestPushGrant(body)
+    }
+
+    func startDeploy(grantID: String, imageDigest: String) async throws -> HostedDeploy {
+        try await base.startDeploy(grantID: grantID, imageDigest: imageDigest)
+    }
+
+    func readDeploy(_ deployID: String) async throws -> HostedDeploy { try await base.readDeploy(deployID) }
+
+    func readApp(workspaceID: UUID, taskID: UUID) async throws -> HostedApp {
+        try await base.readApp(workspaceID: workspaceID, taskID: taskID)
+    }
+
+    func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool) async throws -> HostedApp {
+        try await base.setShare(workspaceID: workspaceID, taskID: taskID, actionID: actionID, shared: shared)
+    }
+
+    func removeApp(workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?) async throws -> HostedRemoval {
+        try await base.removeApp(workspaceID: workspaceID, taskID: taskID, actionID: actionID, grantID: grantID)
     }
 }

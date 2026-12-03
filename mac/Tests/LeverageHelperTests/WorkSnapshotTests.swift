@@ -115,7 +115,10 @@ struct WorkSnapshotTests {
         try write("changed\n", to: work.appendingPathComponent("a-b"))
         let again = try snapshots.take(work: work, taskID: task)
         #expect(again.hash != taken.hash)
-        // A task keeps one snapshot: the earlier one is removed, not changed.
+        // Taking one touches no other: the server has not recorded it yet.
+        #expect(try WorkSnapshot.hash(taken.path) == taken.hash, "the earlier snapshot is kept, unchanged")
+        // A task keeps one snapshot, the recorded one: the others are removed.
+        snapshots.keepOnly(taskID: task, hash: again.hash)
         #expect(!FileManager.default.fileExists(atPath: taken.path.path), "the earlier snapshot is removed")
         let left = try FileManager.default.contentsOfDirectory(atPath: snapshots.folder(taskID: task).path)
         #expect(left == [again.hash])

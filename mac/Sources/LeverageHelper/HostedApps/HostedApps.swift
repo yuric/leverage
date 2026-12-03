@@ -55,6 +55,8 @@ struct HostedApps: Sendable {
     let timings: HostedTimings
     let log: Log
     let snapshotLimits: WorkSnapshot.Limits
+    /// Shared by every copy of this value, as the helper keeps one.
+    let tasks = HostedTasks()
 
     init(
         api: any HelperAPI, hosting: (any HostingAPI)?, settings: HelperSettings,
@@ -89,6 +91,7 @@ struct HostedApps: Sendable {
     /// Does the request; true when it reached its end (the snapshot, the
     /// digest or the receipt recorded; Share set; the app removed).
     func perform(_ request: HelperRequest) async -> Bool {
+        await cleanUpLeftovers()
         switch request.kind {
         case .snapshotWork: return await snapshot(request)
         case .buildImage: return await build(request)
@@ -114,29 +117,31 @@ struct HostedApps: Sendable {
         return nil
     }
 
-    /// Whether `work` is one of the task's own folders, the only ones a
-    /// deploy is built from (FR-172): `~/Leverage/Imaginarium/<task id>`,
+    /// Opens `work` when it is one of the task's own folders, the only ones
+    /// a deploy is built from (FR-172): `~/Leverage/Imaginarium/<task id>`,
     /// which Send to Ready makes and names as the work reference, or
     /// `<work root>/<task id>`, which a builder makes for a task with no
     /// reference. The work reference is text a builder submits, so any
     /// other folder, the home folder among them, is refused like a folder
     /// that does not exist. The folders above it may be links; the task's
-    /// folder itself may not.
-    static func isTaskFolder(_ work: URL, taskID: UUID, home: String, workRoot: URL) -> Bool {
-        let path = work.standardizedFileURL.path
-        var info = stat()
-        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return false }
-        let resolved = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().path
+    /// folder itself may not. It is opened once, and the snapshot reads it
+    /// through that descriptor alone (`WorkSnapshot.OpenFolder`).
+    static func openTaskFolder(_ work: URL, taskID: UUID, home: String, workRoot: URL) -> WorkSnapshot.OpenFolder? {
+        let resolved = work.standardizedFileURL.resolvingSymlinksInPath().path
         let parents = [
             URL(fileURLWithPath: home, isDirectory: true)
                 .appendingPathComponent("Leverage", isDirectory: true)
                 .appendingPathComponent("Imaginarium", isDirectory: true),
             workRoot,
         ]
-        return parents.contains { parent in
-            parent.resolvingSymlinksInPath().appendingPathComponent(taskID.contractString, isDirectory: true).path
-                == resolved
+        for parent in parents {
+            let above = parent.resolvingSymlinksInPath()
+            guard above.appendingPathComponent(taskID.contractString, isDirectory: true).path == resolved else {
+                continue
+            }
+            return WorkSnapshot.OpenFolder.open(named: taskID.contractString, in: above)
         }
+        return nil
     }
 
     func snapshot(_ request: HelperRequest) async -> Bool {
@@ -144,13 +149,24 @@ struct HostedApps: Sendable {
             log.warning("snapshot request \(request.id.contractString) names no task")
             return false
         }
+        // One snapshot of a task at a time, from its copy to the removal of
+        // the others, so an older request never removes what a newer one
+        // had recorded.
+        try? await withHeartbeat(request, .snapshot) { await tasks.begin(taskID) }
+        let recorded = await takeSnapshot(request, taskID: taskID)
+        await tasks.end(taskID)
+        return recorded
+    }
+
+    private func takeSnapshot(_ request: HelperRequest, taskID: UUID) async -> Bool {
         let taken: (hash: String, path: URL)
         do {
             taken = try await withHeartbeat(request, .snapshot) {
                 guard let work = Self.workFolder(request, home: settings.home),
-                      Self.isTaskFolder(work, taskID: taskID, home: settings.home, workRoot: settings.workRoot)
+                      let folder = Self.openTaskFolder(
+                          work, taskID: taskID, home: settings.home, workRoot: settings.workRoot)
                 else { throw WorkSnapshot.Failure.notAFolder }
-                return try snapshots.take(work: work, taskID: taskID)
+                return try snapshots.take(folder: folder, taskID: taskID)
             }
         } catch let failure as WorkSnapshot.Failure {
             // A folder past the caps is a copy that failed: the owner sees
@@ -167,13 +183,16 @@ struct HostedApps: Sendable {
             return false
         }
         log.info("work snapshot of task \(taskID.contractString) taken")
-        return await send("record_work_snapshot") { key in
+        let recorded = await send("record_work_snapshot") { key in
             try await api.recordWorkSnapshot(
                 taskID: taskID,
                 RecordWorkSnapshotRequest(
                     helperRequestID: request.id, snapshotHash: taken.hash, snapshotPath: taken.path.path),
                 key: key)
         }
+        // The task keeps the snapshot the server recorded, and only that.
+        if recorded { snapshots.keepOnly(taskID: taskID, hash: taken.hash) }
+        return recorded
     }
 
     // MARK: - build_image (FR-174, FR-175)
@@ -265,40 +284,13 @@ struct HostedApps: Sendable {
             log.warning("deploy request \(request.id.contractString) lacks its action, task, workspace or digest")
             return false
         }
-        // Before Start action every failure stops the action (FR-180). The
-        // snapshot's re-hash and the grant are covered by the heartbeat.
-        let manifest: HostedManifest
-        let approved = (try? await withHeartbeat(request, .upload) { approvedManifest(request, taskID: taskID) })
-            ?? .refused(.manifestInvalid)
-        switch approved {
-        case .read(let read): manifest = read
-        case .refused(let cause):
-            log.warning("the approved snapshot of task \(taskID.contractString) gives no manifest: \(cause.rawValue)")
-            return await stop(request, actionID, cause)
-        }
-        guard let hosting else { return await stop(request, actionID, .pushGrantRefused) }
-        let grant: PushGrant
-        do {
-            grant = try await withHeartbeat(request, .upload) {
-                try await callHosting {
-                    try await hosting.requestPushGrant(PushGrantRequest(
-                        workspaceID: workspaceID, taskID: taskID, actionID: actionID, imageDigest: digest,
-                        catalogEntry: params.catalogEntry, manifest: manifest))
-                }
-            }
-        } catch {
-            log.warning("no push grant for task \(taskID.contractString): \(Self.describe(error))")
-            return await stop(request, actionID, .pushGrantRefused)
-        }
-        guard grant.imageDigest == digest else { return await stop(request, actionID, .pushGrantRefused) }
-
-        let started = await send("start_deploy") { key in
-            try await api.startDeploy(
-                actionID: actionID, StartDeployRequest(helperRequestID: request.id, grantID: grant.grantID), key: key)
-        }
-        // A start refused (on_hold among others) gives the request back;
-        // the server queues another deploy_app once the hold closes.
-        guard started else { return false }
+        // The push grant reserves the app's place: it and Start action take
+        // the task's turn, so a removal never runs between them.
+        try? await withHeartbeat(request, .upload) { await tasks.begin(taskID) }
+        let granted = await grantAndStart(request, actionID: actionID, taskID: taskID, workspaceID: workspaceID,
+                                          digest: digest)
+        await tasks.end(taskID)
+        guard let hosting, let grant = granted else { return false }
 
         // After Start action every failure is Report deploy failed (FR-180).
         do {
@@ -360,6 +352,58 @@ struct HostedApps: Sendable {
         return await send("record_deploy_receipt") { key in
             try await api.recordDeployReceipt(actionID: actionID, receipt, key: key)
         }
+    }
+
+    /// Before Start action every failure stops the action (FR-180): the
+    /// approved manifest, the push grant and Start action, the heartbeat
+    /// covering the first two. The started grant, or nil.
+    private func grantAndStart(
+        _ request: HelperRequest, actionID: UUID, taskID: UUID, workspaceID: UUID, digest: String
+    ) async -> PushGrant? {
+        let params = request.params
+        if await tasks.wasRemoved(action: actionID) {
+            log.warning("the app of task \(taskID.contractString) was removed; no push grant is asked")
+            return nil
+        }
+        let manifest: HostedManifest
+        let approved = (try? await withHeartbeat(request, .upload) { approvedManifest(request, taskID: taskID) })
+            ?? .refused(.manifestInvalid)
+        switch approved {
+        case .read(let read): manifest = read
+        case .refused(let cause):
+            log.warning("the approved snapshot of task \(taskID.contractString) gives no manifest: \(cause.rawValue)")
+            _ = await stop(request, actionID, cause)
+            return nil
+        }
+        guard let hosting else {
+            _ = await stop(request, actionID, .pushGrantRefused)
+            return nil
+        }
+        let grant: PushGrant
+        do {
+            grant = try await withHeartbeat(request, .upload) {
+                try await callHosting {
+                    try await hosting.requestPushGrant(PushGrantRequest(
+                        workspaceID: workspaceID, taskID: taskID, actionID: actionID, imageDigest: digest,
+                        catalogEntry: params.catalogEntry, manifest: manifest))
+                }
+            }
+        } catch {
+            log.warning("no push grant for task \(taskID.contractString): \(Self.describe(error))")
+            _ = await stop(request, actionID, .pushGrantRefused)
+            return nil
+        }
+        guard grant.imageDigest == digest else {
+            _ = await stop(request, actionID, .pushGrantRefused)
+            return nil
+        }
+        let started = await send("start_deploy") { key in
+            try await api.startDeploy(
+                actionID: actionID, StartDeployRequest(helperRequestID: request.id, grantID: grant.grantID), key: key)
+        }
+        // A start refused (on_hold among others) gives the request back;
+        // the server queues another deploy_app once the hold closes.
+        return started ? grant : nil
     }
 
     /// The Live app card's step of a hosting service deploy step
@@ -434,48 +478,124 @@ struct HostedApps: Sendable {
             return false
         }
         let grantID = Self.removalGrant(of: request)
-        let removed = (try? await withHeartbeat(request, .remove) {
-            await followRemoval(hosting, workspaceID: workspaceID, taskID: taskID, actionID: actionID, grantID: grantID)
-        }) ?? false
-        if removed { await cleanUp(taskID: taskID) }
-        return removed
+        let outcome = (try? await withHeartbeat(request, .remove) {
+            await tasks.begin(taskID)
+            let outcome = await followRemoval(
+                hosting, workspaceID: workspaceID, taskID: taskID, actionID: actionID, grantID: grantID)
+            // Only an app that is gone takes the task's snapshots and images
+            // with it: a deploy removed while an earlier version stays live
+            // leaves them (FR-187).
+            if case .done(let left) = outcome, left == nil || left == .removed {
+                await tasks.appRemoved(action: actionID)
+                await cleanUp(taskID: taskID)
+            }
+            await tasks.end(taskID)
+            return outcome
+        }) ?? .failed
+        return outcome != .failed
+    }
+
+    /// How a removal ended: failed, or done, with the state the app was
+    /// left in (nil when the hosting service has no app of the task).
+    enum RemovalOutcome: Equatable {
+        case failed
+        case done(HostedApp.State?)
     }
 
     /// Asks for the removal every look until the hosting service reports it
-    /// done. `404 not_found` names no app for the task, or no grant of it:
+    /// done. `404 not_found` for the whole app names no app of the task:
     /// nothing is there to take down, which counts as done, as for the place
-    /// a push grant held for a deploy that never started (FR-180).
+    /// a push grant held for a deploy that never started (FR-180). For one
+    /// grant it may also name a grant the service no longer keeps, so the
+    /// app is read: none, or one removed, is done; one never live (reserved)
+    /// is what that grant's deploy made, so the whole app goes; one live may
+    /// be that deploy's, and is never reported removed.
     private func followRemoval(
         _ hosting: any HostingAPI, workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?
-    ) async -> Bool {
+    ) async -> RemovalOutcome {
         let deadline = ContinuousClock.now + timings.followAtMost
+        var grantID = grantID
         while !Task.isCancelled, ContinuousClock.now < deadline {
             do {
-                let removal = try await callHosting {
+                let removal = try await callHosting { [grantID] in
                     try await hosting.removeApp(
                         workspaceID: workspaceID, taskID: taskID, actionID: actionID, grantID: grantID)
                 }
-                if removal.removal.state == .done { return true }
+                if removal.removal.state == .done { return .done(removal.app.state) }
             } catch HostingError.refused(404, "not_found") {
-                log.info("the hosting service has no app of task \(taskID.contractString) to remove")
-                return true
+                guard grantID != nil else {
+                    log.info("the hosting service has no app of task \(taskID.contractString) to remove")
+                    return .done(nil)
+                }
+                switch await readAppState(hosting, workspaceID: workspaceID, taskID: taskID) {
+                case .none:
+                    return .done(nil)
+                case .some(.some(.removed)):
+                    return .done(.removed)
+                case .some(.some(.reserved)), .some(.some(.removing)):
+                    grantID = nil
+                case .some(.some(.live)):
+                    log.warning("the hosting service no longer knows the grant of task \(taskID.contractString)'s "
+                        + "deploy, and its app is live: it is not reported removed")
+                    return .failed
+                case .some(.none):
+                    break
+                }
             } catch let error as HostingError where !error.isWorthRetrying {
                 log.warning("the app of task \(taskID.contractString) was not removed: \(Self.describe(error))")
-                return false
+                return .failed
             } catch {}
             try? await Task.sleep(for: timings.lookEvery)
         }
-        return false
+        return .failed
     }
 
-    /// Once the task's app is removed nothing of it is deployed again (the
+    /// The task's app as the hosting service reads it: nil when it has
+    /// none, `.some(nil)` when the read failed.
+    private func readAppState(_ hosting: any HostingAPI, workspaceID: UUID, taskID: UUID) async
+        -> HostedApp.State?? {
+        do {
+            return .some(try await callHosting { try await hosting.readApp(workspaceID: workspaceID, taskID: taskID) }
+                .state)
+        } catch HostingError.refused(404, _) {
+            return nil
+        } catch {
+            return .some(nil)
+        }
+    }
+
+    /// `<support folder>/hosted/clean-up`: a file per task whose clean-up
+    /// is not done yet, kept until it is.
+    var cleanUpFolder: URL { hostedFolder.appendingPathComponent("clean-up", isDirectory: true) }
+
+    /// Once the task's app is gone nothing of it is deployed again (the
     /// hosting service keeps a removed app's binding to its task), so its
-    /// snapshots and local images go too. A failed clean-up is logged and
-    /// changes nothing else.
+    /// snapshots and local images go too. A clean-up that fails, Docker
+    /// stopped among other causes, is kept on disk and done again at the
+    /// helper's next hosted request (`cleanUpLeftovers`).
     func cleanUp(taskID: UUID) async {
-        snapshots.removeAll(taskID: taskID)
-        if await !docker.removeImages(taskID: taskID) {
-            log.warning("the local images of task \(taskID.contractString) were not all removed")
+        let manager = FileManager.default
+        let pending = cleanUpFolder.appendingPathComponent(taskID.contractString)
+        try? manager.createDirectory(
+            at: cleanUpFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        _ = manager.createFile(atPath: pending.path, contents: Data())
+        let snapshotsGone = snapshots.removeAll(taskID: taskID)
+        let imagesGone = await docker.removeImages(taskID: taskID)
+        if snapshotsGone && imagesGone {
+            try? manager.removeItem(at: pending)
+        } else {
+            log.warning("the clean-up of task \(taskID.contractString) is not done; it is tried again later")
+        }
+    }
+
+    /// Does again every clean-up `cleanUp` could not finish, each in its
+    /// task's turn.
+    func cleanUpLeftovers() async {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: cleanUpFolder.path)) ?? []
+        for taskID in names.compactMap(UUID.init(uuidString:)) {
+            await tasks.begin(taskID)
+            await cleanUp(taskID: taskID)
+            await tasks.end(taskID)
         }
     }
 

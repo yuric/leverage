@@ -399,16 +399,21 @@ struct HostedChangeProgressTests {
         #expect(Set(hosted.steps(of: request.id)) == [.share])
     }
 
-    @Test("before Start action, a slow push grant is covered by the heartbeat")
+    @Test("before Start action, the heartbeat goes on while the push grant is held open")
     func grantHeartbeat() async throws {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
-        hosted.service.delayGrants(by: 0.4)
+        hosted.service.holdGrants()
         let request = hosted.request(.deployApp, digest: digest)
-        #expect(await hosted.hosted.perform(request))
-        let early = hosted.steps(of: request.id, beforeFirst: .startDeploy)
-        #expect(early.count >= 2, "reported at once and while the grant was awaited")
-        #expect(Set(early) == [.upload])
+        let deploy = Task { await hosted.hosted.perform(request) }
+        #expect(await eventually { hosted.service.heldGrants == 1 })
+        let atAsk = hosted.steps(of: request.id).count
+        #expect(await eventually { hosted.steps(of: request.id).count >= atAsk + 2 },
+                "reports go on while the grant is awaited, not only before it was asked")
+        #expect(hosted.rig.calls(.startDeploy).isEmpty)
+        hosted.service.releaseGrants()
+        #expect(await deploy.value)
+        #expect(Set(hosted.steps(of: request.id, beforeFirst: .startDeploy)) == [.upload])
     }
 }
 
@@ -421,6 +426,115 @@ struct HostedReservedAppTests {
         #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))?.outcome == .finished)
         let removals = hosted.service.requests.filter { $0.path.hasSuffix("/app/remove") }
         #expect(removals.count == 1, "asked once: the answer is final")
+    }
+
+    /// The start a Cancel or a Waive made the server refuse.
+    func refuseStarts(_ hosted: HostedRig) {
+        hosted.rig.api.script {
+            $0.startDeploy = { _, _, key in
+                .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .startAction)
+            }
+        }
+    }
+
+    @Test("a removal asked while a deploy awaits its push grant waits for it, and takes down the place it reserved")
+    func removalWaitsForGrant() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        refuseStarts(hosted)
+        hosted.service.holdGrants()
+        let deploy = Task { await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)) }
+        #expect(await eventually { hosted.service.heldGrants == 1 })
+        let removal = Task { await hosted.hosted.handle(hosted.request(.removeApp, scope: .app)) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(hosted.service.requests.allSatisfy { !$0.path.hasSuffix("/app/remove") },
+                "no removal is asked while the grant may still reserve the app's place")
+        hosted.service.releaseGrants()
+        #expect(!(await deploy.value))
+        #expect(await removal.value?.outcome == .finished)
+        #expect(hosted.service.app(task: hosted.task)?.state == .removed, "the reserved place is released")
+    }
+
+    @Test("a deploy of an action whose app was removed asks for no push grant: no place is reserved again")
+    func noGrantAfterRemoval() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))?.outcome == .finished)
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
+        #expect(hosted.service.requests.allSatisfy { !$0.path.hasSuffix("/push-grants") })
+        #expect(hosted.service.app(task: hosted.task) == nil)
+    }
+
+    /// A deploy whose receipt failed its check: live on the hosting service,
+    /// its grant then forgotten (records kept 30 days).
+    func liveWithForgottenGrant() async throws -> (HostedRig, String) {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        let grant = try #require(hosted.service.newestGrant(task: hosted.task))
+        hosted.service.forgetGrants()
+        return (hosted, grant)
+    }
+
+    @Test("a removal by a grant the hosting service no longer knows, while the app is live, is not done")
+    func forgottenGrantLiveApp() async throws {
+        let (hosted, grant) = try await liveWithForgottenGrant()
+        let outcome = await hosted.hosted.handle(hosted.request(.removeApp, scope: .deploy, grantID: grant))
+        #expect(outcome?.outcome == .failed, "a live app is never reported removed")
+        #expect(hosted.service.app(task: hosted.task)?.state == .live)
+        #expect(WorkSnapshot.isFolder(WorkSnapshot(supportFolder: hosted.rig.support).folder(taskID: hosted.task)))
+        #expect(!hosted.localImages().isEmpty)
+    }
+
+    @Test("a removal by a grant the hosting service no longer knows of a place never live takes the whole app")
+    func forgottenGrantReservedApp() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        refuseStarts(hosted)
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
+        #expect(hosted.service.app(task: hosted.task)?.state == .reserved)
+        let grant = try #require(hosted.service.newestGrant(task: hosted.task))
+        hosted.service.forgetGrants()
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .deploy, grantID: grant))?.outcome
+            == .finished)
+        #expect(hosted.service.app(task: hosted.task)?.state == .removed)
+    }
+}
+
+@Suite("Hosted apps: what a removal leaves on the Mac (FR-180, FR-187)")
+struct HostedRemovalCleanUpTests {
+    @Test("a removal of one deploy that leaves an earlier version live keeps the task's snapshots and images")
+    func deployScopeKeeps() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        hosted.service.failDeploys(at: .healthCheck, code: "health_check_failed")
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
+        let failed = try #require(hosted.service.newestGrant(task: hosted.task))
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .deploy, grantID: failed))?.outcome
+            == .finished)
+        #expect(hosted.service.app(task: hosted.task)?.state == .live)
+        #expect(WorkSnapshot.isFolder(WorkSnapshot(supportFolder: hosted.rig.support).folder(taskID: hosted.task)))
+        #expect(!hosted.localImages().isEmpty)
+    }
+
+    @Test("a clean-up Docker could not do is done at the next hosted request")
+    func cleanUpRetried() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        try hosted.scenario(#"{"engine": "down"}"#)
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))?.outcome == .finished)
+        #expect(!hosted.localImages().isEmpty, "Docker was not running")
+        try hosted.scenario("{}")
+        // A helper started again: what is left to clean up was kept on disk.
+        let restarted = HostedApps(
+            api: hosted.rig.api, hosting: hosted.service.client(), settings: hosted.rig.settings, timings: fastHosted,
+            log: quietLog)
+        #expect(await restarted.handle(hosted.request(.setShare, shared: true))?.outcome == .failed)
+        #expect(hosted.localImages().isEmpty, "the clean-up was kept and done again")
+        #expect(!FileManager.default.fileExists(
+            atPath: WorkSnapshot(supportFolder: hosted.rig.support).folder(taskID: hosted.task).path))
     }
 }
 
@@ -480,6 +594,56 @@ struct HostedSnapshotScopeTests {
         let left = (try? FileManager.default.contentsOfDirectory(atPath: few.folder(taskID: hosted.task).path)) ?? []
         #expect(left.isEmpty)
         #expect(WorkSnapshot.Limits.standard == .init(entries: 100_000, bytes: 1 << 30))
+    }
+
+    func openTaskFolder(_ hosted: HostedRig) -> WorkSnapshot.OpenFolder? {
+        HostedApps.openTaskFolder(
+            hosted.work, taskID: hosted.task, home: hosted.rig.settings.home, workRoot: hosted.rig.settings.workRoot)
+    }
+
+    @Test("the folder opened as the task's is the one copied, even if its path then leads elsewhere")
+    func openedOnce() throws {
+        let hosted = try HostedRig()
+        try write("private\n", to: hosted.rig.home.appendingPathComponent("notes.txt"))
+        let opened = try #require(openTaskFolder(hosted))
+        let manager = FileManager.default
+        try manager.moveItem(at: hosted.work, to: hosted.work.deletingLastPathComponent().appendingPathComponent("moved"))
+        try manager.createSymbolicLink(at: hosted.work, withDestinationURL: hosted.rig.home)
+        let taken = try WorkSnapshot(supportFolder: hosted.rig.support).take(folder: opened, taskID: hosted.task)
+        #expect(Set(try manager.contentsOfDirectory(atPath: taken.path.path)) == [AppManifest.fileName, "server.js"])
+        #expect(openTaskFolder(hosted) == nil, "a link at the task folder's path is not the task's folder")
+    }
+
+    @Test("the copy itself holds to the caps, so a folder that grows while it is copied is never copied whole")
+    func capsWhileCopying() throws {
+        let hosted = try HostedRig()
+        try write(String(repeating: "x", count: 64), to: hosted.work.appendingPathComponent("big.txt"))
+        let opened = try #require(openTaskFolder(hosted))
+        let scratch = try TemporaryFolder(prefix: "snapshot-caps")
+        for (name, limits) in [("bytes", WorkSnapshot.Limits(entries: 1000, bytes: 32)),
+                               ("entries", WorkSnapshot.Limits(entries: 2, bytes: 1 << 30))] {
+            let staging = scratch.url.appendingPathComponent(name, isDirectory: true)
+            #expect(throws: WorkSnapshot.Failure.tooLarge) {
+                try WorkSnapshot.copyTree(from: opened, to: staging, limits: limits)
+            }
+        }
+    }
+
+    @Test("a snapshot the server does not record removes nothing: the recorded one stays for the review")
+    func refusedRecordKeeps() async throws {
+        let hosted = try HostedRig()
+        #expect(await hosted.hosted.perform(hosted.request(.snapshotWork)))
+        let recorded = try hosted.snapshotFolder()
+        try write("console.log('changed')\n", to: hosted.work.appendingPathComponent("server.js"))
+        hosted.rig.api.script {
+            $0.recordWorkSnapshot = { _, _, key in
+                .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value,
+                         command: .recordWorkSnapshot)
+            }
+        }
+        #expect(!(await hosted.hosted.perform(hosted.request(.snapshotWork))))
+        #expect(WorkSnapshot.isFolder(recorded))
+        #expect(try WorkSnapshot.hash(recorded) == recorded.lastPathComponent)
     }
 
     @Test("a work folder over the cap reports the copy failed")

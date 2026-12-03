@@ -2634,8 +2634,9 @@ skeleton's pull request description, as rule AR-004 asks.
     snapshot holds at most 100,000 entries and 1 GiB of files, the image
     caps the hosting service already applies, and one past them is
     reported as a failed copy, with no new cause or wording. The helper
-    removes a task's snapshot and local images only once its app is
-    removed, since the server's answer to a receipt does not tell a valid
+    removes a task's snapshots and local images only once a removal leaves
+    it with no app, keeping a note to try again when Docker is not
+    running, since the server's answer to a receipt does not tell a valid
     one from one that failed its check, after which Retry deploy needs
     both; a live app's, and those of a deploy waived before its deploy
     request, stay until the owner deletes them. Docker's build cache is
