@@ -53,6 +53,7 @@ jobs:
       - run: node --test scripts/test_marketing_demo.mjs scripts/test_beta_download.mjs
       - run: bash scripts/test_deploy_marketing_page.sh
       - run: python3 -I scripts/test_deploy_mac_beta.py
+      - run: python3 -I scripts/test_make_sbom.py
       - run: python3 -I scripts/test_sparkle_appcast.py
       - run: python3 -I scripts/test_source_revision.py
       - run: python3 -I scripts/test_mac_release_channel.py
