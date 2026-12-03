@@ -1,6 +1,7 @@
 require "test_helper"
 require_relative "../support/admin_browser"
 require_relative "../support/hosting_stub"
+require_relative "../support/gate_sign_in"
 
 # The account service's part of the gate (FR-182, HA-14; hosting-api.md,
 # "The gate"): a signed-in owner or admin is sent back to the app's host
@@ -8,6 +9,7 @@ require_relative "../support/hosting_stub"
 class HostingGateTest < ActionDispatch::IntegrationTest
   include AdminBrowser
   include HostingStub
+  include GateSignIn
 
   HOST = "pocket-to-do-7k2q.apps.example".freeze
 
@@ -31,9 +33,8 @@ class HostingGateTest < ActionDispatch::IntegrationTest
 
   test "a visitor signs in and returns to the app's host with a code for the owner" do
     stub_host(@owner.id)
-    get "/hosting/gate", params: { host: HOST, return: "/lists?page=2" }
-    assert_redirected_to new_session_path
-    sign_in_and_follow
+    form = visit_gate_and_capture_form(HOST, "/lists?page=2")
+    sign_in_and_follow(form)
     query = gate_redirect
     assert_equal "/lists?page=2", query["return"]
     assert_match(/\A[A-Za-z0-9_-]{43}\z/, query["code"])
@@ -212,10 +213,9 @@ class HostingGateTest < ActionDispatch::IntegrationTest
 
   test "a visit to a private app is remembered across sign-in for 5 minutes only" do
     stub_host(@owner.id)
-    get "/hosting/gate", params: { host: HOST, return: "/lists" }
-    assert_redirected_to new_session_path
+    form = visit_gate_and_capture_form(HOST, "/lists")
     travel 6.minutes do
-      submit_form "/session/new", "/session", session: { email_address: @owner.email_address, password: AdminBrowser::PASSWORD }
+      submit_captured_form(form, @owner.email_address, AdminBrowser::PASSWORD)
       assert_redirected_to account_path
     end
     assert_empty GateCode.all
@@ -285,9 +285,8 @@ class HostingGateTest < ActionDispatch::IntegrationTest
     post "/hosting/gate", params: form.css("input[name]").to_h { |input| [ input["name"], input["value"] ] }
   end
 
-  def sign_in_and_follow
-    submit_form "/session/new", "/session", session: { email_address: @owner.email_address, password: AdminBrowser::PASSWORD }
-    assert_redirected_to %r{/hosting/gate\?}
-    follow_redirect!
+  def sign_in_and_follow(form)
+    submit_captured_form(form, @owner.email_address, AdminBrowser::PASSWORD)
+    continue_to_gate
   end
 end

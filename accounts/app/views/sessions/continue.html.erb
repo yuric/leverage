@@ -1,0 +1,6 @@
+<% content_for :head do %>
+  <meta http-equiv="refresh" content="0;url=<%= @gate_path %>">
+<% end %>
+<% content_for :title, "Opening your app" %>
+<h1>Opening your app</h1>
+<p><%= link_to "Continue to your app", @gate_path %></p>
