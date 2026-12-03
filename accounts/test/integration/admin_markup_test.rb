@@ -47,6 +47,11 @@ class AdminMarkupTest < ActionDispatch::IntegrationTest
           assert_select %[p[id="#{input['aria-describedby']}"][role="status"]]
           assert_select 'button[data-copy-email]', text: 'Copy'
           assert_select 'button[data-confirm-submit][disabled]'
+          # The script binds only forms that carry the target's own address.
+          form = css_select("form[data-confirm-email]").sole
+          assert_equal target.email_address, form["data-confirm-email"]
+          assert_select "form[data-confirm-email] p[data-email-error][hidden]", count: 1
+          assert_equal input["aria-describedby"], css_select("p[data-email-error]").sole["id"]
         end
       end
       get url
