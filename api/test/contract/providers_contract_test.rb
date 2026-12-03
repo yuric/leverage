@@ -107,7 +107,7 @@ class ProvidersContractTest < Minitest::Test
         "I want anti-gravity and grok to work", name
     end
     assert_match(/no flag turns off/i, harnesses.fetch("agy").fetch("sources").fetch(field).fetch("note"))
-    assert_match(/had not been run/i, harnesses.fetch("grok").fetch("sources").fetch(field).fetch("note"))
+    assert_match(/answered a plain prompt in one maintainer run on 2026-12-03, grok 1\.0\.100/i, harnesses.fetch("grok").fetch("sources").fetch(field).fetch("note"))
   end
 
   def test_a_file_is_named_after_what_it_describes

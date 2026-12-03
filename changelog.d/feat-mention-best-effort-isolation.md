@@ -4,7 +4,8 @@
   task's comments, and recommend a solution in Needs you, under
   best-effort isolation (FR-131, FR-139). Claude Code, Codex and opencode
   (an API token) run with their tool's read-only flags. Grok runs with its
-  plan mode, which had not been run when this was built. Antigravity (a
+  plan mode, which answered a plain prompt in one maintainer run; whether
+  it turns every tool off is not verified. Antigravity (a
   Gemini login) has no such flag: it runs with your own Antigravity
   settings, so its reply runs with full tools in an empty temporary
   folder. The agent's Leverage token is kept out of the tool's

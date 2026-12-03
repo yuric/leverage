@@ -42,8 +42,9 @@ sourced to the owner's decision. A harness's reply isolation is:
 harness is verified. What each one's isolated invocation gives differs:
 
 - Claude Code, Codex and opencode pass their tool's read-only flags.
-- Grok passes `--permission-mode plan`, which had not been run when this
-  was built, so whether it answers a plain prompt is unknown.
+- Grok passes `--permission-mode plan`. Plan mode answered a plain prompt
+  in one maintainer run on 2026-12-03, grok 1.0.100, and created no file;
+  whether it turns every tool off is not verified.
 - Antigravity has no such flag. Its `--mode plan` answers with a plan to
   approve, so it runs the check's invocation with no mode. No flag turns
   off its file and shell tools, and it runs with the owner's own

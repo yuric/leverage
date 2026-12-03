@@ -291,7 +291,9 @@ step 3.
   off, the owner said: "I want anti-gravity and grok to work." So
   best-effort isolation is on for all five harnesses and is not verified.
   Claude Code, Codex and opencode pass read-only flags; Grok passes its
-  plan mode, which had not been run when this was built; no flag turns off
+  plan mode, which answered a plain prompt in one maintainer run on
+  2026-12-03, though whether it turns every tool off is not verified; no
+  flag turns off
   Antigravity's file and shell tools, so it replies with full tools under
   the owner's own Antigravity settings
   ([IMPLEMENTATION.md](../IMPLEMENTATION.md#questions-for-the-owner),

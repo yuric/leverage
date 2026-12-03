@@ -20,7 +20,7 @@ struct SolutionsJob {
         var end = JobRunEnd.noResult
         // An isolated run neither counts toward nor clears the three failed
         // tool runs that stop the seat: a best-effort invocation that answers
-        // nothing readable (Grok's never-run plan mode, say) fails only this
+        // nothing readable (Grok's plan mode, say) fails only this
         // job, which gets no result, and leaves the seat's other work
         // running, as a failed mention reply does (FR-131, FR-139).
         switch ran.result {

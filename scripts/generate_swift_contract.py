@@ -906,7 +906,7 @@ public enum ReplyIsolation: Equatable, Sendable {
     case verified
     /// What the tool itself offers, which the owner accepted on 2026-12-03
     /// for every shipping harness: read-only flags on Claude Code, Codex,
-    /// opencode and Grok (whose plan mode had not been run), none at all on
+    /// opencode and Grok (plan mode, which answered one maintainer run), none on
     /// Antigravity, which runs with full tools. Not verified.
     case bestEffort
     /// The runner takes no mention or recommendation on it.

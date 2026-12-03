@@ -27,7 +27,9 @@ on 2026-12-03, in a new folder, with the seat token kept out of the
 tool's environment but still held by the runner
 ([ADR 0032](docs/adr/0032-best-effort-isolation-for-app-run-replies.md)).
 Claude Code, Codex and opencode pass read-only flags, and Grok its plan
-mode, which had not been run when this was built. No flag turns off
+mode, which answered a plain prompt in one maintainer run on 2026-12-03
+(grok 1.0.100); whether it turns every tool off is not verified. No flag
+turns off
 Antigravity's file and shell tools, so it replies with full tools under
 the owner's own Antigravity settings. No harness's isolation is verified.
 The delegating owner can choose Any agent again.

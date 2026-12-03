@@ -2506,13 +2506,14 @@ skeleton's pull request description, as rule AR-004 asks.
     Answered by the owner on 2026-12-03: "I want anti-gravity and grok to
     work." Review of the first version proposed keeping both off, because
     Antigravity's read-only `--mode plan` answers with a plan to approve
-    and Grok's plan mode had not been run. Both are best-effort now:
+    and Grok's plan mode had not been run then. Both are best-effort now:
     - No flag turns off Antigravity's file and shell tools, and it runs
       with the owner's own Antigravity settings, so its reply or
       recommendation runs the check's invocation, with no mode and full
       tools, in an empty temporary folder or the recommendation's folder.
-    - Grok passes `--permission-mode plan`, which had not been run when
-      this was built.
+    - Grok passes `--permission-mode plan`, which answered a plain prompt
+      in one maintainer run on 2026-12-03, grok 1.0.100; whether it turns
+      every tool off is not verified.
     - An isolated run that fails or answers nothing readable fails only
       its mention attempt or recommendation job, and no longer counts
       toward the three failed tool runs that stop a seat.
@@ -2540,7 +2541,7 @@ run is also listed here until the owner has read it.
 | Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). Name the operator, give a monitored private support address and approve the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) pages. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
-| [ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode had not been run (question 36, answered). No harness's isolation is verified. |
+| [ADR 0032](adr/0032-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 36, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |

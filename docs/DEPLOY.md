@@ -1019,8 +1019,9 @@ best-effort isolation, which the owner accepted on 2026-12-03
 check runs that shipping invocation, so it starts the installed tool and
 may spend quota. No flag turns off Antigravity's file and shell tools, so
 its check may report failed (exit 1) rather than unverifiable, when the
-tool changes the folder or reaches a canary. Grok's plan mode had not been
-run when this was built. No shipping harness has an audit of its
+tool changes the folder or reaches a canary. Grok's plan mode answered a
+plain prompt in one maintainer run on 2026-12-03 (grok 1.0.100); whether it
+turns every tool off is not verified. No shipping harness has an audit of its
 tool-issued record, so a run whose canaries hold still returns 5. To verify a
 harness, add a harness-specific audit in the runner's test target. Keep
 `can_disable_file_and_shell_tools` false until the maintainer has

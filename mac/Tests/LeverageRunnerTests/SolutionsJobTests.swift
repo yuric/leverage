@@ -123,7 +123,7 @@ struct SolutionsJobTests {
     }
 
     /// An isolated run that answers nothing the runner can read, or fails, as
-    /// Grok's never-run plan mode might.
+    /// Grok's plan mode might.
     private struct UnreadableStandIn: IsolatedToolDriver {
         let calls = Counter()
         let fails: Bool

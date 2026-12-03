@@ -29,7 +29,7 @@ struct ReplyIsolationTranslationTests {
             // No mode: --mode plan answers with a plan to approve, and no flag turns its tools off.
             ["-p", prompt, "--output-format", "json", "--print-timeout", "120s", "--model", "model-x", "--effort", "high"]
         case "grok":
-            // Plan mode, which had not been run when this was built.
+            // Plan mode: answered one maintainer run, not verified.
             ["-p", prompt, "--cwd", folder, "--permission-mode", "plan", "-m", "model-x"]
         default:
             []

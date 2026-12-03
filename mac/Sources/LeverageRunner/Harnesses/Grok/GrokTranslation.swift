@@ -29,9 +29,9 @@ import LeverageKit
 ///
 /// A mention reply or a recommendation (FR-131) runs the review's arguments,
 /// passing `--permission-mode plan`: best-effort isolation, which the owner
-/// wants for Grok (2026-12-03). Plan mode had not been run when this was
-/// built, so whether it answers a plain prompt is unknown, and its headless
-/// guide keeps MCP meta-tools; isolation is not verified.
+/// wants for Grok (2026-12-03). Plan mode answered a plain prompt in one
+/// maintainer run on 2026-12-03 (grok 1.0.100); whether it turns every tool
+/// off is not verified, and its headless guide keeps MCP meta-tools.
 struct GrokTranslation: IsolatedHarnessTranslation {
     static let signedOutText = "You are not authenticated."
 
