@@ -59,7 +59,8 @@ over HTTP or the bundled MCP server. General briefings carry build or
 review instructions as text, and the join instructions bound each job to
 its own material. Prompt agents report their model and effort to the
 roster. Remove ends the token. Connect and Change have Work on tasks,
-Deliver tasks and Create tasks. A Prompt agent with Create tasks can add
+Deliver tasks and Create tasks; with Work on tasks off a seat finishes
+what it holds and takes no new work. A Prompt agent with Create tasks can add
 a task with criteria, and the task log and Activity name the creating
 seat. Credentials lists both kinds of
 credential, with token Add, Refresh, Verify all,
