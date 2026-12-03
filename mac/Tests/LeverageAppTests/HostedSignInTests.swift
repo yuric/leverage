@@ -460,6 +460,43 @@ final class HostedSignInTests {
         await app.prepareToQuit()
     }
 
+    @Test("a manifest that withdraws the offered build clears it, even when the next build's updater fields are unreadable")
+    func withdrawnOfferIsNotKeptBehindAnUnreadableReplacement() async throws {
+        let installed = "00000000-0000-4000-8000-000000000001"
+        let offered = "00000000-0000-4000-8000-000000000002"
+        let next = "00000000-0000-4000-8000-000000000003"
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let withdrawn = Locked(false)
+        let gate = ReleaseGate(buildID: installed, folder: folder, fetch: {
+            let replaced = withdrawn.value
+            return Data("""
+            {"format":1,"revision":\(replaced ? 2 : 1),"minimum_safe_sequence":1,
+             "latest_approved":"\(replaced ? next : offered)","builds":[
+              {"id":"\(installed)","sequence":1,"version":"0.1.0","status":"approved","tag":"v0.1.0"},
+              {"id":"\(offered)","sequence":2,"version":"0.2.0","status":"\(replaced ? "withdrawn" : "approved")","tag":"v0.2.0"}\(
+                replaced ? #",{"id":"\#(next)","sequence":3,"version":"0.3.0","status":"approved","tag":"v0.3.0","source_revision":"unreadable"}"# : "")
+            ]}
+            """.utf8)
+        })
+        let (app, _) = model([
+            .init(status: 201, json: #"{"token":"synthetic-account","user":\#(user)}"#), grantReply,
+        ], releaseGate: gate)
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        await form.submit()
+        #expect(app.phase == .ready)
+        #expect(app.availableUpdate?.buildID == offered)
+
+        withdrawn.value = true
+        #expect(await app.currentOffer() == .unknown)
+        #expect(app.phase == .ready)
+        #expect(app.availableUpdate?.buildID != offered)
+        await app.prepareToQuit()
+    }
+
     @Test("a saved development session alone cannot open a hosted workspace on launch")
     func ignoresDevelopmentSession() async {
         let (app, runtime) = model([.failure(.notConnectedToInternet)])

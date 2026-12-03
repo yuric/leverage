@@ -148,11 +148,13 @@ length: 1130
 
     /// The stand-in server's port, once its port file holds a whole number. A port file
     /// that exists but is still empty has not been written yet.
-    static func port(in folder: URL) async -> Int? {
+    /// `notWritten` runs after each look that found no port yet.
+    static func port(in folder: URL, notWritten: () -> Void = {}) async -> Int? {
         let file = folder.appendingPathComponent("port")
         var port: Int?
         _ = await ShellFixtures.eventually {
             port = (try? String(contentsOf: file, encoding: .utf8)).flatMap { Int($0) }
+            if port == nil { notWritten() }
             return port != nil
         }
         return port
@@ -408,10 +410,14 @@ extension AppUpdateInstallerTests {
         let file = folder.appendingPathComponent("port")
         // The port file exists before its number is in it.
         try Data().write(to: file)
-        let reading = Task { await FixtureFeed.port(in: folder) }
-        try await Task.sleep(for: .milliseconds(50))
-        try Data("54321".utf8).write(to: file)
-        #expect(await reading.value == 54321)
+        // The port is written only after the reader has seen the empty file.
+        var emptyLooks = 0
+        let port = await FixtureFeed.port(in: folder) {
+            emptyLooks += 1
+            if emptyLooks == 1 { try? Data("54321".utf8).write(to: file) }
+        }
+        #expect(emptyLooks == 1)
+        #expect(port == 54321)
     }
 
     @Test func frameworkParsesSignedFeedAndQuitCancelsUnansweredOrSuspendedReadyReply() async throws {
