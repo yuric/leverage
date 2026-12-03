@@ -390,7 +390,7 @@ final class AddCredentialModel {
         // A token the server already took is following its check, and is
         // not counted again.
         if pendingTokenCheck == nil {
-            let typed = (name: name, token: token, step: step)
+            let typed = (name: name, token: token, step: step, model: tokenModel, ceiling: ceiling)
             isWorking = true
             planRefusal = nil
             // Counted one token at a time: the slot is held before the next
@@ -403,7 +403,7 @@ final class AddCredentialModel {
                 // What was checked is what is sent: a field changed, or the
                 // pop-up cancelled, while the count was read sends nothing.
                 guard name == typed.name, token == typed.token, self.provider == provider, step == typed.step,
-                      !cancelled, !Task.isCancelled else { return false }
+                      tokenModel == typed.model, ceiling == typed.ceiling, !cancelled, !Task.isCancelled else { return false }
                 tokenAdds.reserve(credentialID)
                 return true
             }
@@ -421,17 +421,19 @@ final class AddCredentialModel {
     private func refusalByPlan() async -> String? {
         let plan = await planCheck()
         guard let limit = plan.limit(.apiTokens) else { return nil }
+        // The unfinished Adds are read first: one whose check passes before
+        // the list is read is in the list.
+        let checking = await tokenAdds.unfinished(excluding: credentialID, api: api)
         guard let list = try? await api.credentials() else { return nil }
         let added = Set(list.credentials.filter { $0.credential.kind == .apiToken }.map(\.credential.id))
-        let checking = await tokenAdds.unfinished(excluding: added.union([credentialID]), api: api)
-        let current = added.subtracting([credentialID]).count + checking
+        let current = added.union(checking).subtracting([credentialID]).count
         guard !plan.allowsAdding(.apiTokens, current: current) else { return nil }
         return SubscriptionCopy.countRefusal(.apiTokens, limit: limit, planName: plan.planName)
     }
 
     private func startChecks(_ request: AddCredentialRequest) async {
         guard !cancelled, !Task.isCancelled else {
-            if request.kind == .apiToken && pendingTokenCheck == nil { tokenAdds.release(request.credentialID) }
+            if request.kind == .apiToken && pendingTokenCheck == nil { tokenAdds.notTaken(request.credentialID) }
             return
         }
         isWorking = true
@@ -454,10 +456,10 @@ final class AddCredentialModel {
         let provider = request.provider
         let isToken = request.kind == .apiToken
         let tokenCheck = isToken ? pendingTokenCheck : nil
-        // The slot addToken reserved is given back unless the server takes
-        // Add; once it has, the check holds it (FR-193).
+        // The slot addToken reserved is given back unless the server may
+        // have taken Add; once it has, the check holds it (FR-193).
         var holdsReservedSlot = isToken && tokenCheck == nil
-        defer { if holdsReservedSlot { tokenAdds.release(request.credentialID) } }
+        defer { if holdsReservedSlot { tokenAdds.notTaken(request.credentialID) } }
         if isToken && tokenCheck == nil {
             do {
                 try Task.checkCancellation()
@@ -482,16 +484,30 @@ final class AddCredentialModel {
                 let key = (addedRequest == request ? addKey : nil) ?? IdempotencyKey()
                 addKey = key
                 addedRequest = request
-                let outcome: CommandOutcome<AddCredentialResult>
+                let result: AddCredentialResult
                 if isToken {
                     // A token's Add, once sent, is answered even if the
                     // pop-up closes, so that its slot is known.
                     let api = self.api
-                    outcome = try await Task { try await api.addCredential(request, key: key) }.value
+                    do {
+                        let outcome = try await Task { try await api.addCredential(request, key: key) }.value
+                        guard let answered = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
+                        result = answered
+                    } catch {
+                        // An Add with no answer may have been taken: its slot
+                        // is held until the server's record of the key is read.
+                        if !CommandKey.wasAnswered(error) {
+                            tokenAdds.unanswered(request.credentialID, key: key)
+                            holdsReservedSlot = false
+                        }
+                        throw error
+                    }
                 } else {
-                    outcome = try await api.addCredential(request, key: key)
+                    guard let answered = try await api.addCredential(request, key: key).completedResult() else {
+                        throw LeverageClientError.invalidBody
+                    }
+                    result = answered
                 }
-                guard let result = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
                 addKey = nil
                 requestID = result.helperRequestID
                 if isToken {

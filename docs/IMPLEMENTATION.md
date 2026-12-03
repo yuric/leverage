@@ -2636,10 +2636,13 @@ skeleton's pull request description, as rule AR-004 asks.
     Chosen by the coordinating session, open to the owner's change: the
     app counts the token Adds it started whose checks have not ended, and
     counts and sends Add one token at a time, keeping answer 32 (the
-    checks run in the app, and the local server has no plan). Left open:
-    a token still being checked from before the app restarted, or one
-    whose Add answer was lost, is not counted, since the credential list
-    holds only added tokens. The alternative: the app sends the plan's
+    checks run in the app, and the local server has no plan). An Add whose
+    answer was lost is counted while the server's record of its key
+    (`get_owner_command`) shows it pending or taken with its check still
+    running. Left open: a token still being checked from before the app
+    restarted is not counted, since the credential list holds only added
+    tokens, and nor is a lost Add the server records only after the next
+    count read its key. The alternative: the app sends the plan's
     count with `add_credential` and the server refuses under the
     workspace lock, which needs a contract field and a refusal code.
 

@@ -280,25 +280,148 @@ struct PlanFeaturesAppTests {
         #expect(Fixtures.calls(owner, .addCredential).count == 1)
     }
 
-    /// An owner whose Add answers each token with a check of its own, still
-    /// running until `failed` holds that credential's id.
-    private func checkingOwner(failed: Locked<Set<UUID>>) -> FakeOwnerAPI {
-        let owner = Fixtures.owner(credentials: Fixtures.credentials())
-        owner.script {
-            $0.addCredential = { request, key in
-                .completed(AddCredentialResult(credentialID: request.credentialID, helperRequestID: request.credentialID),
-                    key: key.value, command: .addCredential)
-            }
-            // The check's id is the credential's, so the answer can tell them apart.
-            $0.helperRequest = { id, _, _ in
-                Fixtures.request(id, state: failed.value.contains(id) ? .failed : .pickedUp, credential: id)
+    // MARK: two Add token pop-ups and the last API token
+
+    private static let oneTokenRefusal = SubscriptionCopy.countRefusal(.apiTokens, limit: 1, planName: nil)
+
+    /// The reads Add token makes to count, around which a test changes what
+    /// the server holds; `beforeCount` changes it before Add is pressed.
+    enum CountRead: String, Sendable, CaseIterable, CustomTestStringConvertible {
+        case beforeCount, beforeCheckRead, afterCheckRead, beforeListRead, afterListRead
+        var testDescription: String { rawValue }
+    }
+
+    /// A suspension point a test controls: `pass()` waits there until
+    /// `open()`, and `reached()` returns once something waits there.
+    final class Gate: Sendable {
+        private struct State {
+            var isOpen = false
+            var arrivals = 0
+            var waiting: [CheckedContinuation<Void, Never>] = []
+            var watchers: [CheckedContinuation<Void, Never>] = []
+        }
+        private let state = Locked(State())
+
+        func pass() async {
+            await withCheckedContinuation { (arrival: CheckedContinuation<Void, Never>) in
+                let (goOn, watchers) = state.update { state -> (Bool, [CheckedContinuation<Void, Never>]) in
+                    state.arrivals += 1
+                    let watchers = state.watchers
+                    state.watchers = []
+                    if !state.isOpen { state.waiting.append(arrival) }
+                    return (state.isOpen, watchers)
+                }
+                watchers.forEach { $0.resume() }
+                if goOn { arrival.resume() }
             }
         }
-        return owner
+
+        func reached() async {
+            await withCheckedContinuation { (watcher: CheckedContinuation<Void, Never>) in
+                let now = state.update { state -> Bool in
+                    if state.arrivals > 0 { return true }
+                    state.watchers.append(watcher)
+                    return false
+                }
+                if now { watcher.resume() }
+            }
+        }
+
+        func open() {
+            let waiting = state.update { state -> [CheckedContinuation<Void, Never>] in
+                state.isOpen = true
+                defer { state.waiting = [] }
+                return state.waiting
+            }
+            waiting.forEach { $0.resume() }
+        }
+    }
+
+    /// The local server of the interleaving tests. Each Add it takes starts a
+    /// check, whose helper request id is the credential's, running until
+    /// `end`, and is kept under its key for `get_owner_command`. A token whose
+    /// check passed is in the credential list. One change can be armed to
+    /// happen at one read of the count.
+    final class TokenServer: Sendable {
+        enum AddFate: Sendable { case answered, answerLost, neverArrived, refused }
+
+        let owner = Fixtures.owner(credentials: Fixtures.credentials())
+        let checks = Locked<[UUID: HelperRequestState]>([:])
+        let commands = Locked<[String: UUID]>([:])
+        /// What becomes of the next Add.
+        let nextAdd = Locked(AddFate.answered)
+        /// Where an Add the server took waits before it is answered.
+        let addGate = Locked<Gate?>(nil)
+        private let armed = Locked<(CountRead, @Sendable () -> Void)?>(nil)
+
+        init() {
+            owner.script { answers in
+                answers.credentials = { [self] in
+                    reached(.beforeListRead)
+                    let passed = checks.value.filter { $0.value == .finished }.keys.sorted { $0.uuidString < $1.uuidString }
+                    let list = CredentialsList(
+                        credentials: Fixtures.credentials().credentials + passed.enumerated().map { index, id in
+                            CredentialWithReading(
+                                credential: Credential(id: id, kind: .apiToken, provider: .openrouter,
+                                    name: "Token \(index)", position: 3 + index),
+                                reading: nil)
+                        },
+                        asOfSeq: 4)
+                    reached(.afterListRead)
+                    return list
+                }
+                answers.helperRequest = { [self] id, _, _ in
+                    reached(.beforeCheckRead)
+                    let state = checks.value[id] ?? .pickedUp
+                    reached(.afterCheckRead)
+                    return Fixtures.request(id, state: state, credential: id)
+                }
+                answers.addCredential = { [self] request, key in
+                    let fate = nextAdd.value
+                    if fate == .refused {
+                        throw LeverageClientError.refused(Refusal(code: .invalidState, ruleID: nil, reason: nil))
+                    }
+                    if fate != .neverArrived {
+                        checks.update { $0[request.credentialID] = .pickedUp }
+                        commands.update { $0[key.value] = request.credentialID }
+                    }
+                    if let gate = addGate.value { await gate.pass() }
+                    if fate != .answered { throw URLError(.timedOut) }
+                    return .completed(
+                        AddCredentialResult(credentialID: request.credentialID, helperRequestID: request.credentialID),
+                        key: key.value, command: .addCredential)
+                }
+                answers.command = { [self] key in
+                    guard let id = commands.value[key.value] else {
+                        throw TransportError(code: .notFound, message: "No command was sent under this key")
+                    }
+                    let result: JSONValue = .object([
+                        "credential_id": .string(id.uuidString.lowercased()),
+                        "helper_request_id": .string(id.uuidString.lowercased()),
+                    ])
+                    return .completed(result, key: key.value, command: .addCredential)
+                }
+            }
+        }
+
+        func end(_ id: UUID, _ state: HelperRequestState) { checks.update { $0[id] = state } }
+
+        func at(_ read: CountRead, _ change: @escaping @Sendable () -> Void) { armed.value = (read, change) }
+
+        var isArmed: Bool { armed.value != nil }
+
+        private func reached(_ read: CountRead) {
+            let change = armed.update { slot -> (@Sendable () -> Void)? in
+                guard let (at, change) = slot, at == read else { return nil }
+                slot = nil
+                return change
+            }
+            change?()
+        }
     }
 
     private func tokenModel(
-        _ owner: FakeOwnerAPI, id: UUID, adds: UnfinishedTokenAdds,
+        _ owner: FakeOwnerAPI, id: UUID = UUID(), adds: UnfinishedTokenAdds,
         planCheck: @escaping @MainActor () async -> PlanEntitlements = { Self.noSubscription }
     ) async -> AddCredentialModel {
         let model = AddCredentialModel(
@@ -311,60 +434,163 @@ struct PlanFeaturesAppTests {
         return model
     }
 
-    @Test("an Add token closed while its check runs keeps its slot: the next Add is refused until that check fails (FR-193)")
-    func tokenClosedMidCheckHoldsItsSlot() async throws {
-        let failed = Locked<Set<UUID>>([])
-        let owner = checkingOwner(failed: failed)
-        let adds = UnfinishedTokenAdds()
-        let first = UUID()
-        let a = await tokenModel(owner, id: first, adds: adds)
-        let running = Task { await a.addToken() }
-        for _ in 0..<2_000 where Fixtures.calls(owner, .addCredential).isEmpty { await Task.yield() }
-        #expect(Fixtures.calls(owner, .addCredential).count == 1)
-        a.cancel()
+    /// Add token pressed in a first pop-up, which is closed while its Add is
+    /// on its way, so that only the count reads its check from then on.
+    private func firstAddClosed(_ server: TokenServer, adds: UnfinishedTokenAdds) async -> UUID {
+        let id = UUID()
+        let first = await tokenModel(server.owner, id: id, adds: adds)
+        let gate = Gate()
+        server.addGate.value = gate
+        let running = Task { await first.addToken() }
+        await gate.reached()
+        first.cancel()
+        gate.open()
         await running.value
+        server.addGate.value = nil
+        #expect(Fixtures.calls(server.owner, .addCredential).count == 1)
+        return id
+    }
 
-        let b = await tokenModel(owner, id: UUID(), adds: adds)
-        await b.addToken()
-        #expect(b.planRefusal ==
-            "Without a subscription, Leverage includes 1 API token. Remove one to add another, or see the plans.")
-        #expect(Fixtures.calls(owner, .addCredential).count == 1, "the closed pop-up's token is still being checked")
-        #expect(b.step == .nameIt)
+    /// Presses Add token in a second pop-up, once it is open, after `ending`
+    /// the first Add's check at `read`; an admitted Add is refused by the
+    /// server, so that the press returns.
+    private func pressSecond(
+        _ server: TokenServer, adds: UnfinishedTokenAdds, ending first: UUID? = nil,
+        as state: HelperRequestState = .finished, at read: CountRead = .beforeCount
+    ) async -> AddCredentialModel {
+        let second = await tokenModel(server.owner, adds: adds)
+        server.nextAdd.value = .refused
+        if let first {
+            if read == .beforeCount { server.end(first, state) } else { server.at(read) { server.end(first, state) } }
+        }
+        await second.addToken()
+        #expect(!server.isArmed, "the change happened at its read")
+        return second
+    }
 
-        failed.update { $0.insert(first) }
-        let again = Task { await b.addToken() }
-        for _ in 0..<2_000 where Fixtures.calls(owner, .addCredential).count < 2 { await Task.yield() }
-        #expect(b.planRefusal == nil)
-        #expect(Fixtures.calls(owner, .addCredential).count == 2, "the failed check gave its slot back")
-        b.cancel()
-        await again.value
+    @Test("an Add token closed while its check runs keeps its slot until that check ends (FR-193)")
+    func tokenClosedMidCheckHoldsItsSlot() async {
+        let server = TokenServer()
+        let adds = UnfinishedTokenAdds()
+        let first = await firstAddClosed(server, adds: adds)
+        let refused = await pressSecond(server, adds: adds)
+        #expect(refused.planRefusal == Self.oneTokenRefusal)
+        #expect(refused.step == .nameIt)
+        #expect(Fixtures.calls(server.owner, .addCredential).count == 1, "the closed pop-up's token is still being checked")
+
+        server.end(first, .failed)
+        let admitted = await pressSecond(server, adds: adds)
+        #expect(admitted.planRefusal == nil)
+        #expect(Fixtures.calls(server.owner, .addCredential).count == 2, "the failed check gave its slot back")
+    }
+
+    @Test("a check that passes while the next Add token counts is counted at every read (FR-193)",
+          arguments: CountRead.allCases)
+    func passedCheckStaysCounted(_ read: CountRead) async {
+        let server = TokenServer()
+        let adds = UnfinishedTokenAdds()
+        let first = await firstAddClosed(server, adds: adds)
+        let second = await pressSecond(server, adds: adds, ending: first, as: .finished, at: read)
+        #expect(second.planRefusal == Self.oneTokenRefusal)
+        #expect(Fixtures.calls(server.owner, .addCredential).count == 1)
+    }
+
+    @Test("a failed check frees its slot for a count that reads it ended, not one that read it running (FR-193)",
+          arguments: [CountRead.beforeCount, .beforeCheckRead, .afterCheckRead])
+    func failedCheckFreesItsSlot(_ read: CountRead) async {
+        let server = TokenServer()
+        let adds = UnfinishedTokenAdds()
+        let first = await firstAddClosed(server, adds: adds)
+        let second = await pressSecond(server, adds: adds, ending: first, as: .failed, at: read)
+        let freed = read != .afterCheckRead
+        #expect((second.planRefusal == nil) == freed)
+        #expect(Fixtures.calls(server.owner, .addCredential).count == (freed ? 2 : 1))
+    }
+
+    @Test("an Add token on its way to the server holds its slot (FR-193)")
+    func addOnItsWayHoldsItsSlot() async {
+        let server = TokenServer()
+        let adds = UnfinishedTokenAdds()
+        let first = await tokenModel(server.owner, adds: adds)
+        let gate = Gate()
+        server.addGate.value = gate
+        let running = Task { await first.addToken() }
+        await gate.reached()
+        server.addGate.value = nil
+        let second = await pressSecond(server, adds: adds)
+        #expect(second.planRefusal == Self.oneTokenRefusal)
+        first.cancel()
+        gate.open()
+        await running.value
+        #expect(Fixtures.calls(server.owner, .addCredential).count == 1)
+    }
+
+    enum LostAnswer: String, Sendable, CaseIterable, CustomTestStringConvertible {
+        case takenStillChecking, takenCheckFailed, takenCheckPassed, neverArrived, refused
+        var testDescription: String { rawValue }
+    }
+
+    @Test("an Add token whose answer was lost is counted by what the server recorded under its key (FR-193)",
+          arguments: LostAnswer.allCases)
+    func lostAnswerKeepsItsSlot(_ lost: LostAnswer) async {
+        let server = TokenServer()
+        let adds = UnfinishedTokenAdds()
+        let id = UUID()
+        let first = await tokenModel(server.owner, id: id, adds: adds)
+        server.nextAdd.value = switch lost {
+        case .neverArrived: .neverArrived
+        case .refused: .refused
+        default: .answerLost
+        }
+        await first.addToken()
+        #expect(first.failure != nil)
+        first.cancel()
+        if lost == .takenCheckFailed { server.end(id, .failed) }
+        if lost == .takenCheckPassed { server.end(id, .finished) }
+
+        let second = await pressSecond(server, adds: adds)
+        let freed = lost == .takenCheckFailed || lost == .neverArrived || lost == .refused
+        #expect((second.planRefusal == nil) == freed)
+        #expect(Fixtures.calls(server.owner, .addCredential).count == (freed ? 2 : 1))
     }
 
     @Test("two Add token presses at once are counted one at a time, so only one takes the last slot (FR-193)")
     func tokenAddsCountedOneAtATime() async {
-        let owner = checkingOwner(failed: Locked([]))
+        let server = TokenServer()
         let adds = UnfinishedTokenAdds()
-        // Reading the plan yields, so that without one-at-a-time both would
-        // count before either is sent.
-        let slowPlan: @MainActor () async -> PlanEntitlements = {
-            for _ in 0..<20 { await Task.yield() }
+        let firstPlan = Gate()
+        let planReads = Locked(0)
+        let plan: @MainActor () async -> PlanEntitlements = {
+            let read = planReads.update { count -> Int in
+                count += 1
+                return count
+            }
+            if read == 1 { await firstPlan.pass() }
             return Self.noSubscription
         }
-        let a = await tokenModel(owner, id: UUID(), adds: adds, planCheck: slowPlan)
-        let b = await tokenModel(owner, id: UUID(), adds: adds, planCheck: slowPlan)
+        let a = await tokenModel(server.owner, adds: adds, planCheck: plan)
+        let b = await tokenModel(server.owner, adds: adds, planCheck: plan)
+        let gate = Gate()
+        server.addGate.value = gate
         let first = Task { await a.addToken() }
+        await firstPlan.reached()
         let second = Task { await b.addToken() }
-        for _ in 0..<2_000 where a.planRefusal == nil && b.planRefusal == nil { await Task.yield() }
-        a.cancel()
-        b.cancel()
-        await first.value
+        for _ in 0..<2_000 where adds.queued == 0 { await Task.yield() }
+        #expect(adds.queued == 1, "the second press waits for the first count")
+        #expect(planReads.value == 1)
+        firstPlan.open()
         await second.value
-        #expect(Fixtures.calls(owner, .addCredential).count == 1)
-        #expect([a.planRefusal, b.planRefusal].compactMap { $0 }.count == 1)
+        #expect(b.planRefusal == Self.oneTokenRefusal)
+        await gate.reached()
+        a.cancel()
+        gate.open()
+        await first.value
+        #expect(a.planRefusal == nil)
+        #expect(Fixtures.calls(server.owner, .addCredential).count == 1)
     }
 
-    @Test("a name edited or a pop-up cancelled while the count is read sends nothing")
-    func tokenEditedDuringCheck() async {
+    @Test("a name, model or ceiling edited, or a pop-up cancelled, while the count is read sends nothing")
+    func tokenEditedDuringCheck() async throws {
         let owner = Fixtures.owner(credentials: Fixtures.credentials())
         let runtime = FakeAppRuntime()
         let box = Locked<AddCredentialModel?>(nil)
@@ -386,6 +612,18 @@ struct PlanFeaturesAppTests {
         #expect(Fixtures.calls(owner, .addCredential).isEmpty, "the edited name holds the token")
 
         model.name = "Team"
+        let offered = model.ceiling
+        edit.value = { $0.ceiling = "0.50" }
+        await model.addToken()
+        #expect(Fixtures.calls(owner, .addCredential).isEmpty, "the ceiling was lowered while the count was read")
+
+        model.ceiling = offered
+        let other = try #require(model.tokenModels.first { $0.id != model.tokenModel }).id
+        edit.value = { $0.tokenModel = other }
+        await model.addToken()
+        #expect(Fixtures.calls(owner, .addCredential).isEmpty, "the model was changed while the count was read")
+
+        model.tokenModel = try #require(model.tokenModels.first).id
         model.token = Self.token
         edit.value = { $0.cancel() }
         await model.addToken()
