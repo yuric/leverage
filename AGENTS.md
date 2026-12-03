@@ -132,7 +132,8 @@ copy a prompt, send it to Ready or save it to Ideas in that project
 records its catalog entry and version (`task.created` version 3) and shows
 an Imaginarium badge on the board. A picture prompt sent while no
 enabled agent has declared `image_tool` waits in Blocked with a Needs you
-item until one does. A gallery task can carry a deploy
+item until one does; only an agent that connects by HTTP calls can
+declare it. A gallery task can carry a deploy
 action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
 local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting

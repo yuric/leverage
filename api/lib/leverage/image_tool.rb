@@ -28,11 +28,13 @@ module Leverage
       Seat.where(workspace_id: workspace_id, enabled: true, removed_at: nil, id: declared).exists?
     end
 
-    # After a seat's declaration: when an enabled seat declared an image
+    # After a seat's declaration, or after the owner turns a seat on: when
+    # the seat is enabled and its stored declaration includes an image
     # tool, every open no_image_tool hold of the workspace closes, caused by
-    # the declaration. Returns the Holds it closed.
-    def release(ctx, seat, capabilities, cause:)
-      return [] unless capabilities.include?(CAPABILITY) && seat.enabled && seat.removed_at.nil?
+    # the declaration or by seat.changed. Returns the Holds it closed.
+    def release(ctx, seat, cause:)
+      return [] unless seat.enabled && seat.removed_at.nil?
+      return [] unless SeatCapability.where(workspace_id: seat.workspace_id, seat_id: seat.id, capability: CAPABILITY).exists?
 
       Hold.where(workspace_id: seat.workspace_id, reason: REASON, closed_at: nil).order(:opened_at, :id).map do |hold|
         Holds.close(ctx, hold: hold, task: Task.find(hold.task_id), cause_id: cause.id)

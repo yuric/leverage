@@ -22,10 +22,12 @@ struct ImageToolNeedsYouTests {
 
         let row = try #require(model.rows.first)
         #expect(row.heading == "Needs an agent with an image tool")
-        #expect(row.body.hasPrefix("“Fix the totals on the invoice page” makes a picture"), "\(row.body)")
+        #expect(row.body == "“Fix the totals on the invoice page” makes a picture, and no agent that is on has an image tool. "
+            + "Agents the app runs and agents connected through MCP can’t say they have one, so connect an agent "
+            + "of your own by HTTP calls that has an image tool. The task goes on when it does.")
         #expect(row.buttons.map(\.action) == [.openAgents, .cancelTask])
         #expect(NeedsYouCopy.needed(for: .noImageTool)
-            == "This closes when an agent with an image tool connects, or the task is cancelled.")
+            == "This closes when an agent with an image tool connects or is turned on, or the task is cancelled.")
     }
 
     @Test("the board and the task log say what the task waits for")

@@ -658,6 +658,7 @@
     "seat_has_not_landed",
     "turns_deliver_off_holding_working_task",
     "turns_deliver_off_with_pending_transition",
+    "enables_seat_with_image_tool",
     "task_content_retained",
     "task_content_deleted",
     "agent_restart_due",

@@ -131,6 +131,42 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
   end
 
+  # An agent that declared an image tool and was then turned off releases
+  # nothing; turning it on again does, as does turning on an agent that
+  # declared while it was off. Turning on an agent without one does not.
+  test "FR-038: turning on an agent that declared an image tool lets a waiting picture prompt go on" do
+    earlier = @scenario.seat(role: "builder")
+    later = @scenario.seat(role: "builder")
+    plain = @scenario.seat(role: "builder")
+    setup = @scenario.workspace.reload.last_seq
+    declare(earlier, [ "image_tool" ])
+    turn(earlier, enabled: false)
+    turn(later, enabled: false)
+    declare(later, [ "image_tool" ])
+    turn(plain, enabled: false)
+    first = add(picture)
+    complete(first, picture)
+    second = add(picture)
+    complete(second, picture)
+    holds = Hold.where(task_id: [ first, second ], reason: "no_image_tool", closed_at: nil).order(:opened_at).to_a
+    assert_equal 2, holds.size, "an agent that is off is not an agent with an image tool"
+
+    turn(plain, enabled: true)
+    assert holds.all? { |hold| hold.reload.closed_at.nil? }, "a turned-on agent without an image tool releases nothing"
+    turn(earlier, enabled: true)
+    assert holds.all? { |hold| hold.reload.closed_at }
+    assert_equal %w[resolved resolved], holds.map { |hold| InboxItem.find_by!(hold_id: hold.id).state }
+
+    turn(earlier, enabled: false)
+    third = add(picture)
+    complete(third, picture)
+    hold = Hold.find_by!(task_id: third, reason: "no_image_tool", closed_at: nil)
+    turn(later, enabled: true)
+    assert hold.reload.closed_at, "an agent that declared while it was off releases the task when it is turned on"
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id, after_seq: setup)
+  end
+
   test "FR-038: a picture prompt goes straight to Ready when an agent has declared an image tool" do
     general = @scenario.seat(role: "general")
     setup = @scenario.workspace.reload.last_seq
@@ -202,6 +238,12 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     call("declare_capabilities", token: @scenario.token_for(seat), key: new_key, body: { "capabilities" => capabilities })
     assert_response :ok
     assert_response_matches_contract
+  end
+
+  def turn(seat, enabled:)
+    call("change_seat", token: @token, key: new_key, ids: { "id" => seat.id }, body: { "enabled" => enabled })
+    assert_response :ok
+    assert_equal "completed", response.parsed_body.fetch("outcome")
   end
 
   def complete(task_id, task = source)

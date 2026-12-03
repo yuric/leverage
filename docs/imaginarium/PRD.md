@@ -144,8 +144,12 @@ the build keeps the answers it made meanwhile, listed after each question.
 - **Picture prompts with no image tool.** Decided: "Hold until one
   connects". The task waits in Blocked with a Needs you item until an
   agent with an image tool connects. Built: the task enters Ready held
-  with `no_image_tool` until an enabled agent declares `image_tool`
-  (FR-038); the tile and sheet still say it needs such an agent.
+  with `no_image_tool` until an enabled agent declares `image_tool`, or
+  the owner turns on one that declared it (FR-038); the tile and sheet
+  still say it needs such an agent. Only an agent that connects on its own
+  by HTTP calls can declare it today: agents the app runs and agents that
+  connect through MCP cannot, so with only those the task waits until the
+  owner connects one or cancels it.
 - **Renaming or deleting the project.** Decided: "Keep today's
   (Recommended)". The server refuses to delete the Imaginarium project's
   content, because nothing creates another one and the gallery could then

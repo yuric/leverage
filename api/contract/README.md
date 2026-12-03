@@ -1304,7 +1304,10 @@ IMPLEMENTATION.md questions 28 and 34).
 - `state_machine.json`: Complete contract from Backlog may open the hold
   and its item; Declare capabilities closes every open `no_image_tool`
   hold of the workspace when an enabled seat declares `image_tool`, and
-  withdraws a live solution job of the resolved item; Cancel closes it.
+  withdraws a live solution job of the resolved item; Change an agent
+  closes them under the new guard `enables_seat_with_image_tool`, when it
+  turns on a seat whose declaration includes `image_tool`; Cancel closes
+  it.
 - `openapi.json`: the new values in the hold reason, Needs you item and
   capability enums; `CapabilitiesRequest` takes up to three capabilities.
 - Migration `AllowImageToolCapability` widens the `seat_capabilities`

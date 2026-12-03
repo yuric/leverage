@@ -429,14 +429,14 @@
       "prd_item": "Needs an agent with an image tool",
       "about": "task",
       "hold_reason": "no_image_tool",
-      "prd_choices": "Open Agents to connect one, or cancel. It closes on its own when an enabled agent declares `image_tool` (FR-038). Other adds a task comment.",
+      "prd_choices": "Open Agents to connect one of your own that works by HTTP calls and declares `image_tool`, or cancel: agents the app runs and agents that connect through MCP cannot declare it. It closes on its own when an enabled agent declares `image_tool`, or when the owner turns on an agent that declared it (FR-038). Other adds a task comment.",
       "choices": [
-        {"choice": "open_agents", "operation_id": null, "when": null, "solution": "Open Agents to connect an agent with an image tool.", "values": []},
+        {"choice": "open_agents", "operation_id": null, "when": null, "solution": "Open Agents to connect an agent of your own, by HTTP calls, with an image tool.", "values": []},
         {"choice": "cancel", "operation_id": "cancel_task", "when": null, "solution": "Cancel the task.", "values": []},
         {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
       "facts": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
-      "closes": "When an enabled seat declares image_tool with POST /v1/seat/capabilities, which closes every open no_image_tool hold of the workspace and resolves its item with no choice (FR-038). Cancel closes it too. Open Agents opens the roster and leaves the item open.",
+      "closes": "When an enabled seat declares image_tool with POST /v1/seat/capabilities, which closes every open no_image_tool hold of the workspace and resolves its item with no choice (FR-038), or when change_seat turns on a seat whose declaration includes image_tool. Only a seat that connects on its own by HTTP can declare image_tool: the runner declares only mention and propose_solutions, and the MCP server sends its own fixed list. Cancel closes it too. Open Agents opens the roster and leaves the item open.",
       "initial_revision": 1,
       "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
     }

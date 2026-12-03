@@ -66,7 +66,8 @@ class NeedsYouTest < Minitest::Test
 
   # FR-038 ("Hold until one connects"): a picture prompt with no image tool
   # waits in Blocked under no_image_tool, which Complete contract opens and a
-  # declaration of image_tool, or Cancel, closes.
+  # declaration of image_tool, turning on a seat that declared it, or Cancel,
+  # closes.
   def test_a_picture_prompt_waits_for_an_image_tool
     hold = registry["hold_reasons"].find { |entry| entry["reason"] == "no_image_tool" }
     refute_nil hold, "no hold reason no_image_tool"
@@ -76,7 +77,7 @@ class NeedsYouTest < Minitest::Test
     assert_includes Leverage::Contract.list("seat_capabilities"), "image_tool"
     rows = Leverage::Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
     assert_equal %w[complete_contract], rows.select { |row| row["holds_opened"].include?("no_image_tool") }.map { |row| row["command"] }.uniq
-    assert_equal %w[cancel declare_capabilities],
+    assert_equal %w[cancel change_seat declare_capabilities],
       rows.select { |row| row["holds_closed"].include?("no_image_tool") }.map { |row| row["command"] }.uniq.sort
   end
 

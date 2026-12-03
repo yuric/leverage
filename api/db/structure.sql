@@ -206,7 +206,7 @@ CREATE TABLE public.chat_messages (
     CONSTRAINT chat_messages_author CHECK ((((author_kind = 'owner'::text) AND (author_seat_id IS NULL)) OR ((author_kind = 'seat'::text) AND (author_seat_id IS NOT NULL)))),
     CONSTRAINT chat_messages_deleted_text CHECK (((text IS NULL) = (deleted_at IS NOT NULL))),
     CONSTRAINT chat_messages_task_request CHECK (((task_requested AND (author_kind = 'owner'::text) AND (num_nonnulls(requested_task_id, request_lapsed_at) <= 1)) OR ((NOT task_requested) AND (num_nonnulls(requested_project_id, requested_task_id, request_lapsed_at) = 0)))),
-    CONSTRAINT chat_messages_trimmed_text CHECK (((char_length(text) >= 1) AND (char_length(text) <= 4000) AND (text !~ '^[[:space:]]|[[:space:]]$'::text)))
+    CONSTRAINT chat_messages_trimmed_text CHECK ((((char_length(text) >= 1) AND (char_length(text) <= 4000)) AND (text !~ '^[[:space:]]|[[:space:]]$'::text)))
 );
 
 

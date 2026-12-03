@@ -2450,16 +2450,25 @@ skeleton's pull request description, as rule AR-004 asks.
       puts the task in Blocked nor opens a Needs you item (FR-144).
     - A seat says it has an image tool by declaring `image_tool` with
       `POST /v1/seat/capabilities`, beside `mention` and
-      `propose_solutions`. The join instructions say so. The bundled MCP
-      server and the reference runner do not declare it, since neither
-      can tell whether its tool makes pictures, so an agent declares it
-      itself; a restarted MCP server's declaration replaces it.
+      `propose_solutions`. The HTTP join instructions say so. Only a seat
+      that connects on its own by HTTP calls can declare it today: the
+      reference runner declares only `mention` and `propose_solutions`,
+      and the MCP server replaces the body of every declaration with its
+      own fixed list, so agents the app runs and agents that connect
+      through MCP never declare it. In a workspace with only those, a
+      picture task waits until the owner connects an agent of their own
+      by HTTP calls with an image tool, or cancels it; the item's words say
+      so. No harness was given an image-tool capability. The question for
+      the owner is whether a harness descriptor or the MCP server should
+      declare it.
     - The hold opens when Complete contract moves a gallery task whose
       entry needs `image_tool` into Ready while no enabled seat that is
       not removed has declared it. It closes, for every such task of the
-      workspace, when an enabled seat declares it. Cancel closes it too.
-      A seat that turns on later with the capability already declared
-      does not close it until it declares again.
+      workspace, when an enabled seat declares it, or when the owner turns
+      on a seat whose declaration already includes it. Cancel closes it
+      too. A declaration is kept after its seat disconnects, so a seat
+      that declared once counts until it is turned off, removed or
+      declares again without it.
     - After the hold closes, any eligible builder may claim the task, also
       one without an image tool: claims are not limited to image-tool
       seats.
