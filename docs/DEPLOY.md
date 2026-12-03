@@ -214,6 +214,10 @@ alternative. The permanent link then serves availability information.
 Preserve build IDs, withdrawals, sequences and release history. Verify
 the anonymous download on both hostnames after rollback.
 
+When a build is promoted or withdrawn, update the supported-versions table
+in [SECURITY.md](../SECURITY.md) in the same change: only the newest
+approved build receives security fixes.
+
 The production bucket has S3 versioning enabled. When rolling back the
 website itself, publish the earlier static files with the current deploy
 script so it preserves both release keys. If a legacy sync overwrites a
@@ -1128,11 +1132,16 @@ Every image the build pulls is named with a digest: the Ruby base image in
 `api/Dockerfile`, which names no separate build frontend, and the
 PostgreSQL image in `compose.yaml`
 ([ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) records
-both). `.github/dependabot.yml` asks Dependabot for a weekly pull request
-that moves either digest or the gems in `api/Gemfile.lock`. Dependabot
-changes neither the digest recorded in ADR 0002 nor `api/.ruby-version`;
-whoever takes such a pull request changes them in it. No such pull request
-has been opened yet, so that Dependabot can read these files is unverified.
+both). `.github/dependabot.yml` asks Dependabot for a weekly, grouped pull
+request per ecosystem: the two image digests, the gems of `api/`,
+`accounts/` and `hosting/`, the base images of `accounts/` and `hosting/`,
+and the Swift packages of `mac/`. Dependabot changes neither the digest
+recorded in ADR 0002 nor `api/.ruby-version`; whoever takes such a pull
+request changes them in it. An update pull request is reviewed like any
+other: the required checks pass, a person reads the diff, and the pull
+request answers AR-004 (name, license, pinned version, why). No such pull
+request has been opened yet for the image, accounts, hosting or Swift
+entries, so that Dependabot can read these files is unverified.
 
 ### Updating the model list
 
