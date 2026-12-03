@@ -470,6 +470,48 @@ class BackupRestoreTest < CommittingTestCase
     assert_equal before, log_figures
   end
 
+  # A dump cannot know what was revoked after it was made: an owner signed
+  # out, an agent removed or given a new token, a helper started again. So
+  # the restore ends every bearer token the dump holds, of every kind, and
+  # no agent the app runs is started again without the owner's Start
+  # (question 47). The log is not touched, so the replay test still passes.
+  test "a restore ends every owner session, seat token and helper token the dump holds, and starts no agent" do
+    walk = Walk.new(seed: 47).run
+    id = walk.workspace_id
+    local = walk.scenario.owner_session
+    hosted = walk.scenario.owner_session
+    hosted.update!(expires_at: 7.days.from_now)
+    seats = Seat.where(workspace_id: id).order(:created_at, :id).to_a
+    assert_operator seats.size, :>=, 2, walk.to_s
+    tokens = seats.to_h { |seat| [ seat.id, Leverage::Tokens.issue(:seat) ] }
+    seats.each { |seat| seat.update!(token_hash: Leverage::Tokens.digest(tokens.fetch(seat.id)), wanted_running: true) }
+    helper_token = Leverage::Tokens.issue(:helper)
+    Helper.where(workspace_id: id).update_all(token_hash: Leverage::Tokens.digest(helper_token))
+    owner_token = walk.scenario.token_for(local)
+    assert Leverage::Tokens.find(owner_token, kind: :owner), "the local session signs in before the dump"
+    walked = events_of(id)
+
+    run = B.run!(folder: @folder, keep: 14)
+    out, = capture_io { B.restore(File.join(@folder, run.file_name), target: target(@scratch), workspace_id: id) }
+
+    assert_match(/workspace #{id}: #{walked.size} events, replay ok, audit ok/, out)
+    on_database(@scratch) do
+      assert_equal without_xact_id(walked), without_xact_id(events_of(id)), "the log is restored as it was"
+      refute Session.exists?(local.id), "a source build's session signed out after the dump is not revived"
+      refute Session.exists?(hosted.id)
+      assert_nil Leverage::Tokens.find(owner_token, kind: :owner)
+      seats.each do |seat|
+        restored = Seat.find(seat.id)
+        assert_nil restored.token_hash, "#{seat.name}: its token ends, as Remove ends it"
+        refute restored.wanted_running, "#{seat.name}: no restored agent starts without the owner's Start"
+        assert_nil Leverage::Tokens.find(tokens.fetch(seat.id), kind: :seat)
+      end
+      assert Helper.exists?(workspace_id: id)
+      assert_nil Leverage::Tokens.find(helper_token, kind: :helper), "the app issues the helper a new token at its start"
+      assert_empty Leverage::Replay.diff(id)
+    end
+  end
+
   test "a restore over a restored log needs --replace, and with it replaces the log" do
     walk = Walk.new(seed: 32).run
     task = Task.where(workspace_id: walk.workspace_id).first

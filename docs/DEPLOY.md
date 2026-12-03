@@ -1053,31 +1053,47 @@ installation of the app, and the suffix line against the app's own
 function for two paths. The restore lines have not been run against an
 owner's installation; the drill runs the repository's form.
 
-**Afterwards, the owner** opens the app, which issues the helper a new
-token. In Credentials the owner runs Verify all and chooses Sign in again
-for any login that needs it. A provider token missing from this Mac needs
-to be removed and added again. Leverage tokens issued after the dump no
-longer match, and the log holds nothing written after the dump. The app
-finds by itself that the Needs you cursor it keeps
+**A restore ends every Leverage token in the dump.** A dump holds every
+owner session, agent token and helper token as it was, and nothing in it
+tells which were ended after it was made: an owner who signed out, an agent
+removed or given a new token, a helper started again. So `bin/restore`
+ends them all in the new database, before the replay test (question 47 in
+[IMPLEMENTATION.md](IMPLEMENTATION.md#questions-for-the-owner)): it
+deletes every owner session, as Sign out does, in a public build and a
+source build alike; it clears every agent's token, as Remove does, and
+marks no agent as wanted running; and it gives the helper a token nobody
+holds. None of this writes an event, and none of these columns is rebuilt
+from the log, so the log is restored as it was and replays. The owner's
+binding to a hosted account is kept with the owner, not in a session.
+
+**Afterwards, the owner** opens the app and signs in again, with the
+workspace's password in a source build or through the hosted sign-in in a
+public build. The app issues the helper a new token. No agent is started
+by itself: in Agents, the owner starts each agent the app runs that should
+run again. An agent that connects on its own has no token: the owner
+removes it and connects it again, which gives it a new landing prompt. An
+agent removed after the dump is in the roster again, with no token, and
+nothing starts it; the owner removes it again. An agent connected after
+the dump is not in the roster and has to be connected again. In
+Credentials the owner runs Verify all and chooses Sign in again for any
+login that needs it. A provider token missing from this Mac needs to be
+removed and added again. The log holds nothing written after the dump.
+The app finds by itself that the Needs you cursor it keeps
 (`<support folder>/inbox-cursor`) is of the log before the restore, starts
 it again, and announces every open item once more. The health line's last
 backup time, and which dumps pruning may delete, come from the restored
 database's `backup_runs`: they know only the dumps made before the dump
 that was restored, so dumps made after it are kept until removed by hand.
 
-**A restore brings removed agents back. This is a known gap.** A dump
-holds every agent's row as it was: not removed, with the hash of the token
-it then had, and marked as wanted running if it was running. So an agent
-removed after the dump is in the roster again. The token it had is accepted
-again from the moment the API runs; for an agent that connected on its
-own, that is the token inside the landing prompt it was given. And an
-agent the app runs is started again without a click: the app starts the
-helper when the owner signs in, and a new helper's token queues a start
-for every agent marked as wanted running, on the owner's login or API
-token. Nothing in the product ends a token or cancels those starts while
-the API is stopped. Before a restore over a database in use, list the
-agents removed since the dump (the dump's file name carries its UTC time)
-and keep their IDs:
+**A restore with an earlier image ends fewer tokens.** The `bin/restore`
+of an image built before this change, as in
+[Rolling back](#rolling-back), deletes only the sessions that have an
+expiry, which are a public build's, and keeps every agent's token and
+start. Then an agent removed after the dump has its token accepted again
+from the moment the API runs, and an agent the app runs that was marked as
+wanted running is started again when the owner signs in. Before such a
+restore over a database in use, list the agents removed since the dump
+(the dump's file name carries its UTC time) and keep their IDs:
 
 ```bash
 dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SELECT id, name, removed_at FROM seats WHERE removed_at IS NOT NULL ORDER BY removed_at"'
@@ -1102,34 +1118,22 @@ After the restore, and before the app is opened:
 
   It must print the agent's name and `completed`. This was run in a
   container against a seeded log, which replayed afterwards; it has never
-  been run on an installation.
+  been run on an installation. Then end the owner sessions without an
+  expiry, which a source build's sign-in makes and the earlier restore
+  keeps; the owner signs in again with the workspace's password:
+
+  ```bash
+  dc run --rm --no-deps backup bin/rails runner 'puts Session.where(expires_at: nil).delete_all'
+  ```
+
+  Sign out deletes the same rows the same way, and writes no event. The
+  line was run in a container, on a database that held no such session;
+  it has never been run on an installation.
 - **A public build.** That console call has not been tried on a public
   build, whose commands also need the hosted workspace's lease, and no
-  other way exists: the gap is open. Keep every agent's own client
-  stopped, open the app, and remove those agents in the roster at once.
-  An agent the app runs may have been started by then.
-
-An agent connected after the dump is not in the roster and has to be
-connected again.
-
-**A restore can bring a signed-out owner session back. This is a known
-gap of source builds.** `bin/restore` deletes the restored sessions that
-have an expiry, which are a public build's. A source build's owner session
-has none, so one that was in the dump and was signed out afterwards signs
-in again once the API runs, for whoever still holds its token. After the
-restore and before a source build is opened, with only `db` running, end
-every such session; the owner then signs in again with the workspace's
-password:
-
-```bash
-dc run --rm --no-deps backup bin/rails runner 'puts Session.where(expires_at: nil).delete_all'
-```
-
-Sign out deletes the same rows the same way, and writes no event. Do not
-run this for a public build: there the rows without an expiry bind the
-workspace to its owner, and none of them signs anyone in. The line was run
-in a container, on a database that held no such session; it has never been
-run on an installation.
+  other way exists. Keep every agent's own client stopped, open the app,
+  and remove those agents in the roster at once. An agent the app runs may
+  have been started by then.
 
 **What a restore does to the credentials saved on this Mac.** A dump holds
 no provider secret, so a credential the restored database lists works only
@@ -1940,7 +1944,8 @@ Sparkle's two questions in `v0.1.0-beta.2` and `v0.1.0-beta.3`, which were
 read from those tags' code, not seen.
 
 **Known gaps, not built.** The app offers no roll back and no restore. A
-restore brings back agents removed after the dump, with their tokens and
+restore with an image built before `bin/restore` ended every token in the
+dump brings back agents removed after the dump, with their tokens and
 their starts, and a source build's signed-out owner sessions; nothing in
 the product closes either before the API serves, and for a public build
 nothing outside it does. A source build checks no schema before it

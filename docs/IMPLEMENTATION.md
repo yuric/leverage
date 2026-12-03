@@ -2908,6 +2908,22 @@ skeleton's pull request description, as rule AR-004 asks.
       rules](PRD.md#shipped-rules)): today a Claude login and a working
       Claude API token complete the step, although no agent on either may
       review the other's work.
+47. **What a restore does to the bearer tokens in the dump.** A dump holds
+    every owner session, agent token and helper token as they were, and
+    cannot know which were ended after it: a restore brought back the token
+    of an agent removed since (tracker O20) and a source build's owner
+    session signed out since, and the app then started every agent that
+    had been running (O23). Chosen, as the reversible answer: `bin/restore`
+    ends them all in the restored database. Every owner session is deleted,
+    as Sign out deletes one, so the owner signs in again; every agent's
+    token is cleared and no agent is wanted running, so an agent that
+    connects on its own is removed and connected again, and an agent the
+    app runs waits for the owner's Start; the helper's token is replaced,
+    and the app issues it a new one at its start. No event is written and
+    the log replays as before ([Restoring](DEPLOY.md#restoring)). The
+    alternative is to keep what the dump holds and have the maintainer end
+    the revoked ones by hand, as DEPLOY.md said before; no narrower rule is
+    safe, because nothing in the dump tells which tokens were revoked later.
 
 ## Waiting for the owner
 
