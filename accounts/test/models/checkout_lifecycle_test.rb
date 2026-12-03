@@ -34,6 +34,20 @@ class CheckoutLifecycleTest < ActiveSupport::TestCase
     assert_equal [request.idempotency_key], sessions.sent.map(&:first).uniq
   end
 
+  test "an ended paid Checkout permits one new purchase and reopens it on retry" do
+    old = CheckoutAttempt.create!(user: @user, livemode: false, plan: "plus", stripe_session_id: "cs_old", status: "complete")
+    sessions = stripe_sessions
+    stub_stripe(:get, "/checkout/sessions/cs_old", checkout_object("cs_old", status: "complete", subscription: "sub_test_1"))
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(status: "canceled"))
+
+    opened = Billing::Checkout.open(@user, "pro")
+    assert_equal "pro", opened.plan
+    assert_equal opened, Billing::Checkout.open(@user, "pro")
+    assert_equal ["cs_test_1"], sessions.created.keys
+    assert_equal "complete", old.reload.status
+    assert_equal "canceled", Subscription.for(@user).status
+  end
+
   test "a create for another customer keeps the request pending and never returns their page" do
     stub_stripe(:post, "/checkout/sessions", checkout_object("cs_foreign").merge(customer: "cus_elsewhere"))
     assert_raises(Billing::Checkout::Busy) { Billing::Checkout.open(@user, "plus") }

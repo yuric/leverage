@@ -246,6 +246,8 @@ class FailureAlarmsTest(unittest.TestCase):
     # it. A new event fails test_every_logged_event_is_counted_or_excused
     # until it is added to one of the two lists.
     NOT_ALARMED = {
+        "live_count_late": "the admin list's bounded optional count missed its deadline; the row shows a dash",
+        "live_count_failed": "one optional list count is unavailable; the row shows a dash and its Apps link still works",
         "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
