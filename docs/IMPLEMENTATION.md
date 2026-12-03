@@ -363,6 +363,23 @@ owner's delegated judge, ruled on each on 2026-12-02, open to override,
 and the texts below say what the pull request now does. The places cited
 are those of that pull request.
 
+The spike found defects that the pull request from
+`fix/hosted-apps-spike-defects` fixes, each with a test: the organization
+stack's rule used `Fn::Join`, which a `Rules` section refuses; the network
+stack's `FirewallConfig` set the default and rolled the stack back; the
+grant script failed on Aurora PostgreSQL 17 until the administrator grants
+itself each login and leaves `NOSUPERUSER` and `NOREPLICATION` out of
+`ALTER ROLE`; a migration with no readable answer counted as done; the
+database URL's `sslmode=require` failed every node-postgres connection, so
+it is now `sslmode=no-verify` (question 32); app names now skip HA-26's
+reserved names; and `check-guardrails.sh` now checks the budget against the
+alarms stack's `MonthlyBudget`. Still to do before a web app with a
+database can deploy: the events front that the Mac generates
+(`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`) answers a
+migrate event with an empty body, which now fails the deploy; it must
+answer `{"leverage": "migrate", "status": 200}` when the migrations are
+done ([the hosting API](hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+
 1. **Cost has no ceiling.** Closed as built, with the egress worst case
    stated, not bounded. The owner's decision of 2026-12-03, "Stop new apps
    only", replaces the stop described here: live apps will keep serving
@@ -2387,6 +2404,16 @@ skeleton's pull request description, as rule AR-004 asks.
       Separate test commits (C5 carry-forward 10) were not made for
       `12aa29b3`. History is not rewritten, and the failing-before
       evidence is in the C5 report.
+32. **The TLS check of an app's database connection.** The spike found
+    that node-postgres, the usual driver of the npm web apps, fails every
+    connection with `sslmode=require`, because it then checks the
+    certificate against Node's store, which lacks the RDS authority.
+    Chosen, the smallest change: the hosting service now hands apps
+    `sslmode=no-verify`, TLS without a certificate check, which is what
+    libpq's `require` already meant in the design. The alternative, a
+    full check, needs the RDS certificate bundle in the generated
+    Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
+    change the spike did not test. Keep it, or ask for the full check.
 
 ## Waiting for the owner
 

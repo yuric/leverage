@@ -86,7 +86,13 @@ fixed, so the roles stack can name them before they exist.
    ([ADR 0030's second amendment][amendment-domain]). Request a DNS-validated ACM certificate
    for `*.ageoflever.com` in us-east-1. Where its hosted zone and the
    records already in that domain are managed is not decided here: settle
-   it before this step, so that no existing record is overwritten.
+   it before this step, so that no existing record is overwritten. List
+   the names already in the live `ageoflever.com` zone: an app name is the
+   short name, a hyphen and four letters and digits, and the hosting
+   service knows only HA-26's reserved names, so a record whose name has
+   that form must be removed, or the name added to
+   `Hosting::Ids::RESERVED_NAMES` (`hosting/lib/hosting/ids.rb`), before
+   the first app.
 6. Have the IAM administrator deploy the roles stack with
    `ReceiptKeyArns` empty.
 7. Deploy the network stack with `ClusterNames` at its placeholder, then
@@ -169,7 +175,10 @@ also allow names that do not exist, which are still sent to the public
 resolvers and so carry data out; exact names allow nothing else. The cost
 is step 8 after any change of the cluster's endpoints. The allow rule
 trusts the CNAME chain behind an allowed name, and every other name gets
-an empty answer. The firewall fails closed.
+an empty answer. The firewall fails closed: `FirewallFailOpen` is
+`DISABLED` by default, and no resource sets it, because CloudFormation
+refuses a `FirewallConfig` that sets the default and the stack rolls back
+(the spike). `check-guardrails.sh` checks it.
 
 ## Design choices the ADR leaves open
 
@@ -257,7 +266,20 @@ an empty answer. The firewall fails closed.
   `/leverage/hosting/router`, so the figures query skips lines that are
   not the router's JSON.
 - The cluster's parameter group also sets `rds.force_ssl`, since the
-  apps' database URL uses `sslmode=require`.
+  apps connect with TLS (`sslmode=no-verify` in their database URL, see
+  [the hosting API](../../docs/hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+- The grant script grants the administrator each login, `GRANT <login> TO
+  CURRENT_USER WITH INHERIT TRUE, SET TRUE`, before it creates or drops
+  the login's database: on PostgreSQL 16 and later a role that is not a
+  superuser may make a database another role owns only if it may `SET
+  ROLE` to it, and drop it only if it inherits the owner's rights. Its
+  `ALTER ROLE` of an existing login leaves out `NOSUPERUSER` and
+  `NOREPLICATION`, which the administrator may not name (the spike, item
+  4); the login never had either.
+- The Lambda Web Adapter hands the invoker only the body of the app's
+  answer to a pass-through event, not its status (the spike). The migrate
+  step therefore needs the body `{"leverage": "migrate", "status": 200}`,
+  and any other answer, an empty one included, fails the deploy.
 - The deploy and teardown workers retry twice on an asynchronous failure.
 - The service stack grants each function URL's callers both
   `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` through a function
@@ -272,7 +294,8 @@ stop unless the profile is in that account.
   gateways, endpoints and any route but the local one, the security
   groups' rules, the DNS Firewall's association, rules and fail-closed
   setting, the cluster's capacity (at most 2 ACU), Data API, roles and
-  extensions, the monthly budget of at most 50 USD, the router's and the
+  extensions, a monthly budget equal to the alarms stack's
+  `MonthlyBudget` parameter, the router's and the
   control API's reserved concurrency, the control role's lack of database
   and app rights, the site unpacker role's actions, the receipt keys'
   spec, state, signing deny, `leverage:key-id` tag and alias, and the app
@@ -286,6 +309,12 @@ stop unless the profile is in that account.
 
 Both find the receipt keys through the receipt key stacks' exports,
 `LeverageHostingReceiptKeyNArn`, not through the aliases.
+
+`test_check_guardrails.py` runs `check-guardrails.sh` against a stand-in
+`aws`, and `test_templates.py` checks the templates for what CloudFormation
+refuses at deploy and cfn-lint misses: a function a `Rules` section does
+not accept, and a `FirewallConfig` that sets the default. CI runs both in
+the hosting job.
 
 ## Budget stop
 
@@ -310,8 +339,6 @@ percent of the budget:
 - `alarms.yaml`: the percentage thresholds, the subscription of the stop
   topic, the `leverage-hosting-budget-stopped` and `-stop-errors` alarms and
   their descriptions, and the `MonthlyBudget` description;
-- `check-guardrails.sh`, whose budget check still requires at most $50 and so
-  fails against the $800 budget;
 - spike item 17 and the Costs paragraph below;
 - ADR 0030's text on the budget stop and
   [IMPLEMENTATION.md](../../docs/IMPLEMENTATION.md#in-flight), gate 1.
@@ -452,9 +479,6 @@ not a maximum.
 - That `ruby3.4` is an available Lambda runtime for arm64 when deployed,
   and that the zip's gems, among them `bigdecimal`'s native extension,
   load on it when built for arm64 Linux.
-- What the Lambda Web Adapter returns to the invoker for a pass-through
-  event: the hosting service fails the migrate step on a function error
-  or a non-2xx status, and treats an answer with no status as done.
 - That the figures' Logs Insights query accepts
   `by app, datefloor(@timestamp, 1d) as day`, and that its rows' times
   read as UTC.

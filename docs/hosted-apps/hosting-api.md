@@ -222,7 +222,8 @@ Request:
 - `catalog_entry` may be null. `short_name` matches
   `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$`; the app's name is it, a
   hyphen and four random characters of `[a-z0-9]` (HA-26), or `app` and
-  the four characters when `catalog_entry` is null. `id` is at most 128
+  the four characters when `catalog_entry` is null. It is never one of
+  HA-26's reserved names. `id` is at most 128
   characters and `version` a positive integer; the admin page shows both.
 - `manifest.stack` is `web_app` or `static_site`. For `web_app`, `port` is
   an integer from 1024 to 65535, `health_check_path` starts with `/` and
@@ -361,7 +362,7 @@ reports to the server at least every 30 seconds.
   | `image_invalid` | The image is not a `linux/arm64` image Lambda accepts, or a static site's image has no `/site/` folder or is over a [static site's caps](#static-site-caps) | `push_failed` |
   | `database_failed` | The database or login could not be made | `hosting_unreachable` |
   | `function_failed` | The function or its version could not be made | `hosting_unreachable` |
-  | `migration_failed` | The migrate event did not answer 2xx | `health_check_failed` |
+  | `migration_failed` | The migrate event's answer was not the app's [migrated answer](#events-the-hosting-service-sends-an-app) | `health_check_failed` |
   | `health_check_failed` | The health check did not answer 2xx within 120 seconds | `health_check_failed` |
   | `superseded` | A newer grant for the app was issued | none: the newer grant's deploy is the one that counts |
   | `account_locked` | The account was locked while the deploy ran | `hosting_unreachable` |
@@ -1024,14 +1025,27 @@ event as the JSON body (FR-171, HA-2). The hosting service sends two:
 
 | Event | Body | When | The app must |
 | --- | --- | --- | --- |
-| Migrate | `{"leverage": "migrate"}` | Once per deploy, to the new version before its health check | Run its migrations and answer 2xx when they are done, non-2xx if they fail |
+| Migrate | `{"leverage": "migrate"}` | Once per deploy, to the new version before its health check | Run its migrations and, when they are done, answer with the body `{"leverage": "migrate", "status": 200}` |
 | Warm | `{"leverage": "warm"}` | Once a week, to the live version | Answer 2xx without touching the database |
+
+The adapter hands the hosting service only the body of the app's answer
+to a pass-through event, not its status (measured in the spike): an empty
+body arrives as `null` whatever the status. So the migrate step counts the
+migrations as done only on the body `{"leverage": "migrate", "status":
+200}`, exactly, or an answer in the function URL response format with a
+2xx status and that body. Any other answer, an empty or unreadable one
+included, fails the deploy with `migration_failed`.
 
 The hosting service sets the function's environment: `PORT` and
 `AWS_LWA_PORT` to the manifest's port, `AWS_LWA_READINESS_CHECK_PATH` to
 its health check path, `AWS_LWA_PASS_THROUGH_PATH` to `/events`, and, for
 an app with a database, `DATABASE_URL` as
-`postgres://app_<app_id>:<password>@<cluster endpoint>:5432/app_<app_id>?sslmode=require`.
+`postgres://app_<app_id>:<password>@<cluster endpoint>:5432/app_<app_id>?sslmode=no-verify`.
+The cluster refuses a connection without TLS. `sslmode=no-verify` is
+node-postgres's spelling of libpq's `sslmode=require`, TLS without a check
+of the server's certificate. node-postgres reads `sslmode=require` as a
+full check against Node's own certificate store, which lacks the RDS
+authority, so with it every connection failed (the spike, `pg` 8.13.1).
 A static site's image holds its files under `/site/`; the hosting service
 copies them from the image and serves them, `index.html` for a path
 ending in `/`.
