@@ -95,6 +95,7 @@ final class AddCredentialModel {
     @ObservationIgnored private var cancelled = false
     @ObservationIgnored private(set) var currentLoginID: UUID?
     @ObservationIgnored private var currentLoginCheck: UUID?
+    private var followingAdoptedLogin = false
     @ObservationIgnored private var retryLoginID: UUID?
     @ObservationIgnored private var replacementID: UUID?
     @ObservationIgnored private var pendingTokenCheck: UUID?
@@ -231,15 +232,17 @@ final class AddCredentialModel {
         provider != nil && !isToken && !trimmedName.isEmpty && canStartChecks
     }
 
-    var canResumeLogin: Bool { canRetry && !isToken && currentLoginCheck != nil }
+    var canResumeLogin: Bool { !isWorking && canRetry && !isToken && currentLoginCheck != nil }
 
     var canAddToken: Bool {
         isToken && !trimmedName.isEmpty && !trimmedToken.isEmpty && tokenSettingsAreValid && canStartChecks
     }
 
-    /// A failed try is showing, and nothing is running.
+    /// A failed check can be retried. An adopted live login may also be explicitly replaced.
     var canRetry: Bool {
-        step == .checking && failure != nil && !isWorking && (!isToken || !trimmedToken.isEmpty)
+        guard step == .checking else { return false }
+        if isWorking { return followingAdoptedLogin && !isInstalling && currentLoginCheck != nil }
+        return failure != nil && (!isToken || !trimmedToken.isEmpty)
     }
 
     var installNote: String? {
@@ -276,7 +279,12 @@ final class AddCredentialModel {
     /// Sign in for a login: Add credential, then follow the helper's checks.
     /// Returns when the checks ended, failed, or were cancelled.
     func signIn() async {
-        guard canStartChecks, !isToken, let provider else { return }
+        guard canStartChecks, !isToken else { return }
+        await submitLogin()
+    }
+
+    private func submitLogin() async {
+        guard let provider else { return }
         let typed = trimmedName
         guard !typed.isEmpty else {
             nameLine = CredentialsCopy.nameRequired.text
@@ -343,6 +351,7 @@ final class AddCredentialModel {
         let task = Task { await self.runChecks(request) }
         checkTask = task
         await task.value
+        guard checkTask == task else { return }
         checkTask = nil
         isWorking = false
     }
@@ -387,6 +396,7 @@ final class AddCredentialModel {
                         // The helper journals this before trying to deliver it.
                         try? await helper.send(.forget(credentialID: retired))
                     }
+                    followingAdoptedLogin = result.credentialID != request.credentialID
                     currentLoginID = result.credentialID
                     currentLoginCheck = requestID
                     retryLoginID = nil
@@ -480,6 +490,7 @@ final class AddCredentialModel {
                 returnToName(CredentialsCopy.setupEnded.text)
                 return
             }
+            followingAdoptedLogin = true
             name = matching.name
             currentLoginID = matching.id
             currentLoginCheck = matching.state.ongoing ? matching.helperRequestID : nil
@@ -497,11 +508,12 @@ final class AddCredentialModel {
         guard !cancelled, !Task.isCancelled else { return }
         pick(login.provider)
         guard selection?.provider == login.provider else { return }
+        followingAdoptedLogin = true
         name = login.name
         currentLoginID = login.id
         currentLoginCheck = login.state.ongoing ? login.helperRequestID : nil
         if retryImmediately {
-            await retry()
+            await replaceLogin()
         } else if currentLoginCheck != nil {
             await signIn()
         } else {
@@ -511,16 +523,23 @@ final class AddCredentialModel {
     }
 
     func retry() async {
+        guard canRetry else { return }
         if isToken {
             await addToken()
         } else {
-            if let currentLoginID, retryLoginID == nil {
-                retryLoginID = currentLoginID
-                replacementID = UUID()
-                currentLoginCheck = nil
-            }
-            await signIn()
+            await replaceLogin()
         }
+    }
+
+    private func replaceLogin() async {
+        checkTask?.cancel()
+        followingAdoptedLogin = false
+        if let currentLoginID, retryLoginID == nil {
+            retryLoginID = currentLoginID
+            replacementID = UUID()
+            currentLoginCheck = nil
+        }
+        await submitLogin()
     }
 
     /// Takes in what the helper has reported so far.

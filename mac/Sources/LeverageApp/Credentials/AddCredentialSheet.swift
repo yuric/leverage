@@ -245,10 +245,16 @@ struct AddCredentialForm: View {
             case .checking where model.canRetry:
                 if model.canResumeLogin {
                     Button(CredentialsCopy.resume.text) { Task { await model.signIn() } }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
                 }
-                Button(CredentialsCopy.retry.text) { Task { await model.retry() } }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .keyboardShortcut(.defaultAction)
+                if model.isWorking || model.canResumeLogin {
+                    Button(CredentialsCopy.retry.text) { Task { await model.retry() } }
+                } else {
+                    Button(CredentialsCopy.retry.text) { Task { await model.retry() } }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                }
             case .pickProvider, .checking, .done:
                 EmptyView()
             }

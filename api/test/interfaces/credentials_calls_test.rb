@@ -14,6 +14,21 @@ class CredentialsCallsTest < ActionDispatch::IntegrationTest
     @stand_in = T::StandIn.new
   end
 
+  test "Add refuses a verified login's name with surrounding whitespace without starting checks" do
+    verified = @scenario.credential(provider: "codex", name: "Made-up work")
+    body = { "credential_id" => @credential_id, "kind" => "login", "provider" => "codex", "name" => "\tMade-up work ",
+      "masked_label" => nil, "model" => nil, "effort" => nil, "strength_rank" => nil }
+    assert_request_matches_contract("POST", path(""), body)
+    assert_no_difference [ "Credential.count", "HelperRequest.count", "Event.count" ] do
+      post path(""), params: body, as: :json,
+        headers: { "Authorization" => "Bearer #{@owner_token}", "Idempotency-Key" => "duplicate-verified" }
+      assert_response :conflict
+      assert_response_matches_contract
+      assert_equal "duplicate_name", response.parsed_body.dig("refusal", "code")
+    end
+    assert_equal "Made-up work", verified.reload.name
+  end
+
   test "rename forwards the path id and name and renders completed and duplicate name outcomes" do
     body = { "name" => "Renamed account" }
     assert_command("/#{@credential_id}/rename", "rename_credential", body: body,

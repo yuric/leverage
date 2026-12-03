@@ -487,6 +487,7 @@ struct AddCredentialModelTests {
         await start(first, .claude, name: "Example")
         let initialCheck = Task { await first.signIn() }
         #expect(await ShellFixtures.eventually { first.installAsk != nil })
+        #expect(!first.canRetry)
         first.cancel()
         await initialCheck.value
 
@@ -497,6 +498,7 @@ struct AddCredentialModelTests {
         await reopened.load()
         let resumedCheck = Task { await reopened.resume(login) }
         #expect(await ShellFixtures.eventually { reopened.installAsk == first.installAsk })
+        #expect(reopened.canRetry)
         let finished = passing()
         owner.script { $0.helperRequest = { _, _, _ in finished } }
         await resumedCheck.value
