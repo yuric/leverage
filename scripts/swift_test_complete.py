@@ -10,7 +10,11 @@ summary. `swift test` then exits 0 too. This wrapper runs `swift test`
 with the arguments it is given, echoing its output, then lists the tests
 of the same build with `swift test list --skip-build`, and fails unless
 the run printed Swift Testing's final summary and that summary counts
-every listed test that the run's --filter and --skip select.
+every listed test. With --filter or --skip the count is bounded instead:
+Swift Testing also matches those patterns against a test's source file,
+which the list does not show, so the run must count at least the listed
+tests whose names the filters select and the skips leave, and at most
+those the skips leave.
 
 Usage, from the package folder:
     python3 -I ../scripts/swift_test_complete.py [swift test arguments]
@@ -62,19 +66,30 @@ def split_arguments(arguments):
     return shared, filters, skips
 
 
-def selected(listed, filters, skips):
-    """The listed test IDs that the run's filters and skips select, as
-    `swift test` selects them: any filter matches, no skip matches."""
-    chosen = [test for test in listed if not filters or any(re.search(f, test) for f in filters)]
-    return [test for test in chosen if not any(re.search(s, test) for s in skips)]
+def expected_range(listed, filters, skips):
+    """How many tests the run should count, as (least, most).
+
+    A test whose ID a skip matches never runs. A test whose ID a filter
+    matches runs unless a skip removes it, and a skip can remove one
+    through its source file's name alone, so with a skip the least is 0.
+    A test whose ID no filter matches can still run, through its file's
+    name, so the most counts every test no skip matches.
+    """
+    def matches(patterns, test):
+        return any(re.search(pattern, test) for pattern in patterns)
+    unskipped = [test for test in listed if not matches(skips, test)]
+    if skips:
+        return 0, len(unskipped)
+    return len([test for test in listed if not filters or matches(filters, test)]), len(listed)
 
 
 def judge(output, exit_code, expected):
     """Returns (status, message) for a finished run.
 
     output: what the run printed; exit_code: its status; expected: how
-    many tests it should have run.
+    many tests it should have run, as (least, most).
     """
+    least, most = expected
     if exit_code != 0:
         return exit_code, f"swift test failed with status {exit_code}."
     lines = output.splitlines()
@@ -83,15 +98,19 @@ def judge(output, exit_code, expected):
     if not summaries:
         last = f" The last test that started: {started[-1]}." if started else ""
         return 1, ("swift test exited 0 without Swift Testing's final summary: the test process "
-                   f"ended before the run finished, {expected} tests listed.{last}")
+                   f"ended before the run finished, {describe(least, most)} listed for this run.{last}")
     count, outcome = int(summaries[-1].group(1)), summaries[-1].group(2)
     if outcome != "passed":
         return 1, "swift test exited 0, but its summary says the run failed."
     xctests = max((int(match.group(1)) for match in map(XCTEST.search, lines) if match), default=0)
     ran = count + xctests
-    if ran != expected:
-        return 1, f"swift test ran {ran} tests, but {expected} are listed for this run."
-    return 0, f"swift test ran all {expected} listed tests."
+    if not least <= ran <= most:
+        return 1, f"swift test ran {ran} tests, but {describe(least, most)} listed for this run."
+    return 0, f"swift test ran {ran} tests, {describe(least, most)} listed for this run."
+
+
+def describe(least, most):
+    return f"{least} tests are" if least == most else f"from {least} to {most} tests are"
 
 
 def run_tests(swift, arguments):
@@ -126,7 +145,7 @@ def main(arguments):
     if listed is None:
         print("swift_test_complete: the tests could not be listed.", file=sys.stderr)
         return 2
-    status, message = judge(output, exit_code, len(selected(listed, filters, skips)))
+    status, message = judge(output, exit_code, expected_range(listed, filters, skips))
     print(f"swift_test_complete: {message}", file=sys.stderr)
     return status
 

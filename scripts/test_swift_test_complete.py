@@ -82,14 +82,14 @@ class SampleOutputTests(unittest.TestCase):
         code, out, err = wrapper.run("complete.txt", "--no-parallel")
         self.assertEqual(code, 0, err)
         self.assertEqual(out, (SAMPLES / "complete.txt").read_text(encoding="utf-8"))
-        self.assertIn("ran all 3 listed tests", err)
+        self.assertIn("ran 3 tests, 3 tests are listed for this run", err)
 
     def test_a_run_that_exits_0_before_its_summary_fails(self):
         wrapper = WrapperRun(self)
         code, _, err = wrapper.run("truncated.txt", "--no-parallel")
         self.assertEqual(code, 1)
         self.assertIn("without Swift Testing's final summary", err)
-        self.assertIn("3 tests listed", err)
+        self.assertIn("3 tests are listed for this run", err)
         self.assertIn('"a clock rings after a while"', err)
 
     def test_a_failed_run_keeps_its_own_status_and_lists_nothing(self):
@@ -111,7 +111,7 @@ class SampleOutputTests(unittest.TestCase):
         listed = (SAMPLES / "list.txt").read_text(encoding="utf-8").split() + ["MadeUpTests.QuitTests/waits()"]
         code, _, err = wrapper.run("complete.txt", listed=listed)
         self.assertEqual(code, 1)
-        self.assertIn("ran 3 tests, but 4 are listed", err)
+        self.assertIn("ran 3 tests, but 4 tests are listed", err)
 
     def test_tests_that_cannot_be_listed_fail(self):
         wrapper = WrapperRun(self)
@@ -135,25 +135,37 @@ class SampleOutputTests(unittest.TestCase):
 
 class SelectionTests(unittest.TestCase):
     listed = ["App.LiveTests/a()", "App.AppUpdateInstallerTests/b()", "App.SidebarUpdateTests/c()",
-              "App.OtherTests/d()"]
+              "App.RuntimeFakesTests/d()"]
+    passed = "✔ Test run with {} tests in 4 suites passed after 0.010 seconds.\n"
 
-    def test_any_filter_selects_and_any_skip_removes(self):
-        self.assertEqual(len(swift_test_complete.selected(self.listed, [], [])), 4)
-        self.assertEqual(swift_test_complete.selected(
-            self.listed, ["LiveTests|AppUpdateInstallerTests|SidebarUpdateTests"], []),
-            self.listed[:3])
-        self.assertEqual(swift_test_complete.selected(self.listed, ["LiveTests", "OtherTests"], ["Other"]),
-                         ["App.LiveTests/a()"])
+    def test_without_filters_every_listed_test_runs(self):
+        self.assertEqual(swift_test_complete.expected_range(self.listed, [], []), (4, 4))
+
+    def test_a_filter_also_matches_a_source_file_so_more_may_run(self):
+        # Swift Testing matches "LiveTests" against RuntimeFakesTests too when
+        # that suite is in LiveTests.swift; the list shows no file.
+        filters = ["LiveTests|AppUpdateInstallerTests|SidebarUpdateTests"]
+        self.assertEqual(swift_test_complete.expected_range(self.listed, filters, []), (3, 4))
+        self.assertEqual(swift_test_complete.judge(self.passed.format(4), 0, (3, 4))[0], 0)
+        self.assertEqual(swift_test_complete.judge(self.passed.format(3), 0, (3, 4))[0], 0)
+        status, message = swift_test_complete.judge(self.passed.format(2), 0, (3, 4))
+        self.assertEqual(status, 1)
+        self.assertIn("ran 2 tests, but from 3 to 4 tests are listed", message)
+
+    def test_a_skip_removes_what_its_id_matches_and_may_remove_more(self):
+        self.assertEqual(swift_test_complete.expected_range(self.listed, ["Tests"], ["RuntimeFakes"]), (0, 3))
+        self.assertEqual(swift_test_complete.judge(self.passed.format(4), 0, (0, 3))[0], 1)
 
     def test_xctest_counts_join_the_swift_testing_count(self):
         output = "\t Executed 2 tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds\n" \
                  "✔ Test run with 3 tests in 2 suites passed after 0.010 seconds.\n"
-        self.assertEqual(swift_test_complete.judge(output, 0, 5)[0], 0)
-        self.assertEqual(swift_test_complete.judge(output, 0, 3)[0], 1)
+        self.assertEqual(swift_test_complete.judge(output, 0, (5, 5))[0], 0)
+        self.assertEqual(swift_test_complete.judge(output, 0, (3, 3))[0], 1)
 
     def test_a_single_test_summary_is_read(self):
         output = "✔ Test run with 1 test in 1 suite passed after 0.010 seconds.\n"
-        self.assertEqual(swift_test_complete.judge(output, 0, 1), (0, "swift test ran all 1 listed tests."))
+        self.assertEqual(swift_test_complete.judge(output, 0, (1, 1)),
+                         (0, "swift test ran 1 tests, 1 tests are listed for this run."))
 
 
 if __name__ == "__main__":
