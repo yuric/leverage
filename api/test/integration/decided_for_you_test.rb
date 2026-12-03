@@ -30,7 +30,7 @@ class DecidedForYouTest < ActionDispatch::IntegrationTest
     @scenario.rule(key: "orchestrator_approves_actions", origin: "shipped")
   end
 
-  test "both actions the orchestrator approved are listed with who decided and why, and the owner's approval is not" do
+  test "both actions the orchestrator approved are listed with the seat that decided, the task page keeps each approval's reason, and the owner's approval is not listed" do
     actions = [ PUBLISH, SEND, NOTICE ]
     task_id = add_task(actions)
     complete_contract(task_id, actions)
