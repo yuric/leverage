@@ -5,8 +5,10 @@ guest and check the Task board, timer sweep, backup and restart.
 
 The launcher uses Lima 2.3.0 and Python 3 on an Apple Silicon development
 Mac. It imports ARM64 OCI images with Ubuntu's packaged containerd and runc.
-It invokes neither Docker Desktop nor the Docker CLI or engine. The guest
-uses its own network, root disk and OCI namespace. The Mac reaches the API
+The default restart mode uses the prepared archives without invoking
+Docker Desktop, CLI or Engine. The optional migration mode uses local
+Docker for its Compose source. The guest uses its own network, root disk
+and OCI namespace. The Mac reaches the API
 through a temporary loopback-only SSH tunnel. Lima's development SSH
 connection is loopback-only as well. The guest's firewall blocks both
 the API and database over non-loopback interfaces.
@@ -72,14 +74,60 @@ inspection. To reclaim that disk, set `LIMA_HOME` to its `lima` folder
 and run `limactl delete workspace`. Delete the remaining private rehearsal
 directory when finished with the dump.
 
+## Rehearse a synthetic Docker cutover
+
+Use a local Docker engine with the containerd image store and the same
+tagged, single-manifest ARM64 API image imported by the guest. Add
+`--migration` before the six arguments above:
+
+```bash
+scripts/runtime-prototype/workspace-vz.sh --migration \
+  /path/to/ubuntu-24.04-minimal-cloudimg-arm64.img \
+  /path/to/postgres.tar "$postgres_sha256" \
+  /path/to/api.tar "$api_sha256" docker.io/library/leverage-api:workspace-probe
+```
+
+The script starts a disposable Compose project with a fresh volume,
+separate backup folder and random loopback endpoint. It creates a local
+owner and task through the API. It then stops all source writers, verifies
+and backs up the source, and removes its containers while retaining the
+volume. The first restore uses a valid archive made from a separate
+scratch database marked with a future schema migration. The stock restore
+must reject it and leave the full target database list unchanged. The
+original source volume then reopens and accepts a second Ideas task.
+
+After a second source freeze, the stock restore loads the current dump in
+the same fresh VZ database service, with the API, sweep and backup stopped.
+The script checks the final source event count, high-water mark and
+history hash, workspace and owner identity hashes, durable row counts,
+and independent event replay before starting the target API. At cutover
+there was one workspace, one owner, one project and two Ideas tasks.
+Criteria, reviews and comments each had zero rows. The same local owner
+session reads both task IDs, creates a third task and reads all three.
+The API must use the restricted role, which cannot delete events. Replay
+must pass after the target write. Cleanup removes the synthetic Compose
+project and volume on success. For the retained private archives and
+stopped guest, use the cleanup instructions above. On failure, the script
+prints the retained source volume name and captures logs before removing
+its containers.
+After inspection, remove only the printed disposable volume with
+`docker volume rm`.
+
+Only PostgreSQL and the API run as services on the restored target.
+Sweep and scheduled backup stay stopped. The guest generates fresh
+database passwords and a new `SECRET_KEY_BASE`. It does not import the
+source environment or hosting keys. Restoration of signed or sealed data
+and hosted workspace access remain untested.
+
+The private Compose project is the only source startup path. The source
+stays closed after the target write. Fencing an installed older app and
+reverse restore after target writes still need a populated beta rehearsal.
+
 ## Scope
 
-The app, release image, approval protocol and shipped startup remain
-unchanged. This check does not test the hosted session, release permit,
-offline unlock, migration from Docker, reverse restore or the separate
-live-app builder. A customer-ready runtime still needs packaged, signed guest
-supervision, a durable data disk, external backups and an authenticated
-loopback route, with the existing release gates on supported Macs.
+Hosted sign-in, release permits, offline unlock and the separate
+live-app builder remain outside this launcher. The proposed decision
+lists the remaining [release gates](../../docs/adr/0032-evaluate-an-app-managed-linux-runtime.md#acceptance-before-a-default-changes).
 
 See the [beta setup brief](https://github.com/yuric/leverage/blob/2b4f52662162cbafef493a72d4a41bc78518ea29/docs/beta-setup/PRD.md#1-start-leverage-without-a-separate-docker-installation)
-and the [runtime evaluation](https://github.com/yuric/leverage/pull/171).
+and the [runtime evaluation](../../docs/beta-setup/runtime-evaluation.md).

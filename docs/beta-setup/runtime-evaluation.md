@@ -1,6 +1,6 @@
 # Docker-free runtime measurements
 
-These December 2, 2026 component tests compare ways to run the workspace and
+These December 2–3, 2026 component tests compare ways to run the workspace and
 build a live app on Apple Silicon without asking the owner to install Docker.
 
 The [proposed decision](../adr/0032-evaluate-an-app-managed-linux-runtime.md)
@@ -134,8 +134,67 @@ to require Docker Desktop.
   no helper tokens or release permit.
   Budget image imports, guest and kernel updates, resize and
   recovery, build cache and backups outside the VM disk.
-- The plain VM only proves startup. No release image was imported
+- The original bare Lima VM proved startup. No release image was imported
   into it and no public workspace was launched.
+
+### Direct Apple Virtualization launch observation, December 3, 2026
+
+A one-off developer probe booted a clone of the #177 guest disk with two
+saved synthetic tasks. Lima prepared the disk. The standalone Swift
+Virtualization.framework launcher is unavailable in this checkout, so
+this observation cannot be reproduced from the repository. The launcher
+was ad-hoc signed with the virtualization entitlement, targeted macOS
+14.0, and ran on macOS 26.5.1 (25F80). The guest had no network
+interface or host mounts. The launch ran without a Lima or Docker command.
+
+The host received an authenticated HTTP 200 and the original synthetic
+task ID over a virtio socket. The guest reported all four workspace
+services active, the restricted database role for API and sweep, and
+17 events passing replay and audit. The full launcher lifecycle took
+157.21 s from process start through boot, checks and exit. Per-stage
+timings were not captured. The earlier 8.29–14.73 s measures cold SSH
+readiness from a bare Lima guest. Public first launch from sign-in to
+interactive board remains unmeasured. The probe used development sign-in
+and an existing guest disk. Notarized launch, macOS 14 hardware, hosted
+signup and public-app guest provisioning and updates remain untested.
+
+### Synthetic two-task migration rehearsal, December 3, 2026
+
+The [repeatable migration rehearsal](../../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)
+used a fresh Compose volume and a fresh Lima/VZ guest. In the initial
+102.75 s run, the source replayed 16 events with one saved task. The
+stock restore refused an archive marked with a future schema migration.
+The original volume reopened and accepted a second task. After the final
+dump and restore, the same local session could read both tasks.
+
+The 76.65 s follow-up, including provisioning, verified the running
+Compose API container and guest used the same ARM64 manifest,
+`sha256:a6cd551b8c525f875039900664374eae577dd177b10536447d5a823ab2a0472a`.
+The guest database list matched its baseline after the refusal. The
+final source and restored target contained one workspace, one owner,
+one project, two Ideas tasks and 17 events. Criteria, reviews and
+comments each had zero rows. The historical event fingerprint omitted
+`xact_id`, which restore resets. Session, sweep and backup rows were
+outside the count comparison.
+
+Only PostgreSQL and the API served the restored workspace. The target
+generated fresh database passwords and a new `SECRET_KEY_BASE`. The
+source environment and hosting keys were never imported. The serving API
+used `leverage_api`, lacked permission to delete events and accepted a
+third task. A separate run of the corrected script at `e4ad143f`
+repeated the one-, two- and three-task checks and audited all 18 events.
+Target sweep and scheduled backup, data sealed or signed with source
+keys, hosted binding, release permits and offline unlock remain untested.
+Upgrading a populated installed beta, a mid-restore failure, an older
+schema, fencing an installed app and reverse restore after a target
+write also remain open.
+
+A later fresh guest could no longer install nftables
+`1.0.9-1ubuntu0.1` from Ubuntu's signed Noble package indexes. The
+rehearsal pin moved to `1.0.9-1ubuntu0.2` in `bf2b8584`. Both modes
+passed independently at that code revision. The default mode retained both
+tasks through a forced stop and audited 17 events. The migration target
+accepted the third task and audited 18 events with the source stopped.
 
 ## Forced restart follow-up
 
@@ -145,10 +204,10 @@ same pinned image booted with `limactl start --plain`, `vmType: vz`,
 `/var/tmp`, ran `sync`, then ran `limactl stop --force`. Restart reached SSH
 in 8.06 s, reported a new guest boot ID and returned the marker. The
 original 70 s failure remains unexplained. Its host log showed VZ running
-and the SSH forwarder receiving connection refusals. Before building the
-workspace guest, collect serial boot, guest network and SSH evidence on
-a reproduction and test recovery of acknowledged database writes.
-The marker only tested already-flushed file data.
+and the SSH forwarder receiving connection refusals. Collect serial boot,
+guest network and SSH evidence if this fault recurs. The marker tested
+already-flushed file data. The separate workspace rehearsal checked
+acknowledged tasks after a forced stop on its own guest.
 
 ## Hosted apps and migration gates
 
@@ -211,11 +270,32 @@ container (159 runs, 7,681 assertions). Its stand-in test specifically
 refuses an absent image and a grant/digest mismatch. Those controls were
 tested separately from the guest pusher.
 
-First diagnose the forced-stop SSH failure on the disposable guest and
-measure the exact beta on the same idle comparison hardware. Save host
-and guest boot, network and SSH evidence before retrying or replacing
-the guest. Verify the durable marker and then test acknowledged database
-writes under a forced stop. Measure fresh and warm launch to the
+### Authenticated local approval and registry, December 3, 2026
+
+A one-off probe used the guest's BuildKit 0.35.1 worker and Crane 0.22.1
+with a Docker-hosted local registry. Its harness is unavailable in this
+checkout. The registry refused a credential-free push with HTTP 401. The
+local registry password could push both retained Linux ARM64 OCI
+artifacts, and the registry returned both distinct manifest digests.
+
+The workspace queued zero deployment requests before approval, refused
+an approval showing the alternate digest and queued one request after
+approval of the retained digest. Only then did the probe ask the hosting
+controller for a grant (201). It never requested a grant before approval.
+The controller used local adapters and refused the absent artifact (409
+`image_not_found`), the other account (404) and deployment of the
+uploaded alternate digest (409 `digest_mismatch`). It queued the approved
+digest (202) and returned the same deployment on replay (200). All 23
+assertions passed. The local registry credential had no repository or
+expiry restriction. ECR, production scoped credentials, a pre-approval
+push under that protocol and an actual app deployment remain untested.
+
+## Next measurements
+
+Measure the exact beta on the same idle comparison hardware. If the
+forced-stop SSH failure recurs, save host and guest boot, network and
+SSH evidence before retrying. The separate workspace rehearsal already
+retained acknowledged writes after a forced stop. Measure fresh and warm launch to the
 interactive board, peak and steady memory/CPU, download, installed
 size and disk growth with all host and guest processes included.
 
