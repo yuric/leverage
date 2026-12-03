@@ -400,7 +400,9 @@ process start through guest shutdown with a hand-written fixture. A fresh
 run with the Mac ReleaseGate fixture took 207.33 s. Its first attempt
 failed because the ISO kept the host-only permissions on the permit. The
 fixed fixture makes its status readable by the guest API user inside the
-private ISO. A failed run of an earlier build
+private ISO. Its SHA-256 was
+`07e66b53ac1356525a5ef32cd43bfdf84e9e540af65268adc7bfd6769d314f63`;
+an independent fresh run passed in 209.40 s. A failed run of an earlier build
 spent about 120 s before cloud-init's network phase on a guest that had
 only loopback. These are component measurements on the development Mac.
 Public sign-in to an interactive board and combined host/guest peak and
@@ -408,7 +410,7 @@ idle costs remain unmeasured.
 
 Without a permit the stock hosted API refused startup before it created
 the workspace database. With the separately mounted, exact-build fixture
-it served health (200), refused the local signup endpoint (404), denied
+it served health (200), refused the local setup-state read (404), denied
 anonymous board access (401) and queried the database as `leverage_api`
 for an unissued owner session. The native host read the actual HTTP 200
 health response over virtio before the guest shut down.
@@ -420,3 +422,23 @@ It exercised neither the public manifest transport nor hosted account
 redemption. Notarization, public-app integration, clean physical Mac
 qualification, fresh hosted sign-in, persistence, and the approved live-app
 build and push remain release gates.
+
+
+The strengthened package built from `a3b47748` used a clean Git export of
+the API at `e99eff47`. Its signed DMG was 576,858,442 bytes, SHA-256
+`e174e584aab2a500a312edcbeb047cda4c919059e8cf2f775de0f1c25df0be4a`.
+The verified API archive was
+`b79e81728862eff9037dade4505f4b849d23f52e05f9b6dffdaefddaab1bb807`.
+The fresh Mac fixture ISO was
+`c6019269a95cb1cc5836134d699fe615012b480df3f3ce1f1296a35a16583fe1`.
+This run compared the same database before and after the permit,
+checked that the unprivileged serving role lacked four administrative
+attributes, and observed a fresh query after sending the unissued bearer.
+
+On that run the disk occupied 3,680,384 KiB after decompression and
+3,678,556 KiB before shutdown. The pristine base has a 3.5 GiB virtual
+size, and the pump writes its zero blocks. The allocation includes the
+expanded base. From process launch, the media and offline-install stages
+started at 160 s, database startup at 174 s, the denied case at 175 s,
+the allowed case at 176 s, and the role and virtio checks at 182 s.
+The entire process, including shutdown, took 196.51 s.
