@@ -4,18 +4,20 @@
 The SBOM lists what the disk image ships or is built from, as pinned in the
 repository: the gems of api/Gemfile.lock that Bundler installs in the API
 image the app bundles, which scripts/build_app.sh builds for linux/arm64 on
-the Debian (glibc) Ruby image, so of each gem the aarch64-linux-gnu
-variant, else the aarch64-linux one, else the source gem; the container
-images that api/Dockerfile's FROM lines and compose.yaml's services name by
-digest (the base image, and the PostgreSQL image the bundled compose file
-starts); and the Sparkle revision pinned in mac/Package.swift. The hosted
-accounts and hosting services and the test compose files are not part of
-the installer and are left out. Gemfile groups and `platforms:` options
-are not applied, because the lock file does not record them. It reads
-files only: no network, no package manager, no build. It does not see what
-a build pulls in without a pin (system packages the image installs, the
-Swift toolchain, SwiftPM packages other than Sparkle), and it says nothing
-about how the release was built (see docs/DEPLOY.md).
+the Debian (glibc) Ruby image (from the locked gems in DEPENDENCIES, of
+each gem the aarch64-linux-gnu variant, else the aarch64-linux one, else
+the source gem, and the gems that variant depends on); the container
+images that api/Dockerfile's FROM lines and compose.yaml's services (their
+own image key, or one merged in from an anchor) name by digest: the base
+image, and the PostgreSQL image the bundled compose file starts; and the
+Sparkle revision pinned in mac/Package.swift. The hosted accounts and
+hosting services and the test compose files are not part of the installer
+and are left out. Gemfile groups are not applied, because the lock file
+does not record them. It reads files only: no network, no package
+manager, no build. It does not see what a build pulls in without a pin
+(system packages the image installs, the Swift toolchain, SwiftPM packages
+other than Sparkle), and it says nothing about how the release was built
+(see docs/DEPLOY.md).
 
 With --from-commit it reads those files from `git archive` of that commit
 and records the full commit it resolved, so the working directory and
@@ -32,7 +34,8 @@ Standard library and git (for --from-commit) only. Without --output the SBOM
 goes to standard output; with it, the file is written whole or not at all
 and its SHA-256 is printed. --check compares bytes and exits 1 on any
 difference. Exits 2 on a missing pinned file or disk image, a lock file the
-image cannot install from, or a Sparkle pin that is not exactly one.
+image cannot install from, a compose service it cannot read, or a Sparkle
+pin that is not exactly one.
 """
 
 import argparse
@@ -56,14 +59,18 @@ SPARKLE_PATH = "sparkle-project/sparkle"
 # Debian (glibc) Ruby image that api/Dockerfile names. Of each locked gem Bundler
 # installs the most specific variant that matches: these, best first, then the source gem.
 IMAGE_PLATFORMS = ("aarch64-linux-gnu", "aarch64-linux")
-SCOPE = ("What the Mac installer ships or builds from. Gems: of each gem in api/Gemfile.lock, the "
-         "variant Bundler installs in the linux/arm64 Debian API image (aarch64-linux-gnu, else "
-         "aarch64-linux, else the source gem); Gemfile groups and platforms options are not applied. "
+SCOPE = ("What the Mac installer ships or builds from. Gems: from the locked gems in the DEPENDENCIES "
+         "of api/Gemfile.lock, the variant Bundler installs in the linux/arm64 Debian API image "
+         "(aarch64-linux-gnu, else aarch64-linux, else the source gem) and the gems that variant "
+         "depends on; Gemfile groups are not applied. "
          "The hosted accounts and hosting services and the test compose files are not included.")
 CHECKSUM = re.compile(r"^  (\S+) \(([^)]+)\) sha256=([0-9a-f]{64})$")
 SPEC = re.compile(r"^    (\S+) \(([^)]+)\)$")
+SPEC_DEPENDENCY = re.compile(r"^      (\S+)(?: \(.*\))?$")
+DEPENDENCY = re.compile(r"^  ([^\s!]+)!?(?: \(.*\))?$")
 FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+\S+)?\s*(?:#.*)?$", re.IGNORECASE)
-YAML_KEY = re.compile(r"^( *)([A-Za-z0-9_.-]+):(?:[ \t]+(.*))?$")
+YAML_KEY = re.compile(r"""^( *)(?:"([^"]*)"|'([^']*)'|(<<|[A-Za-z0-9_.-]+)):(?:[ \t]+(.*))?$""")
+ALIASES = re.compile(r"^(?:\*([\w.-]+)|\[\s*(\*[\w.-]+(?:\s*,\s*\*[\w.-]+)*)\s*\])$")
 YAML_VALUE = re.compile(r"""^(?:"([^"]+)"|'([^']+)'|([^\s#'"][^\s#]*))(?:\s+#.*)?\s*$""")
 PACKAGE = re.compile(r'\.package\(\s*url:\s*"([^"]+)"\s*,\s*revision:\s*"([0-9a-f]{40})"\s*\)')
 VERSION_COMMENT = re.compile(r"[ \t]*//[ \t]*(\S+)")
@@ -81,11 +88,19 @@ def read(root, relative):
 
 
 def gems(root, lock):
-    """One component per locked gem: the variant Bundler installs in the API image."""
-    variants = {}
+    """One component per gem Bundler installs in the API image.
+
+    From the locked gems in DEPENDENCIES it follows the dependencies of the
+    variant selected for each gem, so a gem that only another platform's
+    variant needs is not listed. A gem the Gemfile limits to other platforms
+    is in DEPENDENCIES but not locked, and is left out as Bundler leaves it out.
+    """
+    variants = {}  # name -> {platform: (version, [dependency names])}
     checksums = {}
     platforms = set()
+    roots = []
     section = None
+    current = None
     for line in read(root, lock).splitlines():
         if line and not line.startswith(" "):
             section = line.strip()
@@ -98,19 +113,44 @@ def gems(root, lock):
             match = SPEC.match(line)
             if match:
                 version, _, platform = match[2].partition("-")
-                variants.setdefault((match[1], version), set()).add(platform)
+                current = (version, [])
+                variants.setdefault(match[1], {})[platform] = current
+                continue
+            match = SPEC_DEPENDENCY.match(line)
+            if match and current:
+                current[1].append(match[1])
         elif section == "PLATFORMS" and line.strip():
             platforms.add(line.strip())
-    if not variants:
-        raise SbomError(f"{lock} lists no gems")
-    if not platforms & set(IMAGE_PLATFORMS):
-        raise SbomError(f"{lock} PLATFORMS has neither {' nor '.join(IMAGE_PLATFORMS)}: "
+        elif section == "DEPENDENCIES":
+            match = DEPENDENCY.match(line)
+            if match:
+                roots.append(match[1])
+    if not variants or not roots:
+        raise SbomError(f"{lock} lists no gems or no DEPENDENCIES")
+    if not platforms & {*IMAGE_PLATFORMS, "ruby"}:
+        raise SbomError(f"{lock} PLATFORMS has none of {', '.join(IMAGE_PLATFORMS)} or ruby: "
                         "the linux/arm64 API image cannot install from it")
-    components = []
-    for (name, version), found in sorted(variants.items()):
-        platform = next((p for p in (*IMAGE_PLATFORMS, "") if p in found), None)
+    for name, found in variants.items():
+        if len({version for version, _ in found.values()}) != 1:
+            raise SbomError(f"{lock} locks more than one version of {name}")
+    usable = [*IMAGE_PLATFORMS, ""] if platforms & set(IMAGE_PLATFORMS) else [""]
+    selected = {}
+    # A Gemfile gem limited to other platforms is in DEPENDENCIES but not locked.
+    pending = sorted(name for name in set(roots) if name in variants)
+    while pending:
+        name = pending.pop()
+        if name in selected:
+            continue
+        if name not in variants:
+            raise SbomError(f"{lock} depends on {name}, which it does not lock")
+        platform = next((p for p in usable if p in variants[name]), None)
         if platform is None:
-            raise SbomError(f"{lock} has no variant of {name} {version} for the linux/arm64 API image")
+            raise SbomError(f"{lock} has no variant of {name} for the linux/arm64 API image")
+        selected[name] = platform
+        pending += variants[name][platform][1]
+    components = []
+    for name, platform in sorted(selected.items()):
+        version = variants[name][platform][0]
         text = f"{version}-{platform}" if platform else version
         component = {
             "bom-ref": f"{lock}:{name}@{text}",
@@ -135,17 +175,23 @@ def dockerfile_images(text):
 
 
 def compose_images(text):
-    """The value of each services.<name>.image key, found by indentation.
+    """The image of each service under the top-level services key, found by indentation.
 
-    It reads block mappings as compose.yaml writes them. A key whose value is a
-    block scalar (| or >) hides the lines indented under it, and an image key
-    anywhere else (an anchor, an environment entry, a list item, a top-level
-    key) is not a service's image. An image merged in from an anchor is not seen.
+    It reads block mappings as compose.yaml writes them, with plain or quoted
+    keys. A service's own image key wins; otherwise the first anchor merged in
+    with `<<: *name` or `<<: [*a, *b]` that has an image key gives it. Image
+    keys anywhere else (an unmerged anchor, an environment entry, a list item,
+    a block scalar's text) are not a service's image. A service written in a
+    form this does not read (a flow mapping, an alias, a list, an image given
+    as a block scalar) is refused rather than left out.
     """
-    found = []
+    images = {}  # path of a mapping -> its image value
+    anchors = {}  # anchor name -> path of the mapping it names
+    merges = {}  # path of a mapping -> anchor names merged into it
+    services = []
     path = []  # (indent, key) of each mapping key that encloses the line
     scalar = None  # indent of the key whose block scalar is being skipped
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), 1):
         stripped = line.lstrip(" ")
         if not stripped or stripped.startswith("#"):
             continue
@@ -156,17 +202,43 @@ def compose_images(text):
             scalar = None
         while path and path[-1][0] >= indent:
             path.pop()
+        parent = tuple(key for _, key in path)
         match = YAML_KEY.match(line)
         if not match:
+            if parent == ("services",):
+                raise SbomError(f"compose.yaml line {number}: a service this reader cannot read")
             continue
-        key, value = match[2], (match[3] or "").strip()
-        if value[:1] in ("|", ">"):
+        key = next(group for group in match.group(2, 3, 4) if group is not None)
+        value = (match[5] or "").strip()
+        bare = re.sub(r"\s+#.*$", "", value)
+        if bare[:1] in ("|", ">"):
             scalar = indent
-        if key == "image" and len(path) == 2 and path[0] == (0, "services"):
-            operand = YAML_VALUE.match(value)
-            if operand:
-                found.append(operand[1] or operand[2] or operand[3])
+        if parent == ("services",):
+            if bare and not re.fullmatch(r"&[\w.-]+", bare):
+                raise SbomError(f"compose.yaml line {number}: service {key} is not a block mapping")
+            services.append(key)
+        anchor = re.match(r"&([\w.-]+)", bare)
+        if anchor:
+            anchors[anchor[1]] = (*parent, key)
+        if key == "image":
+            operand = None if bare[:1] in ("|", ">") else YAML_VALUE.match(value)
+            if not operand:
+                if parent[:1] == ("services",):
+                    raise SbomError(f"compose.yaml line {number}: an image this reader cannot read")
+            else:
+                images[parent] = operand[1] or operand[2] or operand[3]
+        elif key == "<<":
+            aliases = ALIASES.match(bare)
+            if aliases:
+                merges[parent] = re.findall(r"\*([\w.-]+)", bare)
         path.append((indent, key))
+    found = []
+    for service in services:
+        own = ("services", service)
+        merged = [images.get(anchors.get(name)) for name in merges.get(own, ())]
+        image = images.get(own) or next((value for value in merged if value), None)
+        if image:
+            found.append(image)
     return found
 
 
@@ -220,13 +292,15 @@ def images(root):
 
 
 def code_only(source):
-    """Swift source with every comment, nested block comments too, blanked to spaces.
+    """Swift source with every comment, nested block comments too, blanked to spaces,
+    and the spans of its string literals.
 
     String literals are kept, so "//" inside a URL is not a comment. Line breaks
     and positions are kept, so a match in the result indexes the source.
     """
     out = list(source)
-    i, depth, string = 0, 0, None
+    strings = []
+    i, depth, string, opened = 0, 0, None, 0
     while i < len(source):
         if string:
             if source[i] == "\\":
@@ -234,6 +308,7 @@ def code_only(source):
             elif source.startswith(string, i):
                 i += len(string)
                 string = None
+                strings.append((opened, i))
             else:
                 i += 1
         elif depth:
@@ -253,21 +328,25 @@ def code_only(source):
                 i += 1
         elif source[i] == '"':
             string = '"""' if source.startswith('"""', i) else '"'
+            opened = i
             i += len(string)
         else:
             i += 1
-    return "".join(out)
+    return "".join(out), strings
 
 
 def sparkle(root):
-    """The one active .package(url:revision:) declaration of Sparkle.
+    """The one .package(url:revision:) declaration of Sparkle in code, not in a comment or a string.
 
     Its version is the `// x.y.z` comment that follows the declaration on its
     line, or the revision when there is none.
     """
     source = read(root, PACKAGE_SWIFT)
+    code, strings = code_only(source)
     pins = []
-    for match in PACKAGE.finditer(code_only(source)):
+    for match in PACKAGE.finditer(code):
+        if any(start <= match.start() < end for start, end in strings):
+            continue
         url, revision = match[1], match[2]
         path = re.sub(r"^https://github\.com/", "", url).removesuffix(".git")
         if path.lower() == SPARKLE_PATH:

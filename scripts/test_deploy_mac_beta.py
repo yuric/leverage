@@ -126,6 +126,15 @@ class MacBetaReleaseTest(unittest.TestCase):
                 self.assertTrue(args[2].endswith("/assets/98"))
                 assets.pop()
                 event = "clear-starter"
+            elif "scripts/make_sbom.py" in args:
+                self.assertEqual(SHA, args[args.index("--from-commit") + 1])
+                if "--distribution" not in args:
+                    event = "sbom-preflight"
+                else:
+                    dmg = Path(args[args.index("--distribution") + 1])
+                    self.assertEqual(BODY, dmg.read_bytes())
+                    self.assertEqual(Path(tmp) / f"{BUILD}.cdx.json", Path(args[-1]))
+                    event = "sbom-check" if "--check" in args else "sbom"
             elif args[0] == "scripts/stage_mac_installer.sh":
                 event = "finish-staging"
             elif args[:3] == ("gh", "release", "edit"):
@@ -172,8 +181,16 @@ class MacBetaReleaseTest(unittest.TestCase):
         return events
 
     def test_full_rehearsal_precedes_public_release_and_promotion(self):
-        self.assertEqual(["init", "download", "candidate", "CAIO-stage", "publish", "anonymous", "buttons", "promote", "CAIO-public"],
+        self.assertEqual(["sbom-preflight", "init", "download", "sbom", "sbom-check", "candidate", "CAIO-stage", "publish",
+                          "anonymous", "buttons", "promote", "CAIO-public"],
                          self.exercise())
+
+    def test_the_sbom_is_checked_before_staging_and_made_from_the_final_disk_image(self):
+        events = self.exercise(empty=True)
+        self.assertLess(events.index("sbom-preflight"), events.index("finish-staging"))
+        self.assertLess(events.index("finish-staging"), events.index("sbom"))
+        self.assertEqual(["sbom-preflight"], self.exercise(stop="sbom-preflight"))
+        self.assertNotIn("candidate", self.exercise(stop="sbom-check"))
 
     def test_interrupted_draft_cleanup_finishes_before_rehearsal(self):
         events = self.exercise(unfinished_cleanup=True)
@@ -248,7 +265,7 @@ class MacBetaReleaseTest(unittest.TestCase):
                 require(SHA)
 
     def test_artifact_mismatch_or_caio_failure_stops_before_publish(self):
-        self.assertEqual(["init", "download"], self.exercise(wrong_bytes=True))
+        self.assertEqual(["sbom-preflight", "init", "download"], self.exercise(wrong_bytes=True))
         self.assertNotIn("publish", self.exercise(stop="CAIO-stage"))
 
     def test_anonymous_mismatch_stops_before_promotion(self):

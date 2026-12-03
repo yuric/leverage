@@ -169,28 +169,32 @@ record the executable location and version.
 Keep [CAIO available for the release rehearsal](mac-release-rehearsal.md). Run the same command after
 resolving a failed prerequisite.
 
-`scripts/build_mac_release.sh` also writes a CycloneDX SBOM beside the
-disk image, `<artifact>.cdx.json`, from `scripts/make_sbom.py`, and prints
-its SHA-256 after the disk image's. It is made from `git archive` of the
-commit recorded in the signed app, so the working directory cannot change
-it. The build checks that the SBOM can be made before it signs anything,
-so a failure there stops the build with `dist` untouched. The SBOM records
-that commit and the disk image's file name and SHA-256. The disk image is
-moved into `dist` first and the SBOM second. A stopped build or two builds
-of one version at once can leave a disk image beside another build's SBOM.
-Such a pair fails this check:
+`scripts/deploy_mac_beta.py` also keeps a CycloneDX SBOM of the released
+disk image, from `scripts/make_sbom.py`, in its private release directory
+as `<build UUID>.cdx.json`. Before it allocates a tag or starts a build, it
+checks that the SBOM of the source commit can be made, so a failure there
+stops the release before anything is signed. After it downloads the
+notarized and stapled disk image from the draft and checks it against the
+build record, it writes the SBOM and checks it. Both steps run the
+generator from the release checkout and read its inputs from `git archive`
+of that commit. The SBOM records the commit, the version and the disk
+image's file name and SHA-256, so it fails this check against any other
+disk image:
 `python3 -I scripts/make_sbom.py --from-commit <commit> --version <version>
---distribution dist/<artifact>.dmg --check dist/<artifact>.cdx.json`.
+--distribution Leverage-macOS-arm64.dmg --check <build UUID>.cdx.json`.
+`scripts/build_mac_release.sh` writes no SBOM: its disk image is not the
+file that is released.
 
-The SBOM lists only what the installer ships or builds from. Of each gem
-in `api/Gemfile.lock` it lists the variant Bundler installs in the
-linux/arm64 API image, with its checksum. It also lists the images that
+The SBOM lists only what the installer ships or builds from. It lists the
+gems Bundler installs in the linux/arm64 API image: from the locked gems in
+`DEPENDENCIES`, the variant of each gem for that platform and the gems that
+variant depends on, with their checksums. Gemfile groups are not applied,
+because the lock file does not record them. It also lists the images that
 `api/Dockerfile`'s `FROM` lines and `compose.yaml`'s services name by
-digest, and the pinned Sparkle revision. The lock file does not record
-Gemfile groups or `platforms:` options, so a gem that Bundler skips for
-one of those is still listed. The hosted accounts and hosting services are
-not in it. The SBOM is not yet a release asset, and it omits what a build
-pulls in without a pin. Build provenance attestation is not done.
+digest, and the pinned Sparkle revision. The hosted accounts and hosting
+services are not in it. The SBOM is not yet a release asset, and it omits
+what a build pulls in without a pin. Build provenance attestation is not
+done.
 
 ### Release status and rollback
 

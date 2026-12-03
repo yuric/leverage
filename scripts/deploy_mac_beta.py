@@ -133,6 +133,27 @@ def validate_build(data, version, tag, commit, file):
         raise ValueError("The staged disk image differs from its notarized build record.")
 
 
+def make_sbom(commit, version, *args):
+    # Run from the release checkout of `commit`, so the generator is that commit's
+    # own; it reads its inputs from `git archive` of the same commit.
+    run(sys.executable, "-I", "scripts/make_sbom.py", "--root", ".", "--from-commit", commit,
+        "--version", version, *args)
+
+
+def preflight_sbom(commit, version):
+    """Stop before a tag, a build or a signature if the SBOM of this commit cannot be made."""
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        make_sbom(commit, version, "--output", str(Path(tmp, "preflight.cdx.json")))
+
+
+def record_sbom(commit, version, build, file):
+    """The private SBOM of the notarized, stapled disk image that is released, by build ID."""
+    target = STATE / f"{build}.cdx.json"
+    make_sbom(commit, version, "--distribution", str(file), "--output", str(target))
+    make_sbom(commit, version, "--distribution", str(file), "--check", str(target))
+    return target
+
+
 def rehearsal_receipt(file, build, commit, digest):
     receipt = json.loads(output("scripts/verify_mac_rehearsal.sh", "stage", str(file), build, commit, digest))
     expected = {"host": "Caio", "stage": "hosted-sign-in", "gatekeeper": "accepted", "notarization": "stapled",
@@ -274,6 +295,7 @@ def deploy(commit):
     if not match:
         raise ValueError("Missing Leverage release version.")
     version = match[1]
+    preflight_sbom(commit, version)
     tag, create = choose_tag(version, commit, output("git", "ls-remote", "--tags", REMOTE, f"v{version}-beta.*"))
     checkpoint(commit=commit, tag=tag)
     if create:
@@ -303,6 +325,7 @@ def deploy(commit):
         validate_build(data, version, tag, commit, file)
         build, digest = data["id"], data["sha256"]
         checkpoint(commit=commit, tag=tag, build_id=build, sha256=digest)
+        record_sbom(commit, version, build, file)
         revision = source_revision(file, commit)
         selection = ["--build-id", build, "--tag", tag, "--sha256", digest]
         candidate_revision = ["--source-revision", str(revision)] if revision is not None else []

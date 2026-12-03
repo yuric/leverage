@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test for make_sbom.py, install_release_pair.sh and the release build's SBOM stage.
+"""Self-test for make_sbom.py and the beta release's SBOM steps.
 
 Each case builds a small made-up tree in a temporary folder and runs the
 script on it: the components and hashes it lists, the gem variants Bundler
@@ -7,10 +7,10 @@ installs in the linux/arm64 image, that two runs match byte for byte, that
 --check compares bytes, that image references are read only from Dockerfile
 FROM lines and Compose service image keys, that the Sparkle pin is read from
 active code only, that --from-commit records the commit it read, and that
-the SBOM names the disk image it belongs to. The SBOM stage of
-build_mac_release.sh runs here from the script's own lines, on a stand-in
-disk image, as the script runs it. One case runs the script on the
-repository itself.
+the SBOM names the disk image it belongs to. The SBOM steps of
+deploy_mac_beta.py run here as that script runs them, with the real
+generator, on a stand-in for the stapled disk image. One case runs the
+script on the repository itself.
 
 Usage: python3 -I scripts/test_make_sbom.py [-v]
 Standard library, bash and git only; exits 0 when every case behaves as expected.
@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -29,8 +30,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 SCRIPT = HERE / "make_sbom.py"
-PAIR = HERE / "install_release_pair.sh"
-RELEASE = HERE / "build_mac_release.sh"
 HEX = "ab" * 32
 GNU = "a1" * 32
 GENERIC = "a2" * 32
@@ -42,6 +41,10 @@ OTHER_REV = "34" * 20
 LOCK = f"""GEM
   remote: https://rubygems.org/
   specs:
+    mini_portile2 (2.8.9)
+    nokogiri (1.19.7)
+      mini_portile2 (~> 2.8.2)
+      racc (~> 1.4)
     nokogiri (1.19.7-aarch64-linux-gnu)
       racc (~> 1.4)
     nokogiri (1.19.7-aarch64-linux-musl)
@@ -53,6 +56,7 @@ LOCK = f"""GEM
     pg (1.7.0-x86_64-darwin)
     prism (2.1.0)
     prism (2.1.0-arm64-darwin)
+    racc (1.8.1)
     rack (3.1.0)
 
 PLATFORMS
@@ -60,6 +64,12 @@ PLATFORMS
   arm64-darwin
   ruby
   x86_64-darwin
+
+DEPENDENCIES
+  nokogiri
+  pg (~> 1.1)
+  prism
+  rack!
 
 CHECKSUMS
   nokogiri (1.19.7-aarch64-linux-gnu) sha256={GNU}
@@ -157,7 +167,7 @@ class MakeSbomTests(unittest.TestCase):
         with Tree() as tree:
             bom = bom_of(tree.sbom())
         gems = {c["name"]: c for c in bom["components"] if c["purl"].startswith("pkg:gem/")}
-        self.assertEqual(sorted(gems), ["nokogiri", "pg", "prism", "rack"])
+        self.assertEqual(sorted(gems), ["nokogiri", "pg", "prism", "racc", "rack"])
         # The libc-specific variant over the generic Linux one over the source gem.
         self.assertEqual(gems["nokogiri"]["purl"], "pkg:gem/nokogiri@1.19.7?platform=aarch64-linux-gnu")
         self.assertEqual(gems["nokogiri"]["hashes"], [{"alg": "SHA-256", "content": GNU}])
@@ -168,9 +178,28 @@ class MakeSbomTests(unittest.TestCase):
         scope = bom["metadata"]["properties"][0]["value"]
         self.assertIn("aarch64-linux-gnu", scope)
 
+    def test_a_gem_only_the_source_variant_needs_is_left_out(self):
+        with Tree() as tree:
+            bom = bom_of(tree.sbom())
+            names = [c["name"] for c in bom["components"]]
+            self.assertNotIn("mini_portile2", names)
+            self.assertIn("racc", names)
+            tree.write("api/Gemfile.lock", LOCK.replace("    nokogiri (1.19.7-aarch64-linux-gnu)\n      racc (~> 1.4)\n", ""))
+            names = [c["name"] for c in bom_of(tree.sbom())["components"]]
+            self.assertIn("mini_portile2", names)
+
+    def test_a_source_only_lock_is_installed_as_source_gems(self):
+        lock = "GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (3.1.0)\n\nPLATFORMS\n  ruby\n\n" \
+               "DEPENDENCIES\n  rack\n\nBUNDLED WITH\n   2.6.0\n"
+        with Tree() as tree:
+            tree.write("api/Gemfile.lock", lock)
+            bom = bom_of(tree.sbom())
+        gems = [c["purl"] for c in bom["components"] if c["purl"].startswith("pkg:gem/")]
+        self.assertEqual(gems, ["pkg:gem/rack@3.1.0"])
+
     def test_a_lock_that_cannot_install_on_linux_arm64_is_refused(self):
         with Tree() as tree:
-            tree.write("api/Gemfile.lock", LOCK.replace("  aarch64-linux-gnu\n", ""))
+            tree.write("api/Gemfile.lock", LOCK.replace("  aarch64-linux-gnu\n", "").replace("  ruby\n", ""))
             result = tree.sbom()
             self.assertEqual(result.returncode, 2)
             self.assertIn(b"PLATFORMS", result.stderr)
@@ -271,6 +300,38 @@ class MakeSbomTests(unittest.TestCase):
         images = sorted(c["name"] for c in bom["components"] if c["type"] == "container")
         self.assertEqual(images, ["ghcr.io/o/web", "postgres"])
 
+    def test_compose_quoted_keys_and_merged_anchors_are_read(self):
+        compose = "\n".join([
+            "x-db: &db",
+            f"  image: postgres:17@sha256:{IMG2}",
+            "x-plain: &plain",
+            "  restart: always",
+            "services:",
+            "  'web':",
+            f'    "image": ghcr.io/o/web:2@sha256:{IMG}',
+            "  db:",
+            "    <<: *db",
+            "  other:",
+            "    <<: [*plain, *db]",
+            f"    image: ghcr.io/o/own@sha256:{HEX}",
+            "",
+        ])
+        with Tree() as tree:
+            tree.write("api/Dockerfile", "FROM base\n")
+            tree.write("compose.yaml", compose)
+            bom = bom_of(tree.sbom())
+        images = sorted(c["name"] for c in bom["components"] if c["type"] == "container")
+        self.assertEqual(images, ["ghcr.io/o/own", "ghcr.io/o/web", "postgres"])
+
+    def test_compose_service_syntax_it_cannot_read_is_refused(self):
+        for service in (f"  db: {{image: postgres@sha256:{IMG2}}}", "  db: *other", "  - db",
+                        f"  db:\n    image: >-\n      postgres@sha256:{IMG2}"):
+            with self.subTest(service=service), Tree() as tree:
+                tree.write("compose.yaml", "services:\n" + service + "\n")
+                result = tree.sbom()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"compose.yaml", result.stderr)
+
     def test_sparkle_is_matched_by_repository_and_must_be_pinned_once(self):
         other = f'    .package(url: "https://github.com/sample/Other", revision: "{OTHER_REV}") // 1.0.0'
         with Tree() as tree:
@@ -294,6 +355,15 @@ class MakeSbomTests(unittest.TestCase):
             self.assertEqual(tree.sbom().returncode, 2)
             moved = SPARKLE.replace(REV, OTHER_REV)
             tree.write("mac/Package.swift", package("/*", moved, "*/", SPARKLE))
+            bom = bom_of(tree.sbom())
+        sparkle = [c for c in bom["components"] if c["name"] == "Sparkle"]
+        self.assertEqual([c["bom-ref"] for c in sparkle], [f"swiftpm:sparkle-project/Sparkle@{REV}"])
+
+    def test_sparkle_inside_a_string_literal_is_not_a_pin(self):
+        example = SPARKLE.replace(REV, OTHER_REV)
+        with Tree() as tree:
+            tree.write("mac/Package.swift", package(SPARKLE) + '\nlet note = """\n' + example + '\n"""\n'
+                       + 'let one = "' + example.strip().replace('"', '\\"') + '"\n')
             bom = bom_of(tree.sbom())
         sparkle = [c for c in bom["components"] if c["name"] == "Sparkle"]
         self.assertEqual([c["bom-ref"] for c in sparkle], [f"swiftpm:sparkle-project/Sparkle@{REV}"])
@@ -370,122 +440,47 @@ class MakeSbomTests(unittest.TestCase):
         gems = [c for c in bom["components"] if c["purl"].startswith("pkg:gem/")]
         self.assertEqual(len(gems), len({c["name"] for c in gems}), "one variant per gem")
         self.assertFalse([c["purl"] for c in gems if "darwin" in c["purl"] or "x86_64" in c["purl"]])
+        self.assertNotIn("mini_portile2", names)
         refs = [component["bom-ref"] for component in bom["components"]]
         self.assertEqual(len(refs), len(set(refs)))
 
 
-def release_stage(name):
-    """The lines of build_mac_release.sh between `# sbom-stage: NAME` and `# end sbom-stage: NAME`."""
-    text = RELEASE.read_text()
-    match = re.search(rf"^# sbom-stage: {name}\n(.*?)^# end sbom-stage: {name}\n", text, re.MULTILINE | re.DOTALL)
-    assert match, f"no sbom-stage {name} in {RELEASE.name}"
-    return match[1]
+class BetaReleaseTests(unittest.TestCase):
+    """deploy_mac_beta.py's own SBOM steps, run with the real generator on this repository's HEAD."""
 
+    def deploy_functions(self, state):
+        functions = runpy.run_path(str(HERE / "deploy_mac_beta.py"))
+        functions["preflight_sbom"].__globals__.update(STATE=Path(state))
+        return functions
 
-class ReleaseStageTests(unittest.TestCase):
-    """The release script's own SBOM lines, run on the repository's HEAD and a stand-in disk image."""
-
-    def stage(self, name, tmp, commit, artifact="Leverage-0.0.0-macOS-arm64"):
-        work, dist = Path(tmp, "work"), Path(tmp, "dist")
-        work.mkdir(exist_ok=True), dist.mkdir(exist_ok=True)
-        variables = {"root": str(REPO), "work": str(work), "dist": str(dist), "source_commit": commit,
-                     "version": "0.0.0", "artifact": artifact, "dmg": str(work / f"{artifact}.dmg")}
-        script = "set -euo pipefail\n" + "".join(f"{k}={v!r}\n" for k, v in variables.items()) + release_stage(name)
-        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=tmp,
-                              env={**os.environ, "PATH": os.environ.get("PATH", "/usr/bin:/bin")})
-
-    def test_the_release_stage_pairs_the_disk_image_with_its_sbom(self):
+    def test_the_released_disk_image_gets_its_own_sbom_by_build_id(self):
         head = git(REPO, "rev-parse", "HEAD")
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp, "dist")
-            dist.mkdir()
-            (dist / "Leverage-0.0.0-macOS-arm64.dmg").write_text("earlier image")
-            (dist / "Leverage-0.0.0-macOS-arm64.cdx.json").write_text("earlier sbom")
-            before = self.stage("before-signing", tmp, head)
-            self.assertEqual(before.returncode, 0, before.stderr)
-            Path(tmp, "work", "Leverage-0.0.0-macOS-arm64.dmg").write_bytes(b"signed stand-in image")
-            after = self.stage("after-signing", tmp, head)
-            self.assertEqual(after.returncode, 0, after.stderr)
-            dmg = dist / "Leverage-0.0.0-macOS-arm64.dmg"
-            self.assertEqual(dmg.read_bytes(), b"signed stand-in image")
-            bom = json.loads((dist / "Leverage-0.0.0-macOS-arm64.cdx.json").read_text())
+        build = "55fa0eee-0000-4444-a000-e0e0e0e0e0e0"
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as state, tempfile.TemporaryDirectory() as download:
+            functions = self.deploy_functions(state)
+            dmg = Path(download, functions["DMG"])
+            dmg.write_bytes(b"notarized and stapled stand-in image")
+            os.chdir(REPO)
+            try:
+                functions["preflight_sbom"](head, "0.0.0")
+                target = functions["record_sbom"](head, "0.0.0", build, dmg)
+                self.assertEqual(sorted(p.name for p in Path(state).iterdir()), [f"{build}.cdx.json"])
+                with self.assertRaises(subprocess.CalledProcessError):
+                    functions["preflight_sbom"]("0" * 40, "0.0.0")
+            finally:
+                os.chdir(here)
+            bom = json.loads(target.read_text())
             subject = bom["metadata"]["component"]
+            self.assertEqual(subject["version"], "0.0.0")
             self.assertEqual(subject["properties"], [{"name": "leverage:source-commit", "value": head}])
-            self.assertEqual(subject["externalReferences"][0]["hashes"][0]["content"], sha256(dmg))
-            self.assertEqual(sorted(p.name for p in dist.iterdir()),
-                             ["Leverage-0.0.0-macOS-arm64.cdx.json", "Leverage-0.0.0-macOS-arm64.dmg"])
-
-    def test_an_sbom_that_cannot_be_made_stops_the_build_before_signing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            result = self.stage("before-signing", tmp, "0" * 40)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("make_sbom", result.stderr)
-        self.assertLess(RELEASE.read_text().index("# end sbom-stage: before-signing"),
-                        RELEASE.read_text().index("hdiutil create"))
-        self.assertGreater(RELEASE.read_text().index("# sbom-stage: after-signing"),
-                           RELEASE.read_text().index("spctl --assess"))
-
-    def test_the_pair_helper_is_committed_executable(self):
-        entry = git(REPO, "ls-files", "-s", "scripts/install_release_pair.sh")
-        self.assertTrue(entry.startswith("100755 "), entry)
-
-
-class InstallPairTests(unittest.TestCase):
-    def pair(self, *args, env=None):
-        return subprocess.run(["bash", str(PAIR), *args], capture_output=True, text=True, env=env)
-
-    def test_a_pair_replaces_the_earlier_pair(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work, dest = Path(tmp, "work"), Path(tmp, "dist")
-            work.mkdir(), dest.mkdir()
-            (dest / "A.dmg").write_text("old image")
-            (dest / "A.cdx.json").write_text("old sbom")
-            (work / "A.dmg").write_text("new image")
-            (work / "A.cdx.json").write_text("new sbom")
-            self.assertEqual(self.pair(str(work / "A.dmg"), str(work / "A.cdx.json"), str(dest)).returncode, 0)
-            self.assertEqual((dest / "A.dmg").read_text(), "new image")
-            self.assertEqual((dest / "A.cdx.json").read_text(), "new sbom")
-
-    def test_a_missing_empty_or_misnamed_sbom_leaves_the_earlier_pair_alone(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work, dest = Path(tmp, "work"), Path(tmp, "dist")
-            work.mkdir(), dest.mkdir()
-            (dest / "A.dmg").write_text("old image")
-            (dest / "A.cdx.json").write_text("old sbom")
-            (work / "A.dmg").write_text("new image")
-            for name, text in (("missing", None), ("A.cdx.json", ""), ("B.cdx.json", "x")):
-                sbom = work / name
-                if text is not None:
-                    sbom.write_text(text)
-                result = self.pair(str(work / "A.dmg"), str(sbom), str(dest))
-                self.assertNotEqual(result.returncode, 0, name)
-                self.assertEqual((dest / "A.dmg").read_text(), "old image", name)
-                self.assertEqual((dest / "A.cdx.json").read_text(), "old sbom", name)
-                self.assertTrue((work / "A.dmg").exists(), name)
-
-    def test_an_interrupted_or_overlapping_install_never_passes_as_a_pair(self):
-        """Stopped between its two renames, the install leaves the new image beside the
-        earlier SBOM; that SBOM names the earlier image's digest, so checking it fails."""
-        with Tree() as tree, tempfile.TemporaryDirectory() as tmp:
-            work, dest, bin_dir = Path(tmp, "work"), Path(tmp, "dist"), Path(tmp, "bin")
-            for folder in (work, dest, bin_dir):
-                folder.mkdir()
-            name = "Leverage-1-macOS-arm64"
-            (dest / f"{name}.dmg").write_bytes(b"earlier image")
-            tree.sbom("--distribution", str(dest / f"{name}.dmg"), "--output", str(dest / f"{name}.cdx.json"))
-            (work / f"{name}.dmg").write_bytes(b"newer image")
-            tree.sbom("--distribution", str(work / f"{name}.dmg"), "--output", str(work / f"{name}.cdx.json"))
-            # A mv that does its first rename and then the build is interrupted.
-            stop = bin_dir / "mv"
-            stop.write_text(f'#!/bin/bash\n[ -e "{tmp}/moved" ] && kill -INT $PPID && exit 130\n'
-                            f'touch "{tmp}/moved"; exec /bin/mv "$@"\n')
-            stop.chmod(0o755)
-            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"}
-            result = self.pair(str(work / f"{name}.dmg"), str(work / f"{name}.cdx.json"), str(dest), env=env)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual((dest / f"{name}.dmg").read_bytes(), b"newer image")
-            left = tree.sbom("--distribution", str(dest / f"{name}.dmg"), "--check", str(dest / f"{name}.cdx.json"))
-            self.assertEqual(left.returncode, 1, "a mismatched pair must not check")
+            self.assertEqual(subject["externalReferences"], [{
+                "type": "distribution", "url": "Leverage-macOS-arm64.dmg",
+                "hashes": [{"alg": "SHA-256", "content": sha256(dmg)}]}])
+            dmg.write_bytes(b"another image")
+            check = run("--root", str(REPO), "--from-commit", head, "--version", "0.0.0",
+                        "--distribution", str(dmg), "--check", str(target))
+            self.assertEqual(check.returncode, 1)
 
 
 if __name__ == "__main__":
