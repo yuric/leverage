@@ -106,8 +106,19 @@ struct ReleaseGateTests {
             let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: { data })
             #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
             #expect(gate.availableUpdate == nil)
-            #expect(try ReleaseGate.sourceUpdate(in: data, version: "0.1.0", revision: 1) == nil)
+            // The build is still approved: its offer is unknown, not withdrawn.
+            #expect(!gate.updateChecked)
+            #expect(throws: (any Error).self) {
+                try ReleaseGate.sourceUpdate(in: data, version: "0.1.0", revision: 1)
+            }
         }
+        // Readable metadata on the same manifest is a checked offer again.
+        let readable = Data(manifestText.replacingOccurrences(of: #""sequence":2,"#,
+            with: #""sequence":2,"source_revision":42,"#).utf8)
+        let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: { readable })
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        #expect(gate.availableUpdate?.sourceRevision == 42)
+        #expect(gate.updateChecked)
     }
 
     @Test func newerApprovedBuildWithSameVersionIsAnOptionalUpdate() async throws {
@@ -145,6 +156,33 @@ struct ReleaseGateTests {
         body.value = manifest(2, latest: true)
         #expect(await reopened.check(offlineDeadline: { nil }) == .allowed)
         #expect(reopened.availableUpdate != nil)
+    }
+
+    @Test("a failed fetch is told apart from a manifest that offers nothing")
+    func aFailedFetchLeavesTheUpdateUnchecked() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let body = Locked<Result<Data, Error>>(.success(manifest(1, latest: true)))
+        let gate = ReleaseGate(buildID: Self.id, folder: dir, fetch: { try body.value.get() })
+        #expect(!gate.updateChecked)
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        #expect(gate.availableUpdate?.buildID == Self.other)
+        #expect(gate.updateChecked)
+        // A timeout keeps the offline permit, and the offer is unknown rather than withdrawn.
+        body.value = .failure(URLError(.timedOut))
+        #expect(await gate.check(offlineDeadline: { .distantFuture }) == .allowed)
+        #expect(gate.availableUpdate == nil)
+        #expect(!gate.updateChecked)
+        // A manifest read during a download switch offers nothing, and that is known.
+        body.value = .success(Data(String(decoding: manifest(2, latest: true), as: UTF8.self)
+            .replacingOccurrences(of: #""format":1,"#, with: #""format":1,"pending_download":{"action":"promote"},"#).utf8))
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        #expect(gate.availableUpdate == nil)
+        #expect(gate.updateChecked)
+        // A refused reply is not a reading either.
+        body.value = .success(Data("{}".utf8))
+        #expect(await gate.check(offlineDeadline: { .distantFuture }) == .unavailable)
+        #expect(!gate.updateChecked)
     }
 
     @Test func offlineStaleAndWithdrawnChecksHideTheOptionalUpdate() async throws {

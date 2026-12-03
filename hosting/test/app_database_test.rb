@@ -122,9 +122,10 @@ class AppDatabaseTest < Minitest::Test
   end
 
   # HA-24: once the app is no longer wanted, the script makes nothing more
-  # and drops what it made; a drop that fails is logged, since nothing
-  # else will drop it, and raises.
-  def test_ensure_drops_what_it_made_once_the_app_is_no_longer_wanted
+  # and raises Removed. It drops nothing: the database may be a live
+  # app's, whose route is not retired yet, so what is left goes by the
+  # removal's own steps (Deployer#finish_removal!).
+  def test_ensure_makes_nothing_more_and_drops_nothing_once_the_app_is_no_longer_wanted
     fake = Fakes::Database.new([])
     wanted = true
     fake.define_singleton_method(:execute) do |sql|
@@ -135,13 +136,24 @@ class AppDatabaseTest < Minitest::Test
     database = Hosting::AppDatabase.new(fake)
     assert_raises(Hosting::AppDatabase::Removed) { database.ensure!(APP_ID, "made-up-password", wanted: -> { wanted }) }
     assert_empty fake.statements.grep(/\ACREATE DATABASE/), "nothing made after the app was removed"
-    assert_equal ["DROP DATABASE IF EXISTS #{LOGIN} WITH (FORCE)", "DROP ROLE IF EXISTS #{LOGIN}"], fake.statements.grep(/\ADROP/)
-    assert_empty fake.roles
+    assert_empty fake.statements.grep(/\ADROP/), "and nothing dropped"
+    assert_equal [LOGIN], fake.roles.keys, "the login it had made is the caller's to remove"
 
-    database = database(raise_on: /\ADROP ROLE/)
-    assert_raises(RuntimeError) { database.ensure!(APP_ID, "made-up-password", wanted: -> { false }) }
-    assert_empty @sql.statements.grep(/\ACREATE/)
-    assert_equal [{ "event" => "database_left_after_removal", "app_id" => APP_ID, "error" => "RuntimeError" }], @lines
+    # Not wanted from the start, with a live app's login and database there.
+    live = Fakes::Database.new([])
+    Hosting::AppDatabase.new(live).ensure!(APP_ID, "made-up-password")
+    live.statements.clear
+    assert_raises(Hosting::AppDatabase::Removed) do
+      Hosting::AppDatabase.new(live).ensure!(APP_ID, "made-up-password", wanted: -> { false })
+    end
+    assert_empty live.statements.grep(/\A(CREATE|DROP)/)
+    assert_equal [[LOGIN], [LOGIN]], [live.roles.keys, live.databases.keys]
+
+    # A failure of the script itself is Removed too, once the app is not wanted.
+    database = database(raise_on: /\AALTER ROLE/, existing: true)
+    assert_raises(Hosting::AppDatabase::Removed) { database.ensure!(APP_ID, "made-up-password", wanted: -> { false }) }
+    assert_empty @sql.statements.grep(/\ADROP/)
+    assert_empty @lines
   end
 
   # Spike checklist item 4 (infra/hosted-apps/README.md) reruns exactly

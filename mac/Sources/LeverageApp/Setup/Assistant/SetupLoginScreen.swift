@@ -16,8 +16,8 @@ struct SetupLoginScreen: View {
             } else {
                 AssistantHeading(.firstLoginTitle, .firstLoginBody)
             }
-            if !model.facts.credentials.isEmpty {
-                AssistantList(items: model.facts.credentials, label: SetupAssistantCopy.loginsAdded.text) { login in
+            if !model.facts.logins.isEmpty {
+                AssistantList(items: model.facts.logins, label: SetupAssistantCopy.loginsAdded.text) { login in
                     AddedLoginRow(login: login)
                 }
             }

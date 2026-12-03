@@ -167,6 +167,9 @@ final class AddCredentialModel {
     /// Reads the plans and the subscription again and answers what the plan
     /// allows; nothing is limited where no check is given.
     @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements
+    /// The token Adds this app started whose checks have not ended, shared
+    /// by every pop-up, and the one-at-a-time count (FR-193).
+    @ObservationIgnored private let tokenAdds: UnfinishedTokenAdds
 
     /// The ceiling Add offers (ADR 0024 item 17).
     static let offeredCeiling: Decimal = 2
@@ -178,10 +181,12 @@ final class AddCredentialModel {
         tokenModels: @escaping @Sendable (Provider) -> [CatalogTokenModel] = {
             ModelCatalog.tokenEntry(for: $0)?.models ?? []
         },
-        planCheck: @escaping @MainActor () async -> PlanEntitlements = { .unlimited }
+        planCheck: @escaping @MainActor () async -> PlanEntitlements = { .unlimited },
+        tokenAdds: UnfinishedTokenAdds? = nil
     ) {
         self.api = api
         self.planCheck = planCheck
+        self.tokenAdds = tokenAdds ?? UnfinishedTokenAdds()
         self.tables = tables
         self.locale = locale
         self.catalogModels = tokenModels
@@ -385,37 +390,52 @@ final class AddCredentialModel {
         // A token the server already took is following its check, and is
         // not counted again.
         if pendingTokenCheck == nil {
-            let typed = (name: name, token: token, step: step)
+            let typed = (name: name, token: token, step: step, model: tokenModel, ceiling: ceiling)
             isWorking = true
             planRefusal = nil
-            let refusal = await refusalByPlan()
-            isWorking = false
-            if let refusal {
-                planRefusal = refusal
-                return
+            // Counted one token at a time: the slot is held before the next
+            // pop-up counts (FR-193).
+            let admitted = await tokenAdds.oneAtATime { () async -> Bool in
+                if let refusal = await refusalByPlan() {
+                    planRefusal = refusal
+                    return false
+                }
+                // What was checked is what is sent: a field changed, or the
+                // pop-up cancelled, while the count was read sends nothing.
+                guard name == typed.name, token == typed.token, self.provider == provider, step == typed.step,
+                      tokenModel == typed.model, ceiling == typed.ceiling, !cancelled, !Task.isCancelled else { return false }
+                tokenAdds.reserve(credentialID)
+                return true
             }
-            // What was checked is what is sent: a field changed, or the
-            // pop-up cancelled, while the count was read sends nothing.
-            guard name == typed.name, token == typed.token, self.provider == provider, step == typed.step else { return }
+            isWorking = false
+            guard admitted else { return }
         }
         await startChecks(request)
     }
 
-    /// The plan's refusal when the API tokens of every provider already
+    /// The plan's refusal when the API tokens of every provider, with the
+    /// ones this app started to add whose checks have not ended, already
     /// reach its count (FR-193). This pop-up's own credential, there after a
     /// failed check, is not counted. A list that cannot be read refuses
     /// nothing: Add says what failed.
     private func refusalByPlan() async -> String? {
         let plan = await planCheck()
         guard let limit = plan.limit(.apiTokens) else { return nil }
+        // The unfinished Adds are read first: one whose check passes before
+        // the list is read is in the list.
+        let checking = await tokenAdds.unfinished(excluding: credentialID, api: api)
         guard let list = try? await api.credentials() else { return nil }
-        let current = list.credentials.filter { $0.credential.kind == .apiToken && $0.credential.id != credentialID }.count
+        let added = Set(list.credentials.filter { $0.credential.kind == .apiToken }.map(\.credential.id))
+        let current = added.union(checking).subtracting([credentialID]).count
         guard !plan.allowsAdding(.apiTokens, current: current) else { return nil }
         return SubscriptionCopy.countRefusal(.apiTokens, limit: limit, planName: plan.planName)
     }
 
     private func startChecks(_ request: AddCredentialRequest) async {
-        guard !cancelled, !Task.isCancelled else { return }
+        guard !cancelled, !Task.isCancelled else {
+            if request.kind == .apiToken && pendingTokenCheck == nil { tokenAdds.notTaken(request.credentialID) }
+            return
+        }
         isWorking = true
         failure = nil
         nameLine = nil
@@ -436,6 +456,12 @@ final class AddCredentialModel {
         let provider = request.provider
         let isToken = request.kind == .apiToken
         let tokenCheck = isToken ? pendingTokenCheck : nil
+        // The slot addToken reserved is given back unless the server may
+        // have taken Add; once it has, the check holds it (FR-193).
+        var holdsReservedSlot = isToken && tokenCheck == nil
+        defer { if holdsReservedSlot { tokenAdds.notTaken(request.credentialID) } }
+        // Retry sends the same Add under the same key while it is unsettled.
+        var addUnsettled = false
         if isToken && tokenCheck == nil {
             do {
                 try Task.checkCancellation()
@@ -460,12 +486,38 @@ final class AddCredentialModel {
                 let key = (addedRequest == request ? addKey : nil) ?? IdempotencyKey()
                 addKey = key
                 addedRequest = request
-                let outcome = try await api.addCredential(request, key: key)
-                guard let result = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
+                let result: AddCredentialResult
+                if isToken {
+                    // A token's Add, once sent, is answered even if the
+                    // pop-up closes, so that its slot is known.
+                    let api = self.api
+                    do {
+                        let outcome = try await Task { try await api.addCredential(request, key: key) }.value
+                        guard let answered = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
+                        result = answered
+                    } catch {
+                        // An Add whose answer does not say whether the server
+                        // took it keeps its key and its slot until a count
+                        // settles it (UnfinishedTokenAdds).
+                        if !UnfinishedTokenAdds.notTaken(by: error) {
+                            tokenAdds.unsettled(request, key: key)
+                            holdsReservedSlot = false
+                            addUnsettled = true
+                        }
+                        throw error
+                    }
+                } else {
+                    guard let answered = try await api.addCredential(request, key: key).completedResult() else {
+                        throw LeverageClientError.invalidBody
+                    }
+                    result = answered
+                }
                 addKey = nil
                 requestID = result.helperRequestID
                 if isToken {
                     pendingTokenCheck = requestID
+                    tokenAdds.checking(request.credentialID, check: requestID)
+                    holdsReservedSlot = false
                 } else {
                     if let retired = request.retryLoginID, retired != result.credentialID {
                         // Confirmed supersession makes the old id safe to forget.
@@ -490,7 +542,13 @@ final class AddCredentialModel {
                     : CredentialsCopy.failTimedOut.filled(["tool": ProviderNames.tool(provider)])
                 return
             }
-            if isToken { pendingTokenCheck = nil } else { currentLoginCheck = nil }
+            if isToken {
+                pendingTokenCheck = nil
+                // Added, it is in the credential list; failed, its slot is free.
+                tokenAdds.release(request.credentialID)
+            } else {
+                currentLoginCheck = nil
+            }
             if end.succeeded {
                 if isToken { discardTokenInput() }
                 step = .done
@@ -504,7 +562,7 @@ final class AddCredentialModel {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            if CommandKey.wasAnswered(error) { addKey = nil }
+            if CommandKey.wasAnswered(error) && !addUnsettled { addKey = nil }
             if let retired = request.retryLoginID, retryLoginID == retired,
                let transport = error as? TransportError, transport.code == .notFound {
                 await recoverChangedLogin(request, retired: retired)

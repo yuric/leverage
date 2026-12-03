@@ -18,6 +18,12 @@ class AdminChange < ApplicationRecord
     create!(actor_id: actor.id, target_id: target&.id, field: field)
   end
 
+  # An admin open of an app, named by its owner's ID as the hosting
+  # service gives it (FR-103): the account may be gone by then.
+  def self.record_open!(actor, owner_id)
+    create!(actor_id: actor.id, target_id: owner_id, field: "open_app")
+  end
+
   # Re-check the acting browser's authority after acquiring the same
   # transaction lock for all admin writes. Two admins cannot concurrently
   # remove one another's access using sessions checked before the changes.

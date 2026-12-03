@@ -105,6 +105,27 @@ struct ImaginariumTryModelTests {
         #expect(model.state == .saved(.ready, reason: nil))
     }
 
+    @Test("Send to Ready sends the catalog's checks as criteria and the prompt shown, unedited or edited, as details")
+    func readySendsTheShownPromptAsDetails() async throws {
+        let unedited = owner()
+        let shown = makeModel(unedited)
+        shown.fills["look"] = "glass"
+        await shown.submit(.ready, projectID: project)
+        #expect((try unedited.call(at: 0)).body?["details"] == .string("Build a to-do app styled like glass."))
+        #expect((try unedited.call(at: 1)).body?["details"] == .string("Build a to-do app styled like glass."))
+        #expect(shown.criteria.dropLast().map(\.text) == ImaginariumFixtures.app.doneWhen)
+        #expect(shown.criteria.dropLast().allSatisfy { $0.kind == .build })
+        #expect((try unedited.call(at: 1)).body?["criteria"] == FakeCall.json(shown.criteria))
+
+        let edited = owner()
+        let changed = makeModel(edited)
+        changed.prompt = "My edited prompt."
+        await changed.submit(.ready, projectID: project)
+        #expect((try edited.call(at: 0)).body?["details"] == .string("My edited prompt."))
+        #expect((try edited.call(at: 1)).body?["details"] == .string("My edited prompt."))
+        #expect(changed.state == .saved(.ready, reason: nil))
+    }
+
     /// The owner's answer of 2026-12-03 (FR-038): each gallery task sent to
     /// Ready builds in a new folder of its own, `~/Leverage/Imaginarium/<task>`.
     @Test("Send to Ready makes the task's own folder and sends it as the work reference (FR-038)")

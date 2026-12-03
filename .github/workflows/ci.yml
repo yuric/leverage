@@ -26,9 +26,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The migration checks replay main's first-parent history from
+          # the accepted baseline on: they need all of it. On a pull request
+          # this checks out the merge commit, whose first parent (HEAD^1) is
+          # the base branch.
+          fetch-depth: 0
+      # A pull request's change is judged as one more step on top of its
+      # base: it may add migrations only above the base's newest, and may
+      # not rename or remove one of the base's. -I keeps the script's
+      # folder, which a pull request controls, off the import path.
+      - name: Check the migration versions on a pull request
+        if: github.event_name == 'pull_request'
+        run: python3 -I scripts/check_migration_versions.py --base 'HEAD^1'
+      # Branches need not be up to date and this check is not required to
+      # merge, so two green pull requests can still land out of order. Every
+      # push to main replays the whole history, so main stays red until the
+      # repair in docs/DEPLOY.md lands; the beta release runs the same replay.
+      - name: Check the migration history on a push
+        if: github.event_name == 'push'
+        run: python3 -I scripts/check_migration_versions.py --history HEAD
+      - name: Check the migration versions
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 -I scripts/check_migration_versions.py
+      - name: Self-test of the migration versions check
+        run: python3 -I scripts/test_check_migration_versions.py
       - run: node --test scripts/test_marketing_demo.mjs scripts/test_beta_download.mjs
       - run: bash scripts/test_deploy_marketing_page.sh
       - run: python3 -I scripts/test_deploy_mac_beta.py
+      - run: python3 -I scripts/test_make_sbom.py
       - run: python3 -I scripts/test_sparkle_appcast.py
       - run: python3 -I scripts/test_source_revision.py
       - run: python3 -I scripts/test_mac_release_channel.py
@@ -52,6 +77,8 @@ jobs:
       - run: docker compose -f compose.test.yaml run --build --rm test
       # The CloudFront viewer function's real code, taken from service.yaml.
       - run: node --test ../infra/hosted-apps/test_viewer_function.mjs
+      # The admin pages' script: Delete stays disabled until the exact email is typed.
+      - run: node --test test/javascript/admin_confirm_email_test.mjs
       - if: always()
         run: docker compose -f compose.test.yaml down --volumes
 
@@ -117,6 +144,13 @@ jobs:
         run: docker compose run --rm api bin/rails test test/performance/directing_reads.rb
       - name: Run the API tests against PostgreSQL
         run: docker compose run --rm api bin/rails test
+      # FR-168's bar: p95 under 2 s over 100 authenticated GET
+      # /v1/owner/analytics reads of All time on the 10,000-task seed,
+      # through the controller and JSON. It runs after the other tests because it leaves
+      # its 400,000 events in the test database, and by itself for the
+      # same reason as the step above.
+      - name: Measure the analytics read on the 10,000-task seed
+        run: docker compose run --rm -e LEVERAGE_ANALYTICS_SPEED=1 api bin/rails test test/queries/analytics_speed_test.rb
       # An empty database migrated from zero must dump exactly the committed
       # db/structure.sql, which the tests load: the migrations and the
       # schema file cannot drift apart. The diff runs in the container,
@@ -179,21 +213,29 @@ jobs:
       - name: Self-test of usage reply capture
         working-directory: .
         run: python3 -I scripts/test_capture_reader_reply.py
+      - name: Self-test of the complete-run check
+        working-directory: .
+        run: python3 -I scripts/test_swift_test_complete.py
       - name: Build
         run: swift build
       # The runner has three cores. With every test at once, the app tests
       # waited on a crowded main thread and the stand-in tools took longer to
       # start than the tests' ceilings, so the tests run one at a time and
-      # wait longer for what must happen (see AGENTS.md).
+      # wait longer for what must happen (see AGENTS.md). A test process can
+      # leave with status 0 before the run ends, so each run is checked to
+      # have ended every test it planned to run.
       - name: Test
+        working-directory: .
         env:
           LEVERAGE_TEST_PATIENCE: "4"
-        run: swift test --no-parallel
+        run: python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel
       - name: Test the public release access guard and updater
+        working-directory: .
         env:
           LEVERAGE_PUBLIC_RELEASE: "1"
         run: |
-          swift test --no-parallel --scratch-path "$RUNNER_TEMP/leverage-public" \
+          python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel \
+            --scratch-path "$RUNNER_TEMP/leverage-public" \
             -Xswiftc -DLEVERAGE_PUBLIC_RELEASE --filter 'LiveTests|AppUpdateInstallerTests|SidebarUpdateTests'
       - name: Build the app bundle with its embedded updater
         working-directory: .
@@ -208,10 +250,13 @@ jobs:
           python3 -I scripts/test_sparkle_signing.py \
             --sparkle-bin "$RUNNER_TEMP/leverage-public/artifacts/sparkle/Sparkle/bin"
       - name: Test the MCP server in its own lane
+        working-directory: .
         env:
           LEVERAGE_ONLY: mcp
           LEVERAGE_TEST_PATIENCE: "4"
-        run: swift test --no-parallel --scratch-path "$RUNNER_TEMP/leverage-mcp"
+        run: |
+          python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel \
+            --scratch-path "$RUNNER_TEMP/leverage-mcp"
       # The app bundle, without the API image (that needs this job's Docker,
       # which macOS runners do not have).
       - name: Self-test of the bundle's compose file
@@ -250,6 +295,34 @@ jobs:
         env:
           LEVERAGE_ONLY: e2e
         run: swift build --build-tests
+      # On Linux only, a child made while a file is written can hold it
+      # open and stop a copied stand-in from running (ETXTBSY).
+      - name: The stand-ins' copy leaves no copied file to a child
+        working-directory: .
+        env:
+          LEVERAGE_ONLY: e2e
+        run: python3 -I scripts/swift_test_complete.py --package-path mac --skip-build --filter StandInsCopyTests
+      # The kit lane's tests on Linux, where the helper and runner run in
+      # this job: the stand-in tools need python3, which this image has. Tests
+      # that hold only on macOS are marked, with their reason, in the suites.
+      - name: Test the kit lane on Linux
+        working-directory: .
+        env:
+          LEVERAGE_ONLY: kit
+          LEVERAGE_TEST_PATIENCE: "4"
+        run: |
+          python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel \
+            --scratch-path "$RUNNER_TEMP/leverage-kit"
+      # The runner's driver tests against the stand-in tools, where the
+      # runner runs in this job.
+      - name: Test the runner lane on Linux
+        working-directory: .
+        env:
+          LEVERAGE_ONLY: runner
+          LEVERAGE_TEST_PATIENCE: "4"
+        run: |
+          python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel \
+            --scratch-path "$RUNNER_TEMP/leverage-runner"
       - name: Self-test of the stand-in tools
         run: python3 -I mac/Tests/StandIns/test_provider_tool.py
       - name: Self-test of the secret scan
@@ -384,3 +457,13 @@ jobs:
         run: python3 -I scripts/check_home_paths.py
       - name: Self-test of the home folder check
         run: python3 -I scripts/test_check_home_paths.py
+      # No secret-shaped text in a tracked image's bytes or text metadata.
+      # Pixels are not read; a person looks at each screenshot.
+      - name: No secret shape in tracked images
+        run: python3 -I scripts/check_image_secrets.py
+      - name: Self-test of the image secret check
+        run: python3 -I scripts/test_check_image_secrets.py
+      # The Hosted apps cost model: its arithmetic, its inputs' provenance,
+      # the $800 bar of Done when 7 and the tables in docs/hosted-apps/cost-model.md.
+      - name: Self-test of the Hosted apps cost model
+        run: python3 -I scripts/test_hosted_apps_cost_model.py

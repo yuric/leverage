@@ -185,6 +185,34 @@ class DeployerTest < Minitest::Test
     assert_operator @w.time - started, :<=, Hosting::Deployer::HEALTH_CHECK_SECONDS
   end
 
+  # The probe is given only what is left, but an answer can still come
+  # after that (the client's timeout is for a read, not the whole call): a
+  # 200 that arrives after the deadline does not pass the health check.
+  def test_a_health_check_answer_that_comes_after_the_deadline_does_not_count
+    _, grant = @w.grant
+    world = @w
+    started = nil
+    answers = []
+    @w.functions.handlers["app-#{grant["app"]["app_id"]}"] = lambda do |payload, _qualifier, timeout|
+      next JSON.generate(Hosting::AppEvents::MIGRATED) if payload == Hosting::AppEvents::MIGRATE
+      started ||= world.time
+      if world.time - started < 115
+        world.time += 4
+        answers << [500, world.time - started]
+        next JSON.generate({ "statusCode" => 500, "body" => "" })
+      end
+      # Outlives the seconds it was given, and then answers 200.
+      world.time += timeout + 10
+      answers << [200, world.time - started]
+      JSON.generate({ "statusCode" => 200, "body" => "ok" })
+    end
+    deploy = run_deploy(grant)
+    assert_equal [200, 130.0], answers.last, "the last probe answered 200, ten seconds late"
+    assert_equal 1, answers.count { |status, _| status == 200 }
+    assert_equal ["failed", "health_check_failed"], [deploy["state"], deploy.dig("failure", "code")]
+    assert_nil deploy["receipt"]
+  end
+
   def test_a_failed_migration_fails_the_deploy
     _, grant = @w.grant
     app_id = grant["app"]["app_id"]
@@ -287,9 +315,16 @@ class DeployerTest < Minitest::Test
   #
   # The mirror cases: a removal that fails because the deploy is making
   # something at that moment (a login that owns a database cannot be
-  # dropped; a function being changed cannot be deleted) is not retried
-  # here, as if Lambda's retries of the teardown worker ran out: the
-  # deploy, which sees the removal at its end, finishes it.
+  # dropped; a function being changed cannot be deleted; the site unpacker
+  # is still writing, and this removal's pass runs inside it, so it cannot
+  # see it end) is not retried here, as if Lambda's retries of the teardown
+  # worker ran out: the deploy, which sees the removal at its end, finishes
+  # it. The site unpacker running on its own, at the same time as a
+  # removal, is DeployRemovalTest's.
+  #
+  # Whenever the removal comes, the deploy ends failed, with the failure of
+  # the removal's kind and no receipt, the last moment included: a receipt
+  # already signed is not published once the app is no longer live.
   def test_a_teardown_during_any_step_leaves_nothing_behind
     teardowns = {
       "account teardown" => lambda do |w, _app_id|
@@ -352,7 +387,7 @@ class DeployerTest < Minitest::Test
       "switch: web app" => [web, before.call(->(w) { w.store }, :update_name, only: going_live)],
       # Once the unpacker has read the image (the removal deletes the
       # repository), as it writes the files.
-      "site files: while they are written" => [static, before.call(->(w) { w.sites }, :put)],
+      "mirror: the removal cannot end while the site unpacker is writing" => [static, before.call(->(w) { w.sites }, :put)],
       "switch: static site" => [static, before.call(->(w) { w.store }, :update_name, only: going_live)],
       "receipt" => [web, before.call(->(w) { w.signer }, :sign)],
       "mirror: the removal cannot drop the login, which owns the new database" =>
@@ -402,7 +437,12 @@ class DeployerTest < Minitest::Test
 
         assert ran, "#{label}: the teardown ran"
         assert_equal moment.start_with?("mirror"), !removal_failed.nil?, "#{label}: #{removal_failed.inspect}"
-        assert_equal "failed", deploy["state"], label unless moment == "receipt"
+        # The route's own conditional write names no reason: it is the app's.
+        # And a function deleted under the step that was configuring it fails that step.
+        code = kind == "take down" || moment.start_with?("switch") ? "app_removed" : "account_deleted"
+        code = "function_failed" if moment == "function: before its reserved concurrency"
+        assert_equal ["failed", code, nil], [deploy["state"], deploy.dig("failure", "code"), deploy["receipt"]], label
+        assert_empty @w.store.unpacks(app_id), label
         assert_equal "removed", @w.store.app(app_id)["state"], "#{label}: the removal ended"
         assert_equal "torn_down", @w.store.account(World::ACCOUNT)["state"], label if kind == "account teardown"
         assert_empty @w.database.roles, "#{label}: no login"

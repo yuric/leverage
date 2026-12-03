@@ -1,5 +1,11 @@
 import Foundation
 
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
 /// The stand-in tools of `mac/Tests/StandIns/` (plan PV-7): the four
 /// providers' tools, the stand-in runner, the stand-in installer and archive,
 /// and the scripts `SubprocessTests` runs.
@@ -32,22 +38,44 @@ public enum StandIns {
     public static let statusOrganisation = "Stand-in Example Org"
 
     /// Copies the stand-ins into `folder/StandIns` and returns the copy.
+    ///
+    /// `/bin/cp` writes the copy, in a process of its own, so no descriptor
+    /// of a copied file is ever open in the test's process. A child another
+    /// test made there while a file was open held a copy of that descriptor
+    /// until its exec (close-on-exec or not, and for good without it, as
+    /// `FileManager.copyItem` opens on Linux), and Linux then refused to run
+    /// the copied tool (ETXTBSY: exit 126 through `/bin/sh`).
     public static func copy(into folder: URL) throws -> StandInTools {
         let root = folder.appendingPathComponent("StandIns", isDirectory: true)
         let files = FileManager.default
         try files.createDirectory(at: root, withIntermediateDirectories: true)
-        for name in try files.contentsOfDirectory(atPath: sourceFolder.path)
-        where !["state", "__pycache__"].contains(name) {
-            try files.copyItem(
-                at: sourceFolder.appendingPathComponent(name),
-                to: root.appendingPathComponent(name))
-        }
+        let entries = try files.contentsOfDirectory(atPath: sourceFolder.path)
+            .filter { !["state", "__pycache__"].contains($0) }
+            .map { sourceFolder.appendingPathComponent($0).path }
+        try runCopy(["-R"] + entries + [root.path])
         let tools = StandInTools(root: root)
-        // Keep the programs runnable whatever the copy did to their modes.
+        // Keep the programs runnable whatever the source's modes are.
         for program in toolNames.map(tools.tool) + [tools.docker] + StandInTools.scripts.map(tools.file) {
             try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
         }
         return tools
+    }
+
+    /// Runs `/bin/cp` with `arguments` and waits for it.
+    private static func runCopy(_ arguments: [String]) throws {
+        let argv: [UnsafeMutablePointer<CChar>?] = (["/bin/cp"] + arguments).map { strdup($0) } + [nil]
+        defer { argv.forEach { free($0) } }
+        var pid: pid_t = 0
+        let spawned = posix_spawn(&pid, "/bin/cp", nil, nil, argv, environ)
+        guard spawned == 0 else { throw POSIXError(POSIXErrorCode(rawValue: spawned) ?? .EIO) }
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) < 0 {
+            guard errno == EINTR else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ECHILD) }
+        }
+        // Exited (the low seven bits are 0) with code 0.
+        guard status & 0x7f == 0, (status >> 8) & 0xff == 0 else {
+            throw CocoaError(.fileWriteUnknown, userInfo: ["status": Int(status)])
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 module Admin
   class BaseController < ApplicationController
     layout "admin"
-    POLICY = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'".freeze
+    POLICY = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'".freeze
 
     prepend_before_action :admin_access
     helper_method :current_admin

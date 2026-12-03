@@ -38,4 +38,18 @@ class HandlersTest < Minitest::Test
     assert_equal 0, Hosting::Handlers.guard_deps.database.resume_wait
     assert_equal Hosting::AwsAdapters::DataApi::RESUME_WAIT, Hosting::Handlers.deps.database.resume_wait
   end
+
+  # A statement repeated for a resuming cluster gets a client that gives up
+  # connecting and reading after the seconds it is given for each and
+  # sends nothing twice; the first request keeps the SDK's defaults.
+  def test_a_repeated_statement_gets_a_client_with_its_seconds_and_no_retry
+    database = Hosting::Handlers.deps.database
+    client = database.client_for_timeout.call(1, 7)
+    assert_equal [1, 7, 0], [client.config.http_open_timeout, client.config.http_read_timeout, client.config.retry_limit]
+    assert_same client, database.client_for_timeout.call(1, 7)
+    refute_same client, database.client_for_timeout.call(1, 8)
+    refute_same client, database.client_for_timeout.call(2, 7)
+    first = database.instance_variable_get(:@client)
+    assert_equal [60, 3], [first.config.http_read_timeout, first.config.retry_limit]
+  end
 end

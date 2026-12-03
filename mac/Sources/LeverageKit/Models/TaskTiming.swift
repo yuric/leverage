@@ -106,6 +106,9 @@ public struct RuleCheckRow: Codable, Equatable, Sendable {
 
 /// `TaskStep`: one step of a task's timeline, in order. `seconds` is
 /// `closed_at`, or the page's `as_of` for the open step, less `opened_at`.
+/// `ideasSeconds` is the part of it inside the task's Time in Ideas (PRD
+/// rule 7), split by the server as its reports split it; nil from a server
+/// that does not send it.
 public struct TaskStepRow: Codable, Equatable, Sendable {
     public let kind: StepKind
     public let stepClass: StepClass
@@ -113,6 +116,7 @@ public struct TaskStepRow: Codable, Equatable, Sendable {
     public let openedAt: Date
     public let closedAt: Date?
     public let seconds: Double
+    public let ideasSeconds: Double?
     public let subjectKind: StepSubjectKind?
     public let subjectID: UUID?
     public let seatID: UUID?
@@ -121,8 +125,8 @@ public struct TaskStepRow: Codable, Equatable, Sendable {
 
     public init(
         kind: StepKind, stepClass: StepClass, round: Int = 0, openedAt: Date, closedAt: Date? = nil,
-        seconds: Double, subjectKind: StepSubjectKind? = nil, subjectID: UUID? = nil, seatID: UUID? = nil,
-        causeKind: StepCauseKind? = nil, causeRuleID: UUID? = nil
+        seconds: Double, ideasSeconds: Double? = nil, subjectKind: StepSubjectKind? = nil, subjectID: UUID? = nil,
+        seatID: UUID? = nil, causeKind: StepCauseKind? = nil, causeRuleID: UUID? = nil
     ) {
         self.kind = kind
         self.stepClass = stepClass
@@ -130,6 +134,7 @@ public struct TaskStepRow: Codable, Equatable, Sendable {
         self.openedAt = openedAt
         self.closedAt = closedAt
         self.seconds = seconds
+        self.ideasSeconds = ideasSeconds
         self.subjectKind = subjectKind
         self.subjectID = subjectID
         self.seatID = seatID
@@ -140,6 +145,7 @@ public struct TaskStepRow: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case kind, round, seconds
         case stepClass = "step_class"
+        case ideasSeconds = "ideas_seconds"
         case openedAt = "opened_at"
         case closedAt = "closed_at"
         case subjectKind = "subject_kind"

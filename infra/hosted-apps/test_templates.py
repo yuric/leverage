@@ -7,6 +7,7 @@ The templates are read as text, like test_viewer_function.mjs reads
 service.yaml, since the standard library has no YAML parser.
 """
 
+import math
 import pathlib
 import re
 import unittest
@@ -638,6 +639,713 @@ class BudgetStopTest(unittest.TestCase):
         self.assertNotIn("leverage-hosting-names", text)
         self.assertNotIn("BudgetStopRole", "\n".join(
             line for line in roles.splitlines() if line.strip().startswith("Roles:")))
+
+
+def block_text(text, resource_type):
+    return ["\n".join(block) for block in resources_of_type(text, resource_type)]
+
+
+def parameter_block(text, name):
+    """A parameter's lines, from its name to the next parameter or the
+    end of the Parameters section, comments included."""
+    lines = section(text, "Parameters")
+    start = lines.index(f"  {name}:")
+    body = [lines[start]]
+    for line in lines[start + 1:]:
+        if re.match(r"^  \S", line):
+            break
+        body.append(line)
+    return "\n".join(body)
+
+
+def logged_events():
+    """The "event" names the hosting service writes to its logs."""
+    found = set()
+    for path in (HERE.parent.parent / "hosting" / "lib").rglob("*.rb"):
+        found.update(re.findall(r'"event" => "([a-z_]+)"', path.read_text()))
+    return found
+
+
+class FailureAlarmsTest(unittest.TestCase):
+    """Lambda's Errors metric counts only unhandled errors and timeouts, so
+    a failure the code rescues and logs must be counted from its log line."""
+
+    # Each rescued failure, the log group its line goes to and the alarm on it.
+    RESCUED = {
+        "router_error": "!ImportValue LeverageHostingRouterLogGroup",
+        "control_error": "/aws/lambda/leverage-hosting-control",
+        "admin_error": "/aws/lambda/leverage-hosting-admin",
+        "deploy_error": "/aws/lambda/leverage-hosting-deploy",
+        # A failed hourly repair of the edge: a site made private can stay
+        # at the edge (jobs.rb, reconcile_edge).
+        "edge_reconcile_failed": "/aws/lambda/leverage-hosting-figures",
+        # A deploy that does not match its grant fails as internal without
+        # a deploy_error line (deployer.rb, bound!).
+        "deploy_binding_mismatch": "/aws/lambda/leverage-hosting-deploy",
+    }
+
+    # Every other event the hosting service logs, and why no alarm counts
+    # it. A new event fails test_every_logged_event_is_counted_or_excused
+    # until it is added to one of the two lists.
+    NOT_ALARMED = {
+        "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
+        "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
+        "edge_reconciled": "not a failure: the hourly repair's changes",
+        "edge_publish_failed": "the hourly reconcile, whose failure is alarmed, publishes the entry's target; until "
+                               "then a new site is served through the router, and a redeployed one may still be "
+                               "served from the previous version's prefix (README, Alarms)",
+        "edge_publish_unsettled": "as edge_publish_failed: the hourly reconcile settles it",
+        "deploy_cleanup_failed": "logged only: the deploy is live and signed and stays succeeded (HA-11), so a failure "
+                                 "deleting what the switch replaced is not the deploy's failure",
+        "removal_restarted": "not a failure: the next Remove app, Waive or Take down starts a removal whose worker "
+                             "failed every attempt again",
+        "deploy_stale": "the deploy is reported failed when read, 20 minutes after its step began "
+                        "(Store::DEPLOY_STALE_SECONDS); its worker had stopped",
+        "database_close_step_failed": "the best-effort steps of closing a full database, not counted on (HA-12); "
+                                      "the required steps raise into database_close_failed",
+        "deploy_removal_unfinished": "re-raised out of the deploy worker (deployer.rb, finish_removal!), so the "
+                                     "deploy function's Errors alarm counts it",
+        "live_count_failed": "rescued in the admin API (admin_api.rb, count_one): only the admin users list's Live "
+                             "apps count degrades, shown as a dash; no deploy, visitor or owner path depends on it",
+        "live_count_late": "as live_count_failed: a count not read in time shows as a dash on the admin users list",
+    }
+
+    def setUp(self):
+        self.alarms = (HERE / "alarms.yaml").read_text()
+        self.service = (HERE / "service.yaml").read_text()
+        self.filters = block_text(self.alarms, "AWS::Logs::MetricFilter")
+        self.alarm_blocks = block_text(self.alarms, "AWS::CloudWatch::Alarm")
+
+    def metric_of(self, event, log_group):
+        pattern = f"FilterPattern: '{{ $.event = \"{event}\" }}'"
+        matching = [f for f in self.filters if pattern in f and log_group in f]
+        self.assertEqual(1, len(matching), f"one metric filter on {event} in {log_group}")
+        return re.search(r"MetricName: ([A-Za-z]+)", matching[0]).group(1)
+
+    def test_every_rescued_failure_has_a_metric_filter_and_an_alarm(self):
+        for event, log_group in self.RESCUED.items():
+            with self.subTest(event=event):
+                self.assertIn(event, logged_events())
+                metric = self.metric_of(event, log_group)
+                alarms = [a for a in self.alarm_blocks
+                          if f"MetricName: {metric}" in a and "Namespace: Leverage/Hosting" in a]
+                self.assertEqual(1, len(alarms), metric)
+                self.assertIn("TreatMissingData: notBreaching", alarms[0])
+
+    def test_every_logged_event_is_counted_or_excused(self):
+        self.assertEqual(logged_events(), set(self.RESCUED) | set(self.NOT_ALARMED))
+
+    # A throttled invoke of the site unpacker becomes InvokeTimeout and then
+    # function_failed (aws/functions.rb, deployer.rb unpack_site) with no
+    # log line, and the unpacker never runs, so its Errors stays quiet.
+    def test_a_throttled_site_unpacker_alarms(self):
+        self.assertTrue(any("MetricName: Throttles" in a and "Value: leverage-hosting-site-unpack}" in a
+                            for a in self.alarm_blocks))
+
+    def test_a_failed_database_close_is_counted_from_both_jobs(self):
+        self.assertIn("database_close_failed", logged_events())
+        metrics = {self.metric_of("database_close_failed", f"/aws/lambda/leverage-hosting-{name}")
+                   for name in ("figures", "database-guard")}
+        self.assertEqual(1, len(metrics))
+        [metric] = metrics
+        self.assertTrue(any(f"MetricName: {metric}" in a for a in self.alarm_blocks))
+
+    def test_every_hosting_function_has_an_errors_alarm(self):
+        functions = set(re.findall(r"FunctionName: (leverage-hosting-[a-z-]+)", self.service))
+        self.assertIn("leverage-hosting-database-guard", functions)
+        for function in functions:
+            with self.subTest(function=function):
+                self.assertTrue(any(
+                    "MetricName: Errors" in a and f"Value: {function}}}" in a for a in self.alarm_blocks))
+
+    def test_the_control_urls_5xx_answers_alarm(self):
+        self.assertTrue(any("MetricName: Url5xxCount" in a and "Value: leverage-hosting-control}" in a
+                            for a in self.alarm_blocks))
+
+    # The guard runs each minute and is the only enforcement of the
+    # statement limit; no invocation at all is the failure.
+    def test_the_database_guard_has_a_heartbeat(self):
+        [alarm] = [a for a in self.alarm_blocks
+                   if "MetricName: Invocations" in a and "Value: leverage-hosting-database-guard}" in a]
+        self.assertIn("TreatMissingData: breaching", alarm)
+        self.assertIn("ComparisonOperator: LessThanThreshold", alarm)
+
+
+class ConcurrencyAlarmsTest(unittest.TestCase):
+    """Each web app reserves 2 for as long as it exists, so the number of
+    apps is capped by the quota; running executions never show it."""
+
+    def setUp(self):
+        self.alarms = (HERE / "alarms.yaml").read_text()
+        self.parameters = "\n".join(section(self.alarms, "Parameters"))
+        self.alarm_blocks = block_text(self.alarms, "AWS::CloudWatch::Alarm")
+
+    def test_the_quota_is_given_at_deploy_with_no_default(self):
+        self.assertNotIn("ConcurrencyThreshold", self.alarms)
+        self.assertNotIn("Default:", parameter_block(self.alarms, "ConcurrencyQuota"))
+
+    def test_the_no_default_check_sees_a_default_anywhere_in_the_block(self):
+        altered = self.alarms.replace("  ConcurrencyQuota:\n    Type: Number\n",
+                                      "  ConcurrencyQuota:\n    Type: Number\n    Default: 1000\n", 1)
+        self.assertNotEqual(altered, self.alarms)
+        self.assertIn("Default: 1000", parameter_block(altered, "ConcurrencyQuota"))
+        late = self.alarms.replace("  ServiceReservedConcurrency:\n",
+                                   "    Default: 1000\n  ServiceReservedConcurrency:\n", 1)
+        self.assertIn("Default: 1000", parameter_block(late, "ConcurrencyQuota"))
+
+    # Any quota the service stack's reservations fit in is accepted; the
+    # alarms decide what too small means, not a fixed minimum.
+    def test_the_quota_has_no_fixed_minimum_above_the_unreserved_100(self):
+        block = parameter_block(self.alarms, "ConcurrencyQuota")
+        minimum = re.search(r"MinValue: (\d+)", block)
+        self.assertTrue(minimum is None or int(minimum.group(1)) <= 101, block)
+
+    def alarm(self, name):
+        [found] = [a for a in self.alarm_blocks if f"AlarmName: {name}\n" in a + "\n"]
+        return found
+
+    def test_near_quota_compares_claimed_concurrency_with_the_quota(self):
+        alarm = self.alarm("leverage-hosting-concurrency-near-quota")
+        self.assertIn("MetricName: ClaimedAccountConcurrency", alarm)
+        self.assertIn("${ConcurrencyQuota}", alarm)
+
+    def test_app_places_are_reservations_against_the_quota(self):
+        for name in ("leverage-hosting-app-places-near-cap", "leverage-hosting-app-places-full"):
+            with self.subTest(alarm=name):
+                alarm = self.alarm(name)
+                self.assertIn("MetricName: ClaimedAccountConcurrency", alarm)
+                self.assertIn("MetricName: UnreservedConcurrentExecutions", alarm)
+                self.assertIn("${ConcurrencyQuota}", alarm)
+
+    # With no web app place at all the share of places would divide by
+    # zero, and an expression with no value never alarms; the expressions
+    # compare differences instead.
+    def test_no_alarm_divides_by_the_places_the_quota_allows(self):
+        for name in ("leverage-hosting-app-places-near-cap", "leverage-hosting-app-places-full",
+                     "leverage-hosting-concurrency-near-quota"):
+            with self.subTest(alarm=name):
+                expression = re.search(r"Expression: (.*)", self.alarm(name)).group(1)
+                self.assertNotRegex(expression, r"/\s*\(?\s*\$\{")
+
+    def breaches(self, name, quota, web_apps, reserved=60):
+        """Whether the alarm's expression breaches its threshold, the
+        metrics standing for `web_apps` web apps and nothing running."""
+        alarm = self.alarm(name)
+        expression = re.search(r"Expression: !Sub '(.*)'", alarm).group(1)
+        expression = (expression.replace("${ConcurrencyQuota}", str(quota))
+                      .replace("${ServiceReservedConcurrency}", str(reserved)).replace("FLOOR", "math.floor"))
+        claimed = reserved + 2 * web_apps
+        value = eval(expression, {"math": math}, {"claimed": claimed, "unreserved": 0})  # noqa: S307, the template's own text
+        threshold = float(re.search(r"\n      Threshold: (\S+)", alarm).group(1))
+        if "LessThanThreshold" in alarm:
+            return value < threshold
+        return value >= threshold
+
+    # The places are whole: quota 163 with 60 reserved leaves 3 above the
+    # 100 unreserved, one web app's place, which one app fills.
+    def test_the_warning_counts_whole_places(self):
+        near = "leverage-hosting-app-places-near-cap"
+        self.assertFalse(self.breaches(near, 163, 0))
+        self.assertTrue(self.breaches(near, 163, 1))
+        self.assertTrue(self.breaches("leverage-hosting-app-places-full", 163, 1))
+        self.assertFalse(self.breaches("leverage-hosting-app-places-full", 163, 0))
+        # 1,000: 420 places; the warning at 336, 80 percent of them.
+        self.assertFalse(self.breaches(near, 1000, 335))
+        self.assertTrue(self.breaches(near, 1000, 336))
+        self.assertFalse(self.breaches("leverage-hosting-app-places-full", 1000, 419))
+        self.assertTrue(self.breaches("leverage-hosting-app-places-full", 1000, 420))
+        # No place at all: both fire with no web app.
+        self.assertTrue(self.breaches(near, 160, 0))
+        self.assertTrue(self.breaches("leverage-hosting-app-places-full", 160, 0))
+
+
+class DatabaseConnectionsTest(unittest.TestCase):
+    def test_the_shared_clusters_connections_are_alarmed(self):
+        alarms = block_text((HERE / "alarms.yaml").read_text(), "AWS::CloudWatch::Alarm")
+        [alarm] = [a for a in alarms if "MetricName: DatabaseConnections" in a]
+        self.assertIn("!ImportValue LeverageHostingClusterId", alarm)
+        self.assertIn("Threshold: !Ref DatabaseConnectionsThreshold", alarm)
+
+
+class RouterKeyTest(unittest.TestCase):
+    # The router reads its key once per execution environment. A change of
+    # key writes the new key to the slot not in use and switches the slot
+    # and CloudFront's header in one service stack update, so a failed
+    # update rolls both back to a pair that still matches, and the new
+    # secret ARN starts every router environment afresh (README, Changing
+    # the key).
+    def setUp(self):
+        self.service = (HERE / "service.yaml").read_text()
+        self.data = (HERE / "data.yaml").read_text()
+        self.roles = (HERE / "roles.yaml").read_text()
+
+    def test_the_data_stack_holds_two_key_slots(self):
+        names = re.findall(r"Name: (leverage-hosting/router\S*)", self.data)
+        self.assertEqual(["leverage-hosting/router", "leverage-hosting/router-b"], names)
+        self.assertIn("Export: {Name: LeverageHostingRouterSecret}", self.data)
+        self.assertIn("Export: {Name: LeverageHostingRouterSecretB}", self.data)
+
+    def test_the_service_stack_chooses_the_slot_with_the_header(self):
+        self.assertNotIn("RouterKeyVersion", self.service)
+        block = parameter_block(self.service, "RouterKeySlot")
+        self.assertIn("AllowedValues: [a, b]", block)
+        self.assertIn("Default: a", block)
+        [router] = [b for b in block_text(self.service, "AWS::Lambda::Function")
+                    if "FunctionName: leverage-hosting-router\n" in b]
+        self.assertIn("ROUTER_SECRET_ARN: !If [RouterKeyInB, !ImportValue LeverageHostingRouterSecretB, "
+                      "!ImportValue LeverageHostingRouterSecret]", router)
+        self.assertIn("RouterKeyInB: !Equals [!Ref RouterKeySlot, b]", self.service)
+
+    def test_the_router_may_read_both_slots_and_no_other_secret(self):
+        [router] = [b for b in block_text(self.roles, "AWS::IAM::Role")
+                    if "RoleName: leverage-hosting-router\n" in b]
+        secrets = re.findall(r"secret:(leverage-hosting/[^']*)'", router)
+        self.assertEqual(["leverage-hosting/router-??????", "leverage-hosting/router-b-??????"], secrets)
+
+    # The other half of the pair: CloudFront's header is the parameter
+    # changed with the slot, never a value of its own.
+    def test_cloudfront_sends_the_origin_secret_parameter(self):
+        self.assertEqual("!Ref OriginSecret", router_origin_header(self.service))
+
+    def test_the_header_check_sees_a_constant(self):
+        constant = self.service.replace("HeaderName: X-Leverage-Origin, HeaderValue: !Ref OriginSecret",
+                                        "HeaderName: X-Leverage-Origin, HeaderValue: " + "0" * 64, 1)
+        self.assertNotEqual(constant, self.service)
+        self.assertNotEqual("!Ref OriginSecret", router_origin_header(constant))
+
+
+def router_origin_header(service):
+    """The value CloudFront sends as X-Leverage-Origin to the router origin."""
+    [distribution] = block_text(service, "AWS::CloudFront::Distribution")
+    origin = distribution.split("- Id: router", 1)[1].split("- Id: ", 1)[0]
+    [value] = re.findall(r"\{HeaderName: X-Leverage-Origin, HeaderValue: ([^}]*)\}", origin)
+    return value.strip()
+GUARD_SCRIPT = HERE / "attach-placement-guard.sh"
+APPS_ACCOUNT = "111111111111"
+OTHER_SUBNET = "subnet-0fedcba9876543210"
+NETWORK_OUTPUTS = {"VpcId": VPC, "SubnetAId": SUBNET_A, "SubnetBId": SUBNET_B, "AppsSecurityGroupId": GROUP,
+                   "RouteTableId": "rtb-0123456789abcdef0"}
+
+# A stand-in `aws` for attach-placement-guard.sh: two profiles, each in its
+# own account, and a stack only its own account's profile can read. It
+# answers the calls the script makes from the JSON file STAND_IN_AWS_STATE
+# names, applies an update-stack to it, and records every call.
+GUARD_STAND_IN = r'''#!/usr/bin/env python3
+import json, os, re, sys
+args, named, words, parameters = sys.argv[1:], {}, [], []
+i = 0
+while i < len(args):
+    if args[i] == "--parameters":
+        i += 1
+        while i < len(args) and not args[i].startswith("--"):
+            parameters.append(args[i])
+            i += 1
+    elif args[i].startswith("--"):
+        value = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith("--") else ""
+        named[args[i]] = value
+        i += 2 if value else 1
+    else:
+        words.append(args[i])
+        i += 1
+path = os.environ["STAND_IN_AWS_STATE"]
+state = json.load(open(path))
+profile, call = named.get("--profile"), " ".join(words)
+state["calls"].append([profile, call, named.get("--stack-name", "")])
+
+def done(text=None, status=0):
+    json.dump(state, open(path, "w"))
+    if text is not None:
+        (sys.stdout if status == 0 else sys.stderr).write(text + "\n")
+    sys.exit(status)
+
+if named.get("--output") != "text" or profile not in state["accounts"]:
+    done("stand-in aws: unexpected options", 252)
+if call == "sts get-caller-identity":
+    done(state["accounts"][profile])
+stack = state["stacks"].get(named.get("--stack-name", ""))
+if stack is None or stack["profile"] != profile or named.get("--region") != stack["region"]:
+    done("stand-in aws: Stack with id " + named.get("--stack-name", "") + " does not exist", 254)
+query = named.get("--query", "")
+if call == "cloudformation describe-stacks":
+    match = re.fullmatch(r"Stacks\[0\]\.(Outputs|Parameters)\[\?(?:Output|Parameter)Key=='(\w+)'\]\.(?:Output|Parameter)Value \| \[0\]", query)
+    if match:
+        done(stack[match.group(1)].get(match.group(2), "None"))
+    if query == "Stacks[0].Parameters[].ParameterKey":
+        done("\t".join(stack["Parameters"]))
+    done("stand-in aws: unexpected query " + query, 252)
+if call == "cloudformation update-stack":
+    given = {}
+    for parameter in parameters:
+        fields = dict(field.split("=", 1) for field in parameter.split(","))
+        given[fields["ParameterKey"]] = fields
+    body = named.get("--template-body")
+    if ("--use-previous-template" in named) == (body is not None):
+        done("stand-in aws: the previous template or a template body, one of them", 252)
+    if body is None:
+        if set(given) != set(stack["Parameters"]):
+            done("stand-in aws: Parameters must name every parameter of the stack", 254)
+        defaults = {}
+    else:
+        # A new template: its parameters replace the stack's. Each takes the
+        # value given, the stack's own (only if the stack had it) or its default.
+        if not body.startswith("file://"):
+            done("stand-in aws: unexpected template body", 252)
+        text = open(body[len("file://"):]).read()
+        section = re.search(r"^Parameters:\n(.*?)^(?=\S)", text, re.S | re.M).group(1)
+        defaults = {}
+        for block in re.split(r"^(?=  \w+:\n)", section, flags=re.M):
+            name = re.match(r"  (\w+):\n", block)
+            if name:
+                default = re.search(r"^    Default: (.*)$", block, re.M)
+                defaults[name.group(1)] = None if default is None else default.group(1).strip("'")
+        if set(given) - set(defaults):
+            done("stand-in aws: Parameters: " + str(sorted(set(given) - set(defaults))) + " do not exist in the template", 254)
+        for key, fields in given.items():
+            if fields.get("UsePreviousValue") == "true" and key not in stack["Parameters"]:
+                done("stand-in aws: Invalid input for parameter key " + key + ". Cannot specify usePreviousValue as true "
+                     "for a parameter key not in the previous template", 254)
+        missing = [key for key, default in defaults.items() if key not in given and default is None]
+        if missing:
+            done("stand-in aws: Parameters: " + str(missing) + " must have values", 254)
+        stack["template"] = "organization.yaml"
+        stack["Parameters"] = {key: stack["Parameters"].get(key, defaults[key]) if key in given else defaults[key]
+                               for key in defaults}
+    for key, fields in given.items():
+        if fields.get("UsePreviousValue") != "true":
+            stack["Parameters"][key] = fields["ParameterValue"]
+    stack["Outputs"]["PlacementGuard"] = "p-placement" if stack["Parameters"]["AppsVpcId"] else "not yet"
+    done("arn:aws:cloudformation:stack")
+if call == "cloudformation wait stack-update-complete":
+    done()
+done("stand-in aws: no answer for " + call, 252)
+'''
+
+
+def shell_array(text, name):
+    """The words of a one-line Bash array assignment in a script."""
+    return re.search(rf"^{name}=\(([^)]*)\)$", text, re.MULTILINE).group(1).split()
+
+
+def outputs_and_exports(text):
+    """A template's outputs written in flow style: {output: export or None}."""
+    found = {}
+    for line in section(text, "Outputs"):
+        match = re.match(r"^  (\w+): \{Value: [^,}]+(?:, Export: \{Name: (\w+)\})?\}", line)
+        if match:
+            found[match.group(1)] = match.group(2)
+    return found
+
+
+class PlacementGuardInputsTest(unittest.TestCase):
+    """HA-25: the placement guard must pin the very VPC, subnets and group
+    the deploy worker names, which are the network stack's. The
+    organization stack, in another account, cannot read them and accepts
+    any well-formed ID, so attach-placement-guard.sh passes them from the
+    network stack's outputs, and its --check compares them."""
+
+    def setUp(self):
+        import tempfile
+        self.script = GUARD_SCRIPT.read_text()
+        self.pairs = dict(zip(shell_array(self.script, "parameters"), shell_array(self.script, "outputs")))
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = pathlib.Path(self.folder.name)
+        (self.root / "bin").mkdir()
+        (self.root / "bin" / "aws").write_text(GUARD_STAND_IN)
+        (self.root / "bin" / "aws").chmod(0o755)
+        self.state_file = self.root / "state.json"
+
+    def state(self, organization=None, network=None):
+        """The made-up accounts: the network stack's outputs and the
+        organization stack's parameters, the four network ones as given."""
+        parameters = {"RootId": ROOT, "AppsAccountEmail": "apps@example.test", "BreakGlassRoleName": "break-glass",
+                      "InfraRoleName": "infra", "AttachRegionGuard": "true",
+                      "AppsVpcId": "", "AppsSubnetAId": "", "AppsSubnetBId": "", "AppsSecurityGroupId": ""}
+        parameters.update(organization or {})
+        return {
+            "accounts": {"apps": APPS_ACCOUNT, "management": "999999999999"},
+            "stacks": {
+                "leverage-hosting-network": {"profile": "apps", "region": "us-east-1", "Parameters": {},
+                                             "Outputs": dict(NETWORK_OUTPUTS if network is None else network)},
+                "leverage-hosting-organization": {"profile": "management", "region": "us-east-1", "Parameters": parameters,
+                                                  "Outputs": {"AppsAccountId": APPS_ACCOUNT, "PlacementGuard": "not yet"}},
+            },
+            "calls": [],
+        }
+
+    def run_script(self, state, *arguments, environment=None):
+        import json
+        import os
+        import subprocess
+        self.state_file.write_text(json.dumps(state))
+        env = {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "STAND_IN_AWS_STATE": str(self.state_file),
+               "APPS_PROFILE": "apps", "MANAGEMENT_PROFILE": "management", "APPS_ACCOUNT_ID": APPS_ACCOUNT}
+        env.update(environment or {})
+        run = subprocess.run(["bash", str(GUARD_SCRIPT), *arguments], env=env, capture_output=True, text=True, check=False)
+        after = json.loads(self.state_file.read_text())
+        updates = [call for call in after["calls"] if call[1] == "cloudformation update-stack"]
+        return run, after["stacks"]["leverage-hosting-organization"]["Parameters"], updates
+
+    def test_the_script_copies_each_network_parameter_from_the_output_the_deploy_worker_uses(self):
+        self.assertEqual({"AppsVpcId": "VpcId", "AppsSubnetAId": "SubnetAId", "AppsSubnetBId": "SubnetBId",
+                          "AppsSecurityGroupId": "AppsSecurityGroupId"}, self.pairs)
+        # The script's parameters are the organization stack's network parameters, all of them.
+        organization = OrganizationStack((HERE / "organization.yaml").read_text())
+        self.assertEqual(sorted(NETWORK), sorted(self.pairs))
+        self.assertEqual(sorted(NETWORK), sorted(name for name in organization.parameters if name.startswith("Apps")
+                                                 and name != "AppsAccountEmail"))
+        # Its outputs are the network stack's, and the deploy worker's
+        # subnets and group are the exports of the same outputs.
+        exports = outputs_and_exports((HERE / "network.yaml").read_text())
+        for output in self.pairs.values():
+            self.assertIn(output, exports)
+        service = (HERE / "service.yaml").read_text()
+        self.assertIn(f"          APP_SUBNET_IDS: !Join [',', [!ImportValue {exports[self.pairs['AppsSubnetAId']]}, "
+                      f"!ImportValue {exports[self.pairs['AppsSubnetBId']]}]]\n", service)
+        self.assertIn(f"          APP_SECURITY_GROUP_ID: !ImportValue {exports[self.pairs['AppsSecurityGroupId']]}\n", service)
+        # And the guard pins those parameters, the subnets as the pair.
+        guard = "\n".join(resource_block((HERE / "organization.yaml").read_text(), "AppsPlacementGuard"))
+        self.assertIn("StringNotEquals: {'lambda:VpcIds': !Ref AppsVpcId}", guard)
+        self.assertIn("'ForAnyValue:StringNotEquals': {'lambda:SubnetIds': [!Ref AppsSubnetAId, !Ref AppsSubnetBId]}", guard)
+        self.assertIn("'ForAnyValue:StringNotEquals': {'lambda:SecurityGroupIds': !Ref AppsSecurityGroupId}", guard)
+
+    def test_attaching_gives_the_organization_stack_the_network_stacks_ids(self):
+        starts = {
+            "nothing set": {},
+            # The reviewer's case: a second subnet that is well formed, distinct, and not the network's.
+            "a subnet that is not the network's": {**NETWORK, "AppsSubnetBId": OTHER_SUBNET},
+            "the subnets the other way round": {**NETWORK, "AppsSubnetAId": SUBNET_B, "AppsSubnetBId": SUBNET_A},
+        }
+        template = OrganizationStack((HERE / "organization.yaml").read_text())
+        for label, organization in starts.items():
+            with self.subTest(start=label):
+                before = self.state(organization)["stacks"]["leverage-hosting-organization"]["Parameters"]
+                # The template alone accepts each start: it cannot know the network's IDs.
+                self.assertIsNotNone(template.deploy({name: value for name, value in before.items()}))
+                run, parameters, updates = self.run_script(self.state(organization))
+                self.assertEqual((0, ""), (run.returncode, run.stderr), run.stdout)
+                self.assertEqual({**before, **NETWORK}, parameters, "the four are the network's; the rest are as they were")
+                self.assertEqual([["management", "cloudformation update-stack", "leverage-hosting-organization"]], updates)
+                self.assertEqual("PlacementGuard: p-placement", run.stdout.splitlines()[-1])
+                made = template.deploy(parameters)
+                self.assertEqual([SUBNET_A, SUBNET_B], made["AppsPlacementGuard"]["subnets"],
+                                 "the guard pins the pair the deploy worker names")
+                # A second run changes nothing, and neither does a check.
+                for arguments in ((), ("--check",)):
+                    again, same, updates = self.run_script(self.state(parameters), *arguments)
+                    self.assertEqual((0, "", [], parameters), (again.returncode, again.stderr, updates, same))
+
+    def test_the_check_refuses_any_id_that_is_not_the_network_stacks(self):
+        wrong = {"AppsVpcId": "vpc-0fedcba9876543210", "AppsSubnetAId": OTHER_SUBNET, "AppsSubnetBId": OTHER_SUBNET,
+                 "AppsSecurityGroupId": "sg-0fedcba9876543210"}
+        for name, value in list(wrong.items()) + [("AppsSubnetBId", "")]:
+            with self.subTest(parameter=name, value=value):
+                organization = {**NETWORK, name: value}
+                run, parameters, updates = self.run_script(self.state(organization), "--check")
+                self.assertEqual(1, run.returncode)
+                self.assertEqual([f"FAIL  {name} is {value or 'empty'}, and the network stack's {self.pairs[name]} "
+                                  f"is {NETWORK[name]}"], run.stderr.splitlines())
+                self.assertEqual(3, len(run.stdout.splitlines()), "the other three are reported as the network's")
+                self.assertEqual([], updates, "the check changes nothing")
+                self.assertEqual(organization, {key: parameters[key] for key in NETWORK})
+
+    def test_nothing_is_attached_from_the_wrong_account_or_an_incomplete_network(self):
+        cases = {
+            "the apps profile is another account": (
+                {"APPS_ACCOUNT_ID": "222222222222"}, None, None,
+                "FAIL  APPS_PROFILE is not the apps account 222222222222"),
+            "the profiles are swapped": (
+                {"APPS_PROFILE": "management", "MANAGEMENT_PROFILE": "apps"}, None, None,
+                f"FAIL  APPS_PROFILE is not the apps account {APPS_ACCOUNT}"),
+            "the organization stack guards another account": (
+                {}, None, "222222222222",
+                f"FAIL  the organization stack of MANAGEMENT_PROFILE guards account 222222222222, not {APPS_ACCOUNT}"),
+            "the network stack lacks an output": (
+                {}, {key: value for key, value in NETWORK_OUTPUTS.items() if key != "SubnetBId"}, None,
+                "FAIL  the network stack has no SubnetBId output (got: None)"),
+            "an output is not a subnet": (
+                {}, {**NETWORK_OUTPUTS, "SubnetAId": VPC}, None,
+                f"FAIL  the network stack has no SubnetAId output (got: {VPC})"),
+        }
+        for label, (environment, network, guarded, message) in cases.items():
+            for arguments in ((), ("--check",)):
+                with self.subTest(case=label, arguments=arguments):
+                    state = self.state(network=network)
+                    if guarded:
+                        state["stacks"]["leverage-hosting-organization"]["Outputs"]["AppsAccountId"] = guarded
+                    before = dict(state["stacks"]["leverage-hosting-organization"]["Parameters"])
+                    run, parameters, updates = self.run_script(state, *arguments, environment=environment)
+                    self.assertEqual((1, message), (run.returncode, run.stderr.splitlines()[-1]), run.stderr)
+                    self.assertEqual(([], before), (updates, parameters))
+        run, _, _ = self.run_script(self.state(), "--attach")
+        self.assertEqual((2, "usage: attach-placement-guard.sh [--check]"), (run.returncode, run.stderr.strip()))
+
+    # The parameters of the organization stack as origin/main's
+    # organization.yaml made it: the subnets one list, AppsSubnetIds.
+    EARLIER = {"RootId": ROOT, "AppsAccountEmail": "apps@example.test", "BreakGlassRoleName": "glass",
+               "InfraRoleName": "infra", "AttachRegionGuard": "true"}
+    EARLIER_NETWORK = {
+        "its guard attached": {"AppsVpcId": VPC, "AppsSubnetIds": f"{SUBNET_A},{SUBNET_B}", "AppsSecurityGroupId": GROUP},
+        "its guard attached to another network": {"AppsVpcId": "vpc-0fedcba9876543210", "AppsSubnetIds": OTHER_SUBNET,
+                                                  "AppsSecurityGroupId": "sg-0fedcba9876543210"},
+        "no guard yet": {"AppsVpcId": "", "AppsSubnetIds": "", "AppsSecurityGroupId": ""},
+    }
+
+    def test_a_stack_made_from_the_earlier_template_gets_the_template_and_the_ids_in_one_update(self):
+        template = OrganizationStack((HERE / "organization.yaml").read_text())
+        for label, network in self.EARLIER_NETWORK.items():
+            with self.subTest(stack=label):
+                earlier = {**self.EARLIER, **network}
+                # The current template alone, each parameter keeping its value
+                # and the new ones at their defaults, is refused once the VPC is set.
+                alone = {name: earlier.get(name, "") for name in template.parameters}
+                if network["AppsVpcId"]:
+                    self.assertIsNone(template.deploy(alone))
+                state = self.state()
+                state["stacks"]["leverage-hosting-organization"]["Parameters"] = dict(earlier)
+                run, parameters, updates = self.run_script(state)
+                self.assertEqual((0, ""), (run.returncode, run.stderr), run.stdout)
+                self.assertEqual([["management", "cloudformation update-stack", "leverage-hosting-organization"]], updates,
+                                 "one update: the template and the IDs together")
+                self.assertEqual({**self.EARLIER, **NETWORK}, parameters,
+                                 "the current template's parameters: the four are the network's, the rest as they were")
+                self.assertEqual(sorted(template.parameters), sorted(parameters))
+                self.assertEqual("PlacementGuard: p-placement", run.stdout.splitlines()[-1])
+                self.assertEqual([SUBNET_A, SUBNET_B], template.deploy(parameters)["AppsPlacementGuard"]["subnets"])
+                # The check alone says what is wrong and changes nothing.
+                state = self.state()
+                state["stacks"]["leverage-hosting-organization"]["Parameters"] = dict(earlier)
+                run, parameters, updates = self.run_script(state, "--check")
+                self.assertEqual((1, [], earlier), (run.returncode, updates, parameters))
+                self.assertIn(f"FAIL  AppsSubnetAId is None, and the network stack's SubnetAId is {SUBNET_A}", run.stderr.splitlines())
+
+    def test_a_stack_with_the_four_parameters_keeps_its_template(self):
+        import json
+        run, _, _ = self.run_script(self.state())
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertNotIn("template", json.loads(self.state_file.read_text())["stacks"]["leverage-hosting-organization"])
+        state = self.state()
+        state["stacks"]["leverage-hosting-organization"]["Parameters"] = {**self.EARLIER, **self.EARLIER_NETWORK["no guard yet"]}
+        run, _, _ = self.run_script(state)
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual("organization.yaml",
+                         json.loads(self.state_file.read_text())["stacks"]["leverage-hosting-organization"]["template"])
+
+
+def provisioning_steps(text=None):
+    """The numbered steps of the README's Provisioning order: {number: text}."""
+    lines = (text if text is not None else (HERE / "README.md").read_text()).splitlines()
+    start = lines.index("## Provisioning order")
+    steps, current = {}, None
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        match = re.match(r"^(\d+)\. (.*)$", line)
+        if match:
+            current = int(match.group(1))
+            steps[current] = match.group(2)
+        elif current is not None:
+            steps[current] += "\n" + line
+    return steps
+
+
+def step_with(steps, *phrases):
+    """The number of the one step that holds every phrase, whitespace aside."""
+    [number] = [number for number, text in steps.items()
+                if all(phrase in " ".join(text.split()) for phrase in phrases)]
+    return number
+
+
+class ProvisioningOrderTest(unittest.TestCase):
+    """The README's steps can be done in the order they are written."""
+
+    def setUp(self):
+        self.steps = provisioning_steps()
+
+    def test_the_steps_are_numbered_in_order(self):
+        self.assertEqual(list(range(1, len(self.steps) + 1)), list(self.steps))
+        self.assertGreaterEqual(len(self.steps), 17)
+
+    # The verification deployment is torn down through the admin API,
+    # which answers only the account service's roles, at the URL the
+    # service stack puts out.
+    def test_the_admin_api_is_wired_before_the_deployment_torn_down_through_it(self):
+        service = step_with(self.steps, "Deploy the service stack")
+        url = step_with(self.steps, "account service", "`AdminUrl` output")
+        permission = step_with(self.steps, "`lambda:InvokeFunctionUrl`", "`AdminFunctionArn` output")
+        verification = step_with(self.steps, "verification deployment", "torn down through the admin API")
+        self.assertLessEqual(service, url)
+        self.assertEqual(url, permission)
+        self.assertLess(url, verification)
+
+    def test_the_step_names_every_action_the_account_services_roles_are_given(self):
+        """A signed call to a function URL needs both actions; a step that
+        names one sends the operator into a 403. The actions are the IAM
+        bootstrap stack's, which the step points to instead of repeating
+        the policy."""
+        bootstrap = (HERE.parent / "accounts" / "iam-bootstrap.yaml").read_text()
+        policies = re.findall(r"- PolicyName: call-hosting-admin-api\n(.*?)- !Ref AWS::NoValue", bootstrap, re.S)
+        self.assertEqual(2, len(policies), "the web role's and the worker role's")
+        for policy in policies:
+            self.assertEqual(["lambda:InvokeFunctionUrl", "lambda:InvokeFunction"], re.findall(r"Action: (\S+)", policy))
+            self.assertIn("StringEquals: {'lambda:FunctionUrlAuthType': AWS_IAM}", policy)
+            self.assertIn("Bool: {'lambda:InvokedViaFunctionUrl': 'true'}", policy)
+        step = " ".join(self.steps[step_with(self.steps, "`lambda:InvokeFunctionUrl`", "`AdminFunctionArn` output")].split())
+        for phrase in ("`lambda:InvokeFunctionUrl` with `AWS_IAM` authentication",
+                       "`lambda:InvokeFunction` only through a function URL",
+                       "IAM bootstrap stack with `HostingAccountId`",
+                       "[Hosted apps in infra/accounts/README.md](../accounts/README.md#hosted-apps)",
+                       "`HostingAdminUrl`"):
+            self.assertIn(phrase, step)
+        accounts = (HERE.parent / "accounts" / "README.md").read_text()
+        self.assertIn("\n## Hosted apps\n", accounts)
+        self.assertRegex(accounts, r"2\. Have the IAM administrator update the IAM bootstrap stack with\s+`HostingAccountId`")
+        self.assertRegex(accounts, r"3\. [^\n]*\n\s+Update the service stack with `HostingAdminUrl`")
+
+    def test_the_guards_ids_are_passed_by_the_script_and_checked_before_the_first_app(self):
+        attach = step_with(self.steps, "infra/hosted-apps/attach-placement-guard.sh", "network stack's `VpcId`")
+        check = step_with(self.steps, "`infra/hosted-apps/attach-placement-guard.sh --check`")
+        verification = step_with(self.steps, "verification deployment", "torn down through the admin API")
+        self.assertEqual("Update the network stack", " ".join(self.steps[attach].split())[:24])
+        self.assertLess(attach, check)
+        self.assertEqual(verification, check)
+
+    def test_the_check_reads_the_order_it_is_given(self):
+        text = ("## Provisioning order\n\n1. Deploy the service stack.\n2. Make the verification deployment,\n"
+                "   torn down through the admin API.\n3. Give the account service the `AdminUrl` output.\n"
+                "## Next\n\n4. Not a step.\n")
+        steps = provisioning_steps(text)
+        self.assertEqual([1, 2, 3], list(steps))
+        self.assertGreater(step_with(steps, "account service", "`AdminUrl` output"),
+                           step_with(steps, "verification deployment", "torn down through the admin API"))
+        with self.assertRaises(ValueError):
+            step_with(steps, "no such phrase")
+
+
+class UnpackerTimeoutTest(unittest.TestCase):
+    """A removal waits for a site unpacker by the time the function can
+    run (hosting/lib/hosting/deployer.rb and remover.rb), so the figures
+    there must be the service stack's."""
+
+    def constant(self, file, name):
+        text = (HERE.parent.parent / "hosting" / "lib" / "hosting" / file).read_text()
+        return int(re.search(rf"^\s+{name} = (\d+)$", text, re.MULTILINE).group(1))
+
+    def timeout(self, function):
+        block = resource_block((HERE / "service.yaml").read_text(), function)
+        [line] = [line for line in block if line.startswith("      Timeout: ")]
+        return int(line.split(":")[1])
+
+    def test_the_code_waits_by_the_functions_own_timeouts(self):
+        unpacker = self.constant("deployer.rb", "UNPACKER_TIMEOUT")
+        margin = self.constant("deployer.rb", "UNPACK_MARGIN")
+        patience = self.constant("remover.rb", "UNPACK_PATIENCE")
+        self.assertEqual(self.timeout("SiteUnpack"), unpacker)
+        self.assertEqual((600, 30, 660), (unpacker, margin, patience))
+        # One run waits out an unpacker whose answer never came, inside the worker's own time.
+        self.assertGreaterEqual(patience, unpacker + margin)
+        self.assertLess(patience, self.timeout("Teardown"))
+        self.assertLess(patience, self.timeout("Deploy"))
 
 
 if __name__ == "__main__":

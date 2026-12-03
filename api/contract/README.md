@@ -1344,3 +1344,14 @@ question 36).
   server derives nothing from the harness.
 - `needs_you.json`: the `no_image_tool` item's choices and closing say
   that an agent the app runs on such a harness declares it.
+
+## What the task page's Time in Ideas split added
+
+The task page's Timing section splits Time in Ideas as the analytics read
+does (PRD Rules for steps, rule 7; FR-157).
+
+- `openapi.json`: `TaskStep` gains `ideas_seconds`, optional, the part of
+  the step's `seconds` before the task's first effective `task.promoted`
+  for a task added to Ideas, all of it for an idea never promoted, none
+  for a task added straight to Backlog. A reader that finds it absent
+  counts idea steps as Time in Ideas. No other shape changed.

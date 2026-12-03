@@ -53,11 +53,136 @@ module StripeStub
       # The state read asks Stripe for the next invoice. Unless a test says
       # otherwise, Stripe cannot preview it, and the read leaves it out.
       stub_stripe(:post, "/invoices/create_preview", { error: { type: "invalid_request_error", message: "No upcoming invoice" } }, status: 404)
+      # Saving a plan reads its Price again; the seeded plans' Prices match them.
+      PLANS.each do |plan|
+        stub_stripe(:get, "/prices/#{PRICES.fetch(plan[:key])}", { id: PRICES.fetch(plan[:key]), object: "price", active: true,
+          type: "recurring", unit_amount: plan[:amount_cents], currency: "usd",
+          recurring: { interval: "month", interval_count: 1, usage_type: "licensed" } })
+      end
     end
     base.teardown do
       @saved_environment.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
       WebMock.reset!
     end
+  end
+
+  # Stands in for Stripe's Checkout Sessions with their idempotency layer,
+  # as Stripe documents it: a key used before answers what it answered then
+  # when the parameters are the same, and is refused when they differ. It
+  # creates cs_test_1, cs_test_2 and so on, lists a Customer's sessions,
+  # and reads and expires one.
+  class Sessions
+    REPLAY_REFUSED = { type: "idempotency_error",
+      message: "Keys for idempotent requests can only be used with the same parameters they were first used with." }.freeze
+
+    # Every create request that reached Stripe, as [key, form], and the
+    # sessions it created, by id.
+    attr_reader :sent, :created
+    # A callable run on each create request before it reaches Stripe, and
+    # one run after Stripe handled it and before its answer leaves: either
+    # may raise, as a network that fails before or after the request.
+    attr_accessor :before_arrival, :before_answer
+    # Prices Stripe refuses, and what it answers a key it has answered
+    # before instead of answering the same again: a refusal (true) or the
+    # failure it kept for the key (500).
+    attr_reader :archived
+    attr_accessor :refuse_replays
+    # Raised by the list of sessions while set, as a network that is down.
+    attr_accessor :list_failure
+    # A callable run after Stripe read a list and before its answer leaves.
+    attr_accessor :after_list
+    # While set, Stripe fails every create it has not answered before with
+    # a 500, creates no session, and keeps that answer for the key. Keys
+    # in `failed` are answered so whenever they arrive.
+    attr_accessor :failing
+    attr_reader :failed
+
+    def initialize(test)
+      @test = test
+      @sent = []
+      @created = {}
+      @answers = {}
+      @archived = []
+      @failed = []
+      @mutex = Mutex.new
+      sessions = %r{\A#{Regexp.escape(API)}/checkout/sessions}
+      test.stub_request(:post, /#{sessions.source}\z/).to_return { |request| json(*create(request)) }
+      test.stub_request(:get, /#{sessions.source}\?/).to_return { |request| json(200, list(request)) }
+      test.stub_request(:get, %r{#{sessions.source}/(cs_test_\d+)\z}).to_return { |request| json(200, @created.fetch(id_in(request))) }
+      test.stub_request(:get, %r{#{sessions.source}/(cs_test_\d+)/line_items(\?.*)?\z}).to_return { |request| json(200, line_items(id_in(request))) }
+      test.stub_request(:post, %r{#{sessions.source}/(cs_test_\d+)/expire\z}).to_return { |request| json(*expire(id_in(request))) }
+    end
+
+    def complete(id, subscription:)
+      @created.fetch(id).merge!(status: "complete", subscription: subscription)
+    end
+
+    def prices
+      @created.values.map { |session| session.fetch(:price) }
+    end
+
+    private
+
+    def create(request)
+      before_arrival&.call
+      answer = @mutex.synchronize { handle(request.headers["Idempotency-Key"], Rack::Utils.parse_nested_query(request.body)) }
+      before_answer&.call
+      answer
+    end
+
+    def handle(key, form)
+      @sent << [key, form]
+      saved = @answers[key]
+      failed << key if failing && !saved
+      return [500, { error: { type: "api_error", message: "made-up failure kept for the key" } }] if failed.include?(key)
+      return [400, { error: REPLAY_REFUSED }] if saved && saved.first != form
+      return [500, { error: { type: "api_error", message: "made-up failure kept for the key" } }] if saved && refuse_replays == 500
+      return [400, { error: { type: "invalid_request_error", message: "made-up refusal of a key already answered" } }] if saved && refuse_replays
+      return saved.last if saved
+
+      price = form.dig("line_items", "0", "price")
+      # A request Stripe refuses before it runs is not remembered.
+      return [400, { error: { type: "invalid_request_error", message: "The price specified is inactive." } }] if archived.include?(price)
+
+      id = "cs_test_#{@created.size + 1}"
+      @created[id] = @test.checkout_object(id).merge(customer: form.fetch("customer"), metadata: form.fetch("metadata"), price: price)
+      @answers[key] = [form, [200, @created[id].dup]]
+      @answers[key].last
+    end
+
+    def list(request)
+      raise list_failure if list_failure
+
+      query = Rack::Utils.parse_nested_query(request.uri.query)
+      data = @created.values.select { |session| session[:customer] == query["customer"] && session[:created] >= query.dig("created", "gte").to_i }
+      answer = { object: "list", data: data.map(&:dup), has_more: false, url: "/v1/checkout/sessions" }
+      after_list&.call
+      answer
+    end
+
+    def line_items(id)
+      { object: "list", has_more: false, url: "/v1/checkout/sessions/#{id}/line_items",
+        data: [{ id: "li_test_1", object: "item", quantity: 1, price: { id: @created.fetch(id).fetch(:price), object: "price" } }] }
+    end
+
+    def expire(id)
+      session = @created.fetch(id)
+      return [400, { error: { type: "invalid_request_error", message: "Only open sessions can be expired." } }] unless session[:status] == "open"
+
+      [200, session.merge!(status: "expired")]
+    end
+
+    def id_in(request)
+      request.uri.path[/cs_test_\d+/]
+    end
+
+    def json(status, body)
+      @test.stripe_json(body, status: status)
+    end
+  end
+
+  def stripe_sessions
+    @stripe_sessions ||= Sessions.new(self)
   end
 
   def stripe_json(body, status: 200)
@@ -79,7 +204,8 @@ module StripeStub
 
   def checkout_object(id, status: "open", subscription: nil, plan: "plus")
     { id: id, object: "checkout.session", status: status, url: "https://checkout.stripe.com/c/pay/#{id}",
-      expires_at: 1.day.from_now.to_i, customer: "cus_test_1", subscription: subscription, metadata: { plan: plan } }
+      created: Time.current.to_i, expires_at: 1.day.from_now.to_i, customer: "cus_test_1", subscription: subscription,
+      metadata: { plan: plan } }
   end
 
   def card_method(wallet: nil)

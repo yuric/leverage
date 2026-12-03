@@ -26,15 +26,37 @@ module Leverage
             "WHEN #{alias_name}.actor_kind = 'seat' THEN 'agent' ELSE 'owner' END"
         end
 
+        # One statement reads the period's task events once (tev, only the
+        # columns the section needs) and counts them, charts them, and times
+        # the tasks Done.
         def call(query)
-          counts = query.rows(<<~SQL).to_h { |row| [ row.fetch("key"), Numbers.integer(row.fetch("n")) ] }
-            WITH #{query.tasks_cte}, #{query.task_events_cte(TYPES)}
-            SELECT CASE WHEN type = 'task.created' THEN 'added_' || #{added_by("pev")} ELSE type END AS key, count(*) AS n
-            FROM pev GROUP BY 1
+          rows = query.rows(<<~SQL)
+            WITH #{query.task_events_cte(TYPES)}, #{query.tasks_cte}, #{query.buckets_cte},
+            tev AS MATERIALIZED (SELECT type, task_id, effective_at, #{added_by("pev")} AS added_by FROM pev),
+            counted AS (
+              SELECT #{query.bucket_of("effective_at")} AS local_start, type, count(*) AS n FROM tev
+              WHERE type IN (#{query.quote_list(CHART.keys)}) GROUP BY 1, 2
+            )
+            SELECT 'count' AS what, CASE WHEN type = 'task.created' THEN 'added_' || added_by ELSE type END AS k1,
+              NULL::text AS k2, count(*) AS n, NULL::bigint AS done_n, NULL::numeric AS done_median,
+              NULL::numeric AS done_p90, NULL::bigint AS ideas_n, NULL::numeric AS ideas_median, NULL::numeric AS ideas_p90
+            FROM tev GROUP BY 2
+            UNION ALL
+            SELECT 'bucket', b.start, c.type, c.n, NULL, NULL, NULL, NULL, NULL, NULL
+            FROM buckets b LEFT JOIN counted c ON c.local_start = b.local_start
+            UNION ALL
+            SELECT 'durations', NULL, NULL, NULL,
+              #{Numbers.durations_sql(Query.seconds("f.start_at", "tev.effective_at"), "done_")},
+              #{Numbers.durations_sql("CASE WHEN f.in_ideas THEN #{Query.seconds("f.created_at", "f.promoted_at")} END", "ideas_")}
+            FROM tev JOIN ftasks f ON f.task_id = tev.task_id WHERE tev.type = 'task.done'
           SQL
+          by = rows.group_by { |row| row.fetch("what") }
+          counts = by.fetch("count", []).to_h { |row| [ row.fetch("k1"), Numbers.integer(row.fetch("n")) ] }
+          durations = by.fetch("durations").first
           { not_recorded_before: query.first_event_after_start(%w[task.created]),
             added: added(counts), **COUNTED.to_h { |type| [ type.delete_prefix("task.").to_sym, counts.fetch(type, 0) ] },
-            buckets: buckets(query), **done_durations(query) }
+            buckets: buckets(by.fetch("bucket", [])),
+            time_to_done: Numbers.durations(durations, "done_"), time_in_ideas: Numbers.durations(durations, "ideas_") }
         end
 
         def added(counts)
@@ -42,29 +64,14 @@ module Leverage
           { total: by.values.sum, by_owner: by.fetch("owner"), from_gallery: by.fetch("gallery"), by_agent: by.fetch("agent") }
         end
 
-        def buckets(query)
-          rows = query.rows(<<~SQL)
-            WITH #{query.tasks_cte}, #{query.task_events_cte(CHART.keys)}, #{query.buckets_cte},
-            counted AS (SELECT #{query.bucket_of("effective_at")} AS local_start, type, count(*) AS n FROM pev GROUP BY 1, 2)
-            SELECT b.start, c.type, c.n FROM buckets b LEFT JOIN counted c ON c.local_start = b.local_start
-            ORDER BY b.local_start
-          SQL
-          rows.group_by { |row| row.fetch("start") }.map do |start, list|
+        # Each day or week of the chart in order (a start is YYYY-MM-DD),
+        # with its counts.
+        def buckets(rows)
+          rows.sort_by { |row| row.fetch("k1") }.group_by { |row| row.fetch("k1") }.map do |start, list|
             bucket = { start: start, **CHART.values.to_h { |name| [ name.to_sym, 0 ] } }
-            list.each { |row| bucket[CHART.fetch(row["type"]).to_sym] = Numbers.integer(row["n"]) if row["type"] }
+            list.each { |row| bucket[CHART.fetch(row["k2"]).to_sym] = Numbers.integer(row["n"]) if row["k2"] }
             bucket
           end
-        end
-
-        # time_to_done and time_in_ideas of the tasks Done in the period.
-        def done_durations(query)
-          row = query.one(<<~SQL)
-            WITH #{query.tasks_cte}, #{query.task_events_cte(%w[task.done])}
-            SELECT #{Numbers.durations_sql(Query.seconds("f.start_at", "pev.effective_at"), "done_")},
-              #{Numbers.durations_sql("CASE WHEN f.in_ideas THEN #{Query.seconds("f.created_at", "f.promoted_at")} END", "ideas_")}
-            FROM pev JOIN ftasks f ON f.task_id = pev.task_id
-          SQL
-          { time_to_done: Numbers.durations(row, "done_"), time_in_ideas: Numbers.durations(row, "ideas_") }
         end
       end
     end
