@@ -744,8 +744,9 @@ struct TaskPageModelTests {
 
     @Test("two versions of a rule saved on one day read differently: the wording's number is shown")
     func versionsSavedOnOneDayDiffer() async throws {
-        let first = Fixtures.check(saved: Fixtures.date(12, 9), version: 2)
-        let second = Fixtures.check(saved: Fixtures.date(12, 15), version: 3)
+        let rule = UUID()
+        let first = Fixtures.check(ruleID: rule, saved: Fixtures.date(12, 9), version: 2)
+        let second = Fixtures.check(ruleID: rule, saved: Fixtures.date(12, 15), version: 3)
         let (model, _, _) = await loaded(
             Fixtures.checkedPage(Fixtures.summary(.working, id: taskID), checks: [first, second]))
         let rows = try exactly(model.checks, 2)
@@ -762,6 +763,26 @@ struct TaskPageModelTests {
             Fixtures.checkedPage(Fixtures.summary(.working, id: taskID), checks: [both, waitOnly, runOnly, none]))
         let rows = try exactly(model.checks, 4)
         #expect(rows.map(\.timeText) == ["waited 1 minute, ran 0 seconds", "waited 30 seconds", "ran 8 seconds", nil])
+    }
+
+    @Test("a check tried again shows each try's own wait and run, not only the last")
+    func retriedCheckShowsEachTry() async throws {
+        // A run timeout, then a retry (api blocked_check_timings_test.rb: timeout then retry).
+        let queued = Fixtures.date(12, 9)
+        let first = CheckAttempt(
+            attemptNumber: 1, queuedAt: queued, startedAt: queued.addingTimeInterval(10),
+            finishedAt: queued.addingTimeInterval(10 + 600))
+        let second = CheckAttempt(
+            attemptNumber: 2, queuedAt: queued.addingTimeInterval(610), startedAt: queued.addingTimeInterval(620),
+            finishedAt: queued.addingTimeInterval(628))
+        let retried = Fixtures.check(result: .failed, queue: 10, run: 8, attempts: [first, second])
+        let unstarted = Fixtures.check(
+            result: nil, attempts: [first, CheckAttempt(attemptNumber: 2, queuedAt: queued.addingTimeInterval(610))])
+        let (model, _, _) = await loaded(
+            Fixtures.checkedPage(Fixtures.summary(.working, id: taskID), checks: [retried, unstarted]))
+        let rows = try exactly(model.checks, 2)
+        #expect(rows[0].timeText == "try 1: waited 10 seconds, ran 10 minutes; try 2: waited 10 seconds, ran 8 seconds")
+        #expect(rows[1].timeText == "try 1: waited 10 seconds, ran 10 minutes")
     }
 
     @Test("a result is a word: passed, did not pass, did not apply, applied, could not run, not needed any more")

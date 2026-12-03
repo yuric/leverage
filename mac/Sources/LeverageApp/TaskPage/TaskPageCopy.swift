@@ -84,7 +84,7 @@ enum TaskPageCopy: OwnerFacingCopy {
     // The checklist (RD-28, RD-49): a line for each check, and what the owner can do with it.
     case sectionChecks, checkPassed, checkFailed, checkNotApplicable, checkApplied, checkError, checkWithdrawn
     case checkBeingChecked, checkTooManyTimes, aCheck
-    case wordingOf, checkWaited, checkRan, checkerApp, checkerModel, onFailBlock, onFailWarn
+    case wordingOf, checkWaited, checkRan, checkAttempt, checkerApp, checkerModel, onFailBlock, onFailWarn
     case youLetItThrough, youLetItThroughWhy
     case letThroughOnce, runItAgain
 
@@ -390,6 +390,7 @@ enum TaskPageCopy: OwnerFacingCopy {
         case .wordingOf: "wording {number} of {date}"
         case .checkWaited: "waited {time}"
         case .checkRan: "ran {time}"
+        case .checkAttempt: "try {number}: {times}"
         case .checkerApp: "Leverage checks this itself"
         case .checkerModel: "An agent checks this"
         case .onFailBlock: "Stop the task"

@@ -173,12 +173,7 @@ extension TaskPageModel {
         guard let page else { return [] }
         return page.ruleChecks.map { row in
             let overridden = row.overriddenAt != nil
-            // Waiting for an agent (queue time) and running (run time) are two figures.
-            let times = [
-                row.queueSeconds.map { TaskPageCopy.checkWaited.filled(["time": Self.seconds($0)]) },
-                row.runSeconds.map { TaskPageCopy.checkRan.filled(["time": Self.seconds($0)]) },
-            ].compactMap { $0 }
-            let time: String? = times.isEmpty ? nil : times.joined(separator: ", ")
+            let time = Self.timeText(row)
             let onFail: String? = switch row.onFail {
             case .block: TaskPageCopy.onFailBlock.text
             case .warn: TaskPageCopy.onFailWarn.text
@@ -201,6 +196,27 @@ extension TaskPageModel {
                 isGreyed: row.result == .notApplicable || row.result == .withdrawn || row.onFail == nil,
                 canLetThrough: row.canOverride && !overridden, canRunAgain: row.canRerun && !overridden)
         }
+    }
+
+    /// A check's wait (queue time) and run as two figures. A check tried more than once shows each
+    /// try's own figures, as the read gives them, so a retry does not hide the first try's times.
+    private static func timeText(_ row: RuleCheckRow) -> String? {
+        func join(_ queue: Double?, _ run: Double?) -> String? {
+            let parts = [
+                queue.map { TaskPageCopy.checkWaited.filled(["time": seconds($0)]) },
+                run.map { TaskPageCopy.checkRan.filled(["time": seconds($0)]) },
+            ].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: ", ")
+        }
+        guard row.attempts.count > 1 else { return join(row.queueSeconds, row.runSeconds) }
+        let tries = row.attempts.sorted { $0.attemptNumber < $1.attemptNumber }.compactMap { attempt -> String? in
+            let queue = attempt.startedAt.map { $0.timeIntervalSince(attempt.queuedAt) }
+            let run = attempt.startedAt.flatMap { start in attempt.finishedAt.map { $0.timeIntervalSince(start) } }
+            return join(queue, run).map {
+                TaskPageCopy.checkAttempt.filled(["number": String(attempt.attemptNumber), "times": $0])
+            }
+        }
+        return tries.isEmpty ? join(row.queueSeconds, row.runSeconds) : tries.joined(separator: "; ")
     }
 
     private static func resultText(_ row: RuleCheckRow) -> String {
