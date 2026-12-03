@@ -168,8 +168,10 @@ struct SetupModelTests {
     @Test("the first read decides by the kept choice and what is true", arguments: [
         // choice, logins, agents, task state, presentation, kept
         (SetupChoice.notChosen, 0, 0, TaskState?.none, SetupModel.Presentation.assistant, SetupChoice?.some(.started)),
-        (.notChosen, 1, 0, nil, .checklist, nil),
-        (.notChosen, 2, 2, .working, .checklist, nil),
+        // OB-6: a workspace that already holds something keeps that the
+        // assistant is behind it, so it never gets the assistant later.
+        (.notChosen, 1, 0, nil, .checklist, .skipped),
+        (.notChosen, 2, 2, .working, .checklist, .skipped),
         (.notChosen, 2, 2, .done, .none, .finished),
         (.started, 0, 0, nil, .assistant, nil),
         (.started, 1, 0, nil, .assistant, nil),
@@ -312,6 +314,70 @@ struct SetupModelTests {
         let (over, _) = makeModel(Fixtures.owner(), choice: .finished)
         await over.load()
         #expect(!over.needsReading)
+    }
+
+    @Test("an existing workspace that later holds nothing still never gets the assistant (OB-6)")
+    func existingWorkspaceNeverGetsTheAssistant() async {
+        let store = FakeSetupProgressStore(stored: .notChosen)
+        let owner = Fixtures.owner(
+            seats: SeatsList(seats: [SetupFixtures.twoAgents.seats[0]], asOfSeq: 3),
+            credentials: CredentialsList(credentials: [], asOfSeq: 3), board: SetupFixtures.board(asOfSeq: 3))
+        let first = SetupModel(api: owner, store: store)
+        await first.load()
+        #expect(first.presentation == .checklist)
+        #expect(store.stored.value == .skipped)
+
+        // The only agent is removed: the workspace now looks new.
+        owner.script { $0.seats = { SeatsList(seats: [], asOfSeq: 4) } }
+        let relaunched = SetupModel(api: owner, store: store)
+        await relaunched.load()
+        #expect(relaunched.presentation == .checklist)
+    }
+
+    @Test("a launch after setup is over reads no logins, agents or tasks for setup (OB-9)")
+    func finishedSetupReadsNothing() async {
+        let owner = Fixtures.owner()
+        let reads = Locked<[Int]>([])
+        let (model, store) = makeModel(owner, choice: .finished, reads: reads)
+        await model.load()
+        #expect(model.presentation == .none)
+        #expect(!model.needsReading)
+        #expect(store.saves.value.isEmpty)
+        #expect(reads.value.isEmpty)
+        let setupReads = owner.calls.filter { [.listCredentials, .listSeats, .getBoard].contains($0.operation) }
+        #expect(setupReads.isEmpty)
+    }
+
+    @Test("after setup is over the events tail still starts, from the side pane's read (OB-9)")
+    func finishedSetupStillStartsTheFeed() async {
+        let rig = ShellRig()
+        rig.runtime.fakeSetupProgress.stored.value = .finished
+        let tails = Locked<[Int]>([])
+        rig.owner.script {
+            $0.seats = { SeatsList(seats: [], asOfSeq: 7) }
+            $0.listProjects = { ProjectsList(projects: []) }
+            $0.events = { after, _, _ in
+                tails.update { $0.append(after) }
+                try await Task.sleep(for: .milliseconds(10))
+                return EventsPage(events: [], nextAfterSeq: after)
+            }
+        }
+        let feed = EventFeed(owner: rig.owner)
+        let context = ScreenContext(
+            owner: rig.owner, feed: feed, health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper),
+            runtime: rig.runtime)
+        // What the signed-in window runs once setup is over: setup, and the side pane.
+        let setup = Task { await context.watchSetup() }
+        let pane = Task { await context.watchProjects() }
+        defer {
+            setup.cancel()
+            pane.cancel()
+            feed.stop()
+        }
+        #expect(await ShellFixtures.eventually { tails.value.first == 7 })
+        #expect(context.setup.presentation == .none)
+        let setupReads = rig.owner.calls.filter { [.listCredentials, .getBoard].contains($0.operation) }
+        #expect(setupReads.isEmpty)
     }
 
     @Test("only the first read seeds the events tail")

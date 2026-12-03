@@ -198,16 +198,25 @@ final class SetupModel {
             return facts.assistantHasNothingLeft ? (.none, .finished) : (.assistant, nil)
         case .notChosen:
             // A workspace with nothing in it is new. One that has something was
-            // set up before setup existed: it gets the checklist, never a takeover.
+            // set up before setup existed: it gets the checklist, never a takeover,
+            // and keeps that, so a later launch on an emptied workspace does not
+            // open the assistant either (OB-6).
             if facts.isEmpty { return (.assistant, .started) }
-            return facts.allDone ? (.none, .finished) : (.checklist, nil)
+            return facts.allDone ? (.none, .finished) : (.checklist, .skipped)
         }
     }
 
     /// Reads the logins, the agents and the board, and decides the
     /// presentation the first time they answer. When the first read fails the
     /// app shows as it is, and a later read never opens the assistant over it.
+    ///
+    /// Once setup is over nothing is read for it (OB-9): the app shows as it
+    /// is, and the screens it shows start the events tail with their own reads.
     func load() async {
+        if presentation == .undecided, store.load() == .finished {
+            presentation = .none
+            return
+        }
         generation += 1
         let mine = generation
         do {
