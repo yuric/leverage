@@ -36,8 +36,22 @@ jobs:
       - name: Check the migration versions on a pull request
         if: github.event_name == 'pull_request'
         run: python3 -I scripts/check_migration_versions.py --base 'HEAD^1'
+      # A pull request's green check can go stale when another lands first,
+      # so a push to main is checked against the commit before the push: an
+      # older version landing after a newer one fails here, on main.
+      - name: Check the migration versions on a push
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ $BEFORE =~ ^0+$ ]]; then
+            python3 -I scripts/check_migration_versions.py
+          else
+            git fetch --quiet --no-tags --depth=1 origin "$BEFORE"
+            python3 -I scripts/check_migration_versions.py --base "$BEFORE"
+          fi
       - name: Check the migration versions
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         run: python3 -I scripts/check_migration_versions.py
       - name: Self-test of the migration versions check
         run: python3 -I scripts/test_check_migration_versions.py

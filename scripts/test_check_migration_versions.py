@@ -4,8 +4,9 @@
 Each case builds a throwaway git repository in a temporary folder with made-up
 migration files, and runs the check there: unique versions pass, a repeated
 version fails and names both files, and with --base a migration the branch
-adds with a version not above the newest on the base fails. One case runs the
-check on the repository itself.
+adds with a version not above the newest on the base fails, as does a
+migration of the base that is renumbered or removed. One case reads CI's push
+step, one runs the check on the repository itself.
 
 Usage: python3 -I scripts/test_check_migration_versions.py [-v]
 Standard library and git only; exits 0 when every case behaves as expected.
@@ -135,6 +136,56 @@ class MigrationVersionsTest(unittest.TestCase):
         repo.add(API, "20260103000000_third")
         repo.commit("third")
         self.assertEqual(0, check(repo.root, "--base", "main")[0])
+
+    def test_a_migration_renumbered_above_the_base_fails(self):
+        # A database that ran the old version would no longer recognize its schema.
+        for folder in (API, ACCOUNTS):
+            repo = Repository(self)
+            repo.branch()
+            git(repo.root, "mv", f"{folder}/20260101000000_first.rb", f"{folder}/20260109000000_first.rb")
+            repo.commit("renumber")
+            code, out = check(repo.root, "--base", "main")
+            self.assertEqual(1, code, out)
+            self.assertIn("20260101000000", out)
+            self.assertIn(folder, out)
+
+    def test_a_migration_removed_from_the_base_fails(self):
+        repo = Repository(self)
+        repo.add(API, "20260102000000_second")
+        repo.commit("second")
+        repo.branch()
+        (repo.root / API / "20260102000000_second.rb").unlink()
+        repo.commit("remove")
+        code, out = check(repo.root, "--base", "main")
+        self.assertEqual(1, code, out)
+        self.assertIn("20260102000000_second.rb", out)
+
+    def test_a_push_that_lands_an_older_version_after_a_newer_one_fails(self):
+        # Two pull requests both passed against base 100; 102 landed first.
+        # The push that lands 101 is checked against the commit before it.
+        repo = Repository(self)
+        repo.add(API, "20260102000000_landed_first")
+        repo.commit("pull request with the newer version")
+        before = subprocess.run(["git", "-C", str(repo.root), "rev-parse", "HEAD"],
+                                capture_output=True, text=True, check=True).stdout.strip()
+        repo.add(API, "20260101500000_landed_second")
+        repo.commit("pull request with the older version")
+        self.assertEqual(0, check(repo.root)[0])
+        code, out = check(repo.root, "--base", before)
+        self.assertEqual(1, code, out)
+        self.assertIn("20260101500000_landed_second.rb", out)
+
+    def test_ci_checks_a_push_to_main_against_the_commit_before_it(self):
+        # The commit before the push reaches the script through env:, never
+        # interpolated into the run: script (AGENTS.md, "GitHub Actions").
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        step = workflow[workflow.index("- name: Check the migration versions on a push"):]
+        step = step[:step.index("\n      - ")]
+        self.assertIn("if: github.event_name == 'push'", step)
+        self.assertIn("BEFORE: ${{ github.event.before }}", step)
+        self.assertIn('--base "$BEFORE"', step)
+        run = step[step.index("run:"):]
+        self.assertNotIn("${{", run)
 
     def test_unknown_base_fails(self):
         repo = Repository(self)

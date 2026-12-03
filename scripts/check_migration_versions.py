@@ -10,7 +10,11 @@ api/db/migrate and accounts/db/migrate, each on its own.
 Usage: python3 -I scripts/check_migration_versions.py [--root DIR] [--base REF]
 Without --base, it only looks for repeated versions. With --base, each
 migration the checkout adds relative to REF must also have a version greater
-than the newest on REF. Standard library and git only. Exits 1 on a failure.
+than the newest on REF, and every version on REF must still be in the
+checkout: a renumbered or removed migration leaves a database that ran it
+with a schema the release refuses to open. CI passes the pull request's base
+or, on a push to main, the commit before the push. Standard library and git
+only. Exits 1 on a failure.
 """
 
 import argparse
@@ -57,9 +61,14 @@ def not_after_base(root, folder, base):
     on_base = git(root, "ls-tree", "--name-only", base, f"{folder}/").split()
     newest = max((v for v in map(version_of, on_base) if v is not None), default=0)
     added = git(root, "diff", "--no-renames", "--diff-filter=A", "--name-only", base, "HEAD", "--", f"{folder}/").split()
-    return [f"{folder}: {Path(name).name} was added with a version not above {newest}, "
-            f"the newest on {base}; give it a newer version"
-            for name in added if (version_of(name) or newest + 1) <= newest]
+    problems = [f"{folder}: {Path(name).name} was added with a version not above {newest}, "
+                f"the newest on {base}; give it a newer version"
+                for name in added if (version_of(name) or newest + 1) <= newest]
+    kept = set(map(version_of, git(root, "ls-tree", "--name-only", "HEAD", f"{folder}/").split()))
+    problems += [f"{folder}: {Path(name).name} on {base} is gone or renumbered; a database that ran "
+                 f"version {version_of(name)} would not recognize the schema, so keep that version"
+                 for name in on_base if version_of(name) is not None and version_of(name) not in kept]
+    return problems
 
 
 def main(argv):
