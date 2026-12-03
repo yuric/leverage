@@ -94,7 +94,10 @@ enum AppManifest {
     /// the manifest's port, behind the Lambda Web Adapter. The front answers
     /// `POST /events` itself: `{"leverage": "warm"}` with 200 and nothing
     /// else, so the database is never touched; `{"leverage": "migrate"}` by
-    /// running the app's `npm run migrate`, 200 when it exits 0, else 500.
+    /// running the app's `npm run migrate`: 200 with the body
+    /// `{"leverage":"migrate","status":200}` when it exits 0 (the hosting
+    /// service counts the migrations done only on that body), else 500 with
+    /// `{"leverage":"migrate","status":500}`.
     /// Every other request goes to the app, which `npm start` runs with
     /// `PORT` set to the next port. The front never connects to the
     /// database; the app's own code connects when a request first needs it,
@@ -138,8 +141,18 @@ enum AppManifest {
         const app = spawn("npm", ["start"], { stdio: "inherit", env: { ...process.env, PORT: String(appPort) } });
         app.on("exit", (code) => process.exit(code ?? 1));
         function migrate(res) {
-          const run = spawn("npm", ["run", "migrate", "--if-present"], { stdio: "inherit", env: process.env });
-          run.on("exit", (code) => { res.writeHead(code === 0 ? 200 : 500); res.end(); });
+          let answered = false;
+          const answer = (status) => {
+            if (answered) return;
+            answered = true;
+            res.writeHead(status, { "content-type": "application/json" });
+            res.end(JSON.stringify({ leverage: "migrate", status }));
+          };
+          try {
+            const run = spawn("npm", ["run", "migrate", "--if-present"], { stdio: "inherit", env: process.env });
+            run.on("error", () => answer(500));
+            run.on("exit", (code) => answer(code === 0 ? 200 : 500));
+          } catch { answer(500); }
         }
         http.createServer((req, res) => {
           if (req.method === "POST" && req.url === "\(eventsPath)") {
