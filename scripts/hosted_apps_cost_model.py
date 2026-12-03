@@ -34,10 +34,12 @@ cluster window shorter than the apps' use or longer than a day), or when
 either case costs $800 a month or more (HA-21). It also says whether
 1,000 idle apps cost more than ADR 0030's former bar of $50, without
 failing. --sensitivity prints, for every assumed input, both totals with
-that input halved and doubled. --check-doc exits 1 when a table or a
-marked figure in docs/hosted-apps/cost-model.md is not what the script
-prints today, or when a dollar figure there is not marked; --write-doc
-rewrites them. Standard library only.
+that input halved and doubled. --check-doc exits 1 when a table, a marked
+figure or a marked comparing word in docs/hosted-apps/cost-model.md is not
+what the script computes today, or when a dollar figure or a comparing
+word there is not marked; --write-doc rewrites them, and writes nothing
+unless the result passes that check. --check with --check-doc runs both;
+--check-doc with --write-doc is refused. Standard library only.
 """
 
 import argparse
@@ -64,10 +66,21 @@ GIB = 2 ** 30              # AWS bills storage in binary gigabytes
 
 # Limits of the domain that come from the templates or from AWS, not inputs.
 ACU_CAP = 2.0              # database.yaml MaxCapacity: AllowedValues 1, 1.5, 2
+ACU_FLOOR = 0.5            # PRD answer 10: at least 0.5 ACU while the cluster is awake
+PAUSE_FLOOR_MINUTES = 5.0  # database.yaml SecondsUntilAutoPause 300: no pause sooner
 GUARD_TIMEOUT_SECONDS = 55  # service.yaml DatabaseGuard Timeout
 FINEST_SCHEDULE_PER_HOUR = 60  # EventBridge Scheduler's finest rate is one a minute
+LAMBDA_MIN_SECONDS = 0.001  # Lambda bills at least 1 ms an invocation
+LAMBDA_MIN_MEMORY_GB = 0.125  # and gives a function at least 128 MB
 DYNAMODB_READ_BYTES = 4096  # a read unit reads 4 KB, an eventually consistent read half a unit
 DYNAMODB_EVENTUAL_UNITS = 0.5
+DYNAMODB_WRITE_BYTES = 1024  # a write unit writes 1 KB
+DYNAMODB_ITEM_OVERHEAD_BYTES = 100  # DynamoDB counts 100 bytes of each item's storage
+FIGURE_DAYS = 2            # hosting Jobs::FIGURE_DAYS: the days of rows each hourly run puts
+# Inputs that are Lambda invocation durations and memory sizes.
+INVOCATION_SECONDS = ("request_seconds", "app_cold_start_seconds", "wake_app_seconds", "wake_seconds",
+                      "guard_asleep_seconds", "guard_awake_seconds", "deploy_seconds")
+MEMORY_GB = ("app_memory_gb", "router_memory_gb", "figures_memory_gb", "deploy_memory_gb", "job_memory_gb")
 
 PROVENANCE_KINDS = ("published price, ", "measured in the spike, ", "measured in the 7-day sample, ",
                     "not measured yet, ", "assumed, ", "set in the templates, ", "set in the hosting code, ",
@@ -175,9 +188,26 @@ def invalid(v, in_use, hours):
     need(v.idle_awake_hours <= HOURS,
          f"idle_awake_hours: {v.idle_awake_hours:g} is more than the month's {HOURS:g} hours")
     need(v.cluster_window_hours <= 24, f"cluster_window_hours: {v.cluster_window_hours:g} is more than a day's 24 hours")
-    need(v.pause_delay_minutes <= 24 * 60,
-         f"pause_delay_minutes: {v.pause_delay_minutes:g} is more than a day's {24 * 60} minutes")
-    need(v.wakes_per_day <= 24 * 60, f"wakes_per_day: {v.wakes_per_day:g} is more than one a minute")
+    need(PAUSE_FLOOR_MINUTES <= v.pause_delay_minutes <= 24 * 60,
+         f"pause_delay_minutes: {v.pause_delay_minutes:g} is outside {PAUSE_FLOOR_MINUTES:g} to {24 * 60}: "
+         "the cluster pauses no sooner than 5 minutes after its last connection, and within a day")
+    need(1 <= v.wakes_per_day <= 24 * 60,
+         f"wakes_per_day: {v.wakes_per_day:g} is outside 1 to {24 * 60}: apps used each day wake the paused "
+         "cluster at least once a day, and at most once a minute")
+    for name in INVOCATION_SECONDS:
+        need(getattr(v, name) >= LAMBDA_MIN_SECONDS,
+             f"{name}: {getattr(v, name):g} is less than the {LAMBDA_MIN_SECONDS:g} seconds Lambda bills an invocation")
+    for name in MEMORY_GB:
+        need(getattr(v, name) >= LAMBDA_MIN_MEMORY_GB,
+             f"{name}: {getattr(v, name):g} is less than Lambda's smallest {LAMBDA_MIN_MEMORY_GB:g} GB")
+    need(v.edge_list_calls_per_run >= 1,
+         f"edge_list_calls_per_run: {v.edge_list_calls_per_run:g} is less than the one ListKeys each reconcile makes")
+    need(1 <= v.figures_day_rows_per_app_in_use <= FIGURE_DAYS,
+         f"figures_day_rows_per_app_in_use: {v.figures_day_rows_per_app_in_use:g} is outside 1 to {FIGURE_DAYS}, "
+         "the days of rows the hourly figures put")
+    for name in ("app_item_bytes", "name_entry_bytes", "figure_row_bytes"):
+        need(getattr(v, name) >= DYNAMODB_ITEM_OVERHEAD_BYTES,
+             f"{name}: {getattr(v, name):g} is less than DynamoDB's {DYNAMODB_ITEM_OVERHEAD_BYTES} bytes an item")
     need(v.guard_runs_per_hour <= FINEST_SCHEDULE_PER_HOUR,
          f"guard_runs_per_hour: {v.guard_runs_per_hour:g} is more than the schedule's finest rate of "
          f"{FINEST_SCHEDULE_PER_HOUR} an hour")
@@ -186,7 +216,9 @@ def invalid(v, in_use, hours):
     need(v.guard_asleep_seconds <= v.guard_awake_seconds,
          f"guard_asleep_seconds: {v.guard_asleep_seconds:g} is more than guard_awake_seconds "
          f"{v.guard_awake_seconds:g}; an awake run makes the asleep run's read and more")
-    need(v.acu_awake <= ACU_CAP, f"acu_awake: {v.acu_awake:g} is more than the cluster's cap of {ACU_CAP:g} ACU")
+    need(ACU_FLOOR <= v.acu_awake <= ACU_CAP,
+         f"acu_awake: {v.acu_awake:g} is outside {ACU_FLOOR:g} to {ACU_CAP:g} ACU, the awake cluster's least "
+         "(PRD answer 10) and its cap")
     need(v.cold_starts_per_hour <= v.requests_per_hour,
          f"cold_starts_per_hour: {v.cold_starts_per_hour:g} is more than requests_per_hour "
          f"{v.requests_per_hour:g}; each cold start serves a request")
@@ -206,6 +238,11 @@ def invalid(v, in_use, hours):
                  f"measured_awake_hours_per_day: {measured:g} is less than one app's {floor:g} "
                  "(its hours and the pause delay); measure pause_delay_minutes in the same sample")
     return found
+
+
+def eventual_read_units(total_bytes):
+    """Read units of an eventually consistent query or scan that reads `total_bytes`: half a unit a 4 KB, at least one."""
+    return DYNAMODB_EVENTUAL_UNITS * max(1, math.ceil(total_bytes / DYNAMODB_READ_BYTES))
 
 
 def lines(v, apps, in_use, hours):
@@ -229,7 +266,19 @@ def lines(v, apps, in_use, hours):
     gbs = v.lambda_gb_second_usd
     # The hourly edge reconcile (Store#reconcile_edge) scans the whole name
     # table, eventually consistent, and lists the edge's key value store.
-    names_scan_units = DYNAMODB_EVENTUAL_UNITS * max(1, math.ceil(apps * v.name_entry_bytes / DYNAMODB_READ_BYTES))
+    names_scan_units = eventual_read_units(apps * v.name_entry_bytes)
+    # The hourly figures (Jobs#figures) scan the records table (Store#all_apps),
+    # query each app's every daily row (Store#days) before keeping seven, update
+    # each app item, which its by-account index copies, and put each app in
+    # use's rows of the last FIGURE_DAYS days; the figures table has no index.
+    figures_read_units = (eventual_read_units(apps * (v.app_item_bytes + v.other_record_bytes_per_app))
+                          + apps * eventual_read_units(v.figure_rows_per_app * v.figure_row_bytes))
+    figures_write_units = (apps * math.ceil(v.app_item_bytes / DYNAMODB_WRITE_BYTES) * (1 + v.index_copies)
+                           + in_use * v.figures_day_rows_per_app_in_use
+                           * math.ceil(v.figure_row_bytes / DYNAMODB_WRITE_BYTES))
+    # App items and name entries are indexed; other records and daily rows are not.
+    stored_bytes_per_app = ((v.app_item_bytes + v.name_entry_bytes) * (1 + v.index_copies)
+                            + v.other_record_bytes_per_app + v.figure_rows_per_app * v.figure_row_bytes)
 
     app_gb_seconds = v.app_memory_gb * (requests * v.request_seconds + cold_starts * v.app_cold_start_seconds
                                         + app_wakes * v.wake_app_seconds + warm_invokes * v.app_cold_start_seconds)
@@ -280,17 +329,11 @@ def lines(v, apps, in_use, hours):
         ("Route 53", "Hosted zone, DNS Firewall lists and queries",
          v.hosted_zones * v.hosted_zone_month_usd + v.dns_firewall_domains * v.dns_firewall_domain_month_usd
          + (cold_starts + app_wakes) * v.dns_queries_per_cold_start * v.dns_firewall_query_usd),
-        ("DynamoDB", "Figures, name reads and storage",
-         (apps * HOURS * v.figures_reads_per_app_hour + requests * v.name_reads_per_request)
-         * v.dynamodb_read_unit_usd
-         # The records table projects every attribute into its by-account
-         # index, so each write of an app item is repeated there.
-         + apps * HOURS * v.figures_writes_per_app_hour * (1 + v.index_copies) * v.dynamodb_write_unit_usd
-         # The figures table has no index: one write unit for each day's row.
-         + in_use * HOURS * v.figures_day_rows_per_app_in_use * v.dynamodb_write_unit_usd
-         # Only app items and name entries are indexed; daily figures are not.
-         + apps * (v.indexed_gb_per_app * (1 + v.index_copies) + v.figures_gb_per_app)
-         * v.dynamodb_storage_gb_month_usd),
+        ("DynamoDB", "Hourly figures: records scan, each app's days, its writes",
+         HOURS * (figures_read_units * v.dynamodb_read_unit_usd + figures_write_units * v.dynamodb_write_unit_usd)),
+        ("DynamoDB", "Router: name reads", requests * v.name_reads_per_request * v.dynamodb_read_unit_usd),
+        ("DynamoDB", "Storage: items, their index copies and daily figures",
+         apps * stored_bytes_per_app / GIB * v.dynamodb_storage_gb_month_usd),
         ("DynamoDB", "Hourly scan of the name table for the edge reconcile",
          figures_runs * names_scan_units * v.dynamodb_read_unit_usd),
         ("EventBridge Scheduler", "Guard, figures, warm and salt schedules",
@@ -401,38 +444,55 @@ def verdict(idle, month):
             if not math.isfinite(usd) or usd >= BAR_USD]
 
 
-def check(data):
-    """(reasons, idle, month) for Done when 7's scenario; reasons is empty when it passes."""
+def unusable(data):
+    """Reasons Done when 7's scenario cannot be priced from the data at all."""
     reasons = problems(data) + restated(data)
     if reasons:
-        return reasons, None, None
-    apps, in_use, hours = PRD_SCENARIO["apps"], PRD_SCENARIO["apps_in_use"], PRD_SCENARIO["hours_in_use_per_day"]
-    v = values(data)
-    reasons = invalid(v, in_use, hours)
+        return reasons
+    return invalid(values(data), PRD_SCENARIO["apps_in_use"], PRD_SCENARIO["hours_in_use_per_day"])
+
+
+def check(data):
+    """(reasons, idle, month) for Done when 7's scenario; reasons is empty when it passes."""
+    reasons = unusable(data)
     if reasons:
         return reasons, None, None
-    _, idle, _, month = cases(v, apps, in_use, hours)
+    _, idle, _, month = cases(values(data), PRD_SCENARIO["apps"], PRD_SCENARIO["apps_in_use"],
+                              PRD_SCENARIO["hours_in_use_per_day"])
     return verdict(idle, month), idle, month
 
 
 # --- The document ------------------------------------------------------------
 
-FIGURE = re.compile(r"(\$?)(\d[\d,]*(?:\.\d+)?)<!-- fig:([a-z0-9_.]+) -->")
-DOLLAR = re.compile(r"\$\d[\d,]*(?:\.\d+)?")
+# A figure the script computes: "$24.92<!-- fig:idle -->". Figures are never
+# negative; a difference is written as its size, after a marked word.
+FIGURE = re.compile(r"(\$?)(-?\d[\d,]*(?:\.\d+)?)<!-- fig:([a-z0-9_.]+) -->")
+# A word the script chooses from unrounded figures: "under<!-- cmp:idle_bar -->".
+WORD = re.compile(r"\b([a-z]+)<!-- cmp:([a-z0-9_]+) -->")
+DOLLAR = re.compile(r"\$-?\d[\d,]*(?:\.\d+)?")
 MARKED = re.compile(r"<!-- (?:fig:[a-z0-9_.]+|quoted) -->")
+# Comparative words that must be chosen by the script wherever prose uses them.
+COMPARATIVES = re.compile(r"\b(under|over|saves)\b")
+UNCHECKED = re.compile(r"```.*?```|`[^`\n]*`|<!--.*?-->|\]\([^)]*\)", re.S)
 BLOCK = "<!-- cost-model:{name} -->\n"
 BLOCK_END = "<!-- /cost-model:{name} -->"
+LONGEST_PAUSE_MINUTES = 10.2   # the spike's longest pause after the last request (item 3)
 
 
 def number(value):
-    """An input's value as the document writes it."""
-    if float(value).is_integer():
-        return f"{int(value):,}"
-    return f"{value:g}"
+    """An input's value as the document writes it: never in exponent form, which FIGURE cannot read."""
+    if float(value).is_integer() or abs(value) >= 1000:
+        return f"{round(value):,}"
+    return f"{value:.12f}".rstrip("0").rstrip(".")
+
+
+def compare(usd, bar):
+    """The word for `usd` against `bar`, from the unrounded figures."""
+    return "under" if usd < bar else "over" if usd > bar else "at"
 
 
 def doc_figures(data):
-    """Every figure the document quotes, by its marker name, as the document writes it."""
+    """({marker: figure as written}, {marker: word}) for every figure and comparison the document quotes."""
     apps, in_use, hours = PRD_SCENARIO["apps"], PRD_SCENARIO["apps_in_use"], PRD_SCENARIO["hours_in_use_per_day"]
     v = values(data)
     rows, idle, one, month = cases(v, apps, in_use, hours)
@@ -447,8 +507,15 @@ def doc_figures(data):
     edge_reconcile = (by_line["Key value store: the hourly reconcile's ListKeys"][0]
                       + by_line["Hourly scan of the name table for the edge reconcile"][0])
     others = [move for swings, move, *_ in sensitivity_rows(data, apps, in_use, hours) if not swings]
+    # Awake all day, whatever the estimate or the measurement says.
+    _, all_day = with_(measured_awake_hours_per_day=24)
+    _, all_day_cap = with_(measured_awake_hours_per_day=24, acu_awake=ACU_CAP)
+    idle_awake, _ = with_(idle_awake_hours=HOURS)
+    idle_awake_floor, _ = with_(idle_awake_hours=HOURS, acu_awake=ACU_FLOOR)
+    _, longest_pause = with_(pause_delay_minutes=LONGEST_PAUSE_MINUTES)
     figures = {
         "bar": f"{BAR_USD:g}", "former_bar": f"{FORMER_IDLE_BAR_USD:g}",
+        "acu_floor": f"{ACU_FLOOR:g}", "acu_cap": f"{ACU_CAP:g}",
         "idle": f"{idle:.2f}", "one": f"{one:.2f}", "month": f"{month:.2f}",
         "one_cluster": f"{by_line['Shared cluster compute (paused: none)'][1]:.2f}",
         "one_jobs": f"{by_line['Hosting jobs and deploys'][1]:.2f}",
@@ -456,13 +523,15 @@ def doc_figures(data):
         "kms": f"{by_line['Receipt keys, topic key and signatures'][0]:.2f}",
         "alarms": f"{by_line['Alarms and metric reads'][0]:.2f}",
         "secrets": f"{by_line['Administrator and router secrets'][0]:.2f}",
+        "ecr": f"{by_line['One image per app'][0]:.2f}",
         "edge_reconcile": f"{edge_reconcile:.2f}",
-        "staggered_month": f"{with_(cluster_window_hours=24)[1]:.2f}",
-        "staggered_2acu_month": f"{with_(cluster_window_hours=24, acu_awake=ACU_CAP)[1]:.2f}",
-        "idle_awake": f"{with_(idle_awake_hours=HOURS)[0]:.2f}",
-        "idle_awake_half_acu": f"{with_(idle_awake_hours=HOURS, acu_awake=0.5)[0]:.2f}",
+        "all_day_month": f"{all_day:.2f}",
+        "all_day_cap_month": f"{all_day_cap:.2f}",
+        "idle_awake": f"{idle_awake:.2f}",
+        "idle_awake_floor": f"{idle_awake_floor:.2f}",
         "idle_daily_connection": f"{with_(idle_awake_hours=3.5)[0]:.2f}",
-        "pause_longest_adds": f"{with_(pause_delay_minutes=10.2)[1] - month:.2f}",
+        "longest_pause_minutes": f"{LONGEST_PAUSE_MINUTES:g}",
+        "longest_pause_change": f"{abs(longest_pause - month):.2f}",
         "swing_dollars": f"{SWING_DOLLARS:g}", "swing_percent": f"{SWING_SHARE * 100:g}",
         "others_max": f"{max(others, default=0):.2f}",
         "count.published": str(kinds["published price, "]),
@@ -472,7 +541,16 @@ def doc_figures(data):
     for name, entry in data["inputs"].items():
         if entry["value"] is not None:
             figures[f"input.{name}"] = number(entry["value"])
-    return figures
+    words = {
+        "idle_bar": compare(idle, BAR_USD), "month_bar": compare(month, BAR_USD),
+        "idle_former": compare(idle, FORMER_IDLE_BAR_USD),
+        "all_day_cap_bar": compare(all_day_cap, BAR_USD),
+        "idle_awake_bar": compare(idle_awake, BAR_USD), "idle_awake_former": compare(idle_awake, FORMER_IDLE_BAR_USD),
+        "idle_awake_floor_bar": compare(idle_awake_floor, BAR_USD),
+        "idle_awake_floor_former": compare(idle_awake_floor, FORMER_IDLE_BAR_USD),
+        "longest_pause": "saves" if longest_pause < month else "adds",
+    }
+    return figures, words
 
 
 def doc_blocks(data):
@@ -482,7 +560,7 @@ def doc_blocks(data):
 
 
 def check_doc(data, text):
-    """Reasons the document's tables and figures are not the script's."""
+    """Reasons the document's tables, figures and comparisons are not the script's."""
     found = []
     outside = text
     for name, block in doc_blocks(data).items():
@@ -494,7 +572,7 @@ def check_doc(data, text):
         if current != block:
             found.append(f"the {name} block is not what the script prints; rerun with --write-doc")
         outside = outside.replace(start + current + end, "")
-    figures = doc_figures(data)
+    figures, words = doc_figures(data)
     used = set()
     for dollar, written, name in FIGURE.findall(outside):
         used.add(name)
@@ -502,22 +580,35 @@ def check_doc(data, text):
             found.append(f"the figure {name} is not one the script computes")
         elif written != figures[name]:
             found.append(f"the figure {name} is {dollar}{written} in the document, {dollar}{figures[name]} by the script")
+    for written, name in WORD.findall(outside):
+        used.add(name)
+        if name not in words:
+            found.append(f"the comparison {name} is not one the script makes")
+        elif written != words[name]:
+            found.append(f"the comparison {name} says {written} in the document, {words[name]} by the script")
     for match in DOLLAR.finditer(outside):
-        if MARKED.match(outside, match.end()):
-            continue
-        found.append(f"the dollar figure {match.group(0)} is not marked <!-- fig:NAME --> or <!-- quoted -->")
-    for name in sorted(n for n in figures if not n.startswith("input.") and n not in used):
+        if not MARKED.match(outside, match.end()):
+            found.append(f"the dollar figure {match.group(0)} is not marked <!-- fig:NAME --> or <!-- quoted -->")
+    masked = UNCHECKED.sub(lambda m: " " * len(m.group(0)), outside)
+    for match in COMPARATIVES.finditer(masked):
+        if not outside.startswith("<!-- cmp:", match.end()):
+            found.append(f"the word {match.group(0)!r} is not marked <!-- cmp:NAME -->")
+    for name in sorted(n for n in list(figures) + list(words) if not n.startswith("input.") and n not in used):
         found.append(f"the figure {name} is computed but not quoted in the document")
     return found
 
 
 def write_doc(data, text):
+    """(the document with today's tables, figures and words, reasons it would still fail)."""
     for name, block in doc_blocks(data).items():
         start, end = BLOCK.format(name=name), BLOCK_END.format(name=name)
-        head, rest = text.split(start, 1)
-        text = head + start + block + end + rest.split(end, 1)[1]
-    figures = doc_figures(data)
-    return FIGURE.sub(lambda m: f"{m.group(1)}{figures.get(m.group(3), m.group(2))}<!-- fig:{m.group(3)} -->", text)
+        if start in text and end in text:
+            head, rest = text.split(start, 1)
+            text = head + start + block + end + rest.split(end, 1)[1]
+    figures, words = doc_figures(data)
+    text = FIGURE.sub(lambda m: f"{m.group(1)}{figures.get(m.group(3), m.group(2))}<!-- fig:{m.group(3)} -->", text)
+    text = WORD.sub(lambda m: f"{words.get(m.group(2), m.group(1))}<!-- cmp:{m.group(2)} -->", text)
+    return text, check_doc(data, text)
 
 
 def parse_set(items):
@@ -546,6 +637,9 @@ def main(argv=None):
     parser.add_argument("--check-doc", action="store_true", help="exit 1 when the document's figures are stale")
     parser.add_argument("--write-doc", action="store_true", help="rewrite the document's tables and figures")
     args = parser.parse_args(argv)
+    if args.check_doc and args.write_doc:
+        print("cost model: --write-doc checks the document it writes; leave out --check-doc", file=sys.stderr)
+        return 2
 
     data = load(args.inputs)
     for name, value in parse_set(args.set).items():
@@ -559,27 +653,34 @@ def main(argv=None):
             print("cost model: --check, --check-doc and --write-doc price Done when 7's scenario; "
                   "leave out --apps, --in-use and --hours", file=sys.stderr)
             return 2
-        reasons, idle, month = check(data)
+        reasons = unusable(data)
         if reasons:
             for reason in reasons:
                 print(f"cost model: {reason}", file=sys.stderr)
             return 1
+        status = 0
         if args.check:
+            reasons, idle, month = check(data)
+            for reason in reasons:
+                print(f"cost model: {reason}", file=sys.stderr)
             print(f"cost model: 1,000 idle apps {idle:.2f} USD a month, 10 of them in use 12 hours a day "
                   f"{month:.2f}; the bar is under {BAR_USD:g} each")
-            side = "over" if idle > FORMER_IDLE_BAR_USD else "under"
-            print(f"cost model: 1,000 idle apps are {side} ADR 0030's former ${FORMER_IDLE_BAR_USD:g} bar, "
-                  "which is not enforced")
-            return 0
-        doc = Path(args.doc)
-        text = doc.read_text(encoding="utf-8")
-        if args.write_doc:
-            doc.write_text(write_doc(data, text), encoding="utf-8")
+            print(f"cost model: 1,000 idle apps are {compare(idle, FORMER_IDLE_BAR_USD)} ADR 0030's former "
+                  f"${FORMER_IDLE_BAR_USD:g} bar, which is not enforced")
+            status = 1 if reasons else 0
+        if args.check_doc or args.write_doc:
+            doc = Path(args.doc)
             text = doc.read_text(encoding="utf-8")
-        found = check_doc(data, text)
-        for reason in found:
-            print(f"cost model: {args.doc}: {reason}", file=sys.stderr)
-        return 1 if found else 0
+            if args.write_doc:
+                written, found = write_doc(data, text)
+                if not found:
+                    doc.write_text(written, encoding="utf-8")
+            else:
+                found = check_doc(data, text)
+            for reason in found:
+                print(f"cost model: {args.doc}: {reason}", file=sys.stderr)
+            status = max(status, 1 if found else 0)
+        return status
 
     bad = problems(data) + restated(data)
     apps = args.apps if args.apps is not None else PRD_SCENARIO["apps"]

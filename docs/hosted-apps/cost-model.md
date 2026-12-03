@@ -6,7 +6,7 @@ can be rerun, for [Done when 7](PRD.md#done-when) of the Hosted apps PRD.
 The model is `scripts/hosted_apps_cost_model.py`. Its inputs are in
 [cost-inputs.json](cost-inputs.json): every price, quantity and usage
 figure, each with a value, a unit and where it comes from. It prices the
-resources the templates under [infra/hosted-apps](../../infra/hosted-apps/)
+resources the templates in [infra/hosted-apps](../../infra/hosted-apps/)
 make and the calls the hosting service's scheduled jobs make, as
 [ADR 0030](../adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
 designs them, in us-east-1. Nothing has been deployed for users, so no
@@ -33,21 +33,38 @@ exits 1 when it restates either differently. It also exits 1 when an input
 lacks a value, a unit or a provenance, when an input is outside its domain,
 or when either case costs $800<!-- fig:bar --> a month or more. It says
 whether 1,000 idle apps cost more than $50<!-- fig:former_bar -->, the
-first bar in ADR 0030's context, without failing on it.
+first bar in ADR 0030's context, without failing on it. `--check` and
+`--check-doc` together run both.
 
 An input's domain is a finite value of 0 or more, and these limits:
-`idle_awake_hours` at most the month's 730 hours; `cluster_window_hours`
-at least the hours one app is used and at most a day, or all the apps'
-hours end to end if that is less; the measured awake hours at least one
-app's hours with the pause after, and at most a day; the guard at most once
-a minute, its awake run within its 55-second timeout and no shorter than
-its asleep run; `acu_awake` at most the cluster's cap of 2 ACU; and no
-more cold starts than requests. Within these, the self-test checks over
-sampled inputs that putting one more app in use never lowers any line.
 
-Every figure this document quotes is marked, and `--check-doc`, which the
-self-test runs, fails when a table or a marked figure differs from what
-the script prints, or when a dollar figure is not marked.
+- `idle_awake_hours` at most the month's 730 hours;
+- `cluster_window_hours` at least the hours one app is used and at most a
+  day, or all the apps' hours end to end if that is less;
+- `measured_awake_hours_per_day` at least one app's hours with the pause
+  after, and at most a day;
+- `acu_awake` from 0.5<!-- fig:acu_floor --> ACU, the least PRD answer 10
+  gives an awake cluster, to the cluster's cap of
+  2<!-- fig:acu_cap --> ACU;
+- `pause_delay_minutes` from 5, the template's auto-pause delay, to a day;
+- `wakes_per_day` from 1 to one a minute;
+- the guard at most once a minute, its awake run within its 55-second
+  timeout and no shorter than its asleep run;
+- every Lambda invocation at least the 1 ms Lambda bills, and every
+  function at least 128 MB;
+- no more cold starts than requests, at least one `ListKeys` a reconcile,
+  one or two daily rows put an hour for an app in use, and every DynamoDB
+  item at least its 100 bytes of overhead.
+
+Within these, the self-test checks with sampled inputs that putting one
+more app in use never lowers any line.
+
+Every figure this document quotes is marked, and so is every word that
+compares one with a bar. `--check-doc`, which the self-test runs, fails
+when a table, a marked figure or a marked word differs from what the
+script computes from the unrounded totals, or when a dollar figure or a
+comparing word is not marked. `--write-doc` writes only a document that
+passes that check.
 
 ## The result today
 
@@ -76,40 +93,42 @@ account shares them with the whole Organization.
 | CloudWatch | Logs: ingest, storage and Logs Insights | 0.01 | 0.02 | 0.20 |
 | CloudWatch | Alarms and metric reads | 2.75 | 0.00 | 2.75 |
 | Route 53 | Hosted zone, DNS Firewall lists and queries | 0.50 | 0.00 | 0.51 |
-| DynamoDB | Figures, name reads and storage | 2.04 | 0.00 | 2.08 |
+| DynamoDB | Hourly figures: records scan, each app's days, its writes | 2.67 | 0.00 | 2.68 |
+| DynamoDB | Router: name reads | 0.00 | 0.00 | 0.03 |
+| DynamoDB | Storage: items, their index copies and daily figures | 0.03 | 0.00 | 0.03 |
 | DynamoDB | Hourly scan of the name table for the edge reconcile | 0.00 | 0.00 | 0.00 |
 | EventBridge Scheduler | Guard, figures, warm and salt schedules | 0.04 | 0.00 | 0.04 |
 | Budgets | Stop budget and spend alerts | 0.00 | 0.00 | 0.00 |
-| **Total** | US dollars a month | **24.92** | **36.67** | **65.16** |
+| **Total** | US dollars a month | **25.59** | **36.67** | **65.82** |
 <!-- /cost-model:table -->
 
-1,000 idle apps cost $24.92<!-- fig:idle --> a month, and a month with 10
-of them in use $65.16<!-- fig:month -->: both under the
-$800<!-- fig:bar --> bar. The idle month is also under the former
-$50<!-- fig:former_bar --> bar. Answer 10 of the PRD priced the same cases
-by hand at about $20<!-- quoted --> and $55<!-- quoted --> to
-$65<!-- quoted -->.
+1,000 idle apps cost $25.59<!-- fig:idle --> a month,
+under<!-- cmp:idle_bar --> the $800<!-- fig:bar --> bar, and a month with
+10 of them in use $65.82<!-- fig:month -->,
+under<!-- cmp:month_bar --> it. The idle month is
+under<!-- cmp:idle_former --> the former $50<!-- fig:former_bar --> bar.
+Answer 10 of the PRD priced the same cases by hand at about
+$20<!-- quoted --> and $55<!-- quoted --> to $65<!-- quoted -->.
 
-The first app in use costs the most, $36.67<!-- fig:one --> a month: it
-wakes the shared cluster, $33.16<!-- fig:one_cluster --> at
+The first app in use adds $36.67<!-- fig:one --> a month:
+$33.16<!-- fig:one_cluster --> for waking the shared cluster at
 0.75<!-- fig:input.acu_awake --> ACU for its 12 hours a day and the pause
-after, and keeps the database guard running
-42<!-- fig:input.guard_awake_seconds --> seconds of each run
-($3.07<!-- fig:one_jobs -->). Ten apps in the same window share that. Idle,
-the fixed lines dominate: the WAF ($6.00<!-- fig:waf -->), three KMS keys
+after, and $3.07<!-- fig:one_jobs --> for the database guard's
+42<!-- fig:input.guard_awake_seconds --> seconds of each run while the
+cluster is awake. Ten apps in the same window share the cluster's time.
+Idle, the fixed lines are the WAF ($6.00<!-- fig:waf -->), three KMS keys
 ($3.00<!-- fig:kms -->), the alarms and metric reads
 ($2.75<!-- fig:alarms -->) and the two secrets
-($0.80<!-- fig:secrets -->). The 1,000 images in ECR are the largest line
-that grows with the number of apps, then the hourly figures' writes to the
-records table and its index. The hourly figures job also mends the edge:
-it scans the name table and lists the edge's key value store, which costs
+($0.80<!-- fig:secrets -->); the 1,000 images in ECR cost
+$7.62<!-- fig:ecr -->. The hourly figures job also mends the edge: it scans
+the name table and lists the edge's key value store, which costs
 $0.73<!-- fig:edge_reconcile --> a month with no traffic at all.
 
 ## What the scheduled jobs call
 
 The hosting service's jobs run whether or not anyone uses an app. Each call
 they make, read from `hosting/lib/hosting/jobs.rb`, `store.rb` and the
-adapters under `aws/`, is priced or has a stated reason:
+adapters in `aws/`, is priced or has a stated reason:
 
 | Job and call | Priced as |
 | --- | --- |
@@ -117,15 +136,16 @@ adapters under `aws/`, is priced or has a stated reason:
 | Guard, awake: Data API statements, four passes 14 seconds apart | Data API requests and the guard's awake seconds |
 | Figures, hourly: two Logs Insights queries (`StartQuery`, `GetQueryResults`) | Logs Insights by data scanned; the Price List has no per-call charge for them |
 | Figures, hourly: `GetMetricStatistics`, and a Data API size read while awake | CloudWatch API requests; Data API requests |
-| Figures, hourly: a scan of the records table and a query of each app's days | DynamoDB reads, `figures_reads_per_app_hour` (assumed) |
+| Figures, hourly: a scan of the records table | DynamoDB reads of every record's bytes, half a unit for each 4 KB |
+| Figures, hourly: a query of every daily row of each app, before it keeps seven days | DynamoDB reads of all the app's rows, half a unit for each 4 KB, at least half a unit |
 | Figures, hourly: a put of each app's row for each of the last two days with views | DynamoDB writes, apps in use only; the figures table has no index |
-| Figures, hourly: an update of each app item | DynamoDB writes to the records table and its index |
+| Figures, hourly: an update of each app item | DynamoDB writes, a unit for each KB, to the records table and its index |
 | Figures, hourly: ECR `DescribeImages` of each live image | Not charged: the ECR Price List has no request product |
-| Figures, hourly: a scan of the name table | DynamoDB reads, half a unit for each 4 KB scanned |
+| Figures, hourly: a scan of the name table | DynamoDB reads, half a unit for each 4 KB |
 | Figures, hourly: `ListKeys` of the edge's key value store | CloudFront KeyValueStore API operations, $1<!-- quoted --> per 1,000 |
 | Figures, on drift only: `DescribeKeyValueStore`, `PutKey`, `DeleteKey` | Not priced: none while the edge matches the name table |
 | Warm, weekly: an asynchronous invoke of each app | Lambda requests and a cold start |
-| Salt, weekly: two puts | Not priced: two writes a week, under a cent |
+| Salt, weekly: two puts | Not priced: two small writes a week |
 
 ## Where the inputs come from
 
@@ -162,11 +182,13 @@ adapters under `aws/`, is priced or has a stated reason:
   awake while apps are in use (`cluster_window_hours`, separate from each
   app's hours of use) and at what average ACU (`acu_awake`), one wake a
   day (`wakes_per_day`), how long nothing wakes a paused cluster
-  (`idle_awake_hours`, 0), an app database's size (`app_database_gb`), the
-  sizes of DynamoDB items, and small figures for the hosting jobs, logs
-  and DNS.
-- **Not measured yet**: `measured_awake_hours_per_day`, the cluster's awake
-  hours a day from the 7-day sample.
+  (`idle_awake_hours`), an app database's size (`app_database_gb`), the
+  sizes of DynamoDB items and how many daily rows an app keeps, and small
+  figures for the hosting jobs, logs and DNS.
+- **From the 7-day sample**: `measured_awake_hours_per_day`, the cluster's
+  awake hours a day, pauses included. It is empty until the sample is run,
+  and the estimate prices the month with apps in use; once set, it is used
+  as measured, without the pause delay added again.
 
 ## What would change the answer
 
@@ -174,41 +196,47 @@ Halving or doubling each assumed input, these move a total by
 $1<!-- fig:swing_dollars --> and 5<!-- fig:swing_percent --> percent or
 more; every other assumed input moves either total by
 $1.00<!-- fig:others_max --> or less (`--sensitivity` prints them all).
-"Out of range" marks a value outside the input's domain: a shared window of
-6 hours is shorter than one app's 12.
+"Out of range" marks a halved or doubled value outside the input's domain.
 
 <!-- cost-model:sensitivity -->
 | Assumed input | Value | 1,000 idle apps: at 0.5× | at 2× | 10 of 1,000 in use 12 h a day: at 0.5× | at 2× |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `cluster_window_hours` | 12 hours a day | out of range | 24.92 | out of range | 100.75 |
-| `acu_awake` | 0.75 ACU | 24.92 | 24.92 | 48.58 | 98.32 |
-| `requests_per_hour` | 60 requests per app per hour in use | 24.92 | 24.92 | 63.26 | 68.96 |
-| `figures_writes_per_app_hour` | 2 write request units | 24.01 | 26.75 | 64.25 | 66.98 |
+| `cluster_window_hours` | 12 hours a day | out of range | 25.59 | out of range | 101.41 |
+| `acu_awake` | 0.75 ACU | out of range | 25.59 | out of range | 98.99 |
+| `requests_per_hour` | 60 requests per app per hour in use | 25.59 | 25.59 | 63.92 | 69.63 |
 <!-- /cost-model:sensitivity -->
 
-`cluster_window_hours` at 24 is the case where the apps in use do not share
-their hours and the cluster is awake all month: $100.75<!-- fig:staggered_month -->
-for the month with 10 in use, each app's traffic unchanged, and one app in
-use still adds what it did. At the 2 ACU cap all the time it is awake,
-that month is $210.25<!-- fig:staggered_2acu_month -->
-(`--set cluster_window_hours=24 --set acu_awake=2`).
+If the cluster were awake all day while apps are in use
+(`--set measured_awake_hours_per_day=24`), the month with 10 in use would
+be $101.41<!-- fig:all_day_month -->, each app's traffic unchanged, and one
+app in use would still add what it does. At the
+2<!-- fig:acu_cap --> ACU cap all that time
+(`--set measured_awake_hours_per_day=24 --set acu_awake=2`), that month
+would be $210.91<!-- fig:all_day_cap_month -->,
+under<!-- cmp:all_day_cap_bar --> the $800<!-- fig:bar --> bar.
 
 One more assumption matters, and halving cannot show it: **the cluster
-stays paused while every app is idle** (`idle_awake_hours` of 0). If
-something kept it awake all month, 1,000 idle apps would cost
-$96.79<!-- fig:idle_awake --> at 0.75 ACU
-(`--set idle_awake_hours=730`) or $74.89<!-- fig:idle_awake_half_acu -->
-at 0.5 ACU: under the $800<!-- fig:bar --> bar, over the former
-$50<!-- fig:former_bar --> one. The guard issues Data API statements on
-each run while the cluster is awake; the spike saw Data API statements
-leave the cluster to pause, but never ran the guard. If the wake after more
-than 24 hours needs ADR 0030's daily connection, the idle month is
-$25.27<!-- fig:idle_daily_connection --> (`--set idle_awake_hours=3.5`).
+stays paused while every app is idle** (`idle_awake_hours` of
+0<!-- fig:input.idle_awake_hours -->). If something kept it awake all
+month, 1,000 idle apps would cost $97.45<!-- fig:idle_awake --> at
+0.75<!-- fig:input.acu_awake --> ACU (`--set idle_awake_hours=730`),
+under<!-- cmp:idle_awake_bar --> the $800<!-- fig:bar --> bar and
+over<!-- cmp:idle_awake_former --> the former
+$50<!-- fig:former_bar --> one, or $75.55<!-- fig:idle_awake_floor --> at
+0.5<!-- fig:acu_floor --> ACU, under<!-- cmp:idle_awake_floor_bar --> the
+first and over<!-- cmp:idle_awake_floor_former --> the second. The guard
+issues Data API statements on each run while the cluster is awake; the
+spike saw Data API statements leave the cluster to pause, but never ran
+the guard. If the wake after more than 24 hours needs ADR 0030's daily
+connection, the idle month is $25.93<!-- fig:idle_daily_connection -->
+(`--set idle_awake_hours=3.5`).
 
 The measured inputs can move too: whether ECR bills layers that images in
 different repositories share once is not known, so the ECR line may be
-smaller; and a pause after 10.2 minutes every time adds
-$0.16<!-- fig:pause_longest_adds -->.
+smaller; and a pause after
+10.2<!-- fig:longest_pause_minutes --> minutes every time, the longest the
+spike saw, adds<!-- cmp:longest_pause -->
+$0.16<!-- fig:longest_pause_change --> to the month with 10 in use.
 
 ## What remains unproven
 
