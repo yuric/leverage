@@ -1,4 +1,5 @@
 import Foundation
+import LeverageKit
 import Testing
 @testable import LeverageApp
 
@@ -74,7 +75,7 @@ struct AppUpdateFailureTests {
         let message = UpdateFailure.extractionFailed.message.lowercased()
         #expect(message.contains("nothing was installed"))
         #expect(!message.contains("verification"))
-        #expect(UpdateFailure.extractionFailed.offersDownload)
+        #expect(UpdateFailure.extractionFailed.recovery == .openDownload(ReleaseGate.downloadURL))
     }
 
     @Test func theLocationNoticeNamesBothAcceptedPaths() {
@@ -118,13 +119,72 @@ struct AppUpdateFailureTests {
         #expect(!failure.message.contains("No such file"))
     }
 
-    @Test func verificationSaysNothingWasInstalledAndOnlyHelpfulCasesOfferTheDownload() {
+    @Test func verificationSaysNothingWasInstalledAndEachPhaseHasItsOwnWords() {
         #expect(UpdateFailure.verificationFailed.message.lowercased().contains("nothing was installed"))
         #expect(UpdateFailure.noLongerAvailable.message == "This update is no longer available.")
-        let offers = [UpdateFailure.feedUnreachable, .feedUnreadable, .downloadFailed, .extractionFailed, .verificationFailed, .installFailed, .unknown("x")]
-        for failure in offers { #expect(failure.offersDownload, "\(failure)") }
-        for failure in [UpdateFailure.macOSTooOld, .noLongerAvailable, .downloadNotOpened, .bundleChanged] { #expect(!failure.offersDownload, "\(failure)") }
         let phases: [UpdateFailure] = [.feedUnreachable, .feedUnreadable, .downloadFailed, .extractionFailed, .downloadNotOpened, .verificationFailed, .installFailed, .macOSTooOld]
         #expect(Set(phases.map(\.message)).count == phases.count)
+    }
+
+    /// The recovery each failure offers, row by row. Every download offered is the Mac
+    /// download the release channel checks, never a tagged release asset.
+    @Test("each failure's recovery", arguments: [
+        (UpdateFailure.feedUnreachable, true), (.feedUnreadable, true), (.downloadFailed, true),
+        (.extractionFailed, true), (.verificationFailed, true), (.installFailed, true), (.unknown("x"), true),
+        (.macOSTooOld, false), (.noLongerAvailable, false), (.downloadNotOpened, false), (.bundleChanged, false),
+        (.offerUnconfirmed, false),
+    ])
+    func eachFailuresRecovery(row: (UpdateFailure, Bool)) {
+        #expect(row.0.recovery == (row.1 ? .openDownload(ReleaseGate.downloadURL) : .acknowledge))
+        if case .openDownload(let url) = row.0.recovery {
+            #expect(url.host == "ageoflever.com" && url.path == "/download/mac")
+        }
+    }
+
+    typealias Recheck = AppUpdateInstaller.Recheck
+
+    @Test("what follows Open Download, for each recheck", arguments: [
+        (Recheck.confirmed, UpdateFailure.Recovery.Step.open(ReleaseGate.downloadURL)),
+        (.withdrawn, .tell(.noLongerAvailable)), (.installationChanged, .tell(.bundleChanged)),
+        (.couldNotCheck, .tell(.offerUnconfirmed)), (.stopped, .nothing),
+    ])
+    func openDownloadFollowsTheRecheck(row: (Recheck, UpdateFailure.Recovery.Step)) {
+        #expect(UpdateFailure.Recovery.openDownload(ReleaseGate.downloadURL).step(after: row.0) == row.1)
+        // An alert that only acknowledges has no step, whatever the recheck says.
+        #expect(UpdateFailure.Recovery.acknowledge.step(after: row.0) == .nothing)
+    }
+
+    struct RecheckRow: CustomStringConvertible, Sendable {
+        let stopped: Bool, unchanged: Bool, offer: AppUpdateInstaller.OfferStatus, expected: Recheck
+        var description: String { "stopped \(stopped), unchanged \(unchanged), \(offer)" }
+    }
+
+    private static let offered = ReleaseUpdate(buildID: "e00e0000-0000-4000-8000-000000000002", version: "0.1.0",
+                                               tag: "v0.1.0-beta.2", sequence: 2, sourceRevision: 102)
+    private static let other = ReleaseUpdate(buildID: "e00e0000-0000-4000-8000-000000000003", version: "0.1.1",
+                                             tag: "v0.1.1-beta.1", sequence: 3, sourceRevision: 103)
+
+    @Test("the recheck's reason: quitting, then a replaced app, then the offer", arguments: [
+        RecheckRow(stopped: false, unchanged: true, offer: .offered(offered), expected: .confirmed),
+        RecheckRow(stopped: false, unchanged: true, offer: .offered(other), expected: .withdrawn),
+        RecheckRow(stopped: false, unchanged: true, offer: .notOffered, expected: .withdrawn),
+        RecheckRow(stopped: false, unchanged: true, offer: .unknown, expected: .couldNotCheck),
+        RecheckRow(stopped: false, unchanged: false, offer: .offered(offered), expected: .installationChanged),
+        RecheckRow(stopped: false, unchanged: false, offer: .notOffered, expected: .installationChanged),
+        RecheckRow(stopped: false, unchanged: false, offer: .unknown, expected: .installationChanged),
+        RecheckRow(stopped: true, unchanged: false, offer: .unknown, expected: .stopped),
+        RecheckRow(stopped: true, unchanged: true, offer: .offered(offered), expected: .stopped),
+    ])
+    func theRecheckNamesItsReason(row: RecheckRow) {
+        #expect(Recheck(stopped: row.stopped, installationUnchanged: row.unchanged, offer: row.offer,
+                        expected: Self.offered) == row.expected)
+    }
+
+    @Test func eachRecheckReasonHasItsOwnExistingSentence() {
+        #expect(Recheck.confirmed.failure == nil)
+        #expect(Recheck.stopped.failure == nil)
+        #expect(Recheck.withdrawn.failure?.message == ShellCopy.updateNoLongerAvailable.text)
+        #expect(Recheck.installationChanged.failure?.message == ShellCopy.updateBundleChanged.text)
+        #expect(Recheck.couldNotCheck.failure?.message == ShellCopy.updateFeedUnreachable.text)
     }
 }

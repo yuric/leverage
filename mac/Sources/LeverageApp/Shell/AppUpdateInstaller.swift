@@ -8,7 +8,45 @@ import Sparkle
 @MainActor
 final class AppUpdateInstaller {
     enum Outcome: Equatable {
-        case started, openedInBrowser(BrowserReason), unavailable, failed, busy, bundleChangedOnDisk
+        case started, openedInBrowser(BrowserReason), unavailable, couldNotCheck, failed, busy, bundleChangedOnDisk
+    }
+
+    /// What a fresh check of the release record says about the offered update: offered,
+    /// not offered (withdrawn or superseded), or unknown because the check failed.
+    enum OfferStatus: Equatable {
+        case offered(ReleaseUpdate), notOffered, unknown
+    }
+
+    /// Why an update that has started may or may not go on. It is checked again before
+    /// each step: installing, and opening the download from a failure alert.
+    enum Recheck: Equatable {
+        case confirmed, withdrawn, installationChanged, couldNotCheck, stopped
+
+        /// A replaced app comes first: the owner reopens Leverage whatever the offer says.
+        init(stopped: Bool, installationUnchanged: Bool, offer: OfferStatus, expected: ReleaseUpdate) {
+            if stopped {
+                self = .stopped
+            } else if !installationUnchanged {
+                self = .installationChanged
+            } else {
+                switch offer {
+                case .offered(let current): self = current == expected ? .confirmed : .withdrawn
+                case .notOffered: self = .withdrawn
+                case .unknown: self = .couldNotCheck
+                }
+            }
+        }
+
+        /// What the owner is told when the update cannot go on. Nil when it can, and when
+        /// Leverage is quitting.
+        var failure: UpdateFailure? {
+            switch self {
+            case .confirmed, .stopped: nil
+            case .withdrawn: .noLongerAvailable
+            case .installationChanged: .bundleChanged
+            case .couldNotCheck: .offerUnconfirmed
+            }
+        }
     }
 
     /// Why Update App cannot install in place and offers the verified download instead.
@@ -58,7 +96,7 @@ final class AppUpdateInstaller {
         }
     }
 
-    typealias Authorization = @MainActor () async -> Bool
+    typealias Authorization = @MainActor () async -> Recheck
     typealias Start = @MainActor (Target, @escaping Authorization) -> Outcome
 
     private let installation: @MainActor () -> Inspection
@@ -87,12 +125,18 @@ final class AppUpdateInstaller {
         self.startInPlace = startInPlace
     }
 
-    func activate(_ update: ReleaseUpdate, currentOffer: @escaping @MainActor () async -> ReleaseUpdate?) async -> Outcome {
+    func activate(_ update: ReleaseUpdate, currentOffer: @escaping @MainActor () async -> OfferStatus) async -> Outcome {
         guard !quitting else { return .unavailable }
         guard !activating else { return .busy }
         activating = true
         defer { activating = false }
-        guard await currentOffer() == update, !quitting, !Task.isCancelled else { return .unavailable }
+        let offer = await currentOffer()
+        guard !quitting, !Task.isCancelled else { return .unavailable }
+        switch offer {
+        case .offered(let current) where current == update: break
+        case .unknown: return .couldNotCheck
+        case .offered, .notOffered: return .unavailable
+        }
         let original: Installation
         switch self.original {
         case .failure(let reason): return openInBrowser(reason)
@@ -102,12 +146,14 @@ final class AppUpdateInstaller {
         guard let revision = update.sourceRevision, revision > original.sourceRevision, let target = Target(update) else {
             return openInBrowser(.releaseNeedsDownload)
         }
-        let unchanged: @MainActor () -> Bool = { [weak self] in self?.installation() == .success(original) }
         let authorize: Authorization = { [weak self] in
-            guard let self, !self.quitting, self.installation() == .success(original), await currentOffer() == update, !Task.isCancelled else {
-                return false
-            }
-            return !self.quitting && self.installation() == .success(original)
+            guard let self, !self.quitting else { return .stopped }
+            guard self.installation() == .success(original) else { return .installationChanged }
+            let offer = await currentOffer()
+            // The app can be replaced, or Leverage quit, while the offer is fetched.
+            return Recheck(stopped: self.quitting || Task.isCancelled,
+                           installationUnchanged: self.installation() == .success(original),
+                           offer: offer, expected: update)
         }
         if let startInPlace { return startInPlace(target, authorize) }
         #if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
@@ -115,7 +161,7 @@ final class AppUpdateInstaller {
         let updater = session ?? SparkleSession(bundle: .main, openDownload: openDownload)
         session = updater
         do {
-            try updater.check(target: target, authorize: authorize, installationUnchanged: unchanged)
+            try updater.check(target: target, authorize: authorize)
             return .started
         } catch {
             return .failed
@@ -200,6 +246,7 @@ extension AppUpdateInstaller.Outcome {
         case .failed: .updateOpenFailed
         case .bundleChangedOnDisk: .updateBundleChanged
         case .unavailable: .updateNoLongerAvailable
+        case .couldNotCheck: .updateFeedUnreachable
         case .busy: .updateBusy
         }
     }
@@ -220,9 +267,8 @@ private final class SparkleSession: NSObject, SPUUpdaterDelegate {
         updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: driver, delegate: self)
     }
 
-    func check(target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization,
-               installationUnchanged: @escaping @MainActor () -> Bool) throws {
-        driver.configure(target: target, authorize: authorize, installationUnchanged: installationUnchanged)
+    func check(target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization) throws {
+        driver.configure(target: target, authorize: authorize)
         if !started {
             try updater.start()
             started = true
@@ -254,7 +300,6 @@ class FreshUpdateDriver: SPUStandardUserDriver {
     typealias Reply = (SPUUserUpdateChoice) -> Void
     private(set) var target: AppUpdateInstaller.Target?
     private var authorize: AppUpdateInstaller.Authorization?
-    private var installationUnchanged: @MainActor () -> Bool = { true }
     private var matchedItem = false
     private var quitting = false
     private var promptID: UUID?
@@ -266,7 +311,7 @@ class FreshUpdateDriver: SPUStandardUserDriver {
     private(set) var authorizedToInstall = false
     /// Where the update is: looking in the feed until an update is found, then downloading it.
     private(set) var phase: UpdatePhase = .feed
-    /// Opens the verified download from a failure alert that offers it.
+    /// Opens the download a failure alert offers.
     var openDownload: @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
     static var invalidRelease: NSError {
@@ -275,11 +320,9 @@ class FreshUpdateDriver: SPUStandardUserDriver {
         ])
     }
 
-    func configure(target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization,
-                   installationUnchanged: @escaping @MainActor () -> Bool = { true }) {
+    func configure(target: AppUpdateInstaller.Target, authorize: @escaping AppUpdateInstaller.Authorization) {
         self.target = target
         self.authorize = authorize
-        self.installationUnchanged = installationUnchanged
         // Sparkle probes for an already staged installation before starting a fresh feed request.
         mayHaveStagedUpdate = true
         matchedItem = false
@@ -320,7 +363,7 @@ class FreshUpdateDriver: SPUStandardUserDriver {
         mayHaveStagedUpdate = stage == .installing
         guard matchedItem, stage != .installing, !quitting else {
             reply(.skip)
-            if !quitting { reportUnavailable() }
+            if !quitting { report(.noLongerAvailable) }
             return
         }
         ask(ready: false, reply: reply, present: present)
@@ -364,11 +407,15 @@ class FreshUpdateDriver: SPUStandardUserDriver {
                 return
             }
             self.confirmation = Task {
-                guard self.matchedItem, !Task.isCancelled, let authorize = self.authorize, await authorize(),
-                      !Task.isCancelled, !self.quitting, self.pendingReply != nil else {
+                var recheck = AppUpdateInstaller.Recheck.withdrawn
+                if self.matchedItem, !Task.isCancelled, let authorize = self.authorize { recheck = await authorize() }
+                guard recheck == .confirmed, !Task.isCancelled, !self.quitting, self.pendingReply != nil else {
                     if !Task.isCancelled && !self.quitting {
                         self.answer(.skip)
-                        self.reportUnavailable()
+                        // A prompt dismissed while a confirmed offer was checked is told as before.
+                        if let failure = recheck == .confirmed ? .noLongerAvailable : recheck.failure {
+                            self.report(failure)
+                        }
                     }
                     return
                 }
@@ -386,9 +433,9 @@ class FreshUpdateDriver: SPUStandardUserDriver {
         reply?(choice)
     }
 
-    private func reportUnavailable() {
+    private func report(_ failure: UpdateFailure) {
         Task { @MainActor in
-            if !quitting { presentFailure(.noLongerAvailable, acknowledgement: {}) }
+            if !quitting { presentFailure(failure, acknowledgement: {}) }
         }
     }
 
@@ -399,36 +446,36 @@ class FreshUpdateDriver: SPUStandardUserDriver {
         alert.messageText = ShellCopy.updateApp.text
         alert.informativeText = failure.message
         alert.alertStyle = .warning
-        if failure.offersDownload {
-            alert.addButton(withTitle: ShellCopy.updateOpenDownload.text)
-            alert.addButton(withTitle: ShellCopy.updateCancel.text)
+        guard case .openDownload = failure.recovery else {
+            alert.runModal()
+            return false
         }
-        return alert.runModal() == .alertFirstButtonReturn && failure.offersDownload
+        alert.addButton(withTitle: ShellCopy.updateOpenDownload.text)
+        alert.addButton(withTitle: ShellCopy.updateCancel.text)
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
-    /// Tells the owner which phase failed, with the verified download as a way forward
-    /// where it helps.
+    /// Tells the owner which phase failed, with the recovery that failure offers.
     func presentFailure(_ failure: UpdateFailure, acknowledgement: @escaping () -> Void) {
-        let wantsDownload = alertRunner(failure)
+        let choseDownload = alertRunner(failure)
         acknowledgement()
-        guard wantsDownload else { return }
-        Task { @MainActor in await openDownloadIfStillOffered() }
+        guard choseDownload, case .openDownload = failure.recovery else { return }
+        Task { @MainActor in await openDownload(after: failure.recovery) }
     }
 
-    /// The alert may have stayed open while a release was withdrawn or switched, and the
-    /// download URL can serve other bytes meanwhile. Open it only if the offer that started
-    /// this update still stands, and say so when it does not or when the browser will not open.
-    private func openDownloadIfStillOffered() async {
+    /// The alert may have stayed open while a release was withdrawn or switched, or the app
+    /// was replaced. The offer that started this update is checked again first, and the
+    /// recheck's reason decides what follows (`UpdateFailure.Recovery.step(after:)`).
+    private func openDownload(after recovery: UpdateFailure.Recovery) async {
         guard !quitting else { return }
-        // A replaced app is not a withdrawn release: tell them apart.
-        guard installationUnchanged() else { _ = alertRunner(.bundleChanged); return }
-        guard let target, let authorize, await authorize() else {
-            if !quitting { _ = alertRunner(.noLongerAvailable) }
-            return
+        let recheck = await authorize?() ?? .withdrawn
+        guard !quitting else { return }
+        switch recovery.step(after: recheck) {
+        case .nothing: return
+        case .tell(let failure): presentFailure(failure, acknowledgement: {})
+        case .open(let url):
+            if !openDownload(url), !quitting { presentFailure(.downloadNotOpened, acknowledgement: {}) }
         }
-        // The release's own address, which a promotion to another build cannot change,
-        // rather than the moving /download/mac.
-        if !openDownload(target.assetURL), !quitting { _ = alertRunner(.downloadNotOpened) }
     }
 
     func prepareToQuit(sessionInProgress: Bool) async {

@@ -187,8 +187,12 @@ owner's consent: Sparkle's window shows the download and installation, and
 the app relaunches without asking again. The helper stops as part of the
 ordinary quit sequence. A copy that cannot update in place, such as a source
 build, opens the verified download and says why. A failed update names the
-phase that failed: the feed, the download, verification or installation. A
-release withdrawal still uses the Update required screen. Development checks
+phase that failed: the feed, the download, verification or installation.
+Where the download helps, the failure alert offers it: once the offer is
+confirmed again, it opens `/download/mac`, never the tagged release asset
+the update fetched. A recheck that cannot read the manifest says so, not
+that the update is gone. A release withdrawal still uses the Update
+required screen. Development checks
 cover the update callbacks, signed feed and installer bytes. A complete upgrade
 between two Developer ID builds, including workspace migration after relaunch,
 is awaiting rehearsal on a separate Mac. An ordinary quit cancels an

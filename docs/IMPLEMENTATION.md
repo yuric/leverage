@@ -2636,7 +2636,14 @@ skeleton's pull request description, as rule AR-004 asks.
     build (not in an Applications folder, changed on disk since launch, a
     release installed from its download) are the implementer's. The
     download still opens at once on a source build (FR-001); the notice
-    only says why. The owner can correct the wording.
+    only says why. FR-001 names only "the verified Mac download", so the
+    conservative choice was taken: after any failure that offers it, Open
+    Download opens `/download/mac`, which the release channel checks
+    against the release's checksum, and only once the offer is confirmed
+    again; never the tagged release asset Sparkle fetched. A recheck that
+    cannot read the release manifest reuses the sentence for an unreachable
+    feed instead of saying the update is gone. The owner can correct the
+    wording.
 
 ## Waiting for the owner
 

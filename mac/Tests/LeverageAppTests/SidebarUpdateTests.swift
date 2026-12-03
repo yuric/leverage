@@ -205,6 +205,67 @@ struct SidebarUpdateTests {
         await app.prepareToQuit()
     }
 
+    @Test func aSourceCheckThatFailsIsUnknownNotWithdrawn() async throws {
+        let rig = ShellRig()
+        rig.scriptSignIn(ownerExists: true)
+        let owner = rig.owner
+        let update = ReleaseUpdate(buildID: "new-build", version: "0.2.0", tag: "v0.2.0", sequence: 2)
+        let reply = Locked<Result<ReleaseUpdate?, URLError>>(.failure(URLError(.timedOut)))
+        let opened = Locked<[URL]>([])
+        let installer = AppUpdateInstaller(installation: { .failure(.sourceBuild) },
+                                           openDownload: { opened.value.append($0); return true })
+        let app = AppModel(runtime: rig.runtime, makeOwnerAPI: { _, _ in owner },
+                           sourceUpdate: { try reply.value.get() }, installer: installer)
+        try rig.runtime.sessions.save(ShellFixtures.madeUpSessionToken)
+        await app.start()
+        #expect(await app.currentOffer() == .unknown)
+        #expect(await app.activateUpdate(update) == .couldNotCheck)
+        #expect(AppUpdateInstaller.Outcome.couldNotCheck.notice == .updateFeedUnreachable)
+        reply.value = .success(nil)
+        #expect(await app.currentOffer() == .notOffered)
+        #expect(await app.activateUpdate(update) == .unavailable)
+        #expect(opened.value.isEmpty)
+        reply.value = .success(update)
+        #expect(await app.currentOffer() == .offered(update))
+        #expect(await app.activateUpdate(update) == .openedInBrowser(.sourceBuild))
+        #expect(opened.value == [ReleaseGate.downloadURL])
+        await app.prepareToQuit()
+    }
+
+    @Test func aManifestTimeoutIsUnknownNotWithdrawn() async throws {
+        let rig = ShellRig()
+        rig.scriptSignIn(ownerExists: true)
+        let owner = rig.owner
+        let installedID = "00000000-0000-4000-8000-000000000001"
+        let update = ReleaseUpdate(buildID: "00000000-0000-4000-8000-000000000002", version: "0.2.0",
+                                   tag: "v0.2.0-beta.1", sequence: 2)
+        let reachable = Locked(true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gate = ReleaseGate(buildID: installedID, folder: folder, fetch: {
+            guard reachable.value else { throw URLError(.timedOut) }
+            return Data("""
+            {"format":1,"revision":1,"minimum_safe_sequence":1,"latest_approved":"\(update.buildID)","builds":[
+              {"id":"\(installedID)","sequence":1,"version":"0.1.0","status":"approved","tag":"v0.1.0"},
+              {"id":"\(update.buildID)","sequence":2,"version":"\(update.version)","status":"approved","tag":"\(update.tag)"}
+            ]}
+            """.utf8)
+        })
+        let runtime = FakeAppRuntime(releaseGate: gate)
+        let opened = Locked<[URL]>([])
+        let installer = AppUpdateInstaller(installation: { .failure(.sourceBuild) },
+                                           openDownload: { opened.value.append($0); return true })
+        let model = AppModel(runtime: runtime, makeOwnerAPI: { _, _ in owner }, installer: installer)
+        try runtime.sessions.save(ShellFixtures.madeUpSessionToken)
+        await model.start()
+        #expect(model.availableUpdate == update)
+        #expect(await model.currentOffer() == .offered(update))
+        reachable.value = false
+        #expect(await model.activateUpdate(update) == .couldNotCheck)
+        #expect(opened.value.isEmpty)
+        await model.prepareToQuit()
+    }
+
     @Test func cancelledFirstVisibilityCheckIsRetriedOnNextActivation() async throws {
         let rig = ShellRig()
         rig.scriptSignIn(ownerExists: true)

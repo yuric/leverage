@@ -1,4 +1,5 @@
 import Foundation
+import LeverageKit
 
 /// Where in the update the failure happened, as far as the driver has seen:
 /// looking for the update in the release feed, or downloading it.
@@ -20,6 +21,9 @@ enum UpdateFailure: Equatable {
     case downloadNotOpened
     /// Not a Sparkle error: the app on disk was replaced while the alert was open.
     case bundleChanged
+    /// Not a Sparkle error: the release record could not be read to check the offer again,
+    /// for example a timeout. It says nothing about whether the update is still offered.
+    case offerUnconfirmed
     case unknown(String)
 
     static let sparkleDomain = "SUSparkleErrorDomain"
@@ -85,6 +89,7 @@ enum UpdateFailure: Equatable {
         case .extractionFailed: .updateExtractionFailed
         case .downloadNotOpened: .updateOpenFailed
         case .bundleChanged: .updateBundleChanged
+        case .offerUnconfirmed: .updateFeedUnreachable
         case .verificationFailed: .updateVerificationFailed
         case .installFailed: .updateInstallFailed
         case .macOSTooOld: .updateMacOSTooOld
@@ -98,11 +103,40 @@ enum UpdateFailure: Equatable {
         return copy.text
     }
 
-    /// Whether opening the verified download in the browser is a way forward.
-    var offersDownload: Bool {
+    /// What the alert offers after a failure.
+    enum Recovery: Equatable {
+        /// Only acknowledging: the download would not help, or the alert follows a recheck.
+        case acknowledge
+        /// Open Download, which opens this address once the offer is confirmed again.
+        case openDownload(URL)
+
+        /// What follows the owner's choice of Open Download, once the offer that started the
+        /// update was checked again: the download, or the reason it cannot open.
+        func step(after recheck: AppUpdateInstaller.Recheck) -> Step {
+            guard case .openDownload(let url) = self else { return .nothing }
+            if recheck == .confirmed { return .open(url) }
+            return recheck.failure.map(Step.tell) ?? .nothing
+        }
+
+        enum Step: Equatable {
+            case open(URL), tell(UpdateFailure), nothing
+        }
+    }
+
+    /// The recovery each failure offers. The download is always the Mac download the release
+    /// channel owns, `ReleaseGate.downloadURL`, whose bytes the channel checks against the
+    /// approved release's checksum, and which serves the offered release while the manifest
+    /// offers it. It is never the tagged release asset Sparkle fetched: after that asset
+    /// failed verification or could not be unpacked, its address would offer the same bytes
+    /// with no check at all.
+    var recovery: Recovery {
         switch self {
-        case .macOSTooOld, .noLongerAvailable, .downloadNotOpened, .bundleChanged: false
-        default: true
+        case .feedUnreachable, .feedUnreadable, .downloadFailed, .extractionFailed, .verificationFailed,
+             .installFailed, .unknown:
+            .openDownload(ReleaseGate.downloadURL)
+        // The download needs the same macOS; the others follow a recheck or a refused browser.
+        case .macOSTooOld, .noLongerAvailable, .downloadNotOpened, .bundleChanged, .offerUnconfirmed:
+            .acknowledge
         }
     }
 }

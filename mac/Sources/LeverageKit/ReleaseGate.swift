@@ -135,6 +135,10 @@ public final class ReleaseGate {
     private var fetchGeneration = 0
     public private(set) var deadline: Date?
     public private(set) var availableUpdate: ReleaseUpdate?
+    /// Whether the last check read a valid manifest. After a fetch that failed or was
+    /// refused it is false, and a nil `availableUpdate` then means the offer could not be
+    /// checked, not that none stands.
+    public private(set) var updateChecked = false
     private var recordURL: URL { folder.appendingPathComponent("status.json") }
 
     public nonisolated convenience init(buildID: String, folder: URL) {
@@ -171,11 +175,12 @@ public final class ReleaseGate {
             // resuming. Join it before allowing an older result to touch the permit.
             guard generation == fetchGeneration else { continue }
             fetchInProgress = nil
-            guard !Task.isCancelled else { return .unavailable }
+            guard !Task.isCancelled else { updateChecked = false; return .unavailable }
             // Share the network response only. Each caller supplies its own
             // deadline and the permit is evaluated under the current clock.
             return apply(result, offlineDeadline: offlineDeadline)
         }
+        updateChecked = false
         return .unavailable
     }
 
@@ -219,9 +224,11 @@ public final class ReleaseGate {
             } else {
                 availableUpdate = nil
             }
+            updateChecked = true
             return decision
         } catch {
             availableUpdate = nil
+            updateChecked = false
             if var prior = record {
                 let known = prior.manifest.decision(for: buildID)
                 if case .updateRequired = known {
@@ -260,8 +267,10 @@ public final class ReleaseGate {
     }
 
     /// Source builds only report new releases. They never write a release permit.
-    public static func sourceUpdate(version: String, revision: Int?) async -> ReleaseUpdate? {
-        try? await sourceUpdate(in: fetchManifest(), version: version, revision: revision)
+    /// It throws when the manifest could not be fetched or read, so that a failed check
+    /// is not taken for a release that is no longer offered.
+    public static func sourceUpdate(version: String, revision: Int?) async throws -> ReleaseUpdate? {
+        try await sourceUpdate(in: fetchManifest(), version: version, revision: revision)
     }
 
     static func sourceUpdate(in data: Data, version: String, revision: Int?) throws -> ReleaseUpdate? {
