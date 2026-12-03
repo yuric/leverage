@@ -6,6 +6,13 @@ module Admin
       [["User", "user"], ["Admin", "admin"]]
     end
 
+    # The row's number of live apps (AD-4), or a dash when the hosting
+    # service gave none.
+    def admin_live_apps(counts, user)
+      count = counts&.dig(user.hosting_account_id)
+      count.is_a?(Integer) ? number_with_delimiter(count) : "—"
+    end
+
     def admin_plan_control(user)
       subscription = user.subscriptions.find { |record| record.livemode == Billing.livemode? }
       return ["No subscription", []] unless subscription&.ongoing?

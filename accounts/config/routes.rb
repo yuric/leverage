@@ -53,6 +53,7 @@ Rails.application.routes.draw do
         patch :lock
         patch :unlock
         get :confirm_delete
+        get :apps
         get :image
         put :image, action: :upload_image
         delete :image, action: :remove_image

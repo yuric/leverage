@@ -160,8 +160,11 @@ action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
 local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
 service and records a signed receipt; the task page's Live app card shows
-the app, Share and Remove app. Everything is tested against stand-ins;
-nothing has run on AWS ([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)).
+the app, Share and Remove app. Everything is tested against stand-ins,
+and the hosting service has not run on AWS
+([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)). The spike ran in the
+apps member account
+([its status](docs/IMPLEMENTATION.md#hosted-apps-what-waits-for-the-owner)).
 The twelve gates set before the first Hosted apps deploy are closed, except
 what only the spike can prove
 ([docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)).

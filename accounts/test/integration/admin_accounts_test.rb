@@ -6,7 +6,7 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
   include StripeStub
 
   ACCOUNT_CSP = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-  ADMIN_CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+  ADMIN_CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
   setup do
     @admin = account("operator@example.test", role: "admin")
@@ -70,7 +70,7 @@ class AdminAccountsTest < ActionDispatch::IntegrationTest
     sign_in(@admin)
     get "/admin"
     assert_select "tbody tr", 40
-    assert_select "tbody a, tbody button", text: "Apps", count: 0
+    assert_select "tbody a", text: "Apps", count: 40
     assert_select "[role=status], nav, p", /1–40 of 42/
     assert_match(/42 accounts/i, response.body)
     assert_match(/1 locked/i, response.body)

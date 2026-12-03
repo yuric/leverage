@@ -5,6 +5,10 @@
 class HostingGatesController < ApplicationController
   # How long a visit waits for its sign-in (SessionsController#create).
   VISIT_WAIT = 5.minutes
+  # The admin's confirmation page: the service's policy, with the app's
+  # host added to form-action (application.rb).
+  CONFIRM_POLICY = "default-src 'none'; style-src 'self'; form-action 'self' https://%<host>s; " \
+                   "frame-ancestors 'none'; base-uri 'none'".freeze
 
   # Whether a visit remembered before sign-in is still the one to return to.
   def self.pending_visit(gate, now: Time.current)
@@ -46,18 +50,33 @@ class HostingGatesController < ApplicationController
     return unavailable unless admin
 
     app = admin.host(host)
-    return refuse("There is no app at this address.", :not_found) unless app && app["host"] == host
+    # Only a live app can be opened: the router answers 404 for any other
+    # before it redeems a code, so none is issued and nothing is recorded.
+    return refuse("There is no app at this address.", :not_found) unless app && app["host"] == host && app["state"] == "live"
 
     user = user_session.user
-    role = if app["account_id"] == user.hosting_account_id then "owner" elsif user.admin? then "admin" end
+    own = app["account_id"] == user.hosting_account_id
+    # Open on the admin page is always the admin's, own app included
+    # (FR-093, FR-103); any other visit to one's own app is the owner's.
+    from_admin_page = user.admin? && Hosting::AdminOpen.from_admin_page?(params[:admin], host)
+    role = if from_admin_page then "admin" elsif own then "owner" elsif user.admin? then "admin" end
     return refuse("This app is private. Only its owner can open it.", :forbidden) unless role
 
     if role == "admin"
-      return render :confirm, locals: { host: host, path: path } unless confirmed
+      unless confirmed
+        # The form's POST is redirected to the app's host; the page's
+        # form-action names that one host so the redirect is allowed.
+        response.set_header("Content-Security-Policy", CONFIRM_POLICY % { host: host })
+        return render :confirm, locals: { host: host, path: path, own: own, admin_mark: (params[:admin] if from_admin_page) }
+      end
 
-      # Every admin open of an app is recorded (FR-103), before the code.
-      owner = User.find_by(id: app["account_id"]) if Hosting::ACCOUNT_ID.match?(app["account_id"].to_s)
-      AdminChange.authorized(user_session) { |actor| AdminChange.record!(actor, owner, "open_app") }
+      # Every admin open of an app is recorded (FR-103), before the code,
+      # with the owner ID the hosting service gives for the app, so an
+      # owner's account deleted since the confirmation is still named.
+      owner_id = app["account_id"].to_s
+      return refuse("This app is private. Only its owner can open it.", :forbidden) unless Hosting::ACCOUNT_ID.match?(owner_id)
+
+      AdminChange.authorized(user_session) { |actor| AdminChange.record_open!(actor, owner_id) }
     end
     code = GateCode.issue(user, host, role)
     redirect_to "https://#{host}/.leverage/gate?#{{ code: code, return: path }.to_query}", allow_other_host: true

@@ -149,3 +149,45 @@ document.querySelector(".plan-features-form")?.addEventListener("formdata", (eve
 });
 const invalidSetting = document.querySelector(".plan-feature-card [aria-invalid=true]");
 if (invalidSetting) invalidSetting.focus();
+
+// Apps on a users list row opens the account's apps under the row (AD-6),
+// fetched as the profile's apps section. Without JavaScript the link opens
+// the profile's apps.
+document.querySelectorAll("a[data-apps-url]").forEach((link) => {
+  const row = link.closest("tr");
+  let appsRow = null;
+
+  link.addEventListener("click", async (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+
+    if (appsRow) {
+      appsRow.hidden = !appsRow.hidden;
+      link.setAttribute("aria-expanded", String(!appsRow.hidden));
+      return;
+    }
+
+    appsRow = document.createElement("tr");
+    appsRow.className = "apps-row";
+    appsRow.setAttribute("role", "row");
+    const cell = appsRow.insertCell();
+    cell.setAttribute("role", "cell");
+    cell.colSpan = row.cells.length;
+    cell.setAttribute("aria-busy", "true");
+    row.after(appsRow);
+    link.setAttribute("aria-expanded", "true");
+
+    try {
+      const response = await fetch(link.dataset.appsUrl, { credentials: "same-origin", headers: { Accept: "text/html" } });
+      if (!response.ok || response.redirected) throw new Error(String(response.status));
+      cell.innerHTML = await response.text();
+    } catch {
+      const status = document.createElement("p");
+      status.setAttribute("role", "status");
+      status.textContent = "The apps couldn’t be read. Reload to try again.";
+      cell.replaceChildren(status);
+    } finally {
+      cell.removeAttribute("aria-busy");
+    }
+  });
+});
