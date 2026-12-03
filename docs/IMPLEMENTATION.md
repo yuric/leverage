@@ -373,12 +373,15 @@ itself each login and leaves `NOSUPERUSER` and `NOREPLICATION` out of
 database URL's `sslmode=require` failed every node-postgres connection, so
 it is now `sslmode=no-verify` (question 33); app names now skip HA-26's
 reserved names; and `check-guardrails.sh` now checks the budget against the
-alarms stack's `MonthlyBudget`. Still to do before a web app with a
-database can deploy: the events front that the Mac generates
-(`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`) answers a
-migrate event with an empty body, which now fails the deploy; it must
-answer `{"leverage": "migrate", "status": 200}` when the migrations are
-done ([the hosting API](hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+alarms stack's `MonthlyBudget`. The events front that the Mac generates
+(`mac/Sources/LeverageHelper/HostedApps/AppManifest.swift`) now answers a
+migrate event with `{"leverage":"migrate","status":200}` only when
+`npm run migrate` exits 0, and with status 500 and
+`{"leverage":"migrate","status":500}` when it exits non-zero, cannot start
+or throws, which the hosting service counts as `migration_failed`
+([the hosting API](hosted-apps/hosting-api.md#events-the-hosting-service-sends-an-app)).
+Tests run the generated front under Node against a passing, a failing and a
+throwing migration.
 
 1. **Cost has no ceiling.** Closed as built, with the egress worst case
    stated, not bounded. The owner's decision of 2026-12-03, "Stop new apps
