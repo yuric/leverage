@@ -134,7 +134,9 @@ final class AppModel {
         guard !Task.isCancelled, !isQuitting, generation == activeSessionGeneration, phase == previousPhase else {
             return false
         }
-        availableUpdate = gate.availableUpdate
+        // A check that could not read the offer, such as one that timed out while the
+        // release permit still holds, keeps the last offer a successful check made.
+        if gate.updateChecked { availableUpdate = gate.availableUpdate }
         guard decision != .allowed else { return true }
         activeSessionGeneration = nil
         availableUpdate = nil

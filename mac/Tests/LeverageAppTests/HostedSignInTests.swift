@@ -415,6 +415,51 @@ final class HostedSignInTests {
         await app.prepareToQuit()
     }
 
+    @Test("a release check that times out keeps Update App until a check that succeeds says otherwise")
+    func timedOutReleaseCheckKeepsTheOffer() async throws {
+        let installed = "00000000-0000-4000-8000-000000000001"
+        let update = ReleaseUpdate(buildID: "00000000-0000-4000-8000-000000000002", version: "0.2.0",
+                                   tag: "v0.2.0-beta.1", sequence: 2)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let reply = Locked<Result<String?, URLError>>(.success(update.buildID))
+        let gate = ReleaseGate(buildID: installed, folder: folder, fetch: {
+            let latest = try reply.value.get()
+            return Data("""
+            {"format":1,"revision":\(latest == nil ? 2 : 1),"minimum_safe_sequence":1,
+             "latest_approved":\(latest.map { #""\#($0)""# } ?? "null"),"builds":[
+              {"id":"\(installed)","sequence":1,"version":"0.1.0","status":"approved","tag":"v0.1.0"},
+              {"id":"\(update.buildID)","sequence":2,"version":"\(update.version)","status":"approved","tag":"\(update.tag)"}
+            ]}
+            """.utf8)
+        })
+        let (app, _) = model([
+            .init(status: 201, json: #"{"token":"synthetic-account","user":\#(user)}"#), grantReply,
+        ], releaseGate: gate)
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        await form.submit()
+        #expect(app.phase == .ready)
+        #expect(app.availableUpdate == update)
+
+        // The manifest times out; the release permit still holds offline.
+        reply.value = .failure(URLError(.timedOut))
+        #expect(await app.refreshUpdate() == nil)
+        #expect(app.phase == .ready)
+        #expect(app.availableUpdate == update)
+        #expect(await app.currentOffer() == .unknown)
+        #expect(app.availableUpdate == update)
+
+        // A check that succeeds and finds no newer approved build hides it.
+        reply.value = .success(nil)
+        #expect(await app.refreshUpdate() == nil)
+        #expect(app.phase == .ready)
+        #expect(app.availableUpdate == nil)
+        await app.prepareToQuit()
+    }
+
     @Test("a saved development session alone cannot open a hosted workspace on launch")
     func ignoresDevelopmentSession() async {
         let (app, runtime) = model([.failure(.notConnectedToInternet)])
