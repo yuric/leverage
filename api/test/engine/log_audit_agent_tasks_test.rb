@@ -30,6 +30,14 @@ class LogAuditAgentTasksTest < ActiveSupport::TestCase
     [ Task.find(answer.result.fetch("task_id")), Event.where(workspace_id: scenario.workspace_id, command_id: key).order(:seq).to_a ]
   end
 
+  # A task's first step. Steps opened by one command share opened_at, and
+  # rows with equal keys come back in whatever order the table holds them,
+  # so the opening event's seq breaks the tie, as LogAudit's steps_of does.
+  def first_step(task)
+    TaskStep.joins("JOIN events ON events.id = task_steps.opening_event_id")
+      .where(task_id: task.id).order(:opened_at, "events.seq").first
+  end
+
   def copy(event, **changes) = event.dup.tap { |forged| forged.assign_attributes(**changes) }
 
   # --- the seat's add_task: add_task, then complete_contract ---------------------
@@ -88,7 +96,7 @@ class LogAuditAgentTasksTest < ActiveSupport::TestCase
     start = scenario.workspace.reload.last_seq
     task, events = added
     created = events.first
-    first = TaskStep.where(task_id: task.id).order(:opened_at).first
+    first = first_step(task)
     opener = Event.find(first.opening_event_id)
 
     assert_equal "backlog", task.state
@@ -119,7 +127,7 @@ class LogAuditAgentTasksTest < ActiveSupport::TestCase
     task = Task.find(answer.result.fetch("task_id"))
     created, held = Event.where(workspace_id: scenario.workspace_id, command_id: key, task_id: task.id).order(:seq).first(2)
     assert_equal [ "task.created", "hold.opened" ], [ created.type, held.type ]
-    first = TaskStep.where(task_id: task.id).order(:opened_at).first
+    first = first_step(task)
     assert_equal created.id, first.opening_event_id
     assert_empty audit(start)
 
