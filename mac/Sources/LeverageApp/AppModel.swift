@@ -322,6 +322,8 @@ final class AppModel {
             }) else { throw HostedSessionError.rejected }
             self.apply(access)
             return access.lease.localToken
+        }, client: account.client, allowsAccountRequest: { [weak self] in
+            await self?.releaseAllowsWork() == true
         }, onSignedIn: { [weak self] local in
             self?.enterReady(url: url, token: local)
         })
@@ -483,30 +485,36 @@ final class AppModel {
               initialError as? HostedSessionError != .localPasswordRequired else { return }
         hostedRecovery?.cancel()
         hostedRecovery = Task { [weak self] in
-            while !Task.isCancelled, self?.phase == .signIn, self?.signIn?.mode == .hosted {
+            while !Task.isCancelled, self?.phase == .signIn, self?.signIn?.mode != .localPassword {
+                guard let regularInterval = self?.hostedCheckInterval else { return }
+                do { try await Task.sleep(for: min(regularInterval, .seconds(60))) }
+                catch { return }
+                guard let self, self.phase == .signIn, let form = self.signIn else { return }
+                // Registration and verification are transient screens. Wait for the owner
+                // to return to sign-in without interrupting their input or submission.
+                guard form.canRecoverHostedSession else { continue }
+                guard await self.releaseAllowsWork(), !Task.isCancelled, self.signIn === form else { return }
+                guard form.canRecoverHostedSession else { continue }
                 do {
-                    guard let regularInterval = self?.hostedCheckInterval else { return }
-                    let delay = min(regularInterval, .seconds(60))
-                    try await Task.sleep(for: delay)
-                    guard let self, self.signIn?.mode == .hosted, self.signIn?.isBusy == false else { return }
-                    guard await self.releaseAllowsWork(), !Task.isCancelled else { return }
                     let access = try await self.restoredAccess(account, at: url, revoking: {
                         try await self.revokeLocal($0, at: url)
                     })
                     try Task.checkCancellation()
-                    guard let access else { return }
+                    guard self.signIn === form, let access else { return }
+                    guard form.canRecoverHostedSession else { continue }
                     self.apply(access)
                     self.enterReady(url: url, token: access.lease.localToken)
                     return
                 } catch is CancellationError {
                     return
                 } catch let failure {
-                    self?.signIn?.reportFailure(failure)
+                    guard !Task.isCancelled, self.signIn === form else { return }
+                    if form.canRecoverHostedSession { form.reportFailure(failure) }
                     if let local = failure as? TransportError, local.code == .unauthenticated {
                         account.beginRevocation()
                     }
                     let hasSession = (try? account.sessions.load()) != nil
-                    self?.hasHostedSession = hasSession
+                    self.hasHostedSession = hasSession
                     guard hasSession else { return }
                 }
             }

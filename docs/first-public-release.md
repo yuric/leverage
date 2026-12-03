@@ -40,7 +40,7 @@ A first-time visitor goes to ageoflever.com, downloads Leverage in one click, cr
 | Below the Leverage screenshot | Repeat **Download for Mac (Apple Silicon)** immediately below the preview. Both Download buttons fetch the same file directly, including for signed-out visitors. |
 | Before download | Show Apple Silicon, the exact macOS and Docker Desktop versions tested for this release, and internet access for setup. Link to short install instructions. Before the rehearsal, confirm the intended first user’s Mac matches the test configuration. Expand the compatibility claim only as additional combinations pass. On Intel, Windows or mobile, keep requirements and signup readable. |
 | Website signup | **Sign up** on either marketing hostname opens the registration form at `https://accounts.ageoflever.com/signup`. After verification, sign in to the hosted account page, which confirms the signed-in address and offers the download once released. Refreshing it preserves a valid browser session. |
-| Mac first launch | Sign in with the same verified email and password inside Leverage. **Sign up** and **Forgot password** open the hosted forms in the system browser. After verification or recovery, return to the Mac app and sign in. A canceled attempt can be retried. |
+| Mac first launch | Sign in with the same verified email and password inside Leverage. **Create an account** registers with the hosted service inside the Mac app. Confirm the verification email in a browser, then return to the app to sign in. Resend is available in the app. **Forgot password** opens hosted recovery in the browser. A canceled attempt can be retried. |
 | Help | From install instructions and first-run errors, offer setup help and a working support route. Use the repository’s issue tracker for ordinary problems and private reporting for security issues. Tell users which app/macOS/Docker versions to include and to omit credentials, codes and personal workspace content. |
 
 Keep the existing blue-and-gold page, board preview, Handoff section above Imaginarium, and interactive marketing demo. Its simulated workflow stays labeled as a preview.
@@ -49,6 +49,12 @@ Keep the existing blue-and-gold page, board preview, Handoff section above Imagi
 
 - Follow the Campus account pattern. A dedicated Leverage Rails service at `accounts.ageoflever.com` owns one durable PostgreSQL account record per person, a normalized and unique email address, a password hash and an immutable UUID. Website signup and Mac signup both reach this service. Campus and Leverage have independent user databases. Leverage stores its account UUID as the local workspace owner. The first public signup receives ordinary user privileges.
 - Website and app both support signup, sign-in, verification resend, password recovery and sign-out. A repeat signup points the person toward sign-in or recovery. Expired codes, cancellations, missing mail and temporary service outages have a retry path. Verify delivery to an ordinary external address eligible for public signup.
+- On the public Mac welcome screen, **Create an account** uses the same
+  fields as **Sign in**. Registration and resend use the hosted account
+  service. The verification link opens in the browser and asks for the
+  registration password. Return to the Mac to sign in with the verified
+  account. The registration screen links to Privacy and Terms and says
+  where to delete the account.
 - Browser sessions use an opaque, revocable, host-only Secure, HttpOnly,
   SameSite cookie. Protect every state-changing browser request against CSRF.
   The native client posts credentials over TLS to the fixed account host,

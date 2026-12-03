@@ -104,6 +104,36 @@ class AccountsTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
+  test "native registration gives the same notice before and after verification and issues no session" do
+    register
+    acknowledgement = response.parsed_body
+    assert_equal %w[message], acknowledgement.keys
+    assert_empty UserSession.all
+    native_login
+    assert_response :unauthorized
+    assert_equal({ "error" => "Check your email and password, and verify your email before signing in." },
+      response.parsed_body)
+
+    other_password = "a different example passphrase"
+    [false, true].each do |verified|
+      verify_email if verified
+      assert_no_difference "User.count" do
+        post "/registration",
+          params: { registration: { email_address: EMAIL, password: other_password } }, as: :json
+        assert_response :accepted
+        assert_nil response.get_header("Set-Cookie")
+        assert_equal acknowledgement, response.parsed_body
+      end
+      assert_empty UserSession.all
+      native_login(other_password)
+      assert_response :unauthorized
+    end
+
+    native_login
+    assert_response :created
+    assert_equal true, response.parsed_body.dig("user", "email_verified")
+  end
+
   test "registration limits leave another client eligible without sending duplicate verification mail" do
     input = { registration: { email_address: EMAIL, password: PASSWORD } }
     5.times do
@@ -140,6 +170,47 @@ class AccountsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "cookie-less JSON resend acknowledges addresses neutrally and sends browser verification only when pending" do
+    register
+    next_mail_link
+    resend = ->(email) do
+      post "/verification/resend", params: { verification: { email_address: email } }, as: :json
+      assert_empty request.cookies
+      assert_response :accepted
+      assert_nil response.get_header("Set-Cookie")
+      assert_empty UserSession.all
+      response.parsed_body
+    end
+
+    travel 1.minute do
+      resend.call(EMAIL)
+      assert_empty AccountMailRequest.all
+      refute AccountMailRequest.deliver_next
+      assert_equal 1, ActionMailer::Base.deliveries.size
+    end
+
+    travel 16.minutes do
+      notice = resend.call(EMAIL)
+      assert_equal({ "message" => "If your account is awaiting verification, you will receive an email." }, notice)
+      assert_equal notice, resend.call("unknown@example.test")
+      verify_email
+      reset!
+      host! "accounts.example.test"
+      assert_equal notice, resend.call(EMAIL)
+      assert_empty AccountMailRequest.all
+      native_login
+      assert_response :created
+    end
+  end
+
+  test "web signup offers the privacy, terms and account deletion information" do
+    get "/signup"
+    assert_response :success
+    assert_select "a[href=?]", "https://ageoflever.com/privacy.html", text: "Privacy"
+    assert_select "a[href=?]", "https://ageoflever.com/terms.html", text: "Terms"
+    assert_select "p", text: /delete your account.*account page.*Settings in Leverage for Mac/
+  end
+
   test "password recovery is single-use, preserves identity and revokes existing sessions" do
     register
     verify_email
@@ -166,6 +237,11 @@ class AccountsTest < ActionDispatch::IntegrationTest
   test "mailbox owner can recover an unverified signup without accepting the original password" do
     register
     confirmation = next_mail_link
+    original_id = User.sole.id
+    old_token = Rack::Utils.parse_query(confirmation.query).fetch("token")
+    submit_form confirmation.request_uri, "/verification", verification: { token: old_token, password: "wrong first password" }
+    assert_response :unprocessable_entity
+    assert_nil User.sole.verified_at
     post "/password_reset", params: { password_reset: { email_address: EMAIL } }, as: :json
     reset = next_mail_link
     recovery_token = Rack::Utils.parse_query(reset.query).fetch("token")
@@ -176,13 +252,14 @@ class AccountsTest < ActionDispatch::IntegrationTest
     end
     post "/password_reset/complete", params: { password_reset: { token: recovery_token, password: new_password } }, as: :json
     assert_response :success
-    old_token = Rack::Utils.parse_query(confirmation.query).fetch("token")
+    assert_predicate User.sole, :verified_at?
     post "/verification", params: { verification: { token: old_token, password: PASSWORD } }, as: :json
     assert_response :unprocessable_entity
     native_login
     assert_response :unauthorized
     native_login(new_password)
     assert_response :created
+    assert_equal original_id, response.parsed_body.dig("user", "id")
   end
 
   test "hosted signup and recovery entry points supply working forms" do
