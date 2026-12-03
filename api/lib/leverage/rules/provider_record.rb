@@ -12,8 +12,8 @@ module Leverage
     #
     # A credential the owner removed keeps its place: Remove deletes the
     # credentials row (CR-32) and no event names a provider, so its
-    # provider is read from the run_add_checks request its Add queued,
-    # whose params name the provider and which Remove keeps.
+    # provider is read from the run_add_checks request of the Add that
+    # added it, whose params name the provider and which Remove keeps.
     module ProviderRecord
       # Events that give a builder a lease on a task besides task.claimed:
       # each names the seat in lease_seat_id.
@@ -60,13 +60,29 @@ module Leverage
         [ credential_ids.uniq, seat_ids.uniq ]
       end
 
+      # A run_add_checks result whose every check passed, at least one: the
+      # report after which credential.added is written. The state alone is
+      # not enough, as an earlier version could finish a request with a
+      # failed check.
+      PASSED_ADD_CHECKS = <<~SQL.squish.freeze
+        state = 'finished' AND params ? 'provider' AND result->>'outcome' = 'finished'
+        AND CASE WHEN jsonb_typeof(result->'checks') IS DISTINCT FROM 'array' THEN false
+          WHEN jsonb_array_length(result->'checks') = 0 THEN false
+          ELSE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(result->'checks') AS checks(item)
+            WHERE checks.item->'passed' IS DISTINCT FROM 'true'::jsonb) END
+      SQL
+
       # The provider of each credential id with no credentials row, from
-      # the run_add_checks requests of its Add.
+      # the run_add_checks request whose checks passed, the one that added
+      # it. A failed Add of a token deletes its row and frees its id, so an
+      # id can also carry a failed request of another provider; that request
+      # is never read.
       def removed_providers(workspace_id, credential_ids)
         return {} if credential_ids.empty?
 
         HelperRequest.where(workspace_id: workspace_id, kind: "run_add_checks", credential_id: credential_ids)
-          .where("params ? 'provider'").pluck(:credential_id, Arel.sql("params->>'provider'")).to_h
+          .where(PASSED_ADD_CHECKS).order(:finished_at, :id)
+          .pluck(:credential_id, Arel.sql("params->>'provider'")).to_h
       end
 
       private_class_method :builders, :removed_providers
