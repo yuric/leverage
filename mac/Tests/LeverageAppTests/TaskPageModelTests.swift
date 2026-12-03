@@ -736,10 +736,32 @@ struct TaskPageModelTests {
         #expect(rows.map(\.momentText) == ["when a task is ready to start", "before work is submitted"])
         #expect(rows.map(\.resultText) == ["Passed", "Did not pass"])
         #expect(rows.map(\.reason) == ["It names the page and the user.", "No test is named."])
-        #expect(rows.map(\.timeText) == ["12 seconds", "1 minute"])
-        #expect(rows[0].wordingText == "wording of Nov 12, 2026")
+        #expect(rows.map(\.timeText) == ["waited 4 seconds, ran 8 seconds", "waited 1 minute, ran 5 seconds"])
+        #expect(rows[0].wordingText == "wording 1 of Nov 12, 2026")
         #expect(rows[0].checkerText == "An agent checks this")
         #expect(rows[0].onFailText == "Stop the task")
+    }
+
+    @Test("two versions of a rule saved on one day read differently: the wording's number is shown")
+    func versionsSavedOnOneDayDiffer() async throws {
+        let first = Fixtures.check(saved: Fixtures.date(12, 9), version: 2)
+        let second = Fixtures.check(saved: Fixtures.date(12, 15), version: 3)
+        let (model, _, _) = await loaded(
+            Fixtures.checkedPage(Fixtures.summary(.working, id: taskID), checks: [first, second]))
+        let rows = try exactly(model.checks, 2)
+        #expect(rows.map(\.wordingText) == ["wording 2 of Nov 12, 2026", "wording 3 of Nov 12, 2026"])
+    }
+
+    @Test("a check's wait and run are two figures, and one when the page has only one")
+    func waitAndRunAreSeparate() async throws {
+        let both = Fixtures.check(queue: 70, run: 0)
+        let waitOnly = Fixtures.check(queue: 30)
+        let runOnly = Fixtures.check(run: 8)
+        let none = Fixtures.check()
+        let (model, _, _) = await loaded(
+            Fixtures.checkedPage(Fixtures.summary(.working, id: taskID), checks: [both, waitOnly, runOnly, none]))
+        let rows = try exactly(model.checks, 4)
+        #expect(rows.map(\.timeText) == ["waited 1 minute, ran 0 seconds", "waited 30 seconds", "ran 8 seconds", nil])
     }
 
     @Test("a result is a word: passed, did not pass, did not apply, applied, could not run, not needed any more")

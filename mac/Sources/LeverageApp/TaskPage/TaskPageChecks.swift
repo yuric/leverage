@@ -156,6 +156,8 @@ extension TaskPageModel {
     /// A step's seconds as whole microseconds, the server's own precision.
     private static func micros(_ seconds: Double) -> Int64 { Int64((seconds * 1_000_000).rounded()) }
 
+    private static func seconds(_ value: Double) -> String { DurationWords.text(seconds: Int(value.rounded())) }
+
     private static func seconds(_ micros: Int64) -> Double { Double(micros) / 1_000_000 }
 
     /// Microseconds to the nearest whole second, a half second up.
@@ -171,8 +173,12 @@ extension TaskPageModel {
         guard let page else { return [] }
         return page.ruleChecks.map { row in
             let overridden = row.overriddenAt != nil
-            let time: String? = (row.queueSeconds == nil && row.runSeconds == nil)
-                ? nil : DurationWords.text(seconds: Int(((row.queueSeconds ?? 0) + (row.runSeconds ?? 0)).rounded()))
+            // Waiting for an agent (queue time) and running (run time) are two figures.
+            let times = [
+                row.queueSeconds.map { TaskPageCopy.checkWaited.filled(["time": Self.seconds($0)]) },
+                row.runSeconds.map { TaskPageCopy.checkRan.filled(["time": Self.seconds($0)]) },
+            ].compactMap { $0 }
+            let time: String? = times.isEmpty ? nil : times.joined(separator: ", ")
             let onFail: String? = switch row.onFail {
             case .block: TaskPageCopy.onFailBlock.text
             case .warn: TaskPageCopy.onFailWarn.text
@@ -187,7 +193,9 @@ extension TaskPageModel {
             return CheckRowContent(
                 id: row.id, ruleName: row.ruleName, momentText: row.momentName, resultText: Self.resultText(row),
                 reason: row.reason, timeText: time,
-                wordingText: TaskPageCopy.wordingOf.filled(["date": Self.dateText(row.versionSavedAt, clock: clock)]),
+                wordingText: TaskPageCopy.wordingOf.filled([
+                    "number": String(row.version), "date": Self.dateText(row.versionSavedAt, clock: clock),
+                ]),
                 checkerText: (row.checker == .app ? TaskPageCopy.checkerApp : .checkerModel).text,
                 onFailText: onFail, overrideText: overrideText,
                 isGreyed: row.result == .notApplicable || row.result == .withdrawn || row.onFail == nil,
