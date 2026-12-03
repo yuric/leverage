@@ -1256,7 +1256,9 @@ table’s `mention_machine` records the state and rearm flag on each
 mention event, including an interrupted, expired or failed attempt. The
 mentioned seat ends its own open attempt as failed with `fail_mention`
 when it cannot answer it (DB-58, awaiting the owner's question 45); the
-mention then waits for Ask again, as after expiry. The
+mention then waits for Ask again, as after expiry. `CreateTaskRequest`
+takes the proposing attempt's `attempt_id` beside `mention_id`, and the
+task request is refused unless that attempt is the open one (DB-59). The
 `mention.started` payload carries the run's `credential_id` or null for
 a seat that connects on its own. Replay restores this id and the log
 audit checks that each helper interruption report names the credential

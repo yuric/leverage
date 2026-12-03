@@ -335,7 +335,7 @@ struct FlowContext: Sendable {
     }
 
     /// The pause after an answer that is sent again, ended by `deadline`.
-    private func pause(until deadline: ContinuousClock.Instant) async throws {
+    func pause(until deadline: ContinuousClock.Instant) async throws {
         guard let left = timeLeft(until: deadline) else { return }
         try await Task.sleep(for: min(timing.errorPause, left))
     }

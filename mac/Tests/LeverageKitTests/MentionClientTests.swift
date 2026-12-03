@@ -97,5 +97,10 @@ struct MentionClientTests {
             title: "Example", criteria: [], mentionID: id)))
         #expect(task["mention_id"] == .string(id.contractString))
         #expect(task["project_id"] == nil)
+        #expect(task["attempt_id"] == nil, "an older client's request names no attempt")
+        let attempt = UUID()
+        let proposal = try decoder.decode(JSONValue.self, from: encoder.encode(CreateTaskRequest(
+            title: "Example", criteria: [], mentionID: id, attemptID: attempt)))
+        #expect(proposal["attempt_id"] == .string(attempt.contractString))
     }
 }

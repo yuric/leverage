@@ -57,6 +57,11 @@ struct RunnerTiming: Sendable {
     /// How long one try of a mention's cost report may take; a report not
     /// taken by then is sent again apart from the loop (FR-129).
     var lateReportWindow: Duration = .seconds(5)
+    /// How long a mention's start is sent again, under its key, from its
+    /// first send: the attempt's ten minutes (FR-128). A start the server
+    /// took whose answers are lost never holds the seat past the attempt it
+    /// opened.
+    var mentionStartWindow: Duration = .seconds(600)
 
     static let standard = RunnerTiming(
         nextWait: 30, errorPause: .seconds(1), idlePause: .seconds(1), heartbeatInterval: thirdOfWhatIsLeft)
@@ -176,8 +181,11 @@ final class RunnerLoop: @unchecked Sendable {
         let reviewer = ReviewerFlow(
             context: context, canRunReview: role != .general || ProviderTables.generated.canReview(context.interruption.provider))
         let jobs = JobFlow(context: context, isolatedDriver: recommendationDriver)
-        let mentions = isolatedDriver.map { MentionFlow(context: context, driver: $0) }
-        defer { mentions?.lateCosts.stop() }
+        // Cost reports an earlier run kept are sent whatever this run can reply to (FR-129).
+        let lateCosts = LateMentionCosts(supportFolder: context.supportFolder)
+        lateCosts.resume(context: context)
+        defer { lateCosts.stop() }
+        let mentions = isolatedDriver.map { MentionFlow(context: context, driver: $0, lateCosts: lateCosts) }
         if let continuing {
             let settled = await settle {
                 switch continuing {

@@ -26152,6 +26152,11 @@
             "maxLength": 2000
           },
           "mention_id": {"type": "string", "format": "uuid"},
+          "attempt_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The mention attempt whose proposal this is (FR-128), sent only with `mention_id`; alone it is refused 422 `invalid`. The request is refused `invalid_state` unless that attempt is the mention's open one, so a proposal of an attempt that has ended never uses the owner's request for a later attempt. Omitted, the request is checked against whichever attempt is open."
+          },
           "tags": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/TagInput"},

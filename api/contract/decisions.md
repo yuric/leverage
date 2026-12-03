@@ -491,6 +491,18 @@ Where two inventories chose differently, the decision names the conflict.
   beta cannot read that database's log. Alternatives: an optional ending
   on `report_mention_cost`, which would give a spend report a second
   meaning; or no new ending, leaving the 10-minute timer as the only end.
+- **DB-59** `[shape]` `CreateTaskRequest` gains the optional
+  `attempt_id`, sent only with `mention_id` (422 `invalid` alone).
+  `create_task` checks, under the workspace lock, that the named attempt
+  is the mention's open one, and refuses `invalid_state` otherwise: a
+  proposal of attempt A that reaches the API after Ask again started
+  attempt B never uses B's task request (FR-128, question 45). The
+  attempt's own key already kept A from creating twice; it did not keep
+  A from creating once in B's place. Omitted, the request is checked
+  against whichever attempt is open, as before, so an older client keeps
+  today's behaviour. The reference runner and the join instructions send
+  it. Alternatives: a required field, which would refuse every older
+  client's task request; or the attempt in the path, a second operation.
 
 ## State machine (SM)
 

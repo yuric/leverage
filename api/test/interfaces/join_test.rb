@@ -132,6 +132,8 @@ class JoinTest < ActionDispatch::IntegrationTest
       join(seat, connection: connection)
       text = response.parsed_body.fetch("text")
       assert_includes text, "`mention_id`"
+      assert_includes text, "with its `mention_id` and the attempt's `attempt_id`"
+      assert_includes text, "If `create_task` is refused, still reply with your text and no `new_task_id`"
       assert_includes text, "the project the owner selected"
       assert_includes text, "a separate idempotency key"
     end

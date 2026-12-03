@@ -55,6 +55,8 @@ struct MentionFlowTests {
         #expect(calls.count == 2 && calls.first == calls.last)
         let task = try #require(calls.first)
         #expect(task.body?["mention_id"] == .string(mentionID.contractString))
+        #expect(task.body?["attempt_id"] == .string(attemptID.contractString),
+                "the request names the attempt whose proposal it is, so a later attempt's request is never used")
         #expect(task.body?["project_id"] == nil)
         let reply = try #require(harness.calls(.replyToMention).first)
         #expect(reply.body?["new_task_id"] == .string(createdID.contractString))

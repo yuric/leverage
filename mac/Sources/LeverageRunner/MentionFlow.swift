@@ -8,7 +8,8 @@ import LeverageKit
 /// runner's monotonic clock: none is sent at or after it, none waits past
 /// it, and so the seat is back to polling by then whatever the server
 /// answers or the Mac's clock does. `start_mention` comes before there is an
-/// attempt and is sent again as any claim is. An outcome the runner cannot
+/// attempt: it is sent again under its key for at most the attempt's length
+/// from its first send (`mentionStartWindow`). An outcome the runner cannot
 /// read is settled by the server's record under the same key, never
 /// assumed. The attempt's cost is reported after its outcome, never before
 /// it (FR-129).
@@ -32,7 +33,7 @@ import LeverageKit
 /// | confirm reply  | `get_command`, the reply key  | completed / refused or no such command     | cost / fail         |
 /// | fail           | `fail_mention`                | anything                                   | cost                |
 /// | cost           | `report_mention_cost`, by the deadline and `lateReportWindow` | taken, pending, refused or rejected | done |
-/// |                |                               | anything else                              | kept: `LateMentionCosts` |
+/// |                |                               | anything else                              | kept, on disk too: `LateMentionCosts` |
 ///
 /// Rejected is an answer about this request that the API gives before it
 /// takes anything, such as `422 invalid`. Unread is an answer that cannot be
@@ -48,14 +49,12 @@ import LeverageKit
 struct MentionFlow: Sendable {
     let context: FlowContext
     let driver: any IsolatedToolDriver
-    /// Cost reports the server has not taken yet, sent again apart from the loop.
-    var lateCosts = LateMentionCosts()
+    /// Cost reports the server has not taken yet, sent again apart from the
+    /// loop and kept on disk for the seat's next run.
+    let lateCosts: LateMentionCosts
 
     func run(_ mentionID: UUID) async throws -> Bool {
-        let api = context.api
-        guard case .completed(let attempt?) = try await context.command("start_mention", {
-            try await api.startMention(mentionID: mentionID, key: $0)
-        }) else { return false }
+        guard let attempt = try await start(mentionID) else { return false }
         // The deadline is read once, onto the monotonic clock.
         let ids = Attempt(mentionID: mentionID, attemptID: attempt.attemptID,
                           deadline: context.deadline(at: attempt.endsAt))
@@ -105,6 +104,30 @@ struct MentionFlow: Sendable {
             }
         }
         return true
+    }
+
+    /// Opens the attempt. The server may take a start whose answer is lost,
+    /// and answers a later send under the same key with that attempt; so
+    /// it is sent again under its key, but only for `mentionStartWindow`
+    /// from its first send, the attempt's own length. An answer that cannot
+    /// be read is settled by the server's record. Then the seat goes on to
+    /// its next item, and the server's deadline ends any attempt it opened.
+    private func start(_ mentionID: UUID) async throws -> MentionStartResult? {
+        let api = context.api
+        let key = IdempotencyKey()
+        let window = context.timing.instant() + context.timing.mentionStartWindow
+        switch try await context.command("start_mention", key: key, by: window, {
+            try await api.startMention(mentionID: mentionID, key: $0)
+        }) {
+        case .completed(let attempt?): return attempt
+        case .unread, .completed(nil):
+            guard case .value(let record) = try await context.receipt(key, by: window),
+                  record.outcome == .completed, let result = record.result,
+                  let started = try? LeverageJSON.decoder().decode(
+                      MentionStartResult.self, from: LeverageJSON.encoder().encode(result)) else { return nil }
+            return started
+        case .refused, .pending, .rejected, .expired: return nil
+        }
     }
 
     private struct Attempt: Sendable {
@@ -182,9 +205,10 @@ struct MentionFlow: Sendable {
         let taskID: UUID?
         if let proposal = output.proposal {
             let request = CreateTaskRequest(title: proposal.title, details: proposal.details, criteria: proposal.criteria,
-                                            mentionID: ids.mentionID)
-            // The server applies the requested project and consumes the request once.
-            // Retries keep this attempt's key. Ask again starts a fresh attempt.
+                                            mentionID: ids.mentionID, attemptID: ids.attemptID)
+            // The server applies the requested project and consumes the request once, and only
+            // while this attempt is open: a request that arrives after Ask again started another
+            // attempt is refused, never used for it. Retries keep this attempt's key.
             let taskKey = key("task", id: ids.attemptID)
             switch try await context.command("create_task", key: taskKey, by: ids.deadline, {
                 try await api.createTask(request, key: $0)
@@ -256,14 +280,21 @@ struct MentionFlow: Sendable {
     }
 
     /// Ends the open attempt at once (FR-128), so the owner sees Ask again
-    /// instead of the reply line until the deadline. A failure the server
-    /// refuses, or has not taken by the deadline, leaves the attempt to that
-    /// deadline. It is not a failed tool run and never stops the seat.
+    /// instead of the reply line until the deadline. An answer that cannot
+    /// be read is settled by the server's record: a failure it never took
+    /// is sent again under the same key. A failure the server refuses, or
+    /// has not taken by the deadline, leaves the attempt to that deadline.
+    /// It is not a failed tool run and never stops the seat.
     private func fail(_ ids: Attempt) async throws {
         let api = context.api
         let request = MentionFailRequest(attemptID: ids.attemptID)
-        _ = try await context.command("fail_mention", key: key("fail", id: ids.attemptID), by: ids.deadline) {
-            try await api.failMention(mentionID: ids.mentionID, request, key: $0)
+        let failKey = key("fail", id: ids.attemptID)
+        while true {
+            guard case .unread = try await context.command("fail_mention", key: failKey, by: ids.deadline, {
+                try await api.failMention(mentionID: ids.mentionID, request, key: $0)
+            }) else { return }
+            guard case .gone = try await context.receipt(failKey, by: ids.deadline) else { return }
+            try await context.pause(until: ids.deadline)
         }
     }
 
@@ -276,23 +307,26 @@ struct MentionFlow: Sendable {
             request: MentionCostRequest(attemptID: ids.attemptID, tokens: paid.tokens, spend: paid.spend,
                                         runCeilingReached: ceiling))
         let window = context.timing.instant() + context.timing.lateReportWindow
-        let taken = try await LateMentionCosts.send(report, by: min(ids.deadline, window), context: context)
-        if !taken {
+        if try await LateMentionCosts.send(report, by: min(ids.deadline, window), context: context) == .notTaken {
             lateCosts.keep(report, context: context)
         }
     }
 
     /// Stopping a child can still leave completed provider requests. Try the same
-    /// key inside the runner's stop grace, where cancellation of the child cannot cancel the send.
+    /// key inside the runner's stop grace, where cancellation of the child cannot cancel the send;
+    /// a report not taken by then is kept on disk for the seat's next run.
     private func reportCostOnStop(_ paid: RunSpent, _ ids: Attempt, ceiling: Bool = false) async {
         let report = LateMentionCosts.Report(
             mentionID: ids.mentionID, key: key("cost", id: ids.attemptID),
             request: MentionCostRequest(attemptID: ids.attemptID, tokens: paid.tokens, spend: paid.spend,
                                         runCeilingReached: ceiling))
         let context = context
+        let lateCosts = lateCosts
         await Task.detached {
             let grace = context.timing.instant() + .seconds(2)
-            _ = try? await LateMentionCosts.send(report, by: grace, context: context)
+            if (try? await LateMentionCosts.send(report, by: grace, context: context)) ?? .notTaken == .notTaken {
+                lateCosts.persist(report, context: context)
+            }
         }.value
     }
 
@@ -305,30 +339,79 @@ struct MentionFlow: Sendable {
 /// report for its own attempt, so each is sent again under its own key,
 /// apart from the loop, until the server takes, refuses or rejects it: an
 /// outage of `report_mention_cost` holds up neither an attempt's ending nor
-/// the next item. What is still unsent when the runner ends is lost.
+/// the next item.
+///
+/// Each kept report is also written to its own file under
+/// `<support folder>/mention-costs`, where the runner already keeps its
+/// marks of paid recommendation attempts, before the runner goes on: the
+/// ids, the key and the usage, no secret. A report still unsent when the
+/// runner ends, by a stop or an account that stopped, is sent by the seat's
+/// next run, which reads the folder when it starts. The folder is shared by
+/// the seats of the Mac, and the runner does not know its seat's id: a
+/// report the API refuses `forbidden` is another seat's, and it is left for
+/// that seat's run. The file goes once the server has answered the report
+/// for good.
 final class LateMentionCosts: @unchecked Sendable {
-    struct Report: Sendable {
+    struct Report: Sendable, Equatable {
         let mentionID: UUID
         let key: IdempotencyKey
         let request: MentionCostRequest
+    }
+
+    /// What one send of a report came to.
+    enum Answer: Equatable {
+        /// Taken, pending, refused or rejected: settled for good.
+        case settled
+        /// Refused `forbidden`: the report of another seat.
+        case anotherSeat
+        /// Not answered by the deadline, or an answer that cannot be read.
+        case notTaken
     }
 
     private let lock = NSLock()
     private var reports: [Report] = []
     private var sender: Task<Void, Never>?
     private var stopped = false
+    private let supportFolder: String?
 
-    /// Keeps `report` and starts sending it again, unless the runner is ending.
-    func keep(_ report: Report, context: FlowContext) {
+    /// `supportFolder` nil keeps reports in memory only.
+    init(supportFolder: String?) { self.supportFolder = supportFolder }
+
+    /// Starts sending the reports an earlier run kept on disk.
+    func resume(context: FlowContext) {
+        guard let supportFolder else { return }
+        let found = Self.kept(supportFolder: supportFolder)
+        guard !found.isEmpty else { return }
+        context.log.info("sending \(found.count) mention cost report(s) kept by an earlier run")
         lock.withLock {
             guard !stopped else { return }
-            reports.append(report)
-            guard sender == nil else { return }
-            sender = Task { await self.sendKept(context) }
+            for report in found where !reports.contains(report) { reports.append(report) }
+            startSending(context)
         }
     }
 
-    /// Ends the sending, as the runner ends.
+    /// Keeps `report` on disk, and starts sending it again unless the
+    /// runner is ending.
+    func keep(_ report: Report, context: FlowContext) {
+        persist(report, context: context)
+        lock.withLock {
+            guard !stopped else { return }
+            if !reports.contains(report) { reports.append(report) }
+            startSending(context)
+        }
+    }
+
+    /// Keeps `report` on disk only, for the seat's next run.
+    func persist(_ report: Report, context: FlowContext) {
+        guard let supportFolder else { return }
+        do {
+            try Self.store(report, supportFolder: supportFolder)
+        } catch {
+            context.log.error("a mention cost report could not be kept on disk: \(FlowContext.describe(error))")
+        }
+    }
+
+    /// Ends the sending, as the runner ends. What is unsent stays on disk.
     func stop() {
         let sending = lock.withLock {
             stopped = true
@@ -337,16 +420,23 @@ final class LateMentionCosts: @unchecked Sendable {
         sending?.cancel()
     }
 
-    /// Whether the server answered `report` for good by `deadline`: taken,
-    /// pending, refused or rejected. An answer that cannot be read is sent again
-    /// under its key, which returns the server's first outcome.
-    static func send(_ report: Report, by deadline: ContinuousClock.Instant, context: FlowContext) async throws -> Bool {
+    /// Under `lock`.
+    private func startSending(_ context: FlowContext) {
+        guard sender == nil, !reports.isEmpty else { return }
+        sender = Task { await self.sendKept(context) }
+    }
+
+    /// What the server answered `report` by `deadline`. An answer that
+    /// cannot be read is sent again under its key, which returns the
+    /// server's first outcome.
+    static func send(_ report: Report, by deadline: ContinuousClock.Instant, context: FlowContext) async throws -> Answer {
         let api = context.api
         switch try await context.command("report_mention_cost", key: report.key, by: deadline, {
             try await api.reportMentionCost(mentionID: report.mentionID, report.request, key: $0)
         }) {
-        case .completed, .pending, .refused, .rejected: return true
-        case .unread, .expired: return false
+        case .refused(.forbidden): return .anotherSeat
+        case .completed, .pending, .refused, .rejected: return .settled
+        case .unread, .expired: return .notTaken
         }
     }
 
@@ -361,11 +451,73 @@ final class LateMentionCosts: @unchecked Sendable {
             }
             guard let report = next else { return }
             let window = context.timing.instant() + context.timing.lateReportWindow
-            if (try? await Self.send(report, by: window, context: context)) == true {
+            switch (try? await Self.send(report, by: window, context: context)) ?? .notTaken {
+            case .settled:
+                if let supportFolder { Self.forget(report, supportFolder: supportFolder) }
                 lock.withLock { reports.removeAll { $0.key == report.key } }
-            } else {
+            case .anotherSeat:
+                lock.withLock { reports.removeAll { $0.key == report.key } }
+            case .notTaken:
                 try? await Task.sleep(for: context.timing.errorPause)
             }
+        }
+    }
+
+    /// The folder of kept reports: `<support folder>/mention-costs`.
+    static func folder(supportFolder: String) -> URL {
+        URL(fileURLWithPath: supportFolder, isDirectory: true).appendingPathComponent("mention-costs", isDirectory: true)
+    }
+
+    /// A kept report on disk: the ids, the key and the usage, no secret.
+    private struct Stored: Codable {
+        let mentionID: UUID
+        let key: String
+        let attemptID: UUID
+        let tokens: Int
+        let spend: Decimal
+        let runCeilingReached: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case key, tokens, spend
+            case mentionID = "mention_id"
+            case attemptID = "attempt_id"
+            case runCeilingReached = "run_ceiling_reached"
+        }
+    }
+
+    private static func file(_ key: IdempotencyKey, supportFolder: String) -> URL {
+        folder(supportFolder: supportFolder).appendingPathComponent("\(key.value).json")
+    }
+
+    /// Writes `report` to a file of its own, readable by the owner only.
+    static func store(_ report: Report, supportFolder: String) throws {
+        let folder = folder(supportFolder: supportFolder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let stored = Stored(mentionID: report.mentionID, key: report.key.value, attemptID: report.request.attemptID,
+                            tokens: report.request.tokens, spend: report.request.spend,
+                            runCeilingReached: report.request.runCeilingReached == true)
+        let target = file(report.key, supportFolder: supportFolder)
+        try JSONEncoder().encode(stored).write(to: target, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+    }
+
+    /// Removes the file of a report the server has answered for good.
+    static func forget(_ report: Report, supportFolder: String) {
+        try? FileManager.default.removeItem(at: file(report.key, supportFolder: supportFolder))
+    }
+
+    /// The reports kept on disk, in the order of their keys.
+    static func kept(supportFolder: String) -> [Report] {
+        let folder = folder(supportFolder: supportFolder)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.filter { $0.hasSuffix(".json") }.sorted().compactMap { name in
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)),
+                  let stored = try? JSONDecoder().decode(Stored.self, from: data),
+                  let key = IdempotencyKey(stored.key) else { return nil }
+            return Report(mentionID: stored.mentionID, key: key, request: MentionCostRequest(
+                attemptID: stored.attemptID, tokens: stored.tokens, spend: stored.spend,
+                runCeilingReached: stored.runCeilingReached))
         }
     }
 }
