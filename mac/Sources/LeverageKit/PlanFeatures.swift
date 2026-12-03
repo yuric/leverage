@@ -172,6 +172,18 @@ public struct SubscriptionPlanList: Codable, Equatable, Sendable {
     }
 }
 
+/// A counted feature over its plan's count (FR-194): how many the workspace
+/// holds, and the plan's count.
+public struct PlanOverCount: Equatable, Sendable {
+    public let count: Int
+    public let limit: Int
+
+    public init(count: Int, limit: Int) {
+        self.count = count
+        self.limit = limit
+    }
+}
+
 /// What the owner's plan lets the app do now (FR-192): the settings of the
 /// subscription's plan, of No subscription, or none at all. Every way the
 /// app cannot tell limits nothing.
@@ -231,9 +243,12 @@ public struct PlanEntitlements: Equatable, Sendable {
         return count > limit
     }
 
-    /// The count `count` is over, for "Over your plan's N"; nil when it is within it.
-    public func overLimit(_ feature: PlanFeature, count: Int) -> Int? {
-        isOver(feature, count: count) ? limit(feature) : nil
+    /// How many there are and the plan's count they are over, for the
+    /// number with "Over your plan's N" beside it (FR-194); nil when
+    /// `count` is within the count.
+    public func overCount(_ feature: PlanFeature, count: Int) -> PlanOverCount? {
+        guard isOver(feature, count: count), let limit = limit(feature) else { return nil }
+        return PlanOverCount(count: count, limit: limit)
     }
 
     /// The settings the owner has (FR-192): those of the subscription's plan
