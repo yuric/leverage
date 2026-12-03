@@ -216,6 +216,13 @@ struct TokenChecksTests {
         }
         func read(credentialID: UUID) throws -> ProviderToken? { try inner.read(credentialID: credentialID) }
         func delete(credentialID: UUID) throws { try inner.delete(credentialID: credentialID) }
+        func savedItems() throws -> [TokenVaultItem] { try inner.savedItems() }
+        func mark(credentialID: UUID, workspaceID: UUID) throws {
+            try inner.mark(credentialID: credentialID, workspaceID: workspaceID)
+        }
+        func delete(credentialID: UUID, markedWith workspaceID: UUID) throws {
+            try inner.delete(credentialID: credentialID, markedWith: workspaceID)
+        }
     }
 
     @Test("a token add that finished just as the helper stopped reports nothing and leaves no saved token")

@@ -40,7 +40,7 @@ enum ContractDocument {
         "list_seats", "list_credentials", "get_system_health", "add_task", "complete_contract",
         "cancel_task", "allow_another_round", "connect_seat", "start_seat", "stop_seat",
         "remove_seat", "issue_helper_token", "add_credential", "verify_credential", "install_tool",
-        "get_helper_next", "report_request_result", "issue_seat_token", "report_run_started",
+        "get_helper_next", "list_helper_credentials", "report_request_result", "issue_seat_token", "report_run_started",
         "report_run_stopped",
         "get_setup_state", "create_owner", "sign_out_owner", "get_helper_request",
         "report_request_progress", "issue_landing_prompt",
@@ -216,6 +216,7 @@ struct ContractExamplesTests {
         "RulesList": decodes(RulesList.self),
         "InboxPage": decodes(InboxPage.self),
         "HelperNext": decodes(HelperNext.self),
+        "HelperCredentialList": decodes(HelperCredentialList.self),
         "HelperRequestStatus": decodes(HelperRequestStatus.self),
         "SetupState": decodes(SetupState.self),
         "LandingPromptIssuedCompleted": decodes(CommandOutcome<LandingPromptIssuedAnswer>.self),
@@ -250,7 +251,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 168)
+        #expect(ContractDocument.served.count == 169)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")
@@ -294,7 +295,7 @@ struct ContractExamplesTests {
                 }
             }
         }
-        #expect(decoded == 1195)
+        #expect(decoded == 1198)
     }
 
     @Test("every reader's contract example decodes and keeps its required fields")
