@@ -2625,6 +2625,18 @@ skeleton's pull request description, as rule AR-004 asks.
     stay deferred, not ruled out. Recorded in the hosted apps PRD's
     answer 4 and in ADR 0030's fourth amendment. The owner can correct the
     wording of this record.
+40. **Two Add token pop-ups and the plan's last API token (FR-193).** The
+    count read only added tokens, so a pop-up closed while its token was
+    being checked, and a second Add, could both take the last slot.
+    Chosen by the coordinating session, open to the owner's change: the
+    app counts the token Adds it started whose checks have not ended, and
+    counts and sends Add one token at a time, keeping answer 32 (the
+    checks run in the app, and the local server has no plan). Left open:
+    a token still being checked from before the app restarted, or one
+    whose Add answer was lost, is not counted, since the credential list
+    holds only added tokens. The alternative: the app sends the plan's
+    count with `add_credential` and the server refuses under the
+    workspace lock, which needs a contract field and a refusal code.
 
 ## Waiting for the owner
 

@@ -16,7 +16,8 @@ struct AddCredentialSheet: View {
         let model = box.model {
             AddCredentialModel(
                 api: context.owner, onAdded: finish, helper: context.runtime.helper,
-                planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() })
+                planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() },
+                tokenAdds: context.tokenAdds)
         }
         AddCredentialForm(
             model: model,

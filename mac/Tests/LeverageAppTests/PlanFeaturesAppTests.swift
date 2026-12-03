@@ -280,6 +280,89 @@ struct PlanFeaturesAppTests {
         #expect(Fixtures.calls(owner, .addCredential).count == 1)
     }
 
+    /// An owner whose Add answers each token with a check of its own, still
+    /// running until `failed` holds that credential's id.
+    private func checkingOwner(failed: Locked<Set<UUID>>) -> FakeOwnerAPI {
+        let owner = Fixtures.owner(credentials: Fixtures.credentials())
+        owner.script {
+            $0.addCredential = { request, key in
+                .completed(AddCredentialResult(credentialID: request.credentialID, helperRequestID: request.credentialID),
+                    key: key.value, command: .addCredential)
+            }
+            // The check's id is the credential's, so the answer can tell them apart.
+            $0.helperRequest = { id, _, _ in
+                Fixtures.request(id, state: failed.value.contains(id) ? .failed : .pickedUp, credential: id)
+            }
+        }
+        return owner
+    }
+
+    private func tokenModel(
+        _ owner: FakeOwnerAPI, id: UUID, adds: UnfinishedTokenAdds,
+        planCheck: @escaping @MainActor () async -> PlanEntitlements = { Self.noSubscription }
+    ) async -> AddCredentialModel {
+        let model = AddCredentialModel(
+            api: owner, credentialID: id, onAdded: {}, timing: .quick, helper: FakeAppRuntime().helper,
+            locale: Locale(identifier: "en_US"), planCheck: planCheck, tokenAdds: adds)
+        await model.load()
+        model.pick(.openrouter)
+        model.name = "Team \(id.uuidString.prefix(4))"
+        model.token = Self.token
+        return model
+    }
+
+    @Test("an Add token closed while its check runs keeps its slot: the next Add is refused until that check fails (FR-193)")
+    func tokenClosedMidCheckHoldsItsSlot() async throws {
+        let failed = Locked<Set<UUID>>([])
+        let owner = checkingOwner(failed: failed)
+        let adds = UnfinishedTokenAdds()
+        let first = UUID()
+        let a = await tokenModel(owner, id: first, adds: adds)
+        let running = Task { await a.addToken() }
+        for _ in 0..<2_000 where Fixtures.calls(owner, .addCredential).isEmpty { await Task.yield() }
+        #expect(Fixtures.calls(owner, .addCredential).count == 1)
+        a.cancel()
+        await running.value
+
+        let b = await tokenModel(owner, id: UUID(), adds: adds)
+        await b.addToken()
+        #expect(b.planRefusal ==
+            "Without a subscription, Leverage includes 1 API token. Remove one to add another, or see the plans.")
+        #expect(Fixtures.calls(owner, .addCredential).count == 1, "the closed pop-up's token is still being checked")
+        #expect(b.step == .nameIt)
+
+        failed.update { $0.insert(first) }
+        let again = Task { await b.addToken() }
+        for _ in 0..<2_000 where Fixtures.calls(owner, .addCredential).count < 2 { await Task.yield() }
+        #expect(b.planRefusal == nil)
+        #expect(Fixtures.calls(owner, .addCredential).count == 2, "the failed check gave its slot back")
+        b.cancel()
+        await again.value
+    }
+
+    @Test("two Add token presses at once are counted one at a time, so only one takes the last slot (FR-193)")
+    func tokenAddsCountedOneAtATime() async {
+        let owner = checkingOwner(failed: Locked([]))
+        let adds = UnfinishedTokenAdds()
+        // Reading the plan yields, so that without one-at-a-time both would
+        // count before either is sent.
+        let slowPlan: @MainActor () async -> PlanEntitlements = {
+            for _ in 0..<20 { await Task.yield() }
+            return Self.noSubscription
+        }
+        let a = await tokenModel(owner, id: UUID(), adds: adds, planCheck: slowPlan)
+        let b = await tokenModel(owner, id: UUID(), adds: adds, planCheck: slowPlan)
+        let first = Task { await a.addToken() }
+        let second = Task { await b.addToken() }
+        for _ in 0..<2_000 where a.planRefusal == nil && b.planRefusal == nil { await Task.yield() }
+        a.cancel()
+        b.cancel()
+        await first.value
+        await second.value
+        #expect(Fixtures.calls(owner, .addCredential).count == 1)
+        #expect([a.planRefusal, b.planRefusal].compactMap { $0 }.count == 1)
+    }
+
     @Test("a name edited or a pop-up cancelled while the count is read sends nothing")
     func tokenEditedDuringCheck() async {
         let owner = Fixtures.owner(credentials: Fixtures.credentials())
