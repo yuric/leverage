@@ -502,6 +502,21 @@ Signatures were checked for the image, app and nested guest. The
 mounted run also returned sequence 15 and the independent Mac observer
 found Task board and Add task before sign-out.
 
+The hardened private debug build came from `52844524`. The signed DMG
+was 603,552,836 bytes, SHA-256
+`69f6f077c5c84a2e1f94b0f210b45f5dba1a648096b24b765983202b4001ab41`.
+A fresh run from its read-only mount on Mac15,14 (M3 Ultra), macOS
+26.5.1 build 25F80, completed after the build cache was removed. The
+observer saw the rendered Sign in form and a secure field. The driver
+submitted the normal sign-in model, created one synthetic Ideas task
+and verified the same ID and title in the authenticated API read and
+loaded board model at sequence 16. The observer found Task board and
+Add task in that same process with the secure field gone. The issued
+session was rejected after sign-out and the guest exited with status 0.
+The debug process took 216 seconds through shutdown. From form
+observation to the populated board marker took 27.92 seconds,
+including task creation and the driver's setup and refresh work.
+
 This run exercised the hosted account's workspace grant. Production
 hosted-app registry grant issuance was disabled in this configuration.
 A customer build still needs public release authorization, notarization,
