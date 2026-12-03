@@ -149,10 +149,10 @@ enum SubscriptionCopy: OwnerFacingCopy {
     /// The plan's price of a month, from the list: "$20", "$7.50". A whole
     /// amount has no ".00".
     static func price(_ details: SubscriptionPlanDetails, clock: SubscriptionClock) -> String {
-        let digits = details.amountCents % 100 == 0 ? 0 : 2
+        let digits = details.amountCents % details.minorUnitsPerMajor == 0 ? 0 : 2
         let style = Decimal.FormatStyle.Currency(code: details.currency.uppercased(), locale: clock.locale)
             .precision(.fractionLength(digits))
-        return (Decimal(details.amountCents) / 100).formatted(style)
+        return details.majorAmount.formatted(style)
     }
 
     /// The listed plan's price, if the list has the plan.
@@ -231,7 +231,10 @@ enum SubscriptionCopy: OwnerFacingCopy {
         if let payment, payment.currency.lowercased() == "usd" {
             amount = money(cents: payment.amountCents, clock: clock)
         } else if let details = plans.details(for: plan) {
-            amount = money(cents: details.amountCents, currency: details.currency, clock: clock)
+            let digits = details.minorUnitsPerMajor == 1 ? 0 : 2
+            let style = Decimal.FormatStyle.Currency(code: details.currency.uppercased(), locale: clock.locale)
+                .precision(.fractionLength(digits))
+            amount = details.majorAmount.formatted(style)
         } else {
             amount = nil
         }

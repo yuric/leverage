@@ -86,15 +86,26 @@ struct SubscriptionPageModelTests {
         #expect(plans.map { SubscriptionCopy.price($0, clock: Fixture.clock) } == ["$100", "$7", "$20"])
     }
 
-    @Test("a price is formatted from cents and currency: whole amounts without .00, others with two places")
-    func priceFormat() {
-        func price(_ cents: Int, _ currency: String) -> String {
-            SubscriptionCopy.price(SubscriptionPlanDetails(key: "x", name: "X", amountCents: cents, currency: currency), clock: Fixture.clock)
+    @Test("monthly prices use the catalog's units and display cents only for fractional amounts")
+    func priceFormat() throws {
+        func plan(_ units: String, amount: Int, currency: String) throws -> SubscriptionPlanDetails {
+            let json = """
+                {"key":"x","name":"X","amount_cents":\(amount),"currency":"\(currency)","interval":"month"\(units)}
+                """
+            return try JSONDecoder().decode(SubscriptionPlanDetails.self, from: Data(json.utf8))
         }
-        #expect(price(2000, "usd") == "$20")
-        #expect(price(750, "usd") == "$7.50")
-        #expect(price(900, "eur") == "€9")
-        #expect(price(10000, "usd") == "$100")
+        let hundred = #","minor_units_per_major":100"#
+        let one = #","minor_units_per_major":1"#
+        #expect(SubscriptionCopy.price(try plan(hundred, amount: 2000, currency: "usd"), clock: Fixture.clock) == "$20")
+        #expect(SubscriptionCopy.price(try plan(hundred, amount: 750, currency: "usd"), clock: Fixture.clock) == "$7.50")
+        #expect(SubscriptionCopy.price(try plan("", amount: 900, currency: "eur"), clock: Fixture.clock) == "€9")
+        #expect(SubscriptionCopy.price(try plan("", amount: 10000, currency: "usd"), clock: Fixture.clock) == "$100")
+        let yen = try plan(one, amount: 750, currency: "jpy")
+        #expect(SubscriptionCopy.price(yen, clock: Fixture.clock) == "¥750")
+        #expect(SubscriptionCopy.price(try plan("", amount: 750, currency: "jpy"), clock: Fixture.clock) == "¥750")
+        #expect(SubscriptionCopy.nextPaymentLine(yen.plan, plans: [yen], payment: nil, on: Self.renews, clock: Fixture.clock)
+            == "¥750 on February 15, 2027")
+        #expect(SubscriptionCopy.price(try plan(one, amount: 750, currency: "usd"), clock: Fixture.clock) == "$750")
     }
 
     @Test("the plans come from the service: a changed list shows at once, is kept, and retired plans are not offered")

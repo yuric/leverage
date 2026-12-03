@@ -97,6 +97,14 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     assert_equal "none", state["status"]
   end
 
+  test "a renewal still resolves a retired plan after its admin clears the Price" do
+    subscription_event(plan: "price_test_plus")
+    Plan.find_by!(key: "plus").update!(offered: false, stripe_price_id: nil)
+    subscription_event(plan: "price_test_plus")
+    assert_equal ["active", "plus"], state.values_at("status", "plan")
+    assert_equal "plus", Subscription.sole.plan
+  end
+
   test "checkout expiry closes the attempt" do
     CheckoutAttempt.create!(user: @user, livemode: false, plan: "plus", stripe_session_id: "cs_test_1", expires_at: 1.day.from_now)
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "expired"))

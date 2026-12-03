@@ -21,8 +21,22 @@ class SubscriptionPlansTest < ActionDispatch::IntegrationTest
       "offered" => true }, plans.first.slice(*Plan::PUBLIC))
     assert_equal [true, true, true, false], plans.map { |plan| plan["offered"] }
     assert_equal %w[Seats Audit], plans.second["includes"]
-    plans.each { |plan| assert_equal (Plan::PUBLIC + %w[features feature_lines]).sort, plan.keys.sort }
+    plans.each { |plan| assert_equal (Plan::PUBLIC + %w[minor_units_per_major features feature_lines]).sort, plan.keys.sort }
     refute_match(/price_|created_at|updated_at|position/, response.body)
+  end
+
+  test "the catalog gives the conversion used by the admin price" do
+    starter = Plan.find_by!(key: "starter")
+    starter.update!(amount_cents: 750, currency: "jpy")
+
+    get "/subscription/plans"
+
+    assert_response :success
+    yen = plans.find { |plan| plan["key"] == "starter" }
+    assert_equal [750, "jpy", 1], yen.values_at("amount_cents", "currency", "minor_units_per_major")
+    assert_equal "¥750 a month", starter.price_text
+    dollars = plans.find { |plan| plan["key"] == "plus" }
+    assert_equal [2000, "usd", 100], dollars.values_at("amount_cents", "currency", "minor_units_per_major")
   end
 
   test "no credential is needed, a bearer is ignored, and it answers with billing off" do
@@ -69,7 +83,7 @@ class SubscriptionPlansTest < ActionDispatch::IntegrationTest
       pro["feature_lines"]
     starter = plans.find { |plan| plan["key"] == "starter" }
     assert_equal ["Up to 5 agents", "Up to 2 API tokens", "1 hosted app", "Chat and delegation", "Analytics", "Imaginarium"], starter["feature_lines"]
-    plans.each { |plan| assert_equal (Plan::PUBLIC + %w[features feature_lines]).sort, plan.keys.sort }
+    plans.each { |plan| assert_equal (Plan::PUBLIC + %w[minor_units_per_major features feature_lines]).sort, plan.keys.sort }
   end
 
   test "a feature turned off keeps its count in the database and is left out of the lines" do
