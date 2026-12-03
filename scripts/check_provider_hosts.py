@@ -21,6 +21,20 @@ FR-078, and documents cite them.
 "Network scan" here is a scan of the tracked tree for host names. It does not
 watch the network, and it does not see a host built from pieces at run time.
 
+Tests may name a host, so a second pass guards the way they could reach one
+(FR-074: no automated test reaches a real provider). The Mac's one provider
+transport, `ProviderHTTP()` with no arguments, sends to the real host. In
+mac/Tests it is allowed only in the files of TRANSPORT_ALLOWED, each with the
+reason it sends nothing, and a Swift test that both names a provider host and
+builds a transport or a session must route it to a stand-in (a
+`protocolClasses`, `StubURLProtocol` or `LEVERAGE_PROVIDER_API_BASE`
+override). This is a source rule. NOT PROVEN: that no test sends a request
+at run time. The Mac transport builds its own session, which no test support
+can intercept without a change to the transport; the loopback override it
+already has refuses any address but 127.0.0.1 and needs the test token marker
+(ProviderHTTPTests). The API server makes no provider request (its one
+outbound HTTP is hosted_account.rb).
+
 Usage: python3 -I scripts/check_provider_hosts.py [--root DIR]
 Standard library and git only; exits 0 when no file outside ALLOWED names a
 provider host, 1 otherwise, printing each file and line, and 2 when no host
@@ -56,6 +70,19 @@ ALLOWED = {
         "(FR-076); the value is never read by code that ships",
     "scripts/check_provider_hosts.py": "this check",
 }
+
+
+# A test file that may build the production transport with no override, and
+# why that sends nothing.
+TRANSPORT_ALLOWED = {
+    "mac/Tests/LeverageHelperTests/UsageReadTests.swift":
+        "each such read has an empty MemoryTokenVault or a login reader, so no token and no request",
+    "mac/Tests/LeverageHelperTests/LoginReaderTests.swift":
+        "a login reader reads a tool's output; the transport is passed but never used",
+}
+PRODUCTION_TRANSPORT = re.compile(r"\bProviderHTTP\(\)")
+BUILDS_TRANSPORT = re.compile(r"ProviderHTTP\(|URLSession|uncachedSession")
+STAND_IN = re.compile(r"protocolClasses|StubURLProtocol|providerAPIBase|LEVERAGE_PROVIDER_API_BASE")
 
 
 def tracked(root):
@@ -112,6 +139,29 @@ def problems(root, hosts):
     return found
 
 
+def transport_problems(root, hosts):
+    found = []
+    shape = pattern(hosts)
+    for name in tracked(root):
+        if not (name.startswith("mac/Tests/") and name.endswith(".swift")):
+            continue
+        path = root / name
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for number, line in enumerate(text.splitlines(), start=1):
+            if PRODUCTION_TRANSPORT.search(line) and name not in TRANSPORT_ALLOWED:
+                found.append(f"{name}:{number}: the production provider transport with no stand-in in a test "
+                             "(FR-074); route it to a stand-in or add the file to TRANSPORT_ALLOWED with a reason")
+        if shape.search(text) and BUILDS_TRANSPORT.search(text) and not STAND_IN.search(text):
+            found.append(f"{name}: names a provider host and builds a transport or session, but routes none to "
+                         "a stand-in (FR-074)")
+    return found
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
@@ -121,7 +171,7 @@ def main(argv):
     if not hosts:
         print(f"check_provider_hosts: no host in {DESCRIPTORS}", file=sys.stderr)
         return 2
-    found = problems(root, hosts)
+    found = problems(root, hosts) + transport_problems(root, hosts)
     for problem in found:
         print(problem)
     if found:

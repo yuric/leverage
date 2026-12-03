@@ -16,13 +16,19 @@ without decoding the picture:
 - the text a file carries beside its pixels, decoded first so that
   compression does not hide it: a PNG's tEXt, zTXt and iTXt chunks and its
   eXIf chunk; a JPEG's comment and application segments (EXIF, XMP and the
-  rest); and a WebP's EXIF and XMP chunks. Compressed text is expanded to at
-  most 4 MiB.
+  rest); and a WebP's EXIF and XMP chunks. Each piece is read as written and
+  again with its zero bytes removed, which is how UTF-16 text in an EXIF
+  field (a Windows XPComment, a user comment) spells ASCII. Compressed text
+  is expanded to at most 4 MiB; a stream that is longer, or that ends before
+  its end marker, is reported, never half read.
 
 An image file is one git tracks whose name ends .png, .jpg, .jpeg, .gif,
 .webp, .heic, .tif, .tiff, .bmp, .icns, .ico or .svg (an SVG is text, so its
-raw bytes are all there is). A file that is meant to be a PNG or a JPEG and
-cannot be walked to its end is reported: its metadata cannot be vouched for.
+raw bytes are all there is). A PNG, JPEG or WebP that cannot be walked to its end is
+reported: its metadata cannot be vouched for. A PNG must start with IHDR, have
+chunks whose checksums hold and end with IEND; a JPEG must reach its start of
+scan or end of image and end with an end of image; a WebP's declared length
+must be the file's and its chunks must fill it.
 
 A hit is printed as "<file>: <where>: <what>", never with the text itself.
 
@@ -59,12 +65,15 @@ def shapes():
 
 
 def expand(data):
-    """Inflate zlib data, to at most LIMIT bytes."""
+    """Inflate zlib data, to at most LIMIT bytes. A stream that does not end
+    inside the limit, or ends early, is Unreadable: part of it was not read."""
     try:
         inflater = zlib.decompressobj()
         out = inflater.decompress(data, LIMIT)
     except zlib.error as error:
         raise Unreadable(f"compressed text does not inflate ({error})") from error
+    if not inflater.eof:
+        raise Unreadable(f"compressed text is longer than {LIMIT} bytes or its stream is cut short")
     return out
 
 
@@ -74,6 +83,8 @@ def png_pieces(data):
         raise Unreadable("not a PNG (bad signature)")
     pieces = []
     at = len(PNG_SIGNATURE)
+    ended = False
+    first = True
     while at < len(data):
         if at + 8 > len(data):
             raise Unreadable("a PNG chunk header is cut short")
@@ -82,6 +93,12 @@ def png_pieces(data):
         if len(body) != length or at + 12 + length > len(data):
             raise Unreadable(f"the PNG chunk {kind.decode('latin-1')} is cut short")
         name = kind.decode("latin-1")
+        if first and name != "IHDR":
+            raise Unreadable("a PNG must start with IHDR")
+        first = False
+        crc = struct.unpack(">I", data[at + 8 + length:at + 12 + length])[0]
+        if crc != zlib.crc32(kind + body):
+            raise Unreadable(f"the PNG chunk {name} at byte {at} fails its checksum")
         if name == "tEXt":
             pieces.append((f"PNG tEXt chunk at byte {at}", body))
         elif name == "zTXt":
@@ -99,7 +116,10 @@ def png_pieces(data):
             pieces.append((f"PNG eXIf chunk at byte {at}", body))
         at += 12 + length
         if name == "IEND":
+            ended = True
             break
+    if not ended:
+        raise Unreadable("the PNG ends before IEND")
     return pieces
 
 
@@ -109,6 +129,7 @@ def jpeg_pieces(data):
         raise Unreadable("not a JPEG (bad start)")
     pieces = []
     at = 2
+    reached = False
     while at < len(data):
         if data[at] != 0xFF:
             raise Unreadable(f"no JPEG marker at byte {at}")
@@ -119,6 +140,7 @@ def jpeg_pieces(data):
         marker = data[at]
         at += 1
         if marker in (0xD9, 0xDA):
+            reached = True
             break
         if marker == 0x01 or 0xD0 <= marker <= 0xD8:
             continue
@@ -131,6 +153,10 @@ def jpeg_pieces(data):
         if marker == 0xFE or 0xE0 <= marker <= 0xEF:
             pieces.append((f"JPEG segment 0x{marker:02X} at byte {at}", body))
         at += length
+    if not reached:
+        raise Unreadable("the JPEG has no start of scan or end of image")
+    if not data.rstrip(b"\0").endswith(b"\xff\xd9"):
+        raise Unreadable("the JPEG does not end with an end of image")
     return pieces
 
 
@@ -138,6 +164,8 @@ def webp_pieces(data):
     """[(where, bytes)] for the EXIF and XMP chunks of a WebP."""
     if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
         raise Unreadable("not a WebP (bad header)")
+    if struct.unpack("<I", data[4:8])[0] != len(data) - 8:
+        raise Unreadable("the WebP's declared length is not the file's")
     pieces = []
     at = 12
     while at + 8 <= len(data):
@@ -148,6 +176,8 @@ def webp_pieces(data):
         if kind in (b"EXIF", b"XMP "):
             pieces.append((f"WebP {kind.decode('latin-1').strip()} chunk at byte {at}", data[at + 8:at + 8 + length]))
         at += 8 + length + (length & 1)
+    if at != len(data):
+        raise Unreadable("the WebP's chunks do not fill the file")
     return pieces
 
 
@@ -186,9 +216,12 @@ def scan(root, found_shapes):
             problems.append(f"{name}: cannot read its metadata: {error}")
             continue
         for where, text in pieces:
-            for what, shape in found_shapes:
-                if shape.search(text):
-                    problems.append(f"{name}: {where}: {what}")
+            reported = set()
+            for how, view in (("", text), (" read as UTF-16", text.replace(b"\0", b""))):
+                for what, shape in found_shapes:
+                    if what not in reported and shape.search(view):
+                        reported.add(what)
+                        problems.append(f"{name}: {where}{how}: {what}")
     return images, problems
 
 

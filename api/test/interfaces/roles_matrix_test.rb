@@ -16,15 +16,23 @@ require_relative "../support/http_calls"
 #   precedence order. A seat of the wrong role that holds the very work the
 #   call names is refused forbidden. Nothing is written;
 # - an operation the role lists is called by a seat of that role, on work it
-#   holds, and is not refused for the role's reason (forbidden, not_eligible)
-#   and not signed out.
+#   holds, with a request held to openapi.json. The answer is the call's
+#   success (200 or 202) with a response held to openapi.json, or, for the
+#   operations in STATE_REFUSED only, a refusal that the work's state earns
+#   after authorization. Never 401, 404 or 422, which come before
+#   authorization runs, and never forbidden or not_eligible;
+# - an operation the role lists and that is scoped to work (a task, a review,
+#   a job, a question, an access request, an action, a mention, a command's
+#   key) is refused to a seat of that role when the work is another seat's:
+#   a refusal ranking no lower than forbidden (404 for a briefing or a
+#   command key), and nothing written. General is in this: it lists every
+#   operation, so these cases are its only refusals.
 #
 # A new role is covered at once. A new agent operation fails the coverage
 # tests below until a role lists it and this file says how to call it (FAMILY).
 #
-# What this does not show: that a listed operation succeeds (a listed call
-# may still be refused for its state, its holder or a rule), or that an
-# operation's own tests hold; those are in the operation's tests.
+# What this does not show: an operation's own behavior (its tests hold that),
+# and the state refusals of STATE_REFUSED beyond their being post-authorization.
 class RolesMatrixTest < ActionDispatch::IntegrationTest
   include OpenapiAssertions
   include HttpCalls
@@ -35,14 +43,12 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
   REGISTRY = Leverage::Contract.registry
   AGENT_OPERATIONS = REGISTRY.fetch("operations").select { |op| op.fetch("tag") == "agent" }.map { |op| op.fetch("operation_id") }.freeze
 
-  # Refusal codes that rank no lower than forbidden (PRD L548), from the registry.
-  HOLDER_CAUSES = begin
-    refusals = REGISTRY.fetch("refusals")
-    cutoff = refusals.find { |refusal| refusal.fetch("code") == "forbidden" }.fetch("precedence")
-    refusals.select { |refusal| refusal["precedence"] && refusal["precedence"] <= cutoff && !refusal["claims_only"] }
-            .map { |refusal| refusal.fetch("code") }.freeze
-  end
-  ROLE_REASONS = %w[forbidden not_eligible].freeze
+  PRECEDENCE = REGISTRY.fetch("refusals").select { |refusal| refusal["precedence"] && !refusal["claims_only"] }
+                       .to_h { |refusal| [ refusal.fetch("code"), refusal.fetch("precedence") ] }.freeze
+  # Refusal codes ranking no lower than forbidden (PRD L548), and those that
+  # rank after it, from the registry.
+  HOLDER_CAUSES = PRECEDENCE.select { |_code, rank| rank <= PRECEDENCE.fetch("forbidden") }.keys.freeze
+  STATE_CAUSES = (PRECEDENCE.keys - HOLDER_CAUSES).freeze
 
   # How each agent operation is called: the kind of work it names.
   FAMILY = {
@@ -55,20 +61,31 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     "start_action" => :action, "report_action_done" => :action,
     "heartbeat_review" => :review, "release_review" => :review, "acknowledge_review_briefing" => :review, "give_verdict" => :review,
     "submit_job_result" => :job,
-    "get_next" => :any, "get_command" => :any, "get_join" => :any, "get_chat" => :any, "create_task" => :any,
-    "report_model" => :any, "declare_capabilities" => :any, "start_mention" => :any, "get_mention" => :any,
-    "reply_to_mention" => :any, "report_mention_cost" => :any
+    "get_next" => :any, "get_join" => :any, "get_chat" => :any, "create_task" => :any,
+    "report_model" => :any, "declare_capabilities" => :any,
+    "get_command" => :command,
+    "start_mention" => :mention, "get_mention" => :mention, "reply_to_mention" => :mention, "report_mention_cost" => :mention
   }.freeze
   # The families whose call, on work a seat holds, is refused forbidden
   # when the seat's role does not list it.
   HELD_FORBIDDEN = %i[task action review job].freeze
+  # The families scoped to work that a seat holds or was given, and so
+  # refused to any other seat.
+  SCOPED = %i[briefing task question access_response action review job mention command].freeze
+  # The families answered by a seat that connected on its own (no login).
+  PROMPT = %i[any mention command].freeze
+  # Not found, not a refusal, is how a briefing or a command key that is not
+  # the caller's is answered.
+  NOT_FOUND = %i[briefing command].freeze
   CLAIM_OF = { "claim_next_task" => :task, "claim_next_review" => :review, "claim_next_job" => :job }.freeze
+  # The listed operations that the work made here ends in a refusal the
+  # work's state earns, never in success, each with why. Every other listed
+  # call must succeed.
+  STATE_REFUSED = {
+    "submit_task" => "the made-up task has criteria that are not passed: criteria_incomplete"
+  }.freeze
 
-  setup do
-    @scenario = Scenario.new
-    @worker = @scenario.seat(role: "builder", credential: @scenario.credential(provider: "claude"))
-    @reviewer = @scenario.seat(role: "reviewer", credential: @scenario.credential(provider: "codex"))
-  end
+  Target = Struct.new(:ids, :body, :query, keyword_init: true)
 
   test "the matrix has every role of the registry, General included, and every agent operation" do
     assert_equal REGISTRY.fetch("lists").fetch("seat_roles").sort, ROLES.keys.sort
@@ -87,6 +104,13 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
   test "every agent operation has a way to be called here" do
     assert_empty AGENT_OPERATIONS - FAMILY.keys, "add the new operation to FAMILY, with the way to call it"
     assert_empty FAMILY.keys - AGENT_OPERATIONS, "FAMILY names an operation that is not an agent operation"
+    assert_empty STATE_REFUSED.keys - AGENT_OPERATIONS
+  end
+
+  test "a seat of every role is refused another seat's work for each scoped operation it lists: General included" do
+    assert_includes ROLES.fetch("general"), "get_task_briefing"
+    scoped = ROLES.fetch("general").select { |operation_id| SCOPED.include?(FAMILY[operation_id]) }
+    assert_operator scoped.size, :>=, 20
   end
 
   ROLES.each do |role, listed|
@@ -94,8 +118,14 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
       next unless FAMILY.key?(operation_id)
 
       if listed.include?(operation_id)
-        test "#{role} lists #{operation_id}: its seat is not refused for its role" do
-          assert_not_refused_for_role(role, operation_id)
+        test "#{role} lists #{operation_id}: its seat acts on work it holds" do
+          assert_acts_on_own_work(role, operation_id)
+        end
+
+        if SCOPED.include?(FAMILY.fetch(operation_id))
+          test "#{role} lists #{operation_id}: another seat's work is refused to it" do
+            assert_refused_on_others_work(role, operation_id)
+          end
         end
       else
         test "#{role} does not list #{operation_id}: its seat is refused" do
@@ -108,33 +138,40 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
   private
 
   # A seat the app runs, on a login of its own. A seat that reports its own
-  # model or opens a mention is one that connected on its own (no credential),
-  # which is how those calls are made; prompt: true makes it so.
+  # model, opens a mention or reads a command is one that connected on its
+  # own (no credential): prompt: true.
   def seat_of(role, prompt: false)
     return @scenario.seat(role: role, provider: "claude", model: "") if prompt
 
-    provider = { "builder" => "gemini", "reviewer" => "grok" }.fetch(role, "claude")
+    provider = { "builder" => "claude", "reviewer" => "codex" }.fetch(role, "claude")
     @scenario.seat(role: role, credential: @scenario.credential(provider: provider))
   end
 
-  def token(seat) = @scenario.token_for(seat)
+  def prompt?(operation_id) = PROMPT.include?(FAMILY.fetch(operation_id))
+
+  def scenario = (@scenario ||= Scenario.new)
+
+  def token(seat) = scenario.token_for(seat)
 
   # Sets work up through the transition function. A seat of a role that
   # cannot do the setup step (an acknowledgement by a seat of the wrong
-  # role) is let be: acknowledged: false.
-  def engine(command, seat, params, strict: true)
-    outcome = T.apply(T::Request.new(command: command, workspace_id: @scenario.workspace_id, caller_kind: "seat",
-      caller_id: seat.id, key: new_key("setup"), request_hash: SecureRandom.hex(32), params: params))
+  # role) is let be: strict: false.
+  def engine(command, seat, params, strict: true, key: nil)
+    outcome = T.apply(T::Request.new(command: command, workspace_id: scenario.workspace_id, caller_kind: "seat",
+      caller_id: seat.id, key: key || new_key("setup"), request_hash: SecureRandom.hex(32), params: params))
     assert outcome.completed?, "setup #{command}: #{outcome.refusal&.code}" if strict
+    outcome
+  end
+
+  def owner_engine(command, params)
+    outcome = T.apply(T::Request.new(command: command, workspace_id: scenario.workspace_id, caller_kind: "owner",
+      caller_id: scenario.owner.id, key: new_key("setup"), request_hash: SecureRandom.hex(32), params: params))
     outcome
   end
 
   def counts = [ Event.count, Command.where.not(outcome: "refused").count, Task.pluck(:state, :holder_seat_id).sort_by(&:to_s) ]
 
-  # A call: path ids, body and query for operation_id against work held by
-  # holder (a seat of the right role), the work made now.
-  Target = Struct.new(:ids, :body, :query, keyword_init: true)
-
+  # The call for operation_id against work held by holder, the work made now.
   def target(operation_id, holder)
     case FAMILY.fetch(operation_id)
     when :claim then claim_work(operation_id, holder)
@@ -142,16 +179,18 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
       if operation_id == "get_task_briefing"
         Target.new(ids: { "id" => working_task(holder).id })
       else
-        Target.new(ids: { "id" => open_review_of(@scenario.task(state: "in_review"), holder).id })
+        Target.new(ids: { "id" => open_review_of(scenario.task(state: "in_review"), holder).id })
       end
     when :task then task_target(operation_id, holder)
     when :question
       task = working_task(holder)
-      Target.new(ids: { "id" => task.id, "qid" => @scenario.question(task, outcome: "answered", blocking: false).id })
+      Target.new(ids: { "id" => task.id, "qid" => scenario.question(task, outcome: "answered", blocking: false).id })
     when :access_response then access_target(holder)
     when :action then action_target(holder)
     when :review then review_target(operation_id, holder)
     when :job then job_target(holder)
+    when :mention then mention_target(operation_id, holder)
+    when :command then command_target(holder)
     else any_target(operation_id)
     end
   end
@@ -160,9 +199,14 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
   # role claims (an outside seat is offered the orchestrator's kind).
   def claim_work(operation_id, seat)
     case CLAIM_OF.fetch(operation_id)
-    when :task then @scenario.task(state: "ready")
-    when :review then @scenario.task(state: "in_review")
-    else @scenario.job(kind: job_kind(seat), task: @scenario.task(state: "backlog"))
+    when :task then scenario.task(state: "ready")
+    when :review then scenario.task(state: "in_review")
+    else
+      if job_kind(seat) == "rule_check"
+        waiting_job
+      else
+        scenario.job(kind: "contract_draft", task: scenario.task(state: "backlog"))
+      end
     end
     Target.new(ids: {})
   end
@@ -173,21 +217,23 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
 
   def task_target(operation_id, holder)
     job = nil
+    acknowledge = operation_id != "acknowledge_task_briefing"
     if %w[report_cost add_comment].include?(operation_id) && holder.role == "reviewer"
-      task = @scenario.task(state: "in_review")
+      task = scenario.task(state: "in_review")
       open_review_of(task, holder)
     elsif operation_id == "report_cost" && %w[planner orchestrator].include?(holder.role)
-      task = @scenario.task(state: "backlog")
-      job = @scenario.job(kind: job_kind(holder), task: task, state: "claimed", seat: holder, seat_role: holder.role)
+      task = scenario.task(state: "backlog")
+      job = scenario.job(kind: job_kind(holder), task: task, state: "claimed", seat: holder)
     else
-      task = working_task(holder)
+      task = working_task(holder, acknowledge: acknowledge)
     end
     ids = { "id" => task.id }
     criterion = Criterion.where(task_id: task.id, kind: "build").order(:position).first
     case operation_id
     when "start_criterion", "pass_criterion" then ids["cid"] = criterion.id
-    when "resolve_tag", "downgrade_tag" then ids["tid"] = @scenario.blocked_tag(task).id
+    when "resolve_tag", "downgrade_tag" then ids["tid"] = scenario.blocked_tag(task).id
     end
+    engine("start_criterion", holder, ids, strict: false) if operation_id == "pass_criterion"
     body = case operation_id
     when "acknowledge_task_briefing" then { "briefing_hash" => Leverage::Briefing.hash_for(task, holder) }
     when "pass_criterion" then { "evidence" => { "kind" => "link", "value" => "https://example.test/made-up" } }
@@ -210,13 +256,15 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
   end
 
   def action_target(holder)
-    task = @scenario.finishing_task(builder: holder, holder: true,
+    task = scenario.finishing_task(builder: holder, holder: true,
       actions: [ { kind: "publish", description: "Publish a sample.", state: "approved" } ])
+    engine("acknowledge_briefing", holder, { "id" => task.id, "briefing_hash" => Leverage::Briefing.hash_for(task, holder) },
+      strict: false)
     Target.new(ids: { "id" => task.id, "aid" => Action.find_by!(task_id: task.id).id })
   end
 
   def review_target(operation_id, holder)
-    review = open_review_of(@scenario.task(state: "in_review"), holder)
+    review = open_review_of(scenario.task(state: "in_review"), holder, acknowledge: operation_id != "acknowledge_review_briefing")
     body = case operation_id
     when "acknowledge_review_briefing" then { "briefing_hash" => Leverage::Briefing.hash_for(review, holder) }
     when "give_verdict" then { "verdict" => "passed", "failed_criteria" => [], "notes" => "Made-up notes.", "tokens" => 0, "spend" => 0 }
@@ -224,94 +272,148 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     Target.new(ids: { "id" => review.id }, body: body)
   end
 
+  # A claimed job of the holder's kind, with the result that kind takes: a
+  # planner's draft is a contract, any other job's is a verdict.
   def job_target(holder)
-    job = @scenario.job(kind: job_kind(holder), task: @scenario.task(state: "backlog"), state: "claimed", seat: holder,
-      seat_role: (holder.role if %w[planner orchestrator].include?(holder.role)))
-    Target.new(ids: { "id" => job.id },
-      body: { "result" => { "result" => "passed", "reason" => "Made-up reason." }, "tokens" => 0, "spend" => 0 })
+    kind = job_kind(holder)
+    job = if kind == "rule_check" && Leverage::Roles.acts_as?(holder.role, "orchestrator")
+      queued = waiting_job
+      engine("claim_job", holder, {})
+      queued.reload
+    else
+      scenario.job(kind: kind, task: scenario.task(state: "backlog"), state: "claimed", seat: holder)
+    end
+    result = if kind == "contract_draft"
+      { "title" => "A made-up task", "details" => "Made-up goal.\n\nMade-up details.",
+        "criteria" => [ { "text" => "Made-up criterion.", "kind" => "build" },
+                        { "text" => "An independent reviewer agrees.", "kind" => "review" } ],
+        "actions" => [], "minimum_strength_rank" => nil, "budget_cap" => nil, "work_reference" => nil }
+    else
+      { "result" => "passed", "reason" => "Made-up reason." }
+    end
+    Target.new(ids: { "id" => job.id }, body: { "result" => result, "tokens" => 0, "spend" => 0 })
+  end
+
+  # A mention the owner made of the holder, which has declared the capability.
+  def mention_target(operation_id, holder)
+    engine("declare_capabilities", holder, { "capabilities" => [ "mention" ] })
+    posted = owner_engine("post_chat_message", { "text" => "A made-up request", "mentioned_seat_ids" => [ holder.id ] })
+    assert posted.completed?, "setup post_chat_message: #{posted.refusal&.code}"
+    mention = posted.result.fetch("mention_ids").sole
+    return Target.new(ids: { "id" => mention }) if operation_id == "start_mention"
+
+    attempt = engine("start_mention", holder, { "id" => mention }).result.fetch("attempt_id")
+    case operation_id
+    when "get_mention" then Target.new(ids: { "id" => mention }, query: { "attempt" => attempt })
+    when "reply_to_mention"
+      Target.new(ids: { "id" => mention }, body: { "attempt_id" => attempt, "text" => "A made-up reply." })
+    else Target.new(ids: { "id" => mention }, body: { "attempt_id" => attempt, "tokens" => 0, "spend" => 0 })
+    end
+  end
+
+  # A command the holder made, read back by its key.
+  def command_target(holder)
+    key = new_key("command")
+    engine("declare_capabilities", holder, { "capabilities" => [ "mention" ] }, key: key)
+    Target.new(ids: { "key" => key })
   end
 
   def any_target(operation_id)
-    id = SecureRandom.uuid
     case operation_id
-    when "get_command" then Target.new(ids: { "key" => "made-up-key" })
+    when "get_next" then Target.new(ids: {}, query: { "wait" => 0 })
     when "create_task"
       Target.new(ids: {}, body: { "title" => "A made-up task", "details" => "Made-up goal.\n\nMade-up details.",
-                                  "criteria" => [ { "text" => "Made-up criterion.", "kind" => "build" } ] })
-    when "report_model" then Target.new(ids: {}, body: { "model" => "made-up-model", "effort" => "high" })
+                                  "criteria" => [ { "text" => "Made-up criterion.", "kind" => "build" },
+                                                  { "text" => "An independent reviewer agrees.", "kind" => "review" } ] })
+    when "report_model" then Target.new(ids: {}, body: { "model" => "claude-opus-5-5", "effort" => "high" })
     when "declare_capabilities" then Target.new(ids: {}, body: { "capabilities" => [ "mention" ] })
-    when "start_mention", "get_mention" then Target.new(ids: { "id" => id }, query: (operation_id == "get_mention" ? { "attempt" => SecureRandom.uuid } : nil))
-    when "reply_to_mention" then Target.new(ids: { "id" => id }, body: { "attempt_id" => SecureRandom.uuid, "text" => "A made-up reply." })
-    when "report_mention_cost" then Target.new(ids: { "id" => id }, body: { "attempt_id" => SecureRandom.uuid, "tokens" => 0, "spend" => 0 })
     else Target.new(ids: {})
     end
   end
 
-  # A rule check waiting in the queue (as roles_test.rb does).
+  # A rule check waiting in the queue: a Complete contract under a blocking
+  # model rule at "ready to start" waits for it.
   def waiting_job
-    @scenario.rule(hook: "task.before_ready", route: "owner")
-    task = @scenario.task(state: "backlog")
+    scenario.rule(hook: "task.before_ready", route: "owner")
+    task = scenario.task(state: "backlog")
     params = { "id" => task.id, "title" => task.title, "details" => "Made-up goal.\n\nMade-up details.",
                "criteria" => [ { "text" => "Made-up criterion.", "kind" => "build" },
                                { "text" => "An independent reviewer agrees.", "kind" => "review" } ],
                "actions" => [], "minimum_strength_rank" => nil, "budget_cap" => nil, "work_reference" => "~/work/made-up" }
-    outcome = T.apply(T::Request.new(command: "complete_contract", workspace_id: @scenario.workspace_id, caller_kind: "owner",
-      caller_id: @scenario.owner.id, key: new_key("setup"), request_hash: SecureRandom.hex(32), params: params))
+    outcome = owner_engine("complete_contract", params)
     assert_equal :pending, outcome.outcome
-    Job.find_by!(workspace_id: @scenario.workspace_id, target_kind: "rule_check", state: "queued")
+    Job.find_by!(workspace_id: scenario.workspace_id, target_kind: "rule_check", state: "queued")
   end
 
-  def working_task(seat)
-    task = @scenario.task(state: "working", builder: seat)
-    engine("acknowledge_briefing", seat, { "id" => task.id, "briefing_hash" => Leverage::Briefing.hash_for(task, seat) },
-      strict: false)
+  def working_task(seat, acknowledge: true)
+    task = scenario.task(state: "working", builder: seat)
+    if acknowledge
+      engine("acknowledge_briefing", seat, { "id" => task.id, "briefing_hash" => Leverage::Briefing.hash_for(task, seat) },
+        strict: false)
+    end
     task
   end
 
-  def open_review_of(task, seat)
-    review = @scenario.review(task, reviewer: seat)
-    engine("acknowledge_review_briefing", seat,
-      { "id" => review.id, "briefing_hash" => Leverage::Briefing.hash_for(review, seat) }, strict: false)
+  def open_review_of(task, seat, acknowledge: true)
+    review = scenario.review(task, reviewer: seat)
+    if acknowledge
+      engine("acknowledge_review_briefing", seat,
+        { "id" => review.id, "briefing_hash" => Leverage::Briefing.hash_for(review, seat) }, strict: false)
+    end
     review
   end
 
+  # The request is held to openapi.json: a body that does not match fails
+  # here, so a 422 can never stand in for authorization.
   def send_call(operation_id, seat, target)
-    call(operation_id, token: token(seat), key: new_key, ids: target.ids, body: target.body, query: target.query,
-      check_request: false)
+    call(operation_id, token: token(seat), key: new_key, ids: target.ids, body: target.body, query: target.query)
   end
 
   # A command's refusal sits under "refusal"; a read's is the body itself.
   def refusal_code = response.parsed_body.dig("refusal", "code") || response.parsed_body["code"]
 
-  # The role lists the operation: its seat, holding the work, is not refused
-  # for the role's reason.
-  def assert_not_refused_for_role(role, operation_id)
-    seat = seat_of(role, prompt: FAMILY.fetch(operation_id) == :any)
+  # The role lists the operation: its seat, holding the work, is answered by
+  # the operation, never by a refusal of the role or a failure before
+  # authorization.
+  def assert_acts_on_own_work(role, operation_id)
+    seat = seat_of(role, prompt: prompt?(operation_id))
     target = target(operation_id, seat)
     send_call(operation_id, seat, target)
     label = "#{operation_id} by a #{role} seat: #{response.status} #{response.body}"
-    assert_not_equal 401, response.status, label
-    assert_operator response.status, :<, 500, label
-    assert_not_includes ROLE_REASONS, refusal_code, label
-    assert_not_equal 403, response.status, label
+    assert_response_matches_contract
+    if STATE_REFUSED.key?(operation_id)
+      assert_equal 409, response.status, label
+      assert_includes STATE_CAUSES, refusal_code, label
+    else
+      assert_includes [ 200, 202 ], response.status, label
+    end
+    assert_get_next_item if operation_id == "get_next"
   end
 
-  # The role does not list the operation: its seat is refused, on another
-  # seat's work and on work it holds itself, and nothing is written.
-  def assert_refused_outside_role(role, operation_id)
+  # An idle poll with wait=0 answers at once with the kind of the next item.
+  def assert_get_next_item
+    assert response.parsed_body.key?("kind"), "get_next answered no item: #{response.body}"
+  end
+
+  # The role lists a scoped operation, and the work is another seat's: the
+  # call is refused as the registry ranks it, and nothing is written.
+  def assert_refused_on_others_work(role, operation_id)
     family = FAMILY.fetch(operation_id)
-    seat = seat_of(role)
-    holder = holder_for(operation_id)
-    target = target(operation_id, holder)
+    seat = seat_of(role, prompt: prompt?(operation_id))
+    target = target(operation_id, holder_for(operation_id))
+    assert_refused(role, operation_id, seat, target, family)
+  end
+
+  def assert_refused(role, operation_id, seat, target, family)
     before = counts
     events = Event.count
     send_call(operation_id, seat, target)
     label = "#{operation_id} by a #{role} seat: #{response.status} #{response.body}"
-    case family
-    when :claim
+    case
+    when family == :claim
       assert_equal 409, response.status, label
       assert_equal "not_eligible", refusal_code, label
-    when :briefing
+    when NOT_FOUND.include?(family)
       assert_equal 404, response.status, label
     else
       assert_equal 409, response.status, label
@@ -320,7 +422,14 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     assert_response_matches_contract
     assert_equal events, Event.count, "#{label}: a refusal wrote an event"
     assert_equal before, counts, label
+  end
 
+  # The role does not list the operation: its seat is refused, on another
+  # seat's work and on work it holds itself, and nothing is written.
+  def assert_refused_outside_role(role, operation_id)
+    family = FAMILY.fetch(operation_id)
+    seat = seat_of(role, prompt: prompt?(operation_id))
+    assert_refused(role, operation_id, seat, target(operation_id, holder_for(operation_id)), family)
     return unless HELD_FORBIDDEN.include?(family)
 
     held = target(operation_id, seat)
@@ -332,7 +441,9 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     assert_equal before, counts, label
   end
 
-  # A seat of a role that lists the operation, to hold the work the call names.
+  # A seat of a role that lists the operation, to hold the work the call
+  # names: the orchestrator for jobs, else the first role that lists it,
+  # General only when no other does.
   def holder_for(operation_id)
     role = if FAMILY.fetch(operation_id) == :job || operation_id == "claim_next_job"
       "orchestrator"
@@ -340,6 +451,8 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
       ROLES.keys.find { |name| ROLES.fetch(name).include?(operation_id) && name != "general" } || "general"
     end
     @holders ||= {}
-    @holders[role] ||= seat_of(role)
+    @holders[[ role, prompt?(operation_id) ]] ||= seat_of(role, prompt: prompt?(operation_id))
   end
+
+  setup { @scenario = Scenario.new }
 end

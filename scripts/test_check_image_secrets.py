@@ -61,6 +61,15 @@ def itxt(keyword, text, compressed):
     return chunk(b"iTXt", body + (zlib.compress(text) if compressed else text))
 
 
+def exif_xp_comment(text):
+    """A small TIFF block as a JPEG's EXIF holds it: one XPComment entry
+    (tag 0x9C9C, bytes), whose value is UTF-16LE text."""
+    value = text.encode("utf-16-le") + b"\0\0"
+    header = b"II*\0" + struct.pack("<I", 8)
+    entry = struct.pack("<HHHII", 0x9C9C, 1, len(value), len(value), 8 + 2 + 12 + 4)
+    return b"Exif\0\0" + header + struct.pack("<H", 1) + entry + struct.pack("<I", 0) + value
+
+
 def check(root):
     result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--root", str(root)],
                             capture_output=True, text=True, check=False, timeout=60)
@@ -141,16 +150,53 @@ class CheckImageSecretsTest(unittest.TestCase):
         code, out = check(repo.root)
         self.assertEqual(code, 0, out)
 
-    def test_an_image_that_cannot_be_walked_is_reported(self):
+    def test_a_unicode_exif_comment_is_read(self):
+        # A Windows XPComment is UTF-16LE: a zero byte between each ASCII one.
+        block = exif_xp_comment("see " + TOKEN)
+        self.assertNotIn(TOKEN.encode(), block)
+        out = self.found("xp.jpg", jpeg(0xE1, block), TOKEN)
+        self.assertIn("JPEG segment 0xE1", out)
+        self.assertIn("read as UTF-16", out)
+        # The same field with clean text passes.
         repo = Repository(self)
-        repo.add("cut.png", png()[:-9])
-        repo.add("wrong.png", b"not a png at all")
-        repo.add("short.jpg", b"\xff\xd8\xff\xfe\x00\x40abc")
-        repo.add("bad.webp", b"RIFF\0\0\0\0WEBP")
+        repo.add("clean-xp.jpg", jpeg(0xE1, exif_xp_comment(CLEAN)))
+        self.assertEqual(check(repo.root)[0], 0)
+
+    def unreadable(self, name, data, diagnostic):
+        repo = Repository(self)
+        repo.add(name, data)
         code, out = check(repo.root)
         self.assertEqual(code, 1, out)
-        for name in ("cut.png", "wrong.png", "short.jpg"):
-            self.assertIn(f"{name}: cannot read its metadata", out)
+        self.assertIn(f"{name}: cannot read its metadata: ", out)
+        self.assertIn(diagnostic, out)
+
+    def test_each_truncated_or_malformed_image_has_its_own_diagnostic(self):
+        whole = png()
+        self.unreadable("exactly-before-iend.png", whole[:-12], "the PNG ends before IEND")
+        self.unreadable("mid-chunk.png", whole[:-9], "is cut short")
+        self.unreadable("wrong.png", b"not a png at all", "not a PNG")
+        bad_crc = png(chunk(b"tEXt", b"Comment\0made-up"))
+        at = bad_crc.index(b"tEXt") + 4 + len(b"Comment\0made-up")
+        self.unreadable("crc.png", bad_crc[:at] + b"\0\0\0\0" + bad_crc[at + 4:], "fails its checksum")
+        self.unreadable("no-ihdr.png", b"\x89PNG\r\n\x1a\n" + chunk(b"IEND", b""), "must start with IHDR")
+        self.unreadable("only-start.jpg", b"\xff\xd8", "no start of scan or end of image")
+        self.unreadable("short.jpg", b"\xff\xd8\xff\xfe\x00\x40abc", "is cut short")
+        self.unreadable("no-end.jpg", jpeg()[:-2], "does not end with an end of image")
+        self.unreadable("empty.webp", b"RIFF\0\0\0\0WEBP", "declared length is not the file's")
+        whole_webp = webp(b"XMP ", b"made-up")
+        self.unreadable("cut.webp", whole_webp[:-4], "declared length is not the file's")
+        padded = whole_webp + b"\0\0"
+        padded = padded[:4] + struct.pack("<I", len(padded) - 8) + padded[8:]
+        self.unreadable("trailing.webp", padded, "chunks do not fill the file")
+
+    def test_compressed_text_that_is_too_long_or_cut_short_is_not_half_read(self):
+        # A secret after the limit would pass if only the first 4 MiB were read.
+        long_text = b"x" * (4 * 1024 * 1024 + 10) + TOKEN.encode()
+        self.unreadable("big.png", png(chunk(b"zTXt", b"Comment\0\0" + zlib.compress(long_text))), "longer than")
+        short = zlib.compress(b"a made-up caption " * 50)[:-6]
+        self.unreadable("cut-z.png", png(chunk(b"zTXt", b"Comment\0\0" + short)), "cut short")
+        header = b"Comment\0\x01\0\0\0"
+        self.unreadable("cut-i.png", png(chunk(b"iTXt", header + short)), "cut short")
 
     def test_a_token_drawn_in_pixels_is_not_found(self):
         # This is the limit the docstring states: nothing here decodes the

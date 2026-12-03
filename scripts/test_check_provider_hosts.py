@@ -129,6 +129,27 @@ class CheckProviderHostsTest(unittest.TestCase):
         code, out = check(repo.root)
         self.assertEqual(code, 2, out)
 
+    def test_the_production_transport_in_a_test_fails_unless_allowed(self):
+        repo = Repository(self)
+        repo.add("mac/Tests/SomeTests/NewTests.swift", "let http = ProviderHTTP()\n")
+        repo.add("mac/Tests/LeverageHelperTests/UsageReadTests.swift", "let http = ProviderHTTP()\n")
+        code, out = check(repo.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("mac/Tests/SomeTests/NewTests.swift:1: the production provider transport", out)
+        self.assertNotIn("UsageReadTests", out)
+
+    def test_a_test_naming_a_host_must_route_its_transport_to_a_stand_in(self):
+        repo = Repository(self)
+        repo.add("mac/Tests/A/BadTests.swift", f'let u = "https://{HOST}/v1"\nlet s = URLSession(configuration: c)\n')
+        repo.add("mac/Tests/A/GoodTests.swift",
+                 f'let u = "https://{HOST}/v1"\nlet s = ProviderHTTP(executableURL: x, environment: [:], protocolClasses: [Stub.self])\n')
+        repo.add("mac/Tests/A/NamesOnlyTests.swift", f'let u = "https://{HOST}/v1"\n')
+        code, out = check(repo.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("mac/Tests/A/BadTests.swift: names a provider host", out)
+        self.assertNotIn("GoodTests", out)
+        self.assertNotIn("NamesOnlyTests", out)
+
     def test_the_repository_itself_passes(self):
         code, out = check(ROOT)
         self.assertEqual(code, 0, out)
