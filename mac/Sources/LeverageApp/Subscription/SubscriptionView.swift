@@ -32,7 +32,7 @@ struct SubscriptionContent: View {
             .frame(maxWidth: 640, alignment: .leading)
             .padding(.vertical, 4)
         }
-        .sheet(isPresented: Binding(get: { model.sheet != nil }, set: { if !$0 { model.dismiss() } })) {
+        .spotlightSheet(isPresented: Binding(get: { model.sheet != nil }, set: { if !$0 { model.dismiss() } })) {
             SubscriptionSheet(model: model, email: email)
         }
         .task { await model.loadOnOpen() }

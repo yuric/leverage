@@ -33,8 +33,7 @@ struct AgentFloorContent: View {
                 cards(snapshot)
             }
         }
-        .setupSheetOpen(roster.pendingRemoval != nil)
-        .confirmationDialog(
+        .spotlightConfirmationDialog(
             roster.pendingRemoval?.title ?? "", isPresented: removing, titleVisibility: .visible
         ) {
             Button(AgentsCopy.removeConfirm.text, role: .destructive) { Task { await roster.confirmRemoval() } }

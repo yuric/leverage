@@ -247,6 +247,24 @@ struct SetupAssistantRowsTests {
         #expect(rig.model.screen == .secondLogin, "pressing a disabled Continue goes nowhere")
     }
 
+    @Test("OB-12 an added provider's rendered tile still names its tool, and an added Gemini still says it does not review")
+    func addedTileKeepsItsLines() async throws {
+        let gemini = CredentialsList(
+            credentials: [Fixtures.credential(Fixtures.loginID, name: "Personal", provider: .gemini, position: 1)], asOfSeq: 11)
+        let rig = await AssistantRig.make(credentials: gemini, choice: .started)
+        #expect(rig.model.screen == .secondLogin)
+        let (window, host) = ProbeWindow.host(SetupAssistantScenes.view(rig.model, dark: false))
+        defer { window.close() }
+        #expect(await settle(host) { AXProbe.contains(SetupAssistantCopy.alreadyAdded.text, in: host) })
+        let tile = try #require(AXProbe.all(in: host).first {
+            AXProbe.text(of: $0).contains(SetupAssistantCopy.alreadyAdded.text) && AXProbe.role($0) == NSAccessibility.Role.button.rawValue
+        })
+        let text = AXProbe.text(of: tile)
+        #expect(text.contains(SetupAssistantCopy.runsIn.filled(["tool": ProviderNames.tool(.gemini)])), "\(text)")
+        #expect(text.contains(SetupAssistantCopy.geminiTileNote.text), "\(text)")
+        #expect(!AXProbe.isEnabled(tile), "an added provider still cannot be picked")
+    }
+
     @Test("OB-13 with a second provider added the rendered Continue is enabled and moves on to the agents")
     func secondLoginContinues() async throws {
         let rig = await AssistantRig.make(credentials: SetupFixtures.oneLogin, choice: .started)
