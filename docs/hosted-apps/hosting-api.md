@@ -981,6 +981,7 @@ app's answer, in its headers and in its `cookies` list.
 | A `GET` or `HEAD` page visit the app has not answered within 5 seconds | `503` with `Retry-After: 5`, the "Waking up" HTML page, which reloads itself (HA-17) |
 | Any other `GET` or `HEAD` not answered within 5 seconds | `503` with `Retry-After: 5`, no body |
 | Any other method not answered within 30 seconds | `503` with `Retry-After: 5`, no body |
+| An invoke Lambda throttles, as it does beyond the app's reserved concurrency while an instance wakes | The answer of the three rows above, at once: the app has not answered yet |
 | A request body over 4 MB, or an app's answer over 6 MB | `413` or `502` |
 | A static file over 4 MB, which the site unpacker never copies ([Static site caps](#static-site-caps)) | `502`, a plain page; no link to the bucket is ever given |
 | A static path with a segment that starts with `.` (`/.env`, `/.git/config`), or that is not a file of the site | `404`, a plain page |
