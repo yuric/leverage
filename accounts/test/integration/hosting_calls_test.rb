@@ -5,6 +5,7 @@ require_relative "../support/hosting_stub"
 # "Calls to the account service"; FR-182, FR-183).
 class HostingCallsTest < ActionDispatch::IntegrationTest
   include HostingStub
+  include StripeStub
 
   PASSWORD = "a synthetic hosted passphrase"
 
@@ -21,6 +22,11 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
   def hosting_token(session_token = native_token)
     session_token = native_token(session_token) if session_token.is_a?(User)
     HostingToken.mint(UserSession.find_by!(token_digest: Digest::SHA256.hexdigest(session_token))).token
+  end
+
+  def subscribe(user, plan, status: "active")
+    Subscription.create!(user: user, livemode: false, plan: plan, status: status, stripe_created_at: Time.current,
+      stripe_subscription_id: "sub_#{SecureRandom.hex(4)}", current_period_end: 1.month.from_now)
   end
 
   def error_code
@@ -115,14 +121,20 @@ class HostingCallsTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
-  test "the live apps limit follows the setting, defaulting to 1" do
+  test "the live apps limit is the hosted apps count of the account's plan features" do
     path = "/hosting/v1/accounts/#{@owner.id}/live-apps-limit"
     hosting_call("GET", path)
     assert_response :ok
-    assert_equal({ "account_id" => @owner.id, "live_apps_limit" => 1 }, response.parsed_body)
-    Setting.create!(id: "live_apps_per_account", value: 3)
+    assert_equal({ "account_id" => @owner.id, "live_apps_limit" => 1 }, response.parsed_body, "No subscription has one hosted app")
+    subscribe(@owner, "plus")
     hosting_call("GET", path)
-    assert_equal 3, response.parsed_body["live_apps_limit"]
+    assert_equal 1, response.parsed_body["live_apps_limit"]
+    PlanFeature.where(plan_key: "plus", feature: "hosted_apps").update_all(max_count: nil)
+    hosting_call("GET", path)
+    assert_equal 2_147_483_647, response.parsed_body["live_apps_limit"], "unlimited"
+    PlanFeature.where(plan_key: "plus", feature: "hosted_apps").update_all(enabled: false, max_count: 4)
+    hosting_call("GET", path)
+    assert_equal 0, response.parsed_body["live_apps_limit"], "off keeps its count and answers 0"
     hosting_call("GET", path, role: "leverage-hosting-router")
     assert_response :unauthorized
   end

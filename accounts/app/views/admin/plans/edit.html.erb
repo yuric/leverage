@@ -5,4 +5,13 @@
   <span aria-current="page"><%= @plan.name_in_database %></span>
 </nav>
 <h1>Edit <%= @plan.name_in_database %></h1>
+<section class="admin-panel plan-features-lines" aria-labelledby="plan-features-heading">
+  <h2 id="plan-features-heading">Features</h2>
+  <ul class="plan-lines">
+    <% @feature_lines.fetch(@plan.key).each do |line| %>
+      <li><%= line %></li>
+    <% end %>
+  </ul>
+  <p class="field-help">These lines come first on the plan card, before the lines below. Change them in <%= link_to "Settings", admin_settings_path %>.</p>
+</section>
 <%= render "form", plan: @plan, url: admin_plan_path(@plan), method: :patch %>

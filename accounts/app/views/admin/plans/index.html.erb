@@ -13,6 +13,7 @@
       <th scope="col" role="columnheader">Plan</th>
       <th scope="col" role="columnheader">Key</th>
       <th scope="col" role="columnheader">Price</th>
+      <th scope="col" role="columnheader">Includes</th>
       <th scope="col" role="columnheader">Status</th>
       <th scope="col" role="columnheader">Subscribers</th>
       <th scope="col" role="columnheader">Actions</th>
@@ -24,6 +25,13 @@
         <td class="account-name" role="cell"><%= plan.name %></td>
         <td role="cell"><code><%= plan.key %></code></td>
         <td class="tabular" role="cell"><%= plan.price_text %></td>
+        <td role="cell">
+          <ul class="plan-lines">
+            <% (@feature_lines.fetch(plan.key) + plan.includes.to_a).each do |line| %>
+              <li><%= line %></li>
+            <% end %>
+          </ul>
+        </td>
         <td role="cell"><%= plan.offered ? "Offered" : "Retired" %></td>
         <td class="tabular" role="cell"><%= number_with_delimiter(@subscribers.fetch(plan.key, 0)) %></td>
         <td role="cell"><%= link_to "Edit", edit_admin_plan_path(plan), class: "button", aria: { label: "Edit #{plan.name}" } %></td>
