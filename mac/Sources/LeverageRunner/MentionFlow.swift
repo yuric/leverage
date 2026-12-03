@@ -101,8 +101,9 @@ struct MentionFlow: Sendable {
         return Prepared(request: request, material: material, nonce: nonce)
     }
 
-    /// False when the answer holds nothing the runner can post. Once the
-    /// reply or its task is sent, the server's answer decides the attempt.
+    /// False when the answer holds nothing the runner can post, or the server
+    /// refused the reply. A refused task request still posts the reply. A send
+    /// that failed may have landed, so the server's deadline decides it.
     private func deliver(_ text: String, for mentionID: UUID, prepared: Prepared) async throws -> Bool {
         guard let output = MentionPrompt.parse(text, nonce: prepared.nonce, material: prepared.material,
                                                wantsTask: prepared.wantsTask) else { return false }
@@ -128,9 +129,10 @@ struct MentionFlow: Sendable {
         }
         let reply = MentionReplyRequest(attemptID: attemptID, text: output.text, mentions: output.mentions ?? [],
                                         newTaskID: taskID)
-        _ = try await context.command("reply_to_mention", key: key("reply", id: attemptID)) {
+        let sent = try await context.command("reply_to_mention", key: key("reply", id: attemptID)) {
             try await api.replyToMention(mentionID: mentionID, reply, key: $0)
         }
+        if case .refused = sent { return false }
         return true
     }
 

@@ -250,6 +250,48 @@ struct MentionFlowTests {
         }
     }
 
+    @Test("A refused reply ends the attempt at once; a reply whose send failed is left to the server")
+    func refusedReplyEndsTheAttempt() async throws {
+        for refused in [true, false] {
+            let harness = try Harness()
+            script(harness.api)
+            harness.api.script {
+                $0.replyToMention = { _, _, key in
+                    if refused {
+                        return .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value,
+                                        command: .replyToMention)
+                    }
+                    throw TransportError(code: .notFound, message: "the reply's answer was lost")
+                }
+            }
+            let driver = StandIn(response: validReply)
+            let runner = runner(harness, driver: driver, isolation: .verified)
+            harness.next([.init(kind: .mention, id: mentionID.contractString)], then: runner)
+            #expect(await runToEnd(runner) == 0)
+            #expect(harness.calls(.replyToMention).count == 1)
+            let failures = harness.calls(.failMention)
+            #expect(failures.count == (refused ? 1 : 0))
+            #expect(failures.first.map { $0.body?["attempt_id"] == .string(attemptID.contractString) } ?? !refused)
+        }
+    }
+
+    @Test("A refused task request still posts the reply and sends no failure")
+    func refusedTaskStillReplies() async throws {
+        let harness = try Harness()
+        script(harness.api, request: .init(projectID: nil))
+        harness.api.script {
+            $0.createTask = { _, key in
+                .refused(Refusal(code: .addTaskLimit, ruleID: nil, reason: nil), key: key.value, command: .addTask)
+            }
+        }
+        let driver = StandIn(response: validProposal)
+        let runner = runner(harness, driver: driver, isolation: .verified)
+        harness.next([.init(kind: .mention, id: mentionID.contractString)], then: runner)
+        #expect(await runToEnd(runner) == 0)
+        #expect(harness.calls(.replyToMention).count == 1)
+        #expect(harness.calls(.failMention).isEmpty)
+    }
+
     @Test("A failure report that cannot be sent or is refused leaves the loop running and stops no seat")
     func unsentFailureReports() async throws {
         let harness = try Harness()

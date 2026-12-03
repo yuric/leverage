@@ -477,6 +477,20 @@ Where two inventories chose differently, the decision names the conflict.
   call, and every later report with a spend above zero in that project
   was refused. Alternatives: a lower ceiling, or one set in workspace
   settings; or a total that saturates instead of refusing.
+- **DB-58** `[shape]` Awaiting the owner (question 44 in
+  `docs/IMPLEMENTATION.md`; pull request #203 is held until it is
+  answered). `mention.attempt_ended` gains the ending `failed` as
+  version 2, not in place: the public beta-3 build wrote version 1, and a
+  released version is never edited (README, Versioning). Version 1 stays
+  registered for the logs that hold it, and every golden trace moved to
+  version 2. The seat that holds the attempt writes `failed` through the
+  agent command `fail_mention`, only while the attempt is open; the
+  mention returns to waiting with `rearm_required` true, as after a
+  timeout. Cost stays on `report_mention_cost`, which may arrive after
+  the attempt ends. Once a server writes a `failed` ending, an earlier
+  beta cannot read that database's log. Alternatives: an optional ending
+  on `report_mention_cost`, which would give a spend report a second
+  meaning; or no new ending, leaving the 10-minute timer as the only end.
 
 ## State machine (SM)
 

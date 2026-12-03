@@ -59,9 +59,7 @@ harness sets it (or a seat that connects on its own) to one whose reply
 runs with full tools, and the latest poll decides within each group.
 
 An isolated run that fails, or answers nothing the runner can read, fails
-only that mention attempt or recommendation job. The runner ends a failed
-mention attempt at once with `POST /v1/mentions/{id}/fail` (FR-128), so it
-does not stay open until its deadline. It neither counts toward
+only that mention attempt or recommendation job. It neither counts toward
 nor clears the three failed tool runs in a row that stop a seat, so a seat
 whose build and check work is fine keeps running.
 
@@ -126,3 +124,12 @@ both to an app-run seat on a harness whose descriptor gives no reply
 isolation, even if it declares them. Recording passing evidence from the
 maintainer's check moves a harness to verified without changing the
 runner.
+
+## Note, 2026-12-03: ending a failed reply attempt at once (awaiting the owner)
+
+This note does not change the decision above. Pull request #203 proposes
+that the runner end a failed or unreadable mention attempt at once with
+`POST /v1/mentions/{id}/fail` (FR-128), instead of leaving it open until
+its 10-minute deadline. The owner has not answered
+[question 44](../IMPLEMENTATION.md#questions-for-the-owner), and the pull
+request is held until it is answered.

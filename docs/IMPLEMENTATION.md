@@ -2632,15 +2632,20 @@ skeleton's pull request description, as rule AR-004 asks.
     wording of this record.
 44. **A failed mention reply ends its attempt at once? (FR-128).** Asked
     "build the fix so a failed reply ends at once?"; not yet answered.
-    *Chosen meanwhile, and built:* when the run for an open attempt fails,
-    returns nothing the runner can post, or cannot be prepared from its
-    material, the seat calls the new `POST /v1/mentions/{id}/fail`
-    (`fail_mention`). The attempt ends `failed` at once in
-    `mention.attempt_ended` version 2, and the mention waits for Ask again
-    as after a timeout, so nothing retries on its own. A run stopped by a
-    limit or a sign-out is left to the helper's report. Cost stays a
-    separate call. *Alternative:* keep the 10-minute timeout as the only
-    end.
+    [Pull request #203](https://github.com/yuric/leverage/pull/203) builds
+    it and is held unmerged until the owner answers. In it, when the run
+    for an open attempt fails, returns nothing the runner can post, cannot
+    be prepared from its material, or its reply is refused, the seat calls
+    the new `POST /v1/mentions/{id}/fail` (`fail_mention`). The attempt ends
+    `failed` at once in `mention.attempt_ended` version 2, and the mention
+    waits for Ask again as after a timeout, so nothing retries on its own.
+    A run stopped by a limit or a sign-out is left to the helper's report.
+    A reply or task request whose send failed may have landed, so it is
+    left to the 10-minute deadline. A refused task request still posts its
+    reply. Cost stays a separate call. Shipping it is one-way: once a
+    database has written a `failed` ending, it cannot be rolled back to an
+    earlier beta, which does not read version 2 or that ending.
+    *Alternative:* keep the 10-minute timeout as the only end.
 
 ## Waiting for the owner
 
@@ -2664,6 +2669,7 @@ run is also listed here until the owner has read it.
 | Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). The Terms and Privacy pages name CRMountains LLC and `info@ageoflever.com`; the owner approved the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) text on 2026-12-03 (UTC), effective 2 December 2026. Confirm the address is monitored. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
+| [A failed mention reply ends at once (#203)](https://github.com/yuric/leverage/pull/203) | Held unmerged for [question 44](#questions-for-the-owner): whether the seat may end a failed reply attempt at once. Merging it is one-way for any database that then writes a `failed` ending. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
