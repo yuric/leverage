@@ -103,7 +103,7 @@ for test in "${tests[@]}"; do
   U exec -T api bin/rails leverage:verify_log
   if [ "$n" -eq 3 ]; then
     say "$test: recovery times"
-    U exec -T -e CEILING_SECONDS=900 -e OPEN=fail api bin/rails leverage:recovery_times
+    U exec -T -e DEFAULT_CEILING_SECONDS=900 -e OPEN=fail api bin/rails leverage:recovery_times
   fi
 
   U logs --no-color >"$folder/containers.log" 2>&1

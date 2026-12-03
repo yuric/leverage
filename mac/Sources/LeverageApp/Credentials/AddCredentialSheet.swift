@@ -1,3 +1,4 @@
+import AppKit
 import LeverageKit
 import SwiftUI
 
@@ -16,7 +17,8 @@ struct AddCredentialSheet: View {
         let model = box.model {
             AddCredentialModel(
                 api: context.owner, onAdded: finish, helper: context.runtime.helper,
-                planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() })
+                planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() },
+                tokenAdds: context.tokenAdds)
         }
         AddCredentialForm(
             model: model,
@@ -48,6 +50,8 @@ struct AddCredentialForm: View {
     var providerHint: String?
     /// Closes the pop-up and opens the Subscription page (FR-193).
     var seePlans: () -> Void = {}
+    /// Where Copy command writes: the general pasteboard, or a board of a test's own.
+    var pasteboard: NSPasteboard = .general
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -194,7 +198,7 @@ struct AddCredentialForm: View {
             if let ask = model.installAsk {
                 VStack(alignment: .leading, spacing: 8) {
                     aside(ask.text)
-                    CredentialInstallActions(model: model, ask: ask) {
+                    CredentialInstallActions(model: model, ask: ask, pasteboard: pasteboard) {
                         Task { await model.install() }
                     }
                     if let line = model.installFailure {
@@ -311,6 +315,7 @@ struct CheckMark: View {
 struct CredentialInstallActions: View {
     let model: AddCredentialModel
     let ask: AddCredentialModel.InstallAsk
+    var pasteboard: NSPasteboard = .general
     let install: () -> Void
     @State private var copied = false
     @State private var copyCount = 0
@@ -344,7 +349,7 @@ struct CredentialInstallActions: View {
                 }
                 if let manual = ask.manual {
                     Button(manual.copyLabel.text) {
-                        copied = manual.copy()
+                        copied = manual.copy(to: pasteboard)
                         guard copied else { return }
                         copyCount += 1
                         AccessibilityNotification.Announcement(CredentialsCopy.installCopied.text).post()

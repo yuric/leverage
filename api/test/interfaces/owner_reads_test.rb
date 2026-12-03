@@ -822,6 +822,17 @@ class OwnerReadsTest < CommittingTestCase
     assert_equal true, body["backup_late"]
   end
 
+  test "a one-off dump shows as the newest backup but does not clear a late daily backup (HB-4)" do
+    backup(scenario.database_now - 3 * 24 * 3600)
+    newest = scenario.database_now - 60
+    backup(newest, name: "leverage-20260101T000000000Z-once.dump")
+
+    body = assert_read("/v1/owner/health")
+
+    assert_in_delta newest.to_f, Time.iso8601(body["backup_last_ran_at"]).to_f, 0.01
+    assert_equal true, body["backup_late"]
+  end
+
   test "with no backup, the backup is late only once the workspace is more than an hour old (HB-4)" do
     body = assert_read("/v1/owner/health")
     assert_nil body["backup_last_ran_at"]

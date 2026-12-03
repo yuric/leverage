@@ -73,6 +73,11 @@ def select_revision():
         matched = {ref: oid for oid, ref in (line.split() for line in refs.splitlines())}
         commit = matched.get(f"refs/tags/{tag}^{{}}") or matched[f"refs/tags/{tag}"]
         previous = checkpoint(commit=commit, tag=tag, build_id=pending["build_id"], sha256=pending["sha256"])
+    if previous and "tag" not in previous:
+        # A checkpoint without a tag names no release: an earlier run stopped before
+        # allocating one, for example at the migration history check. It pins nothing.
+        local.unlink()
+        previous = {}
     commit = previous["commit"] if previous else main_revision()
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("Invalid in-flight source commit.")
@@ -265,6 +270,113 @@ def verify_entry_points(commit):
                 raise ValueError(f"The download controls on {host} differ from checked main.")
 
 
+def completion_record(tag, commit, info, state):
+    """The record deploy() left for this exact release and source, or None.
+
+    A finished run records the tag, the verified source commit, the release ID and the
+    digest of every asset it verified. A record counts only while the tag names that same
+    commit and the release still has that ID and exactly those assets. A stamped record
+    (with a source revision) must include the signed appcast, and a legacy one must not.
+    An older record without a source commit never counts.
+    """
+    assets = {a["name"]: (a.get("digest") or "").removeprefix("sha256:") for a in info["assets"]}
+    if len(assets) != len(info["assets"]):
+        return None
+    for file in sorted(Path(state).glob("*-complete.json")):
+        try:
+            record = json.loads(file.read_text())
+        except ValueError:
+            continue
+        if (isinstance(record, dict) and record.get("tag") == tag and record.get("source_commit") == commit
+                and record.get("release_id") == info.get("databaseId") and record.get("assets") == assets
+                and record.get("sha256") == assets.get(DMG)
+                and (record.get("source_revision") is None) == (APPCAST not in assets)):
+            return record
+    return None
+
+
+def last_verified_step(tag, commit, info, channel_status, state=None):
+    """Return None when a release is complete, or else the last step the evidence shows.
+
+    `info` is `gh release view --json assets,databaseId,isDraft,isPrerelease` for the tag,
+    or None. `channel_status` reads the release channel, only when a record matches. Rows
+    are read top to bottom; the first that applies decides:
+
+    | Release                     | Record (tag, commit, ID, assets) | Channel                   | Result              |
+    |-----------------------------|----------------------------------|---------------------------|---------------------|
+    | none                        | any                              | any                       | "none"              |
+    | asset set not final         | any                              | any                       | "tag created"       |
+    | draft, three base files     | any                              | any                       | "installer staged"  |
+    | draft, with appcast         | any                              | any                       | "appcast uploaded"  |
+    | published                   | none matches                     | any                       | "release published" |
+    | published                   | matches                          | build withdrawn           | stops (ValueError)  |
+    | published                   | matches                          | switch pending            | "release published" |
+    | published                   | matches                          | another build or none     | "release published" |
+    | published                   | matches                          | serves this build and tag | None: complete      |
+
+    An uploaded appcast is not reported as signed: its signature is verified only when the
+    run resumes. Every row but "complete" resumes the full verification.
+    """
+    state = STATE if state is None else state
+    if not info:
+        return "none"
+    assets = {a["name"]: a for a in info["assets"]}
+    if set(assets) not in (BASE_ASSETS, APPCAST_ASSETS) or len(assets) != len(info["assets"]) or any(
+            a.get("state", "uploaded") != "uploaded" or not a.get("digest") for a in assets.values()):
+        return "tag created"
+    if info["isDraft"]:
+        return "appcast uploaded" if APPCAST in assets else "installer staged"
+    record = completion_record(tag, commit, info, state)
+    if record is None:
+        return "release published"
+    channel = stop_if_withdrawn(tag, channel_status, record["build_id"])
+    return None if serves(channel, record["build_id"], tag, record["sha256"]) else "release published"
+
+
+class Withdrawn(ValueError):
+    """The selected release's build was withdrawn from the release channel."""
+
+    def __init__(self, message, pending):
+        super().__init__(message)
+        self.pending = pending
+
+
+def stop_if_withdrawn(tag, channel_status, build=None):
+    """Read the release channel; stop if it has withdrawn this build or any build of this tag.
+
+    The tag finds a withdrawal before the build is known, for example when the withdrawn
+    installer was taken off the release. Returns the status.
+    """
+    channel = channel_status()
+    if channel["builds"].get(build) == "withdrawn" or any(
+            channel["builds"].get(key) == "withdrawn" for key, named in channel["tags"].items() if named == tag):
+        raise Withdrawn(f"Release {tag} was withdrawn from the release channel. "
+                        "Release a newer main commit instead.", pending=bool(channel["pending"]))
+    return channel
+
+
+def serves(channel, build, tag, digest):
+    """The channel serves exactly this build, tag and digest, with no switch pending."""
+    active = channel["active"] or {}
+    return not channel["pending"] and (active.get("id"), active.get("tag"), active.get("sha256")) == (build, tag, digest)
+
+
+def archive_checkpoint(commit, tag):
+    """Move the in-flight checkpoint of a withdrawn release aside, so the next run selects main."""
+    file = STATE / "in-flight.json"
+    if not file.exists():
+        return
+    current = json.loads(file.read_text())
+    if current.get("commit") != commit or current.get("tag") != tag:
+        return
+    target = STATE / f"in-flight-withdrawn-{tag}.json"
+    number = 1
+    while target.exists():
+        number += 1
+        target = STATE / f"in-flight-withdrawn-{tag}-{number}.json"
+    file.replace(target)
+
+
 def deploy(commit):
     # Run from the reviewed release checkout, including its staging and rehearsal tools.
     require_main(commit)
@@ -274,6 +386,9 @@ def deploy(commit):
     if not match:
         raise ValueError("Missing Leverage release version.")
     version = match[1]
+    # The whole first-parent history, not only the last push: an out-of-order migration
+    # that a later green push hid must never ship.
+    run(sys.executable, "-I", "scripts/check_migration_versions.py", "--history", commit)
     tag, create = choose_tag(version, commit, output("git", "ls-remote", "--tags", REMOTE, f"v{version}-beta.*"))
     checkpoint(commit=commit, tag=tag)
     if create:
@@ -283,13 +398,34 @@ def deploy(commit):
     run(*channel, "init")
     # GitHub's get-by-tag helper includes private drafts visible to the operator.
     # Stage understands a partially uploaded draft and never replaces rehearsed bytes.
-    release = subprocess.run(["gh", "release", "view", tag, "-R", REPO, "--json", "assets,isDraft,isPrerelease"],
+    release = subprocess.run(["gh", "release", "view", tag, "-R", REPO, "--json", "assets,databaseId,isDraft,isPrerelease"],
                              capture_output=True, text=True)
     if release.returncode and "release not found" not in release.stderr.lower():
         raise ValueError(release.stderr.strip() or "Cannot read the GitHub release.")
     info = json.loads(release.stdout) if release.returncode == 0 else None
     if info and not info["isPrerelease"]:
         raise ValueError("Refusing to change a stable release from the beta channel.")
+    try:
+        resume(tag, version, commit, info, channel)
+    except Withdrawn as withdrawn:
+        # Every withdrawal stop, whatever the step, frees the next run unless a switch is pending.
+        if not withdrawn.pending:
+            archive_checkpoint(commit, tag)
+        raise
+
+
+def resume(tag, version, commit, info, channel):
+    def status():
+        return json.loads(output(*channel, "status"))
+
+    step = last_verified_step(tag, commit, info, status)
+    if step is None:
+        print(f"release {tag} is complete", flush=True)
+        return
+    print(f"release {tag} is not complete; last verified step: {step}", flush=True)
+    # Before anything is staged or required of the release: a withdrawn release may have
+    # lost its installer, or the whole release, and must free the next run.
+    stop_if_withdrawn(tag, status)
     names = {asset["name"] for asset in info["assets"]} if info else set()
     if names not in (BASE_ASSETS, APPCAST_ASSETS):
         if info and not info["isDraft"]:
@@ -303,6 +439,12 @@ def deploy(commit):
         validate_build(data, version, tag, commit, file)
         build, digest = data["id"], data["sha256"]
         checkpoint(commit=commit, tag=tag, build_id=build, sha256=digest)
+        # Before registering the candidate: a run interrupted after promotion, with no
+        # completion record, may meet a build the channel has since withdrawn.
+        stop_if_withdrawn(tag, status, build)
+        # Every staged file the release must keep, legacy or stamped, by digest.
+        base_hashes = {DMG: digest, "build.json": hashlib.sha256((folder / "build.json").read_bytes()).hexdigest(),
+                       "SHA256SUMS": hashlib.sha256(f"{digest}  {DMG}\n".encode()).hexdigest()}
         revision = source_revision(file, commit)
         selection = ["--build-id", build, "--tag", tag, "--sha256", digest]
         candidate_revision = ["--source-revision", str(revision)] if revision is not None else []
@@ -318,9 +460,8 @@ def deploy(commit):
         if revision is None:
             if {asset["name"] for asset in final["assets"]} != BASE_ASSETS:
                 raise ValueError("Unexpected or incomplete legacy release assets.")
+            release_assets(final["databaseId"], tag, base_hashes)
         else:
-            base_hashes = {DMG: digest, "build.json": hashlib.sha256((folder / "build.json").read_bytes()).hexdigest(),
-                           "SHA256SUMS": hashlib.sha256(f"{digest}  {DMG}\n".encode()).hexdigest()}
             signed_assets = stage_appcast(tag, version, commit, revision, file, build, digest,
                                           final["databaseId"], base_hashes)
         if final["isDraft"]:
@@ -341,6 +482,21 @@ def deploy(commit):
                 or public.get("sha256") != digest or set(public.get("urls", [])) != urls or not public.get("verified_at")):
             raise ValueError("CAIO did not verify all three public downloads.")
         (STATE / f"{build}-public.json").write_text(json.dumps(public, indent=2) + "\n")
+        # The last read must still be exactly what was verified: every asset, by ID and
+        # digest, including the appcast whose signature stage_appcast verified. A legacy
+        # release keeps its three staged files with the digests downloaded and rehearsed.
+        draft, verified = release_assets(final["databaseId"], tag, {})
+        if draft or (verified != signed_assets if revision is not None else
+                     {name: checksum for name, (_, checksum) in verified.items()} != base_hashes):
+            raise ValueError("The published release differs from the verified assets; no completion recorded.")
+        # As the rerun's completion test: a withdrawal may have reserved the switch while the
+        # public downloads still served this build.
+        if not serves(stop_if_withdrawn(tag, status, build), build, tag, digest):
+            raise ValueError("The release channel does not serve the verified build with no switch pending; "
+                             "no completion recorded.")
+        record = dict(tag=tag, source_commit=commit, build_id=build, sha256=digest, release_id=final["databaseId"],
+                      source_revision=revision, assets={name: checksum for name, (_, checksum) in verified.items()})
+        (STATE / f"{build}-complete.json").write_text(json.dumps(record, indent=2) + "\n")
         print(f"Production verified on CAIO: {tag} {commit} SHA-256 {digest}")
 
 
@@ -366,7 +522,8 @@ def start():
                 if (STATE / "in-flight.json").exists() or newest == commit:
                     raise
                 commit = newest
-        checkpoint(commit=commit)
+        # deploy() saves the first checkpoint, with the tag, only after the migration
+        # history passes: a rejected commit must never pin the next run.
         checkout = STATE / commit
         if not checkout.exists():
             run("git", "fetch", "--no-tags", REMOTE, commit)
@@ -374,7 +531,7 @@ def start():
         if output("git", "-C", checkout, "rev-parse", "HEAD") != commit or output("git", "-C", checkout, "status", "--porcelain"):
             raise ValueError(f"Inspect the altered release checkout: {checkout}")
         subprocess.run([sys.executable, "-I", "scripts/deploy_mac_beta.py", "--checked", commit], cwd=checkout, check=True)
-        (STATE / "in-flight.json").unlink()
+        (STATE / "in-flight.json").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

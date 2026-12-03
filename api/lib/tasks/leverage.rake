@@ -37,28 +37,33 @@ namespace :leverage do
   # every recovery time of every workspace, or of the one WORKSPACE_ID
   # names, as Leverage::Reads::RecoveryTimes computes it from the log. The
   # bar is CEILING_SECONDS when that is set, else the workspace's recovery
-  # time ceiling, else none. With a bar, each interval is printed beside it
+  # time ceiling, else DEFAULT_CEILING_SECONDS when that is set (the
+  # end-to-end scripts name the PRD's 900 s there, for a workspace whose
+  # owner has entered no ceiling), else none. With a bar, each interval is printed beside it
   # and the task exits 1 when a closed one is longer; with none, it says so
   # and compares nothing. OPEN=fail also exits 1 when one is still open. A
   # start whose task was done or cancelled first is "not recovered" and has
   # no length to compare. Ids and times only: no content, no secret.
   #
   #   bin/rails leverage:recovery_times
-  #   CEILING_SECONDS=900 OPEN=fail bin/rails leverage:recovery_times
+  #   DEFAULT_CEILING_SECONDS=900 OPEN=fail bin/rails leverage:recovery_times
   desc "Print every recovery time, against the ceiling when one is set"
   task recovery_times: :environment do
     id = ENV["WORKSPACE_ID"].presence
     abort "recovery_times: no such workspace #{id}" if id && !Workspace.exists?(id: id)
     given = ENV["CEILING_SECONDS"].presence
     given = Integer(given, 10) if given
+    default = ENV["DEFAULT_CEILING_SECONDS"].presence
+    default = Integer(default, 10) if default
     open_fails = ENV["OPEN"] == "fail"
 
     failed = false
     scope = id ? Workspace.where(id: id) : Workspace.order(:created_at, :id)
     scope.pluck(:id, :recovery_time_ceiling_seconds).each do |workspace_id, ceiling|
-      bar = given || ceiling
+      bar = given || ceiling || default
       list = Leverage::Reads::RecoveryTimes.call(workspace_id)
-      against = bar ? "bar #{bar} s#{" (CEILING_SECONDS)" if given}" : "no recovery time ceiling is set, so nothing is compared"
+      from = if given then " (CEILING_SECONDS)" elsif ceiling.nil? && default then " (default)" end
+      against = bar ? "bar #{bar} s#{from}" : "no recovery time ceiling is set, so nothing is compared"
       puts "recovery_times: workspace #{workspace_id}: #{list.size} recovery times; #{against}"
       list.each do |item|
         seconds = item.fetch("seconds")
