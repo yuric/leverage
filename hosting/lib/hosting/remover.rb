@@ -26,10 +26,7 @@ module Hosting
       return app if app.nil? || app["state"] == "removed"
       app = @store.update_app(app_id, set: { "state" => "removing" }) unless app["state"] == "removing"
       @store.update_name(app["name"], set: { "state" => "removed", "shared" => false })
-      @deps.functions.delete_function(Deployer.function_name(app_id))
-      AppDatabase.new(@deps.database).drop!(app_id) if app["stack"] == "web_app"
-      @deps.registry.delete_repository(app_id)
-      @deps.sites.delete_prefix("sites/#{app_id}/")
+      clear(app)
       @store.delete_figures(app_id)
       begin
         app = @store.update_app(app_id, set: { "state" => "removed", "shared" => false, "removed_at" => Time3339.format(@deps.now) },
@@ -40,6 +37,19 @@ module Hosting
         app = @store.app(app_id)
       end
       app
+    end
+
+    # What an app holds outside the records: its function (with its
+    # versions and reserved concurrency), its database and login, its
+    # repository and its site files. Each delete is safe to repeat, and
+    # each runs whatever the app's state, so a deploy that made one of them
+    # after the removal's own pass can clear it (Deployer#finish_removal!).
+    def clear(app)
+      app_id = app["app_id"]
+      @deps.functions.delete_function(Deployer.function_name(app_id))
+      AppDatabase.new(@deps.database).drop!(app_id) if app["stack"] == "web_app"
+      @deps.registry.delete_repository(app_id)
+      @deps.sites.delete_prefix("sites/#{app_id}/")
     end
 
     # Waive of a started deploy. Returns {scope: "app"} when the whole app

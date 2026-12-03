@@ -215,10 +215,15 @@ monotonic clock from the statement's first request, with each request's
 own time counted, and every Data API caller has it (the deploy worker's
 database step, a removal or account teardown, the hourly figures) except
 the minute's database guard, which waits for none. A removal or teardown
-that begins while a deploy waits in its database step finds no login or
-database made again after its drop: the deploy asks before each `CREATE`
-and once more at the step's end, and drops what it made if the app is
-being removed.
+that begins while a deploy is inside a step leaves nothing behind: the
+database step asks before each `CREATE` and once more at its end, and
+drops what it made if the app is being removed; and every run of the
+deploy worker ends by finishing a removal that has begun, deleting the
+function, database and login, repository and site files and completing
+the removal's or the account teardown's own steps. A removal that failed
+because the deploy was making something at that moment is finished this
+way; if finishing fails, Lambda's two retries of the deploy worker run it
+again, as its own two retries do for the teardown worker.
 
 | Wait | Where | Value | Governed by | Measured |
 | --- | --- | --- | --- | --- |

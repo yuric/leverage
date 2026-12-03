@@ -37,9 +37,27 @@ module Hosting
       "app-#{app_id}"
     end
 
+    # A removal or account teardown (HA-24) can begin while this deploy
+    # waits inside a step, after the step's fence passed: the removal's own
+    # pass may then run before the step makes the function, the site files
+    # or the database, or fail on them while they are being made (a login
+    # that owns a database cannot be dropped). So every run, a retry of a
+    # finished deploy included, ends by finishing the removal itself if one
+    # has begun (finish_removal!). The removal marks the app before its
+    # deletes, and this check follows the deploy's last write, so either
+    # the removal's deletes see what the deploy made or this check sees the
+    # removal. If finishing fails, the run raises, and Lambda's two retries
+    # of the deploy worker (DeployRetries in service.yaml) run it again.
     def run(deploy_id)
       @deploy = @store.deploy(deploy_id) or return nil
-      return @deploy if %w[succeeded failed].include?(@deploy["state"])
+      result = %w[succeeded failed].include?(@deploy["state"]) ? @deploy : run_steps(deploy_id)
+      finish_removal!
+      result
+    end
+
+    private
+
+    def run_steps(deploy_id)
       @grant = @store.grant(@deploy["grant_id"])
       @step = nil
       bound!
@@ -59,7 +77,25 @@ module Hosting
       fail_deploy(STEP_FAILURES.fetch(@step, "internal"), "the #{@step || "deploy"} step failed")
     end
 
-    private
+    # The rest of a removal or teardown that began during the deploy: what
+    # the app holds (Remover#clear), then the removal's own steps if it has
+    # not ended, and the account's if it is being torn down. The deploy
+    # worker runs with the teardown worker's role, and every step is safe
+    # to repeat, also alongside the teardown worker's own run.
+    def finish_removal!
+      return unless being_removed?
+      app = @store.app(app_id)
+      remover = Remover.new(@deps)
+      remover.clear(app)
+      if @store.account(@deploy["account_id"])["state"] == "tearing_down"
+        Teardown.new(@deps).run(@deploy["account_id"])
+      elsif app["state"] == "removing"
+        remover.run(app_id)
+      end
+    rescue StandardError => e
+      @deps.log.call({ "event" => "deploy_removal_unfinished", "deploy_id" => @deploy["deploy_id"], "error" => e.class.name })
+      raise
+    end
 
     def steps
       if @manifest["stack"] == "static_site"

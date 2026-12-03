@@ -275,12 +275,22 @@ class DeployerTest < Minitest::Test
   end
 
   # HA-24: a removal or an account teardown that runs while the deploy
-  # worker waits inside its database step (for a resuming cluster, or
-  # between two statements) must not leave a database or login that
-  # nothing will ever remove: the teardown marks the app removed and never
-  # comes back to it. The deploy refuses to make one once the app is being
-  # removed, and drops whatever it made before it saw that.
-  def test_a_teardown_during_the_database_step_leaves_no_database_or_login
+  # worker is inside a step, after that step's fence passed, must leave
+  # nothing that nothing will ever remove: the removal marks the app and
+  # never comes back to it. What a deploy makes (Deployer): the login and
+  # the database (database step), the function with its version and
+  # reserved concurrency (function step, web app), the site files (function
+  # step, static site), and the name entry with its edge key and the app
+  # record's live fields (switch). The teardown wins at each moment one of
+  # them is being made, and afterwards every one is gone and the removal
+  # has ended.
+  #
+  # The mirror cases: a removal that fails because the deploy is making
+  # something at that moment (a login that owns a database cannot be
+  # dropped; a function being changed cannot be deleted) is not retried
+  # here, as if Lambda's retries of the teardown worker ran out: the
+  # deploy, which sees the removal at its end, finishes it.
+  def test_a_teardown_during_any_step_leaves_nothing_behind
     teardowns = {
       "account teardown" => lambda do |w, _app_id|
         w.admin_call("POST", "/admin/v1/accounts/#{World::ACCOUNT}/teardown", {}, role: World::WORKER_ROLE)
@@ -291,53 +301,117 @@ class DeployerTest < Minitest::Test
         w.run_teardown_worker
       end
     }
-    # When the teardown runs: in the resume wait of the step's first
-    # statement or of either CREATE (after the deploy asked whether the app
-    # is still wanted), or right after the deploy made the login, or right
-    # after it made the database.
+    web = World::WEB_APP
+    static = { "stack" => "static_site" }
+    database = lambda do |resume_on: nil, after: nil, drop_role_fails: false|
+      lambda do |w, app_id, teardown|
+        fake = w.database
+        login = "app_#{app_id}"
+        failed_once = false
+        fake.define_singleton_method(:execute) do |sql|
+          # The deploy's CREATE DATABASE lands between the removal's two drops.
+          if drop_role_fails && !failed_once && sql == "DROP ROLE IF EXISTS #{login}"
+            failed_once = true
+            databases[login] = true
+          end
+          result = Fakes::Database.instance_method(:execute).bind_call(self, sql)
+          teardown.call if after&.match?(sql)
+          result
+        end
+        w.deps.database = Hosting::AwsAdapters::DataApi.new(
+          client: ResumingClient.new(fake, resume_on: resume_on), cluster_arn: "arn:cluster", secret_arn: "arn:secret",
+          clock: -> { w.time.to_f }, sleeper: lambda { |seconds|
+            w.time += seconds
+            teardown.call
+          }
+        )
+      end
+    end
+    # Runs the teardown when the named method of a fake is called, before it.
+    before = lambda do |object, method, only: ->(*) { true }|
+      lambda do |w, _app_id, teardown|
+        target = object.call(w)
+        original = target.method(method)
+        target.define_singleton_method(method) do |*args, **options|
+          teardown.call if only.call(*args, **options)
+          original.call(*args, **options)
+        end
+      end
+    end
+    functions = ->(w) { w.functions }
+    going_live = ->(_name, set: {}, **) { set["state"] == "live" }
     moments = {
-      "resume wait" => [/\ASELECT 1 FROM pg_roles/, nil],
-      "resume wait of CREATE ROLE" => [/\ACREATE ROLE/, nil],
-      "resume wait of CREATE DATABASE" => [/\ACREATE DATABASE/, nil],
-      "after CREATE ROLE" => [nil, /\ACREATE ROLE/],
-      "after CREATE DATABASE" => [nil, /\ACREATE DATABASE/]
+      "database: resume wait of the first statement" => [web, database.call(resume_on: /\ASELECT 1 FROM pg_roles/)],
+      "database: resume wait of CREATE ROLE" => [web, database.call(resume_on: /\ACREATE ROLE/)],
+      "database: resume wait of CREATE DATABASE" => [web, database.call(resume_on: /\ACREATE DATABASE/)],
+      "database: after CREATE ROLE" => [web, database.call(after: /\ACREATE ROLE/)],
+      "database: after CREATE DATABASE" => [web, database.call(after: /\ACREATE DATABASE/)],
+      "function: while it is being made" => [web, before.call(functions, :publish)],
+      "function: before its reserved concurrency" => [web, before.call(functions, :reserve_concurrency)],
+      "migrate" => [web, before.call(functions, :invoke, only: ->(name, *, **) { name.start_with?("app-") })],
+      "switch: web app" => [web, before.call(->(w) { w.store }, :update_name, only: going_live)],
+      # Once the unpacker has read the image (the removal deletes the
+      # repository), as it writes the files.
+      "site files: while they are written" => [static, before.call(->(w) { w.sites }, :put)],
+      "switch: static site" => [static, before.call(->(w) { w.store }, :update_name, only: going_live)],
+      "receipt" => [web, before.call(->(w) { w.signer }, :sign)],
+      "mirror: the removal cannot drop the login, which owns the new database" =>
+        [web, database.call(after: /\ACREATE ROLE/, drop_role_fails: true)],
+      "mirror: the removal cannot delete the function while it is changed" =>
+        [web, lambda do |w, _app_id, teardown|
+          original_publish = w.functions.method(:publish)
+          original_delete = w.functions.method(:delete_function)
+          busy = false
+          w.functions.define_singleton_method(:delete_function) do |name|
+            raise "made-up ResourceConflictException: an update is in progress" if busy
+            original_delete.call(name)
+          end
+          w.functions.define_singleton_method(:publish) do |config|
+            busy = true
+            teardown.call
+            version = original_publish.call(config)
+            busy = false
+            version
+          end
+        end]
     }
     teardowns.each do |kind, teardown|
-      moments.each do |moment, (resume_on, after)|
+      moments.each do |moment, (manifest, install)|
         label = "#{kind}, #{moment}"
         @w = World.new
-        _, grant = @w.grant
+        _, grant = @w.grant(manifest: manifest)
         app_id = grant["app"]["app_id"]
+        name = grant["app"]["name"]
         world = @w
         ran = false
+        removal_failed = nil
         run_teardown = lambda do
           next if ran
           ran = true
-          teardown.call(world, app_id)
-          assert_equal "removed", world.store.app(app_id)["state"], "#{label}: the teardown finished first"
-        end
-        fake = @w.database
-        if after
-          fake.define_singleton_method(:execute) do |sql|
-            result = Fakes::Database.instance_method(:execute).bind_call(self, sql)
-            run_teardown.call if after.match?(sql)
-            result
+          begin
+            teardown.call(world, app_id)
+          rescue StandardError => e
+            removal_failed = e # the teardown worker's invocation failed, and is not retried here
           end
         end
-        @w.deps.database = Hosting::AwsAdapters::DataApi.new(
-          client: ResumingClient.new(fake, resume_on: resume_on), cluster_arn: "arn:cluster", secret_arn: "arn:secret",
-          clock: -> { world.time.to_f }, sleeper: lambda { |seconds|
-            world.time += seconds
-            run_teardown.call
-          }
-        )
-        deploy = run_deploy(grant)
+        install.call(@w, app_id, run_teardown)
+        @w.registry.push(app_id, World::DIGEST, files: { "index.html" => "<h1>hi</h1>" })
+        _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+        Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+        deploy = @w.store.deploy(started["deploy_id"])
+
         assert ran, "#{label}: the teardown ran"
-        assert_equal "failed", deploy["state"], label
-        assert_includes %w[account_deleted app_removed], deploy.dig("failure", "code"), label
-        assert_empty fake.roles, "#{label}: no login left"
-        assert_empty fake.databases, "#{label}: no database left"
-        refute @w.journal.any? { |entry| entry.first == :publish }, "#{label}: no function"
+        assert_equal moment.start_with?("mirror"), !removal_failed.nil?, "#{label}: #{removal_failed.inspect}"
+        assert_equal "failed", deploy["state"], label unless moment == "receipt"
+        assert_equal "removed", @w.store.app(app_id)["state"], "#{label}: the removal ended"
+        assert_equal "torn_down", @w.store.account(World::ACCOUNT)["state"], label if kind == "account teardown"
+        assert_empty @w.database.roles, "#{label}: no login"
+        assert_empty @w.database.databases, "#{label}: no database"
+        assert_nil @w.functions.functions["app-#{app_id}"], "#{label}: no function"
+        assert_nil @w.registry.repositories[app_id], "#{label}: no repository"
+        assert_empty @w.sites.objects.keys.grep(%r{\Asites/#{app_id}/}), "#{label}: no site files"
+        assert_equal "removed", @w.store.name(name)["state"], "#{label}: the name is retired"
+        refute @w.edge.entries.key?(name), "#{label}: nothing at the edge"
       end
     end
   end

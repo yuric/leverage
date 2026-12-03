@@ -6,6 +6,7 @@
   attached whenever the network is set up, and refuses a network with one
   apps subnet.
 - Hosted apps: an app removed, or an account deleted, while a deploy of
-  it waits for the database no longer has its database and login made
-  again afterwards. A deploy's health check no longer passes on an answer
-  that arrives after its two minutes.
+  it is running no longer leaves its database, login, function or site
+  files behind, and the removal is finished even if it failed meanwhile.
+  A deploy's health check no longer passes on an answer that arrives
+  after its two minutes.
