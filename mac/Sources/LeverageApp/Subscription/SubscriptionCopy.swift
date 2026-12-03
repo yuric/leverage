@@ -215,22 +215,21 @@ enum SubscriptionCopy: OwnerFacingCopy {
         money(cents: cents, currency: "usd", clock: clock)
     }
 
-    /// Currencies Stripe bills without minor units. This mirrors
-    /// `Plan::ZERO_DECIMAL` in the account service, and a test pins the two.
+    /// Currencies whose Stripe API amounts have no minor unit (docs.stripe.com/currencies,
+    /// "Zero-decimal currencies"). ISK and UGX are not here: the API takes them
+    /// as two-decimal values (5 ISK is 500), and every other currency is
+    /// two-decimal. `Plan::ZERO_DECIMAL` in the account service also lists UGX.
     static let zeroDecimalCurrencies: Set<String> = [
-        "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf",
+        "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "vnd", "vuv", "xaf", "xof", "xpf",
     ]
 
-    /// Currencies Stripe bills in thousandths.
-    private static let threeDecimalCurrencies: Set<String> = ["bhd", "jod", "kwd", "omr", "tnd"]
-
-    /// An amount in the minor unit of a lowercase ISO currency, as Stripe
-    /// bills it: 1500 is "¥1,500" in yen, "$15.00" in dollars and 1.500 in
-    /// Kuwaiti dinars. The scale is Stripe's, not the locale's display digits
-    /// (Foundation shows krona without decimals, yet Stripe bills 5 ISK as 500).
+    /// An amount in the minor unit of a lowercase ISO currency, as Stripe's
+    /// API carries it: 1500 is "¥1,500" in yen and "$15.00" in dollars. The
+    /// scale is Stripe's, not the locale's display digits (Foundation shows
+    /// krona without decimals, yet Stripe bills 5 ISK as 500).
     static func money(cents: Int, currency: String, clock: SubscriptionClock) -> String {
         let code = currency.lowercased()
-        let exponent = zeroDecimalCurrencies.contains(code) ? 0 : threeDecimalCurrencies.contains(code) ? -3 : -2
+        let exponent = zeroDecimalCurrencies.contains(code) ? 0 : -2
         let major = Decimal(sign: cents < 0 ? .minus : .plus, exponent: exponent, significand: Decimal(cents.magnitude))
         return major.formatted(.currency(code: code.uppercased()).locale(clock.locale))
     }
