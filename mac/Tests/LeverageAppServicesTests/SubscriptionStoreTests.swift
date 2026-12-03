@@ -104,12 +104,39 @@ struct SubscriptionStoreTests {
 
     // MARK: the plan list
 
-    static let planList = [
-        SubscriptionPlanDetails(
-            key: "pro", name: "Pro", amountCents: 10_000, includes: ["Everything in Leverage"],
-            support: "Private email support"),
-        SubscriptionPlanDetails(key: "old", name: "Old", amountCents: 750, offered: false),
-    ]
+    static let planList = SubscriptionPlanList(
+        plans: [
+            SubscriptionPlanDetails(
+                key: "pro", name: "Pro", amountCents: 10_000, includes: ["Everything in Leverage"],
+                support: "Private email support",
+                features: PlanFeatureSettings([
+                    .agents: PlanFeatureSetting(enabled: true, limit: nil),
+                    .analytics: PlanFeatureSetting(enabled: false),
+                ]),
+                featureLines: ["Unlimited agents"]),
+            SubscriptionPlanDetails(key: "old", name: "Old", amountCents: 750, offered: false),
+        ],
+        features: [
+            PlanFeatureInfo(key: "agents", name: "Agents", counted: true),
+            PlanFeatureInfo(key: "analytics", name: "Analytics", counted: false),
+        ],
+        noSubscription: NoSubscriptionFeatures(
+            features: PlanFeatureSettings([.agents: PlanFeatureSetting(enabled: true, limit: 3)]),
+            featureLines: ["Up to 3 agents"]))
+
+    @Test("a plan list kept before plan features still reads, with no features and no No subscription")
+    func plansKeptBeforeFeatures() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription-plans")
+        let old = #"{"plans":[{"amount_cents":2000,"currency":"usd","includes":["Everything in Leverage"],"#
+            + #""interval":"month","key":"plus","name":"Plus","offered":true,"support":"Email"}]}"#
+        try Data(old.utf8).write(to: folder.path(SubscriptionPlansStore.fileName))
+        let list = try #require(SubscriptionPlansStore(folder: folder.url).load())
+        #expect(list.plans.map(\.key) == ["plus"])
+        #expect(list.plans[0].includes == ["Everything in Leverage"])
+        #expect(list.plans[0].features.settings.isEmpty)
+        #expect(list.features.isEmpty)
+        #expect(list.noSubscription == nil)
+    }
 
     @Test("the plan list is kept in subscription-plans.json, mode 0600, and a new store reads it back")
     func plansRoundTrip() throws {
@@ -117,6 +144,9 @@ struct SubscriptionStoreTests {
         #expect(SubscriptionPlansStore(folder: folder.url).load() == nil)
         try SubscriptionPlansStore(folder: folder.url).save(Self.planList)
         #expect(SubscriptionPlansStore(folder: folder.url).load() == Self.planList)
+        let written = try Data(contentsOf: folder.path("subscription-plans.json"))
+        let object = try #require(JSONSerialization.jsonObject(with: written) as? [String: Any])
+        #expect(object["no_subscription"] != nil && object["features"] != nil)
         let path = folder.path("subscription-plans.json").path
         #expect(SubscriptionPlansStore.fileName == "subscription-plans.json")
         let mode = try #require(FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int)

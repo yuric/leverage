@@ -81,6 +81,9 @@ final class AddCredentialModel {
     /// The one line a failed try leaves, shown with Retry.
     private(set) var failure: String?
     private(set) var isWorking = false
+    /// Why Add token refused one more API token: the plan's count is
+    /// reached (FR-193). The pop-up shows it with See plans.
+    private(set) var planRefusal: String?
 
     @ObservationIgnored private let api: any OwnerAPI
     @ObservationIgnored private let helper: any HelperSupervising
@@ -98,6 +101,9 @@ final class AddCredentialModel {
     @ObservationIgnored private let tables: ProviderTables
     @ObservationIgnored private let locale: Locale
     @ObservationIgnored private let catalogModels: @Sendable (Provider) -> [CatalogTokenModel]
+    /// Reads the plans and the subscription again and answers what the plan
+    /// allows; nothing is limited where no check is given.
+    @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements
 
     /// The ceiling Add offers (ADR 0024 item 17).
     static let offeredCeiling: Decimal = 2
@@ -108,9 +114,11 @@ final class AddCredentialModel {
         locale: Locale = .current,
         tokenModels: @escaping @Sendable (Provider) -> [CatalogTokenModel] = {
             ModelCatalog.tokenEntry(for: $0)?.models ?? []
-        }
+        },
+        planCheck: @escaping @MainActor () async -> PlanEntitlements = { .unlimited }
     ) {
         self.api = api
+        self.planCheck = planCheck
         self.tables = tables
         self.locale = locale
         self.catalogModels = tokenModels
@@ -152,6 +160,7 @@ final class AddCredentialModel {
               let selected = providers.first(where: { $0.provider == choice }), !selected.isAdded else { return }
         selection = selected
         failure = nil
+        planRefusal = nil
         resetChecks()
         offerTokenModels()
         step = .nameIt
@@ -201,6 +210,7 @@ final class AddCredentialModel {
 
     func back() {
         guard step == .nameIt, !isWorking else { return }
+        planRefusal = nil
         discardTokenInput()
         step = .pickProvider
     }
@@ -285,7 +295,36 @@ final class AddCredentialModel {
             credentialID: credentialID, kind: .apiToken, provider: provider, name: trimmedName,
             maskedLabel: MaskedLabel.forToken(trimmedToken), model: offersTokenModel ? tokenModel : nil,
             runSpendCeiling: offersTokenModel ? ceilingValue : nil)
+        // A token the server already took is following its check, and is
+        // not counted again.
+        if pendingTokenCheck == nil {
+            let typed = (name: name, token: token, step: step)
+            isWorking = true
+            planRefusal = nil
+            let refusal = await refusalByPlan()
+            isWorking = false
+            if let refusal {
+                planRefusal = refusal
+                return
+            }
+            // What was checked is what is sent: a field changed, or the
+            // pop-up cancelled, while the count was read sends nothing.
+            guard name == typed.name, token == typed.token, self.provider == provider, step == typed.step else { return }
+        }
         await startChecks(request)
+    }
+
+    /// The plan's refusal when the API tokens of every provider already
+    /// reach its count (FR-193). This pop-up's own credential, there after a
+    /// failed check, is not counted. A list that cannot be read refuses
+    /// nothing: Add says what failed.
+    private func refusalByPlan() async -> String? {
+        let plan = await planCheck()
+        guard let limit = plan.limit(.apiTokens) else { return nil }
+        guard let list = try? await api.credentials() else { return nil }
+        let current = list.credentials.filter { $0.credential.kind == .apiToken && $0.credential.id != credentialID }.count
+        guard !plan.allowsAdding(.apiTokens, current: current) else { return nil }
+        return SubscriptionCopy.countRefusal(.apiTokens, limit: limit, planName: plan.planName)
     }
 
     private func startChecks(_ request: AddCredentialRequest) async {

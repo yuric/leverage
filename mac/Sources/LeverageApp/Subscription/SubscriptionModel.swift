@@ -41,9 +41,13 @@ final class SubscriptionModel {
     /// How many answers of the service this model has taken, so the page
     /// reads the receipts again after each, also one that changed nothing.
     private(set) var answers = 0
+    /// The plan list as the service last answered it, with the features and
+    /// No subscription's settings (FR-191); the list kept on this Mac until a
+    /// read succeeds, and nil while none was ever read.
+    private(set) var planList: SubscriptionPlanList?
     /// The plans as the service last listed them, retired ones included, in
-    /// its order; the list kept on this Mac until a read succeeds.
-    private(set) var plans: [SubscriptionPlanDetails]
+    /// its order.
+    var plans: [SubscriptionPlanDetails] { planList?.plans ?? [] }
     /// A read of the plans has finished, whether or not it worked.
     private(set) var plansRead = false
     var offeredPlans: [SubscriptionPlanDetails] { plans.offered }
@@ -63,7 +67,7 @@ final class SubscriptionModel {
     ) {
         self.store = store
         self.plansStore = plansStore
-        plans = plansStore.load() ?? []
+        planList = plansStore.load()
         self.service = service
         self.notifier = notifier
         self.clock = clock
@@ -72,6 +76,31 @@ final class SubscriptionModel {
 
     /// The plan the owner has now, if any.
     var currentPlan: SubscriptionPlan? { Self.currentPlan(of: state, clock: clock) }
+
+    // MARK: plan features
+
+    /// What the owner's plan lets the app do now (FR-192). It changes as soon
+    /// as a read changes the subscription or the plan list (FR-197), so the
+    /// screens that show it lock and unlock without a restart.
+    var entitlements: PlanEntitlements {
+        PlanEntitlements.resolve(
+            state: state, now: clock.now(), plans: planList, serviceAvailable: service.isAvailable)
+    }
+
+    /// The feature's name: the service's when it listed it, the app's own otherwise.
+    func featureName(_ feature: PlanFeature) -> String {
+        planList?.name(of: feature) ?? SubscriptionCopy.featureName(feature)
+    }
+
+    /// Reads the subscription and the plans again, then answers what the
+    /// plan allows: what Connect and Add token check a count against (FR-193).
+    /// When either read fails nothing is limited, so an owner whose
+    /// subscription could not be read is never held to No subscription.
+    func entitlementsForCount() async -> PlanEntitlements {
+        let read = await refresh()
+        let plansRead = await refreshPlans()
+        return read && plansRead ? entitlements : .unlimited
+    }
 
     // MARK: what the window shows
 
@@ -140,27 +169,32 @@ final class SubscriptionModel {
     // MARK: reading
 
     /// Asks the service for the subscription, shows the answer and keeps it on
-    /// this Mac. A read that fails keeps the state the Mac had.
-    func refresh() async {
+    /// this Mac. A read that fails keeps the state the Mac had. Answers
+    /// whether the read worked.
+    @discardableResult
+    func refresh() async -> Bool {
         let answer: SubscriptionSnapshot
         do {
             answer = try await service.subscription()
         } catch {
             if !(error is CancellationError) { log.warning("the subscription could not be read: \(error.localizedDescription)") }
-            return
+            return false
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return false }
         await adopt(answer)
+        return true
     }
 
     /// Asks the service for its plans, shows the list and keeps it on this
-    /// Mac. A read that fails keeps the list the Mac had.
-    func refreshPlans() async {
+    /// Mac. A read that fails keeps the list the Mac had. Answers whether
+    /// the read worked.
+    @discardableResult
+    func refreshPlans() async -> Bool {
         do {
             let answer = try await service.plans()
-            guard !Task.isCancelled else { return }
-            if answer != plans {
-                plans = answer
+            guard !Task.isCancelled else { return false }
+            if answer != planList {
+                planList = answer
                 do {
                     try plansStore.save(answer)
                 } catch {
@@ -168,10 +202,13 @@ final class SubscriptionModel {
                 }
             }
         } catch {
-            if error is CancellationError { return }
+            if error is CancellationError { return false }
             log.warning("the plans could not be read: \(error.localizedDescription)")
+            plansRead = true
+            return false
         }
         plansRead = true
+        return true
     }
 
     /// Shows a subscription the service answered with, from a read, a plan
@@ -208,15 +245,25 @@ final class SubscriptionModel {
         return known.declinedOn != due.declinedOn
     }
 
-    /// Reads the subscription now and each time the app comes to the front,
-    /// until the task is cancelled. The shell runs it while the owner is
-    /// signed in.
-    func watch(activationCenter: NotificationCenter = .default) async {
+    /// How often the subscription and the plans are read while the app runs (FR-197).
+    static let readInterval: Duration = .seconds(300)
+
+    /// Reads the subscription and the plans now, each time the app comes to
+    /// the front, and every `interval` while it runs, until the task is
+    /// cancelled (FR-197). The shell runs it while the owner is signed in.
+    func watch(activationCenter: NotificationCenter = .default, every interval: Duration = readInterval) async {
         let (activations, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let observer = activationCenter.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil
         ) { _ in signal.yield() }
+        let timer = Task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: interval) } catch { return }
+                signal.yield()
+            }
+        }
         defer {
+            timer.cancel()
             activationCenter.removeObserver(observer)
             signal.finish()
         }
