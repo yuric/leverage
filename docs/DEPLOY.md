@@ -394,6 +394,58 @@ To inspect an error locally, use the agent's run log under
 [Where things live](#where-things-live). App upgrades also schedule
 eligible errors already recorded in the database.
 
+### When the Mac sleeps and wakes
+
+Leverage does not manage sleep. Nothing under `mac/Sources` holds a power
+assertion, asks macOS to stay awake or listens for a sleep or wake
+notification, so a Mac set to sleep while agents work will sleep. Keep it
+awake yourself while work runs. What follows is what the code does on its
+clocks; no step of it has been run through a real sleep and wake.
+
+- **Leases are due times, not countdowns.** A lease is a `lease_due_at`
+  time, one lease length (the workspace setting, 3600 seconds by default)
+  after the command that granted or renewed it. The time comes from
+  PostgreSQL's `clock_timestamp()` in the Docker VM, read under the
+  workspace lock, and never earlier than the workspace's last event. A
+  lease whose due time has passed is treated as ended by every read at
+  once, and the next command on the task or the sweep writes its
+  `lease_expired` event. A sleeping Mac neither pauses
+  nor extends a lease. This depends on the VM's clock catching up when
+  the Mac wakes, and how Docker Desktop's VM does that is unverified. If
+  the clock stays behind, leases and timers end later than the wall
+  clock says.
+- **The sweep catches up in one pass.** `api/bin/sweep` makes a pass
+  every 15 seconds, waiting with the monotonic clock of its container.
+  Each pass applies everything due in every workspace, 100 timers to a
+  batch, so a long sleep is caught up by the first pass after the VM
+  runs again. How soon that is has not been measured. A pass that fails
+  is logged and the next one runs on time.
+- **A run that wakes after its lease ended is stopped.** The runner
+  waits between heartbeats with Swift's `Task.sleep(for:)`, whose default
+  clock counts time asleep. The wait is a third of the lease that is
+  left, at most 10 minutes. On waking, its heartbeat is refused
+  `lease_expired` when the lease ended, and the runner ends the flow and
+  the tool. When it did not end, the heartbeat renews it. How each provider's tool
+  behaves when the Mac wakes under it, for example whether its own
+  network connection survives, is unverified. A run that stops with an
+  error follows [Restart an agent the app runs](#restart-an-agent-the-app-runs).
+- **The hosted workspace lock.** The Mac's offline allowance counts Mac
+  sleep and the device API's counts the VM's boot time; see
+  [Opening an existing workspace](#opening-an-existing-workspace-with-a-public-build).
+  While a public build's workspace is locked, the sweep still ends
+  leases and fires timers, because it runs as the app, but every command
+  from a seat, the helper or the owner, except signing in and out, is
+  refused `workspace_locked`, so
+  heartbeats fail and leases can lapse. Due error restarts are the one
+  timer the lock defers: the seat keeps its attempt count and its
+  deadline, and the restart runs after access returns.
+
+Tests of all of this move the clock by writing times into rows and by
+passing a clock to the sweep loop (`api/test/engine/sweep_test.rb`,
+`clock_step_back_test.rb`, `leases_test.rb`, and for the lock
+`api/test/interfaces/hosted_owner_session_test.rb`) and by giving the
+runner's heartbeat its own timing. They are simulated clocks.
+
 ### Connect a seat through MCP
 
 Choose "Through MCP" when connecting by prompt. The agent first fetches
@@ -421,18 +473,32 @@ the owner's Mac account.
 
 ### Files a General agent's tool may read
 
-Leverage supplies a General seat with instructions as text in the join
-response, build and review briefings and prompts, and job material and
-prompts. Both join instructions tell a General agent to disregard earlier
-builds and reviews when it takes a job, and to start a fresh context when
-the client supports it. The General eval covers only the fresh job prompts
-on app-managed default models. Leverage supplies no role file, skill file
-or other Markdown file. Your provider's tool can still load its own
-instructions. Claude Code may read `CLAUDE.md` in the work folder.
-Whether the runner's `--setting-sources user` prevents that is unverified.
-Codex reads `AGENTS.md` in the work folder and under `CODEX_HOME`.
-Which files Antigravity and Grok Build read from their work or home
-folders remains unverified.
+Leverage supplies a General seat only text, from these places:
+
+| What | Where it comes from |
+| --- | --- |
+| The join instructions | `GET /v1/join`, rendered per request from `api/config/join_http.md.erb` or `join_mcp.md.erb` with the seat's allowed calls, permissions and the `work_rules` and `job_rules` of `api/contract/roles.json`. The landing prompt only points at it |
+| A build or review briefing | `Briefing.for`: the project's brief, the contract, the rules that apply, answers, tags and comments, plus the General seat's `work_rules`. Its `role_file` and `role_file_version` are null and its hash has no role file part |
+| A job's material | `JobInputs.for`: the task's contract and the check's inputs, with `role_file` null and the General seat's `job_rules` set |
+| A prompt the runner builds for an app-run seat | The runner, from the same briefing or job material, without a "Your role" section |
+
+The four role files in `api/config/role_files/` (builder, reviewer,
+planner, orchestrator) go to seats of those roles only. A General seat
+gets none of them, the runner writes no file into a work folder, and
+Leverage supplies no skill file or other Markdown file. Both join
+instructions tell a General agent to disregard earlier builds and reviews
+when it takes a job, and to start a fresh context when the client
+supports it. The General eval covers only the fresh job prompts on
+app-managed default models.
+
+Your provider's tool can still load its own instructions. Claude Code may
+read `CLAUDE.md` in the work folder. Whether the runner's
+`--setting-sources user` prevents that is unverified. Codex reads
+`AGENTS.md` in the work folder and under `CODEX_HOME`. For an API token's
+run the runner sets opencode's environment to ignore project
+configuration, `AGENTS.md` and `CLAUDE.md` (`OpenCodeTranslation.swift`);
+no real opencode run has been made to confirm it. Which files Antigravity
+and Grok Build read from their work or home folders remains unverified.
 
 ### Folders a tool may change
 
