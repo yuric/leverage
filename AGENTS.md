@@ -311,8 +311,8 @@ research, and the following code and checks.
   `eval_rule.sh` (both suites, scored by `eval_score.py`),
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
-  migrations-from-zero check, the import check, the home folder check, the
-  reply-file check, the capture self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
+  migrations-from-zero check, the import check, the home folder check, the image secret
+  check, the reply-file check, the capture self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
   `e2e_handoff.sh`, `e2e_rule_checks.sh`, `e2e_questions_approvals.sh`, `e2e_credentials.sh`,
   `e2e_tokens.sh`)
   and the restore drill, on Linux the made-up provider check, and the
@@ -320,7 +320,7 @@ research, and the following code and checks.
   scripts), the marketing page and deployment tests, and the subscription
   preview's mock model tests, on every pull request;
   `.github/workflows/docs.yml`: the Markdown, link, PRD, rules, changelog
-  fragment and title checks, the provider and harness ID check, and the comparison of the PRD's
+  fragment and title checks, the provider and harness ID and provider host checks, and the comparison of the PRD's
   tables with the contract;
 - `.github/workflows/deploy-marketing.yml`: publishes the checked marketing
   page from `main`, as described in [Deployment](docs/DEPLOY.md#marketing-page).
@@ -463,6 +463,10 @@ python3 scripts/check_registry.py                    # PRD lists vs the registry
 python3 scripts/test_check_registry.py               # self-test of that check
 python3 -I scripts/check_provider_ids.py             # provider IDs in the contract, provider names in code
 python3 -I scripts/test_check_provider_ids.py        # self-test of that check
+python3 -I scripts/check_provider_hosts.py           # no provider host outside the descriptors, their copies, tests and docs
+python3 -I scripts/test_check_provider_hosts.py      # self-test of that check
+python3 -I scripts/check_image_secrets.py            # secret shapes in tracked images' bytes and metadata (pixels are not read)
+python3 -I scripts/test_check_image_secrets.py       # self-test of that check
 python3 scripts/check_contract_tables.py             # PRD tables vs the contract
 python3 scripts/test_check_contract_tables.py        # self-test of that check
 python3 -I scripts/generate_swift_contract.py --check  # Swift copy of the contract is current

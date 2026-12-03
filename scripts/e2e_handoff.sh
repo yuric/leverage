@@ -18,9 +18,10 @@
 #      started with both compose files on a port Docker picks;
 #   2. that one test, with swift test --filter and LEVERAGE_E2E=handoff;
 #   3. leverage:verify_log (replay, step partition, every command's events);
-#   4. leverage:recovery_times with CEILING_SECONDS=900 and OPEN=fail: each
-#      interval beside the working bar (plan HE-1), failing on one longer or
-#      still open;
+#   4. leverage:recovery_times with OPEN=fail: each interval beside the
+#      workspace's recovery time ceiling when one is set, else beside the
+#      working bar of 900 s (DEFAULT_CEILING_SECONDS, plan HE-1), failing on
+#      one longer or still open;
 #   5. the secret scan of the containers' logs, the helper's and the runs'
 #      logs, the stand-ins' record of each call, a data-only dump of the
 #      database and the backup folder's listing, for the secrets the test
@@ -187,7 +188,7 @@ for test in "${tests[@]}"; do
   say "$n. $test: leverage:recovery_times"
   {
     echo "== $test"
-    U exec -T -e CEILING_SECONDS=900 -e OPEN=fail api bin/rails leverage:recovery_times
+    U exec -T -e DEFAULT_CEILING_SECONDS=900 -e OPEN=fail api bin/rails leverage:recovery_times
   } >"$folder/recovery-times.txt" 2>&1 || {
     cat "$folder/recovery-times.txt"
     exit 1

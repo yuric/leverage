@@ -12,8 +12,8 @@
 #
 # For each case, in its own compose project: the one test with
 # LEVERAGE_E2E=tokens, leverage:verify_log, leverage:recovery_times against
-# the working bar (CEILING_SECONDS=900, OPEN=fail), and the secret scan of
-# the containers' logs, the helper's and the runs' logs, the stand-ins'
+# the working bar (the workspace ceiling, else DEFAULT_CEILING_SECONDS=900;
+# OPEN=fail), and the secret scan of the containers' logs, the helper's and the runs' logs, the stand-ins'
 # record of each call, a data-only dump and the backup listing, for the
 # secrets the test used and its token markers, which may appear only in the
 # stand-in provider API's record of the credential header. The project and
@@ -135,7 +135,7 @@ for test in "${tests[@]}"; do
   say "$test: replay and audit"
   U exec -T api bin/rails leverage:verify_log
   say "$test: recovery times"
-  U exec -T -e CEILING_SECONDS=900 -e OPEN=fail api bin/rails leverage:recovery_times
+  U exec -T -e DEFAULT_CEILING_SECONDS=900 -e OPEN=fail api bin/rails leverage:recovery_times
 
   U logs --no-color >"$folder/containers.log" 2>&1
   # shellcheck disable=SC2016 # expanded by the db container's shell
