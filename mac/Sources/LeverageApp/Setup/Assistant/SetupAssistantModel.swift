@@ -97,6 +97,8 @@ final class SetupAssistantModel {
     private(set) var agentsOff: Set<UUID> = []
     private(set) var isStartingAgents = false
     private(set) var agentFailure: String?
+    /// The agent failure is the plan's count (FR-193): the screen offers See plans.
+    private(set) var agentRefusedByPlan = false
 
     // The first task.
     private(set) var starter: StarterTask.Kind?
@@ -112,6 +114,9 @@ final class SetupAssistantModel {
     @ObservationIgnored private let navigator: Navigator
     @ObservationIgnored private let timing: FollowTiming
     @ObservationIgnored private let tables: ProviderTables
+    /// Reads the plans and the subscription again and answers what the plan
+    /// allows; nothing is limited where no check is given.
+    @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements
     /// Agents connected from this screen, so a retry never sends them again
     /// even when the read after it failed.
     @ObservationIgnored private var connectedHere: Set<UUID> = []
@@ -122,9 +127,11 @@ final class SetupAssistantModel {
 
     init(
         setup: SetupModel, api: any OwnerAPI, helper: any HelperSupervising, navigator: Navigator,
-        timing: FollowTiming = .normal, tables: ProviderTables = .generated
+        timing: FollowTiming = .normal, tables: ProviderTables = .generated,
+        planCheck: @escaping @MainActor () async -> PlanEntitlements = { .unlimited }
     ) {
         self.setup = setup
+        self.planCheck = planCheck
         self.tables = tables
         self.api = api
         self.helper = helper
@@ -321,10 +328,24 @@ final class SetupAssistantModel {
         guard canStartAgents else { return }
         isStartingAgents = true
         agentFailure = nil
+        agentRefusedByPlan = false
+        // Connect obeys the plan's count here too (FR-193): the agents on the
+        // roster that are not removed, and each one this run connects.
+        let plan = await planCheck()
+        var current: Int?
+        if plan.limit(.agents) != nil, let seats = try? await api.seats() {
+            current = seats.seats.filter { $0.removedAt == nil }.count
+        }
         var named: [String] = []
         for row in onRows where !row.isConnected {
             let login = row.credential
             let kept = sentAgents[login.id]
+            if kept == nil, let count = current, let limit = plan.limit(.agents),
+               !plan.allowsAdding(.agents, current: count) {
+                agentFailure = SubscriptionCopy.countRefusal(.agents, limit: limit, planName: plan.planName)
+                agentRefusedByPlan = true
+                break
+            }
             let name = kept?.request.name ?? facts.freeAgentName(for: login, besides: named)
             named.append(name)
             let request = ConnectSeatRequest(
@@ -337,6 +358,7 @@ final class SetupAssistantModel {
                 guard try outcome.completedResult() != nil else { throw LeverageClientError.invalidBody }
                 sentAgents[login.id] = nil
                 connectedHere.insert(login.id)
+                if kept == nil { current = current.map { $0 + 1 } }
             } catch is CancellationError {
                 break
             } catch {
@@ -347,6 +369,13 @@ final class SetupAssistantModel {
         }
         await setup.load()
         isStartingAgents = false
+    }
+
+    /// See plans: leaves the assistant for the checklist and opens the
+    /// Subscription page, which the assistant's window does not show.
+    func seePlans() {
+        setup.skipAssistant()
+        navigator.show(.subscription)
     }
 
     // MARK: the first task

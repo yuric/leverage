@@ -31,6 +31,9 @@ enum SubscriptionCopy: OwnerFacingCopy {
     // Failures
     case notSetUp, stripeFailed, unreachable, signedOut, alreadySubscribed, nothingToManage, invalidResponse
     case browserFailed, tryAgain, opening
+    // Plan features (FR-189 to FR-197)
+    case featureAgents, featureAPITokens, featureHostedApps, featureChat, featureAnalytics, featureImaginarium
+    case seePlans, featureLocked, featureLockedNote, overCount
 
     var text: String {
         switch self {
@@ -102,7 +105,45 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .browserFailed: "Your browser could not be opened. Try again."
         case .tryAgain: "Try again"
         case .opening: "Opening Stripe…"
+        case .featureAgents: "Agents"
+        case .featureAPITokens: "API tokens"
+        case .featureHostedApps: "Hosted apps"
+        case .featureChat: "Chat and delegation"
+        case .featureAnalytics: "Analytics"
+        case .featureImaginarium: "Imaginarium"
+        case .seePlans: "See plans"
+        case .featureLocked: "Your plan doesn't include {feature}."
+        case .featureLockedNote: "Nothing it made before is lost. It shows again when your plan includes it."
+        case .overCount: "Over your plan's {count}"
         }
+    }
+
+    /// A feature's own name, when the service did not list one (FR-189).
+    static func featureName(_ feature: PlanFeature) -> String {
+        switch feature {
+        case .agents: featureAgents.text
+        case .apiTokens: featureAPITokens.text
+        case .hostedApps: featureHostedApps.text
+        case .chat: featureChat.text
+        case .analytics: featureAnalytics.text
+        case .imaginarium: featureImaginarium.text
+        }
+    }
+
+    /// The locked panel's sentence (FR-195): "Your plan doesn't include Analytics."
+    static func locked(_ name: String) -> String { featureLocked.filled(["feature": name]) }
+
+    /// "Over your plan's 3", beside the count (FR-194).
+    static func over(_ limit: Int) -> String { overCount.filled(["count": String(limit)]) }
+
+    /// Why Connect or Add token refused one more (FR-193): the plan and its
+    /// count, or No subscription's. Only agents and API tokens are counted here.
+    static func countRefusal(_ feature: PlanFeature, limit: Int, planName: String?) -> String {
+        let (one, many) = feature == .agents ? ("agent", "agents") : ("API token", "API tokens")
+        let who = planName.map { "Your plan, \($0)," } ?? "Without a subscription, Leverage"
+        guard limit > 0 else { return "\(who) doesn't include \(many). See the plans to add one." }
+        let count = limit == 1 ? "1 \(one)" : "up to \(limit) \(many)"
+        return "\(who) includes \(count). Remove one to add another, or see the plans."
     }
 
     /// The plan's price of a month, from the list: "$20", "$7.50". A whole
@@ -226,8 +267,10 @@ enum SubscriptionCopy: OwnerFacingCopy {
         guard let details = plans.details(for: plan) else { return nil }
         let support = details.support
         let lowered = "\(support.prefix(1).lowercased())\(support.dropFirst())"
-        if details.includes.isEmpty { return support.isEmpty ? nil : support }
-        let included = details.includes.joined(separator: ", ")
+        // The feature lines come first, then the plan's own (FR-191).
+        let lines = details.cardLines
+        if lines.isEmpty { return support.isEmpty ? nil : support }
+        let included = lines.joined(separator: ", ")
         return support.isEmpty ? included : "\(included), and \(lowered)"
     }
 

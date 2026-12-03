@@ -173,6 +173,13 @@ final class SubscriptionPageModel {
     /// that fails leaves the list the Mac had.
     func loadPlans() async { await subscription.refreshPlans() }
 
+    /// What the page reads when it opens: the subscription and the plans,
+    /// so a change of plan features shows there at once (FR-197).
+    func loadOnOpen() async {
+        await subscription.refresh()
+        await loadPlans()
+    }
+
     /// Whether Try again is offered with the failure.
     var canRetry: Bool { failedCall != nil }
 

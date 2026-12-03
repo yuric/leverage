@@ -32,10 +32,9 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
 
     /// The plan list needs no sign-in; the bearer is sent when there is one
     /// and the service ignores it.
-    public func plans() async throws -> [SubscriptionPlanDetails] {
-        struct Answer: Decodable { let plans: [SubscriptionPlanDetails] }
+    public func plans() async throws -> SubscriptionPlanList {
         let data = try await request("GET", path: "subscription/plans", status: 200, requiresSession: false)
-        return try decode(Answer.self, from: data).plans
+        return try decode(SubscriptionPlanList.self, from: data)
     }
 
     public func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout {
