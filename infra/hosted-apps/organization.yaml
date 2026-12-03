@@ -36,10 +36,18 @@ Parameters:
     Default: ''
     AllowedPattern: '(vpc-[0-9a-f]{8,17})?'
     Description: The apps VPC (network stack output). Empty until the network stack exists.
-  AppsSubnetIds:
-    Type: CommaDelimitedList
+  # Two parameters, not a list: a Rule cannot count a list's members, and
+  # the deploy worker always places an app in both subnets.
+  AppsSubnetAId:
+    Type: String
     Default: ''
-    Description: The two apps subnets (network stack outputs), comma separated. Empty until the network stack exists.
+    AllowedPattern: '(subnet-[0-9a-f]{8,17})?'
+    Description: The first apps subnet (the network stack's SubnetAId output). Empty until the network stack exists.
+  AppsSubnetBId:
+    Type: String
+    Default: ''
+    AllowedPattern: '(subnet-[0-9a-f]{8,17})?'
+    Description: The second apps subnet (the network stack's SubnetBId output). Empty until the network stack exists.
   AppsSecurityGroupId:
     Type: String
     Default: ''
@@ -54,18 +62,25 @@ Rules:
     Assertions:
       - Assert: !Not [!Equals [!Ref AppsSecurityGroupId, '']]
         AssertDescription: Set AppsSecurityGroupId with AppsVpcId.
-      # Rules accept no Fn::Join (the spike); an empty list parameter is [''].
-      - Assert: {'Fn::Not': [{'Fn::EachMemberEquals': [!Ref AppsSubnetIds, '']}]}
-        AssertDescription: Set both apps subnets with AppsVpcId.
+      # Both subnets, each its own: with one, the guard would refuse every
+      # app function the deploy worker makes in the other.
+      - Assert: !Not [!Equals [!Ref AppsSubnetAId, '']]
+        AssertDescription: Set AppsSubnetAId with AppsVpcId.
+      - Assert: !Not [!Equals [!Ref AppsSubnetBId, '']]
+        AssertDescription: Set AppsSubnetBId with AppsVpcId.
+      - Assert: !Not [!Equals [!Ref AppsSubnetAId, !Ref AppsSubnetBId]]
+        AssertDescription: Set AppsSubnetAId and AppsSubnetBId to the network stack's two different subnets.
   # The placement guard exists only with AppsVpcId, so a subnet or group set
   # without it would leave app functions unguarded without a word.
   NetworkNotWithoutVpc:
     RuleCondition: !Equals [!Ref AppsVpcId, '']
     Assertions:
       - Assert: !Equals [!Ref AppsSecurityGroupId, '']
-        AssertDescription: Set AppsVpcId with AppsSecurityGroupId, or leave all three network parameters empty.
-      - Assert: {'Fn::EachMemberEquals': [!Ref AppsSubnetIds, '']}
-        AssertDescription: Set AppsVpcId with AppsSubnetIds, or leave all three network parameters empty.
+        AssertDescription: Set AppsVpcId with AppsSecurityGroupId, or leave all four network parameters empty.
+      - Assert: !Equals [!Ref AppsSubnetAId, '']
+        AssertDescription: Set AppsVpcId with AppsSubnetAId, or leave all four network parameters empty.
+      - Assert: !Equals [!Ref AppsSubnetBId, '']
+        AssertDescription: Set AppsVpcId with AppsSubnetBId, or leave all four network parameters empty.
 Resources:
   AppsAccount:
     Type: AWS::Organizations::Account
@@ -293,7 +308,7 @@ Resources:
             Action: [lambda:CreateFunction, lambda:UpdateFunctionConfiguration]
             Resource: !Sub 'arn:${AWS::Partition}:lambda:*:*:function:app-*'
             Condition:
-              'ForAnyValue:StringNotEquals': {'lambda:SubnetIds': !Ref AppsSubnetIds}
+              'ForAnyValue:StringNotEquals': {'lambda:SubnetIds': [!Ref AppsSubnetAId, !Ref AppsSubnetBId]}
               ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}
           - Sid: AppsHaveAGroup
             Effect: Deny

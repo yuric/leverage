@@ -116,9 +116,7 @@ class AdaptersTest < Minitest::Test
     client = Aws::RDSDataService::Client.new(stub_responses: true, region: "us-east-1")
     answers = Array.new(3) { "DatabaseResumingException" } + [{ records: [[{ long_value: 1 }]] }]
     client.stub_responses(:execute_statement, *answers)
-    slept = []
-    data = Hosting::AwsAdapters::DataApi.new(client: client, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
-                                             sleeper: ->(seconds) { slept << seconds })
+    data, slept, = data_api(client)
     assert_equal [[1]], data.execute("SELECT 1")
     assert_equal [Hosting::AwsAdapters::DataApi::RESUME_PAUSE] * 3, slept
     assert_operator Hosting::AwsAdapters::DataApi::RESUME_WAIT, :>=, 4 * 15, "four times the measured resume"
@@ -127,22 +125,62 @@ class AdaptersTest < Minitest::Test
   def test_the_data_api_stops_waiting_after_its_resume_wait
     client = Aws::RDSDataService::Client.new(stub_responses: true, region: "us-east-1")
     client.stub_responses(:execute_statement, "DatabaseResumingException")
-    slept = []
-    data = Hosting::AwsAdapters::DataApi.new(client: client, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
-                                             sleeper: ->(seconds) { slept << seconds })
+    data, slept, elapsed = data_api(client)
     assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { data.execute("SELECT 1") }
     assert_equal Hosting::AwsAdapters::DataApi::RESUME_WAIT, slept.sum
+    assert_equal Hosting::AwsAdapters::DataApi::RESUME_WAIT, elapsed.call
 
     # The minute's guard must not outlast its 55-second function: it waits
     # for nothing, and runs again the next minute.
-    slept.clear
-    guard = Hosting::AwsAdapters::DataApi.new(client: client, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
-                                              resume_wait: 0, sleeper: ->(seconds) { slept << seconds })
+    guard, slept, = data_api(client, resume_wait: 0)
     assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { guard.execute("SELECT 1") }
     assert_empty slept
 
     client.stub_responses(:execute_statement, "BadRequestException")
     assert_raises(Aws::RDSDataService::Errors::BadRequestException) { data.execute("SELECT 1") }
+  end
+
+  # The wait is time on a monotonic clock, not a count of pauses: a request
+  # that itself takes seconds before it answers DatabaseResumingException
+  # counts too, so a statement gives up within RESUME_WAIT of its first
+  # request (or after that one request, if it alone takes longer).
+  def test_the_data_api_resume_wait_counts_each_requests_own_time
+    [0, 2, 7, 30, 61].each do |request_seconds|
+      now = 0.0
+      calls = 0
+      client = Object.new
+      client.define_singleton_method(:execute_statement) do |**|
+        calls += 1
+        now += request_seconds
+        raise Aws::RDSDataService::Errors::DatabaseResumingException.new(nil, "resuming")
+      end
+      data = Hosting::AwsAdapters::DataApi.new(client: client, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
+                                               clock: -> { now }, sleeper: ->(seconds) { now += seconds })
+      assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { data.execute("SELECT 1") }
+      assert_operator now, :<=, [Hosting::AwsAdapters::DataApi::RESUME_WAIT, request_seconds].max,
+                      "#{request_seconds} s a request: gave up after #{now} s and #{calls} requests"
+      assert_operator calls, :>=, 2, "#{request_seconds} s a request: retried" if request_seconds <= 25
+    end
+  end
+
+  # The production clock is monotonic, so a change of the wall clock never
+  # stretches or cuts the wait.
+  def test_the_data_api_clock_is_monotonic
+    data = Hosting::AwsAdapters::DataApi.new(client: Object.new, cluster_arn: "arn:cluster", secret_arn: "arn:secret")
+    assert_equal Process::CLOCK_MONOTONIC, Hosting::AwsAdapters::DataApi::CLOCK_ID
+    assert_in_delta Process.clock_gettime(Process::CLOCK_MONOTONIC), data.instance_variable_get(:@clock).call, 1
+  end
+
+  def data_api(client, resume_wait: Hosting::AwsAdapters::DataApi::RESUME_WAIT)
+    now = 0.0
+    slept = []
+    sleeper = lambda do |seconds|
+      slept << seconds
+      now += seconds
+    end
+    data = Hosting::AwsAdapters::DataApi.new(client: client, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
+                                             resume_wait: resume_wait, clock: -> { now }, sleeper: sleeper)
+    [data, slept, -> { now }]
   end
 
   def test_a_missing_static_object_is_nil_whether_s3_says_not_found_or_forbidden

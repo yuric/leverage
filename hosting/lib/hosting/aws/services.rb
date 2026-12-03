@@ -17,28 +17,37 @@ module Hosting
       # for every caller (the deploy worker, a removal or teardown, the
       # hourly figures) except the minute's guard, which waits for none.
       # Every statement they run is safe to repeat.
+      #
+      # The wait is measured on a monotonic clock from the statement's first
+      # request and counts each request's own time as well as the pauses:
+      # another try is made only if it, taking as long as the last request,
+      # would still end within RESUME_WAIT.
       RESUME_WAIT = 60
       RESUME_PAUSE = 5
       RESUMING = ::Aws::RDSDataService::Errors::DatabaseResumingException
+      CLOCK_ID = Process::CLOCK_MONOTONIC
 
       attr_reader :resume_wait
 
-      def initialize(client:, cluster_arn:, secret_arn:, resume_wait: RESUME_WAIT, sleeper: ->(seconds) { sleep(seconds) })
+      def initialize(client:, cluster_arn:, secret_arn:, resume_wait: RESUME_WAIT,
+                     clock: -> { Process.clock_gettime(CLOCK_ID) }, sleeper: ->(seconds) { sleep(seconds) })
         @client = client
         @cluster_arn = cluster_arn
         @secret_arn = secret_arn
         @resume_wait = resume_wait
+        @clock = clock
         @sleeper = sleeper
       end
 
       def execute(sql)
-        waited = 0
+        deadline = @clock.call + @resume_wait
         begin
+          sent = @clock.call
           response = @client.execute_statement(resource_arn: @cluster_arn, secret_arn: @secret_arn, database: "postgres", sql: sql)
         rescue RESUMING
-          raise if waited + RESUME_PAUSE > @resume_wait
+          now = @clock.call
+          raise if now + RESUME_PAUSE + (now - sent) > deadline
           @sleeper.call(RESUME_PAUSE)
-          waited += RESUME_PAUSE
           retry
         end
         Array(response.records).map do |record|

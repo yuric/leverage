@@ -149,6 +149,42 @@ class DeployerTest < Minitest::Test
     assert @w.functions.functions["app-#{app_id}"][:versions].key?("1")
   end
 
+  # The health check lasts at most HEALTH_CHECK_SECONDS (the Live app
+  # card's 2 minutes): each probe waits only for what is left of it, so a
+  # probe that starts near the end cannot pass with an answer that comes
+  # after it.
+  def test_the_health_check_accepts_no_answer_after_its_deadline
+    _, grant = @w.grant
+    app_id = grant["app"]["app_id"]
+    world = @w
+    probes = []
+    @w.functions.handlers["app-#{app_id}"] = lambda do |payload, _qualifier, timeout|
+      next JSON.generate(Hosting::AppEvents::MIGRATED) if payload == Hosting::AppEvents::MIGRATE
+      probes << [world.time, timeout]
+      started = probes.first.first
+      # Every probe before second 115 answers 500 after 4 seconds; a later
+      # one answers 200, but only after 15 seconds.
+      if world.time - started < 115
+        world.time += 4
+        next JSON.generate({ "statusCode" => 500, "body" => "" })
+      end
+      if timeout < 15
+        world.time += timeout
+        raise Hosting::InvokeTimeout, "read timeout"
+      end
+      world.time += 15
+      JSON.generate({ "statusCode" => 200, "body" => "ok" })
+    end
+    deploy = run_deploy(grant)
+    started = probes.first.first
+    assert_operator probes.last.first - started, :>=, 115, "a probe started in the last seconds"
+    assert_equal ["failed", "health_check_failed"], [deploy["state"], deploy.dig("failure", "code")]
+    probes.each do |at, timeout|
+      assert_operator at + timeout - started, :<=, Hosting::Deployer::HEALTH_CHECK_SECONDS, "a probe at #{at - started} s waits #{timeout} s"
+    end
+    assert_operator @w.time - started, :<=, Hosting::Deployer::HEALTH_CHECK_SECONDS
+  end
+
   def test_a_failed_migration_fails_the_deploy
     _, grant = @w.grant
     app_id = grant["app"]["app_id"]
@@ -214,6 +250,95 @@ class DeployerTest < Minitest::Test
       assert_equal ["failed", code], [deploy["state"], deploy["failure"]["code"]], code
       refute @w.journal.any? { |entry| entry.first == :publish }, "#{code}: no function after the fence"
       assert_empty @w.signer.signed
+    end
+  end
+
+  # The Data API in front of the fake database: the first statement whose
+  # SQL matches resume_on answers DatabaseResumingException, as a paused
+  # cluster does, and whatever happens during the adapter's wait (the
+  # sleeper) runs while the deploy worker is inside its database step.
+  class ResumingClient
+    Response = Struct.new(:records)
+
+    def initialize(database, resume_on:)
+      @database = database
+      @resume_on = resume_on
+    end
+
+    def execute_statement(sql:, **)
+      if @resume_on&.match?(sql)
+        @resume_on = nil
+        raise Aws::RDSDataService::Errors::DatabaseResumingException.new(nil, "resuming")
+      end
+      Response.new(@database.execute(sql).map { |row| row.map { |value| { "value" => value } } })
+    end
+  end
+
+  # HA-24: a removal or an account teardown that runs while the deploy
+  # worker waits inside its database step (for a resuming cluster, or
+  # between two statements) must not leave a database or login that
+  # nothing will ever remove: the teardown marks the app removed and never
+  # comes back to it. The deploy refuses to make one once the app is being
+  # removed, and drops whatever it made before it saw that.
+  def test_a_teardown_during_the_database_step_leaves_no_database_or_login
+    teardowns = {
+      "account teardown" => lambda do |w, _app_id|
+        w.admin_call("POST", "/admin/v1/accounts/#{World::ACCOUNT}/teardown", {}, role: World::WORKER_ROLE)
+        w.run_teardown_worker
+      end,
+      "take down" => lambda do |w, app_id|
+        w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
+        w.run_teardown_worker
+      end
+    }
+    # When the teardown runs: in the resume wait of the step's first
+    # statement or of either CREATE (after the deploy asked whether the app
+    # is still wanted), or right after the deploy made the login, or right
+    # after it made the database.
+    moments = {
+      "resume wait" => [/\ASELECT 1 FROM pg_roles/, nil],
+      "resume wait of CREATE ROLE" => [/\ACREATE ROLE/, nil],
+      "resume wait of CREATE DATABASE" => [/\ACREATE DATABASE/, nil],
+      "after CREATE ROLE" => [nil, /\ACREATE ROLE/],
+      "after CREATE DATABASE" => [nil, /\ACREATE DATABASE/]
+    }
+    teardowns.each do |kind, teardown|
+      moments.each do |moment, (resume_on, after)|
+        label = "#{kind}, #{moment}"
+        @w = World.new
+        _, grant = @w.grant
+        app_id = grant["app"]["app_id"]
+        world = @w
+        ran = false
+        run_teardown = lambda do
+          next if ran
+          ran = true
+          teardown.call(world, app_id)
+          assert_equal "removed", world.store.app(app_id)["state"], "#{label}: the teardown finished first"
+        end
+        fake = @w.database
+        if after
+          fake.define_singleton_method(:execute) do |sql|
+            result = Fakes::Database.instance_method(:execute).bind_call(self, sql)
+            run_teardown.call if after.match?(sql)
+            result
+          end
+        end
+        @w.deps.database = Hosting::AwsAdapters::DataApi.new(
+          client: ResumingClient.new(fake, resume_on: resume_on), cluster_arn: "arn:cluster", secret_arn: "arn:secret",
+          clock: -> { world.time.to_f }, sleeper: lambda { |seconds|
+            world.time += seconds
+            run_teardown.call
+          }
+        )
+        deploy = run_deploy(grant)
+        assert ran, "#{label}: the teardown ran"
+        assert_equal "failed", deploy["state"], label
+        assert_includes %w[account_deleted app_removed], deploy.dig("failure", "code"), label
+        assert_empty fake.roles, "#{label}: no login left"
+        assert_empty fake.databases, "#{label}: no database left"
+        refute @w.journal.any? { |entry| entry.first == :publish }, "#{label}: no function"
+      end
     end
   end
 

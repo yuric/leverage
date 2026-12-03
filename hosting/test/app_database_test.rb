@@ -121,6 +121,29 @@ class AppDatabaseTest < Minitest::Test
                  @sql.statements.grep_v(/\ASELECT/)
   end
 
+  # HA-24: once the app is no longer wanted, the script makes nothing more
+  # and drops what it made; a drop that fails is logged, since nothing
+  # else will drop it, and raises.
+  def test_ensure_drops_what_it_made_once_the_app_is_no_longer_wanted
+    fake = Fakes::Database.new([])
+    wanted = true
+    fake.define_singleton_method(:execute) do |sql|
+      result = Fakes::Database.instance_method(:execute).bind_call(self, sql)
+      wanted = false if sql.start_with?("CREATE ROLE")
+      result
+    end
+    database = Hosting::AppDatabase.new(fake)
+    assert_raises(Hosting::AppDatabase::Removed) { database.ensure!(APP_ID, "made-up-password", wanted: -> { wanted }) }
+    assert_empty fake.statements.grep(/\ACREATE DATABASE/), "nothing made after the app was removed"
+    assert_equal ["DROP DATABASE IF EXISTS #{LOGIN} WITH (FORCE)", "DROP ROLE IF EXISTS #{LOGIN}"], fake.statements.grep(/\ADROP/)
+    assert_empty fake.roles
+
+    database = database(raise_on: /\ADROP ROLE/)
+    assert_raises(RuntimeError) { database.ensure!(APP_ID, "made-up-password", wanted: -> { false }) }
+    assert_empty @sql.statements.grep(/\ACREATE/)
+    assert_equal [{ "event" => "database_left_after_removal", "app_id" => APP_ID, "error" => "RuntimeError" }], @lines
+  end
+
   # Spike checklist item 4 (infra/hosted-apps/README.md) reruns exactly
   # these statements through the Data API as the administrator: a first
   # deploy, a second deploy of the same app, the size read and a teardown.

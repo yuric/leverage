@@ -50,7 +50,7 @@ fixed, so the roles stack can name them before they exist.
    ```
 
 2. Deploy the organization stack with `RootId`, `AppsAccountEmail`,
-   `AttachRegionGuard=false` and the three network parameters left empty.
+   `AttachRegionGuard=false` and the four network parameters left empty.
    It creates the apps account, whose `OrganizationAccountAccessRole` the
    management account's IAM principals can assume, and attaches the root
    guard and the permission guard. The region guard is made but not
@@ -104,8 +104,10 @@ fixed, so the roles stack can name them before they exist.
    stack's `ClusterEndpoint` and `WriterEndpoint` outputs. See
    [The DNS Firewall's names](#the-dns-firewalls-names). Then, in the
    management account, update the organization stack with `AppsVpcId`,
-   `AppsSubnetIds` and `AppsSecurityGroupId` from the network stack's
-   outputs, all three: the stack refuses one without the others. This
+   `AppsSubnetAId`, `AppsSubnetBId` and `AppsSecurityGroupId` from the
+   network stack's `VpcId`, `SubnetAId`, `SubnetBId` and
+   `AppsSecurityGroupId` outputs, all four: the stack refuses one without the others, and
+   the same subnet twice. This
    attaches the placement guard before any app function can exist; its
    `PlacementGuard` output then names the policy instead of "not yet".
 9. Deploy `leverage-hosting-receipt-key-1` with `KeyNumber=1`,
@@ -125,8 +127,19 @@ fixed, so the roles stack can name them before they exist.
     the file afterwards. Test an app host through the distribution's
     `cloudfront.net` name with a `Host` header, then update with
     `Publish=true` and `HostedZoneId`.
-12. Run item 7 of [the spike](#the-spike-as-an-operator-checklist)
-    against the placement guard attached at step 8, before the first app.
+12. Before the first customer app, make the verification deployment and
+    run on it every isolation and placement check of
+    [the spike](#the-spike-as-an-operator-checklist) that has no recorded
+    pass: items 5, 6 and 7, and each line under [Unverified](#unverified)
+    marked as a prerequisite of the first customer app. The verification
+    deployment is disposable and is not a customer app: two made-up apps
+    of two made-up hosted accounts, deployed through this hosting service
+    as item 8 of the PRD's
+    [Done when](../../docs/hosted-apps/PRD.md#done-when) describes, and
+    torn down through the admin API once the results are recorded here.
+    Item 7 runs against
+    the placement guard attached at step 8. The PRD's bar is every wall
+    and guard holding; if any check fails, no customer app is deployed.
     If the network stack is ever replaced, update the organization stack
     with its new IDs first: the guard pins the old ones and refuses every
     app function in the new network.
@@ -197,10 +210,15 @@ Each wait of a deploy or a wake, the figure that governs it and what the
 spike of 2026-12-02 measured, with its checklist item. No wait is shorter
 than a duration it must allow. The only one that was, a Data API
 statement on a paused cluster, which had no wait at all, now waits up to
-60 seconds. The wait is per statement, not per step, and every Data API
-caller has it (the deploy worker's database step, a removal or account
-teardown, the hourly figures) except the minute's database guard, which
-waits for none.
+60 seconds. The wait is per statement, not per step, measured on a
+monotonic clock from the statement's first request, with each request's
+own time counted, and every Data API caller has it (the deploy worker's
+database step, a removal or account teardown, the hourly figures) except
+the minute's database guard, which waits for none. A removal or teardown
+that begins while a deploy waits in its database step finds no login or
+database made again after its drop: the deploy asks before each `CREATE`
+and once more at the step's end, and drops what it made if the app is
+being removed.
 
 | Wait | Where | Value | Governed by | Measured |
 | --- | --- | --- | --- | --- |
@@ -214,7 +232,7 @@ waits for none.
 | A new app function leaving Pending | `Functions::WAIT_ATTEMPTS` × `WAIT_SECONDS` | 300 s | None | 220.9 s for the first function in the network, 7.8 s for the next (item 8) |
 | Each step of a function update | The same | 300 s | None | 5.8 s and 8.0 s (item 8) |
 | The migrate event | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | 3.1 to 6.7 s (item 8) |
-| The health check | `Deployer::HEALTH_CHECK_SECONDS` | 120 s | The Live app card: 2 minutes | 0.1 s (item 8) |
+| The health check | `Deployer::HEALTH_CHECK_SECONDS` | 120 s in all; each probe waits at most what is left, and an answer after that does not count | The Live app card: 2 minutes | 0.1 s (item 8) |
 | The deploy worker | `Deploy` in `service.yaml` | 900 s | Lambda's limit | Push to health check 243 s for the first app in the network, then 15.9 s, and 23.9 s for an update (item 8) |
 | The helper following a deploy | `HostedTimings.followAtMost` | 900 s | None | As above |
 | A deploy request's silence | `hosted_request_timeout` | 120 s, the helper reporting every 30 s | FR-180 | Reports go on while the deploy runs, so its length does not count |
@@ -236,14 +254,19 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   of an app, since a request without it may carry no VPC keys.
 - The placement guard exists only once `AppsVpcId` is set, because the
   organization stack is made before the network (step 2), and whenever it
-  exists it is attached to the apps account. Two rules keep the three
+  exists it is attached to the apps account. Two rules keep the four
   network parameters together, so that a subnet or group set without the
-  VPC cannot leave the guard out without a word. `test_templates.py` fails
-  on any service control policy whose targets can resolve to none: no
-  `TargetIds`, `AWS::NoValue`, an empty list or `If` branch, or a parameter
-  with an empty default that no unconditional rule requires. Its one
-  exception, by name, is the region guard, whose `TargetIds` line says why
-  it waits.
+  VPC cannot leave the guard out without a word, and refuse one subnet or
+  the same subnet twice, which would refuse every app function the deploy
+  worker places in the other. The subnets are two parameters, not a list,
+  because a rule cannot count a list's members. `test_templates.py`
+  evaluates the template for each bootstrap step and every combination of
+  the network parameters: which values it refuses, and which guards exist
+  and what each binds. It also fails on any service control policy whose
+  targets can resolve to none: no `TargetIds`, `AWS::NoValue`, an empty
+  list or `If` branch, or a parameter with an empty default that no
+  unconditional rule requires. Its one exception, by name, is the region
+  guard, whose `TargetIds` line says why it waits.
 - The guard on disabling, deleting or changing the policy of a key covers
   every KMS key whose `leverage:key-id` tag matches `hosting-p256-*`, the
   tag each receipt key stack sets, so a new receipt key is covered without
@@ -495,7 +518,10 @@ organization policies already bind it; never in the account service's
 account. The operator signs in as a new IAM user of the apps account.
 The bar is a wake under 30 seconds in 5 of 5 cold wakes and in the wake
 after more than 24 hours paused, with every wall and guard holding;
-otherwise the runtime is reconsidered.
+otherwise the runtime is reconsidered. The isolation and placement items,
+5, 6 and 7, have no recorded pass: they are prerequisites of the first
+customer app, run on the disposable verification deployment
+([Provisioning order](#provisioning-order), step 12).
 
 - [ ] 1. Five cold wakes, cluster paused and no warm function: record the
   time to the app's first byte and when "Waking up" showed. Pass: each
@@ -636,8 +662,13 @@ alarms stacks. The repository records its results only where this guide
 says so: the defects it found and their fixes (see
 [docs/IMPLEMENTATION.md](../../docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)),
 the measurements under [Timeouts](#timeouts), and the one line below with
-a result. Every other line has no recorded result: it is deferred to the
-first deploy and stays unverified until a result is recorded here.
+a result. Every other line has no recorded result and stays unverified
+until one is recorded here. The isolation and placement checks are
+prerequisites of the first customer app: the PRD's spike bar is every
+wall and guard holding, so each must pass on the disposable verification
+deployment of [Provisioning order](#provisioning-order), step 12, before
+any customer app is deployed. The other lines are deferred to the first
+deploy, the verification deployment included.
 
 - Resolved by the spike, item 4: the Data API runs `CREATE DATABASE`
   outside a transaction. With the administrator's grant of the login, the
@@ -648,8 +679,8 @@ first deploy and stays unverified until a result is recorded here.
 - That a 15-minute ECR global token can be issued from the push session,
   as ADR 0030 assumes. Deferred to the first deploy.
 - Whether `lambda:SourceFunctionArn` still applies when the app's
-  credentials are used outside AWS (spike measurement 6). Deferred to the
-  first deploy.
+  credentials are used outside AWS (spike measurement 6, checklist item
+  6). An isolation check: a prerequisite of the first customer app.
 - Whether an `OriginReadTimeout` of 45 seconds needs a CloudFront quota
   increase for the origin response timeout; if the service stack fails on
   it, request one. Deferred to the first deploy.
@@ -668,10 +699,12 @@ first deploy and stays unverified until a result is recorded here.
 - Whether Lambda sets the VPC condition keys on an
   `UpdateFunctionConfiguration` without `VpcConfig`, and whether
   `lambda:SubnetIds` and `lambda:SecurityGroupIds` arrive as lists, which
-  the placement guard's `ForAnyValue` tests assume (spike measurement 7).
-  Deferred to the first deploy.
+  the placement guard's `ForAnyValue` tests assume (spike measurement 7,
+  checklist item 7). A placement check: a prerequisite of the first
+  customer app.
 - That trusting the CNAME chain lets apps resolve the cluster endpoint and
-  nothing else (spike measurement 5). Deferred to the first deploy.
+  nothing else (spike measurement 5, checklist item 5). An isolation
+  check: a prerequisite of the first customer app.
 - Whether a member account's root user can still close the account; the
   root guard denies only the API actions. Deferred to the first deploy.
 - That the parameter group's settings take effect without a reboot.

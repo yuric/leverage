@@ -124,9 +124,22 @@ module Hosting
       raise DeployFailure, "image_not_found" unless @deps.registry.image(app_id, digest)
     end
 
+    # A removal or teardown that begins during this step must not find the
+    # login and database made again after its drop (HA-24): AppDatabase
+    # asks whether the app is still wanted, and drops what it made if not.
     def step_database
       @password = current_password || [@deps.random.bytes(32)].pack("m0").tr("+/", "-_").delete("=")
-      AppDatabase.new(@deps.database).ensure!(app_id, @password, full: @app["database_full"] == true)
+      AppDatabase.new(@deps.database, log: @deps.log)
+                 .ensure!(app_id, @password, full: @app["database_full"] == true, wanted: -> { !being_removed? })
+    rescue AppDatabase::Removed
+      fence!
+      raise DeployFailure, "app_removed"
+    end
+
+    # The account's teardown or the app's removal has begun.
+    def being_removed?
+      %w[tearing_down torn_down].include?(@store.account(@deploy["account_id"])["state"]) ||
+        %w[removing removed].include?(@store.app(app_id)["state"])
     end
 
     def step_function
@@ -138,12 +151,17 @@ module Hosting
       raise DeployFailure, "migration_failed" unless result && result[:function_error].nil? && AppEvents.migrated?(result[:payload])
     end
 
+    # At most HEALTH_CHECK_SECONDS in all: each probe waits only for what is
+    # left of them (whole seconds, the invoke client's read timeout), and an
+    # answer that still arrives after the deadline does not count.
     def step_health_check
       deadline = @deps.now + HEALTH_CHECK_SECONDS
       loop do
+        left = [TIMEOUT, (deadline - @deps.now).floor].min
+        raise DeployFailure, "health_check_failed" if left < 1
         result = invoke(AppEvents.http(method: "GET", path: @manifest["health_check_path"], host: host,
-                                       headers: { "user-agent" => "leverage-hosting-health-check" }, now: @deps.now))
-        return if result && result[:function_error].nil? && answered_ok?(result[:payload])
+                                       headers: { "user-agent" => "leverage-hosting-health-check" }, now: @deps.now), timeout: left)
+        return if result && result[:function_error].nil? && answered_ok?(result[:payload]) && @deps.now <= deadline
         raise DeployFailure, "health_check_failed" if @deps.now + HEALTH_CHECK_PAUSE > deadline
         @deps.sleeper.call(HEALTH_CHECK_PAUSE)
       end
@@ -261,8 +279,8 @@ module Hosting
       raise DeployFailure, "function_failed"
     end
 
-    def invoke(payload)
-      @deps.functions.invoke(function_name, @deploy["version"], payload, timeout: TIMEOUT)
+    def invoke(payload, timeout: TIMEOUT)
+      @deps.functions.invoke(function_name, @deploy["version"], payload, timeout: timeout)
     rescue InvokeTimeout
       nil
     end

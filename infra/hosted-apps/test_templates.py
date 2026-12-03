@@ -65,7 +65,7 @@ class RulesTest(unittest.TestCase):
 
     def test_the_check_reads_the_rules_section(self):
         lines = section((HERE / "organization.yaml").read_text(), "Rules")
-        self.assertTrue(any("AppsSubnetIds" in line for line in lines))
+        self.assertTrue(any("AppsSubnetAId" in line for line in lines))
         bad = "Rules:\n  R:\n    Assertions:\n      - Assert: !Not [!Equals [!Join ['', !Ref L], '']]\n"
         self.assertIn("Join", FUNCTION.findall("\n".join(section(bad, "Rules"))))
 
@@ -182,29 +182,10 @@ class PlacementGuardTest(unittest.TestCase):
     def test_every_guard_is_attached_whenever_it_exists(self):
         self.assertEqual([], unattached_guards(self.organization))
 
-    def test_the_placement_guard_exists_exactly_when_the_network_is_set(self):
-        self.assertIsNotNone(self.guard)
-        self.assertIn("    Condition: HasNetwork", self.guard)
-        self.assertIn("      TargetIds: [!GetAtt AppsAccount.AccountId]", self.guard)
-        conditions = section(self.organization, "Conditions")
-        self.assertIn("  HasNetwork: !Not [!Equals [!Ref AppsVpcId, '']]", conditions)
-
     def test_the_guard_pins_each_network_value(self):
         text = "\n".join(self.guard)
-        self.assertIn("{'lambda:VpcIds': !Ref AppsVpcId}", text)
-        self.assertIn("{'lambda:SubnetIds': !Ref AppsSubnetIds}", text)
-        self.assertIn("{'lambda:SecurityGroupIds': !Ref AppsSecurityGroupId}", text)
         for key in ("lambda:VpcIds", "lambda:SubnetIds", "lambda:SecurityGroupIds"):
             self.assertIn(f"'Null': {{'{key}': 'true'}}", text)
-
-    # A subnet or group without the VPC would leave the guard out without a
-    # word: the three network parameters are set together or not at all.
-    def test_the_network_parameters_go_together(self):
-        rules = "\n".join(section(self.organization, "Rules"))
-        self.assertIn("RuleCondition: !Not [!Equals [!Ref AppsVpcId, '']]", rules)
-        self.assertIn("RuleCondition: !Equals [!Ref AppsVpcId, '']", rules)
-        self.assertIn("- Assert: !Equals [!Ref AppsSecurityGroupId, '']", rules)
-        self.assertIn("- Assert: {'Fn::EachMemberEquals': [!Ref AppsSubnetIds, '']}", rules)
 
     def test_the_check_finds_an_unattached_guard(self):
         def policy(name, targets):
@@ -241,12 +222,277 @@ class PlacementGuardTest(unittest.TestCase):
         bare = "Resources:\n" + policy("AppsRegionGuard", "!If [C, [!Ref R], !Ref 'AWS::NoValue']")
         self.assertEqual(["AppsRegionGuard"], unattached_guards(bare))
 
-def readme_item_4():
+
+# A small evaluator of the organization stack, for the one-line flow forms
+# it uses: what CloudFormation would accept, and what each service control
+# policy would exist with and bind, for given parameter values.
+NO_VALUE = object()
+TOKEN = re.compile(r"\s*(?:(![A-Za-z]+)|('[^']*'|\"[^\"]*\")|([\[\]{},:])|([A-Za-z0-9_.\-]+(?:::[A-Za-z0-9_.\-]+)*))")
+
+
+def parse_flow(code):
+    """A flow-style YAML value with short-form intrinsic functions, as a
+    Python value: {'Ref': name}, {'Fn::Name': argument}, lists, maps and
+    strings."""
+    tokens, position = [], 0
+    code = code.strip()
+    while position < len(code):
+        match = TOKEN.match(code, position)
+        if not match:
+            raise ValueError(f"cannot read {code[position:]!r}")
+        tokens.append(next(group for group in match.groups() if group is not None))
+        position = match.end()
+
+    def value(i):
+        token = tokens[i]
+        if token.startswith("!"):
+            name = token[1:]
+            argument, i = value(i + 1)
+            if name == "Ref":
+                return {"Ref": argument}, i
+            if name == "GetAtt":
+                return {"Fn::GetAtt": argument}, i
+            return {f"Fn::{name}": argument}, i
+        if token == "[":
+            items, i = [], i + 1
+            while tokens[i] != "]":
+                item, i = value(i)
+                items.append(item)
+                if tokens[i] == ",":
+                    i += 1
+            return items, i + 1
+        if token == "{":
+            entries, i = {}, i + 1
+            while tokens[i] != "}":
+                key, i = value(i)
+                if tokens[i] != ":":
+                    raise ValueError(f"no colon after {key!r} in {code!r}")
+                entries[key], i = value(i + 1)
+                if tokens[i] == ",":
+                    i += 1
+            return entries, i + 1
+        if token[0] in "'\"":
+            return token[1:-1], i + 1
+        return token, i + 1
+
+    parsed, end = value(0)
+    if end != len(tokens):
+        raise ValueError(f"left over in {code!r}")
+    return parsed
+
+
+def without_comment(line):
+    return line.split("  #", 1)[0]
+
+
+class OrganizationStack:
+    """The organization template's Parameters, Conditions, Rules and
+    service control policies, read as text."""
+
+    def __init__(self, text):
+        self.parameters, current = {}, None
+        for line in section(text, "Parameters"):
+            match = re.match(r"^  (\w+):\s*$", line)
+            if match:
+                current = self.parameters[match.group(1)] = {}
+                continue
+            match = re.match(r"^    (Type|Default): (.*)$", line)
+            if current is not None and match:
+                current[match.group(1)] = parse_flow(match.group(2))
+        self.conditions = {}
+        for line in section(text, "Conditions"):
+            match = re.match(r"^  (\w+): (.+)$", without_comment(line))
+            if match:
+                self.conditions[match.group(1)] = parse_flow(match.group(2))
+        self.rules, rule = {}, None
+        for line in section(text, "Rules"):
+            code = without_comment(line)
+            if re.match(r"^  \w+:\s*$", code):
+                rule = self.rules[code.strip().rstrip(":")] = {"when": None, "asserts": []}
+            elif code.strip().startswith("RuleCondition:"):
+                rule["when"] = parse_flow(code.split(":", 1)[1])
+            elif code.strip().startswith("- Assert:"):
+                rule["asserts"].append(parse_flow(code.split(":", 1)[1]))
+        self.policies = {}
+        for block in resources_of_type(text, "AWS::Organizations::Policy"):
+            name = block[0].strip().rstrip(":")
+            condition = next((line.split(":", 1)[1].strip() for line in block
+                              if line.startswith("    Condition:")), None)
+            targets = next((parse_flow(without_comment(line).split(":", 1)[1]) for line in block
+                            if line.strip().startswith("TargetIds:")), None)
+            subnets = next((parse_flow("{" + line.strip() + "}") for line in block
+                            if "'lambda:SubnetIds'" in line and "ForAnyValue" in line), None)
+            self.policies[name] = {"condition": condition, "targets": targets, "subnets": subnets}
+
+    def values(self, given):
+        values = {}
+        for name, parameter in self.parameters.items():
+            value = given.get(name, parameter.get("Default"))
+            if value is None:
+                raise KeyError(f"{name} has no default and no value")
+            if parameter.get("Type") == "CommaDelimitedList":
+                value = value.split(",")
+            values[name] = value
+        unknown = set(given) - set(self.parameters)
+        if unknown:
+            raise KeyError(f"no such parameters: {sorted(unknown)}")
+        return values
+
+    def evaluate(self, node, values, conditions):
+        if isinstance(node, str):
+            return node
+        if isinstance(node, list):
+            items = [self.evaluate(item, values, conditions) for item in node]
+            return [item for item in items if item is not NO_VALUE]
+        (function, argument), = node.items()
+        if function == "Ref":
+            if argument == "AWS::NoValue":
+                return NO_VALUE
+            return values[argument] if argument in values else f"<{argument}>"
+        if function == "Fn::GetAtt":
+            return f"<{argument}>"
+        if function == "Fn::If":
+            name, then, otherwise = argument
+            return self.evaluate(then if conditions[name] else otherwise, values, conditions)
+        evaluated = [self.evaluate(item, values, conditions) for item in argument]
+        if function == "Fn::Equals":
+            return evaluated[0] == evaluated[1]
+        if function == "Fn::Not":
+            return not evaluated[0]
+        if function == "Fn::And":
+            return all(evaluated)
+        if function == "Fn::Or":
+            return any(evaluated)
+        if function == "Fn::EachMemberEquals":
+            return all(member == evaluated[1] for member in evaluated[0])
+        raise ValueError(f"cannot evaluate {function}")
+
+    def deploy(self, given):
+        """None if a rule refuses the values; otherwise each policy that
+        exists, with its targets and the subnets it pins."""
+        values = self.values(given)
+        conditions = {}
+        for name, condition in self.conditions.items():
+            conditions[name] = self.evaluate(condition, values, conditions)
+        for rule in self.rules.values():
+            if rule["when"] is None or self.evaluate(rule["when"], values, conditions):
+                if not all(self.evaluate(check, values, conditions) for check in rule["asserts"]):
+                    return None
+        made = {}
+        for name, policy in self.policies.items():
+            if policy["condition"] and not conditions[policy["condition"]]:
+                continue
+            targets = policy["targets"]
+            targets = NO_VALUE if targets is None else self.evaluate(targets, values, conditions)
+            subnets = policy["subnets"]
+            if subnets is not None:
+                subnets = self.evaluate(subnets["ForAnyValue:StringNotEquals"]["lambda:SubnetIds"], values, conditions)
+            made[name] = {"targets": [] if targets is NO_VALUE else targets, "subnets": subnets}
+        return made
+
+
+ROOT = "r-abcd"
+VPC = "vpc-0123456789abcdef0"
+SUBNET_A = "subnet-0123456789abcdef0"
+SUBNET_B = "subnet-0123456789abcdef1"
+GROUP = "sg-0123456789abcdef0"
+NETWORK = {"AppsVpcId": VPC, "AppsSubnetAId": SUBNET_A, "AppsSubnetBId": SUBNET_B, "AppsSecurityGroupId": GROUP}
+
+
+class OrganizationStackTest(unittest.TestCase):
+    """The organization stack through the README's bootstrap (Provisioning
+    order, steps 2, 3 and 8), and every combination of the network
+    parameters: which values the stack refuses, and which guards exist and
+    what each binds (HA-25)."""
+
+    def setUp(self):
+        self.stack = OrganizationStack((HERE / "organization.yaml").read_text())
+
+    def deploy(self, **given):
+        return self.stack.deploy({"RootId": ROOT, "AppsAccountEmail": "apps@example.test", **given})
+
+    def test_each_bootstrap_phase_binds_what_the_readme_says(self):
+        account = ["<AppsAccount.AccountId>"]
+        phases = {
+            # Step 2: no network yet, region guard made but not attached.
+            "step 2": ({"AttachRegionGuard": "false"},
+                       {"RootGuard": [ROOT], "AppsRegionGuard": [], "AppsPermissionGuard": account}),
+            # Step 3: the default VPCs are gone, the region guard attached.
+            "step 3": ({"AttachRegionGuard": "true"},
+                       {"RootGuard": [ROOT], "AppsRegionGuard": account, "AppsPermissionGuard": account}),
+            # Step 8: the network's IDs attach the placement guard too.
+            "step 8": ({"AttachRegionGuard": "true", **NETWORK},
+                       {"RootGuard": [ROOT], "AppsRegionGuard": account, "AppsPermissionGuard": account,
+                        "AppsPlacementGuard": account}),
+        }
+        for phase, (given, expected) in phases.items():
+            with self.subTest(phase=phase):
+                made = self.deploy(**given)
+                self.assertIsNotNone(made, "the stack accepts the README's values")
+                self.assertEqual(expected, {name: policy["targets"] for name, policy in made.items()})
+        self.assertEqual([SUBNET_A, SUBNET_B], self.deploy(**NETWORK)["AppsPlacementGuard"]["subnets"],
+                         "the guard pins both subnets the deploy worker names")
+
+    def test_the_network_parameters_are_set_together_or_not_at_all(self):
+        # Every combination of each value set or left empty, and the two
+        # subnets the same: only none, or all four with two distinct
+        # subnets, is accepted.
+        names = list(NETWORK)
+        for mask in range(2 ** len(names)):
+            for same_subnet in (False, True):
+                given = {name: NETWORK[name] if mask & (1 << i) else "" for i, name in enumerate(names)}
+                if same_subnet:
+                    if not (given["AppsSubnetAId"] and given["AppsSubnetBId"]):
+                        continue
+                    given["AppsSubnetBId"] = given["AppsSubnetAId"]
+                everything = all(given.values()) and not same_subnet
+                nothing = not any(given.values())
+                for attach in ("true", "false"):
+                    with self.subTest(given=given, attach=attach):
+                        made = self.deploy(AttachRegionGuard=attach, **given)
+                        if not (everything or nothing):
+                            self.assertIsNone(made, "refused")
+                            continue
+                        self.assertIsNotNone(made, "accepted")
+                        self.assertEqual(everything, "AppsPlacementGuard" in made)
+                        for name, policy in made.items():
+                            if name == "AppsRegionGuard" and attach == "false":
+                                continue
+                            self.assertNotEqual([], policy["targets"], f"{name} binds something")
+
+    def test_the_evaluator_reads_what_it_is_given(self):
+        self.assertEqual({"Fn::If": ["C", [{"Fn::GetAtt": "A.B"}], {"Ref": "AWS::NoValue"}]},
+                         parse_flow("!If [C, [!GetAtt A.B], !Ref 'AWS::NoValue']"))
+        self.assertEqual({"Fn::Not": [{"Fn::EachMemberEquals": [{"Ref": "L"}, ""]}]},
+                         parse_flow("{'Fn::Not': [{'Fn::EachMemberEquals': [!Ref L, '']}]}"))
+        text = ("Parameters:\n  P:\n    Type: String\n    Default: ''\n"
+                "Conditions:\n  HasP: !Not [!Equals [!Ref P, '']]\n"
+                "Rules:\n  NeedsP:\n    RuleCondition: !Equals [!Ref P, 'x']\n    Assertions:\n"
+                "      - Assert: !Equals [!Ref P, 'y']\n"
+                "Resources:\n  G:\n    Type: AWS::Organizations::Policy\n    Condition: HasP\n"
+                "    Properties:\n      TargetIds: !If [HasP, [!Ref P], !Ref 'AWS::NoValue']  # a comment\n")
+        stack = OrganizationStack(text)
+        self.assertEqual({}, stack.deploy({}))
+        self.assertIsNone(stack.deploy({"P": "x"}))
+        self.assertEqual({"G": {"targets": ["z"], "subnets": None}}, stack.deploy({"P": "z"}))
+        with self.assertRaises(KeyError):
+            stack.deploy({"Q": "z"})
+
+
+def readme_item(number, text=None):
+    """Where the spike checklist's item starts in the README, whether it is
+    ticked or not."""
+    lines = (text if text is not None else (HERE / "README.md").read_text()).splitlines()
+    marker = re.compile(rf"^- \[[ xX]\] {number}\. ")
+    return lines, next(i for i, line in enumerate(lines) if marker.match(line))
+
+
+def readme_item_4(text=None):
     """The statements of the spike checklist's item 4 in the README: the
     lines of the sql block under it, without comments."""
-    lines = (HERE / "README.md").read_text().splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("- [ ] 4. "))
-    opening = next(i for i in range(start, len(lines)) if lines[i].strip() == "```sql")
+    lines, start = readme_item(4, text)
+    _, following = readme_item(5, text)
+    opening = next(i for i in range(start, following) if lines[i].strip() == "```sql")
     closing = next(i for i in range(opening + 1, len(lines)) if lines[i].strip() == "```")
     return [line.strip() for line in lines[opening + 1:closing]
             if line.strip() and not line.strip().startswith("--")]
@@ -270,6 +516,17 @@ class SpikeItem4Test(unittest.TestCase):
         self.assertGreater(len(code), 20)
         self.assertIn("GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE", code)
         self.assertEqual(code, readme_item_4())
+
+    # Ticking the item once it passes must not break the check.
+    def test_the_item_is_found_ticked_or_not(self):
+        readme = (HERE / "README.md").read_text()
+        statements = readme_item_4(readme)
+        for mark in (" ", "x", "X"):
+            with self.subTest(mark=mark):
+                text = re.sub(r"^- \[[ xX]\] (4|5)\. ", rf"- [{mark}] \1. ", readme, flags=re.MULTILINE)
+                self.assertEqual(statements, readme_item_4(text))
+        with self.assertRaises(StopIteration):
+            readme_item_4(re.sub(r"^- \[[ xX]\] 4\. ", "- 4. ", readme, flags=re.MULTILINE))
 
 
 def notifications(block):
