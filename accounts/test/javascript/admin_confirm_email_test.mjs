@@ -8,7 +8,7 @@ import vm from "node:vm";
 
 const source = fs.readFileSync(new URL("../../public/admin.js", import.meta.url), "utf8");
 
-function load(email) {
+function makeForm(email) {
   const listeners = {};
   const field = {
     value: "",
@@ -25,12 +25,28 @@ function load(email) {
       return { "[data-confirm-submit]": button, "[data-email-error]": error }[selector];
     },
   };
-  const document = {
-    querySelectorAll: (selector) => (selector === "form[data-confirm-email]" ? [form] : []),
-  };
-  vm.runInNewContext(source, { document, window: { addEventListener() {} }, navigator: {} });
   const type = (value) => { field.value = value; listeners.input(); };
-  return { field, button, error, type };
+  return { form, field, button, error, type };
+}
+
+// The users page renders one Delete dialog per eligible row, so load several.
+function loadAll(...emails) {
+  const forms = emails.map(makeForm);
+  const pageshow = [];
+  const document = {
+    querySelectorAll: (selector) =>
+      (selector === "form[data-confirm-email]" ? forms.map((f) => f.form) : []),
+  };
+  const window = {
+    addEventListener(type, handler) { if (type === "pageshow") pageshow.push(handler); },
+  };
+  vm.runInNewContext(source, { document, window, navigator: {} });
+  return { forms, showPage: () => pageshow.forEach((handler) => handler()) };
+}
+
+function load(email) {
+  const { forms, showPage } = loadAll(email);
+  return { ...forms[0], showPage };
 }
 
 test("Delete is disabled before anything is typed", () => {
@@ -65,4 +81,39 @@ test("clearing the field disables Delete without an error", () => {
   type("");
   assert.equal(button.disabled, true);
   assert.equal(error.hidden, true);
+});
+
+test("clearing a mismatched value hides the error and clears aria-invalid", () => {
+  const { button, error, field, type } = load("ada@example.com");
+  type("ada@example.co");
+  assert.equal(error.hidden, false);
+  assert.equal(field.attrs["aria-invalid"], "true");
+  type("");
+  assert.equal(button.disabled, true);
+  assert.equal(error.hidden, true);
+  assert.equal(field.attrs["aria-invalid"], "false");
+});
+
+test("every row's form is bound: typing one account's email enables only its button", () => {
+  const { forms: [first, second] } = loadAll("ada@example.com", "grace@example.com");
+  second.type("grace@example.com");
+  assert.equal(second.button.disabled, false);
+  assert.equal(first.button.disabled, true);
+  first.type("grace@example.com");
+  assert.equal(first.button.disabled, true, "another account's email does not confirm this one");
+  assert.equal(first.error.hidden, false);
+  first.type("ada@example.com");
+  assert.equal(first.button.disabled, false);
+});
+
+test("restoring the page from history recalculates without an input event", () => {
+  const { button, error, field, showPage } = load("ada@example.com");
+  field.value = "ada@example.com"; // the browser restores the field silently
+  showPage();
+  assert.equal(button.disabled, false);
+  field.value = "ada@example.co";
+  showPage();
+  assert.equal(button.disabled, true);
+  assert.equal(error.hidden, false);
+  assert.equal(field.attrs["aria-invalid"], "true");
 });
