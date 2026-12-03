@@ -2891,6 +2891,23 @@ skeleton's pull request description, as rule AR-004 asks.
     unreachable feed instead of saying the update is gone, and a source
     build keeps Update App visible after a failed check. The owner can
     correct the wording.
+44. **Does a working API token count toward "Add two logins"?**
+    [OB-1](onboarding/PRD.md#what-decides-which-part-shows) says "An API
+    token is not a login", but since #93 (FR-071) the first setup step
+    counts every credential that carries out work, so one login and a
+    working token of another provider complete it. Nothing was changed:
+    the app still counts the token. Two options:
+    - **Follow OB-1 as written** (recommended): only logins count toward
+      the step; a working token is still offered on the Agents screen
+      (OB-15). The onboarding PRD names the step "Two logins are added,
+      from two providers" and offers no token on either login screen
+      (OB-11, OB-13).
+    - **Change OB-1** so a working token counts. Then it must count by the
+      provider rule's sense of provider, where "A login and an API token
+      of one vendor count as the same provider" ([Shipped
+      rules](PRD.md#shipped-rules)): today a Claude login and a working
+      Claude API token complete the step, although no agent on either may
+      review the other's work.
 
 ## Waiting for the owner
 
