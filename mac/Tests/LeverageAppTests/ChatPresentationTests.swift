@@ -50,6 +50,24 @@ struct ChatPresentationTests {
         #expect(MentionDisplay(status: rearmed, now: start + 600, name: "Claude").action == .askAgain)
     }
 
+    @Test("FR-128 an attempt that failed at once shows the ended reply and Ask again, not the reply line")
+    func failedAttempt() throws {
+        let start = Date(timeIntervalSince1970: 0)
+        let data = Data("""
+        {"id":"\(UUID())","seat_id":"\(UUID())","seat_name":"Claude","state":"waiting",
+        "opened_at":"\(start.ISO8601Format())","closed_at":null,"latest_attempt_id":"\(UUID())",
+        "ending":"failed","agent_state":"idle","can_reply":true,"can_ask_again":true}
+        """.utf8)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let failed = try decoder.decode(OwnerMentionStatus.self, from: data)
+        #expect(failed.ending == .failed)
+        let display = MentionDisplay(status: failed, now: start + 30, name: "an agent")
+        #expect(display.action == .askAgain)
+        #expect(display.line == "Claude’s reply ended.")
+        #expect(display.canWithdraw)
+    }
+
     @Test("FR-130 keeps the name of a withdrawn mention after its seat is removed")
     func withdrawnSeatName() {
         let status = OwnerMentionStatus(id: UUID(), seatID: UUID(), state: .withdrawn,

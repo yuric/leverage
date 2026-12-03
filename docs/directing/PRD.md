@@ -79,7 +79,8 @@ connected agent can read this chat."
 - **While waiting.** Under a message, the app shows "replying…" while an
   agent has started its reply. After 10 minutes with no reply it shows the
   agent's state and Ask another agent. An attempt that ended without a reply
-  shows Ask again. These lines are the app's own, and no agent reads them.
+  shows Ask again. An attempt whose run failed ends at once, so Ask again
+  shows without waiting for the 10 minutes. These lines are the app's own, and no agent reads them.
 - **New tasks.** A task an agent added for a New task request shows as a
   card under its reply.
 - **Agents mentioning.** An agent's reply can mention you or the

@@ -79,6 +79,7 @@ Read `GET /v1/mentions/{id}?attempt={attempt_id}` and reply before that deadline
 A `task_request` in the material permits one `create_task` with its `mention_id` for the project the owner selected. Reuse the task creation key to recover the same task on retry, then send its ID as `new_task_id` in the reply with a separate idempotency key.
 <% end -%>
 Send the attempt's tokens and spend once to `POST /v1/mentions/{id}/cost` with its `attempt_id` and its own key. Usage can be reported even after the attempt ends.
+If you cannot reply, send `POST /v1/mentions/{id}/fail` with the `attempt_id` under its own key: the attempt ends at once, and the owner can ask again.
 
 ## Work you may do
 

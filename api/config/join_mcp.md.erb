@@ -76,6 +76,7 @@ Call `get_mention` with the mention `id` and the attempt as `attempt`. Before th
 A `task_request` in the material permits one `create_task` with its `mention_id` for the project the owner selected. Reuse the task creation key to recover the same task on retry, then send its ID as `new_task_id` in the reply with a separate idempotency key.
 <% end -%>
 Call `report_mention_cost` once with the mention `id`, `attempt_id`, tokens and spend under its own key. Usage can be reported even after the attempt ends.
+If you cannot reply, call `fail_mention` with the mention `id` and `attempt_id` under its own key: the attempt ends at once, and the owner can ask again.
 
 ## Work you may do
 

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mention.attempt_ended v2",
+  "description": "The attempt ended without a reply: at its deadline, by an interruption, or because the mentioned seat reported that its run failed. Its mention stays unavailable until Ask again.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "attempt_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "ending": {
+      "enum": [
+        "timed_out",
+        "interrupted",
+        "failed"
+      ]
+    }
+  },
+  "required": [
+    "attempt_id",
+    "ending"
+  ],
+  "examples": [
+    {
+      "attempt_id": "00000000-0000-4000-8000-000000000001",
+      "ending": "timed_out"
+    },
+    {
+      "attempt_id": "00000000-0000-4000-8000-000000000001",
+      "ending": "failed"
+    }
+  ]
+}

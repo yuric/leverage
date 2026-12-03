@@ -91,6 +91,8 @@ struct MentionClientTests {
         #expect(cost["attempt_id"] == .string(id.contractString))
         #expect(cost["tokens"] == .number(9))
         #expect(cost["spend"] == .number(1.25))
+        let failure = try decoder.decode(JSONValue.self, from: encoder.encode(MentionFailRequest(attemptID: id)))
+        #expect(failure == .object(["attempt_id": .string(id.contractString)]))
         let task = try decoder.decode(JSONValue.self, from: encoder.encode(CreateTaskRequest(
             title: "Example", criteria: [], mentionID: id)))
         #expect(task["mention_id"] == .string(id.contractString))

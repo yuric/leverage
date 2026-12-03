@@ -30,6 +30,7 @@ struct MentionFlowTests {
             #expect(harness.calls(.getMention).first?.query["attempt"] == (capable ? attemptID.contractString : nil))
             #expect(harness.calls(.reportMentionCost).first?.body?["tokens"] == (capable ? .number(12) : nil))
             #expect(harness.calls(.replyToMention).first?.body?["text"] == (capable ? .string("Reply.") : nil))
+            #expect(harness.calls(.failMention).isEmpty, "a posted reply ends its attempt without a failure")
         }
     }
 
@@ -219,6 +220,55 @@ struct MentionFlowTests {
         #expect(driver.runs.value == 4)
         #expect(harness.calls(.replyToMention).isEmpty)
         #expect(harness.calls(.reportMentionCost).count == 4)
+        let failures = harness.calls(.failMention)
+        #expect(failures.count == 4, "each unreadable reply ends its attempt at once")
+        #expect(failures.allSatisfy { $0.body?["attempt_id"] == .string(attemptID.contractString) })
+        #expect(failures.allSatisfy { $0.key?.value == "mention-fail-\(attemptID.contractString)" })
+        #expect(failures.allSatisfy { $0.path["id"] == mentionID.contractString })
+    }
+
+    @Test("A failed run or unusable material ends the attempt at once, after its cost")
+    func failedRunEndsTheAttempt() async throws {
+        for failing in [true, false] {
+            let harness = try Harness()
+            script(harness.api)
+            if !failing {
+                let other = makeMaterial(attempt: UUID())
+                harness.api.script { $0.mention = { _, _ in other } }
+            }
+            let driver = StandIn(response: validReply, failing: failing)
+            let runner = runner(harness, driver: driver, isolation: .bestEffort)
+            harness.next([.init(kind: .mention, id: mentionID.contractString)], then: runner)
+            #expect(await runToEnd(runner) == 0)
+            #expect(driver.runs.value == (failing ? 1 : 0))
+            #expect(harness.calls(.replyToMention).isEmpty)
+            let failure = try #require(harness.calls(.failMention).first)
+            #expect(harness.calls(.failMention).count == 1)
+            #expect(failure.body?["attempt_id"] == .string(attemptID.contractString))
+            let order = harness.api.calls.map(\.operation).filter { $0 == .reportMentionCost || $0 == .failMention }
+            #expect(order == [.reportMentionCost, .failMention])
+        }
+    }
+
+    @Test("A failure report that cannot be sent or is refused leaves the loop running and stops no seat")
+    func unsentFailureReports() async throws {
+        let harness = try Harness()
+        script(harness.api)
+        let sends = Counter()
+        harness.api.script {
+            $0.failMention = { _, _, key in
+                if sends.increment().isMultiple(of: 2) {
+                    return .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .failMention)
+                }
+                throw TransportError(code: .notFound, message: "no such attempt")
+            }
+        }
+        let driver = StandIn(response: "Here is a plan to approve.")
+        let runner = runner(harness, driver: driver, isolation: .bestEffort)
+        harness.next(Array(repeating: .init(kind: .mention, id: mentionID.contractString), count: 4), then: runner)
+        #expect(await runToEnd(runner) == 0, "failure reports that fail are not failed tool runs")
+        #expect(driver.runs.value == 4)
+        #expect(harness.calls(.failMention).count == 4)
     }
 
     @Test("A failed paid invocation emits one cost and an interruption naming only the attempt")
@@ -236,6 +286,7 @@ struct MentionFlowTests {
         #expect(runner.endReport?.mentionAttemptID == attemptID)
         #expect(runner.endReport?.taskID == nil && runner.endReport?.reviewID == nil && runner.endReport?.jobID == nil)
         #expect(harness.calls(.replyToMention).isEmpty)
+        #expect(harness.calls(.failMention).isEmpty, "the helper's report ends an interrupted attempt")
         let reports = harness.calls(.reportMentionCost)
         #expect(reports.count == 1)
         let paid = try #require(reports.first)
@@ -283,6 +334,7 @@ struct MentionFlowTests {
                 .completed(MentionReplyResult(replyID: UUID(), outcomes: []), key: key.value, command: .replyToMention)
             }
             $0.reportMentionCost = { _, _, key in .completed(nil, key: key.value, command: .reportMentionCost) }
+            $0.failMention = { _, _, key in .completed(nil, key: key.value, command: .failMention) }
         }
     }
 
@@ -309,6 +361,7 @@ struct MentionFlowTests {
     private struct StandIn: IsolatedToolDriver {
         let response: String
         var limited = false
+        var failing = false
         let runs = Counter()
 
         func execute(_ request: ToolRunRequest) async throws -> ToolRun {
@@ -323,6 +376,7 @@ struct MentionFlowTests {
             if limited {
                 return .failed(.reportedError, .http(.init(status: 429, headers: [:], allowedHeaders: [], errorCode: "quota", errorType: nil)))
             }
+            if failing { return .failed(.reportedError, nil) }
             let match = try #require(request.prompt.firstMatch(of: /LEVERAGE-MENTION-([0-9a-f]{12})-BEGIN/))
             let nonce = String(match.output.1)
             let (blocks, outside) = try JobPromptsTests.blocks(request.prompt, nonce: nonce)

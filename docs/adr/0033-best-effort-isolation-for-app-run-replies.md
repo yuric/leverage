@@ -59,7 +59,9 @@ harness sets it (or a seat that connects on its own) to one whose reply
 runs with full tools, and the latest poll decides within each group.
 
 An isolated run that fails, or answers nothing the runner can read, fails
-only that mention attempt or recommendation job. It neither counts toward
+only that mention attempt or recommendation job. The runner ends a failed
+mention attempt at once with `POST /v1/mentions/{id}/fail` (FR-128), so it
+does not stay open until its deadline. It neither counts toward
 nor clears the three failed tool runs in a row that stop a seat, so a seat
 whose build and check work is fine keeps running.
 

@@ -2615,6 +2615,17 @@ skeleton's pull request description, as rule AR-004 asks.
       line under the mention field says that an app-run reply is
       best-effort and that one on a tool with no read-only mode replies
       with its tools on.
+39. **A failed mention reply ends its attempt at once? (FR-128).** Asked
+    "build the fix so a failed reply ends at once?"; not yet answered.
+    *Chosen meanwhile, and built:* when the run for an open attempt fails,
+    returns nothing the runner can post, or cannot be prepared from its
+    material, the seat calls the new `POST /v1/mentions/{id}/fail`
+    (`fail_mention`). The attempt ends `failed` at once in
+    `mention.attempt_ended` version 2, and the mention waits for Ask again
+    as after a timeout, so nothing retries on its own. A run stopped by a
+    limit or a sign-out is left to the helper's report. Cost stays a
+    separate call. *Alternative:* keep the 10-minute timeout as the only
+    end.
 
 ## Waiting for the owner
 

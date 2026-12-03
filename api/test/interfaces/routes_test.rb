@@ -71,7 +71,7 @@ class RoutesTest < ActiveSupport::TestCase
   # Directing agents checkpoint 5 (FR-125 to FR-136 and FR-154).
   DIRECTING_CHAT = %w[
     get_chat get_owner_chat post_chat_message delete_chat_message get_mention
-    start_mention reply_to_mention report_mention_cost withdraw_mention ask_mention_again
+    start_mention reply_to_mention report_mention_cost fail_mention withdraw_mention ask_mention_again
     reply_to_agent_mention dismiss_agent_mention set_delegate clear_delegate
   ].freeze
 
