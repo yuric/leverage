@@ -64,8 +64,11 @@ struct UsageRefreshReadsOnlyTests {
         var timings = fastTimings
         timings.readLimit = Patience.scaled(.seconds(45))
         var read = UsageRead(
-            api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
-            log: quietLog, testedVersions: { $0 == .codex ? ["0.169.0"] : [] })
+            api: rig.api, settings: rig.settings, timings: timings,
+            // A login read sends no provider request; a stand-in answers one anyway (FR-074).
+            http: try ProviderHTTP(executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
+                                   standIn: RecordingProtocol.standIn),
+            vault: MemoryTokenVault(), log: quietLog, testedVersions: { $0 == .codex ? ["0.169.0"] : [] })
         // The read happens on 15 January 2026: after both credits were granted and before either expires.
         let frozen = Date(timeIntervalSince1970: 1_768_435_200)
         read.now = { frozen }
@@ -117,7 +120,7 @@ struct UsageRefreshReadsOnlyTests {
         RecordingProtocol.reset(marker, answering: reply)
         let transport = try ProviderHTTP(
             executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
-            protocolClasses: [RecordingProtocol.self])
+            standIn: RecordingProtocol.standIn)
         let read = UsageRead(
             api: rig.api, settings: rig.settings, timings: fastTimings, http: transport, vault: vault, log: quietLog)
 
@@ -191,7 +194,7 @@ struct UsageRefreshReadsOnlyTests {
 
     /// Records every request under the made-up token it carries and answers the reply the test set.
     /// A request that carries no known token is kept apart, so the test can fail on it.
-    private final class RecordingProtocol: URLProtocol, @unchecked Sendable {
+    private enum RecordingProtocol {
         struct Answer: Sendable {
             let status: Int
             let headers: [String: String]
@@ -226,10 +229,7 @@ struct UsageRefreshReadsOnlyTests {
         /// Every request intercepted since the last reset, whatever it carried.
         static func total() -> Int { lock.withLock { seen.values.reduce(stray.count) { $0 + $1.count } } }
 
-        override class func canInit(with request: URLRequest) -> Bool { true }
-        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-        override func startLoading() {
+        static let standIn = ProviderHTTP.StandIn { request in
             let headers = Dictionary(
                 uniqueKeysWithValues: (request.allHTTPHeaderFields ?? [:]).map { ($0.key.lowercased(), $0.value) })
             let marker = headers.values.lazy.compactMap { value in
@@ -238,26 +238,19 @@ struct UsageRefreshReadsOnlyTests {
             let entry = Seen(
                 method: request.httpMethod ?? "", url: request.url?.absoluteString ?? "",
                 hasBody: request.httpBody != nil || request.httpBodyStream != nil, headers: headers)
-            let answer: Answer? = Self.lock.withLock {
-                guard let marker, let answer = Self.answers[marker] else {
-                    Self.stray.append(entry)
+            let answer: Answer? = lock.withLock {
+                guard let marker, let answer = answers[marker] else {
+                    stray.append(entry)
                     return nil
                 }
-                Self.seen[marker, default: []].append(entry)
+                seen[marker, default: []].append(entry)
                 return answer
             }
-            guard let answer, let url = request.url, let response = HTTPURLResponse(
-                url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
-                headerFields: ["Content-Type": "application/json"].merging(answer.headers) { _, new in new })
-            else {
-                client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
-                return
-            }
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: answer.body)
-            client?.urlProtocolDidFinishLoading(self)
+            guard let answer else { return .failure(URLError(.cannotConnectToHost)) }
+            return .response(
+                status: answer.status,
+                headers: ["Content-Type": "application/json"].merging(answer.headers) { _, new in new },
+                chunks: [answer.body], finishes: true)
         }
-
-        override func stopLoading() {}
     }
 }

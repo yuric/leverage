@@ -58,12 +58,55 @@ class SubscriptionsController < ActionController::API
     result = Billing::Checkout.open(@user, plan)
     return problem("You already have a subscription. Change the plan instead.", :conflict) if result == :subscribed
 
-    render json: { checkout: { url: result.url, plan: result.plan, expires_at: result.expires_at&.utc&.iso8601 } }, status: :created
+    render json: { checkout: { id: result.attempt, url: result.url, plan: result.plan, expires_at: result.expires_at&.utc&.iso8601 } },
+      status: :created
   end
 
+  # Whether one Checkout attempt the app opened is still open (FR-010). The
+  # app names it by the id Checkout answered; an older build names it by
+  # the plan and expiry instead. It reads and changes nothing: a row still
+  # open past its expiry by this clock is read from Stripe, and the webhook
+  # or the next Checkout call records it. An attempt this account has no
+  # row for, or that a plan and expiry cannot tell from another, is
+  # answered as none rather than guessed.
+  def checkout
+    if params.key?(:attempt)
+      attempt = named_attempt
+    else
+      plan = params[:plan]
+      expires_at = begin
+        Time.iso8601(params[:expires_at].to_s)
+      rescue ArgumentError
+        nil
+      end
+      return problem("Name the Checkout by its plan and expiry.", :unprocessable_entity) unless plan.is_a?(String) && expires_at
+
+      matches = CheckoutAttempt.current_environment.where(user: @user, plan: plan, expires_at: expires_at).limit(2).to_a
+      attempt = matches.sole if matches.one?
+    end
+    render json: { checkout: attempt && described(attempt, checkout_status(attempt)) }
+  end
+
+  # Cancel of released Mac builds: expires whichever session is open.
   def destroy_checkout
     Billing::Checkout.cancel(@user)
     head :no_content
+  end
+
+  # Cancel of one attempt, named by the id Checkout answered (FR-010). It
+  # expires that attempt's session while it is the open one, so a waiting
+  # sheet never ends a newer Checkout, and answers what became of it:
+  # expired, or complete when a payment won the race. A server without
+  # this route answers 404, as it does an attempt this account has no row
+  # for, and the app then cannot confirm the Cancel.
+  def cancel_checkout_attempt
+    attempt = named_attempt
+    return problem("There is no such Checkout.", :not_found) unless attempt
+
+    attempt = Billing::Checkout.cancel_attempt(@user, attempt.public_id)
+    return problem("There is no such Checkout.", :not_found) unless attempt
+
+    render json: { checkout: described(attempt, attempt.status) }
   end
 
   def create_portal
@@ -88,6 +131,25 @@ class SubscriptionsController < ActionController::API
 
     next_payment = Billing::NextPayment.for(@user, row)
     next_payment ? shown.merge(next_payment: next_payment) : shown
+  end
+
+  def described(attempt, status)
+    { id: attempt.public_id, plan: attempt.plan, expires_at: attempt.expires_at&.utc&.iso8601, status: status }
+  end
+
+  # The account's attempt whose public id the `attempt` parameter is, or nil.
+  def named_attempt
+    id = params[:attempt]
+    return unless id.is_a?(String) && id.match?(/\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/)
+
+    CheckoutAttempt.current_environment.find_by(user: @user, public_id: id)
+  end
+
+  def checkout_status(attempt)
+    return attempt.status unless attempt.status == "open" && attempt.stripe_session_id
+    return attempt.status if attempt.expires_at && attempt.expires_at > Time.current
+
+    Billing.client.v1.checkout.sessions.retrieve(attempt.stripe_session_id).status
   end
 
   # Checkout and Change plan accept only a plan that is offered now.

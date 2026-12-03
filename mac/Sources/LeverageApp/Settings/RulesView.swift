@@ -20,7 +20,7 @@ struct RulesView: View {
             await model.load()
         }
         .onDisappear { model.detach() }
-        .sheet(item: $presented) { presentation in
+        .spotlightSheet(item: $presented) { presentation in
             RuleEditorSheet(
                 model: presentation.model, cancel: { presented = nil },
                 projects: context.paneProjects, projectListFailure: context.projectListFailure)

@@ -22,6 +22,7 @@ module Leverage
     # the seat in seat_id, and every event that grants a fresh lease names
     # it in lease_seat_id (state_machine.json, builder_lease).
     BUILDER_GRANT = "task.claimed".freeze
+    CLAIM_HOOK = "task.before_claim".freeze
 
     module_function
 
@@ -112,7 +113,10 @@ module Leverage
     # Whether the seat's latest lease on the task or review ended with
     # task.lease_expired or review.lease_expired and it has no newer lease
     # on it (EN-15): such a seat is refused lease_expired, any other seat
-    # not_holder. Read from the events, in seq order.
+    # not_holder. A later provisional claim of the seat on the task (the
+    # claimant of a blocking check.queued at task.before_claim, RE-5,
+    # DB-43) is a newer period of holding it, which no lease ended. Read
+    # from the events, in seq order.
     #
     # subject - a Task (the builder's lease) or a Review (the reviewer's).
     # seat    - a Seat or a seat id.
@@ -129,6 +133,8 @@ module Leverage
         if grantee
           holder = grantee
           expired = false if grantee == seat_id
+        elsif provisional_claimant(event) == seat_id
+          expired = false
         elsif event.type == "task.lease_expired"
           expired = true if holder == seat_id
           holder = nil
@@ -159,6 +165,15 @@ module Leverage
       grant = Event.where(workspace_id: event.workspace_id, task_id: event.task_id).where("seq < ?", event.seq)
         .where("type = ? OR payload->>'lease_seat_id' IS NOT NULL", BUILDER_GRANT).order(:seq).last
       grant && builder_grantee(grant)
+    end
+
+    # The seat a blocking claim check's check.queued reserves the task
+    # for, or nil.
+    def provisional_claimant(event)
+      payload = event.payload || {}
+      return unless event.type == "check.queued" && payload["hook"] == CLAIM_HOOK && payload["blocking"]
+
+      payload["claimant_seat_id"]
     end
 
     def builder_grantee(event)

@@ -78,39 +78,39 @@ struct TaskPageContent: View {
                 reader.scrollTo(TaskThreadEntry.ID.comment(id), anchor: .center)
             }
         }
-        .sheet(
+        .spotlightSheet(
             isPresented: Binding(get: { model.editor != nil }, set: { if !$0 { model.endEditing() } })
         ) {
             if let editor = model.editor {
                 EditContractSheet(model: editor, cancel: { model.endEditing() })
             }
         }
-        .sheet(
+        .spotlightSheet(
             isPresented: Binding(get: { model.letThrough != nil }, set: { if !$0 { model.dismissLetThrough() } })
         ) {
             if let sheet = model.letThrough {
                 LetThroughSheet(model: sheet, cancel: { model.dismissLetThrough() })
             }
         }
-        .sheet(
+        .spotlightSheet(
             isPresented: Binding(get: { model.settings != nil }, set: { if !$0 { model.endChangingSettings() } })
         ) {
             if let settings = model.settings {
                 TaskSettingsSheet(model: settings, projects: projects, dismiss: { model.endChangingSettings() })
             }
         }
-        .sheet(isPresented: $model.showsLabelPicker) {
+        .spotlightSheet(isPresented: $model.showsLabelPicker) {
             if let context {
                 TaskLabelsSheet(task: model, labels: context.workspaceLabels, dismiss: { model.showsLabelPicker = false })
             }
         }
-        .sheet(isPresented: $model.showsDelegatePicker) {
+        .spotlightSheet(isPresented: $model.showsDelegatePicker) {
             DelegatePicker(model: model)
         }
-        .sheet(isPresented: Binding(get: { model.tagCommand != nil }, set: { if !$0 { model.tagCommand = nil } })) {
+        .spotlightSheet(isPresented: Binding(get: { model.tagCommand != nil }, set: { if !$0 { model.tagCommand = nil } })) {
             if let command = model.tagCommand { TaskTagSheet(model: model, command: command) }
         }
-        .confirmationDialog(
+        .spotlightConfirmationDialog(
             (model.isConfirmingDeleteContent ? TaskPageCopy.deleteContentQuestion : .cancelQuestion).text,
             isPresented: Binding(
                 get: { model.isConfirmingDeleteContent || model.isConfirmingCancel },

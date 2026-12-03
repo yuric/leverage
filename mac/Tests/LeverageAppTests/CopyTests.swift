@@ -78,7 +78,8 @@ enum LiteralScanner {
     static let calls = [
         "Text", "Button", "Label", "TextField", "SecureField", "Toggle", "Picker", "Section", "Menu", "GroupBox",
         "LabeledContent", "Window", "navigationTitle", "help", "accessibilityLabel", "accessibilityHint",
-        "accessibilityValue", "alert", "confirmationDialog", "ProgressView",
+        "accessibilityValue", "alert", "confirmationDialog", "ProgressView", "spotlightAlert",
+        "spotlightConfirmationDialog",
     ]
 
     /// The calls in `source` that are given a string literal as their first argument.
@@ -128,6 +129,10 @@ struct CopyTests {
         #expect(LiteralScanner.offenders(in: #"TextField("Name", text: $name)"#) == ["TextField"])
         #expect(LiteralScanner.offenders(in: #"x.navigationTitle("T")"#) == ["navigationTitle"])
         #expect(LiteralScanner.offenders(in: #"Text("\(count) tasks")"#) == ["Text"])
+        #expect(LiteralScanner.offenders(in: #"x.spotlightAlert("Note", isPresented: $a) { }"#) == ["spotlightAlert"])
+        #expect(LiteralScanner.offenders(in: "x.spotlightConfirmationDialog(\n  \"Remove?\", isPresented: $a) { }")
+            == ["spotlightConfirmationDialog"])
+        #expect(LiteralScanner.offenders(in: "x.spotlightAlert(ShellCopy.updateApp.text, isPresented: $a) { }").isEmpty)
 
         #expect(LiteralScanner.offenders(in: "Text(ShellCopy.signOut.text)").isEmpty)
         #expect(LiteralScanner.offenders(in: "Button(model.title) { }").isEmpty)

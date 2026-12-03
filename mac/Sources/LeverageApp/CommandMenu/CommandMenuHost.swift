@@ -40,6 +40,8 @@ struct CommandMenuHost<Content: View>: View {
                     .frame(width: 0, height: 0)
             }
             .focusedSceneValue(\.openCommandMenu, availableMenuAction)
+            // The menu is a sheet in the window: the setup spotlight steps aside (OB-34).
+            .setupSheetOpen(menu != nil)
     }
 
     private var availableMenuAction: (() -> Void)? {

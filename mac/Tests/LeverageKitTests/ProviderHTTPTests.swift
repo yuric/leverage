@@ -268,7 +268,7 @@ struct ProviderHTTPTests {
     private func transport(override: String? = nil, executable: URL = Self.executable) throws -> ProviderHTTP {
         let environment = override.map { [EnvironmentKeys.providerAPIBase: $0] } ?? [:]
         return try ProviderHTTP(executableURL: executable, environment: environment,
-                                protocolClasses: [TestProviderProtocol.self])
+                                standIn: TestProviderProtocol.standIn)
     }
 
     struct Route: Sendable {
@@ -284,9 +284,10 @@ struct ProviderHTTPTests {
     }
 }
 
-/// A stand-in for HTTPS replies with headers, streamed chunks, or a stall.
-private final class TestProviderProtocol: URLProtocol, @unchecked Sendable {
-    enum Answer {
+/// A stand-in for HTTPS replies with headers, streamed chunks, or a stall,
+/// answered in memory by the executor's own handler.
+private enum TestProviderProtocol {
+    enum Answer: Sendable {
         case reply(status: Int, headers: [String: String], chunks: [Data], finish: Bool)
         case networkError(String)
 
@@ -317,30 +318,21 @@ private final class TestProviderProtocol: URLProtocol, @unchecked Sendable {
     static var returned: Bool { lock.withLock { returnedEarly } }
     static func recordReturn() { lock.withLock { returnedEarly = true } }
 
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        let answer = Self.lock.withLock {
-            Self.seen.append(request)
-            return Self.answer
+    static let standIn = ProviderHTTP.StandIn(stopped: { lock.withLock { ended = true } }) { request in
+        let answer = lock.withLock {
+            seen.append(request)
+            return TestProviderProtocol.answer
         }
-        guard let url = request.url else { return }
         switch answer {
         case .networkError(let detail):
-            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost, userInfo: [
+            return .failure(URLError(.cannotConnectToHost, userInfo: [
                 NSURLErrorFailingURLStringErrorKey: detail,
                 NSLocalizedDescriptionKey: detail,
             ]))
         case .reply(let status, let headers, let chunks, let finish):
-            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .allowed)
-            for chunk in chunks { client?.urlProtocol(self, didLoad: chunk) }
-            if finish { client?.urlProtocolDidFinishLoading(self) }
+            return .response(status: status, headers: headers, chunks: chunks, finishes: finish)
         }
     }
-
-    override func stopLoading() { Self.lock.withLock { Self.ended = true } }
 }
 
 /// Waits until `condition` holds, looking every 20 ms, for at most

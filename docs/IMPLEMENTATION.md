@@ -308,8 +308,10 @@ As GitHub showed on 2026-12-02:
     scope of the earlier
     beta-billing memo, no plan gating and one home for plans, is
     superseded: #142 made the plans table that home.
-  - `v0.1.0-beta.3` (`ba239252`, build `2d72875a`) is the approved Mac
-    download since 2026-12-02. It passed the CAIO rehearsal to hosted
+  - `v0.1.0-beta.3` (`ba239252`, build `2d72875a`) was the approved Mac
+    download from 2026-12-02; [SECURITY.md](../SECURITY.md) now lists
+    `v0.1.0-beta.4` as the newest approved build and beta-3 as superseded.
+    Beta-3 passed the CAIO rehearsal to hosted
     sign-in, and CAIO verified that both `/download/mac` hosts and the
     GitHub asset serve its SHA-256 `4a6108ac…`. `v0.1.0-beta.1` and
     `v0.1.0-beta.2` were withdrawn before promotion; neither was public.
@@ -2908,6 +2910,19 @@ skeleton's pull request description, as rule AR-004 asks.
       rules](PRD.md#shipped-rules)): today a Claude login and a working
       Claude API token complete the step, although no agent on either may
       review the other's work.
+
+<!-- markdownlint-disable-next-line MD029 -->
+50. **What the Subscription page says in a build with no subscription
+    service.** The PRD fixes no text; [the billing
+    handoff](subscription/billing-handoff.md#what-the-mac-does) says only
+    that such builds "say subscriptions are not available". The page no
+    longer shows the failure line "The plans could not be read" with Try
+    again, which reads as an error. It shows one sentence and no button:
+    "This build of Leverage has no subscriptions." A service that is
+    configured but cannot be reached keeps the failure line and Try again.
+    Two options:
+    - **Keep the sentence** (chosen, smallest to reverse).
+    - **Keep the failure message** for every build, as before this change.
 
 ## Waiting for the owner
 
