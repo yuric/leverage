@@ -50,11 +50,16 @@ module Leverage
     # checked against (FR-170: without one no deploy is added).
     def usable_key?(keys = DeployReceipts.keys)
       keys.values.any? do |pem|
-        OpenSSL::PKey.read(pem).public?
+        p256?(OpenSSL::PKey.read(pem))
       rescue OpenSSL::PKey::PKeyError, ArgumentError
         false
       end
     end
+
+    # FR-178: the receipt's signature is ECDSA P-256. A key of another curve
+    # or kind is no receipt key, so a key configured by mistake accepts
+    # nothing.
+    def p256?(key) = key.is_a?(OpenSSL::PKey::EC) && key.public? && key.group.curve_name == "prime256v1"
 
     # Why the configured keys accept no receipt, or nil when they hold one.
     # The keys are set when the hosting service is deployed
@@ -83,7 +88,8 @@ module Leverage
       signature = decode(receipt[SIGNATURE])
       return false unless pem && signature
 
-      OpenSSL::PKey.read(pem).verify("SHA256", signature, canonical_bytes(receipt))
+      key = OpenSSL::PKey.read(pem)
+      p256?(key) && key.verify("SHA256", signature, canonical_bytes(receipt))
     rescue OpenSSL::PKey::PKeyError, ArgumentError
       false
     end

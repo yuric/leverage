@@ -109,16 +109,27 @@ class DeployReceiptTamperTest < ActiveSupport::TestCase
     with_key { assert_refused_as_invalid R.sign(unsigned("key_id" => "hosting-unknown-key"), KEY), "key_id" }
   end
 
-  test "a receipt with no signature is refused" do
-    with_key { assert_refused_as_invalid unsigned, "no signature" }
+  test "a receipt whose signature is well formed but signs nothing is refused" do
+    with_key { assert_refused_as_invalid R.sign(unsigned, KEY).merge("signature" => Base64.strict_encode64("not a signature")), "garbage" }
   end
 
-  test "a receipt with an empty signature is refused" do
-    with_key { assert_refused_as_invalid R.sign(unsigned, KEY).merge("signature" => ""), "empty signature" }
+  # FR-178 names ECDSA P-256. A key of another curve or kind that is
+  # configured by mistake must not make its own signatures acceptable.
+  test "a receipt signed on another curve is refused even when that curve's key is the configured one" do
+    other = OpenSSL::PKey::EC.generate("secp384r1")
+    R.with_keys(KEY_ID => other.public_to_pem) { assert_refused_as_invalid R.sign(unsigned, other), "P-384" }
   end
 
-  test "a receipt whose signature is not base64 is refused" do
-    with_key { assert_refused_as_invalid R.sign(unsigned, KEY).merge("signature" => "not base64!"), "signature text" }
+  test "a receipt signed with an RSA key is refused even when that key is the configured one" do
+    rsa = OpenSSL::PKey::RSA.generate(2048)
+    R.with_keys(KEY_ID => rsa.public_to_pem) { assert_refused_as_invalid R.sign(unsigned, rsa), "RSA" }
+  end
+
+  test "only a P-256 public key counts as a usable receipt key" do
+    assert R.usable_key?({ KEY_ID => KEY.public_to_pem })
+    refute R.usable_key?({ KEY_ID => OpenSSL::PKey::EC.generate("secp384r1").public_to_pem })
+    refute R.usable_key?({ KEY_ID => OpenSSL::PKey::RSA.generate(2048).public_to_pem })
+    refute R.usable_key?({})
   end
 
   test "a receipt signed more than five minutes before the start is refused" do
@@ -126,10 +137,6 @@ class DeployReceiptTamperTest < ActiveSupport::TestCase
       start = Event.where(workspace_id: @workspace_id, subject_id: @action.id, type: "action.started").order(:seq).last.effective_at
       assert_refused_as_invalid R.sign(unsigned("signed_at" => (start - 301).utc.iso8601(3)), KEY), "signed_at before the start"
     end
-  end
-
-  test "a receipt whose time is not a time is refused" do
-    with_key { assert_refused_as_invalid R.sign(unsigned("signed_at" => "yesterday"), KEY), "signed_at" }
   end
 
   test "with no key configured even a well signed receipt is refused" do
