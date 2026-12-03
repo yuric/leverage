@@ -162,7 +162,8 @@ struct CommandMenuTaskActionTests {
     /// tag, the menu row, the sheet the page presents for it, and that sheet's own control. The fake answers
     /// as the server does (tag_entry.rb): only the displayed task, tag and revision are accepted.
     private func tagWrite(
-        _ command: TaskPageCommand, tagKind: String, revision: Int
+        _ command: TaskPageCommand, tagKind: String, revision: Int,
+        act: @MainActor (_ sheet: NSWindow) async throws -> Void = { try Self.pressDisplayedTag(in: $0) }
     ) async throws -> (call: FakeCall?, model: TaskPageModel, sheetTitle: Bool) {
         let summary = TaskScreenFixtures.summary(.backlog, id: taskID, title: "Example task")
         var page = TaskPage(task: summary, reviewerSeatExists: true, asOfSeq: 5)
@@ -171,6 +172,13 @@ struct CommandMenuTaskActionTests {
         let taskID = taskID, tagID = blockedTagID
         rig.owner.script {
             $0.updateTag = { task, action, key in
+                if case .add = action {
+                    guard task == taskID else {
+                        return .refused(
+                            Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .addTag)
+                    }
+                    return TaskScreenFixtures.plain(.addTag, key: key)
+                }
                 let current: (UUID, Int)? = switch action {
                 case .change(let id, let rev, _), .resolve(let id, let rev), .remove(let id, let rev): (id, rev)
                 default: nil
@@ -203,21 +211,64 @@ struct CommandMenuTaskActionTests {
         await menu.perform(entry)
         #expect(writes(rig).isEmpty, "choosing the command writes nothing")
 
-        // The sheet the page itself presents.
+        // The sheet the page itself presents, headed by the chosen command.
         #expect(await ShellFixtures.eventually(timeout: .seconds(5)) {
             host.layoutSubtreeIfNeeded()
-            return window.attachedSheet?.contentView.map { AXProbe.contains("Sample statement", in: $0) } == true
-        }, "the page presents its tag sheet, listing the displayed tag")
-        let sheet = try #require(window.attachedSheet?.contentView)
-        let titled = AXProbe.texts(in: sheet).contains(command.title)
-        let control = try #require(AXProbe.all(in: sheet).first {
-            AXProbe.role($0) == NSAccessibility.Role.button.rawValue && AXProbe.label($0)?.contains("Sample statement") == true
-        }, "the sheet's control for the tag: \(AXProbe.texts(in: sheet))")
-        #expect(AXProbe.press(control))
+            return window.attachedSheet?.contentView.map { AXProbe.texts(in: $0).contains(command.title) } == true
+        }, "the page presents its \(command.title) sheet")
+        let sheet = try #require(window.attachedSheet)
+        let titled = sheet.contentView.map { AXProbe.texts(in: $0).contains(command.title) } == true
+        try await act(sheet)
         #expect(await ShellFixtures.eventually(timeout: .seconds(5)) { !writes(rig).isEmpty }, "the sheet's control writes")
         #expect(await ShellFixtures.eventually(timeout: .seconds(5)) { model.tagCommand == nil && !model.isBusy },
                 "the sheet closes once the write worked")
         return (rig.owner.calls.first { $0.operation.method == .post }, model, titled)
+    }
+
+    /// Presses the sheet's control for the one displayed tag.
+    private static func pressDisplayedTag(in sheet: NSWindow) throws {
+        let content = try #require(sheet.contentView)
+        content.layoutSubtreeIfNeeded()
+        let control = try #require(AXProbe.all(in: content).first {
+            AXProbe.role($0) == NSAccessibility.Role.button.rawValue && AXProbe.label($0)?.contains("Sample statement") == true
+        }, "the sheet's control for the displayed tag: \(AXProbe.texts(in: content))")
+        #expect(AXProbe.press(control))
+    }
+
+    private static func textFields(in view: NSView) -> [NSTextField] {
+        ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap { textFields(in: $0) }
+    }
+
+    @Test("Add tag from the menu writes the statement typed in the sheet the page presents, as a Warning")
+    func addTag() async throws {
+        defer { contexts.stopFeeds() }
+        let statement = "Waiting on the signing keys"
+        let result = try await tagWrite(.addTag, tagKind: "blocked", revision: 2) { sheet in
+            let content = try #require(sheet.contentView)
+            content.layoutSubtreeIfNeeded()
+            // The statement field: typed into through the window's field editor, as the keyboard does.
+            let field = try #require(Self.textFields(in: content).first { $0.isEditable }, "the sheet's statement field")
+            #expect(sheet.makeFirstResponder(field))
+            let editor = try #require(field.currentEditor() as? NSTextView)
+            editor.insertText(statement, replacementRange: NSRange(location: NSNotFound, length: 0))
+            let add = try #require(await Self.enabledAdd(in: content), "Add is enabled once a statement is typed")
+            #expect(AXProbe.press(add))
+        }
+        let call = try #require(result.call)
+        #expect(call.operation == .addTag)
+        #expect(call.path == ["id": taskID.contractString])
+        #expect(call.body == .object(["kind": .string("warning"), "statement": .string(statement)]))
+        #expect(result.sheetTitle, "the sheet is the Add tag sheet")
+    }
+
+    private static func enabledAdd(in content: NSView) async -> NSObject? {
+        var found: NSObject?
+        _ = await ShellFixtures.eventually(timeout: .seconds(5)) {
+            content.layoutSubtreeIfNeeded()
+            found = AXProbe.control(TaskTagCopy.add, in: content).flatMap { AXProbe.isEnabled($0) ? $0 : nil }
+            return found != nil
+        }
+        return found
     }
 
     @Test("Change tag kind from the menu turns a displayed Blocked tag into Warning, and a Warning into Blocked, on its shown revision")

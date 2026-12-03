@@ -39,6 +39,8 @@ struct SetupOpeningTests {
         let host: NSView
         let rig: ShellRig
         let gate: Gate
+        /// The log the fake's events tail serves; a test appends to it to deliver an event.
+        let events: Locked<[EventRecord]>
 
         /// Unmounts the shell, so its tasks end, and stops the event feed its reads started.
         @MainActor func close() {
@@ -55,6 +57,7 @@ struct SetupOpeningTests {
         let rig = ShellRig()
         rig.runtime.fakeSetupProgress.stored.value = choice
         let gate = Gate()
+        let events = Locked<[EventRecord]>([])
         rig.owner.script {
             $0.credentials = {
                 await gate.wait()
@@ -63,6 +66,15 @@ struct SetupOpeningTests {
             }
             $0.seats = { seats }
             $0.board = { SetupFixtures.board(tasks, asOfSeq: 3) }
+            // A long poll: what is past `after`, or, after a short wait, nothing new.
+            $0.events = { after, limit, _ in
+                let batch = Array(events.value.filter { $0.seq > after }.prefix(limit ?? 100))
+                if batch.isEmpty {
+                    try await Task.sleep(for: .milliseconds(50))
+                    return EventsPage(events: [], nextAfterSeq: after)
+                }
+                return EventsPage(events: batch, nextAfterSeq: batch.last?.seq ?? after)
+            }
         }
         let context = ScreenContext(
             owner: rig.owner, feed: EventFeed(owner: rig.owner),
@@ -70,7 +82,7 @@ struct SetupOpeningTests {
         let (window, host) = ProbeWindow.host(
             AppShell(context: context, settingsAreOpen: false, signOut: {}).frame(width: 1100, height: 760),
             width: 1100, height: 760)
-        return Shell(context: context, window: window, host: host, rig: rig, gate: gate)
+        return Shell(context: context, window: window, host: host, rig: rig, gate: gate, events: events)
     }
 
     private func shows(_ text: String, in shell: Shell) -> Bool {
@@ -103,29 +115,32 @@ struct SetupOpeningTests {
         return rep.bitmapData.map { Data(bytes: $0, count: rep.bytesPerPlane * max(rep.numberOfPlanes, 1)) }
     }
 
-    /// What the window shows while setup has not decided: exactly what the shell's command menu host
-    /// shows round empty content, in pixels and in what an assistive client can reach.
+    /// What the window shows while setup has not decided: what an empty window of the same size
+    /// shows. The reference is a plain AppKit view; nothing of the shell is mounted in it.
     private func expectEmptyWindow(_ shell: Shell, _ comment: Comment) {
         #expect(shell.context.setup.presentation == .undecided, comment)
-        let rig = ShellRig()
-        let reference = ScreenContext(
-            owner: rig.owner, feed: EventFeed(owner: rig.owner),
-            health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
-        let (blankWindow, blank) = ProbeWindow.host(
-            CommandMenuHost(context: reference) { Color.clear }.frame(width: 1100, height: 760), width: 1100, height: 760)
-        defer {
-            blankWindow.contentView = nil
-            blankWindow.close()
-            reference.feed.stop()
-        }
+        let blank = NSView(frame: NSRect(x: 0, y: 0, width: 1100, height: 760))
+        let blankWindow = ProbeWindow(
+            contentRect: NSRect(x: -9000, y: -9000, width: 1100, height: 760), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        blankWindow.isReleasedWhenClosed = false
+        blankWindow.contentView = blank
+        defer { blankWindow.close() }
         let drawn = pixels(shell.host)
         #expect(drawn != nil && drawn == pixels(blank), "\(comment): the window is drawn empty")
-        func described(_ root: NSView) -> [String] {
-            root.layoutSubtreeIfNeeded()
-            return accessible(in: root).map { "\(AXProbe.role($0) ?? "?") \(AXProbe.text(of: $0))" }
+        let elements = perceivable(in: shell.host)
+        #expect(elements.isEmpty && perceivable(in: blank).isEmpty,
+                "\(comment): nothing an assistive client can perceive: \(elements)")
+    }
+
+    /// What an assistive client can perceive: every reachable element that has a role of its own or
+    /// says something. SwiftUI's unnamed structural node (AXUnknown, no text) carries nothing.
+    private func perceivable(in root: NSView) -> [String] {
+        root.layoutSubtreeIfNeeded()
+        return accessible(in: root).compactMap { element in
+            let role = AXProbe.role(element) ?? "", text = AXProbe.text(of: element)
+            return role == "AXUnknown" && text.isEmpty ? nil : "\(role) \(text)"
         }
-        let elements = described(shell.host)
-        #expect(elements == described(blank), "\(comment): nothing an assistive client can see: \(elements)")
     }
 
     /// What an assistive client reaches: the accessibility children alone, without the views
@@ -176,10 +191,14 @@ struct SetupOpeningTests {
         #expect(shell.context.setup.presentation == .none)
         #expect(!shows(SetupAssistantCopy.setUpLater.text, in: shell))
 
+        #expect(!shows(SetupChecklistCopy.title.text, in: shell), "no checklist while setup knows nothing")
+
+        // The read can succeed now. An event arrives on the shell's own feed, and its setup reads again.
         shell.rig.owner.script { $0.credentials = { CredentialsList(credentials: [], asOfSeq: 3) } }
-        await shell.context.setup.load()
+        shell.events.value = [ShellFixtures.event(seq: 20)]
+        #expect(await settle(shell) { shows(SetupChecklistCopy.title.text, in: shell) },
+                "the checklist appears in the same window")
         #expect(shell.context.setup.presentation == .checklist)
-        #expect(await settle(shell) { shows(ShellCopy.tabBoard.text, in: shell) })
         #expect(!shows(SetupAssistantCopy.setUpLater.text, in: shell), "never the assistant over the app")
     }
 

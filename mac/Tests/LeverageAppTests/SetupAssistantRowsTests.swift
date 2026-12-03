@@ -37,31 +37,73 @@ struct SetupAssistantRowsTests {
                 Fixtures.secondLoginID, name: "Team", provider: .codex, lastVerifiedAt: verifiedAt, position: 2),
         ], asOfSeq: 11)
 
-    /// Connect the way the server answers (connect_seat.rb): the credential must exist, be verified,
-    /// share the request's provider, a token needs a ceiling and its own catalog model, and a login's
-    /// model and effort are the tool's default or the catalog's.
+    /// What `connect_seat.rb` answers to a seat the app runs (one with a credential_id).
+    enum ServerAnswer: Equatable, Sendable {
+        case connected
+        /// 422 invalid.
+        case invalid
+        /// 404 not found.
+        case notFound
+    }
+
+    /// The checks of `ConnectSeat#load` and `#load_login`, in their order, with
+    /// `ModelCatalog.problem(native: true)` for the model and effort.
+    nonisolated static func serverAnswer(
+        _ body: ConnectSeatRequest, credentials: [CredentialWithReading], tables: ProviderTables = .generated
+    ) -> ServerAnswer {
+        // load: a name, and a strength rank from 1 to 3 (1 when absent). The role is typed.
+        guard !body.name.isEmpty, (1...3).contains(body.strengthRank ?? 1) else { return .invalid }
+        guard let id = body.credentialID else { return .invalid }
+        let found = credentials.first { $0.credential.id == id }?.credential
+        // A credential that carries out work: its provider runs work, and a token has a model and a ceiling.
+        if let found {
+            let runnable = found.kind != .apiToken || (found.model?.isEmpty == false && found.runSpendCeiling != nil)
+            guard tables.runsWork(found.provider), runnable else { return .invalid }
+        }
+        // Unknown or never verified: "No such login".
+        guard let found, found.lastVerifiedAt != nil else { return .notFound }
+        // A named provider must be the credential's; an absent one is taken from it.
+        if let provider = body.provider, provider != found.provider { return .invalid }
+        let model = body.model ?? "", effort = body.effort ?? ""
+        let login = ModelCatalog.entry(for: found.provider)
+        let token = ModelCatalog.tokenEntry(for: found.provider)
+        if !model.isEmpty, login?.model(model) == nil, token?.model(model) == nil { return .invalid }
+        if effort.isEmpty { return .connected }
+        // An effort needs a model, a provider whose runner passes effort (a token provider has no
+        // native_effort), and an effort that model lists.
+        guard !model.isEmpty, login?.nativeEffort.value == true else { return .invalid }
+        return login?.efforts(for: model).contains(effort) == true ? .connected : .invalid
+    }
+
+    /// The fake answers Connect as the server does, judging the credentials the workspace serves.
     private func strictConnect(_ owner: FakeOwnerAPI, credentials: [CredentialWithReading]) {
         owner.script {
             $0.connectSeat = { body, key in
-                let refusal = Refusal(code: .forbidden, ruleID: nil, reason: nil)
-                guard let id = body.credentialID, let found = credentials.first(where: { $0.credential.id == id })?.credential,
-                      found.lastVerifiedAt != nil, body.provider == found.provider
-                else { return .refused(refusal, key: key.value, command: .connectSeat) }
-                if found.kind == .apiToken {
-                    guard let ceiling = found.runSpendCeiling, !ceiling.isEmpty, let model = body.model,
-                          ModelCatalog.tokenEntry(for: found.provider)?.model(model) != nil, model == found.model
-                    else { return .refused(refusal, key: key.value, command: .connectSeat) }
-                } else {
-                    // A login's model and effort are empty (the tool's default) or the catalog's.
-                    let model = body.model ?? "", effort = body.effort ?? ""
-                    let entry = ModelCatalog.entry(for: found.provider)
-                    guard model.isEmpty || entry?.model(model) != nil,
-                          effort.isEmpty || (!model.isEmpty && entry?.efforts(for: model).contains(effort) == true)
-                    else { return .refused(refusal, key: key.value, command: .connectSeat) }
+                switch Self.serverAnswer(body, credentials: credentials) {
+                case .connected: return .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat)
+                case .invalid: throw TransportError(code: .invalid, message: "Invalid")
+                case .notFound: throw TransportError(code: .notFound, message: "No such login")
                 }
-                return .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat)
             }
         }
+    }
+
+    /// One case per check of `connect_seat.rb`, each against the verified Claude and Codex logins and
+    /// an OpenRouter token with a model and a ceiling.
+    @Test("the Connect fake answers as connect_seat.rb does", arguments: ConnectCase.all)
+    func fakeMatchesTheServer(_ example: ConnectCase) {
+        let unverified = Fixtures.credential(UUID(uuidString: "abababab-abab-4bab-8bab-abababababab")!,
+                                             name: "Old", provider: .grok, position: 4)
+        let noModel = CredentialWithReading(credential: Credential(
+            id: ConnectCase.noModelTokenID, kind: .apiToken, provider: .openrouter, name: "Bare", position: 5,
+            model: nil, lastVerifiedAt: Self.verifiedAt, runSpendCeiling: "2.00"))
+        let noCeiling = CredentialWithReading(credential: Credential(
+            id: ConnectCase.noCeilingTokenID, kind: .apiToken, provider: .openrouter, name: "Open", position: 6,
+            model: ConnectCase.tokenModel, lastVerifiedAt: Self.verifiedAt, runSpendCeiling: nil))
+        let served = Self.verifiedLogins.credentials + [token(model: ConnectCase.tokenModel), unverified, noModel, noCeiling]
+        #expect(!ConnectCase.tokenModel.isEmpty && ConnectCase.claudeModel != nil && ConnectCase.codexModel != nil,
+                "the catalog offers the models the cases name")
+        #expect(Self.serverAnswer(example.body, credentials: served) == example.answer, "\(example.rule)")
     }
 
     private func credentials(_ extra: [CredentialWithReading]) -> CredentialsList {
@@ -240,4 +282,69 @@ struct SetupAssistantRowsTests {
         #expect(AXProbe.press(proceed))
         #expect(await settle(host) { rig.model.screen == .agents })
     }
+}
+
+/// A Connect request and what `connect_seat.rb` answers to it.
+struct ConnectCase: Sendable, CustomTestStringConvertible {
+    let rule: String
+    let body: ConnectSeatRequest
+    let answer: SetupAssistantRowsTests.ServerAnswer
+    var testDescription: String { rule }
+
+    static let tokenID = UUID(uuidString: "99999999-9999-4999-8999-999999999999")!
+    static let noModelTokenID = UUID(uuidString: "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd")!
+    static let noCeilingTokenID = UUID(uuidString: "efefefef-efef-4fef-8fef-efefefefefef")!
+    static let tokenModel = ModelCatalog.tokenEntry(for: .openrouter)?.models.first?.id ?? ""
+    /// A Claude model with efforts, and one of them (Claude's runner passes effort).
+    static let claudeModel = ModelCatalog.entry(for: .claude)?.models.first { $0.efforts?.values.isEmpty == false }
+    /// A Codex model: Codex's runner passes no effort, so any effort is refused.
+    static let codexModel = ModelCatalog.entry(for: .codex)?.models.first
+
+    private static func request(
+        _ credential: UUID?, provider: Provider?, model: String? = nil, effort: String? = nil,
+        name: String = "Agent", rank: Int? = nil
+    ) -> ConnectSeatRequest {
+        ConnectSeatRequest(name: name, role: .general, provider: provider, model: model, effort: effort,
+                           strengthRank: rank, credentialID: credential)
+    }
+
+    static let all: [ConnectCase] = {
+        let claude = AgentFixtures.loginID, codex = AgentFixtures.secondLoginID
+        let claudeModel = Self.claudeModel?.id ?? "", claudeEffort = Self.claudeModel?.efforts?.values.first ?? ""
+        let codexModel = Self.codexModel?.id ?? ""
+        return [
+            ConnectCase(rule: "a verified token with its catalog model connects",
+                        body: request(tokenID, provider: .openrouter, model: tokenModel), answer: .connected),
+            ConnectCase(rule: "a null provider is taken from the credential",
+                        body: request(tokenID, provider: nil, model: tokenModel), answer: .connected),
+            ConnectCase(rule: "a token with the tool's default model connects",
+                        body: request(tokenID, provider: .openrouter), answer: .connected),
+            ConnectCase(rule: "a token provider has no native effort: any effort is invalid",
+                        body: request(tokenID, provider: .openrouter, model: tokenModel, effort: "high"), answer: .invalid),
+            ConnectCase(rule: "a model the provider's catalog does not list is invalid",
+                        body: request(tokenID, provider: .openrouter, model: "example/model"), answer: .invalid),
+            ConnectCase(rule: "naming another provider than the credential's is invalid",
+                        body: request(tokenID, provider: .claude, model: tokenModel), answer: .invalid),
+            ConnectCase(rule: "a token with no model carries out no work: invalid",
+                        body: request(noModelTokenID, provider: .openrouter), answer: .invalid),
+            ConnectCase(rule: "a token with no per-run spend ceiling carries out no work: invalid",
+                        body: request(noCeilingTokenID, provider: .openrouter, model: tokenModel), answer: .invalid),
+            ConnectCase(rule: "an unknown credential is not found",
+                        body: request(UUID(), provider: .claude), answer: .notFound),
+            ConnectCase(rule: "an unverified login is not found",
+                        body: request(UUID(uuidString: "abababab-abab-4bab-8bab-abababababab")!, provider: .grok),
+                        answer: .notFound),
+            ConnectCase(rule: "a login with its catalog model and one of its efforts connects",
+                        body: request(claude, provider: .claude, model: claudeModel, effort: claudeEffort), answer: .connected),
+            ConnectCase(rule: "an effort without a model is invalid",
+                        body: request(claude, provider: .claude, effort: claudeEffort), answer: .invalid),
+            ConnectCase(rule: "an effort the model does not list is invalid",
+                        body: request(claude, provider: .claude, model: claudeModel, effort: "not-an-effort"), answer: .invalid),
+            ConnectCase(rule: "a login whose runner passes no effort refuses one (Codex)",
+                        body: request(codex, provider: .codex, model: codexModel, effort: "high"), answer: .invalid),
+            ConnectCase(rule: "a seat needs a name", body: request(claude, provider: .claude, name: ""), answer: .invalid),
+            ConnectCase(rule: "a strength rank outside 1 to 3 is invalid",
+                        body: request(claude, provider: .claude, rank: 4), answer: .invalid),
+        ]
+    }()
 }

@@ -14,7 +14,13 @@ import Testing
 struct CommandMenuOtherFieldTests {
     @Test("a digit typed while the real Other field has focus picks nothing, and picks once nothing is editing")
     func digitInOtherNeverPicks() async throws {
-        var shown = NeedsYouFixtures.item(.accessRequest, seq: 1, id: UUID(), choices: [.cancel, .other])
+        // The facts needs_you.json requires of an access request, so that a stray submission of Other
+        // would build its command and be sent, not stopped as stale before any write.
+        let requestID = UUID(uuidString: "88888888-8888-4888-8888-88888888aaaa")!
+        var shown = NeedsYouFixtures.item(.accessRequest, seq: 1, id: UUID(), choices: [.cancel, .other], facts: [
+            "access_request_id": .string(requestID.contractString),
+            "asking_seat_id": .string(UUID(uuidString: "99999999-8888-4888-8888-88888888aaaa")!.contractString),
+        ])
         shown.solutions = [InboxSolution(choice: .cancel, text: "Cancel the task."),
                           InboxSolution(choice: .other, text: "Other")]
         shown.revision = 4
@@ -24,6 +30,7 @@ struct CommandMenuOtherFieldTests {
             $0.board = { NeedsYouFixtures.board() }
             $0.credentials = { NeedsYouFixtures.credentials() }
             $0.listInbox = { _, _ in NeedsYouFixtures.page([item]) }
+            $0.submitSolution = { command, key in .completed(nil, key: key.value, command: .saveAccessResponse) }
         }
         let context = ScreenContext(owner: rig.owner, feed: EventFeed(owner: rig.owner),
                                     health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
@@ -71,9 +78,22 @@ struct CommandMenuOtherFieldTests {
         #expect(await ShellFixtures.eventually(timeout: .seconds(3)) {
             context.needsYou.otherDrafts[item.id]?.text == "1"
         }, "the digit lands in the Other draft")
+        // Work the keystroke started runs on the main actor after it; give it the time a write would take.
+        let posted = await ShellFixtures.eventually(timeout: .milliseconds(500)) {
+            rig.owner.calls.contains { $0.operation.method == .post }
+        }
+        #expect(!posted, "the keystroke submitted nothing")
         #expect(context.needsYou.solutionEditor == nil, "no solution was opened")
         #expect(context.needsYou.otherDrafts[item.id]?.text == "1")
         #expect(rig.owner.calls.filter { $0.operation.method == .post }.isEmpty, "nothing was submitted")
+        #expect(context.needsYou.unavailableSolution == nil && context.needsYou.failures.isEmpty,
+                "no submission was tried and stopped either")
+
+        // Control: submitting the draft on purpose sends the one write a stray submission would have sent.
+        await context.needsYou.submitOther(on: item.id)
+        let writes = rig.owner.calls.filter { $0.operation.method == .post }
+        #expect(writes.map(\.operation) == [.saveAccessResponse])
+        #expect(writes.first?.path["rid"] == requestID.contractString)
     }
 
     private static func monitor(in view: NSView) -> MainWindowKeyMonitor? {
