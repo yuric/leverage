@@ -74,6 +74,31 @@ inspection. To reclaim that disk, set `LIMA_HOME` to its `lima` folder
 and run `limactl delete workspace`. Delete the remaining private rehearsal
 directory when finished with the dump.
 
+## Rehearse a completed task across two guest restarts
+
+On the development Mac with Swift installed, use the same six arguments
+as the initial rehearsal and add `--core-loop`. Build the API archive from
+the same checkout as the Swift client. An optional `LEVERAGE_E2E_SCRATCH`
+selects a private Swift build cache to reuse between rehearsals.
+
+```bash
+scripts/runtime-prototype/workspace-vz.sh --core-loop \
+  /path/to/ubuntu-24.04-minimal-cloudimg-arm64.img \
+  /path/to/postgres.tar "$postgres_sha256" \
+  /path/to/api.tar "$api_sha256" docker.io/library/leverage-api:workspace-probe
+```
+
+The existing Swift core-loop test creates the only owner, starts the real
+Mac helper and runner with stand-in tools, and verifies two work files, a
+failed review, a passing review and a Done task. After the helper stops,
+the launcher uses that owner's session to read the Task board and task
+page before and after graceful and forced restarts. The three JSON
+receipts in the private run directory must agree on the task ID and on
+a SHA-256 covering its task details, criteria, reviews and ordered
+events. The forced-restart check also runs the workspace replay and audit.
+This uses development sign-in and the board API. The signed public app
+and a clean supported Mac are separate release gates.
+
 ## Rehearse a synthetic Docker cutover
 
 Use a local Docker engine with the containerd image store and the same

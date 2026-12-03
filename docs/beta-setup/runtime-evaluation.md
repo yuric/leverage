@@ -158,6 +158,28 @@ interactive board remains unmeasured. The probe used development sign-in
 and an existing guest disk. Notarized launch, macOS 14 hardware, hosted
 signup and public-app guest provisioning and updates remain untested.
 
+### Stand-in task completed in a fresh guest, December 3, 2026
+
+The [completed-task rehearsal](../../scripts/runtime-prototype/README.md#rehearse-a-completed-task-across-two-guest-restarts)
+used the API and Swift client from `4372c439` on macOS 26.5.1 (25F80).
+The API image was prepared using Docker before the run. Its guest manifest
+was `sha256:d14c8877bc94d4694622aa3c2912613f76b9447346c17daeb8bd7a1b6cde4bd6`.
+The runtime command path excluded Docker tools. The development Mac had
+Docker Desktop installed. The guest checked for absent Docker tools and
+socket, then served the workspace through containerd and runc.
+
+The unmodified Swift core-loop test passed in 24.465 s. The real helper
+started a builder and reviewer using stand-in tools. Their task reached
+Done after one failed and one passing review. Before shutdown, after a
+graceful guest restart and after a forced stop and restart, the original
+owner session read the same Done task on the board and task page. Its
+task record, three criteria, two reviews and 30 task events had identical
+hashes on all three reads. All 60 workspace events passed independent
+replay and audit before shutdown and after the forced restart. Each boot
+recorded a new sweep, and PostgreSQL showed the restricted role for the
+API and sweep. This exercised the board API under development sign-in.
+The public app launch, hosted sign-in and clean hardware gates remain open.
+
 ### Synthetic two-task migration rehearsal, December 3, 2026
 
 The [repeatable migration rehearsal](../../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)

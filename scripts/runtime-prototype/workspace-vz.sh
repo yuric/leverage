@@ -4,12 +4,12 @@ set -euo pipefail
 umask 077
 
 mode=restart
-if [[ "${1:-}" == --migration ]]; then
-  mode=migration
+if [[ "${1:-}" == --migration || "${1:-}" == --core-loop ]]; then
+  mode=${1#--}
   shift
 fi
 if [[ "$#" != 6 ]]; then
-  printf 'Usage: %s [--migration] BASE_IMAGE PG_TAR PG_SHA256 API_TAR API_SHA256 API_REF\n' "$0" >&2
+  printf 'Usage: %s [--migration|--core-loop] BASE_IMAGE PG_TAR PG_SHA256 API_TAR API_SHA256 API_REF\n' "$0" >&2
   exit 2
 fi
 base_image=$1
@@ -72,8 +72,8 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if [[ "$mode" == migration ]]; then
-  script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
   source "$script_dir/workspace-migration.sh"
 fi
 
@@ -353,8 +353,33 @@ if [[ "$mode" == migration ]]; then
   exit
 fi
 
+check_board() {
+  if [[ "$mode" == core-loop ]]; then
+    python3 -I "$script_dir/completed-task.py" "$run_dir" > "$run_dir/$1-task.json"
+    if [[ "$1" != initial ]]; then
+      cmp "$run_dir/initial-task.json" "$run_dir/$1-task.json"
+    fi
+    printf '%s boot: authenticated Done task and its history verified.\n' "$1"
+  else
+    python3 -I "$run_dir/journey.py" "$run_dir"
+  fi
+}
+
 start_services initial
-python3 -I "$run_dir/journey.py" "$run_dir"
+if [[ "$mode" == core-loop ]]; then
+  # The existing test creates the only owner and task in this fresh guest.
+  # Its helper uses a private home, memory token store and stand-in tools.
+  (
+    cd "$script_dir/../../mac"
+    export LEVERAGE_ONLY=e2e LEVERAGE_E2E=1 LEVERAGE_E2E_DIR="$run_dir/tests"
+    export LEVERAGE_API_URL="http://127.0.0.1:$port"
+    unset LEVERAGE_REAL_PROVIDER
+    scratch=${LEVERAGE_E2E_SCRATCH:-"$run_dir/swift-build"}
+    swift build --build-tests --scratch-path "$scratch"
+    swift test --skip-build --scratch-path "$scratch" --filter 'CoreLoopEndToEndTests/coreLoop'
+  )
+fi
+check_board initial
 verify_services initial
 dump=$(guest sudo find /var/lib/leverage-workspace-probe/dumps -maxdepth 1 -type f -name '*.dump')
 test -n "$dump"
@@ -373,7 +398,7 @@ restart_and_verify() {
     exit 1
   fi
   start_services "$1"
-  python3 -I "$run_dir/journey.py" "$run_dir"
+  check_board "$1"
   verify_services "$1"
 }
 
@@ -383,7 +408,9 @@ stop
 restart_and_verify graceful
 boot_id=$(guest cat /proc/sys/kernel/random/boot_id)
 test -n "$boot_id"
-python3 -I "$run_dir/journey.py" "$run_dir" acknowledge
+if [[ "$mode" == restart ]]; then
+  python3 -I "$run_dir/journey.py" "$run_dir" acknowledge
+fi
 limactl stop --force "$instance"
 restart_and_verify forced
 du -sk "$LIMA_HOME/$instance/disk"
