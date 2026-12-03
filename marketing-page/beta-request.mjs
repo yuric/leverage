@@ -5,6 +5,8 @@ if (form && globalThis.crypto?.randomUUID) {
   const button = form.querySelector("button[type=submit]");
   const status = form.querySelector("[data-beta-request-status]");
   let pending;
+  const unavailable = document.querySelector("[data-beta-request-unavailable]");
+  if (unavailable) unavailable.hidden = true;
   form.hidden = false;
 
   form.addEventListener("submit", async (event) => {

@@ -15,8 +15,11 @@ its own release gate.
 
 ### TODO before opening public signup
 
-These checks gate deploying the public signup links. The first-user invitation
-remains a separate gate below.
+These checks gate merging the change that exposes public signup, since a
+successful main build can automatically publish it. Check the hosted
+signup URL serves a form that posts email and password to the registration
+route before merging. The first-user invitation remains a separate gate
+below.
 
 - [ ] Deploy the hosted registration route at
   `https://accounts.ageoflever.com/signup`. Verify it serves the form over
@@ -169,7 +172,7 @@ The full account launch has these additional requirements.
 | 2. Prepare production identity | Deploy the Rails account service, database schema, signup, verification, sign-in and recovery pages. Test real external mail, session revocation and restore of the same account UUID from backup. Keep public marketing actions hidden during draft testing. Both website hostnames use the canonical account host. Confirm no board, task or AI-provider credential reaches it. |
 | 3. Stage the exact artifact | After required checks pass on the release commit, upload the final DMG and checksum to a draft GitHub release. Before the rehearsal, publish the first-party status manifest with the exact staged build identifier explicitly marked as a candidate, preserving the status of all existing builds. Verify the candidate can read its own status from the production URL. The tester browser-downloads that draft using maintainer-authorized access and rehearses Finder installation with Gatekeeper enabled. Start with no Leverage data, developer tools, preloaded container images or existing provider sessions. Exercise both signup orders against the production identity service with this exact draft DMG, using the test entry point for website signup and the draft asset for installation. Record the exact passing Mac and Docker versions for publication. |
 | 4. Promote | Keep every installer in draft until its production account and installation tests pass. Keep the GitHub release tag immutable. Use the release channel to select the current build. From a logged-out browser, follow the permanent URL, download the entire file, compare its SHA-256 and confirm the expected version. Limit publish rights to designated release operators, serialize promotions and confirm the permanent download serves the tested bytes. Promote that existing candidate entry to approved using the same rehearsed identifier. Check the public checksum after each promotion and rollback and periodically while the download is offered. Alert the release owner on mismatch, withdrawal or HTTP failure. |
-| 5. Publish the website | The marketing Download buttons follow channel availability. Once production identity passes its tests, enable Sign up through the checked website deployment. The account-service operator enables the signed-in page’s Download with `LEVERAGE_PUBLIC_DOWNLOAD_ENABLED=true` at the same time as catalog approval. Test all three Download placements and the beta-request fallback while unavailable. On withdrawal, all download locations follow the release channel. Check the deployed HTML, links to the canonical account host, and all three button placements on HTTPS at both the apex and www. |
+| 5. Publish the website | The marketing Download buttons follow channel availability. Once production identity passes its tests, enable Sign up through the checked website deployment. The account-service operator enables the signed-in page’s Download with `LEVERAGE_PUBLIC_DOWNLOAD_ENABLED=true` at the same time as catalog approval. Test all three Download placements and the beta-request fallback while unavailable. When withdrawing without a replacement, unset the account Download flag. While the flag update propagates, the release channel’s availability page points to Request beta access. If the channel already serves the older availability page, run the release channel’s idempotent init to refresh it. Check the deployed HTML, links to the canonical account host, and all three button placements on HTTPS at both the apex and www. |
 | 6. Invite | Complete the live acceptance checks below. Record the tag, commit, artifact digest, notarization result, site deploy run, compatibility, test outcomes and owner in the release record. Give the first user the website URL, the supported Mac requirements and the help route. |
 
 ## Acceptance on the public site

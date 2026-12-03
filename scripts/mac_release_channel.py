@@ -22,15 +22,22 @@ DOWNLOAD = "download/mac"
 ASSET = "Leverage-macOS-arm64.dmg"
 TAG = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)(?:-beta\.[1-9][0-9]*)?", re.ASCII)
 SHA = re.compile(r"[0-9a-f]{64}", re.ASCII)
+# Existing withdrawals and interrupted promotions can reference the previous page.
+PREVIOUS_EMPTY_SHA = "6ecd65785f460d481010903cb5b0db933b50ac1d760da51d82cfbc9f8d59f223"
 EMPTY = b"""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Leverage for Mac</title><main><h1>Leverage for Mac</h1>
 <p>A verified installer is currently unavailable.</p>
+<p><a href="/#beta-request">Request beta access</a></p>
 <p><a href="/help.html">Installation help</a> &middot; <a href="/">Age of Lever</a></p></main></html>
 """
 EMPTY_SHA = hashlib.sha256(EMPTY).hexdigest()
 STATE = Path.home() / "Library/Application Support/LeverageRelease"
 VERIFY = Path(__file__).with_name("verify_public_mac_download.sh")
+
+
+def known_download_digest(row, digest):
+    return digest == row["sha256"] if row else digest in (EMPTY_SHA, PREVIOUS_EMPTY_SHA)
 
 
 def file_digest(file):
@@ -82,7 +89,7 @@ def validate(catalog):
         target = pending["target"]
         source = rows.get(active)
         if (action not in ("promote", "withdraw", "abort") or key not in rows
-                or pending["source"] != active or pending["source_sha256"] != (source["sha256"] if source else EMPTY_SHA)
+                or pending["source"] != active or not known_download_digest(source, pending["source_sha256"])
                 or not pending["source_version"] or pending["source_version"] == "null" or not pending["alias_etag"]
                 or (target is not None and (target not in rows or rows[target]["status"] != "approved"))
                 or (action == "promote" and (target != key or target == active))
@@ -164,7 +171,7 @@ class Storage:
         file = self.folder / "previous-download"
         self.aws("s3api", "get-object", "--bucket", BUCKET, "--key", DOWNLOAD,
                  "--version-id", version, str(file))
-        if file_digest(file) != (row["sha256"] if row else EMPTY_SHA):
+        if file_digest(file) != row["sha256"]:
             raise ValueError("Pinned download version does not match the prior catalog")
         return file
 
@@ -251,6 +258,12 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None, source_re
         current = rows.get(active)
         if not alias:
             store.project(current, store.artifact(current), None)
+        elif not current and alias["Metadata"].get("sha256") == PREVIOUS_EMPTY_SHA:
+            with store.projection_lock():
+                latest, _ = store.catalog()
+                if latest != catalog:
+                    raise ValueError("The catalog changed before refreshing the availability page")
+                store.project(None, store.artifact(None), alias["ETag"])
         store.check_edges(DOWNLOAD, row=current)
         store.check_edges(CATALOG, catalog=catalog)
         return
@@ -344,10 +357,10 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None, source_re
     # here leaves both the catalog and permanent download untouched.
     file = store.artifact(row)
     current = rows.get(active)
-    source_digest = current["sha256"] if current else EMPTY_SHA
     with store.projection_lock() as operator:
         alias = store.alias()
-        if (not alias or alias.get("Metadata", {}).get("sha256") != source_digest
+        source_digest = (alias or {}).get("Metadata", {}).get("sha256")
+        if (not alias or not known_download_digest(current, source_digest)
                 or alias.get("VersionId") in (None, "", "null")):
             raise ValueError("The versioned download does not match the current catalog")
         unchanged = action == "promote" and target == active
@@ -384,7 +397,8 @@ def finish_switch(store, pending, file=None):
     digest = row["sha256"] if row else EMPTY_SHA
     alias = store.alias()
     if alias["Metadata"].get("sha256") != digest and file is None:
-        file = (store.restore(row, pending["source_version"]) if pending["action"] == "abort"
+        # A rollback to no installer publishes the current availability page.
+        file = (store.restore(row, pending["source_version"]) if row and pending["action"] == "abort"
                 else store.artifact(row))
 
     with store.projection_lock() as operator:
@@ -392,7 +406,9 @@ def finish_switch(store, pending, file=None):
         current_switch(store, pending)
         alias = store.alias()
         if alias["Metadata"].get("sha256") != digest:
-            if alias["ETag"] != pending["alias_etag"] or file is None:
+            # An earlier tool may already have completed this withdrawal's PUT.
+            previous_page = row is None and alias["Metadata"].get("sha256") == PREVIOUS_EMPTY_SHA
+            if (alias["ETag"] != pending["alias_etag"] and not previous_page) or file is None:
                 raise ValueError("The download changed outside the pending operation")
             store.project(row, file, alias["ETag"])
     store.check_edges(DOWNLOAD, row=row)
