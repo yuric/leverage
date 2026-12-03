@@ -47,11 +47,16 @@ extension TaskPageModel {
     /// L282, L321), so the rows alone add up to it (review finding 23).
     var timing: TimingContent? {
         guard let page, !page.steps.isEmpty else { return nil }
+        // Time in Ideas ends at the effective task.promoted (PRD rule 7), so a
+        // hold inside Ideas is part of it, not of the total. The page's events
+        // are the task's own, all of them. Without a promotion only idea steps
+        // are before it.
+        let promotedAt = page.events.filter { $0.type == .taskPromoted }.map(\.effectiveAt).min()
         var rows: [TimingRow] = []
         var ideaSeconds = 0.0
         var ideaIndex: Int?
         for (index, step) in page.steps.enumerated() {
-            if step.kind == .idea {
+            if step.kind == .idea || promotedAt.map({ step.openedAt < $0 }) == true {
                 ideaSeconds += step.seconds
                 ideaIndex = ideaIndex ?? index
                 continue
@@ -65,28 +70,26 @@ extension TaskPageModel {
             totalText: Self.duration(total))
     }
 
-    /// The rows with whole seconds that sum to the total's whole seconds, so
-    /// what the owner reads adds up (Release acceptance: steps sum to the
-    /// lifetime within one second). Each row is floored and the seconds left
-    /// go to the rows with the largest fractions. Rows that do not add up to
-    /// the total in the first place are left as they were rounded.
+    /// The rows with whole seconds that sum to the total's, so what the owner
+    /// reads adds up (Release acceptance: steps sum to the lifetime within one
+    /// second). The elapsed time at the end of each step is rounded, and a row
+    /// shows the difference between its boundary and the one before. A closed
+    /// step's row then never changes on a refresh: only the open, last step's
+    /// boundary moves. Rows that do not add up to the total in the first place
+    /// are left as they were rounded.
     private static func addingUp(_ rows: [TimingRow], to total: Double) -> [TimingRow] {
         let listed = rows.reduce(0) { $0 + $1.seconds }
         guard !rows.isEmpty, abs(listed - total) < 1 else { return rows }
-        var whole = rows.map { Int($0.seconds.rounded(.down)) }
-        var left = Int(total.rounded()) - whole.reduce(0, +)
-        let byFraction = rows.indices.sorted {
-            rows[$0].seconds - Double(whole[$0]) > rows[$1].seconds - Double(whole[$1])
-        }
-        for index in byFraction where left > 0 {
-            whole[index] += 1
-            left -= 1
-        }
-        guard left == 0 else { return rows }
-        return zip(rows, whole).map {
-            TimingRow(
-                id: $0.id, kind: $0.kind, name: $0.name, seconds: $0.seconds,
-                durationText: DurationWords.text(seconds: $1, showingSeconds: true), isOpen: $0.isOpen)
+        var elapsed = 0.0
+        var previous = 0
+        return rows.map { row in
+            elapsed += row.seconds
+            let boundary = Int(elapsed.rounded())
+            defer { previous = boundary }
+            return TimingRow(
+                id: row.id, kind: row.kind, name: row.name, seconds: row.seconds,
+                durationText: DurationWords.text(seconds: boundary - previous, showingSeconds: true),
+                isOpen: row.isOpen)
         }
     }
 
