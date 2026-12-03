@@ -423,7 +423,6 @@ redemption. Notarization, public-app integration, clean physical Mac
 qualification, fresh hosted sign-in, persistence, and the approved live-app
 build and push remain release gates.
 
-
 The strengthened package built from `a3b47748` used a clean Git export of
 the API at `e99eff47`. Its signed DMG was 576,858,442 bytes, SHA-256
 `e174e584aab2a500a312edcbeb047cda4c919059e8cf2f775de0f1c25df0be4a`.
