@@ -146,8 +146,9 @@ jobs:
         run: docker compose run --rm api bin/rails test test/performance/directing_reads.rb
       - name: Run the API tests against PostgreSQL
         run: docker compose run --rm api bin/rails test
-      # FR-168's bar: p95 under 2 s over 100 reads of All time on the
-      # 10,000-task seed. It runs after the other tests because it leaves
+      # FR-168's bar: p95 under 2 s over 100 authenticated GET
+      # /v1/owner/analytics reads of All time on the 10,000-task seed,
+      # through the controller and JSON. It runs after the other tests because it leaves
       # its 400,000 events in the test database, and by itself for the
       # same reason as the step above.
       - name: Measure the analytics read on the 10,000-task seed
