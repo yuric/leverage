@@ -396,7 +396,11 @@ The signed disk image was 576,931,480 bytes, SHA-256
 Its compressed base and workspace media occupied 583,552 KiB in the
 mounted app. The new writable guest disk occupied 3,685,704 KiB following
 the first run. One cold run from the read-only mount took 179.20 s from
-process start through guest shutdown. A failed run of an earlier build
+process start through guest shutdown with a hand-written fixture. A fresh
+run with the Mac ReleaseGate fixture took 207.33 s. Its first attempt
+failed because the ISO kept the host-only permissions on the permit. The
+fixed fixture makes its status readable by the guest API user inside the
+private ISO. A failed run of an earlier build
 spent about 120 s before cloud-init's network phase on a guest that had
 only loopback. These are component measurements on the development Mac.
 Public sign-in to an interactive board and combined host/guest peak and
