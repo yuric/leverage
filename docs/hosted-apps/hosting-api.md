@@ -356,7 +356,7 @@ reports to the server at least every 30 seconds.
   | `health_check` | Calls the new version's health check path until it answers 2xx, for at most 120 seconds | Check it answers |
   | `switch` | Points the app's route at the new version | Check it answers |
   | `cleanup` | Deletes the previous version, then its image | Check it answers |
-  | `receipt` | Signs the receipt | Check it answers |
+  | `receipt` | Signs the receipt, and stores it with `succeeded` only while the app is still live on this deploy and its account is not locked or deleted; otherwise the deploy fails with the code of what came first | Check it answers |
 
 - `failure` is null, or `{"code": "<code>", "message": "<plain words>"}`
   once `state` is `failed`. The codes, and the cause the helper reports in

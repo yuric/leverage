@@ -71,6 +71,52 @@ class AdaptersTest < Minitest::Test
     assert_raises(Hosting::Busy) { kv.update_checked(:records, { "pk" => "a", "sk" => "b" }, checks: []) }
   end
 
+  # The deploy worker's two fenced writes, as DynamoDB gets them (HA-24):
+  # the receipt with the checks that the app is live on the deploy and the
+  # account may deploy, and a site unpack's record with the check that the
+  # app is not being removed, each one transaction.
+  def test_the_receipt_and_the_unpack_record_are_written_with_their_checks
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    store = Hosting::Store.new(Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" }))
+    deploy = { "deploy_id" => "deploy_d", "app_id" => "appa", "account_id" => "acct" }
+    store.succeed_deploy(deploy, set: { "state" => "succeeded" })
+    transaction = client.api_requests.find { |request| request[:operation_name] == :transact_write_items }[:params][:transact_items]
+    app, account, update = transaction
+    assert_equal 3, transaction.length
+    assert_equal [{ "pk" => { s: "APP#appa" }, "sk" => { s: "APP" } }, "#c1 = :c2 AND #c3 = :c4",
+                  { "#c1" => "state", "#c3" => "live_deploy_id" }, { ":c2" => { s: "live" }, ":c4" => { s: "deploy_d" } }],
+                 app[:condition_check].values_at(:key, :condition_expression, :expression_attribute_names, :expression_attribute_values)
+    assert_equal [{ "pk" => { s: "ACCOUNT#acct" }, "sk" => { s: "ACCOUNT" } }, "(attribute_not_exists(#c1) OR NOT #c1 IN (:c2, :c3, :c4))",
+                  { "#c1" => "state" }, { ":c2" => { s: "disabled" }, ":c3" => { s: "tearing_down" }, ":c4" => { s: "torn_down" } }],
+                 account[:condition_check].values_at(:key, :condition_expression, :expression_attribute_names, :expression_attribute_values)
+    assert_equal [{ "pk" => { s: "DEPLOY#deploy_d" }, "sk" => { s: "DEPLOY" } }, "SET #s0 = :s0", "attribute_exists(#c1)",
+                  { "#s0" => "state", "#c1" => "pk" }, { ":s0" => { s: "succeeded" } }],
+                 update[:update].values_at(:key, :update_expression, :condition_expression, :expression_attribute_names,
+                                           :expression_attribute_values)
+
+    store.begin_unpack("appa", "deploy_d", "2026-12-01T10:20:40.000Z")
+    app, record = client.api_requests.last[:params][:transact_items]
+    assert_equal [{ "pk" => { s: "APP#appa" }, "sk" => { s: "APP" } },
+                  "attribute_exists(#c1) AND (attribute_not_exists(#c2) OR NOT #c2 IN (:c3, :c4))",
+                  { "#c1" => "pk", "#c2" => "state" }, { ":c3" => { s: "removing" }, ":c4" => { s: "removed" } }],
+                 app[:condition_check].values_at(:key, :condition_expression, :expression_attribute_names, :expression_attribute_values)
+    assert_equal [{ "pk" => { s: "APP#appa" }, "sk" => { s: "UNPACK#deploy_d" } }, "SET #s0 = :s0, #s1 = :s1", nil,
+                  { "#s0" => "deploy_id", "#s1" => "until" }, { ":s0" => { s: "deploy_d" }, ":s1" => { s: "2026-12-01T10:20:40.000Z" } }],
+                 record[:update].values_at(:key, :update_expression, :condition_expression, :expression_attribute_names,
+                                           :expression_attribute_values)
+
+    # The records are read from the app's own partition, and only they.
+    client.stub_responses(:query, { items: [{ "pk" => "APP#appa", "sk" => "APP", "state" => "live" },
+                                            { "pk" => "APP#appa", "sk" => "UNPACK#deploy_d", "deploy_id" => "deploy_d", "until" => "u" }] })
+    assert_equal [%w[UNPACK#deploy_d deploy_d u]], store.unpacks("appa").map { |unpack| unpack.values_at("sk", "deploy_id", "until") }
+    query = client.api_requests.last[:params]
+    assert_equal ["r", nil, "#k = :v", { "#k" => "pk" }, { ":v" => { s: "APP#appa" } }],
+                 query.values_at(:table_name, :index_name, :key_condition_expression, :expression_attribute_names, :expression_attribute_values)
+    store.end_unpack("appa", "deploy_d")
+    assert_equal [:delete_item, "r", { "pk" => { s: "APP#appa" }, "sk" => { s: "UNPACK#deploy_d" } }],
+                 [client.api_requests.last[:operation_name]] + client.api_requests.last[:params].values_at(:table_name, :key)
+  end
+
   # HA-25: every change of an app function carries the whole VpcConfig.
   def test_updating_a_function_sends_the_vpc_configuration_and_publishes_a_version
     client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
@@ -127,8 +173,10 @@ class AdaptersTest < Minitest::Test
     client.stub_responses(:execute_statement, "DatabaseResumingException")
     data, slept, elapsed = data_api(client)
     assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { data.execute("SELECT 1") }
-    assert_equal Hosting::AwsAdapters::DataApi::RESUME_WAIT, slept.sum
-    assert_equal Hosting::AwsAdapters::DataApi::RESUME_WAIT, elapsed.call
+    # No request starts at the end of the wait, with no time left for it.
+    last_request = Hosting::AwsAdapters::DataApi::RESUME_WAIT - Hosting::AwsAdapters::DataApi::RESUME_PAUSE
+    assert_equal last_request, slept.sum
+    assert_equal last_request, elapsed.call
 
     # The minute's guard must not outlast its 55-second function: it waits
     # for nothing, and runs again the next minute.
@@ -140,27 +188,103 @@ class AdaptersTest < Minitest::Test
     assert_raises(Aws::RDSDataService::Errors::BadRequestException) { data.execute("SELECT 1") }
   end
 
+  # A Data API client on a made-up clock. Each request takes the next of
+  # `requests` ([seconds, answer]; the last one repeats) and answers
+  # DatabaseResumingException or, for :ok, one row. A client made for a
+  # read timeout gives up at that timeout, as the SDK's does, with the
+  # networking error it raises for a read timeout.
+  class TimedClient
+    Response = Struct.new(:records)
+    attr_reader :sent
+
+    def initialize(requests, clock, advance)
+      @requests = requests
+      @clock = clock
+      @advance = advance
+      @sent = []
+    end
+
+    def with_timeout(seconds)
+      @timeout = seconds
+      self
+    end
+
+    def execute_statement(**)
+      seconds, answer = @requests.length > 1 ? @requests.shift : @requests.first
+      @sent << [@clock.call, @timeout]
+      if @timeout && seconds > @timeout
+        @advance.call(@timeout)
+        raise Seahorse::Client::NetworkingError, Net::ReadTimeout.new
+      end
+      @advance.call(seconds)
+      raise Aws::RDSDataService::Errors::DatabaseResumingException.new(nil, "resuming") unless answer == :ok
+      Response.new([[{ long_value: 1 }]])
+    end
+  end
+
+  def timed_data_api(requests)
+    now = 0.0
+    client = TimedClient.new(requests, -> { now }, ->(seconds) { now += seconds })
+    data = Hosting::AwsAdapters::DataApi.new(client: client, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
+                                             client_for_timeout: ->(seconds) { client.with_timeout(seconds) },
+                                             clock: -> { now }, sleeper: ->(seconds) { now += seconds })
+    [data, client, -> { now }]
+  end
+
   # The wait is time on a monotonic clock, not a count of pauses: a request
   # that itself takes seconds before it answers DatabaseResumingException
   # counts too, so a statement gives up within RESUME_WAIT of its first
   # request (or after that one request, if it alone takes longer).
   def test_the_data_api_resume_wait_counts_each_requests_own_time
-    [0, 2, 7, 30, 61].each do |request_seconds|
-      now = 0.0
-      calls = 0
-      client = Object.new
-      client.define_singleton_method(:execute_statement) do |**|
-        calls += 1
-        now += request_seconds
-        raise Aws::RDSDataService::Errors::DatabaseResumingException.new(nil, "resuming")
-      end
-      data = Hosting::AwsAdapters::DataApi.new(client: client, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
-                                               clock: -> { now }, sleeper: ->(seconds) { now += seconds })
-      assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { data.execute("SELECT 1") }
-      assert_operator now, :<=, [Hosting::AwsAdapters::DataApi::RESUME_WAIT, request_seconds].max,
-                      "#{request_seconds} s a request: gave up after #{now} s and #{calls} requests"
-      assert_operator calls, :>=, 2, "#{request_seconds} s a request: retried" if request_seconds <= 25
+    wait = Hosting::AwsAdapters::DataApi::RESUME_WAIT
+    { 0 => [55, 12], 2 => [58, 9], 7 => [55, 5], 30 => [60, 2], 61 => [61, 1] }.each do |request_seconds, (gave_up_at, requests)|
+      data, client, now = timed_data_api([[request_seconds, :resuming]])
+      assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException, "#{request_seconds} s a request") { data.execute("SELECT 1") }
+      assert_equal [gave_up_at, requests], [now.call, client.sent.length], "#{request_seconds} s a request"
+      assert_operator now.call, :<=, [wait, request_seconds].max
+      # Each request after the first is given what was left when it began.
+      client.sent.drop(1).each { |at, timeout| assert_equal wait - at, timeout, "#{request_seconds} s a request, sent at #{at}" }
     end
+  end
+
+  # The clock is read again after each pause, and a request is given only
+  # what is left. Eleven requests fail at once, so the twelfth starts at
+  # second 55 with 5 seconds left: one that would answer at second 70 is
+  # cut off at 60 and the statement fails as still resuming, while one
+  # that answers within the 5 seconds succeeds.
+  def test_a_slow_last_request_cannot_answer_after_the_resume_wait
+    fast = Array.new(11) { [0, :resuming] }
+    data, client, now = timed_data_api(fast + [[15, :ok]])
+    assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { data.execute("SELECT 1") }
+    assert_equal [55.0, 5], client.sent.last, "the last request: when it was sent, and the time it was given"
+    assert_equal [12, 60.0], [client.sent.length, now.call]
+
+    data, client, now = timed_data_api(fast + [[4, :ok]])
+    assert_equal [[1]], data.execute("SELECT 1")
+    assert_equal [12, 59.0], [client.sent.length, now.call]
+
+    # Requests that take time leave less: after 1-second failures the last
+    # one starts at second 54 with 6 seconds left, and no request starts
+    # with less than a second.
+    data, client, now = timed_data_api(Array.new(9) { [1, :resuming] } + [[6, :ok]])
+    assert_equal [[1]], data.execute("SELECT 1")
+    assert_equal [[54.0, 6], 60.0], [client.sent.last, now.call]
+    data, client, now = timed_data_api([[5.5, :resuming]])
+    assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { data.execute("SELECT 1") }
+    assert_equal [6, 58.0], [client.sent.length, now.call], "after the sixth request no pause fits"
+    data, client, now = timed_data_api([[54.5, :resuming], [0, :ok]])
+    assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { data.execute("SELECT 1") }
+    assert_equal [1, 59.5], [client.sent.length, now.call], "half a second left after the pause is no request"
+  end
+
+  # A networking error of the first request, which has the default
+  # client's own timeouts, is the caller's as before.
+  def test_a_networking_error_of_the_first_request_is_raised_as_it_is
+    client = Object.new
+    client.define_singleton_method(:execute_statement) { |**| raise Seahorse::Client::NetworkingError, Net::ReadTimeout.new }
+    data = Hosting::AwsAdapters::DataApi.new(client: client, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
+                                             clock: -> { 0.0 }, sleeper: ->(_seconds) { flunk "no pause" })
+    assert_raises(Seahorse::Client::NetworkingError) { data.execute("SELECT 1") }
   end
 
   # The production clock is monotonic, so a change of the wall clock never

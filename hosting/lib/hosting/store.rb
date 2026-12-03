@@ -83,7 +83,7 @@ module Hosting
     # --- Apps --------------------------------------------------------------
 
     def app(app_id)
-      @kv.get(:records, { "pk" => "APP##{app_id}", "sk" => "APP" })
+      @kv.get(:records, app_key(app_id))
     end
 
     def app_for_task(account_id, workspace_id, task_id)
@@ -221,6 +221,49 @@ module Hosting
       @kv.update(:records, { "pk" => "DEPLOY##{deploy_id}", "sk" => "DEPLOY" }, set: set)
     end
 
+    # Ends a deploy as succeeded, with its receipt, only while its app is
+    # still live on this deploy and its account may still deploy, in one
+    # transaction: a take-down, a teardown, a lock or a newer deploy that
+    # got there first leaves the deploy without a receipt (ConditionFailed).
+    def succeed_deploy(deploy, set:)
+      live_on_it = { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } }
+      may_deploy = { not_in: { "state" => %w[disabled tearing_down torn_down] } }
+      @kv.update_checked(:records, { "pk" => "DEPLOY##{deploy["deploy_id"]}", "sk" => "DEPLOY" },
+                         set: set, condition: { exists: true },
+                         checks: [[:records, app_key(deploy["app_id"]), live_on_it],
+                                  [:records, account_key(deploy["account_id"]), may_deploy]])
+      deploy(deploy["deploy_id"])
+    end
+
+    # --- Site unpacks in flight (HA-24) ------------------------------------
+
+    # One record per deploy whose site unpacker may be writing files, kept
+    # beside the app (the same partition), with the time by which that
+    # unpacker has certainly ended. It is written only while the app is not
+    # being removed, in one transaction with that check: a removal marks
+    # the app first and reads these records afterwards, so it sees every
+    # unpacker that was ever started for the app (Remover#clear_site).
+    def begin_unpack(app_id, deploy_id, ends_by)
+      wanted = { exists: true, not_in: { "state" => %w[removing removed] } }
+      @kv.update_checked(:records, unpack_key(app_id, deploy_id), set: { "deploy_id" => deploy_id, "until" => ends_by },
+                                                                  checks: [[:records, app_key(app_id), wanted]])
+    end
+
+    # A nearer end for an unpack already recorded; never makes a record.
+    def shorten_unpack(app_id, deploy_id, ends_by)
+      @kv.update(:records, unpack_key(app_id, deploy_id), set: { "until" => ends_by }, condition: { exists: true })
+    rescue ConditionFailed
+      nil
+    end
+
+    def end_unpack(app_id, deploy_id)
+      @kv.delete(:records, unpack_key(app_id, deploy_id))
+    end
+
+    def unpacks(app_id)
+      @kv.query(:records, index: nil, key: { "pk" => "APP##{app_id}" }).select { |item| item["sk"].start_with?("UNPACK#") }
+    end
+
     # --- Figures (HA-20) ---------------------------------------------------
 
     def put_day(app_id, day, counts)
@@ -251,6 +294,14 @@ module Hosting
 
     def account_key(account_id)
       { "pk" => "ACCOUNT##{account_id}", "sk" => "ACCOUNT" }
+    end
+
+    def app_key(app_id)
+      { "pk" => "APP##{app_id}", "sk" => "APP" }
+    end
+
+    def unpack_key(app_id, deploy_id)
+      { "pk" => "APP##{app_id}", "sk" => "UNPACK##{deploy_id}" }
     end
 
     def task_key(account_id, workspace_id, task_id)

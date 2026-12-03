@@ -3,6 +3,14 @@ module Hosting
   # deploy made (Waive, HA-11). The route goes first, so nothing answers
   # while the rest is removed; every step is safe to repeat (HA-24).
   class Remover
+    # A removal waits for the app's site unpackers, asking again every
+    # UNPACK_POLL seconds, for at most UNPACK_PATIENCE in one run: above
+    # the unpacker's timeout and margin, so an unpacker whose answer never
+    # came is waited out in one run, and under the teardown worker's 900
+    # seconds.
+    UNPACK_POLL = 5
+    UNPACK_PATIENCE = 660
+
     def initialize(deps)
       @deps = deps
       @store = deps.store
@@ -20,11 +28,20 @@ module Hosting
       @store.app(app["app_id"])
     end
 
-    # The teardown worker's part: every step, in order.
+    # The teardown worker's part: every step, in order. Two runs at once
+    # (the teardown worker's and a deploy worker's, Deployer#finish_removal!)
+    # are safe: a run never takes an app back from removed, and only the
+    # one that marks it removed gives its place back.
     def run(app_id)
       app = @store.app(app_id)
       return app if app.nil? || app["state"] == "removed"
-      app = @store.update_app(app_id, set: { "state" => "removing" }) unless app["state"] == "removing"
+      unless app["state"] == "removing"
+        begin
+          app = @store.update_app(app_id, set: { "state" => "removing" }, condition: { not_in: { "state" => %w[removed] } })
+        rescue ConditionFailed
+          return @store.app(app_id)
+        end
+      end
       @store.update_name(app["name"], set: { "state" => "removed", "shared" => false })
       clear(app)
       @store.delete_figures(app_id)
@@ -41,15 +58,44 @@ module Hosting
 
     # What an app holds outside the records: its function (with its
     # versions and reserved concurrency), its database and login, its
-    # repository and its site files. Each delete is safe to repeat, and
-    # each runs whatever the app's state, so a deploy that made one of them
-    # after the removal's own pass can clear it (Deployer#finish_removal!).
+    # repository and its site files. Only for an app marked removing or
+    # removed, whose route is already retired (run does both first). Each
+    # delete is safe to repeat, so a deploy that made one of them after the
+    # removal's own pass can clear it (Deployer#finish_removal!).
     def clear(app)
       app_id = app["app_id"]
       @deps.functions.delete_function(Deployer.function_name(app_id))
       AppDatabase.new(@deps.database).drop!(app_id) if app["stack"] == "web_app"
       @deps.registry.delete_repository(app_id)
-      @deps.sites.delete_prefix("sites/#{app_id}/")
+      clear_site(app_id)
+    end
+
+    # The site's files. The site unpacker writes them on its own and may
+    # still be writing after its deploy has failed, so deleting once is not
+    # enough. No unpack begins once the app is marked (Store#begin_unpack),
+    # and the records are read after the mark, so they name every unpacker
+    # there can be: with none, one delete is the last word; otherwise the
+    # files are deleted again once every recorded unpacker has ended (its
+    # deploy worker removed the record, or its time has passed), and only
+    # then does the removal go on. A wait longer than UNPACK_PATIENCE
+    # raises, the app stays removing, and the next run goes on waiting.
+    def clear_site(app_id)
+      prefix = "sites/#{app_id}/"
+      recorded = @store.unpacks(app_id)
+      @deps.sites.delete_prefix(prefix)
+      return if recorded.empty?
+      wait_for_unpackers(app_id)
+      @deps.sites.delete_prefix(prefix)
+      @store.unpacks(app_id).each { |unpack| @store.end_unpack(app_id, unpack["deploy_id"]) }
+    end
+
+    def wait_for_unpackers(app_id)
+      waited = 0
+      while @store.unpacks(app_id).any? { |unpack| Time.iso8601(unpack["until"]) > @deps.now }
+        raise RemovalUnfinished, "a site unpacker of #{app_id} may still be writing" if waited >= UNPACK_PATIENCE
+        @deps.sleeper.call(UNPACK_POLL)
+        waited += UNPACK_POLL
+      end
     end
 
     # Waive of a started deploy. Returns {scope: "app"} when the whole app
@@ -115,8 +161,13 @@ module Hosting
     def run(account_id)
       remover = Remover.new(@deps)
       @store.apps_for_account(account_id).each { |app| remover.run(app["app_id"]) }
-      @store.mark_account(account_id, "torn_down") if apps_left(account_id).zero?
+      settle(account_id)
       progress(account_id)
+    end
+
+    # Marks a teardown ended once no app of the account is left.
+    def settle(account_id)
+      @store.mark_account(account_id, "torn_down") if apps_left(account_id).zero?
     end
 
     def progress(account_id)

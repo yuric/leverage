@@ -19,19 +19,28 @@ module Hosting
       # Every statement they run is safe to repeat.
       #
       # The wait is measured on a monotonic clock from the statement's first
-      # request and counts each request's own time as well as the pauses:
-      # another try is made only if it, taking as long as the last request,
-      # would still end within RESUME_WAIT.
+      # request, and counts each request's own time as well as the pauses.
+      # After each pause the clock is read again: another request is made
+      # only with time left, and it is given only that time (a client whose
+      # read timeout is what is left, in whole seconds, and which does not
+      # retry), so a request that starts late cannot answer after the wait
+      # has ended. A request cut off that way raises the cluster's last
+      # DatabaseResumingException. The first request has the default
+      # client's own timeouts: the wait is for a resume, not a limit on a
+      # statement of an awake cluster.
       RESUME_WAIT = 60
       RESUME_PAUSE = 5
       RESUMING = ::Aws::RDSDataService::Errors::DatabaseResumingException
       CLOCK_ID = Process::CLOCK_MONOTONIC
 
-      attr_reader :resume_wait
+      attr_reader :resume_wait, :client_for_timeout
 
-      def initialize(client:, cluster_arn:, secret_arn:, resume_wait: RESUME_WAIT,
+      # client_for_timeout: a Proc returning a client with a given read
+      # timeout in seconds, for the requests after a pause.
+      def initialize(client:, cluster_arn:, secret_arn:, resume_wait: RESUME_WAIT, client_for_timeout: nil,
                      clock: -> { Process.clock_gettime(CLOCK_ID) }, sleeper: ->(seconds) { sleep(seconds) })
         @client = client
+        @client_for_timeout = client_for_timeout || ->(_seconds) { client }
         @cluster_arn = cluster_arn
         @secret_arn = secret_arn
         @resume_wait = resume_wait
@@ -41,14 +50,21 @@ module Hosting
 
       def execute(sql)
         deadline = @clock.call + @resume_wait
+        client = @client
+        resuming = nil
         begin
-          sent = @clock.call
-          response = @client.execute_statement(resource_arn: @cluster_arn, secret_arn: @secret_arn, database: "postgres", sql: sql)
-        rescue RESUMING
-          now = @clock.call
-          raise if now + RESUME_PAUSE + (now - sent) > deadline
+          response = client.execute_statement(resource_arn: @cluster_arn, secret_arn: @secret_arn, database: "postgres", sql: sql)
+        rescue RESUMING => e
+          resuming = e
+          raise if @clock.call + RESUME_PAUSE >= deadline
           @sleeper.call(RESUME_PAUSE)
+          left = (deadline - @clock.call).floor
+          raise if left < 1
+          client = @client_for_timeout.call(left)
           retry
+        rescue Seahorse::Client::NetworkingError => e
+          # A request given what was left of the wait, cut off at its end.
+          raise resuming || e
         end
         Array(response.records).map do |record|
           record.map { |field| field.to_h.values.first }
