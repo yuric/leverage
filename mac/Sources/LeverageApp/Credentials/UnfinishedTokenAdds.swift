@@ -8,33 +8,53 @@ import LeverageKit
 /// slot. The shell keeps one for every pop-up, so an Add whose pop-up was
 /// closed during its check, or whose answer was lost, still holds its slot.
 ///
-/// Only a definitive answer frees a slot. Every outcome of one Add:
+/// Only an answer about this Add itself frees a slot. The transport sends a
+/// command again under the same key when the network fails, so an error
+/// body may answer a later attempt, before the server looked the key up,
+/// while an earlier attempt committed. The server's answers to Add:
 ///
-/// | Add                              | What the app reads               | Taken?  | Slot                     |
-/// | -------------------------------- | -------------------------------- | ------- | ------------------------ |
-/// | not sent (cancelled, no helper)  | nothing                          | no      | freed                    |
-/// | sent                             | 200 with its result              | yes     | held by its check        |
-/// | sent                             | 409 refused                      | no      | freed                    |
-/// | sent                             | an error body (400 to 423)       | no      | freed: rolled back       |
-/// | sent                             | 202 pending                      | unknown | held under its key       |
-/// | sent                             | a body or status it cannot read  | unknown | held under its key       |
-/// | sent                             | no answer (lost, timed out)      | unknown | held under its key       |
+/// | Answer                                  | Where the server gives it                            | Taken?  |
+/// | --------------------------------------- | ---------------------------------------------------- | ------- |
+/// | 200 with its result                     | the command, or its record under the key            | yes     |
+/// | 409 refused                             | the command's refusal, or its record                 | no      |
+/// | 422 `invalid`                           | the body's schema, or the command after finding no record of the key | no |
+/// | 400 `malformed`                         | the body or the key, the same on every attempt       | no      |
+/// | 202 pending                             | the command, or its record                           | unknown |
+/// | 401 `unauthenticated`, `device_session_expired` | the session, before the key is looked up     | unknown |
+/// | 403, 404, 422 `key_reused`, 422 other   | before the key is looked up, or not about this body  | unknown |
+/// | 423 `workspace_locked`                  | the workspace's access, before the key is looked up  | unknown |
+/// | 429, 503 `service_unavailable`, any 5xx | throttling, the release permit, or a failure         | unknown |
+/// | a body or status the app cannot read    |                                                      | unknown |
+/// | no answer (lost, timed out)             |                                                      | unknown |
 ///
-/// The next count settles a key it holds by sending the same Add again
-/// under that key. The server takes the workspace lock first, so a first
-/// call still in flight has committed or rolled back by then; a key it
-/// holds is answered from its record and runs nothing, and no key adds a
-/// second credential with the same id. So the answer is the first call's,
-/// or, when that never ran, this call's own:
+/// So every outcome of one Add:
 ///
-/// | Same Add sent again              | Slot                                        |
-/// | -------------------------------- | ------------------------------------------- |
-/// | 200 with its result              | held by its check, which is read next       |
-/// | 409 refused                      | freed                                       |
-/// | 422 invalid or malformed         | freed: it ran, or would, and rolled back    |
-/// | 202 pending                      | held under its key                          |
-/// | another error body (401, 423 …)  | held under its key: it never reached a look |
-/// | a body it cannot read, no answer | held under its key                          |
+/// | Add                             | What the app reads          | Slot                     |
+/// | ------------------------------- | --------------------------- | ------------------------ |
+/// | not sent (cancelled, no helper) | nothing                     | freed                    |
+/// | sent                            | taken                       | held by its check        |
+/// | sent                            | not taken                   | freed                    |
+/// | sent                            | unknown                     | held under its key       |
+///
+/// The next count settles a key it holds. While the helper still keeps the
+/// pasted token (`LocalHelperMessage.pastedTokenLifetime`, from when the
+/// app reserved the slot, which is before it handed the token over), it
+/// sends the same Add again under that key. The server takes the workspace
+/// lock first, so a first attempt still in its transaction has committed or
+/// rolled back by then; a key it holds is answered from its record and runs
+/// nothing, and no key adds a second credential with the same id. So the
+/// answer is the first attempt's, or, when that never ran, this one's own,
+/// read by the table above. Once the helper has let the token go, a new Add
+/// could only start a check that fails, so the count reads the key's record
+/// (`get_owner_command`) instead:
+///
+/// | Record of the key               | Slot                                  |
+/// | ------------------------------- | ------------------------------------- |
+/// | completed with its check        | held by its check, which is read next |
+/// | refused                         | freed                                 |
+/// | none (404)                      | freed: never taken, and the token gone |
+/// | pending                         | held under its key                    |
+/// | another error, or no answer     | held under its key                    |
 ///
 /// A check read queued or picked up holds the slot; finished or failed
 /// frees it, since a passed token is then in the credential list; a check
@@ -45,6 +65,9 @@ final class UnfinishedTokenAdds {
     private struct Started: Equatable {
         /// Add is on its way: it holds its slot whatever the server says.
         var sending = false
+        /// When the slot was last reserved, before the token went to the
+        /// helper.
+        var reservedAt: ContinuousClock.Instant?
         /// The Adds sent whose answers did not settle whether the server took
         /// them, each with its key.
         var unsettled: [Unsettled] = []
@@ -55,30 +78,23 @@ final class UnfinishedTokenAdds {
     private struct Unsettled: Equatable {
         let request: AddCredentialRequest
         let key: IdempotencyKey
+        /// When the token this Add checks went to the helper, at the latest.
+        let tokenSentBy: ContinuousClock.Instant
     }
 
     private var started: [UUID: Started] = [:]
     private var isCounting = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    private let now: @MainActor () -> ContinuousClock.Instant
 
-    init() {}
-
-    /// Whether the failure of an Add that was sent says the server did not
-    /// take it: a refusal, or an error body, which the server answers only
-    /// after rolling the command back. Anything else leaves it unknown.
-    nonisolated static func refusedTaking(_ error: any Error) -> Bool {
-        switch error {
-        case LeverageClientError.refused: true
-        case is TransportError: true
-        default: false
-        }
+    init(now: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }) {
+        self.now = now
     }
 
-    /// Whether the failure of the same Add sent again says the first was not
-    /// taken: a refusal, or an `invalid` or `malformed` error body, which
-    /// comes from checking the request after the server found no record of
-    /// its key, or from its body, which the first call shared.
-    nonisolated static func settlesNotTaken(_ error: any Error) -> Bool {
+    /// Whether the failure of an Add says the server did not take it, by the
+    /// first table above: a refusal, or an `invalid` or `malformed` error
+    /// body. Every other failure leaves it unknown.
+    nonisolated static func notTaken(by error: any Error) -> Bool {
         switch error {
         case LeverageClientError.refused: true
         case let error as TransportError: error.code == .invalid || error.code == .malformed
@@ -102,7 +118,12 @@ final class UnfinishedTokenAdds {
     }
 
     /// An Add about to be sent holds its slot from now on.
-    func reserve(_ credentialID: UUID) { started[credentialID, default: Started()].sending = true }
+    func reserve(_ credentialID: UUID) {
+        var add = started[credentialID] ?? Started()
+        add.sending = true
+        add.reservedAt = now()
+        started[credentialID] = add
+    }
 
     /// The Add was not sent, or the server answered that it did not take
     /// it: its slot is free, unless an earlier Add of it is unsettled.
@@ -117,8 +138,8 @@ final class UnfinishedTokenAdds {
     func unsettled(_ request: AddCredentialRequest, key: IdempotencyKey) {
         var add = started[request.credentialID] ?? Started()
         add.sending = false
-        let sent = Unsettled(request: request, key: key)
-        if !add.unsettled.contains(sent) { add.unsettled.append(sent) }
+        add.unsettled.removeAll { $0.key == key }
+        add.unsettled.append(Unsettled(request: request, key: key, tokenSentBy: add.reservedAt ?? now()))
         store(add, for: request.credentialID)
     }
 
@@ -170,25 +191,47 @@ final class UnfinishedTokenAdds {
 
     private enum Settled { case taken(UUID), notTaken, unknown }
 
-    /// Sends each unsettled Add again under its key. Every Add of one
-    /// credential carries its id, so at most one of them is taken.
+    /// Settles each unsettled Add, by sending it again or by reading its
+    /// record. Every Add of one credential carries its id, so at most one of
+    /// them is taken.
     private func settle(_ sent: [Unsettled], api: any OwnerAPI) async -> Settled {
         var answer = Settled.notTaken
         for add in sent {
-            do {
-                let outcome = try await api.addCredential(add.request, key: add.key)
-                guard let result = try outcome.completedResult() else {
-                    answer = .unknown
-                    continue
-                }
-                return .taken(result.helperRequestID)
-            } catch where Self.settlesNotTaken(error) {
-                continue
-            } catch {
-                answer = .unknown
+            let settled = now() - add.tokenSentBy < LocalHelperMessage.pastedTokenLifetime
+                ? await sendAgain(add, api: api)
+                : await readRecord(add, api: api)
+            switch settled {
+            case .taken: return settled
+            case .notTaken: continue
+            case .unknown: answer = .unknown
             }
         }
         return answer
+    }
+
+    private func sendAgain(_ add: Unsettled, api: any OwnerAPI) async -> Settled {
+        do {
+            let outcome = try await api.addCredential(add.request, key: add.key)
+            guard let result = try outcome.completedResult() else { return .unknown }
+            return .taken(result.helperRequestID)
+        } catch {
+            return Self.notTaken(by: error) ? .notTaken : .unknown
+        }
+    }
+
+    private func readRecord(_ add: Unsettled, api: any OwnerAPI) async -> Settled {
+        do {
+            let outcome = try await api.command(key: add.key)
+            switch outcome.outcome {
+            case .completed: return outcome.helperRequestID.map(Settled.taken) ?? .unknown
+            case .refused: return .notTaken
+            case .pending: return .unknown
+            }
+        } catch let error as TransportError where error.code == .notFound {
+            return .notTaken
+        } catch {
+            return .unknown
+        }
     }
 
     private func store(_ add: Started, for credentialID: UUID) {

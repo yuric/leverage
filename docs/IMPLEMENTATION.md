@@ -2636,14 +2636,21 @@ skeleton's pull request description, as rule AR-004 asks.
     Chosen by the coordinating session, open to the owner's change: the
     app counts the token Adds it started whose checks have not ended, and
     counts and sends Add one token at a time, keeping answer 32 (the
-    checks run in the app, and the local server has no plan). An Add whose
-    answer does not say whether the server took it keeps its key and its
-    slot, and the next count sends the same Add again under that key: the
-    server answers it from its record once any first call still in its
-    transaction has ended, and a first call that never arrived is carried
-    out then, as the owner's Add asked. Left open: a token still being
-    checked from before the app restarted is not counted, since the
-    credential list holds only added tokens. The alternative: the app sends the plan's
+    checks run in the app, and the local server has no plan). Only a
+    refusal, or an `invalid` or `malformed` answer, frees a sent Add's
+    slot; any other answer may follow an earlier attempt the server took,
+    so the Add keeps its key and its slot. While the helper still keeps
+    the pasted token (60 seconds), the next count sends the same Add again
+    under that key: the server answers it from its record once any first
+    attempt still in its transaction has ended, and carries out one that
+    never arrived, as the owner's Add asked. After that the count reads
+    the key's record instead, and frees the slot when the server has none.
+    Left open: a token still being checked from before the app restarted
+    is not counted, since the credential list holds only added tokens; a
+    first attempt that reaches the server more than 60 seconds after it
+    was sent can take a slot the count has freed, though its check then
+    fails without the token; and a count whose reads fail limits nothing,
+    as answer 32 says. The alternative: the app sends the plan's
     count with `add_credential` and the server refuses under the
     workspace lock, which needs a contract field and a refusal code.
 

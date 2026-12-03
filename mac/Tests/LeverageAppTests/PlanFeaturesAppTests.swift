@@ -343,14 +343,19 @@ struct PlanFeaturesAppTests {
     /// can be armed to happen at one read of the count.
     final class TokenServer: Sendable {
         /// What a call that runs Add does. `inFlight` loses the connection
-        /// while its transaction is open, until `endInFlight`.
-        enum AddFate: Sendable {
+        /// while its transaction is open, until `endInFlight`. `takenThen`
+        /// commits, loses its answer, and the transport's next attempt under
+        /// the same key gets `code` before the server looks the key up.
+        /// `beforeLookup` gets `code` with nothing run.
+        enum AddFate: Sendable, Equatable {
             case answered, answerLost, unreadable, strangeStatus, pending, refused, refusedAnswerLost,
-                 rolledBack, unauthenticated, neverArrived, inFlight
+                 rolledBack, malformed, neverArrived, inFlight
+            case takenThen(TransportErrorCode)
+            case beforeLookup(TransportErrorCode)
         }
 
         /// What fails an Add sent again before the server looks at its key.
-        enum Fault: Sendable { case unauthenticated, noAnswer, unreadable }
+        enum Fault: Sendable { case beforeLookup(TransportErrorCode), noAnswer, unreadable }
 
         private enum Record: Sendable { case completed, pending, refused }
 
@@ -369,6 +374,9 @@ struct PlanFeaturesAppTests {
         /// One fault for the next Add sent again under a key already sent.
         let fault = Locked<Fault?>(nil)
         let sent = Locked<[Sent]>([])
+        /// How many times the record of a key was read, and whether that read fails.
+        let recordReads = Locked(0)
+        let recordReadFails = Locked(false)
         private let records = Locked<[String: (UUID, Record)]>([:])
         private let inFlight = Locked<[String: (UUID, Gate)]>([:])
         private let armed = Locked<(CountRead, @Sendable () -> Void)?>(nil)
@@ -396,9 +404,10 @@ struct PlanFeaturesAppTests {
                     return Fixtures.request(id, state: state, credential: id)
                 }
                 answers.addCredential = { [self] request, key in try await add(request, key: key) }
-                // What get_owner_command answers from the record; the app
-                // no longer reads it, and an earlier revision did.
+                // get_owner_command, from the record.
                 answers.command = { [self] key in
+                    recordReads.update { $0 += 1 }
+                    if recordReadFails.value { throw URLError(.networkConnectionLost) }
                     guard let (id, record) = records.value[key.value] else {
                         throw TransportError(code: .notFound, message: "No command was sent under this key")
                     }
@@ -429,7 +438,7 @@ struct PlanFeaturesAppTests {
                 return fault
             }) {
                 switch fault {
-                case .unauthenticated: throw TransportError(code: .unauthenticated, message: "Sign in with a valid bearer token")
+                case .beforeLookup(let code): throw TransportError(code: code, message: "Answered before the key")
                 case .noAnswer: throw URLError(.networkConnectionLost)
                 case .unreadable: throw LeverageClientError.invalidBody
                 }
@@ -447,7 +456,11 @@ struct PlanFeaturesAppTests {
                 if fate == .refusedAnswerLost { throw URLError(.timedOut) }
                 return try answer(.refused, id: id, key: key)
             case .rolledBack: throw TransportError(code: .invalid, message: "That credential id is taken")
-            case .unauthenticated: throw TransportError(code: .unauthenticated, message: "Sign in with a valid bearer token")
+            case .malformed: throw TransportError(code: .malformed, message: "The body is not JSON")
+            case .beforeLookup(let code): throw TransportError(code: code, message: "Answered before the key")
+            case .takenThen(let code):
+                take(id, key: key.value)
+                throw TransportError(code: code, message: "Answered before the key")
             case .neverArrived: throw URLError(.networkConnectionLost)
             case .inFlight:
                 inFlight.update { $0[key.value] = (id, Gate()) }
@@ -624,10 +637,10 @@ struct PlanFeaturesAppTests {
         await running.value
     }
 
-    /// The rows of the first table on `UnfinishedTokenAdds`: how A's own Add
-    /// ended. The pop-up is closed after it.
+    /// How A's own Add ended, a row of the tables on `UnfinishedTokenAdds`.
+    /// The pop-up is closed after it.
     enum FirstAnswer: String, Sendable, CaseIterable, CustomTestStringConvertible {
-        case cancelledBeforeSending, helperNotRunning, answered, refused, errorBody, unauthenticated, pending,
+        case cancelledBeforeSending, helperNotRunning, answered, refused, invalid, malformed, pending,
              unreadableBody, unreadableStatus, noAnswer
         var testDescription: String { rawValue }
 
@@ -636,8 +649,8 @@ struct PlanFeaturesAppTests {
             case .cancelledBeforeSending, .helperNotRunning: nil
             case .answered: .answered
             case .refused: .refused
-            case .errorBody: .rolledBack
-            case .unauthenticated: .unauthenticated
+            case .invalid: .rolledBack
+            case .malformed: .malformed
             case .pending: .pending
             case .unreadableBody: .unreadable
             case .unreadableStatus: .strangeStatus
@@ -648,28 +661,26 @@ struct PlanFeaturesAppTests {
         /// Whether B finds the slot free.
         var frees: Bool {
             switch self {
-            case .cancelledBeforeSending, .helperNotRunning, .refused, .errorBody, .unauthenticated: true
+            case .cancelledBeforeSending, .helperNotRunning, .refused, .invalid, .malformed: true
             case .answered, .pending, .unreadableBody, .unreadableStatus, .noAnswer: false
             }
         }
     }
 
-    @Test("Add token frees its slot only on an answer that says the server did not take it (FR-193)",
-          arguments: FirstAnswer.allCases)
-    func firstAnswerHoldsOrFrees(_ row: FirstAnswer) async throws {
-        let server = TokenServer()
-        let adds = UnfinishedTokenAdds()
-        let id = UUID()
-        let runtime = FakeAppRuntime()
-        if row == .helperNotRunning { runtime.fakeHelper.sendFailure.value = URLError(.cannotConnectToHost) }
+    /// Presses Add token in pop-up A, whose Add the server meets with
+    /// `fate`, and closes it.
+    private func firstPressed(
+        _ server: TokenServer, id: UUID, adds: UnfinishedTokenAdds, fate: TokenServer.AddFate?,
+        runtime: FakeAppRuntime = FakeAppRuntime(), cancelWhileCounting: Bool = false
+    ) async throws {
         let box = Locked<AddCredentialModel?>(nil)
         let first = await tokenModel(server.owner, id: id, adds: adds, helper: runtime, planCheck: {
-            if row == .cancelledBeforeSending { box.value?.cancel() }
+            if cancelWhileCounting { box.value?.cancel() }
             return Self.noSubscription
         })
         box.value = first
-        if let fate = row.fate { server.fates.update { $0[id] = [fate] } }
-        if row == .answered {
+        if let fate { server.fates.update { $0[id] = [fate] } }
+        if fate == .answered {
             // Closed while the answer is on its way, so that A does not
             // follow its check.
             let gate = Gate()
@@ -684,24 +695,103 @@ struct PlanFeaturesAppTests {
             await first.addToken()
             first.cancel()
         }
-        #expect(server.sends(id) == (row.fate == nil ? 0 : 1))
+        #expect(server.sends(id) == (fate == nil ? 0 : 1))
+    }
 
+    @Test("Add token frees its slot only on an answer that says the server did not take it (FR-193)",
+          arguments: FirstAnswer.allCases)
+    func firstAnswerHoldsOrFrees(_ row: FirstAnswer) async throws {
+        let server = TokenServer()
+        let adds = UnfinishedTokenAdds()
+        let runtime = FakeAppRuntime()
+        if row == .helperNotRunning { runtime.fakeHelper.sendFailure.value = URLError(.cannotConnectToHost) }
+        try await firstPressed(server, id: UUID(), adds: adds, fate: row.fate, runtime: runtime,
+                               cancelWhileCounting: row == .cancelledBeforeSending)
         let second = await pressSecond(server, adds: adds)
         #expect(admitted(second, server) == row.frees)
     }
 
-    /// The rows of the second table on `UnfinishedTokenAdds`: A's answer
-    /// did not settle it, and B's count sends A's Add again under its key.
+    /// The error bodies the server can give before it looks the key up:
+    /// every transport code but `invalid` and `malformed`.
+    nonisolated static let beforeLookupCodes = TransportErrorCode.allCases.filter { $0 != .invalid && $0 != .malformed }
+
+    @Test("an Add the server took keeps its slot when the transport's next attempt is answered before the key (FR-193)",
+          arguments: beforeLookupCodes)
+    func takenThenAnsweredBeforeTheKey(_ code: TransportErrorCode) async throws {
+        let server = TokenServer()
+        let adds = UnfinishedTokenAdds()
+        let id = UUID()
+        try await firstPressed(server, id: id, adds: adds, fate: .takenThen(code))
+        let second = await pressSecond(server, adds: adds)
+        #expect(!admitted(second, server), "A was taken and its check runs")
+
+        // Nothing ran: sending A again settles it.
+        let fresh = TokenServer()
+        let freshAdds = UnfinishedTokenAdds()
+        let other = UUID()
+        let first = await tokenModel(fresh.owner, id: other, adds: freshAdds)
+        fresh.fates.update { $0[other] = [.beforeLookup(code), .rolledBack] }
+        await first.addToken()
+        first.cancel()
+        let later = await pressSecond(fresh, adds: freshAdds)
+        #expect(admitted(later, fresh), "sending A again was answered invalid: never taken")
+        #expect(fresh.sends(other) == 2)
+    }
+
+    @Test("a 503 after a lost answer reaches the app as an answer that does not settle the Add (FR-193)")
+    func transportRetryAnsweredBeforeTheKey() async throws {
+        let host = "add-token-retry.test"
+        let session = StubURLProtocol.session(host: host, answers: [
+            .failure(.networkConnectionLost),
+            .init(status: 503, json: #"{"error":{"code":"service_unavailable","message":"Service Unavailable"}}"#),
+        ])
+        let client = OwnerClient(transport: HTTPTransport(
+            baseURL: URL(string: "http://\(host):3000")!, token: "made-up-session",
+            session: session, retry: RetryPolicy(attempts: 3, pause: .zero)))
+        let key = IdempotencyKey()
+        let request = AddCredentialRequest(
+            credentialID: UUID(), kind: .apiToken, provider: .openrouter, name: "Team",
+            maskedLabel: MaskedLabel.forToken(Self.token), model: "anthropic/claude-opus-5.5", runSpendCeiling: "2.00")
+        do {
+            _ = try await client.addCredential(request, key: key)
+            Issue.record("the 503 was not thrown")
+        } catch {
+            #expect((error as? TransportError)?.code == .serviceUnavailable)
+            #expect(!UnfinishedTokenAdds.notTaken(by: error))
+        }
+        let sent = StubURLProtocol.requests(host: host)
+        #expect(sent.count == 2)
+        #expect(sent.allSatisfy { $0.header("Idempotency-Key") == key.value })
+    }
+
+    @Test("only a refusal, invalid or malformed answer says an Add was not taken (FR-193)")
+    func notTakenAnswers() {
+        #expect(UnfinishedTokenAdds.notTaken(by: LeverageClientError.refused(
+            Refusal(code: .duplicateName, ruleID: nil, reason: nil))))
+        for code in TransportErrorCode.allCases {
+            #expect(UnfinishedTokenAdds.notTaken(by: TransportError(code: code, message: "")) ==
+                (code == .invalid || code == .malformed), "\(code)")
+        }
+        for error: any Error in [
+            URLError(.timedOut), LeverageClientError.invalidBody, LeverageClientError.unexpectedStatus(500),
+            LeverageClientError.unexpectedStatus(429), LeverageClientError.pending(.addCredential),
+        ] {
+            #expect(!UnfinishedTokenAdds.notTaken(by: error), "\(error)")
+        }
+    }
+
+    /// A's answer did not settle it, and B's count, while the helper still
+    /// keeps A's token, sends A's Add again under its key.
     enum SentAgain: String, Sendable, CaseIterable, CustomTestStringConvertible {
         case recordedTaken, recordedTakenCheckFailed, recordedTakenCheckPassed, recordedRefused, recordedPending,
              neverRanThenTaken, neverRanThenRolledBack, inFlightCommits, inFlightRollsBack,
-             againUnauthenticated, againNoAnswer, againUnreadable
+             againUnauthenticated, againServiceUnavailable, againWorkspaceLocked, againNoAnswer, againUnreadable
         var testDescription: String { rawValue }
 
         var fates: [TokenServer.AddFate] {
             switch self {
-            case .recordedTaken, .recordedTakenCheckFailed, .recordedTakenCheckPassed,
-                 .againUnauthenticated, .againNoAnswer, .againUnreadable: [.answerLost]
+            case .recordedTaken, .recordedTakenCheckFailed, .recordedTakenCheckPassed, .againUnauthenticated,
+                 .againServiceUnavailable, .againWorkspaceLocked, .againNoAnswer, .againUnreadable: [.answerLost]
             case .recordedRefused: [.refusedAnswerLost]
             case .recordedPending: [.pending]
             case .neverRanThenTaken: [.neverArrived, .answered]
@@ -713,7 +803,9 @@ struct PlanFeaturesAppTests {
 
         var fault: TokenServer.Fault? {
             switch self {
-            case .againUnauthenticated: .unauthenticated
+            case .againUnauthenticated: .beforeLookup(.unauthenticated)
+            case .againServiceUnavailable: .beforeLookup(.serviceUnavailable)
+            case .againWorkspaceLocked: .beforeLookup(.workspaceLocked)
             case .againNoAnswer: .noAnswer
             case .againUnreadable: .unreadable
             default: nil
@@ -728,7 +820,7 @@ struct PlanFeaturesAppTests {
         }
     }
 
-    @Test("an Add token whose answer did not settle it is settled by sending it again under its key (FR-193)",
+    @Test("an unsettled Add token is settled by sending it again under its key while the helper keeps its token (FR-193)",
           arguments: SentAgain.allCases)
     func unsettledAddSentAgain(_ row: SentAgain) async throws {
         let server = TokenServer()
@@ -758,12 +850,66 @@ struct PlanFeaturesAppTests {
         }
         #expect(admitted(second, server) == row.frees)
         #expect(server.sends(id) >= 2, "B's count sent A's Add again under its key")
+        #expect(server.recordReads.value == 0)
 
         if row.fault != nil {
             // The key was kept: a later count settles it.
             server.end(id, .failed)
             let later = await pressSecond(server, adds: adds)
             #expect(admitted(later, server), "the Add sent again found A's check ended")
+        }
+    }
+
+    /// A's answer did not settle it, and B counts once the helper may have
+    /// let A's token go, so B reads the record of A's key instead.
+    enum RecordRead: String, Sendable, CaseIterable, CustomTestStringConvertible {
+        case justBeforeTheBound, noRecord, recordedTaken, recordedTakenCheckFailed, recordedRefused, recordedPending,
+             readFails
+        var testDescription: String { rawValue }
+
+        var fates: [TokenServer.AddFate] {
+            switch self {
+            case .justBeforeTheBound: [.neverArrived, .rolledBack]
+            case .noRecord: [.neverArrived, .answered]
+            case .recordedTaken, .recordedTakenCheckFailed, .readFails: [.answerLost]
+            case .recordedRefused: [.refusedAnswerLost]
+            case .recordedPending: [.pending]
+            }
+        }
+
+        var frees: Bool {
+            switch self {
+            case .justBeforeTheBound, .noRecord, .recordedTakenCheckFailed, .recordedRefused: true
+            case .recordedTaken, .recordedPending, .readFails: false
+            }
+        }
+    }
+
+    @Test("past the helper's hold on the pasted token, an unsettled Add token is settled by reading its key's record (FR-193)",
+          arguments: RecordRead.allCases)
+    func unsettledAddPastTheTokensLifetime(_ row: RecordRead) async throws {
+        let server = TokenServer()
+        let start = ContinuousClock.now
+        let clock = Locked(start)
+        let adds = UnfinishedTokenAdds(now: { clock.value })
+        let id = UUID()
+        let first = await tokenModel(server.owner, id: id, adds: adds)
+        server.fates.update { $0[id] = row.fates }
+        await first.addToken()
+        first.cancel()
+        if row == .recordedTakenCheckFailed { server.end(id, .failed) }
+        server.recordReadFails.value = row == .readFails
+        let lifetime = LocalHelperMessage.pastedTokenLifetime
+        clock.value = start + (row == .justBeforeTheBound ? lifetime - .milliseconds(1) : lifetime)
+
+        let second = await pressSecond(server, adds: adds)
+        #expect(admitted(second, server) == row.frees)
+        if row == .justBeforeTheBound {
+            #expect(server.sends(id) == 2, "the helper still keeps the token: A is sent again")
+            #expect(server.recordReads.value == 0)
+        } else {
+            #expect(server.sends(id) == 1, "A is not sent again once its token may be gone")
+            #expect(server.recordReads.value == 1)
         }
     }
 

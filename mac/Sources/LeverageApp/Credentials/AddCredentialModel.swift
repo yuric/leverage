@@ -499,7 +499,7 @@ final class AddCredentialModel {
                         // An Add whose answer does not say whether the server
                         // took it keeps its key and its slot until a count
                         // settles it (UnfinishedTokenAdds).
-                        if !UnfinishedTokenAdds.refusedTaking(error) {
+                        if !UnfinishedTokenAdds.notTaken(by: error) {
                             tokenAdds.unsettled(request, key: key)
                             holdsReservedSlot = false
                             addUnsettled = true
