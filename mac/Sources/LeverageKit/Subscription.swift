@@ -97,13 +97,31 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
 
     private static func resolvedMinorUnitsPerMajor(_ units: Int?, currency: String) -> Int {
         if let units, units == 1 || units == 100 { return units }
-        return legacyZeroDecimalCurrencies.contains(currency.lowercased()) ? 1 : 100
+        return planWholeCurrencies.contains(currency.lowercased()) ? 1 : 100
     }
 
-    // Stripe units used by catalogs issued before minor_units_per_major.
-    private static let legacyZeroDecimalCurrencies: Set<String> = [
+    /// The currencies a plan's amount counts whole: the account service's
+    /// `Plan::ZERO_DECIMAL`, which a test compares, and what every service
+    /// showed for a list that does not name its units.
+    public static let planWholeCurrencies: Set<String> = [
         "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf",
     ]
+}
+
+/// The units of Stripe's API amounts (docs.stripe.com/currencies): a
+/// zero-decimal currency's amount is in major units, every other
+/// currency's in hundredths. ISK and UGX are two-decimal in the API, so
+/// 5 UGX is 500. The list is the account service's `Plan::ZERO_DECIMAL`
+/// less `Plan::STRIPE_HUNDREDTHS`, which a test compares. Every amount
+/// Stripe reports (receipts, previews, declined payments) is scaled by
+/// this; a plan list's units apply only to that list's plan prices.
+public enum StripeAmountUnits {
+    public static let zeroDecimalCurrencies: Set<String> = SubscriptionPlanDetails.planWholeCurrencies.subtracting(["ugx"])
+
+    /// 1 for a zero-decimal currency, otherwise 100.
+    public static func minorUnitsPerMajor(_ currency: String) -> Int {
+        zeroDecimalCurrencies.contains(currency.lowercased()) ? 1 : 100
+    }
 }
 
 extension Array where Element == SubscriptionPlanDetails {
@@ -145,20 +163,28 @@ public final class InMemorySubscriptionPlansStore: SubscriptionPlansStoring, @un
 }
 
 /// A subscription payment that did not go through (FR-017, FR-018): the
-/// plan it was for, the amount in US cents, the day it was declined, the
+/// plan it was for, the amount in the minor unit of its currency (US cents
+/// when the service names none), the day it was declined, the
 /// day by which the owner can update the payment method and, when the
 /// service reports it, the end of the period already paid for: the day the
 /// subscription ends if it is cancelled now (FR-015).
 public struct SubscriptionPaymentDue: Codable, Equatable, Sendable {
     public let plan: SubscriptionPlan
     public let amountCents: Int
+    /// A lowercase ISO 4217 code, as Stripe sends it; nil from a service
+    /// that does not name it, which is read as US dollars.
+    public let currency: String?
     public let declinedOn: Date
     public let payBy: Date
     public let periodEndsOn: Date?
 
-    public init(plan: SubscriptionPlan, amountCents: Int, declinedOn: Date, payBy: Date, periodEndsOn: Date? = nil) {
+    public init(
+        plan: SubscriptionPlan, amountCents: Int, currency: String? = nil, declinedOn: Date, payBy: Date,
+        periodEndsOn: Date? = nil
+    ) {
         self.plan = plan
         self.amountCents = amountCents
+        self.currency = currency
         self.declinedOn = declinedOn
         self.payBy = payBy
         self.periodEndsOn = periodEndsOn
@@ -167,6 +193,7 @@ public struct SubscriptionPaymentDue: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case plan
         case amountCents = "amount_cents"
+        case currency
         case declinedOn = "declined_on"
         case payBy = "pay_by"
         case periodEndsOn = "period_ends_on"

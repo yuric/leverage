@@ -43,24 +43,49 @@ module Hosting
       "app_#{app_id}"
     end
 
-    def ensure!(app_id, password, full: false)
+    # The app is being removed: ensure! made nothing more, and what there
+    # is of its login and database is the caller's to remove.
+    class Removed < StandardError; end
+
+    # wanted answers whether the app may still have a database: false once
+    # a removal or teardown has begun (HA-24). Each removal marks the app
+    # before it drops, and drops only once, so a deploy that waited inside
+    # this script (for a resuming cluster, or between two statements) could
+    # otherwise make the login and database again after the drop. So the
+    # script asks before each CREATE, and asks again once it has ended,
+    # whether it succeeded or not: if the app is no longer wanted then, it
+    # raises Removed. It drops nothing: the database may be a live app's,
+    # whose route the removal has not retired yet, and a drop here would
+    # leave the app answering without it. The caller removes what is left
+    # by the removal's own steps, the route first (Deployer#finish_removal!),
+    # after its last write, so whichever comes first, the removal's drop or
+    # this last question, nothing is left behind.
+    def ensure!(app_id, password, full: false, wanted: -> { true })
       login = self.class.login(app_id)
       verifier = Scram.verifier(password)
       raise ArgumentError, "bad verifier" unless Scram::VERIFIER.match?(verifier)
       limit = full ? 0 : CONNECTION_LIMIT
 
-      if exists?("pg_roles", "rolname", login)
-        run("ALTER ROLE #{login} WITH #{ALTER_OPTIONS} PASSWORD '#{verifier}'")
-      else
-        run("CREATE ROLE #{login} WITH #{ROLE_OPTIONS} CONNECTION LIMIT #{limit} PASSWORD '#{verifier}'")
+      begin
+        if exists?("pg_roles", "rolname", login)
+          run("ALTER ROLE #{login} WITH #{ALTER_OPTIONS} PASSWORD '#{verifier}'")
+        else
+          raise Removed unless wanted.call
+          run("CREATE ROLE #{login} WITH #{ROLE_OPTIONS} CONNECTION LIMIT #{limit} PASSWORD '#{verifier}'")
+        end
+        administer!(login)
+        unless exists?("pg_database", "datname", login)
+          raise Removed unless wanted.call
+          run("CREATE DATABASE #{login} OWNER #{login}")
+        end
+        run("REVOKE ALL ON DATABASE #{login} FROM PUBLIC")
+        run("REVOKE CONNECT ON DATABASE postgres FROM PUBLIC")
+        run("REVOKE CONNECT ON DATABASE template1 FROM PUBLIC")
+        SETTINGS.each { |name, value| run("ALTER ROLE #{login} SET #{name} = '#{value}'") }
+        full ? close!(app_id) : open!(app_id)
+      ensure
+        raise Removed unless wanted.call
       end
-      administer!(login)
-      run("CREATE DATABASE #{login} OWNER #{login}") unless exists?("pg_database", "datname", login)
-      run("REVOKE ALL ON DATABASE #{login} FROM PUBLIC")
-      run("REVOKE CONNECT ON DATABASE postgres FROM PUBLIC")
-      run("REVOKE CONNECT ON DATABASE template1 FROM PUBLIC")
-      SETTINGS.each { |name, value| run("ALTER ROLE #{login} SET #{name} = '#{value}'") }
-      full ? close!(app_id) : open!(app_id)
     end
 
     def drop!(app_id)

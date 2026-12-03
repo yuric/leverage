@@ -197,7 +197,7 @@ struct SubscriptionPageModelTests {
             + "again. Your tasks, rules and history stay on this Mac.")
     }
 
-    @Test("the next payment shows the amount Stripe will charge when the service reports it in dollars (FR-012)")
+    @Test("the next payment shows the amount Stripe will charge when the service reports it (FR-012)")
     func nextPaymentAmount() throws {
         let charged = Rig(stored: SubscriptionSnapshot(
             .active(plan: .plus, renewsOn: Self.renews),
@@ -210,8 +210,8 @@ struct SubscriptionPageModelTests {
         let other = Rig(stored: SubscriptionSnapshot(
             .active(plan: .plus, renewsOn: Self.renews),
             nextPayment: SubscriptionNextPayment(amountCents: 1999, currency: "eur")))
-        #expect(try details(other).rows.first == .init(label: .nextPayment, value: "$20.00 on February 15, 2027"),
-                "an amount in another currency falls back to the plan's price")
+        #expect(try details(other).rows.first == .init(label: .nextPayment, value: "€19.99 on February 15, 2027"),
+                "an amount in another currency is shown in that currency")
     }
 
     @Test("while a payment is due, the cancel note gives the end of the paid period when the service reports it (FR-015)")

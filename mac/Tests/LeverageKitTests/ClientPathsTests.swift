@@ -585,16 +585,18 @@ struct ClientPathsTests {
 
     @Test("the hosted client sends its workspace operation with the single-use grant")
     func exchangesHostedSession() async throws {
-        let scope = UUID()
+        // The loopback stub is routed by its own port, which no other test
+        // scripts, so no session header is needed to keep it apart.
+        let loopback = "127.0.0.1:47131"
         let grant = "lwg_" + String(repeating: "g", count: 43)
         let accountHost = "exchange-client.test"
-        let session = StubURLProtocol.session(host: accountHost, scope: scope, answers: [
+        let session = StubURLProtocol.session(host: accountHost, answers: [
             .init(status: 201, json: #"{"grant":"\#(grant)"}"#),
         ])
         let component = try #require(ContractDocument.responses(of: Self.hostedExchange.rawValue)
             .first { $0.status == "200" }?.component)
         let example = try #require(ContractDocument.examples(of: component).first?.objectValue)
-        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
+        _ = StubURLProtocol.session(host: loopback) { request, _ in
             guard let key = request.value(forHTTPHeaderField: "Idempotency-Key"), !key.isEmpty else {
                 return .init(status: 400, json: "{}")
             }
@@ -608,10 +610,10 @@ struct ClientPathsTests {
             }
         }
         let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(accountHost)/session")!)
-        let workspace = URL(string: "http://127.0.0.1:47130")!
+        let workspace = URL(string: "http://\(loopback)")!
         let answer = try await client.exchange("made-up-session", at: workspace)
         #expect(answer.sessionToken == example["result"]?["session_token"]?.stringValue)
-        let requests = StubURLProtocol.requests(host: "127.0.0.1", scope: scope)
+        let requests = StubURLProtocol.requests(host: loopback)
         #expect(requests.count == 1)
         let sent = try #require(requests.first)
         let operation = try #require(ContractDocument.operation(Self.hostedExchange.rawValue))

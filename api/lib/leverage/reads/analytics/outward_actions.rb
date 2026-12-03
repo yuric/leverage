@@ -18,7 +18,7 @@ module Leverage
         def call(query)
           types = COUNTED.keys + %w[action.approved]
           counts = query.rows(<<~SQL).to_h { |row| [ row.fetch("key"), Numbers.integer(row.fetch("n")) ] }
-            WITH #{query.tasks_cte}, #{query.task_events_cte(types)}
+            WITH #{query.task_events_cte(types)}
             SELECT CASE WHEN type = 'action.approved' THEN type || ':' || actor_kind ELSE type END AS key, count(*) AS n
             FROM pev GROUP BY 1
           SQL
@@ -31,7 +31,7 @@ module Leverage
 
         def to_approval(query)
           row = query.one(<<~SQL)
-            WITH #{query.tasks_cte}, #{query.task_events_cte(%w[action.approved])}
+            WITH #{query.task_events_cte(%w[action.approved])}
             SELECT #{Numbers.durations_sql(Query.seconds("r.effective_at", "pev.effective_at"))}
             FROM pev JOIN LATERAL (
               SELECT x.effective_at FROM events x
