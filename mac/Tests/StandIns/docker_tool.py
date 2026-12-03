@@ -15,6 +15,19 @@ files beside it, in `state/`:
                               {"build": "fail"}          `buildx build` fails
                               {"login": "fail"}          `login` fails
                               {"push": "fail"}           `push` fails
+                              {"wait": {"buildx": 1.5}}  each command named
+                                                         waits that many
+                                                         seconds before it
+                                                         runs, without
+                                                         holding the others
+                              {"loading": 1.5}           `buildx build` reads
+                                                         its context, then
+                                                         waits that many
+                                                         seconds, letting
+                                                         other commands run,
+                                                         before it loads the
+                                                         image, as BuildKit
+                                                         does
                               {"push_digest": "built"}   `push` reports the
                                                          digest the build
                                                          made; without it,
@@ -59,9 +72,12 @@ import hashlib
 import json
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
+# The run's lock file while it holds it (locked_main).
+LOCK = None
 NO_ENGINE = "Cannot connect to the Docker daemon. Is the docker daemon running?"
 CONTAINERD = [["driver-type", "io.containerd.snapshotter.v1"]]
 CLASSIC = [["Backing Filesystem", "extfs"], ["Supports d_type", "true"], ["Using metacopy", "false"]]
@@ -164,6 +180,10 @@ def build(rest, scenario):
         return fail("stand-in: missing --file, --tag, --metadata-file or context")
     files = kept_files(context, ignore_globs(dockerfile, context))
     digest = "sha256:" + context_digest(dockerfile, context, files)
+    if isinstance(scenario.get("loading"), (int, float)) and LOCK is not None:
+        fcntl.flock(LOCK, fcntl.LOCK_UN)
+        time.sleep(scenario["loading"])
+        fcntl.flock(LOCK, fcntl.LOCK_EX)
     images = load("docker-images.json", {})
     images[tag] = digest
     save("docker-images.json", images)
@@ -271,8 +291,13 @@ def main(argv):
 def locked_main(argv):
     """Runs one command at a time, so that runs at once keep the state whole."""
     os.makedirs(STATE, exist_ok=True)
+    wait = load("docker.json", {}).get("wait", {})
+    if argv and isinstance(wait, dict) and isinstance(wait.get(argv[0]), (int, float)):
+        time.sleep(wait[argv[0]])
+    global LOCK
     with open(os.path.join(STATE, ".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        LOCK = lock
         return main(argv)
 
 

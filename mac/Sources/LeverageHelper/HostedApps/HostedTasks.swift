@@ -35,4 +35,14 @@ actor HostedTasks {
     func appRemoved(action: UUID) { removed.insert(action) }
 
     func wasRemoved(action: UUID) -> Bool { removed.contains(action) }
+
+    /// Clean-ups begun and not yet done, kept here too in case their note
+    /// on disk could not be written.
+    private var cleanUps: Set<UUID> = []
+
+    func cleanUpPending(_ task: UUID) { cleanUps.insert(task) }
+
+    func cleanUpDone(_ task: UUID) { cleanUps.remove(task) }
+
+    func pendingCleanUps() -> Set<UUID> { cleanUps }
 }

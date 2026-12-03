@@ -486,7 +486,7 @@ struct HostedReservedAppTests {
         #expect(!hosted.localImages().isEmpty)
     }
 
-    @Test("a removal by a grant the hosting service no longer knows of a place never live takes the whole app")
+    @Test("a removal by a grant the hosting service no longer knows of a place never live is not done, and takes nothing")
     func forgottenGrantReservedApp() async throws {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
@@ -495,9 +495,23 @@ struct HostedReservedAppTests {
         #expect(hosted.service.app(task: hosted.task)?.state == .reserved)
         let grant = try #require(hosted.service.newestGrant(task: hosted.task))
         hosted.service.forgetGrants()
+        // A Retry deploy could make that place live at any moment: the whole
+        // app is never taken in the grant's stead.
         #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .deploy, grantID: grant))?.outcome
-            == .finished)
-        #expect(hosted.service.app(task: hosted.task)?.state == .removed)
+            == .failed)
+        #expect(hosted.service.app(task: hosted.task)?.state == .reserved)
+        #expect(hosted.service.requests.filter { $0.path.hasSuffix("/app/remove") }
+            .allSatisfy { $0.body?["grant_id"] == .string(grant) })
+    }
+
+    @Test("a 404 to the read of the app is no app only with its documented not_found code")
+    func readBack404() async throws {
+        let (hosted, grant) = try await liveWithForgottenGrant()
+        hosted.service.refuseAppReads(status: 404, code: "route_missing")
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .deploy, grantID: grant))?.outcome
+            == .failed)
+        #expect(hosted.service.app(task: hosted.task)?.state == .live)
+        #expect(!hosted.localImages().isEmpty)
     }
 }
 
@@ -535,6 +549,49 @@ struct HostedRemovalCleanUpTests {
         #expect(hosted.localImages().isEmpty, "the clean-up was kept and done again")
         #expect(!FileManager.default.fileExists(
             atPath: WorkSnapshot(supportFolder: hosted.rig.support).folder(taskID: hosted.task).path))
+    }
+
+    @Test("a clean-up whose note cannot be written is still done again by the same helper")
+    func cleanUpNoteUnwritable() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        // A file where the notes' folder goes: no note can be written.
+        try write("x", to: hosted.hosted.cleanUpFolder)
+        try hosted.scenario(#"{"engine": "down"}"#)
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))?.outcome == .finished)
+        #expect(!hosted.localImages().isEmpty)
+        try hosted.scenario("{}")
+        _ = await hosted.hosted.handle(hosted.request(.setShare, shared: true))
+        #expect(hosted.localImages().isEmpty, "kept in memory and done again")
+    }
+
+    @Test("a removal asked while the image is built waits for it, and removes the image the build made")
+    func removalWaitsForBuild() async throws {
+        let hosted = try HostedRig()
+        #expect(await hosted.hosted.perform(hosted.request(.snapshotWork)))
+        let hash = try #require(hosted.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash)
+        try hosted.scenario(#"{"loading": 1.5}"#)
+        let calls = hosted.dockerArguments().count
+        let build = Task { await hosted.hosted.perform(hosted.request(.buildImage, snapshotHash: hash)) }
+        // BuildKit has read the context and is loading the image.
+        #expect(await eventually { hosted.dockerArguments().dropFirst(calls).contains { $0.first == "buildx" } })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))?.outcome == .finished)
+        _ = await build.value
+        #expect(hosted.localImages().isEmpty, "no image is left after the removal's clean-up")
+    }
+
+    @Test("leftover clean-ups do not keep a new request silent: it reports its step while they run")
+    func leftoversBeat() async throws {
+        let hosted = try HostedRig()
+        let note = hosted.hosted.cleanUpFolder.appendingPathComponent(UUID().contractString)
+        try write("", to: note)
+        try hosted.scenario(#"{"wait": {"image": 0.6}}"#)
+        let request = hosted.request(.setShare, shared: true)
+        _ = await hosted.hosted.handle(request)
+        #expect(hosted.steps(of: request.id).count >= 4, "beats while the leftover clean-up ran")
+        #expect(!FileManager.default.fileExists(atPath: note.path))
     }
 }
 
@@ -644,6 +701,47 @@ struct HostedSnapshotScopeTests {
         #expect(!(await hosted.hosted.perform(hosted.request(.snapshotWork))))
         #expect(WorkSnapshot.isFolder(recorded))
         #expect(try WorkSnapshot.hash(recorded) == recorded.lastPathComponent)
+        // The copy the server refused for good is removed; the recorded one
+        // is never taken for it.
+        let refused = try hosted.snapshotFolder()
+        #expect(refused != recorded)
+        #expect(!FileManager.default.fileExists(atPath: refused.path))
+        try write("console.log('hi')\n", to: hosted.work.appendingPathComponent("server.js"))
+        #expect(!(await hosted.hosted.perform(hosted.request(.snapshotWork))))
+        #expect(WorkSnapshot.isFolder(recorded), "a refused copy of the recorded bytes is the recorded one, kept")
+    }
+
+    @Test("a snapshot whose record was not answered keeps its copy, as the server may have recorded it")
+    func unansweredRecordKeeps() async throws {
+        let hosted = try HostedRig()
+        hosted.rig.api.script {
+            $0.recordWorkSnapshot = { _, _, _ in throw FakeAPIError.notScripted(.recordWorkSnapshot) }
+        }
+        #expect(!(await hosted.hosted.perform(hosted.request(.snapshotWork))))
+        #expect(WorkSnapshot.isFolder(try hosted.snapshotFolder()))
+    }
+
+    @Test("a task folder whose parent is replaced after it was pinned is not the task's folder")
+    func replacedParent() throws {
+        let hosted = try HostedRig()
+        let root = hosted.rig.settings.workRoot
+        let pinned = try #require(WorkSnapshot.OpenFolder.open(root))
+        let manager = FileManager.default
+        try manager.moveItem(at: root, to: root.deletingLastPathComponent().appendingPathComponent("old-root"))
+        try write("other\n", to: hosted.work.appendingPathComponent("index.html"))
+        #expect(HostedApps.openTaskFolder(hosted.work, taskID: hosted.task, parents: [pinned]) == nil)
+    }
+
+    @Test("a folder wider than the entry cap is refused while its names are read")
+    func wideFolder() throws {
+        let hosted = try HostedRig()
+        for index in 0..<50 { try write("", to: hosted.work.appendingPathComponent(".env.\(index)")) }
+        let opened = try #require(openTaskFolder(hosted))
+        let scratch = try TemporaryFolder(prefix: "snapshot-wide")
+        #expect(throws: WorkSnapshot.Failure.tooLarge) {
+            try WorkSnapshot.copyTree(
+                from: opened, to: scratch.url.appendingPathComponent("copy"), limits: .init(entries: 10, bytes: 1 << 30))
+        }
     }
 
     @Test("a work folder over the cap reports the copy failed")

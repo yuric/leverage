@@ -46,6 +46,7 @@ final class StandInHostingService: @unchecked Sendable {
     private var deployFailure: (HostedDeploy.Step, String)?
     private var unavailableAnswers = 0
     private var shareRefusal: (Int, String)?
+    private var appReadRefusal: (Int, String)?
     private var grantsExpired = false
     /// While set, each push grant a `GatedHostingClient` asks waits until a
     /// test releases it (`holdGrants`).
@@ -78,6 +79,9 @@ final class StandInHostingService: @unchecked Sendable {
     func clearFailure() { lock.withLock { deployFailure = nil } }
     func answerUnavailable(times: Int) { lock.withLock { unavailableAnswers = times } }
     func refuseShare(status: Int, code: String) { lock.withLock { shareRefusal = (status, code) } }
+    /// Every read of a task's app is answered with this refusal, as a
+    /// router or gateway in front of the service could answer.
+    func refuseAppReads(status: Int, code: String) { lock.withLock { appReadRefusal = (status, code) } }
     /// Every grant's `expires_at` has passed: a deploy is refused `409
     /// grant_expired`.
     func expireGrants() { lock.withLock { grantsExpired = true } }
@@ -205,6 +209,7 @@ final class StandInHostingService: @unchecked Sendable {
             case ("PUT", let p) where p.count == 7 && p[6] == "share": return share(p[4], decoded ?? [:])
             case ("POST", let p) where p.count == 7 && p[6] == "remove": return remove(p[4], decoded ?? [:])
             case ("GET", let p) where p.count == 6 && p[5] == "app":
+                if let (status, code) = appReadRefusal { return error(status, code) }
                 guard let app = apps[p[4]] else { return error(404, "not_found") }
                 return json(200, ["app": encoded(app)])
             default: return error(404, "not_found")

@@ -94,11 +94,19 @@ struct WorkSnapshot: Sendable {
             return descriptor < 0 ? nil : OpenFolder(descriptor)
         }
 
-        /// Opens the folder `name` in `parent`: the parent may be reached
-        /// through links, `name` itself may not be one.
-        static func open(named name: String, in parent: URL) -> OpenFolder? {
-            guard let above = open(parent) else { return nil }
-            return above.child(name)
+        /// Opens `url` as a folder that is not itself a link; the folders
+        /// on its way may be links.
+        static func openNotLink(_ url: URL) -> OpenFolder? {
+            let descriptor = Darwinish.open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            return descriptor < 0 ? nil : OpenFolder(descriptor)
+        }
+
+        /// Whether both descriptors name the same folder.
+        func isSame(as other: OpenFolder) -> Bool {
+            var mine = stat()
+            var theirs = stat()
+            guard fstat(descriptor, &mine) == 0, fstat(other.descriptor, &theirs) == 0 else { return false }
+            return mine.st_dev == theirs.st_dev && mine.st_ino == theirs.st_ino
         }
 
         /// The folder `name` in this one, never through a link.
@@ -107,8 +115,9 @@ struct WorkSnapshot: Sendable {
             return opened < 0 ? nil : OpenFolder(opened)
         }
 
-        /// The names in the folder, without `.` and `..`.
-        func names() throws(Failure) -> [String] {
+        /// Gives each name in the folder but `.` and `..` to `body` as it
+        /// is read, none kept; a failed read is `copyFailed`, never an end.
+        func forEachName(_ body: (String) throws(Failure) -> Void) throws(Failure) {
             let copy = dup(descriptor)
             guard copy >= 0 else { throw .copyFailed }
             guard let stream = fdopendir(copy) else {
@@ -117,29 +126,33 @@ struct WorkSnapshot: Sendable {
             }
             defer { closedir(stream) }
             rewinddir(stream)
-            var names: [String] = []
-            while let entry = readdir(stream) {
+            while true {
+                errno = 0
+                guard let entry = readdir(stream) else {
+                    if errno != 0 { throw .copyFailed }
+                    return
+                }
                 let name = withUnsafeBytes(of: entry.pointee.d_name) { bytes in
                     String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
                 }
-                if name != "." && name != ".." { names.append(name) }
+                if name != "." && name != ".." { try body(name) }
             }
-            return names
         }
     }
 
     /// Copies the work folder at `work` into a read-only snapshot, as
     /// `take(folder:taskID:)` does; `work` may be reached through links.
-    func take(work: URL, taskID: UUID) throws(Failure) -> (hash: String, path: URL) {
+    func take(work: URL, taskID: UUID) throws(Failure) -> (hash: String, path: URL, fresh: Bool) {
         guard let folder = OpenFolder.open(work) else { throw .notAFolder }
         return try take(folder: folder, taskID: taskID)
     }
 
     /// Copies the opened work folder into a read-only snapshot and answers
     /// its hash and path. A snapshot of the same bytes already taken for
-    /// the task is kept and answered again. No other snapshot of the task
-    /// is touched: `keepOnly` removes them once the server records this one.
-    func take(folder source: OpenFolder, taskID: UUID) throws(Failure) -> (hash: String, path: URL) {
+    /// the task is kept and answered again (`fresh` false). No other
+    /// snapshot of the task is touched: `keepOnly` removes them once the
+    /// server records this one.
+    func take(folder source: OpenFolder, taskID: UUID) throws(Failure) -> (hash: String, path: URL, fresh: Bool) {
         let manager = FileManager.default
         let taskFolder = folder(taskID: taskID)
         let staging = taskFolder.appendingPathComponent(".taking-\(UUID().uuidString.lowercased())", isDirectory: true)
@@ -162,7 +175,7 @@ struct WorkSnapshot: Sendable {
         let final = location(taskID: taskID, hash: hash)
         if Self.isFolder(final), (try? Self.hash(final)) == hash {
             Self.remove(staging)
-            return (hash, final)
+            return (hash, final, false)
         }
         Self.remove(final)
         do {
@@ -171,7 +184,7 @@ struct WorkSnapshot: Sendable {
             Self.remove(staging)
             throw .copyFailed
         }
-        return (hash, final)
+        return (hash, final, true)
     }
 
     /// Removes every snapshot of the task, and any half-made copy; true
@@ -288,49 +301,61 @@ struct WorkSnapshot: Sendable {
     /// makes: folders made, files copied byte by byte, links made again
     /// with their targets as written, anything else and the excluded names
     /// left out. Each entry is opened relative to its folder's descriptor
-    /// and never through a link, and the copy throws `tooLarge` as soon as
-    /// it passes `limits`, the excluded entries not counted.
+    /// and never through a link. Names are read one at a time, and the
+    /// copy throws `tooLarge` as soon as it passes `limits`, the excluded
+    /// entries not counted; the names it leaves out are bounded by the same
+    /// entry cap, so a folder of countless left-out names ends too.
     static func copyTree(from source: OpenFolder, to destination: URL, limits: Limits) throws(Failure) {
-        var copy = TreeCopy(limits: limits)
-        try copy.folder(source, to: destination.path)
+        try TreeCopy(limits: limits).folder(source, to: destination.path)
     }
 
-    private struct TreeCopy {
+    private final class TreeCopy {
         let limits: Limits
         var entries = 0
+        var leftOut = 0
         var bytes: Int64 = 0
 
         init(limits: Limits) { self.limits = limits }
 
-        mutating func folder(_ source: OpenFolder, to destination: String) throws(Failure) {
+        func folder(_ source: OpenFolder, to destination: String) throws(Failure) {
             guard mkdir(destination, 0o700) == 0 else { throw .copyFailed }
-            for name in try source.names() where !WorkSnapshot.isExcluded(name: name) {
-                var info = stat()
-                guard fstatat(source.descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw .copyFailed }
-                let target = destination + "/" + name
-                switch info.st_mode & S_IFMT {
-                case S_IFDIR:
-                    try count()
-                    guard let child = source.child(name) else { throw .copyFailed }
-                    try folder(child, to: target)
-                case S_IFREG:
-                    try count()
-                    try file(name, in: source, to: target)
-                case S_IFLNK:
-                    try count()
-                    try link(name, in: source, to: target)
-                default:
-                    continue
-                }
+            try source.forEachName { (name: String) throws(Failure) in
+                try entry(name, in: source, to: destination)
             }
         }
 
-        private mutating func count() throws(Failure) {
+        private func entry(_ name: String, in source: OpenFolder, to destination: String) throws(Failure) {
+            if WorkSnapshot.isExcluded(name: name) { return try leaveOut() }
+            var info = stat()
+            guard fstatat(source.descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw .copyFailed }
+            let target = destination + "/" + name
+            switch info.st_mode & S_IFMT {
+            case S_IFDIR:
+                try count()
+                guard let child = source.child(name) else { throw .copyFailed }
+                try folder(child, to: target)
+            case S_IFREG:
+                try count()
+                try file(name, in: source, to: target)
+            case S_IFLNK:
+                try count()
+                try link(name, in: source, to: target)
+            default:
+                try leaveOut()
+            }
+        }
+
+        private func leaveOut() throws(Failure) {
+            leftOut += 1
+            if leftOut > limits.entries { throw .tooLarge }
+        }
+
+        private func count() throws(Failure) {
             entries += 1
             if entries > limits.entries { throw .tooLarge }
         }
 
-        private mutating func file(_ name: String, in source: OpenFolder, to target: String) throws(Failure) {
+        private func file(_ name: String, in source: OpenFolder, to target: String) throws(Failure) {
             // Non-blocking, so a pipe put in the file's place cannot stall
             // the copy; it is then refused as no regular file.
             let input = openat(source.descriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
