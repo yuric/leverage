@@ -301,9 +301,14 @@ subscriber can still see their plan. Administrators manage the catalog under
 [Plans](../docs/admin/plan-catalog.md).
 
 No stored amount is rewritten by an upgrade or a rollback, so every release
-shows the same price for the same row. A UGX plan that took its amount from
-a Price before this conversion still holds Stripe's `unit_amount` and reads
-100 times too high, as it did before.
+shows the same price for the same row. Saving a plan on the admin page
+reads its Price from Stripe again, even when the Price is unchanged, and
+writes the Price, its currency and its amount together under the admin
+lock. A UGX plan that took its amount from a Price before this conversion
+still holds Stripe's `unit_amount` and reads 100 times too high until an
+operator opens it on the admin page and saves it, which stores the amount
+in whole shillings. A Price that no longer has a fixed amount leaves the
+stored amount as it is.
 
 `subscription` has the shape the Mac's `SubscriptionState` decodes, with
 dates in ISO 8601 UTC whole seconds:

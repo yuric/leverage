@@ -99,7 +99,9 @@ module Admin
       created = @plan.new_record?
       AdminChange.authorized(@admin_session) do |actor|
         check_position!(input["position"]) if !created && input.key?("position")
+        drop_replaced_price
         fields = created ? Plan::FIELDS.reject { |field| @plan[field].nil? } : @plan.changed & Plan::FIELDS
+        write_price_whole
         @plan.save!
         fields.each { |field| AdminChange.record!(actor, nil, "plan_#{field}") }
       end
@@ -155,7 +157,7 @@ module Admin
 
         return price_refused("Enter the Stripe Price that billing uses for this plan.")
       end
-      return true unless @plan.stripe_price_id_changed?
+      return refresh_price unless @plan.stripe_price_id_changed?
       # Asked before Stripe is: a Price belongs to one plan.
       return price_refused("Stripe Price belongs to another plan") if @plan.price_taken?
 
@@ -174,10 +176,48 @@ module Admin
         return price_refused("Use a Price with a fixed amount.")
       end
 
-      # Stripe carries UGX in hundredths; a plan keeps it in whole shillings.
-      @plan.amount_cents = amount
-      @plan.currency = price.currency
+      take_price(amount, price.currency)
+    end
+
+    # Saving a plan reads its unchanged Price again and stores the Price's
+    # amount in the plan's units, so a UGX amount stored before the
+    # conversion is corrected by opening the plan and saving it. A Price
+    # that no longer gives a fixed amount leaves the stored one.
+    def refresh_price
+      price = Billing.stripe_client.v1.prices.retrieve(@plan.stripe_price_id)
+      amount = Plan.amount_from_stripe(price.unit_amount, price.currency) if price.unit_amount.is_a?(Integer)
+      return true unless amount&.positive? && price.currency.is_a?(String)
+
+      @price_refreshed = true
+      take_price(amount, price.currency)
+    rescue Stripe::InvalidRequestError
       true
+    end
+
+    # Stripe carries UGX in hundredths; a plan keeps it in whole shillings.
+    def take_price(amount, currency)
+      @price_read = true
+      @plan.amount_cents = amount
+      @plan.currency = currency
+      true
+    end
+
+    PRICE_COLUMNS = %w[stripe_price_id currency amount_cents].freeze
+
+    # Under the admin lock: an unchanged Price read again is not written
+    # when another save has since replaced the plan's Price.
+    def drop_replaced_price
+      return unless @price_refreshed && Plan.where(id: @plan.id).pick(:stripe_price_id) != @plan.stripe_price_id
+
+      @plan.clear_attribute_changes(PRICE_COLUMNS)
+      @price_read = false
+    end
+
+    # Under the admin lock: a Price read for this save is written whole (its
+    # id, currency and amount), even where a value equals the stale one
+    # another save has since replaced.
+    def write_price_whole
+      PRICE_COLUMNS.each { |column| @plan.public_send("#{column}_will_change!") } if @price_read
     end
 
     def price_refused(message)

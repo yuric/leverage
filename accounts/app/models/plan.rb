@@ -173,7 +173,7 @@ class Plan < ApplicationRecord
 
     previous = stripe_price_id_in_database
     former = former_stripe_price_ids.to_a - [stripe_price_id]
-    former << previous if previous.present? && !former.include?(previous)
+    former << previous if previous.present? && previous != stripe_price_id && !former.include?(previous)
     self.former_stripe_price_ids = former
   end
 end
