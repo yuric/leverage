@@ -368,6 +368,101 @@ struct CredentialsModelTests {
         #expect(model.rows.map(\.id) == [Fixtures.secondLoginID])
     }
 
+    @Test("pressing Remove on a row asks about exactly that row and sends nothing")
+    func askNamesOnlyThatRow() async {
+        let api = owner()
+        let model = makeModel(api)
+        await model.load()
+        api.forgetCalls()
+        model.askToRemove(Fixtures.secondLoginID)
+        #expect(model.pendingRemoval?.id == Fixtures.secondLoginID)
+        #expect(api.calls.isEmpty)
+        model.askToRemove(Fixtures.loginID)
+        #expect(model.pendingRemoval?.id == Fixtures.loginID)
+        #expect(api.calls.isEmpty)
+        model.askToRemove(UUID())
+        #expect(model.pendingRemoval == nil)
+        #expect(api.calls.isEmpty)
+    }
+
+    @Test("confirming Remove sends one remove for that row and closes the question; cancelling sends none")
+    func confirmAndCancelRemove() async {
+        let api = owner()
+        api.script { $0.removeCredential = { _, key in Fixtures.plain(.removeCredential, key: key) } }
+        let model = makeModel(api)
+        await model.load()
+        api.forgetCalls()
+        model.askToRemove(Fixtures.secondLoginID)
+        model.cancelRemoval()
+        #expect(model.pendingRemoval == nil)
+        #expect(Fixtures.calls(api, .removeCredential).isEmpty)
+        model.askToRemove(Fixtures.secondLoginID)
+        await model.remove(Fixtures.secondLoginID)
+        #expect(model.pendingRemoval == nil)
+        #expect(Fixtures.calls(api, .removeCredential).map { $0.path["id"] } == [Fixtures.secondLoginID.contractString])
+    }
+
+    @Test("a failed Remove shows its error on the row and keeps the row")
+    func failedRemoveShowsError() async {
+        let api = owner()
+        let failure = URLError(.notConnectedToInternet)
+        api.script { $0.removeCredential = { _, _ in throw failure } }
+        let model = makeModel(api)
+        await model.load()
+        model.askToRemove(Fixtures.loginID)
+        await model.remove(Fixtures.loginID)
+        #expect(model.pendingRemoval == nil)
+        #expect(model.failure(for: Fixtures.loginID) == ShellCopy.sentence(for: failure).text)
+        #expect(model.rows.contains { $0.id == Fixtures.loginID })
+    }
+
+    @Test("Remove on an unfinished login asks about exactly that login; confirm sends one pending remove, cancel none")
+    func pendingLoginRemovalConfirmation() async {
+        let first = PendingLogin(id: UUID(), provider: .claude, name: "First", helperRequestID: nil, state: .interrupted)
+        let second = PendingLogin(id: UUID(), provider: .codex, name: "Second", helperRequestID: nil, state: .failed)
+        let api = owner([])
+        api.script {
+            $0.credentials = { CredentialsList(credentials: [], pendingLogins: [first, second], asOfSeq: 11) }
+            $0.removeCredential = { _, key in Fixtures.plain(.removeCredential, key: key) }
+        }
+        let model = makeModel(api)
+        await model.load()
+        api.forgetCalls()
+        model.askToRemovePendingLogin(second.id)
+        #expect(model.pendingLoginRemoval?.id == second.id)
+        #expect(model.pendingRemoval == nil)
+        #expect(api.calls.isEmpty)
+        model.cancelPendingLoginRemoval()
+        #expect(model.pendingLoginRemoval == nil)
+        #expect(api.calls.isEmpty)
+        model.askToRemovePendingLogin(UUID())
+        #expect(model.pendingLoginRemoval == nil)
+        model.askToRemovePendingLogin(second.id)
+        await model.remove(second.id, pending: true)
+        #expect(model.pendingLoginRemoval == nil)
+        let sent = Fixtures.calls(api, .removeCredential)
+        #expect(sent.map { $0.path["id"] } == [second.id.contractString])
+        #expect(sent.first?.body?["pending_login"] == .bool(true))
+    }
+
+    @Test("a failed Remove of an unfinished login shows the existing error line")
+    func failedPendingRemoveShowsError() async {
+        let login = PendingLogin(id: UUID(), provider: .claude, name: "First", helperRequestID: nil, state: .interrupted)
+        let api = owner([])
+        let failure = URLError(.notConnectedToInternet)
+        api.script {
+            $0.credentials = { CredentialsList(credentials: [], pendingLogins: [login], asOfSeq: 11) }
+            $0.removeCredential = { _, _ in throw failure }
+        }
+        let model = makeModel(api)
+        await model.load()
+        model.askToRemovePendingLogin(login.id)
+        await model.remove(login.id, pending: true)
+        #expect(model.pendingLoginRemoval == nil)
+        #expect(model.actionFailure == ShellCopy.sentence(for: failure).text)
+        #expect(model.pendingLogins.map(\.id) == [login.id])
+    }
+
     @Test("a lost Remove answer is resolved by key if a reread finds the account gone")
     func lostRemoveAnswer() async throws {
         let owner = owner()
