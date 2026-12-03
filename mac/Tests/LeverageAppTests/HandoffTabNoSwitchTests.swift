@@ -99,6 +99,8 @@ struct HandoffTabNoSwitchTests {
         // The search sees what the tab is built from.
         #expect(text.contains("HandoffRowView"), "\(text)")
         #expect(text.contains("ForEach"), "\(text)")
+        // The rules are drawn by their own list, over the eight sentences of copy.
+        #expect(text.contains("element: LeverageApp.HandoffCopy"), "the rules section is missing: \(text)")
         for name in Self.choiceControls {
             #expect(!Self.names(text, type: name), "the tab is built with a \(name)")
         }
@@ -111,6 +113,32 @@ struct HandoffTabNoSwitchTests {
         #expect(Self.names("VStack<TupleView<(Text, SwiftUI.Toggle<Text>)>>", type: "Toggle"))
         #expect(!Self.names("ModifiedContent<Text, _ToggleStyleModifier>", type: "Toggle"))
         #expect(!Self.names("MyToggle", type: "Toggle"))
+    }
+
+    // MARK: what is drawn
+
+    private static func plain(_ text: String) -> String {
+        text.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    @Test("drawn, the tab shows the order and each of the eight rules, numbered, and no rule is offered to change")
+    func drawsTheRules() async throws {
+        let model = await loadedModel()
+        let probe = HostedViewProbe(HandoffContent(model: model), width: 900, height: 1400)
+        let seen = Self.plain(try probe.text())
+        #expect(seen.contains("handoff order"), "\(seen)")
+        #expect(seen.contains("claude personal") && seen.contains("codex team"), "\(seen)")
+        #expect(seen.contains("run by code the same way every time"), "\(seen)")
+        for (index, rule) in HandoffCopy.rules.enumerated() {
+            // The first words of each sentence: text recognition reads a long line loosely.
+            let head = Self.plain(rule.text).split(separator: " ").prefix(5).joined(separator: " ")
+            #expect(seen.contains(head), "rule \(index + 1) is not drawn: \(head)")
+        }
+        // Each rule is a sentence; nothing in the drawn text offers to turn one off.
+        for word in ["turn off", "turn on", "disable", "enable"] {
+            #expect(!seen.contains(word), "\(word)")
+        }
     }
 
     // MARK: AppKit
@@ -129,24 +157,38 @@ struct HandoffTabNoSwitchTests {
             contentsOf: repository.appending(path: "mac/Sources/LeverageApp/Handoff/\(file)"), encoding: .utf8)
     }
 
-    @Test("the tab's source builds no choice control, and its one button moves an account up or down")
+    /// Source with its comments taken out, so a word in a comment is not read as code.
+    private static func code(_ file: String) throws -> String {
+        try source(file).split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            guard let range = line.range(of: "//") else { return String(line) }
+            return String(line[..<range.lowerBound])
+        }.joined(separator: "\n")
+    }
+
+    @Test("the tab's source builds no choice control, and its one button kind sits in the account rows")
     func sourceHasNoSwitch() throws {
         let files = try FileManager.default.contentsOfDirectory(
             atPath: Self.repository.appending(path: "mac/Sources/LeverageApp/Handoff").path
         ).filter { $0.hasSuffix(".swift") }
         try #require(files.contains("HandoffView.swift"))
         for file in files {
-            let text = try Self.source(file)
+            let text = try Self.code(file)
             for name in Self.choiceControls {
                 #expect(!Self.names(text, type: name), "\(file) uses \(name)")
             }
             #expect(!text.contains(".toggleStyle"), "\(file)")
         }
-        let view = try Self.source("HandoffView.swift")
-        let buttons = view.matches(of: /\bButton\s*[({]/).count
-        #expect(buttons == 1, "one Button, inside moveButton")
-        #expect(view.contains("moveButton(.moveUp"))
-        #expect(view.contains("moveButton(.moveDown"))
+        let view = try Self.code("HandoffView.swift")
+        let rowStart = try #require(view.range(of: "struct HandoffRowView"))
+        let rowEnd = try #require(view.range(of: "struct HandoffDrop"))
+        let row = String(view[rowStart.lowerBound..<rowEnd.lowerBound])
+        let outside = String(view[..<rowStart.lowerBound]) + String(view[rowEnd.lowerBound...])
+        // The one button is the move button, made for the rows of the order.
+        #expect(row.matches(of: /\bButton\s*[({]/).count == 1)
+        #expect(outside.matches(of: /\bButton\s*[({]/).isEmpty, "a button outside a row of the order")
+        #expect(row.contains("moveButton(.moveUp"))
+        #expect(row.contains("moveButton(.moveDown"))
+        #expect(!outside.contains("moveButton("), "a reorder control outside the rows")
     }
 
     @Test("the model has nothing a switch could set, and the rules are the eight sentences of text")

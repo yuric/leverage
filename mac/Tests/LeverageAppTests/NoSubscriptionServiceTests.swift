@@ -90,15 +90,32 @@ struct NoSubscriptionServiceTests {
         "openCheckout", "cancelCheckout", "openPortal", "changePlan", "cancelSubscription",
     ]
 
-    private func signedIn(rules: [RuleRow] = []) async throws -> Signed {
+    /// The made-up rules of the Rules tab, whose switches the fake server remembers.
+    private nonisolated static let ruleNumbers = [11, 12, 13]
+
+    private func signedIn() async throws -> Signed {
         let rig = ShellRig()
         rig.scriptSignIn(ownerExists: true)
+        let enabled = Locked<[UUID: Bool]>(Dictionary(
+            uniqueKeysWithValues: Self.ruleNumbers.map { (RulesFixtures.id($0), true) }))
+        @Sendable func flip(_ id: UUID, to on: Bool, _ key: IdempotencyKey, _ command: CommandName) -> PlainOutcome {
+            enabled.update { $0[id] = on }
+            return .completed(.object([:]), key: key.value, command: command)
+        }
         rig.owner.script {
             $0.ownerIdentity = { OwnerSessionIdentity(emailAddress: ShellFixtures.madeUpEmail, asOfSeq: 12) }
-            $0.listRules = { RulesList(rules: rules) }
-            $0.disableRule = { _, key in .completed(.object([:]), key: key.value, command: .disableRule) }
+            $0.listRules = {
+                RulesList(rules: Self.ruleNumbers.map { number in
+                    RulesFixtures.row(
+                        number: number, name: "Made-up rule \(number)",
+                        enabled: enabled.value[RulesFixtures.id(number)] ?? true)
+                })
+            }
+            $0.enableRule = { id, key in flip(id, to: true, key, .enableRule) }
+            $0.disableRule = { id, key in flip(id, to: false, key, .disableRule) }
         }
         let runtime = Runtime()
+        runtime.base.fakeSetupProgress.stored.value = .finished
         try runtime.sessions.save(ShellFixtures.madeUpSessionToken)
         let owner = rig.owner
         let model = AppModel(runtime: runtime, makeOwnerAPI: { _, _ in owner }, pollInterval: .milliseconds(5))
@@ -175,7 +192,7 @@ struct NoSubscriptionServiceTests {
         AccountMenu.perform(anchor.choice, openSettings: { opened.update { $0 += 1 } }, signOut: {})
         #expect(opened.value == 1)
 
-        // Subscription only moves to its page: it reads nothing and buys nothing by itself.
+        // Choosing Subscription only moves to its page; the page's own reads are checked below.
         menu.performActionForItem(at: 2)
         AccountMenu.perform(
             anchor.choice, openSubscription: { s.context.navigator.show(.subscription) }, openSettings: {}, signOut: {})
@@ -192,44 +209,93 @@ struct NoSubscriptionServiceTests {
 
     // MARK: the appearance settings
 
-    @Test("the appearance settings draw and change the choice, with no subscription call and no error")
+    /// Settings' appearance choice, bound to a preference of the test's own, as the Settings window binds it.
+    private struct BoundAppearance: View {
+        @AppStorage(AppAppearance.preferenceKey, store: BoundAppearance.defaults) private var appearance = AppAppearance.system
+        nonisolated(unsafe) static var defaults = UserDefaults.standard
+
+        var body: some View { AppearanceSettingsView(selection: $appearance) }
+    }
+
+    @Test("pressing an appearance choice saves it, and Settings opened again has it, with no subscription call and no error")
     func appearance() async throws {
         let s = try await signedIn()
         let name = "leverage-no-subscription-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        let preference = AppStorage(wrappedValue: AppAppearance.system, AppAppearance.preferenceKey, store: defaults)
-        for appearance in AppAppearance.allCases {
-            preference.wrappedValue = appearance
-            #expect(defaults.string(forKey: AppAppearance.preferenceKey) == appearance.rawValue)
-            let view = AppearanceSettingsView(selection: .constant(appearance))
-                .preferredColorScheme(appearance.colorScheme)
-            #expect(AgentFixtures.draws(view, width: 460, height: 180))
+        BoundAppearance.defaults = defaults
+        defer { BoundAppearance.defaults = .standard }
+        #expect(defaults.string(forKey: AppAppearance.preferenceKey) == nil)
+        for appearance in [AppAppearance.dark, .light, .system] {
+            // Each time Settings opens, the owner presses the choice that is not the saved one.
+            let settings = HostedViewProbe(BoundAppearance(), width: 480, height: 260)
+            try settings.click(containing: appearance == .system ? "same as" : appearance.label.text)
+            #expect(
+                defaults.string(forKey: AppAppearance.preferenceKey) == appearance.rawValue,
+                "pressing \(appearance.label.text) saved \(String(describing: defaults.string(forKey: AppAppearance.preferenceKey)))")
         }
         #expect(s.runtime.service.calls.value.isEmpty, "\(s.runtime.service.calls.value)")
     }
 
     // MARK: the Rules tab
 
-    @Test("the Rules tab shows its rules, a switch acts, and Analytics is not locked")
-    func rulesTab() async throws {
-        let rows = try RulesFixtures.shippedRows()
-        let s = try await signedIn(rules: rows)
+    @Test("the owner turns a rule off with its switch and the Rules tab shows it off, with no error and no billing call")
+    func ruleSwitch() async throws {
+        let s = try await signedIn()
         let model = RulesModel(api: s.owner, calendar: RulesFixtures.utc, locale: RulesFixtures.usEnglish)
         await model.load()
-        try #require(model.state == .loaded)
-        try #require(!model.lines.isEmpty)
-        #expect(AgentFixtures.draws(RulesContent(model: model, change: { _ in }, add: {}), width: 1100, height: 900))
-
-        // The Rules tab holds Analytics beside it; with no service it is on, never the locked panel.
-        #expect(s.context.subscription.entitlements.isEnabled(.analytics))
-
+        try #require(model.lines.count == Self.ruleNumbers.count)
+        try #require(model.lines.allSatisfy { $0.isOn })
+        let probe = HostedViewProbe(
+            RulesContent(model: model, change: { _ in }, add: {}).padding(), width: 900, height: 700)
         s.owner.forgetCalls()
-        let line = try #require(model.lines.first { $0.row.rule.enabled })
-        await model.setEnabled(line.id, to: false)
-        #expect(s.owner.calls.map(\.operation) == [.disableRule, .listRules])
+        // Each rule's switch is a control of its own, in the order of the rules: press the first.
+        let switches = probe.controls(named: "PlatformSwitch")
+        try #require(switches.count == Self.ruleNumbers.count, "switches: \(switches.count)")
+        switches[0].performClick(nil)
+        _ = await ShellFixtures.eventually { s.owner.calls.contains { $0.operation == .disableRule } }
+        let disabled = s.owner.calls.filter { $0.operation == .disableRule }
+        try #require(disabled.count == 1, "the switch did not act: \(s.owner.calls.map(\.operation))")
+        #expect(await ShellFixtures.eventually { model.lines.filter(\.isOn).count == Self.ruleNumbers.count - 1 })
+        let off = model.lines.filter { !$0.isOn }
+        #expect(off.count == 1 && off[0].id.contractString == disabled[0].path["id"])
         #expect(model.failure == nil, "no error is shown")
         #expect(Set(s.runtime.service.calls.value).isDisjoint(with: Self.acting), "\(s.runtime.service.calls.value)")
+    }
+
+    @Test("the Rules tab opens its Analytics section, and the locked panel is not shown")
+    func analyticsOpens() async throws {
+        let s = try await signedIn()
+        // Setup is over: the app, not the assistant, is what the window shows.
+        await s.context.setup.load()
+        try #require(s.context.setup.presentation == .none)
+        s.context.navigator.show(.rules)
+        let probe = HostedViewProbe(RootView(model: s.model), width: 1400, height: 900)
+        try probe.choose(segment: AnalyticsCopy.title.text)
+        let analytics = try probe.text()
+        let locked = SubscriptionCopy.locked("Analytics").lowercased()
+        #expect(
+            !analytics.contains(String(locked.prefix(24))), "the locked panel is shown: \(analytics)")
+        #expect(analytics.contains("figures across tasks"), "the Analytics section is not shown: \(analytics)")
+        #expect(Set(s.runtime.service.calls.value).isDisjoint(with: Self.acting), "\(s.runtime.service.calls.value)")
+    }
+
+    // MARK: the Subscription page
+
+    @Test("opening the Subscription page reads the subscription and the plans (FR-197) and makes no billing call")
+    func pageReads() async throws {
+        let s = try await signedIn()
+        s.runtime.service.calls.value = []
+        s.context.navigator.show(.subscription)
+        let probe = HostedViewProbe(
+            SubscriptionContent(model: s.context.subscriptionPage, email: s.context.ownerEmail),
+            width: 700, height: 600)
+        #expect(await ShellFixtures.eventually { s.runtime.service.calls.value.contains("plans") })
+        probe.settle()
+        let calls = s.runtime.service.calls.value
+        #expect(calls.contains("subscription") && calls.contains("plans"), "\(calls)")
+        #expect(Set(calls).isSubset(of: ["subscription", "plans", "receipts"]), "\(calls)")
+        #expect(Set(calls).isDisjoint(with: Self.acting), "\(calls)")
     }
 
     // MARK: the reads
@@ -240,7 +306,7 @@ struct NoSubscriptionServiceTests {
         let subscription = s.context.subscription
         await subscription.refresh()
         await subscription.refreshPlans()
-        #expect(Set(s.runtime.service.calls.value).isSubset(of: ["subscription", "plans"]), "\(s.runtime.service.calls.value)")
+        #expect(s.runtime.service.calls.value == ["subscription", "plans"], "\(s.runtime.service.calls.value)")
         #expect(subscription.state == .none)
         #expect(s.runtime.subscriptionStore.load() == .none, "the Mac kept no subscription from those reads")
     }

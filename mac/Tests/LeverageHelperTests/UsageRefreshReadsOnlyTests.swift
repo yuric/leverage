@@ -16,7 +16,7 @@ import FoundationNetworking
 /// requests, and each token reader's one HTTP request. Each is compared with
 /// an allow-list taken from the provider's descriptor, not with a list of
 /// forbidden words, so a new kind of request fails until it is listed here.
-@Suite("Usage refresh reads only", .timeLimit(.minutes(Patience.minutes(2))))
+@Suite("Usage refresh reads only", .serialized, .timeLimit(.minutes(Patience.minutes(2))))
 struct UsageRefreshReadsOnlyTests {
     /// Words of a request that would use up a reset, nudge a limit, or sign in or out.
     private static let spending = [
@@ -55,7 +55,7 @@ struct UsageRefreshReadsOnlyTests {
         try rig.tools.signIn("codex", accountFolder: folder)
         try rig.tools.write(scenario: .init(usage: [
             .init(tool: "codex", version: Self.version),
-            .init(tool: "codex", account: folder, reply: "codex/usage-both-windows.json"),
+            .init(tool: "codex", account: folder, reply: "codex/usage-resets-with-expiry.json"),
         ]))
         let readings = UsageReadTests.recordReadings(rig)
         let before = try Self.snapshot(of: folder)
@@ -70,6 +70,8 @@ struct UsageRefreshReadsOnlyTests {
 
         #expect(result.outcome == .finished)
         #expect(readings.value.first?.state == .ok, "the read reached the reply")
+        // The account has two resets to spend; the refresh reports them and spends neither.
+        #expect(readings.value.first?.resets?.count == 2, "\(String(describing: readings.value.first?.resets))")
 
         // The tool: the descriptor's version and status commands, then the one read channel.
         let entry = try #require(ProviderCatalog.entry(for: "codex"))
@@ -104,7 +106,8 @@ struct UsageRefreshReadsOnlyTests {
         let vault = MemoryTokenVault()
         let credential = UUID()
         try vault.store(ProviderToken(provider: provider, value: marker), credentialID: credential)
-        RecordingProtocol.reset(marker)
+        let reply = try Self.reply(of: provider)
+        RecordingProtocol.reset(marker, answering: reply)
         let transport = try ProviderHTTP(
             executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
             protocolClasses: [RecordingProtocol.self])
@@ -114,8 +117,11 @@ struct UsageRefreshReadsOnlyTests {
         let result = await read.run(helperRequest(
             .readUsage, credential: credential, params: .init(provider: provider, credentialKind: .apiToken)))
 
-        #expect(result.outcome == .finished || result.outcome == .failed)
+        // The refresh worked: a failed read would hide a request made only after a good one.
+        #expect(result.outcome == .finished, "\(provider.rawValue)")
         #expect(readings.value.count == 1, "\(provider.rawValue)")
+        #expect(readings.value.first?.state == .ok, "\(provider.rawValue)")
+        #expect(RecordingProtocol.unrecognized().isEmpty, "unexpected requests: \(RecordingProtocol.unrecognized())")
         // The allow-list: the descriptor's own read, at its own URL.
         let sent = RecordingProtocol.requests(marker)
         try #require(sent.count == 1, "\(provider.rawValue) sent \(sent.count) requests")
@@ -127,6 +133,13 @@ struct UsageRefreshReadsOnlyTests {
         #expect(request.hasBody == false, "\(provider.rawValue): the read carries a body")
         #expect(URLComponents(string: request.url)?.query == nil, "\(provider.rawValue)")
         #expect(request.headers["content-type"] == nil, "\(provider.rawValue)")
+        let auth = api.authentication.value
+        #expect(
+            request.headers[auth.header.lowercased()] == (auth.scheme.map { "\($0) \(marker)" } ?? marker),
+            "\(provider.rawValue)")
+        for (name, value) in api.requestHeaders.value {
+            #expect(request.headers[name.lowercased()] == value, "\(provider.rawValue)")
+        }
         // Never a path that completes, answers or signs in.
         let path = URLComponents(string: request.url)?.path.lowercased() ?? ""
         let chat = (api.chatBaseURL?.value.path ?? "") + "/chat/completions"
@@ -137,6 +150,16 @@ struct UsageRefreshReadsOnlyTests {
     }
 
     // MARK: helpers
+
+    /// The provider's recorded `usage-ok` reply: status, the headers it names, and the body.
+    private static func reply(of provider: Provider) throws -> RecordingProtocol.Answer {
+        let file = StandIns.replies.appendingPathComponent("\(provider.rawValue)/usage-ok.json")
+        let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        return RecordingProtocol.Answer(
+            status: try #require(object["status"] as? Int),
+            headers: (object["headers"] as? [String: String]) ?? [:],
+            body: try JSONSerialization.data(withJSONObject: try #require(object["body"])))
+    }
 
     /// Every file under `folder` with its bytes, by path relative to it.
     private static func snapshot(of folder: URL) throws -> [String: Data] {
@@ -158,21 +181,38 @@ struct UsageRefreshReadsOnlyTests {
         }
     }
 
-    /// Records every request, under the made-up token it carries, and answers an empty reading.
-    /// Each test uses a token of its own, so tests that run at once never see each other's requests.
+    /// Records every request under the made-up token it carries and answers the reply the test set.
+    /// A request that carries no known token is kept apart, so the test can fail on it.
     private final class RecordingProtocol: URLProtocol, @unchecked Sendable {
-        struct Seen: Sendable {
+        struct Answer: Sendable {
+            let status: Int
+            let headers: [String: String]
+            let body: Data
+        }
+
+        struct Seen: Sendable, CustomStringConvertible {
             let method: String
             let url: String
             let hasBody: Bool
             let headers: [String: String]
+            var description: String { "\(method) \(url)" }
         }
 
         private static let lock = NSLock()
         nonisolated(unsafe) private static var seen: [String: [Seen]] = [:]
+        nonisolated(unsafe) private static var answers: [String: Answer] = [:]
+        nonisolated(unsafe) private static var stray: [Seen] = []
 
-        static func reset(_ marker: String) { lock.withLock { seen[marker] = [] } }
+        static func reset(_ marker: String, answering answer: Answer) {
+            lock.withLock {
+                seen[marker] = []
+                answers[marker] = answer
+                stray = []
+            }
+        }
+
         static func requests(_ marker: String) -> [Seen] { lock.withLock { seen[marker] ?? [] } }
+        static func unrecognized() -> [Seen] { lock.withLock { stray } }
 
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -183,18 +223,26 @@ struct UsageRefreshReadsOnlyTests {
             let marker = headers.values.lazy.compactMap { value in
                 value.range(of: #"LVRG-TOKEN-[0-9a-f]{12}"#, options: .regularExpression).map { String(value[$0]) }
             }.first
-            if let marker {
-                Self.lock.withLock {
-                    Self.seen[marker, default: []].append(Seen(
-                        method: request.httpMethod ?? "", url: request.url?.absoluteString ?? "",
-                        hasBody: request.httpBody != nil || request.httpBodyStream != nil, headers: headers))
+            let entry = Seen(
+                method: request.httpMethod ?? "", url: request.url?.absoluteString ?? "",
+                hasBody: request.httpBody != nil || request.httpBodyStream != nil, headers: headers)
+            let answer: Answer? = Self.lock.withLock {
+                guard let marker, let answer = Self.answers[marker] else {
+                    Self.stray.append(entry)
+                    return nil
                 }
+                Self.seen[marker, default: []].append(entry)
+                return answer
             }
-            guard let url = request.url, let response = HTTPURLResponse(
-                url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])
-            else { return }
+            guard let answer, let url = request.url, let response = HTTPURLResponse(
+                url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"].merging(answer.headers) { _, new in new })
+            else {
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+                return
+            }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: Data("{}".utf8))
+            client?.urlProtocol(self, didLoad: answer.body)
             client?.urlProtocolDidFinishLoading(self)
         }
 
