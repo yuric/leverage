@@ -41,8 +41,9 @@ Two decisions were changed after the session, as marked.
   come first. Any task follows in a later version.
 - **Access.** An app is private behind its owner's Leverage sign-in until
   the owner turns on Share, which makes a public link.
-- **Limit and cost.** Every verified account, free or paid, may have a
-  number of live apps set on the admin page, 1 by default. Apps sleep when
+- **Limit and cost.** Every verified account, free or paid, may have the
+  number of live apps that its plan's Hosted apps count sets on the admin
+  page, 1 by default. Apps sleep when
   nobody uses them.
 - **Where it runs.** A new AWS Organization for Leverage. Every owner's
   apps run in one shared, new member account, not one per owner. The

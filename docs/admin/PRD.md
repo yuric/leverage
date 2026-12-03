@@ -11,7 +11,8 @@ from `accounts.ageoflever.com/admin`. It lives in the account service
 (`accounts/`, [ADR 0020](../adr/0020-hosted-leverage-accounts.md),
 [ADR 0021](../adr/0021-host-the-account-service-on-aws.md)) and is open only to
 users with the admin role. It comes before hosted apps, which reads its
-setting for the number of free apps per account.
+Hosted apps count of each plan's features for the live apps limit of an
+account (AD-16).
 
 ## Design reference
 
@@ -121,7 +122,8 @@ Decided in the design review on 1 December 2026.
 
 Version 1 of the admin page ships before hosted apps: the users list
 without its Apps column, the profile without its apps, roles, Lock, Unlock,
-Delete, the plan change and the live apps setting. AD-6, AD-7, the apps on
+Delete, the plan change and a live apps setting, which plan features
+(AD-16) later replaced. AD-6, AD-7, the apps on
 the profile, Lock's Share off and Delete's take-down land with hosted apps,
 which own the app records and offer the account service an admin API
 ([HA-19](../hosted-apps/PRD.md#requirements)).

@@ -2616,6 +2616,14 @@ skeleton's pull request description, as rule AR-004 asks.
       best-effort and that one on a tool with no read-only mode replies
       with its tools on.
 
+39. **A live apps per account value set before plan features.** The plan
+    features migration left the old setting's row unread, so a value above 1
+    was dropped. *Chosen meanwhile:* a forward migration raises each Hosted
+    apps count that still holds its seeded default and was never saved
+    since, to that value, and never lowers a count; an admin's saved cell,
+    even back to the default, is left as it is. It is a no-op without the
+    row, as on a database that never set one.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
