@@ -13,7 +13,7 @@ import Observation
 @MainActor
 @Observable
 final class SignInModel {
-    enum Mode: Equatable, Sendable { case create, signIn, hosted, localPassword }
+    enum Mode: Equatable, Sendable { case create, signIn, hosted, hostedRegistration, checkEmail, localPassword }
 
     enum State: Equatable, Sendable {
         case idle
@@ -24,6 +24,7 @@ final class SignInModel {
 
     private(set) var mode: Mode
     private(set) var state: State = .idle
+    private(set) var verificationResent = false
 
     var email = "" { didSet { if email != oldValue { forgetKey() } } }
     var password = "" { didSet { if password != oldValue { forgetKey() } } }
@@ -32,10 +33,11 @@ final class SignInModel {
     private enum Backend {
         case local(any OwnerAPI)
         case hosted(signIn: @MainActor (SignInRequest) async throws -> String,
-                    adopt: @MainActor (String) async throws -> String)
+                    adopt: @MainActor (String) async throws -> String, client: HostedSessionClient)
     }
 
     @ObservationIgnored private let backend: Backend
+    @ObservationIgnored private let allowsAccountRequest: @MainActor () async -> Bool
     @ObservationIgnored private let onSignedIn: @MainActor (String) -> Void
     @ObservationIgnored private var pendingKey: IdempotencyKey?
 
@@ -45,18 +47,25 @@ final class SignInModel {
     init(mode: Mode, api: any OwnerAPI, onSignedIn: @escaping @MainActor (String) -> Void) {
         self.mode = mode
         self.backend = .local(api)
+        self.allowsAccountRequest = { true }
         self.onSignedIn = onSignedIn
     }
 
     init(hosted: @escaping @MainActor (SignInRequest) async throws -> String,
          adopt: @escaping @MainActor (String) async throws -> String,
+         client: HostedSessionClient, allowsAccountRequest: @escaping @MainActor () async -> Bool,
          onSignedIn: @escaping @MainActor (String) -> Void) {
         self.mode = .hosted
-        self.backend = .hosted(signIn: hosted, adopt: adopt)
+        self.backend = .hosted(signIn: hosted, adopt: adopt, client: client)
+        self.allowsAccountRequest = allowsAccountRequest
         self.onSignedIn = onSignedIn
     }
 
     func reportFailure(_ error: any Error) {
+        reportFailure(error, submittingCredentials: false)
+    }
+
+    private func reportFailure(_ error: any Error, submittingCredentials: Bool) {
         if error as? HostedSessionError == .localPasswordRequired {
             let retry = mode == .localPassword
             mode = .localPassword
@@ -69,7 +78,7 @@ final class SignInModel {
             if mode == .localPassword, error as? HostedSessionError == .rejected {
                 useAnotherAccount()
             }
-            state = .failed(failureLine(for: error))
+            state = .failed(failureLine(for: error, submittingCredentials: submittingCredentials))
         }
     }
 
@@ -88,17 +97,54 @@ final class SignInModel {
         state = .idle
     }
 
+    func beginRegistration() {
+        guard mode == .hosted, !isBusy, state != .signedIn else { return }
+        mode = .hostedRegistration
+        state = .idle
+    }
+
+    func returnToSignIn() {
+        guard !isBusy, mode == .hostedRegistration || mode == .checkEmail else { return }
+        mode = .hosted
+        password = ""
+        verificationResent = false
+        state = .idle
+    }
+
+    func resendVerification() async {
+        guard mode == .checkEmail, !isBusy, case .hosted(_, _, let client) = backend else { return }
+        verificationResent = false
+        state = .busy
+        guard await allowsAccountRequest() else { state = .idle; return }
+        do {
+            try await client.resendVerification(emailAddress: email)
+            verificationResent = true
+            state = .idle
+        } catch {
+            reportFailure(error)
+        }
+    }
+
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Whether the button is on.
     var canSubmit: Bool {
         guard state != .busy, state != .signedIn else { return false }
         if mode == .localPassword { return !localPassword.isEmpty }
+        if mode == .checkEmail { return false }
         guard trimmedEmail.contains("@"), trimmedEmail.count >= 3, !password.isEmpty else { return false }
-        return mode != .create || password.count >= Self.minimumNewPasswordLength
+        switch mode {
+        case .create:
+            return password.count >= Self.minimumNewPasswordLength
+        case .hostedRegistration:
+            return password.unicodeScalars.count >= 12 && password.utf8.count <= 72
+        case .signIn, .hosted, .checkEmail, .localPassword:
+            return true
+        }
     }
 
     var isBusy: Bool { state == .busy }
+    var canRecoverHostedSession: Bool { mode == .hosted && !isBusy }
 
     /// The line to show under the fields, if any.
     var failure: SignInCopy? {
@@ -115,7 +161,7 @@ final class SignInModel {
     func submit() async {
         guard canSubmit else { return }
         state = .busy
-        if mode == .localPassword, case .hosted(_, let adopt) = backend {
+        if mode == .localPassword, case .hosted(_, let adopt, _) = backend {
             let proof = localPassword
             localPassword = ""
             do {
@@ -127,9 +173,22 @@ final class SignInModel {
             }
             return
         }
+        let request = SignInRequest(emailAddress: trimmedEmail, password: password)
+        if mode == .hostedRegistration, case .hosted(_, _, let client) = backend {
+            guard await allowsAccountRequest() else { state = .idle; return }
+            do {
+                try await client.register(request)
+                email = request.emailAddress
+                password = ""
+                mode = .checkEmail
+                state = .idle
+            } catch {
+                reportFailure(error)
+            }
+            return
+        }
         let key = pendingKey ?? IdempotencyKey()
         pendingKey = key
-        let request = SignInRequest(emailAddress: trimmedEmail, password: password)
         do {
             if let token = try await send(request, key: key) {
                 pendingKey = nil
@@ -148,7 +207,7 @@ final class SignInModel {
                 }
             }
         } catch {
-            reportFailure(error)
+            reportFailure(error, submittingCredentials: mode == .hosted)
         }
     }
 
@@ -156,7 +215,7 @@ final class SignInModel {
     private func send(_ request: SignInRequest, key: IdempotencyKey) async throws -> String? {
         let outcome: CommandOutcome<OwnerSessionAnswer>
         switch backend {
-        case .hosted(let signIn, _): return try await signIn(request)
+        case .hosted(let signIn, _, _): return try await signIn(request)
         case .local(let api):
             outcome = mode == .create
                 ? try await api.createOwner(request, key: key)
@@ -168,7 +227,7 @@ final class SignInModel {
         }
     }
 
-    private func failureLine(for error: any Error) -> SignInCopy {
+    private func failureLine(for error: any Error, submittingCredentials: Bool) -> SignInCopy {
         switch error {
         case let error as TransportError:
             switch error.code {
@@ -189,12 +248,17 @@ final class SignInModel {
             case .malformed, .keyReused: return .somethingWentWrong
             }
         case HostedSessionError.onlineRequired: return .onlineRequired
-        case HostedSessionError.rejected: return .hostedRejected
+        case HostedSessionError.rejected:
+            return submittingCredentials ? .hostedCredentialsRejected : .hostedRejected
         case HostedSessionError.wrongOwner: return .wrongOwner
         case HostedSessionError.rateLimited: return .rateLimited
         case HostedSessionError.unavailable, HostedSessionError.grantRejected: return .accountsUnavailable
-        case is URLError where mode == .hosted || mode == .localPassword: return .accountsUnavailable
-        case is URLError: return .cannotReach
+        case HostedSessionError.invalidRegistration: return .invalidRegistration
+        case HostedSessionError.invalidResponse where mode == .hostedRegistration || mode == .checkEmail:
+            return .accountsUnavailable
+        case is URLError:
+            if case .hosted = backend { return .accountsUnavailable }
+            return .cannotReach
         default: return .somethingWentWrong
         }
     }

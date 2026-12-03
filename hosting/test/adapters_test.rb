@@ -91,6 +91,17 @@ class AdaptersTest < Minitest::Test
     refute client.api_requests.any? { |r| %i[create_function_url_config add_permission].include?(r[:operation_name]) }
   end
 
+  # The router and the deployer stop waiting on a throttled invoke as on a
+  # timeout (HA-17); any other Lambda error still reaches the caller.
+  def test_a_throttled_invoke_is_an_invoke_timeout
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    functions = Hosting::AwsAdapters::Functions.new(client: client)
+    client.stub_responses(:invoke, "TooManyRequestsException")
+    assert_raises(Hosting::InvokeTimeout) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+    client.stub_responses(:invoke, "ResourceNotFoundException")
+    assert_raises(Aws::Lambda::Errors::ResourceNotFoundException) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+  end
+
   def test_a_missing_static_object_is_nil_whether_s3_says_not_found_or_forbidden
     %w[NotFound Forbidden].each do |code|
       s3 = Aws::S3::Client.new(stub_responses: true, region: "us-east-1")

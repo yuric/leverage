@@ -125,9 +125,10 @@ would each add their own cost when woken. The 2 ACU cap bounds a month
 awake at about 2 × $0.12 × 730 = $175 until the spike measures real use;
 a CloudWatch alarm on `ServerlessDatabaseCapacity` fires after 3 hours
 awake, and a monthly budget, $50 as first written and $800 by the owner's
-decision (see [the third amendment][amendment-budget]), emails at 50, 80 and 100 percent spent
-and on a forecast over it, and at 100 percent stops the router and the
-control API ([Routing and the gate](#routing-and-the-gate)). With a minimum of 0 the cluster never allows
+decision (see [the third amendment][amendment-budget]), at 100 percent
+spent stops new apps and new deploys while live apps keep serving
+([Routing and the gate](#routing-and-the-gate)), and spend alerts go out
+at $100, every $40 through $780 and $800. With a minimum of 0 the cluster never allows
 more than 2,000 connections, and fewer at a lower maximum
 ([Aurora capacity][aurora-capacity]).
 
@@ -259,13 +260,12 @@ limits each address to `WafRateLimit` requests in 5 minutes (1,000 by
 default). The router's reserved concurrency (`RouterConcurrency`, 50)
 caps every app's visits together, so one busy app slows the others.
 
-As built today, the monthly budget has teeth (the owner's decision of
-2026-12-03 replaces this with stopping new apps and deploys only; see
-[the third amendment][amendment-budget]): at all of it spent, AWS Budgets publishes to
-a topic whose function records a stop, withdraws every site from the key
-value store, and sets the router's and the control API's reserved
-concurrency to 0. Nothing is served or called until the owner restores
-them, and nothing is published again until the stop record is removed.
+At all of the monthly budget spent, AWS Budgets publishes to a topic
+whose function records a stop, and the control API refuses new apps and
+new deploys until the owner removes the record
+([the third amendment][amendment-budget]). Live apps keep serving and
+billing: nothing is withdrawn from the key value store and no function is
+throttled.
 
 The worst case is not bounded by these. One address may fetch the largest
 file, 4 MB, about 3.3 times a second under the WAF rule: about 50 GB an
@@ -274,8 +274,9 @@ router's 6 MB answers. Addresses add up: the router path tops out near 50
 concurrent answers of 6 MB, about 1 TB an hour (about $90) if each answer
 takes a second and more if answers are quicker, and the cached path has
 no ceiling of ours. The
-budget's stop ends both, but AWS Budgets reads spend only a few times a
-day, so it can come hours, up to about a day, after the budget is passed.
+budget's stop ends neither, and AWS Budgets reads spend only a few times a
+day, so its alerts can come hours, up to about a day, after a figure is
+passed.
 
 ### Figures
 
@@ -515,16 +516,18 @@ On 2 and 3 December 2026 the owner set the cost bar at $800 a month and,
 asked what happens there, chose "Stop new apps only". The decision is
 closed. At the bar the hosting service refuses new apps and new deploys.
 Apps already live keep serving, and spend can pass $800. This replaces the
-budget stop of [Routing and the gate](#routing-and-the-gate) as
-built, which takes every app offline; the built stop changes in a later
-pull request. Alerts: from $100, one email every $40 through $780, then one
-at $800, 19 in all, and none beyond $800. They go to several recipients.
+budget stop first built, which took every app offline;
+[Routing and the gate](#routing-and-the-gate) describes the stop as
+rebuilt to this decision. Alerts: from $100, one email every $40 through $780, then one
+at $800, 19 in all, and none beyond $800. They go to several recipients
+by email and, through a forwarder the owner runs, by SMS.
 
 Open risk, recorded and not closed: nothing in the product caps what live
 apps cost, and AWS Budgets reads spend hours late. A flood of traffic can
 pass $800 before any alert or refusal. No figure in this record or in the
-operator guide is a maximum. The infra README's Budget stop lists what in
-the documents and templates still describes the stop built today.
+operator guide is a maximum. The infra README's Budget stop describes the
+stop and the alerts as built, and what to do by hand when spend passes
+$800.
 
 [amendment-budget]: #amendment-2026-12-03-at-the-cost-bar-only-new-apps-and-deploys-stop-owners-decision
 [amendment-domain]: #amendment-2026-12-03-apps-live-under-ageoflevercom-owners-decision
