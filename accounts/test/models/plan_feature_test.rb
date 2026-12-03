@@ -48,6 +48,19 @@ class PlanFeatureTest < ActiveSupport::TestCase
     assert_equal 18, PlanFeature.count
   end
 
+  test "the migration gives a plan it has no defaults for the features of No subscription" do
+    PlanFeature.delete_all
+    Plan.insert_all!([{ key: "team", name: "Team", amount_cents: 4900, currency: "usd", interval: "month",
+      support: "Email", position: 9, offered: false, created_at: Time.current, updated_at: Time.current }])
+    migration = CreatePlanFeatures.new
+    migration.verbose = false
+    migration.seed_features
+    assert_equal PlanFeature.where(plan_key: nil).to_h { |row| [row.feature, [row.enabled, row.max_count]] },
+      PlanFeature.where(plan_key: "team").to_h { |row| [row.feature, [row.enabled, row.max_count]] }
+    assert_equal 1, PlanFeature.live_apps_limit(owner.tap { |user| subscribe(user, "team") }),
+      "a plan that existed before the migration is not unlimited"
+  end
+
   test "rows are unique for a plan and for No subscription, and counts are positive whole numbers" do
     refused = ->(error, &block) { assert_raises(error) { PlanFeature.transaction(requires_new: true, &block) } }
     refused.call(ActiveRecord::RecordNotUnique) { PlanFeature.insert_all!([{ plan_key: nil, feature: "agents" }]) }

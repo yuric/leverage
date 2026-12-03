@@ -21,6 +21,7 @@ class PlanTest < ActiveSupport::TestCase
     assert plan(key: "a" * 31, name: "x" * 40, support: "x" * 160, includes: Array.new(8, "x" * 120), currency: "EUR").valid?
     assert_equal "eur", plan(currency: " EUR ").tap(&:validate).currency
     assert plan(key: "pro").invalid?, "a key belongs to one plan"
+    assert plan(key: "none").invalid?, "none names No subscription in the plan features grid and its admin changes"
   end
 
   test "the key never changes after creation" do

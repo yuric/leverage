@@ -3,8 +3,9 @@
 # for a counted feature, its count (null is unlimited). The feature list is
 # fixed in code (PlanFeature::CATALOG); the defaults below are the
 # contract's (docs/subscription/plan-features.md). A feature turned off keeps
-# its count. Only the plans that exist get rows. The earlier single live apps
-# per account setting stays in `settings`, which nothing reads any more.
+# its count. Only the plans that exist get rows; a plan with no defaults here
+# gets those of No subscription, as a new plan does. The earlier single live
+# apps per account setting stays in `settings`, which nothing reads any more.
 class CreatePlanFeatures < ActiveRecord::Migration[8.1]
   # feature => [enabled, count] for No subscription (key nil) and each plan.
   DEFAULTS = {
@@ -38,11 +39,12 @@ class CreatePlanFeatures < ActiveRecord::Migration[8.1]
   end
 
   # Creates each row that is not there yet, for No subscription and for
-  # each of the plans that exist.
+  # each of the plans that exist: a plan with no defaults of its own gets
+  # those of No subscription.
   def seed_features
-    DEFAULTS.each do |plan_key, features|
-      next if plan_key && !connection.select_value("SELECT 1 FROM plans WHERE key = #{connection.quote(plan_key)}")
-
+    keys = connection.select_values("SELECT key FROM plans ORDER BY key")
+    ([nil] + keys).each do |plan_key|
+      features = DEFAULTS.fetch(plan_key) { DEFAULTS.fetch(nil) }
       features.each do |feature, (enabled, count)|
         values = [plan_key, feature, enabled, count].map { |value| connection.quote(value) }
         execute <<~SQL

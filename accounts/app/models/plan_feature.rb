@@ -4,7 +4,8 @@
 # count as the live apps limit. The list of features is fixed here: a feature
 # that needs new code to enforce is a new entry, not an admin setting. A
 # missing row means on and unlimited, so an unseeded feature never locks
-# anything; the migration and a new plan fill every row.
+# anything; the migration fills every row of each plan there, and a new
+# plan copies No subscription's.
 class PlanFeature < ApplicationRecord
   Feature = Struct.new(:key, :name, :counted, :singular, :plural, :prefix, keyword_init: true) do
     def counted? = counted
