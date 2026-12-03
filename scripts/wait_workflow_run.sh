@@ -20,7 +20,8 @@ for ((attempt = 1; ; attempt++)); do
     cat "$errors" >&2
     exit 0
   fi
-  if ! grep -qE '404|Not Found' "$errors"; then
+  # Only GitHub's status field counts ("HTTP 404: Not Found"), not a 404 in a URL.
+  if ! grep -qE '(^|[^[:alnum:]])HTTP 404:' "$errors"; then
     cat "$errors" >&2
     exit "$status"
   fi

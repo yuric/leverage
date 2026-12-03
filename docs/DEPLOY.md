@@ -169,10 +169,25 @@ record the executable location and version.
 Keep [CAIO available for the release rehearsal](mac-release-rehearsal.md). Run the same command after
 resolving a failed prerequisite. A rerun prints the last step it can
 verify and resumes. It reports the release complete and does nothing more
-only when the release still has the ID and asset digests that the
-finished run recorded, and `scripts/mac_release_channel.py status` shows
-that build served with no switch pending. A rerun of a withdrawn build
-stops and says so.
+only when the tag still names the source commit the finished run
+verified, the release still has the ID and asset digests that run
+recorded, and `scripts/mac_release_channel.py status` shows that build
+served with no switch pending. A rerun of a withdrawn build stops, says
+so, and moves its `in-flight.json` aside as
+`in-flight-withdrawn-<tag>.json`, so the next run selects current `main`.
+
+Before it creates a tag, the command runs
+`scripts/check_migration_versions.py --history` on the source commit. It
+replays the first-parent history of `main`: each migration still present
+must have arrived above every migration already there, and none that
+arrived in order may have been removed. CI checks each pull request
+against its base and each push against the commit before it, but two pull
+requests can each pass against the same base and both merge, and a later
+push compares against a tree that already holds both. Such a migration
+can therefore reach `main`, and source builds from `main` carry it. No
+beta is released from `main` until a pull request renumbers it above the
+newest migration. Out-of-order arrivals up to the commit named in the
+script as already shipped are accepted as they are.
 
 ### Release status and rollback
 
