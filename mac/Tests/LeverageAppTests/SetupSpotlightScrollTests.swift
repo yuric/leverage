@@ -8,59 +8,80 @@ import Testing
 @testable import LeverageApp
 
 /// OB-31 of docs/onboarding/PRD.md: when the first task is Done, its card on
-/// the task board is scrolled into view.
+/// the task board is scrolled into view and lit.
 @MainActor
 @Suite("Setup spotlight scroll")
 struct SetupSpotlightScrollTests {
-    private func context(choice: SetupChoice) -> (ScreenContext, UUID) {
+    private let taskID = SetupPoints.taskID
+
+    private func summary(_ title: String, _ state: TaskState, id: UUID = UUID()) -> BoardTask {
+        BoardTask(task: TaskSummary(id: id, title: title, state: state))
+    }
+
+    private func screenFrame(_ view: NSView) -> CGRect {
+        guard let window = view.window else { return .zero }
+        return window.convertToScreen(view.convert(view.bounds, to: nil))
+    }
+
+    private func frame(of element: NSObject) -> CGRect? {
+        (element.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue
+    }
+
+    private func scrollViews(in view: NSView) -> [NSScrollView] {
+        var found: [NSScrollView] = []
+        if let scroll = view as? NSScrollView { found.append(scroll) }
+        for sub in view.subviews { found += scrollViews(in: sub) }
+        return found
+    }
+
+    @Test("OB-31 when the first task reaches Done its card is scrolled wholly into the board and is the lit control")
+    func doneCardIsScrolledIntoViewAndLit() async throws {
         let rig = ShellRig()
-        rig.runtime.fakeSetupProgress.stored.value = choice
-        let done = TaskSummary(id: UUID(), title: "Pocket to-do", state: .done)
-        let tasks = [TaskSummary(id: UUID(), title: "A ready task", state: .ready),
-                     TaskSummary(id: UUID(), title: "A working task", state: .working), done]
+        rig.runtime.fakeSetupProgress.stored.value = .skipped
+        let others = (0..<4).map { summary("Other task \($0)", .ready) }
+        let working = [summary("Pocket to-do", .working, id: taskID)] + others
+        let finished = [summary("Pocket to-do", .done, id: taskID)] + others
+        let board = Locked(working)
         rig.owner.script {
-            $0.board = { Board(tasks: tasks.map { BoardTask(task: $0) }, asOfSeq: 5, reviewerSeatExists: true) }
-            $0.seats = { SeatsList(seats: [], asOfSeq: 5) }
-            $0.credentials = { CredentialsList(credentials: [], asOfSeq: 5) }
+            $0.credentials = { SetupFixtures.twoLogins }
+            $0.seats = { SetupFixtures.twoAgents }
+            $0.board = { SetupFixtures.board(board.value, asOfSeq: 5) }
         }
         let context = ScreenContext(
             owner: rig.owner, feed: EventFeed(owner: rig.owner),
             health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
-        return (context, done.id)
-    }
-
-    private func scrollViews(in view: NSView) -> [NSScrollView] {
-        (view as? NSScrollView).map { [$0] } ?? [] + view.subviews.flatMap { scrollViews(in: $0) }
-    }
-
-    /// The horizontal position of the board's scroll view in a window too narrow for every lane.
-    private func lanesOffset(_ context: ScreenContext, wait: Duration) async -> CGFloat {
-        let host = NSHostingView(rootView: BoardView().environment(context).frame(width: 520, height: 420))
-        let window = NSWindow(
-            contentRect: NSRect(x: -9000, y: -9000, width: 520, height: 420), styleMask: [.titled],
-            backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.orderBack(nil)
+        let (window, host) = ProbeWindow.host(
+            AppShell(context: context, settingsAreOpen: false, signOut: {}).frame(width: 900, height: 560),
+            width: 900, height: 560)
         defer { window.close() }
-        await context.setup.load()
-        await context.board.load()
-        host.layoutSubtreeIfNeeded()
-        _ = await ShellFixtures.eventually(timeout: wait) {
-            host.layoutSubtreeIfNeeded()
-            return scrollViews(in: host).contains { $0.contentView.bounds.origin.x > 0 }
+        func settle(_ condition: @MainActor () -> Bool) async -> Bool {
+            await ShellFixtures.eventually(timeout: .seconds(5)) { host.layoutSubtreeIfNeeded(); return condition() }
         }
-        return scrollViews(in: host).map { $0.contentView.bounds.origin.x }.max() ?? 0
-    }
 
-    @Test("OB-31 the finished first task's card is scrolled into view on the checklist, and nothing scrolls without it")
-    func doneCardIsScrolledIntoView() async {
-        let (checklist, _) = context(choice: .skipped)
-        #expect(await lanesOffset(checklist, wait: .seconds(3)) > 0, "the Done lane is past the right edge of a narrow window")
-        #expect(checklist.setup.presentation == .checklist)
+        // The checklist is at its last step: two providers, their agents, a task still running.
+        #expect(await settle { context.setup.presentation == .checklist })
+        #expect(context.setup.facts.current == .done)
+        #expect(await settle { context.board.cards.contains { $0.id == taskID } })
+        #expect(SetupGuide.visibleNote(context.setup, navigator: context.navigator)?.target != .doneTask, "while the task runs nothing is lit")
+        let lanes = try #require(scrollViews(in: host).max { $0.documentView?.frame.width ?? 0 < $1.documentView?.frame.width ?? 0 })
+        let before = lanes.contentView.bounds.origin.x
 
-        let (over, _) = context(choice: .finished)
-        #expect(await lanesOffset(over, wait: .milliseconds(300)) == 0)
-        #expect(over.setup.presentation == .none)
+        // The task reaches Done.
+        board.value = finished
+        await context.board.load()
+        await context.setup.load()
+        #expect(context.setup.facts.doneTask?.id == taskID)
+        let note = try #require(SetupGuide.visibleNote(context.setup, navigator: context.navigator))
+        #expect(note.target == .doneTask, "the guide's next note lights the Done card")
+        #expect(note.title == SetupChecklistCopy.finishedNoteTitle.text)
+        #expect(await settle { lanes.contentView.bounds.origin.x > before }, "the lanes scrolled to the card: \(before) -> \(lanes.contentView.bounds) doc \(String(describing: lanes.documentView?.frame)) frame \(lanes.frame)")
+
+        let viewport = screenFrame(lanes)
+        let card = try #require(AXProbe.all(in: host).first {
+            AXProbe.label($0)?.contains("Pocket to-do") == true && (frame(of: $0).map { !$0.isEmpty } ?? false)
+                && AXProbe.role($0) != NSAccessibility.Role.staticText.rawValue
+        }, "the Done card is on the board: \(AXProbe.texts(in: host))")
+        let box = try #require(frame(of: card))
+        #expect(viewport.insetBy(dx: -1, dy: -1).contains(box), "card \(box) lies wholly inside the viewport \(viewport)")
     }
 }

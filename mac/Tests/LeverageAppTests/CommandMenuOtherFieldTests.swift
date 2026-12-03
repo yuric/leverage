@@ -58,9 +58,18 @@ struct CommandMenuOtherFieldTests {
             host.layoutSubtreeIfNeeded()
             return window.firstResponder is NSText
         }, "the real Other field takes the focus")
-        #expect(!monitor.route(digit))
-        #expect(context.needsYou.solutionEditor == nil)
-        #expect(rig.owner.calls.filter { $0.operation.method == .post }.isEmpty)
+        // The window's key monitor sees the key first; when it lets it go, AppKit delivers it to the field.
+        let typed = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18))
+        if !monitor.route(typed) { window.sendEvent(typed) }
+        #expect(await ShellFixtures.eventually(timeout: .seconds(3)) {
+            context.needsYou.otherDrafts[item.id]?.text == "1"
+        }, "the digit lands in the Other draft")
+        #expect(context.needsYou.solutionEditor == nil, "no solution was opened")
+        #expect(context.needsYou.otherDrafts[item.id]?.text == "1")
+        #expect(rig.owner.calls.filter { $0.operation.method == .post }.isEmpty, "nothing was submitted")
     }
 
     private static func monitor(in view: NSView) -> MainWindowKeyMonitor? {

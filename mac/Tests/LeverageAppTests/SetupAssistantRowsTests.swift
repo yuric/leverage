@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LeverageKit
 import LeverageTestSupport
@@ -14,10 +15,33 @@ private typealias Fixtures = AgentFixtures
 struct SetupAssistantRowsTests {
     private let tokenID = UUID(uuidString: "99999999-9999-4999-8999-999999999999")!
 
-    private func token(model: String? = "example/model") -> CredentialWithReading {
+    /// A model the catalog offers for the token's provider, as the server checks it.
+    private let catalogModel = ModelCatalog.tokenEntry(for: .openrouter)?.models.first?.id ?? ""
+
+    private func token(model: String? = nil) -> CredentialWithReading {
         CredentialWithReading(credential: Credential(
-            id: tokenID, kind: .apiToken, provider: .openrouter, name: "Spare", position: 3, model: model,
+            id: tokenID, kind: .apiToken, provider: .openrouter, name: "Spare", position: 3,
+            model: model ?? catalogModel, lastVerifiedAt: Date(timeIntervalSince1970: 1_780_000_000),
             runSpendCeiling: "2.00"))
+    }
+
+    /// Connect the way the server answers (connect_seat.rb): the credential must exist, be verified,
+    /// share the request's provider, and a token needs a ceiling and its own catalog model.
+    private func strictConnect(_ owner: FakeOwnerAPI, credentials: [CredentialWithReading]) {
+        owner.script {
+            $0.connectSeat = { body, key in
+                let refusal = Refusal(code: .forbidden, ruleID: nil, reason: nil)
+                guard let id = body.credentialID, let found = credentials.first(where: { $0.credential.id == id })?.credential,
+                      found.lastVerifiedAt != nil, body.provider == found.provider
+                else { return .refused(refusal, key: key.value, command: .connectSeat) }
+                if found.kind == .apiToken {
+                    guard let ceiling = found.runSpendCeiling, !ceiling.isEmpty, let model = body.model,
+                          ModelCatalog.tokenEntry(for: found.provider)?.model(model) != nil, model == found.model
+                    else { return .refused(refusal, key: key.value, command: .connectSeat) }
+                }
+                return .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat)
+            }
+        }
     }
 
     private func credentials(_ extra: [CredentialWithReading]) -> CredentialsList {
@@ -36,7 +60,7 @@ struct SetupAssistantRowsTests {
         let row = try #require(rig.model.agentRows.last)
         #expect(row.credential.id == tokenID)
         #expect(row.credential.label == "\(ProviderNames.name(.openrouter)), Spare")
-        #expect(row.credential.tokenModel == "example/model")
+        #expect(row.credential.tokenModel == catalogModel)
         #expect(row.isOn)
         #expect(!row.isConnected)
         #expect(rig.model.agentRows.prefix(2).map(\.isConnected) == [true, true], "a login that has an agent is shown as connected")
@@ -45,7 +69,7 @@ struct SetupAssistantRowsTests {
     @Test("OB-15 an API token with no model carries out nothing and gets no row")
     func tokenWithoutModelHasNoRow() async {
         let rig = await AssistantRig.make(
-            credentials: credentials([token(model: nil)]), seats: SetupFixtures.twoAgents, choice: .started)
+            credentials: credentials([token(model: "")]), seats: SetupFixtures.twoAgents, choice: .started)
         rig.model.back()
         #expect(rig.model.agentRows.count == 2)
     }
@@ -55,10 +79,9 @@ struct SetupAssistantRowsTests {
         let rig = await AssistantRig.make(
             credentials: credentials([token()]), seats: SetupFixtures.twoAgents, choice: .started)
         rig.model.back()
-        rig.owner.script {
-            $0.connectSeat = { _, key in .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat) }
-        }
+        strictConnect(rig.owner, credentials: credentials([token()]).credentials)
         await rig.model.startAgents()
+        #expect(rig.model.agentFailure == nil, "the server's checks pass: a verified token and a catalog model")
         let bodies = Fixtures.calls(rig.owner, .connectSeat).compactMap { call -> [String: JSONValue]? in
             if case .object(let fields)? = call.body { fields } else { nil }
         }
@@ -66,7 +89,8 @@ struct SetupAssistantRowsTests {
         #expect(bodies.first?["name"] == .string("\(ProviderNames.name(.openrouter)), Spare"))
         #expect(bodies.first?["role"] == .string("general"))
         #expect(bodies.first?["provider"] == .string("openrouter"))
-        #expect(bodies.first?["model"] == .string("example/model"))
+        #expect(!catalogModel.isEmpty)
+        #expect(bodies.first?["model"] == .string(catalogModel))
         #expect(bodies.first?["credential_id"] == .string(tokenID.contractString))
         // Connecting an agent the app runs starts it on the server (credential_id is
         // what asks for that), so the app sends no separate start.
@@ -126,21 +150,69 @@ struct SetupAssistantRowsTests {
         #expect(rig.setup.presentation == .none)
     }
 
-    // MARK: the words of OB-13 and OB-14
+    // MARK: the rendered second-login screen of OB-13 and OB-14
 
-    @Test("OB-13 the second login asks for a different provider and says why; a provider already added says so")
-    func secondLoginWords() {
-        #expect(SetupAssistantCopy.secondLoginTitle.text == "Add a second login, from a different provider")
-        #expect(SetupAssistantCopy.secondLoginBody.text
-            == "An agent from another provider reviews the work before it counts as done. With one provider, finished work waits with nobody to review it.")
-        #expect(SetupAssistantCopy.alreadyAdded.text == "Already added")
+    /// Lets the hosted view settle, then runs `check` until it holds or time is up.
+    private func settle(_ host: NSView, _ check: @MainActor () -> Bool) async -> Bool {
+        await ShellFixtures.eventually(timeout: .seconds(3)) {
+            host.layoutSubtreeIfNeeded()
+            return check()
+        }
     }
 
-    @Test("OB-14 one subscription says finished work waits in Needs you until a second provider or the review rule off, and offers Continue with one")
-    func oneSubscriptionWords() {
-        #expect(SetupAssistantCopy.oneSubscription.text == "I only have one subscription")
-        #expect(SetupAssistantCopy.oneSubscriptionNote.text
-            == "You can continue with one. Finished work will wait in Needs you until a second provider is added, or until you turn the review rule off in Rules.")
-        #expect(SetupAssistantCopy.continueWithOne.text == "Continue with one")
+    @Test("OB-13 the rendered second-login screen asks for a different provider, says why, and marks the added provider")
+    func secondLoginScreen() async throws {
+        let rig = await AssistantRig.make(credentials: SetupFixtures.oneLogin, choice: .started)
+        #expect(rig.model.screen == .secondLogin)
+        let (window, host) = ProbeWindow.host(SetupAssistantScenes.view(rig.model, dark: false))
+        defer { window.close() }
+        #expect(await settle(host) { AXProbe.contains(SetupAssistantCopy.secondLoginTitle.text, in: host) })
+        #expect(AXProbe.contains(SetupAssistantCopy.secondLoginBody.text, in: host))
+        #expect(AXProbe.contains(SetupAssistantCopy.alreadyAdded.text, in: host), "the Claude tile is marked")
+        let claude = try #require(AXProbe.all(in: host).first {
+            AXProbe.text(of: $0).contains(SetupAssistantCopy.alreadyAdded.text) && AXProbe.role($0) == NSAccessibility.Role.button.rawValue
+        })
+        #expect(!AXProbe.isEnabled(claude), "a provider that already has a login cannot be picked")
+        let continueButton = try #require(AXProbe.control(SetupAssistantCopy.continueButton.text, in: host))
+        #expect(!AXProbe.isEnabled(continueButton), "Continue waits for a second provider")
+        AXProbe.press(continueButton)
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(rig.model.screen == .secondLogin, "pressing a disabled Continue goes nowhere")
+    }
+
+    @Test("OB-13 with a second provider added the rendered Continue is enabled and moves on to the agents")
+    func secondLoginContinues() async throws {
+        let rig = await AssistantRig.make(credentials: SetupFixtures.oneLogin, choice: .started)
+        #expect(rig.model.screen == .secondLogin)
+        rig.owner.script { $0.credentials = { SetupFixtures.twoLogins } }
+        await rig.setup.load()
+        let (window, host) = ProbeWindow.host(SetupAssistantScenes.view(rig.model, dark: false))
+        defer { window.close() }
+        #expect(await settle(host) { AXProbe.control(SetupAssistantCopy.continueButton.text, in: host) != nil })
+        let continueButton = try #require(AXProbe.control(SetupAssistantCopy.continueButton.text, in: host))
+        #expect(AXProbe.isEnabled(continueButton))
+        #expect(AXProbe.press(continueButton))
+        #expect(await settle(host) { rig.model.screen == .agents })
+    }
+
+    @Test("OB-14 'I only have one subscription' shows the explanation and a Continue with one button that works")
+    func oneSubscriptionScreen() async throws {
+        let rig = await AssistantRig.make(credentials: SetupFixtures.oneLogin, choice: .started)
+        let (window, host) = ProbeWindow.host(SetupAssistantScenes.view(rig.model, dark: false))
+        defer { window.close() }
+        #expect(await settle(host) { AXProbe.control(SetupAssistantCopy.oneSubscription.text, in: host) != nil })
+        #expect(!AXProbe.contains(SetupAssistantCopy.oneSubscriptionNote.text, in: host))
+        #expect(AXProbe.control(SetupAssistantCopy.continueWithOne.text, in: host) == nil)
+
+        let reveal = try #require(AXProbe.control(SetupAssistantCopy.oneSubscription.text, in: host))
+        #expect(AXProbe.press(reveal))
+        #expect(await settle(host) { AXProbe.control(SetupAssistantCopy.continueWithOne.text, in: host) != nil })
+        #expect(AXProbe.contains(SetupAssistantCopy.oneSubscriptionNote.text, in: host))
+        #expect(SetupAssistantCopy.oneSubscriptionNote.text.contains("wait in Needs you until a second provider is added"))
+        #expect(SetupAssistantCopy.oneSubscriptionNote.text.contains("review rule off in Rules"))
+
+        let proceed = try #require(AXProbe.control(SetupAssistantCopy.continueWithOne.text, in: host))
+        #expect(AXProbe.press(proceed))
+        #expect(await settle(host) { rig.model.screen == .agents })
     }
 }

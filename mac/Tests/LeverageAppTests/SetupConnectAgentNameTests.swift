@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LeverageKit
 import LeverageTestSupport
@@ -12,41 +13,52 @@ private typealias Fixtures = AgentFixtures
 @MainActor
 @Suite("Setup Connect agent and the Task board name")
 struct SetupConnectAgentNameTests {
-    private func ownerShowing() -> FakeOwnerAPI {
-        let owner = FakeOwnerAPI()
-        owner.script {
+    /// The production Connect agent sheet over a checklist workspace, hosted in a window.
+    private func openSheet(seats: [Seat]) async -> (ScreenContext, NSWindow, NSView) {
+        let rig = ShellRig()
+        rig.runtime.fakeSetupProgress.stored.value = .skipped
+        rig.owner.script {
             $0.credentials = { CredentialsList(credentials: [SetupPoints.claude, SetupPoints.codex], asOfSeq: 5) }
+            $0.seats = { SeatsList(seats: seats, asOfSeq: 5) }
+            $0.board = { SetupFixtures.board(asOfSeq: 5) }
         }
-        return owner
+        let context = ScreenContext(
+            owner: rig.owner, feed: EventFeed(owner: rig.owner),
+            health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
+        await context.setup.load()
+        let (window, host) = ProbeWindow.host(
+            ConnectAgentSheet(connected: {}, finish: {}, addLogin: {}).environment(context), width: 480, height: 640)
+        return (context, window, host)
     }
 
-    /// What `ConnectAgentSheet` builds its model from, then the first read the sheet makes.
-    private func sheetModel(over setup: SetupModel, owner: FakeOwnerAPI) async -> ConnectAgentModel {
-        let model = ConnectAgentModel(
-            api: owner, copy: { _ in }, onConnected: {},
-            preferredLoginID: SetupChecklistHelp.preferredLoginID(setup),
-            preferredName: SetupChecklistHelp.preferredAgentName(setup))
-        await model.load()
-        return model
+    private func nameField(in host: NSView) -> String? {
+        AXProbe.all(in: host).first { AXProbe.role($0) == NSAccessibility.Role.textField.rawValue }.flatMap(AXProbe.stringValue)
     }
 
-    @Test("OB-41 on the checklist Connect agent opens on the next login with no agent, named after it")
+    private func settled(_ host: NSView, _ wanted: String) async -> Bool {
+        await ShellFixtures.eventually(timeout: .seconds(3)) {
+            host.layoutSubtreeIfNeeded()
+            return nameField(in: host) == wanted
+        }
+    }
+
+    @Test("OB-41 the Connect agent sheet opens on the next login with no agent, its name field filled with the login's name")
     func opensOnTheNextLogin() async {
-        let setup = await SetupPoints.checklist([SetupPoints.claude, SetupPoints.codex], [SetupPoints.claudeAgent])
-        let model = await sheetModel(over: setup, owner: ownerShowing())
-        #expect(model.credentialID == Fixtures.secondLoginID)
-        #expect(model.name == "Codex, Team")
+        let (context, window, host) = await openSheet(seats: [SetupPoints.claudeAgent])
+        defer { window.close() }
+        #expect(context.setup.presentation == .checklist)
+        #expect(await settled(host, "Codex, Team"), "name field: \(nameField(in: host) ?? "none")")
+        #expect(AXProbe.texts(in: host).contains { $0.contains("Codex, Team") && !$0.contains("Claude") },
+                "the login picked is Codex, Team: \(AXProbe.texts(in: host))")
     }
 
-    @Test("OB-41 the name is numbered as in OB-15 when an agent already has it")
+    @Test("OB-41 the sheet's name is numbered as in OB-15 when an agent already has it")
     func numberedWhenTaken() async {
         // An agent connected by prompt already holds the login's name.
         let namesake = Fixtures.seat(UUID(), name: "Codex, Team", role: .general, provider: .grok)
-        let setup = await SetupPoints.checklist(
-            [SetupPoints.claude, SetupPoints.codex], [SetupPoints.claudeAgent, namesake])
-        let model = await sheetModel(over: setup, owner: ownerShowing())
-        #expect(model.credentialID == Fixtures.secondLoginID)
-        #expect(model.name == "Codex, Team 2")
+        let (_, window, host) = await openSheet(seats: [SetupPoints.claudeAgent, namesake])
+        defer { window.close() }
+        #expect(await settled(host, "Codex, Team 2"), "name field: \(nameField(in: host) ?? "none")")
     }
 
     @Test("OB-41 off the checklist Connect agent prefers no login and fills in no name")

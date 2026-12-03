@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LeverageKit
 import LeverageTestSupport
@@ -132,27 +133,96 @@ struct CommandMenuTaskActionTests {
         }
     }
 
-    @Test("the tag actions open the sheet of their command, and the sheet's Blocked, Warning and remove writes reach the API")
-    func tagSheetWrites() async throws {
-        let page = try backlogPage()
-        let (rig, context) = makeRig(showing: page)
+    /// One tag action from the menu to the API: a fresh page holding one tag, the menu row, the sheet it
+    /// opens, and the sheet's own control. The fake answers as the server does (tag_entry.rb): only the
+    /// displayed task, tag and revision are accepted.
+    private func tagWrite(
+        _ command: TaskPageCommand, tagKind: String, revision: Int
+    ) async throws -> (call: FakeCall?, model: TaskPageModel, titles: [String]) {
+        let summary = TaskScreenFixtures.summary(.backlog, id: taskID, title: "Example task")
+        var page = TaskPage(task: summary, reviewerSeatExists: true, asOfSeq: 5)
+        let shown = try tag(blockedTagID, kind: tagKind, revision: revision)
+        page.tags = [shown]
+        let served = page
+        let (rig, context) = makeRig(showing: served)
+        let taskID = taskID, tagID = blockedTagID
+        rig.owner.script {
+            $0.updateTag = { task, action, key in
+                let current: (UUID, Int)? = switch action {
+                case .change(let id, let rev, _), .resolve(let id, let rev), .remove(let id, let rev): (id, rev)
+                default: nil
+                }
+                guard task == taskID, current?.0 == tagID, current?.1 == revision else {
+                    return .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value, command: .changeTag)
+                }
+                return TaskScreenFixtures.plain(.changeTag, key: key)
+            }
+        }
         context.navigator.open(task: taskID)
         let model = context.taskPageModel(for: taskID)
         await model.load()
+        let menu = CommandMenuModel(context: context)
+        let entry = try #require(menu.entries.first { $0.destination == .taskAction(command) })
+        await menu.perform(entry)
+        #expect(model.tagCommand == command)
+        #expect(writes(rig).isEmpty, "choosing the command writes nothing")
+
+        let (window, host) = ProbeWindow.host(TaskTagSheet(model: model, command: command).environment(context), width: 500, height: 300)
+        defer { window.close() }
+        let found = await ShellFixtures.eventually(timeout: .seconds(3)) {
+            host.layoutSubtreeIfNeeded()
+            return AXProbe.all(in: host).contains { AXProbe.label($0)?.contains("Sample statement") == true }
+        }
+        #expect(found, "the sheet lists the displayed tag")
+        let control = AXProbe.all(in: host).first {
+            AXProbe.role($0) == NSAccessibility.Role.button.rawValue && AXProbe.label($0)?.contains("Sample statement") == true
+        }
+        if let control {
+            #expect(AXProbe.press(control))
+            _ = await ShellFixtures.eventually(timeout: .seconds(3)) { !writes(rig).isEmpty }
+        }
+        let titles = AXProbe.texts(in: host)
+        return (rig.owner.calls.first { $0.operation.method == .post }, model, titles)
+    }
+
+    @Test("Change tag kind from the menu turns a displayed Blocked tag into Warning, and a Warning into Blocked, on its shown revision")
+    func changeTagKind() async throws {
+        for (current, requested) in [("blocked", "warning"), ("warning", "blocked")] {
+            let result = try await tagWrite(.changeTag, tagKind: current, revision: 7)
+            let call = try #require(result.call, "\(current)")
+            #expect(call.operation == .changeTag)
+            #expect(call.path == ["id": taskID.contractString, "tid": blockedTagID.contractString])
+            #expect(call.body?["revision"] == .number(7))
+            #expect(call.body?["kind"] == .string(requested), "\(current) becomes \(requested)")
+            #expect(result.model.tagCommand == nil, "the sheet closes once the write worked")
+        }
+    }
+
+    @Test("Remove tag and Resolve tag from the menu write on the displayed tag and revision")
+    func removeAndResolveTag() async throws {
+        let remove = try await tagWrite(.removeTag, tagKind: "warning", revision: 4)
+        let removed = try #require(remove.call)
+        #expect(removed.operation == .removeTag)
+        #expect(removed.path == ["id": taskID.contractString, "tid": blockedTagID.contractString])
+        #expect(removed.body?["revision"] == .number(4))
+
+        let resolve = try await tagWrite(.resolveTag, tagKind: "blocked", revision: 9)
+        let resolved = try #require(resolve.call)
+        #expect(resolved.operation == .resolveTaskTag)
+        #expect(resolved.path == ["id": taskID.contractString, "tid": blockedTagID.contractString])
+        #expect(resolved.body?["revision"] == .number(9))
+    }
+
+    @Test("the menu names the four tag commands")
+    func tagCommandTitles() async throws {
+        let (_, context) = makeRig(showing: try backlogPage())
+        context.navigator.open(task: taskID)
+        await context.taskPageModel(for: taskID).load()
         let menu = CommandMenuModel(context: context)
         let titles = [TaskPageCommand.addTag, .changeTag, .removeTag, .resolveTag].map { action in
             menu.entries.first { $0.destination == .taskAction(action) }?.title
         }
         #expect(titles == ["Add tag", "Change tag kind", "Remove tag", "Resolve tag"])
-
-        // The sheet's buttons call updateTag; a Blocked tag is changed to Warning, a Warning to Blocked.
-        await model.updateTag(.change(blockedTagID, revision: 3, kind: .warning))
-        await model.updateTag(.change(warningTagID, revision: 4, kind: .blocked))
-        await model.updateTag(.remove(warningTagID, revision: 4))
-        await model.updateTag(.resolve(blockedTagID, revision: 3))
-        #expect(writes(rig) == [.changeTag, .changeTag, .removeTag, .resolveTaskTag])
-        #expect(rig.owner.calls.filter { $0.operation == .changeTag }.map { $0.body?["kind"] }
-                == [.string("warning"), .string("blocked")])
     }
 
     @Test("a command the page does not allow has no menu row: no Continue without the owner's pause, no clear without a delegate")
