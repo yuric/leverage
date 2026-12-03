@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_000004) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_120001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -205,6 +205,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_000004) do
     t.integer "card_exp_year"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "sync_version", default: 0, null: false
     t.index ["stripe_subscription_id"], name: "index_subscriptions_on_stripe_subscription_id", unique: true
     t.index ["user_id", "livemode"], name: "index_subscriptions_on_user_id_and_livemode", unique: true
   end

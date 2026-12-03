@@ -8,6 +8,11 @@ module Billing
     READS = 3
     UNCHECKED = Object.new.freeze
 
+    # Stripe's subscription changed under each of the READS reads. The
+    # caller answers an error: Stripe delivers the event again, and a
+    # Checkout is left open for the next attempt to settle.
+    class Stale < StandardError; end
+
     class << self
       def checkout_session!(session_id)
         session = Billing.client.v1.checkout.sessions.retrieve(session_id)
@@ -17,28 +22,32 @@ module Billing
       end
 
       # Two deliveries at once may read Stripe in one order and write in the
-      # other. A read is written only if the snapshot of that subscription
-      # did not change since just before it, else it is read again, so an
-      # earlier read never replaces a later one. No lock is held while
-      # Stripe answers.
+      # other. A read is written only if no other write of that
+      # subscription's snapshot happened since just before it, else it is
+      # read again, so an earlier read never replaces a later one. Raises
+      # Stale after READS such reads. The first read holds no lock of this
+      # method's; a read again inside a caller's transaction (a webhook
+      # delivery, a Checkout settled under the account's row lock) still
+      # holds the account's row lock its write took.
       def subscription!(subscription_id)
         READS.times do
-          seen = changed_at(subscription_id)
+          seen = version(subscription_id)
           remote = Billing.client.v1.subscriptions.retrieve(subscription_id, { expand: EXPAND })
-          return if apply!(remote, unless_changed_since: seen) != :stale
+          return if apply!(remote, unless_written_since: seen) != :stale
         end
+        raise Stale, "subscription changed under #{READS} reads"
       end
 
       # Replaces the snapshot with a subscription Stripe answered with,
       # expanded with EXPAND: one it was asked for, or the result of a change.
       # Returns :stale, writing nothing, when the snapshot of that
-      # subscription changed since `unless_changed_since`.
-      def apply!(remote, unless_changed_since: UNCHECKED)
+      # subscription was written since version `unless_written_since`.
+      def apply!(remote, unless_written_since: UNCHECKED)
         binding = binding_for(remote.customer)
         return unless binding
 
         binding.user.with_lock do
-          next :stale unless unless_changed_since.equal?(UNCHECKED) || changed_at(remote.id) == unless_changed_since
+          next :stale unless unless_written_since.equal?(UNCHECKED) || version(remote.id) == unless_written_since
 
           row = Subscription.find_or_initialize_by(user: binding.user, livemode: binding.livemode)
           next unless replaces?(row, remote)
@@ -47,12 +56,17 @@ module Billing
           row.assign_attributes(attributes_of(remote))
           row.clear_payment_due if row.ended?
           row.save!
+          # Counted even when nothing changed, and without touching
+          # updated_at, from which Changes derives its idempotency keys.
+          Subscription.where(id: row.id).update_all("sync_version = sync_version + 1")
         end
       end
 
       # A failed attempt sets the payment due, with its deadline at the first
       # failed attempt plus 14 days. A paid, void or uncollectible invoice
-      # clears it.
+      # clears it. The invoice is read again under the account's row lock
+      # and that read decides, so a failure read before a payment that
+      # another delivery already recorded never marks the payment due.
       def invoice!(invoice_id, failed_at: nil)
         invoice = Billing.client.v1.invoices.retrieve(invoice_id)
         subscription_id = invoice.parent&.subscription_details&.subscription
@@ -61,6 +75,7 @@ module Billing
         subscription!(id_of(subscription_id))
         binding = binding_for(invoice.customer)
         binding.user.with_lock do
+          invoice = Billing.client.v1.invoices.retrieve(invoice_id)
           row = Subscription.find_by(user: binding.user, livemode: binding.livemode, stripe_subscription_id: id_of(subscription_id))
           next unless row && !row.ended?
 
@@ -86,13 +101,13 @@ module Billing
 
       private
 
-      # When the snapshot of this subscription last changed, nil without
-      # one, read past the query cache. A save that changes nothing leaves
-      # it, which is enough: a read that starts after the last change is at
-      # least as new as the read that made it.
-      def changed_at(subscription_id)
+      # How many times the snapshot of this subscription was written, nil
+      # without one, read past the query cache. Every write counts, one that
+      # changes nothing too: Stripe can go from one state to another and
+      # back, so an unchanged snapshot does not mean no write happened.
+      def version(subscription_id)
         Subscription.uncached do
-          Subscription.where(stripe_subscription_id: subscription_id, livemode: Billing.livemode?).pick(:updated_at)
+          Subscription.where(stripe_subscription_id: subscription_id, livemode: Billing.livemode?).pick(:sync_version)
         end
       end
 

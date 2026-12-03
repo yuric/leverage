@@ -12,6 +12,11 @@ class SubscriptionsController < ActionController::API
     render json: { error: "Stripe could not be reached. Try again." }, status: :bad_gateway
   end
 
+  rescue_from Billing::Sync::Stale do
+    Rails.logger.warn("Stripe call not settled (the subscription kept changing)")
+    render json: { error: "Stripe could not be reached. Try again." }, status: :bad_gateway
+  end
+
   def show
     render json: { subscription: state }
   end

@@ -297,6 +297,22 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_equal ["active", "plus"], response.parsed_body.fetch("subscription").values_at("status", "plan")
   end
 
+  test "reopening a paid Checkout whose subscription changes under every read answers 502 and keeps it open" do
+    stub_checkout_creation
+    json_post "/subscription/checkout", { plan: "plus" }
+    Subscription.create!(user: @user, livemode: false, stripe_subscription_id: "sub_test_1", stripe_created_at: Time.current,
+      plan: "plus", status: "incomplete")
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1"))
+    stub_stripe(:get, "/subscriptions/sub_test_1") do
+      Subscription.where(stripe_subscription_id: "sub_test_1").update_all("sync_version = sync_version + 1")
+      subscription_object
+    end
+
+    json_post "/subscription/checkout", { plan: "plus" }
+    assert_response :bad_gateway
+    assert_equal "open", CheckoutAttempt.sole.status
+  end
+
   test "an expired native session is refused by every billing call" do
     UserSession.where(user: @user).update_all(expires_at: 1.second.ago)
     get "/subscription", headers: auth

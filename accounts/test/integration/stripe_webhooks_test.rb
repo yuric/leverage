@@ -192,6 +192,28 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
       "pay_by" => "2027-01-29T09:00:00Z", "period_ends_on" => "2027-01-15T00:00:00Z" }, state.fetch("payment_due"))
   end
 
+  test "a subscription that changes under every read is not recorded, and Stripe delivers the event again" do
+    subscription_event("customer.subscription.created")
+    # Another delivery writes the snapshot while each of these reads waits
+    # for Stripe.
+    reads = stub_stripe(:get, "/subscriptions/sub_test_1") do
+      Subscription.where(stripe_subscription_id: "sub_test_1").update_all("sync_version = sync_version + 1")
+      subscription_object(cancel_at_period_end: true)
+    end
+    payload = event_payload("customer.subscription.updated", { id: "sub_test_1", object: "subscription" }, id: "evt_test_stale")
+    WebMock::RequestRegistry.instance.reset!
+    deliver payload
+    assert_response :service_unavailable
+    assert_requested reads, times: Billing::Sync::READS
+    assert_not StripeEvent.exists?("evt_test_stale")
+    assert_not Subscription.sole.cancel_at_period_end
+
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(cancel_at_period_end: true))
+    deliver payload
+    assert_response :ok
+    assert Subscription.sole.cancel_at_period_end
+  end
+
   test "a change of the default payment method refreshes the summary" do
     subscription_event("customer.subscription.created")
     stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(payment_method: card_method(wallet: "apple_pay")))

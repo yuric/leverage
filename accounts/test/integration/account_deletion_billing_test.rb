@@ -156,6 +156,26 @@ class AccountDeletionBillingTest < ActionDispatch::IntegrationTest
     assert User.exists?(@user.id)
   end
 
+  test "a paid Checkout whose subscription changes under every read stays open and refuses the deletion as retryable" do
+    open_checkout
+    # The subscription's snapshot exists from an earlier event, before it
+    # was paid; another delivery writes it while each read waits for Stripe.
+    Subscription.create!(user: @user, livemode: false, stripe_subscription_id: "sub_test_1", stripe_created_at: Time.current,
+      plan: "pro", status: "incomplete")
+    stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1"))
+    stub_stripe(:get, "/subscriptions/sub_test_1") do
+      Subscription.where(stripe_subscription_id: "sub_test_1").update_all("sync_version = sync_version + 1")
+      subscription_object(plan: "pro")
+    end
+
+    delete_natively
+    assert_response :service_unavailable
+    assert_equal "billing_unavailable", response.parsed_body.fetch("code")
+    assert User.exists?(@user.id)
+    assert_equal "open", CheckoutAttempt.sole.status
+    assert_equal "incomplete", Subscription.sole.status
+  end
+
   test "a Checkout paid before it could be expired starts a subscription that refuses the deletion" do
     open_checkout
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1"))

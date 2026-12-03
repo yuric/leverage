@@ -338,9 +338,15 @@ cancellation's from the subscription row and the moment it last changed,
 and each portal session has its own. The webhook verifies the signature with a 300-second tolerance,
 refuses the other Stripe environment, records the event id before handling
 it, and settles to the Customer, subscription and invoice it fetches from
-Stripe. A subscription read is written only if its snapshot did not change
-while Stripe answered, else it is read again, so two events handled at once
-never leave the earlier read. It handles `checkout.session.completed` and `.expired`,
+Stripe. A subscription read is written only if no other write of that
+subscription's snapshot happened while Stripe answered, counted by
+`sync_version`, else it is read again; after three such reads the event
+answers 503 and is not recorded, and a Checkout being settled stays open.
+The first read holds no lock; a read again holds the account's row lock
+taken by the delivery's earlier write. An invoice event reads the invoice
+again under the account's row lock and acts on that read, so a failure read
+before a payment another event recorded never marks the payment due. It
+handles `checkout.session.completed` and `.expired`,
 `customer.subscription.created`, `.updated` and `.deleted`, `invoice.paid`,
 `invoice.payment_failed` and `customer.updated`. The mail worker prunes
 event ids after 30 days. A Stripe failure answers 502 to the app and 503 to
