@@ -369,3 +369,41 @@ background service operation after quit.
 | Owner/operator runbook: [Deployment](../DEPLOY.md) | Replace Compose status/logs and stop, manual backup, staged restore, catalog maintenance and replay/diagnostics with supported runtime controls. Exercise each replacement on the disposable release. |
 | Release/rehearsal scripts: `build_app.sh`, `check_release_bundle_access.sh`, `caio_release_check.py`, and the Mac release wrappers | Build work may still use Docker on CI. Rehearse the signed artifact with a Docker-free Mac and update its support checks for the new bundle, sole workspace and cleanup. |
 | Development/CI scripts: `e2e_*`, `smoke_app.sh`, `restore_drill.sh`, `speed_run.sh`, `eval_rule.sh`, `real_*`, `made_up_provider_check.py`, and `check_*`/`test_*` fixtures | Retain developer Compose when useful and label it development-only. Audit direct and indirect Docker calls in `mac/`, `scripts/` and the deployment runbook at prototype review. Exercise release-entry smoke, restore, MCP and diagnostics with Docker absent, without treating fixture commands as owner prerequisites. |
+
+## Signed hosted-workspace diagnostic, December 3, 2026
+
+A [private Developer ID package](../../scripts/runtime-prototype/signed/README.md)
+booted the pristine Ubuntu ARM64 base directly with Virtualization.framework
+on macOS 26.5.1 (25F80), M3 Ultra, 96 GiB. The native executable targets
+macOS 14 and carries the hardened runtime and virtualization entitlement.
+Both it and the read-only disk image passed strict signature verification.
+The unsigned test permit was supplied separately. The guest had no network
+interface or host folder mounts. System gzip and the signed package media
+were sufficient on the host at runtime. The development Mac had Docker
+Desktop installed. Docker prepared the API archive.
+
+The signed disk image was 576,931,480 bytes, SHA-256
+`f8064145f993f3627ecb20ef5c5d0e68ef33af1de25f2d484df6839f7fc81fff`.
+Its compressed base and workspace media occupied 583,552 KiB in the
+mounted app. The new writable guest disk occupied 3,685,704 KiB following
+the first run. One cold run from the read-only mount took 179.20 s from
+process start through guest shutdown. A failed run of an earlier build
+spent about 120 s before cloud-init's network phase on a guest that had
+only loopback. These are component measurements on the development Mac.
+Public sign-in to an interactive board and combined host/guest peak and
+idle costs remain unmeasured.
+
+Without a permit the stock hosted API refused startup before it created
+the workspace database. With the separately mounted, exact-build fixture
+it served health (200), refused the local signup endpoint (404), denied
+anonymous board access (401) and queried the database as `leverage_api`
+for an unissued owner session. The native host read the actual HTTP 200
+health response over virtio before the guest shut down.
+
+The API archive was built from `e99eff47` in hosted mode with a synthetic
+build UUID. Its transferred SHA-256 was
+`8c114c30b64366b0b68a1e9d71e7f37cf0cf6f3b7e88f9749ebb036aa37b5006`.
+It exercised neither the public manifest transport nor hosted account
+redemption. Notarization, public-app integration, clean physical Mac
+qualification, fresh hosted sign-in, persistence, and the approved live-app
+build and push remain release gates.

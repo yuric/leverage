@@ -237,6 +237,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   and a live-app push under production scoped credentials are among the
   open gates in ADR 0032. The owner’s read of #177 and
   [#181](https://github.com/yuric/leverage/pull/181) is pending.
+  A [signed diagnostic](beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
+  booted the hosted API from its own offline media, checked the release
+  permit and served a health request to the Mac over virtio.
 
 As GitHub showed on 2026-12-02:
 

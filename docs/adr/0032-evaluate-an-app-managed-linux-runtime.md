@@ -22,6 +22,11 @@ backups outside the workspace guest. Neither candidate has passed the
 full criteria. The shipping default stays in place.
 [Measurement record](../beta-setup/runtime-evaluation.md)
 
+The [signed diagnostic](../beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
+ran the hosted API from read-only package media with a synthetic permit.
+Public-account binding, the signed customer app and clean-hardware
+qualification remain open.
+
 ## Comparison
 
 The beta and candidates lack comparable budgets. First launch means public
