@@ -87,6 +87,23 @@ class LostProvisionalClaimRefusalsTest < ActiveSupport::TestCase
 
   def cancel(task = @task) = assert_completed(owner_command("cancel", { "id" => task.id }))
 
+  # An In review task whose reviewer fails it; its builder paused first
+  # when pause_builder, so no fresh lease is granted. Returns [builder,
+  # task].
+  def failed_review(pause_builder:)
+    seat = scenario.seat(role: "builder", name: "Made-up reviewed builder")
+    reviewer = scenario.seat(role: "reviewer", name: "Made-up reviewer")
+    task = scenario.task(state: "in_review", builder: seat)
+    review = scenario.review(task, reviewer: reviewer)
+    assert_completed(seat_command(reviewer, "acknowledge_review_briefing", { "id" => review.id,
+      "briefing_hash" => Leverage::Briefing.hash_for(task, seat: reviewer, review: review) }))
+    assert_completed(owner_command("pause_seat", { "id" => seat.id })) if pause_builder
+    failed = Criterion.where(task_id: task.id, kind: "build").pluck(:id)
+    assert_completed(seat_command(reviewer, "fail_review", { "id" => review.id, "verdict" => "failed",
+      "failed_criteria" => failed, "notes" => "Made-up notes.", "tokens" => 10, "spend" => 0 }))
+    [ seat, task ]
+  end
+
   test "cancel under the provisional claim: every call is refused task_cancelled and GET /v1/next tells the claim's outcome" do
     cancel
 
@@ -192,6 +209,83 @@ class LostProvisionalClaimRefusalsTest < ActiveSupport::TestCase
     row = command_row(@builder, key)
     assert_equal [ "refused", "task_cancelled" ], [ row.outcome, row.refusal&.fetch("code") ]
     assert_every_call_refused(row.refusal.fetch("code"))
+  end
+
+  test "task.submitted ends the builder's lease: not_holder after a cancel in review" do
+    seat = scenario.seat(role: "builder", name: "Made-up submitting builder")
+    task = ready_to_submit(seat)
+    assert_completed(seat_command(seat, "submit", submit_body(task)))
+    assert_equal [ "in_review", nil ], task.reload.attributes.values_at("state", "holder_seat_id")
+
+    cancel(task)
+
+    assert_every_call_refused("not_holder", seat, task)
+  end
+
+  test "a failed review's fresh lease makes the builder the holder: task_cancelled" do
+    seat, task = failed_review(pause_builder: false)
+    assert_equal [ "working", seat.id ], task.reload.attributes.values_at("state", "holder_seat_id")
+
+    cancel(task)
+
+    assert_every_call_refused("task_cancelled", seat, task)
+  end
+
+  test "a failed review with no fresh lease, another seat's claim waits at the cancel: not_holder and task_cancelled" do
+    seat, task = failed_review(pause_builder: true)
+    assert_equal [ "ready", nil ], task.reload.attributes.values_at("state", "holder_seat_id")
+    other = scenario.seat(role: "builder", name: "Made-up second builder")
+    assert_equal :pending, seat_command(other, "claim").outcome
+    assert_equal other.id, task.reload.holder_seat_id
+
+    cancel(task)
+
+    assert_every_call_refused("not_holder", seat, task)
+    assert_every_call_refused("task_cancelled", other, task)
+  end
+
+  test "a return for rework with no fresh lease, another seat's claim waits at the cancel: not_holder and task_cancelled" do
+    seat = scenario.seat(role: "builder", name: "Made-up finishing builder")
+    task = scenario.finishing_task(builder: seat, holder: true, actions: [ { state: "approved", description: "Made-up action." } ])
+    assert_equal seat.id, task.holder_seat_id
+    assert_completed(owner_command("pause_seat", { "id" => seat.id }))
+    assert_completed(owner_command("return_for_rework", { "id" => task.id, "criterion_ids" => [] }))
+    assert_equal [ "ready", nil ], task.reload.attributes.values_at("state", "holder_seat_id")
+    other = scenario.seat(role: "builder", name: "Made-up second builder")
+    assert_equal :pending, seat_command(other, "claim").outcome
+    assert_equal other.id, task.reload.holder_seat_id
+
+    cancel(task)
+
+    assert_every_call_refused("not_holder", seat, task)
+    assert_every_call_refused("task_cancelled", other, task)
+  end
+
+  test "a hold opened under the provisional claim lapses it: not_holder after a cancel" do
+    assert_completed(owner_command("hold", { "id" => @task.id }))
+    assert_nil @task.reload.holder_seat_id
+
+    cancel
+
+    assert_every_call_refused("not_holder")
+  end
+
+  test "checks that pass after the seat's login is limited lapse the claim with no task.claimed: not_holder after a cancel" do
+    login = scenario.credential(provider: "claude")
+    seat = scenario.seat(role: "builder", credential: login, name: "Made-up builder on a login")
+    task = scenario.task(state: "ready")
+    key = new_key
+    assert_equal :pending, seat_command(seat, "claim", {}, key: key).outcome
+    assert_equal seat.id, task.reload.holder_seat_id
+    scenario.limit_credential(login, reset_at: scenario.database_now + 3600)
+    answer_next(@orchestrator, PASSED) while command_row(seat, key).outcome == "pending"
+    row = command_row(seat, key)
+    assert_equal [ "refused", "invalid_state" ], [ row.outcome, row.refusal&.fetch("code") ]
+    assert_nil task.reload.holder_seat_id
+
+    cancel(task)
+
+    assert_every_call_refused("not_holder", seat, task)
   end
 
   test "a released provisional claim, then a cancel: not_holder" do
