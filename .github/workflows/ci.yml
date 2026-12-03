@@ -26,6 +26,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The migration checks replay main's first-parent history from
+          # the accepted baseline on: they need all of it. On a pull request
+          # this checks out the merge commit, whose first parent (HEAD^1) is
+          # the base branch.
+          fetch-depth: 0
+      # A pull request's change is judged as one more step on top of its
+      # base: it may add migrations only above the base's newest, and may
+      # not rename or remove one of the base's. -I keeps the script's
+      # folder, which a pull request controls, off the import path.
+      - name: Check the migration versions on a pull request
+        if: github.event_name == 'pull_request'
+        run: python3 -I scripts/check_migration_versions.py --base 'HEAD^1'
+      # Branches need not be up to date and this check is not required to
+      # merge, so two green pull requests can still land out of order. Every
+      # push to main replays the whole history, so main stays red until the
+      # repair in docs/DEPLOY.md lands; the beta release runs the same replay.
+      - name: Check the migration history on a push
+        if: github.event_name == 'push'
+        run: python3 -I scripts/check_migration_versions.py --history HEAD
+      - name: Check the migration versions
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 -I scripts/check_migration_versions.py
+      - name: Self-test of the migration versions check
+        run: python3 -I scripts/test_check_migration_versions.py
       - run: node --test scripts/test_marketing_demo.mjs scripts/test_beta_download.mjs
       - run: bash scripts/test_deploy_marketing_page.sh
       - run: python3 -I scripts/test_deploy_mac_beta.py
@@ -119,6 +143,13 @@ jobs:
         run: docker compose run --rm api bin/rails test test/performance/directing_reads.rb
       - name: Run the API tests against PostgreSQL
         run: docker compose run --rm api bin/rails test
+      # FR-168's bar: p95 under 2 s over 100 authenticated GET
+      # /v1/owner/analytics reads of All time on the 10,000-task seed,
+      # through the controller and JSON. It runs after the other tests because it leaves
+      # its 400,000 events in the test database, and by itself for the
+      # same reason as the step above.
+      - name: Measure the analytics read on the 10,000-task seed
+        run: docker compose run --rm -e LEVERAGE_ANALYTICS_SPEED=1 api bin/rails test test/queries/analytics_speed_test.rb
       # An empty database migrated from zero must dump exactly the committed
       # db/structure.sql, which the tests load: the migrations and the
       # schema file cannot drift apart. The diff runs in the container,
