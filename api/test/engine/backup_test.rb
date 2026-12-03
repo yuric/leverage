@@ -248,7 +248,8 @@ class BackupTest < CommittingTestCase
   test "bin/backup --once, run against the worker's database, deletes nothing and adds one -once row" do
     now = database_now
     rows = (1..3).map { |days| make_row("leverage-2026010#{days}T000000000Z.dump", now - days.days) }
-    url = "postgres://#{config[:username]}:#{config[:password]}@#{config[:host]}:#{config[:port]}/#{config[:database]}"
+    url = URI::Generic.build(scheme: "postgres", userinfo: [ config[:username], config[:password] ].join(":"),
+      host: config[:host].to_s, port: config[:port].to_i, path: "/#{config[:database]}").to_s
     env = { "DATABASE_URL" => url, "BACKUP_DIR" => @folder, "BACKUP_KEEP" => "3", "RAILS_ENV" => "test" }
 
     out, status = Open3.capture2e(env, "bin/backup", "--once", chdir: Rails.root.to_s)
