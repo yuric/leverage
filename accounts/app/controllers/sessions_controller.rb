@@ -1,5 +1,9 @@
 class SessionsController < ApplicationController
+  # A visit to a private app in the last 5 minutes (create, below) ends this
+  # form's POST in a redirect to the app's host, which form-action must allow.
   def new
+    gate = HostingGatesController.pending_visit(session[:gate])
+    allow_form_redirect_to(gate["host"]) if gate
   end
 
   def create

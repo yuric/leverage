@@ -5,10 +5,6 @@
 class HostingGatesController < ApplicationController
   # How long a visit waits for its sign-in (SessionsController#create).
   VISIT_WAIT = 5.minutes
-  # The admin's confirmation page: the service's policy, with the app's
-  # host added to form-action (application.rb).
-  CONFIRM_POLICY = "default-src 'none'; style-src 'self'; form-action 'self' https://%<host>s; " \
-                   "frame-ancestors 'none'; base-uri 'none'".freeze
 
   # Whether a visit remembered before sign-in is still the one to return to.
   def self.pending_visit(gate, now: Time.current)
@@ -66,7 +62,7 @@ class HostingGatesController < ApplicationController
       unless confirmed
         # The form's POST is redirected to the app's host; the page's
         # form-action names that one host so the redirect is allowed.
-        response.set_header("Content-Security-Policy", CONFIRM_POLICY % { host: host })
+        allow_form_redirect_to(host)
         return render :confirm, locals: { host: host, path: path, own: own, admin_mark: (params[:admin] if from_admin_page) }
       end
 

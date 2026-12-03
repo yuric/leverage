@@ -27,6 +27,15 @@ class ApplicationController < ActionController::Base
     end
   end
 
+  # The service's policy (application.rb) with one app host added to
+  # form-action. A browser that enforces form-action (Chromium) checks the whole
+  # redirect chain of a form submission, so a page whose form's POST ends in a
+  # redirect to an app's host names that host.
+  def allow_form_redirect_to(host)
+    policy = ActionDispatch::Response.default_headers.fetch("Content-Security-Policy")
+    response.set_header("Content-Security-Policy", policy.sub("form-action 'self'", "form-action 'self' https://#{host}"))
+  end
+
   def prevent_caching
     response.set_header("Cache-Control", "no-store")
   end
