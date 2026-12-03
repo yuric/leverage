@@ -310,12 +310,8 @@ struct SpotlightPresentationTests {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appending(path: "Sources/LeverageApp")
 
-    /// Folders another track owns, whose presenters report with
-    /// `setupSheetOpen` or sit on a task's page, where the spotlight is
-    /// already aside. Each is listed with the reason it may present directly.
+    /// Files that may present directly, each with the reason.
     private static let exempt: [String: String] = [
-        "Credentials/": "reports with setupSheetOpen; owned by the Credentials track",
-        "TaskPage/": "a task's page hides the spotlight (OB-34)",
         "Setup/Spotlight/SpotlightPresentation.swift": "the shared modifier itself",
     ]
 

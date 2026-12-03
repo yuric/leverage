@@ -91,6 +91,7 @@ final class AppModel {
         self.networkChanges = networkChanges
         self.sourceUpdate = sourceUpdate
         self.installer = installer ?? AppUpdateInstaller()
+        self.installer.setup = { [weak self] in self?.screens?.setup }
     }
 
     // MARK: launch
