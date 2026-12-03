@@ -170,6 +170,44 @@ and never put a live key in a test.
 To turn billing off, update the stack with `EnableBilling=false`. Stored
 subscription rows stay.
 
+Two more service stack parameters belong to billing, both empty by
+default:
+
+- `BillingPurchaseAccounts`, given to the web and worker tasks as
+  `BILLING_PURCHASE_ACCOUNTS`, says who may start a purchase: open or
+  reopen a Checkout (`POST /subscription/checkout`) or change the plan
+  from the app (`POST /subscription/plan`). Empty lets every account
+  purchase. `none` lets no account. A comma-separated list of account
+  UUIDs, the ids on the admin page, lets only those accounts. Any other
+  value lets no account, and the service logs one line saying so when it
+  starts. A refused request answers 503 with
+  `{"error": "Subscriptions are not available right now.", "code":
+  "purchases_paused"}`, which the current Mac app shows as
+  "Subscriptions aren't available yet. Everything in Leverage keeps
+  working without one." The setting never stops the plan list, the
+  subscription read, receipts, the customer portal, Cancel subscription,
+  cancelling an open Checkout, the webhook, or anything on the admin page,
+  whose plan change is an operator action.
+- `StripePortalConfiguration`, given to the web task as
+  `STRIPE_PORTAL_CONFIGURATION`, names the customer portal configuration
+  (`bpc_…`) the portal opens with. Empty uses Stripe's default
+  configuration.
+
+### Pausing purchases
+
+To let only test accounts buy while the service runs on sandbox keys, or to
+stop new purchases at the live cutover while everything else keeps working,
+update the stack with `BillingPurchaseAccounts` set to the test accounts'
+UUIDs or to `none`, and wait for the web service to stabilize. Setting it
+back to empty lets everyone purchase again. `EnableBilling=false` is not a
+pause: it takes the Stripe secrets away, so the webhook answers 503 and the
+service stops recording payments, failures and cancellations, while Stripe
+goes on renewing every subscription. The gate does not cover Stripe's
+customer portal: if the portal configuration allows switching Prices, an
+existing subscriber can still change plans there, so point
+`StripePortalConfiguration` at a configuration without plan switching for
+as long as the pause must cover plan changes too.
+
 Deleting a hosted account is refused while Stripe would still bill the
 account's subscription. Otherwise it expires any open Checkout Session in
 Stripe (refusing, retryably, if that fails), the account's billing rows go

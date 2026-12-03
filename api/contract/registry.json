@@ -480,6 +480,7 @@
     {"operation_id": "reorder_credentials", "method": "POST", "path": "/v1/owner/credentials/order", "caller": "owner", "commands": ["reorder_credentials"], "tag": "owner"},
     {"operation_id": "install_tool", "method": "POST", "path": "/v1/owner/tools/{provider}/install", "caller": "owner", "commands": ["install_tool"], "tag": "owner"},
     {"operation_id": "get_helper_next", "method": "GET", "path": "/v1/helper/next", "caller": "helper", "commands": ["read"], "tag": "helper"},
+    {"operation_id": "list_helper_credentials", "method": "GET", "path": "/v1/helper/credentials", "caller": "helper", "commands": ["read"], "tag": "helper"},
     {"operation_id": "report_request_progress", "method": "POST", "path": "/v1/helper/requests/{id}/progress", "caller": "helper", "commands": ["report_request_progress"], "tag": "helper"},
     {"operation_id": "report_request_result", "method": "POST", "path": "/v1/helper/requests/{id}/result", "caller": "helper", "commands": ["report_request_result"], "tag": "helper"},
     {"operation_id": "issue_seat_token", "method": "POST", "path": "/v1/helper/requests/{id}/seat-token", "caller": "helper", "commands": ["issue_seat_token"], "tag": "helper"},

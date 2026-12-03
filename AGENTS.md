@@ -59,7 +59,8 @@ over HTTP or the bundled MCP server. General briefings carry build or
 review instructions as text, and the join instructions bound each job to
 its own material. Prompt agents report their model and effort to the
 roster. Remove ends the token. Connect and Change have Work on tasks,
-Deliver tasks and Create tasks. A Prompt agent with Create tasks can add
+Deliver tasks and Create tasks; with Work on tasks off a seat finishes
+what it holds and takes no new work. A Prompt agent with Create tasks can add
 a task with criteria, and the task log and Activity name the creating
 seat. Credentials lists both kinds of
 credential, with token Add, Refresh, Verify all,
@@ -69,7 +70,10 @@ row, where the ceiling can be changed, and is offered by Connect, Change
 and Handoff like a login; the app's call to set the ceiling waits for the
 server's operation. Needs you shows Token stopped working, with Verify
 and Remove. Confirmed local credential cleanup resumes when the
-helper starts. The Handoff tab supports reordering. Codex CLI 0.169.0 is
+helper starts. Then, before its first request, the helper deletes a
+saved token or settings folder it marked with its workspace that
+`GET /v1/helper/credentials` does not list, and deletes nothing when
+that list is empty or unread. The Handoff tab supports reordering. Codex CLI 0.169.0 is
 the only registered login usage reader. The five API token readers have
 stand-in coverage. The runner drives opencode 2 for an API token, with
 the prompt on standard input, the key in opencode's environment only,
@@ -99,7 +103,8 @@ Native Connect and Change use the shared catalog for model and supported
 effort choices.
 The Rules tab groups rules by checker and holds the workspace settings.
 The Settings window, opened from the Leverage menu (⌘ ,) or the account
-menu, sets the appearance: Same as this Mac, Light or Dark. An account
+menu, sets the appearance: Same as this Mac, Light or Dark, and shows the
+app's version. An account
 row at the foot of the side pane shows the signed-in owner's email and
 the subscription's plan, "No subscription" or "Card declined", and
 opens a menu headed by the plan and its price, with Subscription,
@@ -118,13 +123,21 @@ and a failed payment opens a Subscription item in Needs you that the app
 opens itself, whose buttons open Stripe's payment page and the
 Subscription page. The public build reaches the subscription service
 with the hosted session; other builds have none and show no
-subscription. Every workspace has an
+subscription. Each plan, and No subscription, sets a fixed list of
+features on the admin Settings page: Connect and Add token refuse at the
+plan's count of agents and API tokens, Chat, Analytics and Imaginarium
+show a locked panel when off, and the hosted apps count is the live apps
+limit ([plan features](docs/subscription/plan-features.md)). A build with
+no subscription service limits nothing. Every workspace has an
 Imaginarium project. The Imaginarium tab, below Handoff, loads the published prompt catalog from
 the local API. The first revision has 32 illustrated prompts. The owner can
 copy a prompt, send it to Ready or save it to Ideas in that project
 ([docs/imaginarium/PRD.md](docs/imaginarium/PRD.md)). A gallery task
 records its catalog entry and version (`task.created` version 3) and shows
-an Imaginarium badge on the board. A gallery task can carry a deploy
+an Imaginarium badge on the board. A task sent to Ready builds in
+`~/Leverage/Imaginarium/<task id>`, which the app makes. "Every task needs
+specific details" does not judge a gallery task whose prompt the owner has
+not edited. A gallery task can carry a deploy
 action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
 local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
@@ -185,7 +198,8 @@ research, and the following code and checks.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
   A verified admin can manage hosted accounts in the browser at `/admin`,
   including profiles, roles, subscriptions, the subscription plans and
-  the live apps per account setting, and open, make private, allow share for and take down apps
+  the Plan features grid, and open, make private, allow share for
+  and take down apps
   ([admin page](docs/admin/PRD.md#what-ships-first)).
   It also holds the subscription service (ADR 0023): the plans table,
   which the app reads from `GET /subscription/plans`, Stripe Checkout,
@@ -202,7 +216,8 @@ research, and the following code and checks.
   has never run on AWS;
 - `infra/hosted-apps/`: the CloudFormation templates, operator checks and
   the spike's checklist for [Hosted apps](infra/hosted-apps/README.md),
-  checked with cfn-lint and not yet deployed.
+  checked with cfn-lint and, in CI, by `test_templates.py` and
+  `test_check_guardrails.py`, and not yet deployed.
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,
   Needs you, the provider and harness descriptors, the interface schema and
@@ -228,7 +243,12 @@ research, and the following code and checks.
   current cases of both suites, Codex and Antigravity met the bar in
   Orchestrator and General mode, and Claude Code was not run, so it is
   recorded as not meeting it; results on the earlier cases are in each
-  suite's `history/`;
+  suite's `history/`. Each suite's `prompt-frame.txt` is the check or
+  approval prompt the runner renders with the case text as placeholders
+  (`LeverageRunner eval frame --suite <suite>`); each run records its hash
+  as `prompt_frame_sha256`, and a run made with another frame is stale and
+  counts as not meeting the bar until rerun (`EvalFrameTests`,
+  `scripts/check_evals.py`, `scripts/eval_rule.sh`);
 - `compose.yaml` (the API, the sweep, the daily backup and PostgreSQL in
   Docker containers on the owner's Mac, the one environment in
   [docs/DEPLOY.md](docs/DEPLOY.md)), `compose.test.yaml` (lets Docker pick
@@ -444,6 +464,8 @@ bash scripts/test_real_approval_check.sh             # the approval check agains
 node --test docs/subscription/preview/mock-billing.test.cjs  # the subscription preview's mock model
 node --test scripts/test_marketing_demo.mjs          # the marketing page and its demo (needs Node)
 node --test infra/hosted-apps/test_viewer_function.mjs  # the CloudFront viewer function, from service.yaml
+python3 -I infra/hosted-apps/test_templates.py       # what CloudFormation refuses in the Hosted apps templates
+python3 -I infra/hosted-apps/test_check_guardrails.py  # check-guardrails.sh against a stand-in aws
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
 bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
 python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs

@@ -11,7 +11,8 @@ struct SetupAssistantView: View {
         let model = box.model {
             SetupAssistantModel(
                 setup: context.setup, api: context.owner, helper: context.runtime.helper,
-                navigator: context.navigator)
+                navigator: context.navigator,
+                planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() })
         }
         SetupAssistantContent(model: model)
             .onDisappear { model.cancelSignIn() }

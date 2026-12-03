@@ -2,8 +2,28 @@
 
 ## Supported versions
 
-Leverage has not made a release yet. Once it does, this section will list
-which versions receive security fixes. Until then, fixes land on `main`.
+Only the newest public beta receives security fixes. To get a fix, update
+to it with **Update App** or the download on the
+[website](https://ageoflever.com/download/mac). Fixes also land on `main`.
+
+| Version | Status | Security fixes |
+| --- | --- | --- |
+| v0.1.0-beta.4 | Approved, newest | Yes |
+| v0.1.0-beta.3 | Approved, superseded | No: update to the newest beta |
+| v0.1.0-beta.2 and earlier | Withdrawn | No |
+
+"Approved" and "withdrawn" are the states in the
+[release status](docs/DEPLOY.md#release-status-and-rollback). The table
+is updated when a build is promoted or withdrawn.
+
+## Verifying a download
+
+The Mac disk image is signed with a Developer ID, notarized by Apple and
+stapled, so macOS Gatekeeper checks it on first launch. Each release
+publishes a `SHA256SUMS` file; compare it with `shasum -a 256` of the
+download. In-app updates are signed with Leverage's Sparkle key, which the
+app checks before installing. Releases do not yet carry provenance
+attestations or a software bill of materials.
 
 ## Reporting a vulnerability
 

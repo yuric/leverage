@@ -51,7 +51,7 @@ module Leverage
 
         role = seat.role
         operations = allowed_operations(seat)
-        permissions = Permissions.to_h(seat)
+        permissions = permissions(seat)
         models = ModelCatalog.reportable_models(seat.provider) unless seat.credential_id
         seat_name = seat.name.gsub(LEVERAGE_TOKEN_IN_TEXT, "[FILTERED]") if connection == "http"
         page = Page.new(role: role, seat_name: seat_name, address: address, operations: operations,
@@ -70,13 +70,26 @@ module Leverage
           # Submit reads Deliver alone, as the server does: with Work off
           # the seat still hands in the task it holds (UX-11a).
           when "submit_task" then seat.may_deliver
-          when "claim_next_review", "claim_next_job" then Permissions.works?(seat)
+          when "claim_next_review" then Permissions.works?(seat)
+          # With Work off the seat finishes the job it holds, which only
+          # this call gives it again; it is given no new one (owner,
+          # 2026-12-03).
+          when "claim_next_job" then Permissions.works?(seat) || Jobs.held(seat).present?
           # A seat the owner has turned off is refused the call (UX-13c).
           when "create_task" then seat.enabled && Permissions.creates?(seat)
           when "report_model" then seat.credential_id.nil?
           else true
           end
         end
+      end
+
+      # What the seat may do now (UX-10): the stored set, except that a
+      # seat the owner has turned off may not add a task (UX-13c), so it
+      # reads create false (owner, 2026-12-03). The roster keeps showing
+      # the stored set, which applies again when the seat is turned on.
+      def permissions(seat)
+        set = Permissions.to_h(seat)
+        seat.enabled ? set : set.merge("create" => false)
       end
 
       def http_calls(ids)

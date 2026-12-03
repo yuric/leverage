@@ -6,6 +6,7 @@
 # account service keeps working and the billing calls answer 503.
 module Billing
   PAYMENT_DUE_DAYS = 14
+  ACCOUNT_ID = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
 
   class NotConfigured < StandardError; end
 
@@ -30,6 +31,39 @@ module Billing
     def configured?
       keys_configured? && Plan.billable?
     end
+
+    # Whether the account may start a purchase: open or reopen a Checkout,
+    # or change the plan from the app. BILLING_PURCHASE_ACCOUNTS unset or
+    # empty lets every account, `none` lets none, and a comma-separated list
+    # of account UUIDs lets only those. Any other value lets none.
+    def purchase_allowed?(user)
+      allowed, = purchase_gate
+      allowed == :everyone || allowed.include?(user.id.to_s.downcase)
+    end
+
+    # Why BILLING_PURCHASE_ACCOUNTS is malformed, without its value; nil
+    # when it is well formed.
+    def purchase_gate_problem = purchase_gate.last
+
+    # Logs one line at start when the setting is malformed.
+    def log_purchase_gate(logger)
+      problem = purchase_gate_problem
+      logger.error("BILLING_PURCHASE_ACCOUNTS #{problem}, so no account may start a purchase") if problem
+    end
+
+    # [:everyone or the allowed ids, the problem or nil].
+    def purchase_gate
+      value = ENV["BILLING_PURCHASE_ACCOUNTS"].to_s.strip
+      return [:everyone, nil] if value.empty?
+      return [Set.new, nil] if value == "none"
+
+      ids = value.split(",", -1).map { |item| item.strip.downcase }
+      return [Set.new, "has an empty item"] if ids.any?(&:empty?)
+      return [Set.new, "has an item that is not an account UUID"] unless ids.all? { |id| ACCOUNT_ID.match?(id) }
+
+      [ids.to_set, nil]
+    end
+    private :purchase_gate
 
     # The Stripe environment follows the key: a live key is live mode, any
     # other (a sandbox or test key) is not.

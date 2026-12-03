@@ -21,8 +21,11 @@ class AccountDeletionsController < ApplicationController
       return problem("Confirm that you want to delete your Leverage account.")
     end
 
-    outcome = false
-    return unless throttle("sign-in/failures", 10) { outcome = User.delete_with_password(user_session, password) }
+    # The rate limit's counter lock covers the password check only: the
+    # deletion may wait on Stripe, and must not hold a lock meanwhile.
+    digest = false
+    return unless throttle("sign-in/failures", 10) { digest = User.confirm_password(user_session.user, password) }
+    outcome = digest && User.delete_confirmed(user_session, digest)
     return problem("Check your password.", :forbidden) unless outcome
     if outcome == :last_admin
       return refuse("You are the only admin. Make another account an admin before deleting yours.", "last_admin", :forbidden)

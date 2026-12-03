@@ -41,6 +41,15 @@ Parameters:
     Type: String
     Default: ''
     AllowedPattern: '(price_[A-Za-z0-9]+)?'
+  BillingPurchaseAccounts:
+    Type: String
+    Default: ''
+    Description: Who may start a purchase. Empty lets every account, none lets no account, a comma-separated list of account UUIDs lets only those (README, Billing).
+  StripePortalConfiguration:
+    Type: String
+    Default: ''
+    AllowedPattern: '(bpc_[A-Za-z0-9]+)?'
+    Description: The customer portal configuration the portal opens with. Empty uses Stripe's default configuration.
   HostingAdminUrl:
     Type: String
     Default: ''
@@ -220,6 +229,8 @@ Resources:
             - {Name: STRIPE_PRICE_STARTER, Value: !Ref StripePriceStarter}
             - {Name: STRIPE_PRICE_PLUS, Value: !Ref StripePricePlus}
             - {Name: STRIPE_PRICE_PRO, Value: !Ref StripePricePro}
+            - {Name: STRIPE_PORTAL_CONFIGURATION, Value: !Ref StripePortalConfiguration}
+            - {Name: BILLING_PURCHASE_ACCOUNTS, Value: !Ref BillingPurchaseAccounts}
             - {Name: HOSTING_ADMIN_URL, Value: !Ref HostingAdminUrl}
             - {Name: HOSTING_AWS_ACCOUNT_ID, Value: !Ref HostingAccountId}
             - {Name: HOSTING_APPS_DOMAIN, Value: !Ref HostingAppsDomain}
@@ -275,6 +286,7 @@ Resources:
             - {Name: ACCOUNTS_MAIL_TRANSPORT, Value: ses_v2}
             - {Name: ACCOUNTS_MAIL_FROM, Value: accounts@ageoflever.com}
             - {Name: HOSTING_ADMIN_URL, Value: !Ref HostingAdminUrl}
+            - {Name: BILLING_PURCHASE_ACCOUNTS, Value: !Ref BillingPurchaseAccounts}
           Secrets:
             - {Name: PGPASSWORD, ValueFrom: !ImportValue LeverageAccountsDBAppSecret}
             - {Name: SECRET_KEY_BASE, ValueFrom: !ImportValue LeverageAccountsRailsSecret}

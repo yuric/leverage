@@ -17,7 +17,8 @@ struct ConnectAgentSheet: View {
             ConnectAgentModel(
                 api: context.owner, copy: { Pasteboard.copySecret($0) }, onConnected: connected,
                 preferredLoginID: SetupChecklistHelp.preferredLoginID(context.setup),
-                preferredName: SetupChecklistHelp.preferredAgentName(context.setup), binding: binding)
+                preferredName: SetupChecklistHelp.preferredAgentName(context.setup), binding: binding,
+                planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() })
         }
         ConnectAgentForm(
             model: model,
@@ -25,7 +26,12 @@ struct ConnectAgentSheet: View {
                 model.finish()
                 finish()
             },
-            addLogin: addLogin
+            addLogin: addLogin,
+            seePlans: {
+                model.finish()
+                finish()
+                context.navigator.show(.subscription)
+            }
         )
         .onDisappear { model.finish() }
     }
@@ -36,6 +42,7 @@ struct ConnectAgentForm: View {
     @Bindable var model: ConnectAgentModel
     let cancel: () -> Void
     let addLogin: () -> Void
+    var seePlans: () -> Void = {}
     @State private var loginReadAttempt = 0
 
     var body: some View {
@@ -65,6 +72,16 @@ struct ConnectAgentForm: View {
                         Button(ShellCopy.tryAgain.text) { loginReadAttempt += 1 }
                             .buttonStyle(.link)
                     }
+                }
+                .padding(.top, 8)
+            }
+            if let line = model.planRefusal, model.phase == .editing {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: line)
+                        .font(.system(size: Tokens.FontSize.body, weight: .medium))
+                        .foregroundStyle(Tokens.Tone.wait.foreground)
+                    Button(SubscriptionCopy.seePlans.text, action: seePlans)
+                        .buttonStyle(.link)
                 }
                 .padding(.top, 8)
             }

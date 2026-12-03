@@ -28,7 +28,7 @@ class Plan < ApplicationRecord
   normalizes :stripe_price_id, with: ->(value) { value.to_s.strip.presence }
 
   validates :key, format: { with: KEY, message: "must start with a lowercase letter and use 2 to 31 lowercase letters, digits or underscores" },
-    uniqueness: true
+    uniqueness: true, exclusion: { in: %w[none], message: "is reserved for No subscription" }
   validates :name, presence: true, length: { maximum: 40 }
   validates :amount_cents, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 2_147_483_647 }
   validates :currency, format: { with: /\A[a-z]{3}\z/, message: "must be a three-letter ISO 4217 code" }
@@ -40,6 +40,8 @@ class Plan < ApplicationRecord
   validate :one_plan_stays_offered
 
   before_save :keep_former_price
+  # A new plan starts with the features of No subscription (FR-189).
+  after_create { PlanFeature.copy_defaults_to(key) }
 
   def self.human_attribute_name(attribute, options = {})
     NAMES[attribute.to_s] || super

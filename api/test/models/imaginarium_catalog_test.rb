@@ -144,6 +144,28 @@ class ImaginariumCatalogTest < ActiveSupport::TestCase
     assert ImaginariumCatalog.includes_entry?(1, "storybook-pet-portrait")
   end
 
+  # FR-038: what counts as the entry's own, unedited contract.
+  test "an unedited prompt is the entry's title, prompt with non-blank fill-ins, and Done when checks then a review" do
+    document = snapshot
+    document["entries"][0]["prompt"] = "Build a to-do app with a {look} look.\nKeep the {look} look everywhere."
+    ImaginariumCatalog.publish!(document)
+    criteria = [ { "text" => "It opens", "kind" => "build" }, { "text" => "It saves a task", "kind" => "build" },
+                 { "text" => "A second agent reviews the work", "kind" => "review" } ]
+    unedited = ->(details, title: "Pocket to-do", checks: criteria) do
+      ImaginariumCatalog.unedited_prompt?(2, "pocket-to-do", title: title, details: details, criteria: checks)
+    end
+
+    assert unedited.call("Build a to-do app with a chalk\nboard look.\nKeep the chalk\nboard look everywhere.")
+    refute unedited.call("Build a to-do app with a chalk look.\nKeep the paper look everywhere."), "one fill-in, two texts"
+    refute unedited.call("Build a to-do app with a   look.\nKeep the   look everywhere."), "a blank fill-in"
+    refute unedited.call("Build a to-do app with a paper look.\nKeep the paper look everywhere. Also purple.")
+    refute unedited.call("Build a to-do app with a paper look.\nKeep the paper look everywhere.", title: "To-do")
+    refute unedited.call("Build a to-do app with a paper look.\nKeep the paper look everywhere.", checks: criteria.reverse)
+    refute unedited.call("Build a to-do app with a paper look.\nKeep the paper look everywhere.", checks: criteria.last(1))
+    refute ImaginariumCatalog.unedited_prompt?(2, "no-such-entry", title: "Pocket to-do",
+      details: "Build a to-do app with a paper look.\nKeep the paper look everywhere.", criteria: criteria)
+  end
+
   private
 
   def assert_invalid(label)

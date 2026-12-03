@@ -41,6 +41,7 @@ the deployment's secret store.
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
 | `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only by the migration that creates the `plans` table, as the Price id of each of the three plans it creates. After it, an admin sets each plan's Price on the admin page's Plans. Not secret. |
 | `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. |
+| `BILLING_PURCHASE_ACCOUNTS` | Who may start a purchase (Checkout or a plan change from the app). Unset or empty: every account. `none`: no account. A comma-separated list of account UUIDs: only those. Any other value lets no account, with one log line at start. See [Purchase gate](#purchase-gate). |
 | `HOSTING_ADMIN_URL` | Web and worker. The hosting admin API's function URL, `https://<id>.lambda-url.us-east-1.on.aws`. Without it, hosted apps are off. |
 | `HOSTING_AWS_ACCOUNT_ID` | Web. The apps account whose roles call `/hosting/v1/`. Without it, no call is accepted. |
 | `HOSTING_ROLE_NAME`, `HOSTING_ROUTER_ROLE_NAME` | Web. The hosting service's calling roles. Default `leverage-hosting` and `leverage-hosting-router`. |
@@ -109,7 +110,7 @@ The profile change or account deletion still succeeds.
 | PATCH | `/admin/users/:id/unlock` | Restore access. |
 | GET | `/admin/users/:id/confirm_delete` | Open the email confirmation for Delete. |
 | DELETE | `/admin/users/:id` | Delete after checking the typed email and billing. |
-| GET, PATCH | `/admin/settings` | Read or save the live apps per account setting. |
+| GET, PATCH | `/admin/settings` | Read or save the Plan features grid (FR-190). |
 | GET | `/admin/apps` | Find an app by its address. |
 | GET | `/admin/apps/:app_id` | Read an app's owner and figures from the hosting service. |
 | POST | `/admin/apps/:app_id/make_private` | Turn Share off and end every gate cookie. |
@@ -138,7 +139,7 @@ the same nonce is refused.
 | Method | Route | Role | Use |
 | --- | --- | --- | --- |
 | POST | `/hosting/v1/sessions/check` | `leverage-hosting` | Whether a token is a live hosting token, and for which account; neither extends nor records its session. |
-| GET | `/hosting/v1/accounts/:account_id/live-apps-limit` | `leverage-hosting` | The live apps per account setting, default 1. |
+| GET | `/hosting/v1/accounts/:account_id/live-apps-limit` | `leverage-hosting` | The account's Hosted apps count from its plan features: 0 when off, 2147483647 when unlimited (FR-196). |
 | POST | `/hosting/v1/gate-codes/redeem` | `leverage-hosting-router` | Redeems a gate code once, for its host, within 30 seconds. |
 
 `account_id` is the hosted account ID the hosting service names accounts
@@ -313,6 +314,30 @@ Stripe. It handles `checkout.session.completed` and `.expired`,
 `invoice.payment_failed` and `customer.updated`. The mail worker prunes
 event ids after 30 days. A Stripe failure answers 502 to the app and 503 to
 Stripe, which delivers the event again.
+
+### Purchase gate
+
+`BILLING_PURCHASE_ACCOUNTS` decides who may start a purchase: open or reopen
+a Checkout with `POST /subscription/checkout`, or change the plan with
+`POST /subscription/plan`, including the request that names the plan already
+held. Unset or empty, every account may. `none` refuses every account. A
+comma-separated list of account UUIDs, spaces around the commas allowed,
+admits only those accounts. Any other value, an empty item or a malformed
+UUID included, refuses every account, and the service logs one line naming
+the problem, never the value, when it starts. A refused request answers 503
+with `{"error": "Subscriptions are not available right now.", "code":
+"purchases_paused"}`; the current Mac app reads a 503 from the service as
+"Subscriptions aren't available yet. Everything in Leverage keeps working
+without one." The gate is checked after billing itself, so with billing off
+the answer stays the plain 503 of billing off.
+
+The gate never stops `GET /subscription/plans`, `GET /subscription`,
+`GET /subscription/receipts`, `POST /subscription/portal`,
+`POST /subscription/cancel`, `DELETE /subscription/checkout`, the webhook,
+or the admin page, whose plan change is an operator action and is not
+gated. The customer portal is Stripe's page: if its configuration allows
+switching Prices, a subscriber can change plans there whatever the gate
+says.
 
 Browser and native sign-in, and wrong account deletion passwords, share an
 allowance of ten failed attempts per client IP address in 15 minutes. Registration, password reset and verification resend

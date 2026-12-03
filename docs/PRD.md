@@ -702,12 +702,12 @@ Besides what its role may change, a seat whose permissions include Create tasks 
 
 Every seat has three permissions, Work on tasks, Deliver tasks and Create tasks, all on for a new seat and for every seat connected before they existed. The owner turns any of them off in Connect or Change, for a seat the app runs and for one that connects on its own alike. The server enforces them, and the join instructions tell the agent which it has.
 
-- **Work on tasks** lets the seat claim tasks, reviews and jobs its role allows. With it off, review and job claims are refused `not_eligible`, `GET /v1/next` offers no review or job, and the seat does not count as a reviewer, a job-taker or an online orchestrator. It stops new work only: the work the seat holds goes on.
+- **Work on tasks** lets the seat claim tasks, reviews and jobs its role allows. With it off, review and job claims are refused `not_eligible`, `GET /v1/next` offers no review or job, and the seat does not count as a reviewer, a job-taker or an online orchestrator. It stops new work only: the seat finishes the work it holds. For the task it is building, its heartbeats, briefing acknowledgements, criteria, questions, access requests, cost reports and approved outward actions are accepted, it may give the task back, and it submits the task while Deliver tasks is on; a failed review or a return for rework of that task then goes to Ready. For a review it holds, its heartbeats and its verdict are accepted, and it may give the review back. For a job it holds, `claim_next_job` gives that job again but never a new one, and its result is accepted. A provisional claim that is waiting on its check when Work on tasks goes off is refused `invalid_state` when the check settles, and the task stays in Ready. The join instructions list `claim_next_job` for such a seat only while it holds a job.
 - **Deliver tasks** lets the seat submit a task for review. With it off, submit is refused `forbidden`. A seat is counted, offered and leased as a task's builder only with Work on tasks and Deliver tasks both on: without them it is offered no task, a failed review of its task or a return for rework goes to Ready, and escalation does not count it. Turning Deliver tasks off gives back the Working task the seat holds, with the release reason `deliver_turned_off`.
-- **Create tasks** lets the seat add a task with `POST /v1/tasks`. With it off, the call is refused `forbidden`. A disabled seat is refused `forbidden` too, whatever its permissions; a paused seat may still add a task.
+- **Create tasks** lets the seat add a task with `POST /v1/tasks`. With it off, the call is refused `forbidden`. A disabled seat is refused `forbidden` too, whatever its permissions, and its join answer reads Create tasks off; a paused seat may still add a task.
 - A lease for approved outward actions reads neither Work on tasks nor Deliver tasks, so turning either off never strands an approved action: it still waits for its builder, as Outward actions says.
 - An agent's Add task takes the title, details, criteria, project, priority, work reference, tags, existing label names and an optional New task mention, and no outward actions, minimum strength or budget cap. The task goes to the Backlog and its contract is completed in the same call, through `task.before_ready`, and its events name the seat as actor. While the seat holds a task, a review or a job, the new task goes into that work's project; a seat that holds nothing may name any project, or none. A New task request uses the project the owner chose for it, regardless of held work (FR-135). The seat that added the task does not take its checks at `task.before_ready` (see Who may check). A task whose check fails stays in the Backlog and opens a Needs you item; only the owner or a planner then completes its contract.
-- An agent's Add task is refused `add_task_limit` when the seat has added 20 tasks in the last 60 minutes, when the task of the seat's held work, or else of its latest claim, was itself added by a seat (except for an owner’s New task request), or when 50 tasks that agents added are open in the workspace, which also opens a Needs you item.
+- An agent's Add task is refused `add_task_limit` when the seat has added 20 tasks in the last 60 minutes, when the task of the seat's held work, or else of its latest task or review claim (a job claim does not count), was itself added by a seat (except for an owner’s New task request), or when 50 tasks that agents added are open in the workspace, which also opens a Needs you item.
 
 ### Behaviour every client can rely on
 
@@ -767,6 +767,7 @@ Leverage shares nothing with any other program on the Mac: no code, no usage rea
 - Each time the helper starts a seat the app runs, the server issues that seat a new token, stores only its hash and ends the previous one. The token reaches the run through the process environment. It is never put on a command line, written to a file, logged or stored in an event. Each run gets only its own token. A run on an API token gets the provider token once, on its standard input, and never through its environment; only the harness's key variable holds it (FR-069).
 - A credential that a seat uses, or that an open task, review or job records, cannot be removed. Open means a task that is not Done or Cancelled, a review with no verdict, or a job that is queued or claimed; an open hold or an open Needs you item that names the credential keeps it too. The exception is a token that stopped working (FR-065): a task waiting on it under `credential_signed_out`, that hold and its item do not keep it, so that Remove ends the wait.
 - An API token is never returned by any interface after it is saved, and it never reaches the server. The app never reads, copies or decrypts a provider's sign-in token.
+- At start-up, before it takes any request, the helper deletes a saved token or settings folder that the server does not list, so that one a Remove or a failed Add left behind does not stay on the Mac. It deletes only what it saved for the workspace the server answered for, and only when the server lists at least one credential: an empty list, or a list it could not read, deletes nothing. This is the owner's answer of 2026-12-03, "Yes, with guards".
 
 ### Adding a credential
 
@@ -932,13 +933,13 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
 - [ ] Two accounts of one provider show separate limits and both stay signed in, for Claude and Codex, and for Grok when two accounts are available.
 - [ ] A Codex account shows the same number of resets as the Codex tool reports for it.
 - [ ] A Claude account with a reset grant shows its count and kind. This needs an account that has one.
-- [ ] A saved token is not returned by any interface, appears only masked, and is never sent to the server.
+- [x] A saved token is not returned by any interface, appears only masked, and is never sent to the server.
 - [ ] No login, sign-in token, sign-in link, code or API token appears in any request to the server, any log, any event, any test fixture or any screenshot in the repository.
-- [ ] One account whose usage read times out shows "unavailable" while the others still show their figures.
-- [ ] When a run hits a limit, the next available credential in the order takes over, whatever its provider, and the log records the switch.
-- [ ] With every candidate limited, the task is held with `credential_limit` and resumes after the earliest candidate reset, or returns to Ready when the seat's lease ends first.
-- [ ] A login found signed out during a run hands off like a limit. With no candidate available, the task is held with `credential_signed_out` until a login is verified.
-- [ ] Removing a credential that a seat uses or that open work records is refused.
+- [x] One account whose usage read times out shows "unavailable" while the others still show their figures.
+- [x] When a run hits a limit, the next available credential in the order takes over, whatever its provider, and the log records the switch.
+- [x] With every candidate limited, the task is held with `credential_limit` and resumes after the earliest candidate reset, or returns to Ready when the seat's lease ends first.
+- [x] A login found signed out during a run hands off like a limit. With no candidate available, the task is held with `credential_signed_out` until a login is verified.
+- [x] Removing a credential that a seat uses or that open work records is refused.
 - [ ] Refreshing usage spends no reset and changes no sign-in.
 - [ ] The Handoff tab shows the fixed rules and the one order, and has no switch for any rule.
 
@@ -1005,30 +1006,30 @@ The owner chose how a token carries out a task: through a command-line harness t
 
 Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
 
-- [ ] The contract tests fail when a registry provider has no provider file, or when a provider file or a harness's accepted list names no registry provider. The generator refuses an unknown schema version, and `scripts/generate_swift_contract.py --check` fails when a generated file disagrees with the contract.
+- [x] The contract tests fail when a registry provider has no provider file, or when a provider file or a harness's accepted list names no registry provider. The generator refuses an unknown schema version, and `scripts/generate_swift_contract.py --check` fails when a generated file disagrees with the contract.
 - [ ] `scripts/check_provider_ids.py` fails on a provider name in Ruby under `api/lib/` or `api/app/` outside `Leverage::Providers`, and on `== .gemini`, `oneForTheMac` or a comparison with a provider case in Swift outside the allowed paths. Its self-test proves both. The two ways the server treats an unknown provider's group, and its two review questions, keep their answers. The golden traces are unchanged, and so is the app's Gemini copy.
 - [x] The tests of Sign in again, the handoff order and the single-login rule pass unchanged. A test descriptor for a token that carries out work is offered by Connect and still has no Sign in again.
-- [ ] The existing Gemini review tests pass, and a test harness that cannot review gets the same treatment with no code.
-- [ ] The database refuses a second Grok login. The migration that adds the single-login column reports a workspace with two such logins and stops. The restore drill passes.
+- [x] The existing Gemini review tests pass, and a test harness that cannot review gets the same treatment with no code.
+- [x] The database refuses a second Grok login. The migration that adds the single-login column reports a workspace with two such logins and stops. The restore drill passes.
 - [x] A stand-in end-to-end case: a token run gets a 401, the token's Needs you item opens with Verify and Remove, and Verify after the token is fixed closes the hold.
 - [x] The handoff, rule-check and restart end-to-end runs pass. A stand-in token run that meets a spend limit writes `credential.limit_reached` and `credential.switched`.
-- [ ] Each wire family has a reply file for each outcome and one for a bare 403. A test shows that `HTTPReplyRecord` cannot hold any other body bytes. The contract check refuses a limit rule that names no field.
-- [ ] `DetectorFixtureTests`, moved to the runner's tests, runs over every harness and every provider it accepts.
+- [x] Each wire family has a reply file for each outcome and one for a bare 403. A test shows that `HTTPReplyRecord` cannot hold any other body bytes. The contract check refuses a limit rule that names no field.
+- [x] `DetectorFixtureTests`, moved to the runner's tests, runs over every harness and every provider it accepts.
 - [x] A stand-in run finds the token in no argument, not in the runner's environment, in no file and no log line, and in no child environment except the command-line harness's key variable. No settings folder made for a run remains after the run or the next helper start. The secret scan passes.
-- [ ] `scripts/check_model_catalog.py` rejects a model with no evidence, no price or, where it is required, no tool support. The server refuses a model the snapshot does not list. `scripts/refresh_models.py` is run only by the maintainer, never in continuous integration.
+- [x] `scripts/check_model_catalog.py` rejects a model with no evidence, no price or, where it is required, no tool support. The server refuses a model the snapshot does not list. `scripts/refresh_models.py` is run only by the maintainer, never in continuous integration.
 - [x] While every token provider says it does not carry out work, no token is an available candidate.
 - [ ] The Candidates and Eligibility tests cover a harness that cannot act and one that cannot run commands.
 - [ ] Own loop: a stand-in model that reaches outside the work folder by a path or a symbolic link, or writes during a review, is refused. A loop past its turn cap ends as a failure. Connect does not offer a build on the loop.
 - [ ] The network scan in continuous integration finds no provider host.
 - [ ] The provider rule's tests cover both answers to the aggregator decision.
-- [ ] A test in continuous integration adds a made-up provider to a copy of the contract, regenerates, builds the runner on Linux, and runs the conformance suite and the chosen way of carrying out a token's work against the stand-in to an answer.
+- [x] A test in continuous integration adds a made-up provider to a copy of the contract, regenerates, builds the runner on Linux, and runs the conformance suite and the chosen way of carrying out a token's work against the stand-in to an answer.
 - [x] A stand-in token run reports spend before it ends. A run that crosses the task's cap is held with `budget`. A run on a model with no price never starts.
-- [ ] The generator and the contract tests refuse a base address whose host is off the allow-list, and a loopback host.
-- [ ] The helper's `ProviderHTTP` tests are moved first and pass unchanged. A test shows that a bundled runner refuses the loopback override.
+- [x] The generator and the contract tests refuse a base address whose host is off the allow-list, and a loopback host.
+- [x] The helper's `ProviderHTTP` tests are moved first and pass unchanged. A test shows that a bundled runner refuses the loopback override.
 - [ ] Own loop: a conformance test for each wire family carries a reasoning block byte for byte through a tool call.
 - [ ] `report_limit` from a run with no command-line tool carries the runner's version, the wire family and its reply revision, and the reply-file check knows each wire family's revision.
 - [x] An end-to-end case moves a seat on a Claude login, on a model the Claude API's catalog does not list, onto a Claude API token, and the run uses the token's model.
-- [ ] `scripts/check_contract_tables.py` fails on a row of the Credentials tables that names no provider or leaves one out. Its self-test proves it on a planted row.
+- [x] `scripts/check_contract_tables.py` fails on a row of the Credentials tables that names no provider or leaves one out. Its self-test proves it on a planted row.
 - [ ] `api/contract/providers/README.md` exists from the first pull request that creates `api/contract/providers/`. The made-up provider test adds its provider by the guide's data-only steps, so a step the test needs that the guide does not name is a defect. A pull request that changes a descriptor schema or adds a kind of harness updates the guide.
 
 ## Subscription
@@ -1051,6 +1052,7 @@ The Leverage server runs on the owner's Mac. Stripe needs a secret key and sends
 | ID | Requirement |
 | --- | --- |
 | FR-005 | The Settings window has a section, Appearance, with three choices, Same as this Mac, Light and Dark, each shown as a small picture of the window. The default follows the Mac's appearance. The choice applies at once, is kept on this Mac, and is the same after the app restarts. While the owner is signed in with a hosted Leverage account, a second section, Leverage account, offers Delete Account (FR-086). |
+| FR-198 | The Settings window shows the app's version below its sections, as "Version 0.1.0 (138)": the marketing version and, when the build number differs from it, the build number in brackets. A build without a version shows nothing. The owner can select the text and copy it. |
 | FR-006 | The left pane has no Settings tab. A tab called Rules holds the rules, the workspace settings and the Analytics section (FR-155), and later Skills and Roles (What the app shows in version 1). |
 
 ### Choosing a plan and paying: functional requirements
@@ -1092,6 +1094,25 @@ The Leverage server runs on the owner's Mac. Stripe needs a secret key and sends
 | FR-024 | The service is a new external service under rule AR-004, and how the app reaches it is a new ADR. Both are written before any of FR-007 to FR-020 is built. They are in [ADR 0023](adr/0023-the-subscription-service.md). |
 | FR-025 | The app's copy and the design mockup use the words of the Terms table: a provider's login row reads "Login", not "Subscription login"; Leverage's own Needs you items always say "subscription", so that they are not read as an agent's Pay action; and no screen calls Leverage's subscription an "account". |
 
+### Plan features: functional requirements
+
+Decided by the owner on 2026-12-02: plans differ in what they unlock, not
+only in support, and an owner with no subscription gets a set of features
+of its own. The features, their defaults, the plans' answer and how the
+app applies them are in [docs/subscription/plan-features.md](subscription/plan-features.md).
+
+| ID | Requirement |
+| --- | --- |
+| FR-189 | Each plan, and No subscription, has a setting for each feature of a fixed list: Agents, API tokens and Hosted apps, which are counted, and Chat and delegation, Analytics and Imaginarium, which are not. Each setting is on or off and, for a counted feature, has a whole number of at least 1 or no number, which means unlimited. The list is fixed in code. A new plan starts with the settings of No subscription. |
+| FR-190 | The admin Settings page shows the settings as one grid: a column for No subscription and for each plan in the Plans page's order, a row for each feature, and in each cell an On checkbox and, for a counted feature, its number. One Save applies the whole grid. A count that is not a whole number of at least 1 is refused, naming the cell, and nothing is saved. Every changed cell is recorded (FR-103). The change reaches the Mac apps and the hosting service with no deploy. |
+| FR-191 | `GET /subscription/plans` answers each plan's settings and No subscription's, and, for each, the lines that describe the features that are on, in the list's order, such as "Up to 8 agents", "1 hosted app" and "Analytics". The plan cards, the Subscription page and the admin Plans page show these lines before the plan's own lines (FR-007, FR-012). |
+| FR-192 | An owner whose subscription is active, payment due, or cancelled but not yet ended has the settings of its plan, retired plans included. Every other owner of a public build has those of No subscription. A build with no subscription service limits nothing. A public build that has not yet read the plans limits nothing until it has. |
+| FR-193 | Connect refuses a new agent when the agents in the roster that are not removed already reach the count, and Add token refuses a new API token when the API tokens reach theirs. Each refusal names the count and offers See plans, which opens the Subscription page. The app reads the plans and the subscription again just before it checks. |
+| FR-194 | A lower count never removes, pauses or stops an agent, a token, a running task or a live app. While the number is over the count, Agents or Credentials says "Over your plan's N" beside it. |
+| FR-195 | A feature that is not counted and is off is shown locked where it is: the Chat tab, the Analytics section of the Rules tab or the Imaginarium tab opens a panel that names the feature, says the plan does not include it, and offers See plans. Nothing the feature made is deleted, and it shows again when the feature is on. |
+| FR-196 | The hosting service's live apps limit for an account is the Hosted apps count of that account's settings: 0 when the feature is off, and the largest 32-bit integer when it is unlimited. It replaces the single live apps per account setting (FR-102). |
+| FR-197 | The app applies a change to the settings without a restart: it reads the plans and the subscription when it starts, when it becomes active, every five minutes while it runs and when the Subscription page opens. A feature turned on unlocks at the next read, and one turned off locks at the next read. |
+
 ### Acceptance criteria for Subscription
 
 - [ ] The row, the menu, the appearance settings, and the Rules tab work with no subscription service at all.
@@ -1101,7 +1122,7 @@ The Leverage server runs on the owner's Mac. Stripe needs a secret key and sends
 
 ### Build order for Subscription
 
-1. The words (FR-025), the Rules tab (FR-006) and Settings with Same as this Mac, Light and Dark (FR-005). The Settings window opens from the app menu (⌘ ,).
+1. The words (FR-025), the Rules tab (FR-006) and Settings with Same as this Mac, Light and Dark, and the app's version (FR-005, FR-198). The Settings window opens from the app menu (⌘ ,).
 2. The row and the menu with Sign out (FR-001 to FR-004). Until the
    service exists, the row has just the sign-in email and the menu header
    leaves out the plan and price. The Subscription entry is disabled
@@ -1134,7 +1155,7 @@ The Imaginarium is a gallery of ready-made prompts for pictures, websites, small
 | FR-035 | Edit prompt opens the text for editing. Done editing returns to preview. Edited text takes precedence over the fill-ins. Undo my edits returns to the current filled-in prompt. |
 | FR-036 | The Done when list shows the catalog's checks followed by "A second agent reviews the work". |
 | FR-037 | Copy prompt copies the displayed text and shows "Copied". It makes no server call and creates no task. |
-| FR-038 | Send to Ready runs Add task and then Complete contract with normal priority, the prompt's title, the displayed text as details, and the Done when checks as acceptance criteria. The sheet shows when a rule check is pending. If a check refuses the contract, the task stays in Backlog and the sheet shows the reason. |
+| FR-038 | Send to Ready runs Add task and then Complete contract with normal priority, the prompt's title, the displayed text as details, and the Done when checks as acceptance criteria. The sheet shows when a rule check is pending. If a check refuses the contract, the task stays in Backlog and the sheet shows the reason. The rule "Every task needs specific details" does not judge a gallery task while its title, details and acceptance criteria are its catalog entry's: the entry's title, its prompt with each fill-in given text that is not blank, and its Done when checks followed by the review. Its check is recorded as not applicable. An edit to any of them makes the rule judge the task as usual. Before Complete contract, the app makes a new folder for the task, `~/Leverage/Imaginarium/<task id>`, and sends it as the task's work reference. |
 | FR-039 | Save to Ideas runs Add task into Ideas and keeps the displayed prompt and all its criteria for later promotion. |
 | FR-040 | After the save, the sheet shows where the task went and offers See it on the board, filtered to its project, or Keep browsing. Retrying or pressing twice reuses the key for each command and creates one task. |
 | FR-041 | Each gallery task stores the catalog entry id and version and has an Imaginarium badge on the board. The event log records the entry id. The version and prompt text are stored on the task. |
@@ -1443,7 +1464,7 @@ actions it reads from the hosting service's admin API (FR-183).
 | FR-099 | Delete shows the account's email with a Copy button and deletes only when the admin types that email exactly. It deletes the account through the same routine as [FR-086](#hosted-workspace-access), so it is refused, with the same message, while Stripe would still bill the account. It also takes down the account's apps, through the teardown request of FR-185. |
 | FR-100 | The admin page refuses actions that would lock or delete the acting admin's own account or remove their admin role. The admin safeguard on owner self-deletion ([FR-086](#hosted-workspace-access)) refuses only the last verified, unlocked admin and returns `last_admin`. The web account page and Settings on the Mac both show "You are the only admin. Make another account an admin before deleting yours." and keep the owner signed in. |
 | FR-101 | Each account's sign-ins are counted, and its last sign-in time is kept, from the release that adds this page on. |
-| FR-102 | The Settings page holds one setting, live apps per account, default 1, the same for every account, free or paid. An admin changes it without a code deploy. |
+| FR-102 | The Settings page holds the plan features grid (FR-190), whose Hosted apps row sets the live apps limit of each plan and of No subscription (FR-196). An admin changes it without a code deploy. |
 | FR-103 | Every change an admin makes, and every admin open of an app, is recorded with the acting admin's and the account's IDs, the field and the time. A password or email is never recorded. Records keep no foreign key, so they outlive the deletion of either account; a setting change has no account. |
 
 ## Marketing website
@@ -1550,7 +1571,7 @@ One rule covers every word the owner reads: a word on an owner-facing screen tha
 | System health | One line on every screen: whether the timer sweep and the orchestrator are running, and whether the daily backup is late. |
 | Account menu | One row at the foot of the left pane, below the system health line, that opens Subscription, Settings and Sign out. See Subscription. |
 | Subscription | Choosing a plan, paying through Stripe, the plan, the payment method, receipts and cancelling. See Subscription. |
-| Settings | Appearance: Same as this Mac, Light or Dark. Open it from the Leverage menu or with Command-comma. The account menu also opens it. |
+| Settings | Appearance: Same as this Mac, Light or Dark, and the app's version below it. Open it from the Leverage menu or with Command-comma. The account menu also opens it. |
 | Credentials | Its own tab in the left pane. Logins and API tokens grouped by provider, each account's limits and available resets, Refresh and Verify all, and the Add credential pop-up. Add credential for logins arrives in the Core loop milestone; a row's limit sentence and Sign in again in the Handoff milestone; API tokens and the rest in the Credentials milestone. |
 | Handoff | Its own tab in the left pane. The handoff rules as plain sentences, with no switch, and the one order of accounts, which the owner can reorder. The tab and the default order arrive in the Handoff milestone, reordering in the Credentials milestone. |
 
@@ -1738,8 +1759,8 @@ This table records what the requirements above assume. A row that starts with "D
 | How the helper signs in to the server | With its own token, which the server stores as a hash. The Mac app issues a new token each time it starts the helper and passes it in the helper's process environment; it is never stored or shown. While the containers run on the Mac the transport is HTTP on its loopback address; HTTPS is required once they do not. Ending the token stops the helper's calls; runs keep their own seat tokens. | How the token reaches the Mac, the transport between the Mac and the server, and what stops when the token is ended. |
 | How a pasted token reaches the helper | Working assumption: the Mac app hands it to the helper over the helper's standard input, and the helper writes it to the macOS Keychain. It never passes through the server. It is built with API tokens in the Credentials milestone. The helper keeps a pasted token in memory until its check passes and writes the Keychain item only then. The same channel tells the helper to forget a removed credential: its Keychain item, or the settings folder the helper made for it. | Whether the Mac app writes the token into the macOS Keychain for the helper to read, or hands it to the helper on the Mac. |
 | Packaging | Development builds run locally. The first public Apple Silicon release ships a notarized disk image, its matching API image and shared Leverage sign-in. | See the [first public release requirements](first-public-release.md) for installation, identity, promotion and first-user acceptance. |
-| What each plan includes | Working assumption, chosen in the first orchestrated run on 2026-11-30, awaiting the owner: every plan includes the whole app, and the plans differ in support only. Starter has community support through GitHub, Plus private email support answered within three business days, and Pro private email support answered within one business day. The plan cards' wording is a placeholder for the owner ([ADR 0023](adr/0023-the-subscription-service.md)). | The plan cards (FR-007) and the Subscription page (FR-012). |
-| Using Leverage with no subscription | Working assumption, chosen in the first orchestrated run on 2026-11-30, awaiting the owner: the app works fully, the row says "No subscription", and nothing is limited. | Whether anything is limited without a subscription, and for how long. |
+| What each plan includes | Working assumption, chosen in the first orchestrated run on 2026-11-30, awaiting the owner: the plans differ in support, and, since the owner's decision of 2026-12-02, in the features they unlock (FR-189 to FR-197). Starter has community support through GitHub, Plus private email support answered within three business days, and Pro private email support answered within one business day. The plan cards' wording is a placeholder for the owner ([ADR 0023](adr/0023-the-subscription-service.md)). | The plan cards (FR-007) and the Subscription page (FR-012). |
+| Using Leverage with no subscription | Working assumption, chosen in the first orchestrated run on 2026-11-30, awaiting the owner: the row says "No subscription". Since the owner's decision of 2026-12-02 the app applies the features of No subscription ([FR-192](#plan-features-functional-requirements)). | Whether anything is limited without a subscription, and for how long. |
 | How long a failed payment may stay unpaid | Working assumption, chosen in the first orchestrated run on 2026-11-30, awaiting the owner: Stripe retries for 14 days, and the app shows that date (FR-017). At that date the subscription ends, and private support with it. Nothing in the app stops (FR-020). | What stops at that date. |
 | Changing plans in the middle of a month | Working assumption, chosen in the first orchestrated run on 2026-11-30, awaiting the owner: Stripe's default proration. The difference is added to, or credited on, the next invoice. | Change plan (FR-014). |
 | Support for subscribers | Working assumption, chosen in the first orchestrated run on 2026-11-30, awaiting the owner: [MAINTENANCE.md](../MAINTENANCE.md#what-to-expect) says that subscribers get the support of their plan, and that everyone else, as the MIT License says, is owed none. | A line in MAINTENANCE.md on what a subscriber's support is and how to reach it. |

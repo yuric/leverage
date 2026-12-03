@@ -31,6 +31,7 @@ enum CopyCatalogs {
         RulesCopy.self,
         AppearanceSettingsCopy.self,
         AccountSettingsCopy.self,
+        AppVersionCopy.self,
         DecidedCopy.self,
         ActivityCopy.self,
         ProjectsCopy.self,

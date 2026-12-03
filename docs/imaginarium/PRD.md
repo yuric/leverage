@@ -139,8 +139,9 @@ the build keeps the answers it made meanwhile, listed after each question.
 
 - **Where agents build.** An Imaginarium task needs a folder to work in.
   Decided: a new folder per task, `~/Leverage/Imaginarium/<task>`, set as
-  the task's work reference when it is sent. Today gallery tasks use the
-  app's ordinary per-task work folder.
+  the task's work reference when it is sent. Built: Send to Ready makes
+  `~/Leverage/Imaginarium/<task id>` and sends it as the work reference
+  (FR-038).
 - **Picture prompts with no image tool.** Decided: "Hold until one
   connects". The task waits in Blocked with a Needs you item until an
   agent with an image tool connects. Today Send to Ready is not refused,
@@ -154,5 +155,6 @@ the build keeps the answers it made meanwhile, listed after each question.
   deleted.
 - **The specific-details check.** Decided: "Skip unedited (Recommended)".
   Catalog prompts are written to pass it, so it does not run on a prompt
-  the owner has not edited. Today every Send to Ready runs the usual rule
-  checks, at a model-check cost.
+  the owner has not edited. Built: the rule records not applicable while a
+  gallery task's title, details and criteria are its entry's, with any
+  fill-ins (FR-038).

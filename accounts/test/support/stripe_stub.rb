@@ -21,14 +21,27 @@ module StripeStub
     { "STRIPE_SECRET_KEY" => secret_key, "STRIPE_WEBHOOK_SECRET" => webhook_secret }
   end
 
-  # Puts the three plans back as the migration made them, each on its
-  # made-up Price. A test that does not run in a transaction leaves them.
+  # Puts the three plans and their features back as the migration made
+  # them, each plan on its made-up Price. A test that does not run in a transaction leaves them.
   def self.seed_plans
     rows = PLANS.map do |plan|
       plan.merge(currency: "usd", interval: "month", includes: ["Everything in Leverage"], offered: true,
         stripe_price_id: PRICES.fetch(plan[:key]), former_stripe_price_ids: [])
     end
     Plan.upsert_all(rows, unique_by: :key)
+    seed_features
+  end
+
+  # The migration's feature rows for No subscription and the three plans.
+  def self.seed_features
+    now = Time.current
+    rows = PlanFeature::DEFAULTS.flat_map do |plan_key, features|
+      features.map do |feature, (enabled, count)|
+        { plan_key: plan_key, feature: feature, enabled: enabled, max_count: count, created_at: now, updated_at: now }
+      end
+    end
+    PlanFeature.delete_all
+    PlanFeature.insert_all(rows)
   end
 
   def self.included(base)

@@ -846,7 +846,8 @@ Where two inventories chose differently, the decision names the conflict.
   /v1/helper/seats/{id}/run-started`, `…/run-stopped`, `POST
   /v1/helper/credentials/{id}/limit-reached`, `…/signed-out`, `…/readings`,
   and `POST /v1/helper/requests/{id}/seat-token`; bearer helper token;
-  `Idempotency-Key`. The seat's fresh token (L560, L585): when the helper
+  `Idempotency-Key`. Since the owner's answer of 2026-12-03 also the read
+  `GET /v1/helper/credentials`, which the helper makes once at start-up. The seat's fresh token (L560, L585): when the helper
   is about to start a seat for a `start_seat` request it calls
   `…/seat-token`, and the server, in one transaction, issues a new token,
   stores only its hash in `seats.token_hash` (which ends the previous
@@ -1556,6 +1557,16 @@ task. PRD places are named by their section.
   leaves held work going, and a follow-up task belongs to that work.
   Alternatives: Create tasks independent of Off; or refuse a paused seat
   too.
+- **UX-13d** The owner's answer of 2026-12-03, "Finish what it holds": a
+  seat with Work on tasks off, or turned off, claims no new work and adds
+  no task, but may finish a job or a review it holds. The join call lists
+  `claim_next_job` for a seat with Work off only while it holds a job,
+  since that call is how the seat reads the job again, and never gives
+  it a new one. A turned-off seat's join answer reads `create: false`,
+  as UX-13c refuses its `create_task`; the stored permission, which the
+  roster shows, is kept and applies again when the seat is turned on.
+  UX-13b, the job result of a turned-off seat, is unchanged
+  (IMPLEMENTATION.md question 34).
 - **UX-14** `[reading]` One new refusal, `add_task_limit` (agent calls,
   precedence 14, after `duplicate_name`; its `reason` names the limit):
   20 tasks added per seat in any rolling hour; no task from a task a seat

@@ -10,6 +10,9 @@ public final class FakeHelperAPI: HelperAPI, @unchecked Sendable {
         public var next: @Sendable (Int?) async throws -> HelperNext = { _ in
             throw FakeAPIError.notScripted(.getHelperNext)
         }
+        public var listCredentials: @Sendable () async throws -> HelperCredentialList = {
+            throw FakeAPIError.notScripted(.listHelperCredentials)
+        }
         public var reportRequestProgress: @Sendable (UUID, HelperCheckProgress, IdempotencyKey) async throws
             -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.reportRequestProgress) }
         public var reportRequestResult: @Sendable (UUID, HelperRequestResult, IdempotencyKey) async throws
@@ -67,6 +70,10 @@ public final class FakeHelperAPI: HelperAPI, @unchecked Sendable {
 
     public func next(wait: Int?) async throws -> HelperNext {
         try await record(.getHelperNext).next(wait)
+    }
+
+    public func listCredentials() async throws -> HelperCredentialList {
+        try await record(.listHelperCredentials).listCredentials()
     }
 
     public func reportRequestProgress(requestID: UUID, _ progress: HelperCheckProgress, key: IdempotencyKey)

@@ -35,6 +35,18 @@ module Billing
         end
       end
 
+      # Expires the owner's open session for account deletion, holding no
+      # lock while Stripe answers. The deletion then checks, under its
+      # locks, that no session is open and no subscription would be billed.
+      # A completion that wins the race is recorded, subscription first.
+      def close(user)
+        attempt = CheckoutAttempt.open_for(user)
+        return unless attempt
+
+        settle(attempt)
+        expire(attempt) if attempt.status == "open"
+      end
+
       private
 
       def create(user, plan)
@@ -64,13 +76,15 @@ module Billing
       end
 
       # Reads the attempt's session from Stripe and records a completion or
-      # an expiry the webhook has not delivered yet.
+      # an expiry the webhook has not delivered yet. A completion records
+      # its subscription before the attempt, so a Stripe failure between
+      # the two leaves the attempt open even outside a transaction.
       def settle(attempt)
         session = Billing.client.v1.checkout.sessions.retrieve(attempt.stripe_session_id)
         case session.status
         when "complete"
-          attempt.update!(status: "complete")
           Billing::Sync.subscription!(session.subscription.is_a?(String) ? session.subscription : session.subscription.id) if session.subscription
+          attempt.update!(status: "complete")
         when "expired"
           attempt.update!(status: "expired")
         end

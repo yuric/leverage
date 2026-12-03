@@ -12,7 +12,9 @@ struct AddCredentialSheet: View {
 
     var body: some View {
         let model = box.model {
-            AddCredentialModel(api: context.owner, onAdded: finish, helper: context.runtime.helper)
+            AddCredentialModel(
+                api: context.owner, onAdded: finish, helper: context.runtime.helper,
+                planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() })
         }
         AddCredentialForm(
             model: model,
@@ -20,7 +22,12 @@ struct AddCredentialSheet: View {
                 model.cancel()
                 finish()
             },
-            providerHint: SetupChecklistHelp.addCredentialHint(context.setup)
+            providerHint: SetupChecklistHelp.addCredentialHint(context.setup),
+            seePlans: {
+                model.cancel()
+                finish()
+                context.navigator.show(.subscription)
+            }
         )
         .task { await model.load() }
         .onDisappear { model.cancel() }
@@ -33,6 +40,8 @@ struct AddCredentialForm: View {
     let cancel: () -> Void
     /// Setup's line above the providers, asking for a different provider; nil without setup.
     var providerHint: String?
+    /// Closes the pop-up and opens the Subscription page (FR-193).
+    var seePlans: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -42,6 +51,15 @@ struct AddCredentialForm: View {
             case .pickProvider: pickStep
             case .nameIt: nameStep
             case .checking, .done: checkStep
+            }
+            if let line = model.planRefusal {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: line)
+                        .font(.system(size: Tokens.FontSize.small, weight: .medium))
+                        .foregroundStyle(Tokens.Tone.wait.foreground)
+                    Button(SubscriptionCopy.seePlans.text, action: seePlans)
+                        .buttonStyle(.link)
+                }
             }
             Spacer(minLength: 0)
             actions
