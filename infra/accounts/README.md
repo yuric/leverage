@@ -35,6 +35,12 @@ installation, inspect replacements before updating any stateful resource.
    `linux/arm64` from the reviewed commit, label it with the Git revision, and
    tag it with the full commit SHA. Push to the dedicated ECR repository.
    Record its immutable digest. Inspect scan findings for the ARM64 manifest.
+   The Dockerfile upgrades libc, zstd and shadow's `login.defs` and `passwd`
+   to Debian's security versions; the pinned Ruby base digest was already the
+   newest for its tag on 2026-12-03. Findings in `util-linux` (`mount`,
+   `login` and the libraries it ships), `shadow` (CVE-2024-56433) and `dpkg`
+   remain: Debian's security tracker lists them as unfixed for Debian 13, so a
+   rebuild cannot remove them. Recheck after each Debian update.
 4. Confirm the two private CIDRs and existing public subnet IDs in the templates
    are available in the designated VPC. Create the data stack with
    `PostgresVersion` set to a supported 17.x minor release orderable for
