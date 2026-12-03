@@ -63,20 +63,37 @@ struct FirstReleaseStartupRecoveryTests {
     }
 }
 
-/// Holds the first `POST /session` until the test lets it go, as a slow
-/// account service does, and answers every other account call at once.
-private final class SlowFirstSignIn: @unchecked Sendable {
+/// An account service that takes a request and never answers it, without
+/// holding the thread that loads every stand-in's requests.
+private final class NoReplyURLProtocol: URLProtocol {
+    static let started = Locked<[String]>([])
+
+    static func session() -> URLSession {
+        started.value = []
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [NoReplyURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { Self.started.update { $0.append(request.url?.path ?? "") } }
+    override func stopLoading() {}
+}
+
+/// The account service and the local API's grant redemption, shared by every
+/// launch of one test. The first `POST /session` waits until the test lets
+/// it go, as a slow account service does. Each `POST /workspace_grants`
+/// issues a grant of its own, and the local API accepts each grant once.
+private final class AccountServiceStandIn: @unchecked Sendable {
     let arrived = Locked(false)
     let signIns = Locked(0)
-    let grants = Locked(0)
+    let issued = Locked<[String]>([])
+    let redeemed = Locked<[String]>([])
     private let gate = DispatchSemaphore(value: 0)
     private let user: String
-    private let grant: String
 
-    init(user: String, grant: String) {
-        self.user = user
-        self.grant = grant
-    }
+    init(user: String) { self.user = user }
 
     func release() { gate.signal() }
 
@@ -93,42 +110,52 @@ private final class SlowFirstSignIn: @unchecked Sendable {
             }
             return .init(status: 201, json: #"{"token":"account-\#(attempt)","user":\#(user)}"#)
         case ("POST", "/workspace_grants"):
-            grants.update { $0 += 1 }
+            let grant = issued.update { grants -> String in
+                let grant = "lwg_" + String(repeating: "r", count: 41) + String(format: "%02d", grants.count + 1)
+                grants.append(grant)
+                return grant
+            }
             return .init(status: 201, json: #"{"grant":"\#(grant)"}"#)
         case ("GET", "/session"): return .init(status: 200, json: #"{"user":\#(user)}"#)
         default: return .init(status: 204, json: "")
         }
     }
+
+    /// The local API's hosted-session exchange: a grant issued here and not yet used.
+    func redeem(_ request: URLRequest, _: Data?) -> StubURLProtocol.Answer {
+        guard request.url?.path == "/v1/owner/hosted_session",
+              let grant = request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: ""),
+              let key = request.value(forHTTPHeaderField: "Idempotency-Key"),
+              issued.value.contains(grant), !redeemed.value.contains(grant)
+        else { return .init(status: 401, json: #"{"error":{"code":"unauthenticated","message":"Sign in"}}"#) }
+        redeemed.update { $0.append(grant) }
+        let outcome = ShellFixtures.sessionAnswer(key: key, command: .signIn, expiresAt: Date().addingTimeInterval(604_800))
+        return .init(status: 200, body: try! LeverageJSON.encoder().encode(outcome))
+    }
 }
 
 /// The window and quit lifecycle around a native sign-in. Closing the
 /// window keeps the app and its agents (PK-8), so a sign-in sent before the
-/// window closed may finish in the background by design; quitting stops the
-/// agents, so a sign-in still in flight when the owner quits must not start
-/// them, and the next launch must still reach the board.
+/// window closed may finish in the background by design. Quitting stops the
+/// agents: AppDelegate lets AppKit end the process as soon as
+/// `prepareToQuit()` returns, so a sign-in still waiting then either never
+/// hears back (the process is gone) or, if its reply comes first, must not
+/// start agents. Either way the next launch must reach the board.
 @MainActor
 @Suite("First release: a native sign-in interrupted by quitting", .serialized)
 final class FirstReleaseInterruptedSignInTests {
     private var scope = UUID()
     private let host = "first-release-sign-in.test"
     private let user = #"{"id":"0d3c6a52-71f4-4c4b-8f1e-5b8a1f0e9c27","email_address":"owner@example.invalid","email_verified":true}"#
-    nonisolated private static let grant = "lwg_" + String(repeating: "r", count: 43)
     private let accountStore = FakeSessionStore()
     private let localStore = FakeSessionStore()
     private let owner = FakeOwnerAPI()
     private var accountRequests: [StubURLProtocol.Recorded] { StubURLProtocol.requests(host: host, scope: scope) }
 
     /// One launch of the app over the same Keychain stand-ins, as a relaunch is.
-    private func launchModel(_ service: SlowFirstSignIn) -> (AppModel, FakeAppRuntime) {
-        let session = StubURLProtocol.session(host: host, scope: scope, respond: service.respond)
-        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
-            guard request.url?.path == "/v1/owner/hosted_session",
-                  request.value(forHTTPHeaderField: "Authorization") == "Bearer \(Self.grant)",
-                  let key = request.value(forHTTPHeaderField: "Idempotency-Key")
-            else { return .init(status: 401, json: "{}") }
-            let outcome = ShellFixtures.sessionAnswer(key: key, command: .signIn, expiresAt: Date().addingTimeInterval(604_800))
-            return .init(status: 200, body: try! LeverageJSON.encoder().encode(outcome))
-        }
+    private func launchModel(_ service: AccountServiceStandIn, accountSession: URLSession? = nil) -> (AppModel, FakeAppRuntime) {
+        let session = accountSession ?? StubURLProtocol.session(host: host, scope: scope, respond: service.respond)
+        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope, respond: service.redeem)
         let client = HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!)
         let account = HostedAccountAccess(client: client, sessions: accountStore, leases: localStore)
         let runtime = FakeAppRuntime(hostedAccount: account)
@@ -140,18 +167,63 @@ final class FirstReleaseInterruptedSignInTests {
         return (app, runtime)
     }
 
-    @Test("quitting while the sign-in waits on the account service starts no agents, and the next launch opens the board")
-    func quitDuringSignIn() async throws {
-        scope = UUID()
-        let service = SlowFirstSignIn(user: user, grant: Self.grant)
-        let (app, runtime) = launchModel(service)
+    /// Starts Sign in as the button does (an untracked task) and waits until
+    /// the account service holds it.
+    private func startHeldSignIn(_ app: AppModel, _ service: AccountServiceStandIn) async throws -> Task<Void, Never> {
         await app.launch()
         let form = try #require(app.signIn)
         form.email = ShellFixtures.madeUpEmail
         form.password = ShellFixtures.madeUpPassword
-        // As the Sign in button does: an untracked task.
         let submission = Task { await form.submit() }
         #expect(await ShellFixtures.eventually { service.arrived.value })
+        return submission
+    }
+
+    @Test("the process ending at quit leaves no usable credential, and a fresh sign-in on the next launch opens the board")
+    func processEndsDuringSignIn() async throws {
+        scope = UUID()
+        let service = AccountServiceStandIn(user: user)
+        service.release()
+        // This launch's account service never answers, as a process that ends first never hears back.
+        let (app, runtime) = launchModel(service, accountSession: NoReplyURLProtocol.session())
+        await app.launch()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        let abandoned = Task { await form.submit() }
+        #expect(await ShellFixtures.eventually { NoReplyURLProtocol.started.value == ["/session"] })
+        await app.prepareToQuit()
+        // AppKit ends the process here: the held reply never reaches this launch.
+        #expect(try accountStore.load() == nil)
+        #expect(try localStore.load() == nil)
+        #expect(runtime.fakeHelper.starts.value.isEmpty)
+
+        let (next, nextRuntime) = launchModel(service)
+        await next.launch()
+        #expect(next.phase == .signIn, "nothing from the interrupted attempt opens the workspace")
+        let retry = try #require(next.signIn)
+        retry.email = ShellFixtures.madeUpEmail
+        retry.password = ShellFixtures.madeUpPassword
+        await retry.submit()
+        #expect(next.phase == .ready)
+        #expect(next.offlineDeadline == nil)
+        // The only account session the service issued, to the second launch's sign-in.
+        #expect(service.signIns.value == 1)
+        #expect(try accountStore.load() == "account-1")
+        #expect(service.issued.value.count == 1)
+        #expect(service.redeemed.value == service.issued.value)
+        #expect(await ShellFixtures.eventually { nextRuntime.fakeHelper.starts.value.count == 1 })
+
+        // The abandoned task belonged to the ended process.
+        abandoned.cancel()
+    }
+
+    @Test("a reply that beats the quit starts no agents, and the next launch opens the board on a new grant")
+    func quitDuringSignIn() async throws {
+        scope = UUID()
+        let service = AccountServiceStandIn(user: user)
+        let (app, runtime) = launchModel(service)
+        let submission = try await startHeldSignIn(app, service)
 
         await app.prepareToQuit()
         service.release()
@@ -161,18 +233,20 @@ final class FirstReleaseInterruptedSignInTests {
 
         let (next, nextRuntime) = launchModel(service)
         await next.launch()
-        // The sign-in finished while quitting, so its account session was kept:
-        // the next launch validates it and opens the board without asking again.
+        // That sign-in finished, so its account session was kept: the next
+        // launch validates it and opens the board on a grant of its own.
         #expect(next.phase == .ready)
+        #expect(next.offlineDeadline == nil)
         #expect(service.signIns.value == 1)
+        #expect(service.issued.value.count == 2)
+        #expect(service.redeemed.value == service.issued.value, "the second grant was the one redeemed at relaunch")
         #expect(await ShellFixtures.eventually { nextRuntime.fakeHelper.starts.value.count == 1 })
-        #expect(service.grants.value == 2, "the next launch opens the workspace on a fresh grant")
     }
 
     @Test("leaving Create an account before sending it registers nothing, and signing in still opens the board")
     func registrationAbandonedThenSignIn() async throws {
         scope = UUID()
-        let service = SlowFirstSignIn(user: user, grant: Self.grant)
+        let service = AccountServiceStandIn(user: user)
         service.release()
         let (app, _) = launchModel(service)
         await app.launch()

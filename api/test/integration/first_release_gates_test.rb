@@ -59,28 +59,46 @@ class FirstReleaseGatesTest < ActionDispatch::IntegrationTest
     projects.sole.fetch("id")
   end
 
-  # The catalog's own Pocket to-do, as the gallery's Send to Ready sends it
-  # (ImaginariumTryModel): Add task in Backlog in the Imaginarium project,
-  # then Complete contract with the entry's Done when checks and the task's
-  # own folder, `~/Leverage/Imaginarium/<task id>`, as its work reference.
-  def pocket_entry
-    ImaginariumCatalog.find(1).document.fetch("entries").find { |candidate| candidate["id"] == "pocket-to-do" }
+  # The catalog as the Mac's gallery reads it, with the signed-in owner's
+  # bearer, and its Pocket to-do entry.
+  def served_pocket(token)
+    call("get_imaginarium_catalog", token: token)
+    assert_response :ok
+    assert_response_matches_contract
+    catalog = response.parsed_body
+    entry = catalog.fetch("entries").find { |candidate| candidate["id"] == "pocket-to-do" }
+    assert entry, "the catalog the owner sees offers no Pocket to-do"
+    [ catalog.fetch("version"), entry ]
   end
 
+  # A later revision that changes Pocket to-do, so that a send built from the
+  # retained first revision would not be the one the owner sees.
+  def publish_revised_pocket
+    revised = ImaginariumCatalog.latest.document.deep_dup
+    revised["version"] += 1
+    pocket = revised.fetch("entries").find { |entry| entry.fetch("id") == "pocket-to-do" }
+    pocket["title"] = "Pocket to-do, revised"
+    pocket["done_when"] = pocket.fetch("done_when") + [ "The list keeps its items after a reload" ]
+    ImaginariumCatalog.publish!(revised)
+    revised.fetch("version")
+  end
+
+  # Pocket to-do as the gallery's Send to Ready sends it (ImaginariumTryModel):
+  # Add task in Backlog in the Imaginarium project, then Complete contract
+  # with the entry's Done when checks and the task's own folder,
+  # `~/Leverage/Imaginarium/<task id>`, as its work reference.
   def pocket_details(entry)
     fills = entry.fetch("fills").to_h { |fill| [ fill.fetch("key"), fill.fetch("default") ] }
     entry.fetch("prompt").gsub(/\{(\w+)\}/) { fills.fetch(Regexp.last_match(1)) }
   end
 
-  def pocket_add(project_id)
-    entry = pocket_entry
+  def pocket_add(project_id, version, entry)
     { "title" => entry.fetch("title"), "details" => pocket_details(entry), "project_id" => project_id,
       "priority" => "normal", "state" => "backlog",
-      "imaginarium" => { "entry_id" => "pocket-to-do", "catalog_version" => 1 } }
+      "imaginarium" => { "entry_id" => entry.fetch("id"), "catalog_version" => version } }
   end
 
-  def pocket_contract(task_id)
-    entry = pocket_entry
+  def pocket_contract(task_id, entry)
     criteria = entry.fetch("done_when").map { |text| { "text" => text, "kind" => "build" } } +
       [ { "text" => "A second agent reviews the work", "kind" => "review" } ]
     { "title" => entry.fetch("title"), "details" => pocket_details(entry), "criteria" => criteria, "actions" => [],
@@ -105,22 +123,25 @@ class FirstReleaseGatesTest < ActionDispatch::IntegrationTest
   end
 
   test "Pocket to-do sent to Ready is on the board once after a retried send, relaunch, sign-out and sign-in" do
+    published = publish_revised_pocket
     with_hosted do
       token = signed_in
       workspace_id = User.sole.workspace_id
       project_id = imaginarium_project_id(token)
+      version, entry = served_pocket(token)
+      assert_equal published, version, "the owner sees the latest published revision"
 
       # Send to Ready: Add task, retried with its key as after a lost reply, then Complete contract.
       add_key = SecureRandom.uuid
       2.times do
-        call("add_task", token: token, key: add_key, body: pocket_add(project_id))
+        call("add_task", token: token, key: add_key, body: pocket_add(project_id, version, entry))
         assert_response :ok
       end
       task_id = response.parsed_body.dig("result", "task_id")
       reference = "~/Leverage/Imaginarium/#{task_id}"
       complete_key = SecureRandom.uuid
       2.times do
-        call("complete_contract", token: token, key: complete_key, ids: { "id" => task_id }, body: pocket_contract(task_id))
+        call("complete_contract", token: token, key: complete_key, ids: { "id" => task_id }, body: pocket_contract(task_id, entry))
         assert_includes [ 200, 202 ], response.status, response.body
       end
       assert_equal [ [ task_id, "ready" ] ], pocket_cards(token).map { |card| card.fetch("task").values_at("id", "state") }
@@ -140,7 +161,9 @@ class FirstReleaseGatesTest < ActionDispatch::IntegrationTest
       refute_equal token, again
       assert_equal [ [ task_id, "ready" ] ], pocket_cards(again).map { |card| card.fetch("task").values_at("id", "state") }
       assert_equal reference, work_reference(again, task_id)
-      assert_equal project_id, Task.find(task_id).project_id
+      assert_equal [ project_id, "pocket-to-do", version, "Pocket to-do, revised" ],
+                   Task.find(task_id).attributes.values_at("project_id", "imaginarium_entry_id",
+                                                           "imaginarium_catalog_version", "title")
       assert_equal [ ID, workspace_id ], User.sole.values_at(:hosted_account_id, :workspace_id)
       assert_equal 1, Task.where(workspace_id: workspace_id).count
       assert_empty Leverage::Replay.diff(workspace_id)
