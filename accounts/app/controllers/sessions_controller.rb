@@ -1,9 +1,8 @@
 class SessionsController < ApplicationController
-  # A visit to a private app in the last 5 minutes (create, below) ends this
-  # form's POST in a redirect to the app's host, which form-action must allow.
+  # A visit to a private app (HostingGatesController) arrives as a signed
+  # gate parameter, which the form carries back.
   def new
-    gate = HostingGatesController.pending_visit(session[:gate])
-    allow_form_redirect_to(gate["host"]) if gate
+    @gate = params[:gate] if GateVisit.read(params[:gate])
   end
 
   def create
@@ -20,17 +19,29 @@ class SessionsController < ApplicationController
     if native_request?
       render json: { token: token, user: user.public_identity }, status: :created
     else
-      gate = HostingGatesController.pending_visit(session[:gate])
+      gate = GateVisit.read(params[:gate])
       current_session&.destroy!
       reset_session
       session[:credential] = token
-      # A visit to a private app in the last 5 minutes returns to the gate,
-      # which checks it again.
-      if gate
-        return redirect_to hosting_gate_path(params: { host: gate["host"], return: gate["return"] }), status: :see_other
-      end
+      # A visit to a private app in the last 5 minutes goes on to the gate,
+      # which checks it again. The page's form-action stays 'self' and a browser
+      # that enforces it checks every redirect of the POST, so the POST ends at
+      # this service's own continuation page.
+      return redirect_to session_continue_path(gate: params[:gate]), status: :see_other if gate
       redirect_to account_path, status: :see_other
     end
+  end
+
+  # GET /session/continue?gate=<visit>: the page that finishes the sign-in's
+  # form submission, then starts a new navigation to the gate (a refresh, with
+  # a link for a browser that does not follow it).
+  def continue
+    return redirect_to new_session_path unless current_session
+
+    gate = GateVisit.read(params[:gate])
+    return redirect_to account_path unless gate
+
+    @gate_path = hosting_gate_path(params: { host: gate["host"], return: gate["return"] })
   end
 
   def show
