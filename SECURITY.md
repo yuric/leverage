@@ -22,8 +22,9 @@ The Mac disk image is signed with a Developer ID, notarized by Apple and
 stapled, so macOS Gatekeeper checks it on first launch. Each release
 publishes a `SHA256SUMS` file; compare it with `shasum -a 256` of the
 download. In-app updates are signed with Leverage's Sparkle key, which the
-app checks before installing. Releases do not yet carry provenance
-attestations or a software bill of materials.
+app checks before installing. The release build writes a software bill of
+materials of the pinned dependencies, but does not yet publish it with the
+release, and releases do not yet carry provenance attestations.
 
 ## Reporting a vulnerability
 

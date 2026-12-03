@@ -4,6 +4,8 @@
 # Set LEVERAGE_SIGNING_IDENTITY to a Developer ID Application identity.
 # Set LEVERAGE_NOTARY_PROFILE for notarization and stapling.
 # Use --local-candidate to produce a signed, explicitly unnotarized disk image.
+# Beside the disk image it writes <artifact>.cdx.json, a CycloneDX SBOM of the
+# pinned dependencies (scripts/make_sbom.py), and prints its SHA-256.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
@@ -78,3 +80,5 @@ fi
 mv -f "$dmg" "$root/dist/$artifact.dmg"
 echo "LeverageBuildID $(plutil -extract LeverageBuildID raw -o - "$app/Contents/Info.plist")"
 shasum -a 256 "$root/dist/$artifact.dmg"
+python3 -I "$root/scripts/make_sbom.py" --version "$version" --commit "$(git -C "$root" rev-parse HEAD)" \
+  --output "$root/dist/$artifact.cdx.json"

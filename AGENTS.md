@@ -501,6 +501,7 @@ python3 -I scripts/test_mac_release_channel.py       # the release channel and t
 python3 -I scripts/test_source_revision.py           # mainline source revision and legacy builds
 python3 -I scripts/test_sparkle_appcast.py           # appcast contract and atomic signing
 python3 -I scripts/test_deploy_mac_beta.py           # signing, retry and promotion against stand-ins
+python3 -I scripts/test_make_sbom.py                 # the release SBOM from the pinned files, byte for byte
 node --test scripts/test_beta_download.mjs           # the website's Download buttons follow those catalogs
 ```
 

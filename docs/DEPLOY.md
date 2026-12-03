@@ -169,6 +169,14 @@ record the executable location and version.
 Keep [CAIO available for the release rehearsal](mac-release-rehearsal.md). Run the same command after
 resolving a failed prerequisite.
 
+`scripts/build_mac_release.sh` also writes a CycloneDX SBOM beside the
+disk image, `<artifact>.cdx.json`, from `scripts/make_sbom.py`. It lists
+the gems in the three `Gemfile.lock` files with their checksums, the
+container images named by digest, and the pinned Sparkle revision, and
+prints its SHA-256 after the disk image's. The SBOM is not yet a release
+asset, and it omits what a build pulls in without a pin. Build provenance
+attestation is not done.
+
 ### Release status and rollback
 
 The production channel owns the download at `/download/mac` and the
