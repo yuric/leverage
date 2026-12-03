@@ -124,11 +124,11 @@ class AdminAppCountsTest < Minitest::Test
   def test_an_account_not_counted_by_the_deadline_is_left_out
     @w.deploy!
     release = Queue.new
-    started = Queue.new
+    held = Queue.new
     original = @w.kv.method(:count)
     @w.kv.define_singleton_method(:count) do |table, **options|
       if options[:key]["gsi1pk"] == "ACCOUNT##{World::ACCOUNT}"
-        started << true
+        held << Thread.current
         release.pop
       end
       original.call(table, **options)
@@ -138,9 +138,30 @@ class AdminAppCountsTest < Minitest::Test
     # account would wait behind it and be left out too.
     status, body = counts([World::ACCOUNT, World::OTHER_ACCOUNT], api: api)
     assert_equal [200, { World::OTHER_ACCOUNT => 0 }], [status, body["live_apps"]]
-    assert_equal 1, started.size, "the held account's count was asked for, and is still held"
+    assert_equal 1, held.size, "the held account's count was asked for"
+    # Nothing outlives the call: the held count's worker has been stopped,
+    # so its result can never arrive, and the miss is logged.
+    worker = held.pop
+    refute worker.alive?, "the held count's worker is stopped at the deadline"
+    assert_includes @w.lines, { "event" => "live_count_late", "account_id" => World::ACCOUNT }
+    refute(@w.lines.any? { |line| line["event"] == "live_count_late" && line["account_id"] == World::OTHER_ACCOUNT })
   ensure
     release&.push(true)
+  end
+
+  # A count that comes back after the deadline is not given, and is logged.
+  def test_a_count_that_comes_back_after_the_deadline_is_discarded
+    @w.deploy!
+    now = 100.0
+    original = @w.kv.method(:count)
+    @w.kv.define_singleton_method(:count) do |table, **options|
+      now += 5.0 # the request took past the deadline
+      original.call(table, **options)
+    end
+    api = Hosting::AdminApi.new(@w.deps, count_seconds: 2.0, clock: -> { now })
+    status, body = counts([World::ACCOUNT], api: api)
+    assert_equal [200, {}], [status, body["live_apps"]]
+    assert_includes @w.lines, { "event" => "live_count_late", "account_id" => World::ACCOUNT }
   end
 
   # An account whose count fails is left out; the others are answered.
@@ -223,18 +244,36 @@ class AdminAppCountsTest < Minitest::Test
     assert_nil kv.count(:records, **COUNT_ARGS, timeout: 2.0)
     assert_equal 1, queries(client).length
     assert_equal [0.5], timeouts
+
+    # Less than a hundredth of a second left: no request is started.
+    now = 0.0
+    client, kv, timeouts = dynamo(clock: -> { now += 0.996 })
+    client.stub_responses(:query, [{ count: 2, last_evaluated_key: { "pk" => "APP#x", "sk" => "APP" } }, { count: 1 }])
+    assert_nil kv.count(:records, **COUNT_ARGS, timeout: 2.0)
+    assert_equal 1, queries(client).length
+    assert_equal 1, timeouts.length
+    assert_in_delta 1.004, timeouts.first, 1e-9
   end
 
-  # The clients a count uses have their timeouts set to the time left and
-  # make one attempt, never the SDK's defaults.
+  # DynamoDB may end the last page with an empty key: the count is done.
+  def test_the_dynamo_adapter_takes_an_empty_last_key_as_the_end
+    client, kv, = dynamo
+    client.stub_responses(:query, [{ count: 2, last_evaluated_key: {} }, { count: 9 }])
+    assert_equal 2, kv.count(:records, **COUNT_ARGS, timeout: 2.0)
+    assert_equal 1, queries(client).length
+  end
+
+  # The clients a count uses have their timeouts set to the time left,
+  # rounded down, never up, and make one attempt, never the SDK's defaults.
   def test_the_timed_clients_are_bounded_and_do_not_retry
     factory = Hosting::AwsAdapters::Dynamo.timed_clients(region: "us-east-1", stub_responses: true)
     config = factory.call(0.734).config
-    assert_equal [0.7, 0.7, 0.7, 0, 1, "legacy"],
+    assert_equal [0.73, 0.73, 0.73, 0, 1, "legacy"],
                  [config.http_open_timeout, config.http_read_timeout, config.ssl_timeout, config.retry_limit, config.max_attempts,
                   config.retry_mode]
-    assert_same factory.call(0.75), factory.call(0.71)
-    assert_equal 0.1, factory.call(0.01).config.http_read_timeout
+    assert_same factory.call(0.735), factory.call(0.731)
+    assert_equal 0.01, factory.call(0.019).config.http_read_timeout
+    assert_raises(ArgumentError) { factory.call(0.009) }
   end
 
   private

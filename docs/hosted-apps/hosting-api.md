@@ -653,12 +653,16 @@ one request to the admin API. The hosting service counts each account when
 asked, with a DynamoDB `Query` of the records table's `by-account` index
 that returns only the number of the account's apps in state `live`, ten
 accounts at a time, all within two seconds of the call. Each request's
-connect and read timeouts are the time left, and a failed request is not
-tried again. The index is read eventually consistent, so a count can lag a
-deploy or a take-down by a moment, and each count is from its own moment,
-not one snapshot of all of them. An account not counted within the two
-seconds, or whose count failed, is left out of `live_apps`; the account
-service shows no count for it.
+connect and read timeouts are the time left, rounded down to a hundredth
+of a second, and a failed request is not tried again; a count still
+running at the two seconds is stopped, and one that comes back later is
+not given. The index is read eventually consistent, page by page, and an
+account's count is the sum of its pages, each read separately: a count can
+lag a deploy or a take-down by a moment, and when apps go live or are
+taken down while an account is being counted, its count may describe no
+single moment, nor do the counts of different accounts. An account not
+counted within the two seconds, or whose count failed, is left out of
+`live_apps`; the account service shows no count for it.
 
 An empty list, more than 100 IDs or an ID of any other shape: `400
 invalid_request`.

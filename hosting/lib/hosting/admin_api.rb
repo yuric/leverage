@@ -14,10 +14,12 @@ module Hosting
     COUNT_WORKERS = 10
     COUNT_SECONDS = 2.0
 
-    def initialize(deps, count_seconds: COUNT_SECONDS)
+    # clock: monotonic seconds, for the count's deadline.
+    def initialize(deps, count_seconds: COUNT_SECONDS, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
       @deps = deps
       @store = deps.store
       @count_seconds = count_seconds
+      @clock = clock
     end
 
     def call(request)
@@ -125,40 +127,52 @@ module Hosting
       Http.json(200, { "live_apps" => live_counts(ids) })
     end
 
+    # One deadline for the whole call: no count starts after it, a worker
+    # still counting at it is stopped, and a count that comes back after it
+    # is not given. Each miss is logged.
     def live_counts(ids)
-      deadline = monotonic + @count_seconds
+      deadline = @clock.call + @count_seconds
       pending = Queue.new
       ids.each { |account_id| pending << account_id }
       pending.close
       counts = {}
+      failed = []
       lock = Mutex.new
+      closed = false
       workers = Array.new([COUNT_WORKERS, ids.length].min) do
         Thread.new do
           Thread.current.report_on_exception = false
           while (account_id = pending.pop)
-            left = deadline - monotonic
+            left = deadline - @clock.call
             break unless left.positive?
 
             count = count_one(account_id, left)
-            lock.synchronize { counts[account_id] = count } unless count.nil?
+            on_time = @clock.call <= deadline
+            lock.synchronize do
+              if count == :failed then failed << account_id
+              elsif count && on_time && !closed then counts[account_id] = count
+              end
+            end
           end
         end
       end
-      # A worker still waiting at the deadline is not waited for: its
-      # request's own timeouts end it, and its count is not given.
-      workers.each { |worker| worker.join([deadline - monotonic, 0].max) }
-      lock.synchronize { counts.dup }
+      workers.each { |worker| worker.join([deadline - @clock.call, 0].max) }
+      lock.synchronize { closed = true }
+      workers.each(&:kill).each(&:join)
+      given, failed = lock.synchronize { [counts.dup, failed.dup] }
+      ids.each do |account_id|
+        next if given.key?(account_id) || failed.include?(account_id)
+
+        @deps.log.call({ "event" => "live_count_late", "account_id" => account_id })
+      end
+      given
     end
 
     def count_one(account_id, left)
       @store.live_app_count(account_id, timeout: left)
     rescue StandardError => e
       @deps.log.call({ "event" => "live_count_failed", "account_id" => account_id, "error" => e.class.name })
-      nil
-    end
-
-    def monotonic
-      Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      :failed
     end
 
     def awake?(figures)

@@ -6,13 +6,14 @@ module Hosting
     # The key-value adapter of Hosting::Store on DynamoDB, with the store's
     # condition language turned into condition expressions.
     class Dynamo
-      # A timed client's timeouts are whole tenths of a second, at least one,
-      # so that a few clients serve every call.
-      TIMEOUT_TENTHS = 10
+      # A timed client's timeouts are whole hundredths of a second, rounded
+      # down, never up; with less than one left no request is started.
+      TIMEOUT_STEPS = 100
+      SHORTEST_TIMEOUT = 1.0 / TIMEOUT_STEPS
 
       # Clients for reads with a deadline: connect, TLS and read timeouts of
-      # the time left, rounded down to a tenth of a second, and one attempt,
-      # so a call never outlasts its caller. One client per timeout, kept.
+      # the time left, rounded down to a hundredth of a second, and one
+      # attempt. One client per timeout, kept.
       def self.timed_clients(**options)
         clients = Hash.new do |hash, seconds|
           hash[seconds] = ::Aws::DynamoDB::Client.new(
@@ -20,7 +21,12 @@ module Hosting
                        retry_mode: "legacy", retry_limit: 0, max_attempts: 1
           )
         end
-        ->(seconds) { clients[[(seconds * TIMEOUT_TENTHS).floor, 1].max / TIMEOUT_TENTHS.to_f] }
+        lambda do |seconds|
+          steps = (seconds * TIMEOUT_STEPS).floor
+          raise ArgumentError, "less than #{SHORTEST_TIMEOUT} s left" if steps < 1
+
+          clients[steps / TIMEOUT_STEPS.to_f]
+        end
       end
 
       # timed_client: seconds -> a client whose timeouts are those seconds
@@ -95,8 +101,9 @@ module Hosting
 
       # The number of items of the index's key whose attributes equal the
       # given ones: a Query that returns only the count, page by page, each
-      # request on a timed client with the time left. nil when the time ran
-      # out before the last page.
+      # request on a timed client with the time left. nil when less than
+      # SHORTEST_TIMEOUT was left before the last page. A missing or empty
+      # last key ends the count.
       def count(table, index:, key:, equals:, timeout:)
         deadline = @clock.call + timeout
         key_attr, key_value = key.first
@@ -108,11 +115,11 @@ module Hosting
         total = 0
         loop do
           left = deadline - @clock.call
-          return nil unless left.positive?
+          return nil unless left >= SHORTEST_TIMEOUT
 
           page = @timed_client.call(left).query(params)
           total += page.count
-          return total unless page.last_evaluated_key
+          return total if page.last_evaluated_key.nil? || page.last_evaluated_key.empty?
 
           params = params.merge(exclusive_start_key: page.last_evaluated_key)
         end

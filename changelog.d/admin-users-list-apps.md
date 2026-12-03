@@ -10,3 +10,7 @@
 - Open on an account's apps, on the profile and under a users list row, goes
   through the account service's confirmation, so every admin open of an app
   from there is recorded (FR-103), shared apps and repeat opens included.
+- An admin open is recorded with the app's owner as the hosting service
+  names it, also when the owner's account was deleted after the
+  confirmation was shown, and the confirmation page lets its form go on to
+  the app's host.
