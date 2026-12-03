@@ -4,8 +4,13 @@
     <h1>Plans</h1>
     <p class="account-count">The Mac shows the offered plans in this order.</p>
   </div>
-  <%= link_to "New plan", new_admin_plan_path, class: "button-primary" %>
+  <div class="form-actions">
+    <%= link_to "Edit plan features", admin_settings_path(anchor: "plan-features-title"), class: "button" %>
+    <%= link_to "New plan", new_admin_plan_path, class: "button-primary" %>
+  </div>
 </div>
+
+<%= render "preview", plans: @plans.select(&:offered?), feature_lines: @feature_lines %>
 
 <table class="users-table plans-table" aria-label="Plans" role="table">
   <thead role="rowgroup">
@@ -20,7 +25,7 @@
     </tr>
   </thead>
   <tbody role="rowgroup">
-    <% @plans.each do |plan| %>
+    <% @plans.each_with_index do |plan, index| %>
       <tr class="<%= "locked-row" unless plan.offered %>" role="row">
         <td class="account-name" role="cell"><%= plan.name %></td>
         <td role="cell"><code><%= plan.key %></code></td>
@@ -34,7 +39,20 @@
         </td>
         <td role="cell"><%= plan.offered ? "Offered" : "Retired" %></td>
         <td class="tabular" role="cell"><%= number_with_delimiter(@subscribers.fetch(plan.key, 0)) %></td>
-        <td role="cell"><%= link_to "Edit", edit_admin_plan_path(plan), class: "button", aria: { label: "Edit #{plan.name}" } %></td>
+        <td class="actions-cell" role="cell">
+          <div class="account-actions">
+            <%= link_to "Edit", edit_admin_plan_path(plan), class: "button", aria: { label: "Edit #{plan.name}" } %>
+            <% { "up" => (index.positive? ? @plans[index - 1] : nil), "down" => @plans[index + 1] }.each do |direction, neighbor| %>
+              <% label = "Move #{direction} for #{plan.name} (#{plan.key})" %>
+              <% if neighbor %>
+                <%= button_to "Move #{direction}", move_admin_plan_path(plan), params: { direction: direction, neighbor_key: neighbor.key },
+                  class: "button", aria: { label: label } %>
+              <% else %>
+                <%= button_tag "Move #{direction}", type: :button, class: "button", disabled: true, aria: { label: label } %>
+              <% end %>
+            <% end %>
+          </div>
+        </td>
       </tr>
     <% end %>
   </tbody>

@@ -9,14 +9,21 @@ import Testing
 @Suite("Imaginarium Try it")
 struct ImaginariumTryModelTests {
     private let project = UUID()
+    /// The home folder the model makes gallery task folders in.
+    private let home: TemporaryFolder
+    private let taskID = UUID()
+
+    init() throws {
+        home = try TemporaryFolder(prefix: "leverage-imaginarium-home")
+    }
 
     private func makeModel(_ owner: FakeOwnerAPI = FakeOwnerAPI()) -> ImaginariumTryModel {
-        ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 7, api: owner)
+        ImaginariumTryModel(entry: ImaginariumFixtures.app, catalogVersion: 7, api: owner, home: home.url)
     }
 
     private func owner() -> FakeOwnerAPI {
         let api = FakeOwnerAPI()
-        let id = UUID()
+        let id = taskID
         api.script {
             $0.addTask = { _, key in .completed(TaskCreatedResult(taskID: id), key: key.value, command: .addTask) }
             $0.completeContract = { _, _, key in .completed(nil, key: key.value, command: .completeContract) }
@@ -95,6 +102,47 @@ struct ImaginariumTryModelTests {
         #expect(first == (try api.call(at: 2)))
         #expect(first.body?["criteria"] == FakeCall.json(model.criteria))
         #expect((try api.call(at: 0)).body?["criteria"] == nil)
+        #expect(model.state == .saved(.ready, reason: nil))
+    }
+
+    /// The owner's answer of 2026-12-03 (FR-038): each gallery task sent to
+    /// Ready builds in a new folder of its own, `~/Leverage/Imaginarium/<task>`.
+    @Test("Send to Ready makes the task's own folder and sends it as the work reference (FR-038)")
+    func readyBuildsInItsOwnImaginariumFolder() async throws {
+        let api = owner()
+        let model = makeModel(api)
+        await model.submit(.ready, projectID: project)
+
+        let reference = "~/Leverage/Imaginarium/\(taskID.uuidString.lowercased())"
+        #expect((try api.call(at: 1)).body?["work_reference"] == .string(reference))
+        #expect((try api.call(at: 0)).body?["work_reference"] == nil)
+        var isFolder: ObjCBool = false
+        let folder = home.url.appendingPathComponent(String(reference.dropFirst(2)))
+        #expect(FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder) && isFolder.boolValue)
+        #expect(model.state == .saved(.ready, reason: nil))
+    }
+
+    @Test("Save to Ideas makes no folder and sets no work reference")
+    func ideasMakesNoFolder() async throws {
+        let api = owner()
+        await makeModel(api).submit(.ideas, projectID: project)
+        #expect((try api.call(at: 0)).body?["work_reference"] == nil)
+        #expect(!FileManager.default.fileExists(atPath: home.url.appendingPathComponent("Leverage").path))
+    }
+
+    @Test("a folder that cannot be made stops Send to Ready before Complete contract, and Try again sends it")
+    func folderThatCannotBeMadeFailsTheSend() async throws {
+        let api = owner()
+        let blocker = home.url.appendingPathComponent("Leverage")
+        try Data().write(to: blocker)
+        let model = makeModel(api)
+        await model.submit(.ready, projectID: project)
+        #expect(api.calls.map(\.operation) == [.addTask])
+        #expect(model.state == .failed(ImaginariumCopy.folderUnavailable.text))
+
+        try FileManager.default.removeItem(at: blocker)
+        await model.retry()
+        #expect(api.calls.map(\.operation) == [.addTask, .completeContract, .getTask])
         #expect(model.state == .saved(.ready, reason: nil))
     }
 

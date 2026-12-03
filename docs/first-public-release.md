@@ -15,21 +15,21 @@ its own release gate.
 
 ### TODO before opening public signup
 
-These checks gate merging the change that exposes public signup, since a
-successful main build can automatically publish it. Check the hosted
-signup URL serves a form that posts email and password to the registration
-route before merging. The first-user invitation remains a separate gate
-below.
+A successful main build can publish the signup links. The hosted form,
+mail delivery and operator details are checked separately from the
+first-user invitation.
 
-- [ ] Deploy the hosted registration route at
-  `https://accounts.ageoflever.com/signup`. Verify it serves the form over
-  HTTPS and throttles repeated signup attempts.
-- [ ] Verify production verification mail reaches an ordinary external address.
-- [ ] Confirm the hosted-service operator and a monitored private Leverage
-  contact for support and privacy requests. Test receipt and reply without
-  requiring a GitHub account. Approve the [Privacy](../marketing-page/privacy.html)
-  and [Terms](../marketing-page/terms.html) pages and verify both links from
-  the production signup form.
+- [x] The hosted HTTPS signup form collects email and password at the
+  registration route. The account-service suite exercises its throttle.
+- [x] A real verification message reached an external inbox and the
+  recipient verified the test account on CAIO.
+- [x] The owner approved the [Privacy](../marketing-page/privacy.html) and
+  [Terms](../marketing-page/terms.html) text on 2026-12-03 (UTC),
+  effective 2 December 2026. Both links are on the production signup form.
+- [ ] Confirm the live links serve those approved pages with the operator
+  and published contact.
+- [ ] Confirm the private support and privacy mailbox receives requests
+  and can reply without requiring a GitHub account.
 
 ### TODO before inviting a first public user
 

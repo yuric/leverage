@@ -134,9 +134,10 @@ the local API. The first revision has 32 illustrated prompts. The owner can
 copy a prompt, send it to Ready or save it to Ideas in that project
 ([docs/imaginarium/PRD.md](docs/imaginarium/PRD.md)). A gallery task
 records its catalog entry and version (`task.created` version 3) and shows
-an Imaginarium badge on the board. "Every task needs specific details"
-does not judge a gallery task whose prompt the owner has not edited. A
-gallery task can carry a deploy
+an Imaginarium badge on the board. A task sent to Ready builds in
+`~/Leverage/Imaginarium/<task id>`, which the app makes. "Every task needs
+specific details" does not judge a gallery task whose prompt the owner has
+not edited. A gallery task can carry a deploy
 action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
 local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
@@ -196,8 +197,8 @@ research, and the following code and checks.
   the workspace on disk, locked.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
   A verified admin can manage hosted accounts in the browser at `/admin`,
-  including profiles, roles, subscriptions, the subscription plans and
-  the Plan features grid, and open, make private, allow share for
+  including profiles, roles, subscriptions, the [plan catalog](docs/admin/plan-catalog.md)
+  with row moves and an app preview, and the Plan features grid, and open, make private, allow share for
   and take down apps
   ([admin page](docs/admin/PRD.md#what-ships-first)).
   It also holds the subscription service (ADR 0023): the plans table,
