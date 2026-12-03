@@ -17,8 +17,8 @@ Leverage. The gaps that stopped the Leverage route are filed, generalized
 for any agent-run delivery, as
 [issue #59](https://github.com/yuric/leverage/issues/59). The waves, task
 scopes and decisions below still apply; the Leverage seat and setup steps
-do not. Live progress is on a private tracker page the orchestrator updates;
-this file's [Tracker](#tracker) is the record in the repository.
+do not. Live progress was on a private tracker page the orchestrator
+updated; this file's [Tracker](#tracker) is the record in the repository.
 
 ## Tracker
 
@@ -84,8 +84,8 @@ Paste this to restart or resume the run in a new session:
 
 > You are the orchestrator of the first orchestrated run described in
 > `docs/runs/first-orchestrated-run.md`. Read the whole file first. Use the
-> two seats in [Seats](#seats) (their tokens are in the files named there,
-> never in chat or the repository). Follow [How the run works](#how-the-run-works):
+> two seats in [Seats](#seats) (their tokens are in files outside the
+> repository, never in chat or the repository). Follow [How the run works](#how-the-run-works):
 > create the tasks of the current wave through `POST /v1/tasks` with the
 > creator seat, take jobs with the orchestrator seat, track every task to
 > Done, verify and merge its pull request, then open the next wave. Log every
@@ -180,8 +180,8 @@ Done by the orchestrator unless marked **owner**:
 | Claude General | General | App-run, Claude login | All on | Build, review, jobs |
 | Codex General (×2) | General | App-run, one per Codex login | All on | Build, review, jobs |
 
-The two landing-prompt tokens are kept in `~/.leverage-run1/orchestrator.hdr`
-and `~/.leverage-run1/creator.hdr`, mode 0600, and sent with `curl -H @file`
+The two landing-prompt tokens are kept in two files outside the
+repository, mode 0600, and sent with `curl -H @file`
 as DEPLOY.md requires. They are never written to the repository, a log or
 chat output.
 
