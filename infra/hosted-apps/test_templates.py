@@ -699,6 +699,9 @@ class FailureAlarmsTest(unittest.TestCase):
                                       "the required steps raise into database_close_failed",
         "deploy_removal_unfinished": "re-raised out of the deploy worker (deployer.rb, finish_removal!), so the "
                                      "deploy function's Errors alarm counts it",
+        "live_count_failed": "rescued in the admin API (admin_api.rb, count_one): only the admin users list's Live "
+                             "apps count degrades, shown as a dash; no deploy, visitor or owner path depends on it",
+        "live_count_late": "as live_count_failed: a count not read in time shows as a dash on the admin users list",
     }
 
     def setUp(self):
