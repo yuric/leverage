@@ -24,6 +24,13 @@ module Hosting
     STALE = "edge_withdrawal_pending".freeze
     # Publishes of one sync before it leaves the rest to the hourly mend.
     ATTEMPTS = 5
+    # Seconds a change of the key value store takes to reach every edge
+    # location, with a margin: a site's previous files go only this long
+    # after the edge stopped naming them (delete_retired).
+    SETTLE = 60
+    # Looks at whether the edge still names a site's previous files, a
+    # pause of SETTLE apart, before delete_retired leaves them for later.
+    RETIRE_LOOKS = 3
 
     module_function
 
@@ -41,12 +48,15 @@ module Hosting
     # Makes the edge match one entry, from its versions before (old) and
     # after (entry) the write. mark: sets (true) or clears (false) STALE on
     # the entry without a sync.
-    def sync(edge, old, entry, reread:, mark:, log:)
+    # touch and record note on the entry when the edge changes (Store,
+    # edge_notes): touch before a change, record(target) after one
+    # succeeded, nil for a withdrawal.
+    def sync(edge, old, entry, reread:, mark:, log:, touch: -> {}, record: ->(_target) {})
       return unless edge
       if publishable?(entry)
-        publish(edge, entry, reread: reread, mark: mark, log: log)
+        publish(edge, entry, reread: reread, mark: mark, log: log, touch: touch, record: record)
       elsif maybe_published?(old) || maybe_published?(entry)
-        withdraw(edge, entry["name"], entry[STALE] == true, mark: mark)
+        withdraw(edge, entry["name"], entry[STALE] == true, mark: mark, touch: touch, record: record)
       end
     end
 
@@ -55,18 +65,22 @@ module Hosting
     # when its target moved (a redeploy switched it, and this publish of
     # the old prefix landed after the redeploy's own), the new target is
     # published.
-    def publish(edge, entry, reread:, mark:, log:)
+    def publish(edge, entry, reread:, mark:, log:, touch: -> {}, record: ->(_target) {})
       name = entry["name"]
       ATTEMPTS.times do
         begin
+          touch.call
           edge.put(entry["name"], entry["target"])
         rescue StandardError => e
           log.call({ "event" => "edge_publish_failed", "name" => entry["name"], "error" => e.class.name })
           return
         end
+        record.call(entry["target"])
         published = entry["target"]
         entry = reread.call
-        return withdraw(edge, name, !entry.nil? && entry[STALE] == true, mark: mark) unless publishable?(entry)
+        unless publishable?(entry)
+          return withdraw(edge, name, !entry.nil? && entry[STALE] == true, mark: mark, touch: touch, record: record)
+        end
         return if entry["target"] == published
       end
       log.call({ "event" => "edge_publish_unsettled", "name" => name })
@@ -78,23 +92,58 @@ module Hosting
     # be at the edge; and when the read after a successful publish raises,
     # a Make private that landed meanwhile is not followed by a withdrawal.
     # Either way the site can stay at the edge until that reconcile.
-    def withdraw(edge, name, stale, mark:)
+    def withdraw(edge, name, stale, mark:, touch: -> {}, record: ->(_target) {})
       begin
+        touch.call
         edge.delete(name)
       rescue StandardError
         mark.call(true)
         raise
       end
+      record.call(nil)
       mark.call(false) if stale
+    end
+
+    # Deletes a site's previous files, which a redeploy or a Waive moved
+    # the app away from, once no edge location can serve them
+    # (Store#edge_released?). Until the edge moved, a shared site's files
+    # are read through it, uncached requests included, so a publish that
+    # failed must not leave the edge naming files that are gone. When the
+    # edge still names them, the entry is synced once more; files it still
+    # names after RETIRE_LOOKS are kept, and false is returned for a later
+    # try (the hourly sweep, after the hourly mend).
+    def delete_retired(deps, name, prefix)
+      RETIRE_LOOKS.times do |look|
+        if deps.store.edge_released?(name, prefix)
+          deps.sites.delete_prefix(prefix)
+          return true
+        end
+        resync(deps, name) if look.zero?
+        deps.sleeper.call(SETTLE) if look < RETIRE_LOOKS - 1
+      end
+      false
+    end
+
+    def resync(deps, name)
+      deps.store.resync_edge(name)
+    rescue StandardError => e
+      deps.log.call({ "event" => "edge_publish_failed", "name" => name, "error" => e.class.name })
     end
 
     # Makes the whole edge match the name table: publishes what is missing
     # or moved, withdraws what should not be there. Returns the changes.
-    def reconcile(edge, entries)
+    # notes: name -> {touch:, record:}, as sync takes them.
+    def reconcile(edge, entries, notes: ->(_name) { {} })
       wanted = entries.select { |entry| publishable?(entry) }.to_h { |entry| [entry["name"], entry["target"]] }
       held = edge.list
-      (held.keys - wanted.keys).each { |name| edge.delete(name) }
-      wanted.each { |name, prefix| edge.put(name, prefix) unless held[name] == prefix }
+      change = lambda do |name, target|
+        note = notes.call(name)
+        note[:touch]&.call
+        target ? edge.put(name, target) : edge.delete(name)
+        note[:record]&.call(target)
+      end
+      (held.keys - wanted.keys).each { |name| change.call(name, nil) }
+      wanted.each { |name, prefix| change.call(name, prefix) unless held[name] == prefix }
       { "withdrawn" => (held.keys - wanted.keys).length, "published" => wanted.count { |name, prefix| held[name] != prefix } }
     end
   end

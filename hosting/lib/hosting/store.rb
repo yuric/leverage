@@ -87,6 +87,11 @@ module Hosting
       @kv.get(:records, app_key(app_id))
     end
 
+    # Apps whose removal has not ended, for the hourly sweep.
+    def removing_apps
+      all_apps.select { |app| app["state"] == "removing" }
+    end
+
     def app_for_task(account_id, workspace_id, task_id)
       binding = @kv.get(:records, task_key(account_id, workspace_id, task_id))
       binding && app(binding["app_id"])
@@ -161,9 +166,43 @@ module Hosting
       key = { "name" => name }
       old = @kv.update(:names, key, set: set, add: add, condition: condition, returning: :old)
       entry = Store.applied(old || key, set: set, add: add)
-      EdgeSites.sync(@edge, old, entry, reread: -> { @kv.get(:names, key) },
-                                        mark: ->(on) { mark_edge_stale(name, on) }, log: @log)
+      EdgeSites.sync(@edge, old, entry, reread: -> { @kv.get(:names, key) }, mark: ->(on) { mark_edge_stale(name, on) },
+                                        log: @log, **edge_notes(name))
       entry
+    end
+
+    # Makes the edge match the entry as it is now, as a write of it would.
+    def resync_edge(name)
+      entry = @edge && name(name)
+      return unless entry
+      EdgeSites.sync(@edge, entry, entry, reread: -> { name(name) }, mark: ->(on) { mark_edge_stale(name, on) },
+                                          log: @log, **edge_notes(name))
+    end
+
+    # Whether no edge location can still serve a site's files under the
+    # prefix: the edge has named something else, or nothing, for
+    # EdgeSites::SETTLE seconds. An entry the edge never held names
+    # nothing.
+    def edge_released?(name, prefix)
+      entry = name(name)
+      return true unless entry
+      return false if entry["edge_target"] == prefix
+      @clock.call.to_i - entry["edge_moved_at"].to_i >= EdgeSites::SETTLE
+    end
+
+    # What the edge was last set to, and when it was last touched: before
+    # each change (touch) and after one succeeded (record). A note that
+    # fails is logged; an old target left in place keeps files longer, not
+    # shorter.
+    def edge_notes(name)
+      note = lambda do |set|
+        @kv.update(:names, { "name" => name }, set: set.merge("edge_moved_at" => @clock.call.to_i), condition: { exists: true })
+      rescue ConditionFailed
+        nil
+      rescue StandardError => e
+        @log.call({ "event" => "edge_note_failed", "name" => name, "error" => e.class.name })
+      end
+      { touch: -> { note.call({}) }, record: ->(target) { note.call({ "edge_target" => target }) } }
     end
 
     # An update's SET and ADD on an item, as DynamoDB applies them: ADD to
@@ -188,7 +227,7 @@ module Hosting
 
     # The hourly mend of the edge from the whole name table.
     def reconcile_edge
-      @edge && EdgeSites.reconcile(@edge, @kv.scan(:names))
+      @edge && EdgeSites.reconcile(@edge, @kv.scan(:names), notes: ->(name) { edge_notes(name) })
     end
 
     # --- The budget's stop (gate 1, HA-13) ---------------------------------
@@ -210,8 +249,42 @@ module Hosting
       @kv.put(:records, grant.merge("pk" => "GRANT##{grant["grant_id"]}", "sk" => "GRANT"))
     end
 
-    def update_grant(grant_id, set:)
-      @kv.update(:records, { "pk" => "GRANT##{grant_id}", "sk" => "GRANT" }, set: set, condition: { exists: true })
+    def update_grant(grant_id, set:, condition: {})
+      @kv.update(:records, { "pk" => "GRANT##{grant_id}", "sk" => "GRANT" }, set: set, condition: { exists: true }.merge(condition))
+    end
+
+    # Grants whose Waive's removal is running, for the hourly sweep.
+    def running_deploy_removals
+      @kv.scan(:records).select { |item| item["sk"] == "GRANT" && item["removal"] == "running" }
+    end
+
+    # A newer grant supersedes every earlier one of the app, written only
+    # while no deletion of its digest is under way (Images). Returns the
+    # app; raises ConditionFailed while one is.
+    def take_latest_grant(app_id, grant_id, digest)
+      @kv.update_checked(:records, app_key(app_id), set: { "latest_grant_id" => grant_id },
+                                                    checks: [[:records, image_key(app_id, digest),
+                                                              { below: { "deleting_until" => @clock.call.to_i } }]])
+      app(app_id)
+    end
+
+    # --- Images being deleted (Images) ---------------------------------------
+
+    # A mark outlives a deletion whose function stopped for at most this.
+    IMAGE_DELETE_SECONDS = 120
+
+    # Marks the app's digest as being deleted, only while the app's newest
+    # grant is latest_grant_id and the app is not live on the digest, in
+    # one transaction; ConditionFailed otherwise.
+    def begin_image_delete(app_id, digest, latest_grant_id)
+      @kv.update_checked(:records, image_key(app_id, digest),
+                         set: { "deleting_until" => @clock.call.to_i + IMAGE_DELETE_SECONDS },
+                         checks: [[:records, app_key(app_id), { exists: true, equals: { "latest_grant_id" => latest_grant_id },
+                                                                not_in: { "live_digest" => [digest] } }]])
+    end
+
+    def end_image_delete(app_id, digest)
+      @kv.delete(:records, image_key(app_id, digest))
     end
 
     def grant(grant_id)
@@ -230,16 +303,29 @@ module Hosting
     end
 
     # A deploy that is queued or running, and whose step started more than
-    # this long ago, has no worker: the deploy worker's timeout is 900
-    # seconds (service.yaml) and each step stamps step_started_at. Such a
-    # deploy is failed when it is read, so the owner sees it end and a
+    # this long ago, has no worker: no deploy worker runs longer than its
+    # 900-second timeout (service.yaml), each step stamps step_started_at,
+    # and 60 seconds cover the clocks of two functions. settle_deploy fails
+    # such a deploy, for a read the caller may make and for the hourly
+    # sweep (Jobs#sweep), so it ends whether or not anyone reads it, and a
     # late worker (a retry, or an event Lambda held back) does nothing.
-    DEPLOY_STALE_SECONDS = 1200
+    DEPLOY_STALE_SECONDS = 960
     UNFINISHED = %w[queued running].freeze
 
+    # The deploy as stored: a read never changes it.
     def deploy(deploy_id)
-      deploy = @kv.get(:records, deploy_key(deploy_id))
+      @kv.get(:records, deploy_key(deploy_id))
+    end
+
+    # The deploy, failed first if it has no worker left. Only for a caller
+    # that may see it: its account's own read, or the sweep.
+    def settle_deploy(deploy)
       stale?(deploy) ? fail_stale(deploy) : deploy
+    end
+
+    # Every deploy record, for the hourly sweep.
+    def all_deploys
+      @kv.scan(:records).select { |item| item["sk"] == "DEPLOY" }
     end
 
     # condition: in the store's condition language; the deploy worker's
@@ -375,6 +461,10 @@ module Hosting
 
     def app_key(app_id)
       { "pk" => "APP##{app_id}", "sk" => "APP" }
+    end
+
+    def image_key(app_id, digest)
+      { "pk" => "APP##{app_id}", "sk" => "IMAGE##{digest}" }
     end
 
     def unpack_key(app_id, unpack_id)

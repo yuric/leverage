@@ -163,6 +163,8 @@ class World
         Hosting::Remover.new(@deps).run(payload["remove_app"])
       elsif payload["remove_deploy"]
         Hosting::Remover.new(@deps).run_deploy_removal(payload["remove_deploy"])
+      elsif payload["clean_up"]
+        Hosting::Deployer.new(@deps).run(payload["clean_up"])
       else
         Hosting::Teardown.new(@deps).run(payload["teardown_account"])
       end

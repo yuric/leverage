@@ -128,8 +128,13 @@ module Hosting
         "ttl" => (now + (30 * 86_400)).to_i
       }
       @store.put_grant(grant)
-      # A newer grant supersedes every earlier one of the app.
-      app = @store.update_app(app["app_id"], set: { "latest_grant_id" => grant["grant_id"] })
+      # A newer grant supersedes every earlier one of the app; while the
+      # digest's image is being deleted, the helper tries again (Images).
+      begin
+        app = @store.take_latest_grant(app["app_id"], grant["grant_id"], digest)
+      rescue ConditionFailed
+        raise Error.new(503, "unavailable", "the image is being deleted", headers: { "retry-after" => BUSY_RETRY })
+      end
 
       Http.json(201, grant.slice("grant_id", "image_digest", "workspace_id", "task_id", "action_id").merge(
         "new_app" => new_app, "app" => view(app),
@@ -191,7 +196,7 @@ module Hosting
       raise Error.new(404, "not_found") unless grant && grant["account_id"] == account_id
       raise Error.new(409, "digest_mismatch") unless grant["image_digest"] == digest
       if grant["deploy_id"]
-        return Http.json(200, Views.deploy(@store.deploy(grant["deploy_id"]), @store, @deps.config))
+        return Http.json(200, Views.deploy(@store.settle_deploy(@store.deploy(grant["deploy_id"])), @store, @deps.config))
       end
 
       app = @store.app(grant["app_id"])
@@ -220,7 +225,7 @@ module Hosting
       account_id = account_for_read!(request)
       deploy = Ids::DEPLOY_ID.match?(deploy_id) && @store.deploy(deploy_id)
       raise Error.new(404, "not_found") unless deploy && deploy["account_id"] == account_id
-      Http.json(200, Views.deploy(deploy, @store, @deps.config))
+      Http.json(200, Views.deploy(@store.settle_deploy(deploy), @store, @deps.config))
     end
 
     def account_for_read!(request)

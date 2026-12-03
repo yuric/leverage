@@ -11,26 +11,56 @@ class LifecycleTest < Minitest::Test
     @w = World.new
   end
 
+  def waive(grant_id)
+    @w.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove",
+            { "action_id" => World::ACTION, "grant_id" => grant_id })
+  end
+
+  def failing_receipts
+    signer = @w.signer
+    original = signer.method(:sign)
+    signer.define_singleton_method(:sign) { |*| raise "made-up KMS failure" }
+    -> { signer.define_singleton_method(:sign, original) }
+  end
+
   # HA-11: a redeploy that went live and then could not sign its receipt
-  # is failed, but it is what answers, and the app was live before it.
-  # Waive keeps the app, its function and its database.
-  def test_waiving_an_update_that_failed_after_its_switch_keeps_the_app_and_its_data
+  # is failed, and it is what answers. Waive tears down only what it made:
+  # the route and the app go back to the version that was live before,
+  # which serves again with its database, and the failed version and its
+  # image go.
+  def test_waiving_an_update_that_failed_after_its_switch_puts_the_earlier_version_back
     first = @w.deploy!
     app_id = first["app"]["app_id"]
-    @w.signer.define_singleton_method(:sign) { |*| raise "made-up KMS failure" }
+    name = first["app"]["name"]
+    restore_receipts = failing_receipts
     failed = @w.deploy!(digest: World::OTHER_DIGEST)
+    restore_receipts.call
     assert_equal ["failed", World::OTHER_DIGEST], [failed["state"], failed["app"]["live_image_digest"]]
+    assert_equal "2", @w.store.name(name)["target"], "the failed version answers"
 
-    status, body = @w.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove",
-                           { "action_id" => World::ACTION, "grant_id" => failed["grant_id"] })
+    status, body = waive(failed["grant_id"])
+    assert_equal [202, "deploy", "running"], [status, body["removal"]["scope"], body["removal"]["state"]]
     @w.run_teardown_worker
-    assert_equal [200, "deploy", "done", "live"],
-                 [status, body["removal"]["scope"], body["removal"]["state"], body["app"]["state"]]
-    assert_equal "live", @w.store.app(app_id)["state"]
-    refute_nil @w.functions.functions["app-#{app_id}"], "the function stays"
+    status, body = waive(failed["grant_id"])
+    assert_equal [200, "deploy", "done", "live", World::DIGEST],
+                 [status, body["removal"]["scope"], body["removal"]["state"], body["app"]["state"], body["app"]["live_image_digest"]]
+
+    app = @w.store.app(app_id)
+    assert_equal [first["deploy_id"], "1", World::DIGEST, World::WEB_APP],
+                 app.values_at("live_deploy_id", "live_version", "live_digest", "manifest")
+    assert_equal ["live", "1"], @w.store.name(name).values_at("state", "target")
+    @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => true })
+    @w.journal.clear
+    @w.visit("GET", "#{name}.apps.example", "/")
+    assert_equal ["1"], @w.journal.select { |entry| entry.first == :invoke }.map { |entry| entry[2] }, "the earlier version serves"
+    versions = @w.functions.functions["app-#{app_id}"][:versions]
+    assert versions.key?("1")
+    refute versions.key?("2"), "the failed version goes"
+    refute_nil @w.registry.image(app_id, World::DIGEST), "the earlier image stays"
+    assert_nil @w.registry.image(app_id, World::OTHER_DIGEST), "the failed image goes"
     assert_includes @w.database.databases.keys, "app_#{app_id}", "the database stays"
     refute @w.database.statements.any? { |statement| statement.start_with?("DROP") }
-    refute_nil @w.registry.image(app_id, World::OTHER_DIGEST), "the live image stays"
+    assert(@w.lines.any? { |line| line["event"] == "deploy_restored" })
   end
 
   # A first deploy that went live and then failed has nothing earlier to
@@ -205,15 +235,71 @@ class LifecycleTest < Minitest::Test
     assert_nil @w.registry.image(app_id, World::OTHER_DIGEST)
   end
 
-  # No deploy worker runs longer than its 900-second timeout, and each
-  # step stamps its start, so a deploy whose step began 20 minutes ago and
-  # has not finished has no worker: it is reported failed, and a late
-  # worker (a retry or a throttled event) does nothing.
-  def test_a_deploy_without_a_worker_is_failed_after_twenty_minutes
-    _, grant = @w.grant
-    app_id = grant["app"]["app_id"]
-    @w.registry.push(app_id, World::DIGEST)
-    _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+  # --- Deploys no worker will finish (hosting-api.md, "The deploy object") --
+
+  def started_deploy(digest: World::DIGEST)
+    _, grant = @w.grant(digest: digest)
+    @w.registry.push(grant["app"]["app_id"], digest)
+    _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => digest })
+    [grant, started]
+  end
+
+  # A worker delivered after the deadline (Lambda held the event back, or
+  # a retry after a timeout) fails the deploy before any step: the helper
+  # stopped following it 2 minutes after the deadline and reported it
+  # failed, so it must not go live afterwards.
+  def test_a_worker_delivered_after_the_deadline_fails_the_deploy_and_changes_nothing
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    _, started = started_deploy(digest: World::OTHER_DIGEST)
+    @w.time += Hosting::Deployer::DEADLINE + 1
+    @w.journal.clear
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    deploy = @w.store.deploy(started["deploy_id"])
+    assert_equal ["failed", "internal"], [deploy["state"], deploy.dig("failure", "code")]
+    refute @w.journal.any? { |entry| %i[publish sql invoke].include?(entry.first) }, "no step ran"
+    app = @w.store.app(app_id)
+    assert_equal [first["deploy_id"], World::DIGEST, "1"], app.values_at("live_deploy_id", "live_digest", "live_version")
+  end
+
+  # A step that began before the deadline may end after it, but the next
+  # one does not begin: a deploy whose migration ends past the deadline
+  # never checks its health or switches.
+  def test_no_step_up_to_the_switch_begins_after_the_deadline
+    _, started = started_deploy
+    world = @w
+    original = @w.functions.method(:invoke)
+    @w.functions.define_singleton_method(:invoke) do |name, qualifier, payload, timeout:|
+      world.time += Hosting::Deployer::DEADLINE + 1 if payload == Hosting::AppEvents::MIGRATE
+      original.call(name, qualifier, payload, timeout: timeout)
+    end
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    deploy = @w.store.deploy(started["deploy_id"])
+    assert_equal ["failed", "internal", "migrate"], [deploy["state"], deploy.dig("failure", "code"), deploy["step"]]
+    assert_equal "reserved", @w.store.app(started["app"]["app_id"])["state"]
+  end
+
+  # A deploy already switched is live: a retry after the deadline goes on
+  # to its receipt rather than leave it live on a failed deploy.
+  def test_a_switched_deploy_finishes_its_receipt_after_the_deadline
+    _, started = started_deploy
+    timeout = Class.new(Exception) # rubocop:disable Lint/InheritException
+    signer = @w.signer
+    original = signer.method(:sign)
+    signer.define_singleton_method(:sign) { |*| raise timeout, "made-up worker timeout" }
+    assert_raises(timeout) { Hosting::Deployer.new(@w.deps).run(started["deploy_id"]) }
+    assert_equal [true, "running"], @w.store.deploy(started["deploy_id"]).values_at("switched", "state")
+    @w.time += Hosting::Deployer::DEADLINE + 1
+    signer.define_singleton_method(:sign, original)
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    assert_equal "succeeded", @w.store.deploy(started["deploy_id"])["state"]
+  end
+
+  # No step runs longer than the deploy worker's timeout, so a deploy whose
+  # step began longer ago than that and a margin has no worker: its own
+  # account's read reports it failed, and a late worker does nothing.
+  def test_a_deploy_without_a_worker_is_failed_when_its_owner_reads_it
+    grant, started = started_deploy
     @w.time += Hosting::Store::DEPLOY_STALE_SECONDS - 1
     assert_equal "queued", @w.call("GET", "/v1/deploys/#{started["deploy_id"]}").last["state"]
     @w.time += 2
@@ -228,6 +314,29 @@ class LifecycleTest < Minitest::Test
     # for a new grant.
     status, again = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
     assert_equal [200, "failed"], [status, again["state"]]
+  end
+
+  # Another account's read is refused before anything is written: the
+  # deploy stays as it was.
+  def test_another_accounts_read_of_a_stale_deploy_changes_nothing
+    _, started = started_deploy
+    @w.time += Hosting::Store::DEPLOY_STALE_SECONDS + 1
+    before = @w.store.deploy(started["deploy_id"])
+    status, = @w.call("GET", "/v1/deploys/#{started["deploy_id"]}", token: World::OTHER_TOKEN)
+    assert_equal 404, status
+    assert_equal before, @w.store.deploy(started["deploy_id"])
+    refute(@w.lines.any? { |line| line["event"] == "deploy_stale" })
+  end
+
+  # Nobody needs to read it: the hourly sweep fails a deploy with no
+  # worker left, so it does not stay running.
+  def test_the_hourly_sweep_fails_a_deploy_nobody_reads
+    _, started = started_deploy
+    @w.time += Hosting::Store::DEPLOY_STALE_SECONDS + 1
+    Hosting::Jobs.new(@w.deps).figures
+    deploy = @w.store.deploy(started["deploy_id"])
+    assert_equal ["failed", "internal"], [deploy["state"], deploy.dig("failure", "code")]
+    assert(@w.lines.any? { |line| line["event"] == "deploy_stale" && line["deploy_id"] == started["deploy_id"] })
   end
 
   # A worker that read the deploy before it was failed does not bring it
@@ -349,5 +458,267 @@ class LifecycleTest < Minitest::Test
     assert_nil @w.store.app("aaaaaaaaaaaa"), "nothing of the refused app is written"
     assert_nil @w.store.name("two-aaaa")
     assert_equal 1, @w.store.account(World::ACCOUNT)["places"]
+  end
+
+  # --- Waive after a switch: the earlier version comes back (HA-11) -------
+
+  THIRD_DIGEST = ("c0ffee12" * 8).freeze
+
+  # A worker stopped between the app's switch and its mark: the retry
+  # finds the app live on its own deploy and keeps what the first try
+  # recorded as replaced, so a Waive or a cleanup acts on the earlier
+  # version, not on its own.
+  def test_a_retried_switch_keeps_the_version_it_replaced
+    first = @w.deploy!
+    _, grant = @w.grant(digest: World::OTHER_DIGEST)
+    app_id = grant["app"]["app_id"]
+    @w.registry.push(app_id, World::OTHER_DIGEST)
+    _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::OTHER_DIGEST })
+    stopped = Class.new(Exception) # rubocop:disable Lint/InheritException
+    store = @w.store
+    original = store.method(:update_deploy)
+    once = true
+    store.define_singleton_method(:update_deploy) do |deploy_id, **options|
+      if once && options.dig(:set, "switched")
+        once = false
+        raise stopped, "made-up worker timeout"
+      end
+      original.call(deploy_id, **options)
+    end
+    assert_raises(stopped) { Hosting::Deployer.new(@w.deps).run(started["deploy_id"]) }
+    assert_equal started["deploy_id"], @w.store.app(app_id)["live_deploy_id"], "the app switched"
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    deploy = @w.store.deploy(started["deploy_id"])
+    assert_equal ["succeeded", first["deploy_id"], "1", World::DIGEST],
+                 deploy.values_at("state", "previous_deploy_id", "previous_version", "previous_digest")
+    refute @w.functions.functions["app-#{app_id}"][:versions].key?("1"), "the cleanup deletes the replaced version"
+    assert @w.functions.functions["app-#{app_id}"][:versions].key?("2")
+  end
+
+  # A Waive never undoes a later deploy: once another deploy is live, the
+  # failed one's version and image go, and the later one stays.
+  def test_a_waive_after_a_later_deploy_leaves_the_later_deploy_live
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    restore_receipts = failing_receipts
+    failed = @w.deploy!(digest: World::OTHER_DIGEST)
+    restore_receipts.call
+    later = @w.deploy!(digest: THIRD_DIGEST)
+    assert_equal "succeeded", later["state"]
+    waive(failed["grant_id"])
+    @w.run_teardown_worker
+    app = @w.store.app(app_id)
+    assert_equal [later["deploy_id"], THIRD_DIGEST], app.values_at("live_deploy_id", "live_digest")
+    assert_equal @w.store.app(app_id)["live_version"], @w.store.name(app["name"])["target"]
+    refute_nil @w.registry.image(app_id, THIRD_DIGEST)
+    assert_nil @w.registry.image(app_id, World::OTHER_DIGEST)
+  end
+
+  # The restore writes only while the app is still live on the failed
+  # deploy: a later deploy's switch that came first stays.
+  def test_a_restore_that_a_later_switch_beat_changes_nothing
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    restore_receipts = failing_receipts
+    failed = @w.deploy!(digest: World::OTHER_DIGEST)
+    restore_receipts.call
+    app = @w.store.app(app_id)
+    # A later deploy switches between the Waive's read and its writes.
+    @w.store.update_name(app["name"], set: { "target" => "9" })
+    @w.store.update_app(app_id, set: { "live_version" => "9", "live_deploy_id" => "deploy_later" })
+    restored = Hosting::Remover.new(@w.deps).restore_previous!(app, @w.store.deploy(failed["deploy_id"]))
+    assert_equal ["9", "deploy_later"], restored.values_at("live_version", "live_deploy_id")
+    assert_equal "9", @w.store.name(app["name"])["target"]
+  end
+
+  # The same for a shared static site: the edge names the earlier files
+  # again, and the failed deploy's files go only after that.
+  def test_waiving_a_static_update_that_failed_after_its_switch_puts_the_earlier_files_back
+    static = { "stack" => "static_site" }
+    first = @w.deploy!(manifest: static)
+    app_id = first["app"]["app_id"]
+    name = first["app"]["name"]
+    @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => true })
+    earlier = "sites/#{app_id}/#{first["deploy_id"]}/"
+    restore_receipts = failing_receipts
+    failed = @w.deploy!(manifest: static, digest: World::OTHER_DIGEST)
+    restore_receipts.call
+    later = "sites/#{app_id}/#{failed["deploy_id"]}/"
+    assert_equal({ name => later }, @w.edge.entries)
+    @w.journal.clear
+    waive(failed["grant_id"])
+    @w.run_teardown_worker
+    assert_equal({ name => earlier }, @w.edge.entries)
+    assert_equal earlier, @w.store.app(app_id)["live_site_prefix"]
+    refute_empty @w.sites.objects.keys.grep(/\A#{Regexp.escape(earlier)}/), "the earlier files stay"
+    assert_empty @w.sites.objects.keys.grep(/\A#{Regexp.escape(later)}/), "the failed deploy's files go"
+    moved = @w.journal.index([:edge_put, name, earlier])
+    deleted = @w.journal.index([:delete_prefix, later])
+    assert moved && deleted && moved < deleted
+  end
+
+  # --- An image a newer grant names stays (A, then B, then A again) ---------
+
+  # A redeploy from A to B deletes A's image some 95 seconds after its
+  # receipt. A grant for A again, issued in that time, with its deploy
+  # started, keeps A's image, and that deploy goes live.
+  def test_a_cleanup_keeps_an_image_a_newer_deploy_names
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    world = @w
+    again = nil
+    pause = Hosting::Deployer.cleanup_pause
+    @w.deps.sleeper = lambda do |seconds|
+      if seconds == pause && again.nil?
+        _, grant = world.grant(digest: World::DIGEST)
+        world.registry.push(app_id, World::DIGEST, files: {})
+        again = world.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST }).last
+      end
+      world.time += seconds
+    end
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "succeeded", second["state"]
+    refute_nil again, "the third deploy started during the cleanup's pause"
+    refute_nil @w.registry.image(app_id, World::DIGEST), "the image the third deploy names stays"
+
+    Hosting::Deployer.new(@w.deps).run(again["deploy_id"])
+    third = @w.store.deploy(again["deploy_id"])
+    assert_equal "succeeded", third["state"]
+    assert_equal [again["deploy_id"], World::DIGEST], @w.store.app(app_id).values_at("live_deploy_id", "live_digest")
+    refute_nil @w.registry.image(app_id, World::DIGEST)
+    assert_nil @w.registry.image(app_id, World::OTHER_DIGEST), "B's image goes once nothing names it"
+  end
+
+  # A grant issued while its digest's image is being deleted is refused
+  # with a retry; once the deletion is over it is issued.
+  def test_a_grant_waits_for_the_deletion_of_its_digest
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "succeeded", second["state"]
+    @w.registry.push(app_id, World::DIGEST)
+    @w.store.begin_image_delete(app_id, World::DIGEST, @w.store.app(app_id)["latest_grant_id"])
+    status, body = @w.grant(digest: World::DIGEST)
+    assert_equal [503, "unavailable"], [status, body.dig("error", "code")]
+    assert_equal second["grant_id"], @w.store.app(app_id)["latest_grant_id"], "the newest grant is unchanged"
+    @w.store.end_image_delete(app_id, World::DIGEST)
+    assert_equal 201, @w.grant(digest: World::DIGEST).first
+  end
+
+  # And the deletion is refused once a newer grant names the digest.
+  def test_a_deletion_is_refused_once_a_newer_grant_names_the_digest
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    @w.deploy!(digest: World::OTHER_DIGEST)
+    @w.registry.push(app_id, World::DIGEST)
+    read_grant = @w.store.app(app_id)["latest_grant_id"]
+    assert_equal 201, @w.grant(digest: World::DIGEST).first
+    assert_raises(Hosting::ConditionFailed) { @w.store.begin_image_delete(app_id, World::DIGEST, read_grant) }
+  end
+
+  # Try again issues a new grant for the same digest: a Waive of the
+  # failed deploy, after it, keeps the image.
+  def test_a_waive_keeps_an_image_a_newer_grant_names
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    @w.functions.handlers["app-#{app_id}"] = lambda do |payload, qualifier, _timeout|
+      next JSON.generate(Hosting::AppEvents::MIGRATED) if payload == Hosting::AppEvents::MIGRATE
+      JSON.generate({ "statusCode" => qualifier == "2" ? 500 : 200, "body" => "" })
+    end
+    failed = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "failed", failed["state"]
+    assert_equal 201, @w.grant(digest: World::OTHER_DIGEST).first
+    waive(failed["grant_id"])
+    @w.run_teardown_worker
+    refute_nil @w.registry.image(app_id, World::OTHER_DIGEST)
+    refute @w.functions.functions["app-#{app_id}"][:versions].key?("2"), "the failed version goes"
+  end
+
+  # --- A shared site's files stay while the edge names them ---------------
+
+  # The edge's update to a redeploy's files failed: CloudFront still reads
+  # the previous files, uncached requests included, so they stay. The
+  # hourly mend moves the edge, and the sweep then hands the cleanup to a
+  # teardown worker, which deletes them once the change has settled.
+  def test_a_failed_edge_update_keeps_a_shared_sites_previous_files
+    static = { "stack" => "static_site" }
+    first = @w.deploy!(manifest: static)
+    app_id = first["app"]["app_id"]
+    name = first["app"]["name"]
+    @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share", { "action_id" => World::ACTION, "shared" => true })
+    earlier = "sites/#{app_id}/#{first["deploy_id"]}/"
+    @w.edge.down = true
+    second = @w.deploy!(manifest: static, digest: World::OTHER_DIGEST)
+    assert_equal "succeeded", second["state"]
+    assert_equal({ name => earlier }, @w.edge.entries, "the edge still names the earlier files")
+    refute_empty @w.sites.objects.keys.grep(/\A#{Regexp.escape(earlier)}/), "so they stay"
+    refute @w.store.deploy(second["deploy_id"])["cleaned_up"]
+    assert(@w.lines.any? { |line| line["event"] == "deploy_cleanup_pending" })
+
+    @w.edge.down = false
+    @w.time += Hosting::Jobs::CLEANUP_RETRY_AFTER + 1
+    Hosting::Jobs.new(@w.deps).figures
+    later = "sites/#{app_id}/#{second["deploy_id"]}/"
+    assert_equal({ name => later }, @w.edge.entries, "the hourly mend moved the edge")
+    assert(@w.functions.async.any? { |_, payload| payload["clean_up"] == second["deploy_id"] })
+    @w.journal.clear
+    @w.run_teardown_worker
+    assert_empty @w.sites.objects.keys.grep(/\A#{Regexp.escape(earlier)}/)
+    assert @w.store.deploy(second["deploy_id"])["cleaned_up"]
+  end
+
+  # A private site was never at the edge: its previous files go at once.
+  def test_a_private_sites_previous_files_go_without_waiting_for_the_edge
+    static = { "stack" => "static_site" }
+    first = @w.deploy!(manifest: static)
+    app_id = first["app"]["app_id"]
+    second = @w.deploy!(manifest: static, digest: World::OTHER_DIGEST)
+    assert @w.store.deploy(second["deploy_id"])["cleaned_up"]
+    assert_empty @w.sites.objects.keys.grep(%r{\Asites/#{app_id}/#{first["deploy_id"]}/})
+  end
+
+  # --- The hourly sweep starts a stopped removal again --------------------
+
+  def test_the_hourly_sweep_starts_again_a_removal_nobody_calls_for
+    app_id = @w.deploy!["app"]["app_id"]
+    status, = @w.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove", { "action_id" => World::ACTION })
+    assert_equal 202, status
+    @w.functions.async.clear # every attempt of the worker failed
+    Hosting::Jobs.new(@w.deps).figures
+    assert_empty @w.functions.async, "a removal younger than the worker's timeout is left to it"
+    @w.time += Hosting::Remover::RESTART_AFTER + 1
+    Hosting::Jobs.new(@w.deps).figures
+    @w.run_teardown_worker
+    assert_equal "removed", @w.store.app(app_id)["state"]
+    assert_equal 0, @w.store.account(World::ACCOUNT)["places"]
+  end
+
+  def test_the_hourly_sweep_starts_again_a_waive_nobody_calls_for
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    restore_receipts = failing_receipts
+    failed = @w.deploy!(digest: World::OTHER_DIGEST)
+    restore_receipts.call
+    assert_equal 202, waive(failed["grant_id"]).first
+    @w.functions.async.clear
+    @w.time += Hosting::Remover::RESTART_AFTER + 1
+    Hosting::Jobs.new(@w.deps).figures
+    @w.run_teardown_worker
+    assert_equal "done", @w.store.grant(failed["grant_id"])["removal"]
+    assert_equal first["deploy_id"], @w.store.app(app_id)["live_deploy_id"]
+  end
+
+  # One item's failure does not stop the sweep; the sweep then raises, so
+  # the figures function's Errors alarm counts it.
+  def test_a_failed_item_of_the_sweep_is_logged_and_raised_after_the_rest
+    @w.deploy!
+    _, started = started_deploy(digest: World::OTHER_DIGEST)
+    @w.time += Hosting::Store::DEPLOY_STALE_SECONDS + 1
+    store = @w.store
+    original = store.method(:removing_apps)
+    store.define_singleton_method(:removing_apps) { |*| raise "made-up scan failure" }
+    assert_raises(RuntimeError) { Hosting::Jobs.new(@w.deps).sweep }
+    assert_equal "failed", @w.store.deploy(started["deploy_id"])["state"], "the stale deploy was failed all the same"
+    store.define_singleton_method(:removing_apps, original)
   end
 end
