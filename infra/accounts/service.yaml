@@ -4,6 +4,12 @@ Parameters:
   ImageDigest:
     Type: String
     AllowedPattern: 'sha256:[a-f0-9]{64}'
+  AlarmEmail:
+    Type: String
+    AllowedPattern: '[^@\s]+@[^@\s]+'
+    Description: >-
+      Where the account service's alarms go (README, Alarms). The address
+      must confirm the SNS subscription before any alarm reaches it.
   DesiredCount:
     Type: Number
     Default: 0
@@ -69,11 +75,6 @@ Parameters:
     Default: ''
     AllowedPattern: '([^@\s]+@[^@\s]+)?'
     Description: The abuse address shown on the account service's gate page (HA-27).
-  HostingAlarmEmail:
-    Type: String
-    Default: ''
-    AllowedPattern: '([^@\s]+@[^@\s]+)?'
-    Description: Where the hosting request backlog alarm goes. The address must confirm the subscription.
   HostingTokenKeySecretArn:
     Type: String
     Default: ''
@@ -104,8 +105,6 @@ Rules:
         AssertDescription: Set HostingAppsDomain to the apps domain.
       - Assert: !Not [!Equals [!Ref HostingAbuseAddress, '']]
         AssertDescription: Set HostingAbuseAddress to the published abuse address.
-      - Assert: !Not [!Equals [!Ref HostingAlarmEmail, '']]
-        AssertDescription: Set HostingAlarmEmail to where the hosting request backlog alarm goes.
       - Assert: !Not [!Equals [!Ref HostingTokenKeySecretArn, '']]
         AssertDescription: Set HostingTokenKeySecretArn to the hosting token signing key's secret.
   BillingNeedsPrices:
@@ -123,6 +122,10 @@ Rules:
         AssertDescription: Set StripePricePro to the Pro plan's Price id.
 Conditions:
   PublishDNS: !Equals [!Ref Publish, 'true']
+  # The availability alarms exist only while the services are meant to
+  # run; at DesiredCount=0 (first create, a deliberate pause) they would
+  # all fire at once.
+  Serving: !Equals [!Ref DesiredCount, '1']
   Billing: !Equals [!Ref EnableBilling, 'true']
   HostedApps: !Not [!Equals [!Ref HostingAdminUrl, '']]
   HostingTokens: !Not [!Equals [!Ref HostingTokenKeySecretArn, '']]
@@ -142,6 +145,8 @@ Resources:
       VpcId: vpc-08f3894fd2ed09418
       SecurityGroupIngress:
         - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+        # Only the Http listener's redirect answers on 80 (issue #138).
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: HTTP redirected to HTTPS}
       SecurityGroupEgress:
         - {IpProtocol: tcp, FromPort: 3000, ToPort: 3000, DestinationSecurityGroupId: !ImportValue LeverageAccountsTasksGroup}
   EdgeToTasks:
@@ -181,6 +186,23 @@ Resources:
       DefaultActions:
         - Type: fixed-response
           FixedResponseConfig: {StatusCode: '404', ContentType: text/plain}
+  # Plain HTTP answers every request with a 301 to the same host, path and
+  # query over HTTPS, and serves nothing: no rule forwards from it.
+  Http:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Edge
+      Protocol: HTTP
+      Port: 80
+      DefaultActions:
+        - Type: redirect
+          RedirectConfig:
+            Protocol: HTTPS
+            Port: '443'
+            Host: '#{host}'
+            Path: '/#{path}'
+            Query: '#{query}'
+            StatusCode: HTTP_301
   HostRule:
     Type: AWS::ElasticLoadBalancingV2::ListenerRule
     Properties:
@@ -366,31 +388,14 @@ Resources:
           AssignPublicIp: ENABLED
           SecurityGroups: [!ImportValue LeverageAccountsTasksGroup]
           Subnets: [subnet-02c915cda2678f80c, subnet-0d798df4179d633f7]
-  # The worker writes {"metric":"hosting_request_oldest_seconds",...} to its
-  # log once a minute (HostingRequest.report_backlog): how long the oldest
-  # undelivered Lock, Unlock or teardown has waited. A Lock that does not
-  # reach the hosting service leaves a locked account's apps open (FR-098,
-  # FR-184), so a wait of 30 minutes, about two retries at the longest
-  # backoff, or no report for 15 minutes (the worker stopped), alarms.
-  HostingBacklogMetric:
-    Type: AWS::Logs::MetricFilter
-    Condition: HostedApps
-    Properties:
-      LogGroupName: !Ref Logs
-      FilterName: leverage-accounts-hosting-request-backlog
-      FilterPattern: '{ $.metric = "hosting_request_oldest_seconds" }'
-      MetricTransformations:
-        - MetricNamespace: Leverage/Accounts
-          MetricName: HostingRequestOldestSeconds
-          MetricValue: $.value
-          Unit: Seconds
-  # The AWS managed SNS key lets no service principal use it, so CloudWatch
-  # could not publish to the topic; this key lets CloudWatch in this account.
+  # The alarms below page the operator through this topic (issue #138;
+  # README, Alarms). The AWS managed SNS key lets no service principal use
+  # it, so CloudWatch could not publish to the topic; this key lets
+  # CloudWatch in this account.
   AlarmTopicKey:
     Type: AWS::KMS::Key
-    Condition: HostedApps
     Properties:
-      Description: Encrypts the account service's hosting alarm topic.
+      Description: Encrypts the account service's alarm topic.
       EnableKeyRotation: true
       PendingWindowInDays: 30
       KeyPolicy:
@@ -410,14 +415,224 @@ Resources:
               StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
   AlarmTopic:
     Type: AWS::SNS::Topic
+    Properties:
+      TopicName: leverage-accounts-alarms
+      KmsMasterKeyId: !GetAtt AlarmTopicKey.Arn
+  AlarmSubscription:
+    Type: AWS::SNS::Subscription
+    Properties: {TopicArn: !Ref AlarmTopic, Protocol: email, Endpoint: !Ref AlarmEmail}
+  # The web task answered 5xx itself: five in five minutes is more than a
+  # one-off bug. The load balancer publishes the count only when there is
+  # one, so no data is no errors: notBreaching.
+  TargetErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: Serving
+    Properties:
+      AlarmName: leverage-accounts-web-5xx
+      AlarmDescription: >-
+        The web task answered 5xx five times or more in five minutes. See
+        infra/accounts/README.md, Alarms.
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_Target_5XX_Count
+      Dimensions:
+        - {Name: LoadBalancer, Value: !GetAtt Edge.LoadBalancerFullName}
+        - {Name: TargetGroup, Value: !GetAtt Target.TargetGroupFullName}
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  # The load balancer answered 5xx itself: 503 with no healthy target, 502
+  # or 504 when the task fails or times out. Published only when there is
+  # one, so no data is no errors: notBreaching.
+  EdgeErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: Serving
+    Properties:
+      AlarmName: leverage-accounts-load-balancer-5xx
+      AlarmDescription: >-
+        The load balancer answered 5xx five times or more in five minutes,
+        without the web task. See infra/accounts/README.md, Alarms.
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_ELB_5XX_Count
+      Dimensions:
+        - {Name: LoadBalancer, Value: !GetAtt Edge.LoadBalancerFullName}
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  # No web task has passed /up for three minutes. A deploy keeps the old
+  # task healthy until the new one is (MinimumHealthyPercent 100). The
+  # load balancer reports the count every minute while it serves, so no
+  # data means it reports nothing it can serve: breaching.
+  NoHealthyTargetAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: Serving
+    Properties:
+      AlarmName: leverage-accounts-no-healthy-target
+      AlarmDescription: >-
+        No web task has been healthy behind the load balancer for three
+        minutes: accounts.ageoflever.com is down. See
+        infra/accounts/README.md, Alarms.
+      Namespace: AWS/ApplicationELB
+      MetricName: HealthyHostCount
+      Dimensions:
+        - {Name: LoadBalancer, Value: !GetAtt Edge.LoadBalancerFullName}
+        - {Name: TargetGroup, Value: !GetAtt Target.TargetGroupFullName}
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  # Each running task reports CPUUtilization once a minute, so its
+  # SampleCount over a minute is the service's running task count (the ECS
+  # guide's RUNNING task count, without Container Insights). Fewer than
+  # the one desired for five minutes alarms; with no task running there is
+  # no data at all, so missing data is breaching.
+  WebTasksAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: Serving
+    Properties:
+      AlarmName: leverage-accounts-web-not-running
+      AlarmDescription: >-
+        The web service has run fewer tasks than desired for five minutes.
+        See infra/accounts/README.md, Alarms.
+      Namespace: AWS/ECS
+      MetricName: CPUUtilization
+      Dimensions:
+        - {Name: ClusterName, Value: !Ref Cluster}
+        - {Name: ServiceName, Value: !GetAtt WebService.Name}
+      Statistic: SampleCount
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  # As WebTasksAlarm, for the mail worker.
+  WorkerTasksAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: Serving
+    Properties:
+      AlarmName: leverage-accounts-worker-not-running
+      AlarmDescription: >-
+        The mail worker service has run fewer tasks than desired for five
+        minutes. See infra/accounts/README.md, Alarms.
+      Namespace: AWS/ECS
+      MetricName: CPUUtilization
+      Dimensions:
+        - {Name: ClusterName, Value: !Ref Cluster}
+        - {Name: ServiceName, Value: !GetAtt WorkerService.Name}
+      Statistic: SampleCount
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  # The worker writes {"metric":"hosting_request_oldest_seconds",...} to its
+  # log once a minute (HostingRequest.report_backlog), with Hosted apps on
+  # or off, after a database read. This filter counts the lines, so a
+  # worker that runs but is stuck, or cannot read the database, stops it.
+  WorkerReportsMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterName: leverage-accounts-worker-reports
+      FilterPattern: '{ $.metric = "hosting_request_oldest_seconds" }'
+      MetricTransformations:
+        - MetricNamespace: Leverage/Accounts
+          MetricName: WorkerReports
+          MetricValue: '1'
+          Unit: Count
+  # No report in 15 minutes. The filter publishes only on a matching line,
+  # so no data is exactly the failure: breaching.
+  WorkerReportsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: Serving
+    DependsOn: WorkerReportsMetric
+    Properties:
+      AlarmName: leverage-accounts-worker-silent
+      AlarmDescription: >-
+        The mail worker has written no once-a-minute report for 15 minutes.
+        See infra/accounts/README.md, Alarms.
+      Namespace: Leverage/Accounts
+      MetricName: WorkerReports
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  # AccountMailRequest.attempt logs "Account mail delivery failed (<error
+  # class>); retry scheduled" for each failed send of account mail, an
+  # account deletion notice or an email change notice.
+  MailFailuresMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterName: leverage-accounts-mail-failures
+      FilterPattern: '"Account mail delivery failed"'
+      MetricTransformations:
+        - MetricNamespace: Leverage/Accounts
+          MetricName: AccountMailFailures
+          MetricValue: '1'
+          Unit: Count
+  # A message that keeps failing is retried after 1, 2, 4 ... seconds, so it
+  # logs about ten failures in its first 15 minutes; three in 15 minutes
+  # passes over a transient failure or two and catches a send that keeps
+  # failing, as every send did for 15 hours before this alarm. No line
+  # publishes no data, which is no failure: notBreaching. It stays on at
+  # DesiredCount=0, when no task logs anything.
+  MailFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: MailFailuresMetric
+    Properties:
+      AlarmName: leverage-accounts-mail-failing
+      AlarmDescription: >-
+        Account mail failed to send three times or more in 15 minutes. See
+        infra/accounts/README.md, Alarms.
+      Namespace: Leverage/Accounts
+      MetricName: AccountMailFailures
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  # The same once-a-minute line's value: how long the oldest undelivered
+  # Lock, Unlock or teardown has waited. A Lock that does not reach the
+  # hosting service leaves a locked account's apps open (FR-098, FR-184),
+  # so a wait of 30 minutes, about two retries at the longest backoff, or
+  # no report for 15 minutes (the worker stopped), alarms: breaching.
+  HostingBacklogMetric:
+    Type: AWS::Logs::MetricFilter
     Condition: HostedApps
     Properties:
-      TopicName: leverage-accounts-hosting-alarms
-      KmsMasterKeyId: !GetAtt AlarmTopicKey.Arn
-  AlarmEmail:
-    Type: AWS::SNS::Subscription
-    Condition: HostedApps
-    Properties: {TopicArn: !Ref AlarmTopic, Protocol: email, Endpoint: !Ref HostingAlarmEmail}
+      LogGroupName: !Ref Logs
+      FilterName: leverage-accounts-hosting-request-backlog
+      FilterPattern: '{ $.metric = "hosting_request_oldest_seconds" }'
+      MetricTransformations:
+        - MetricNamespace: Leverage/Accounts
+          MetricName: HostingRequestOldestSeconds
+          MetricValue: $.value
+          Unit: Seconds
   HostingBacklogAlarm:
     Type: AWS::CloudWatch::Alarm
     Condition: HostedApps

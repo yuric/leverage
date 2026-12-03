@@ -80,6 +80,10 @@ environment.
 The [hosted Rails account service](../accounts/README.md) owns the Leverage account database.
 Its [production runbook](../infra/accounts/README.md) covers credentials,
 rollout, mail, billing, backups and recovery.
+The service stack's [alarms](../infra/accounts/README.md#alarms) email the
+operator's `AlarmEmail` when the site answers 5xx, has no healthy web task,
+runs fewer tasks than desired, the mail worker stops reporting or account
+mail keeps failing. Plain `http://` answers only with a 301 to `https://`.
 The same service runs the subscription service: its web task alone holds
 the Stripe API key and webhook signing secret, loaded from Secrets Manager
 (see [Billing](../infra/accounts/README.md#billing)). Billing stays off until
