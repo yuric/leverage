@@ -177,6 +177,9 @@ struct TokenWorkEndToEndTests {
     /// helper hands the runner the loopback provider address it was given,
     /// so that sign-in probe reaches the stand-in provider API, never the
     /// provider's catalog URL. The token still works there, so no hold opens.
+    /// The helper's runner is the harness's launch check: a helper that
+    /// dropped the address gets no runner started, and the test fails at
+    /// that refusal, before any request is sent.
     @Test("an unrecognized opencode failure probes the token at the stand-in provider API")
     func testUnrecognizedFailureProbesStandIn() async throws {
         let token = Token(provider: .claudeApi, number: 7, model: "claude-sonnet-5-5")
@@ -189,8 +192,8 @@ struct TokenWorkEndToEndTests {
             let builder = try await world.owner.connect("Builder", role: .builder, login: tokenID)
             let reviewer = try await world.owner.connect("Reviewer", role: .reviewer, login: reviewerLogin)
             try await world.owner.waitUntilRunning([builder, reviewer])
-            _ = try await world.owner.addReadyTask(
-                title: "A token run fails in a way no rule names", criteria: criteria, folder: world.work)
+            let task = try await world.owner.addReadyTask(
+                title: "A token run fails in a way no rule names", criteria: criteria, folder: world.work).task
 
             // The runner logs only the probe's verdict. "works" needs the
             // stand-in's reply: the catalog URL would refuse a made-up token.
@@ -200,6 +203,9 @@ struct TokenWorkEndToEndTests {
                     ? try String(contentsOf: seatLog, encoding: .utf8) : ""
             }
             try await eventually("the runner's sign-in probe was answered", deadline: deadline) {
+                if RunningHelper.runnerRefused(folder: world.folder) {
+                    throw EndToEndFailure("the helper started its runner without the stand-in provider address")
+                }
                 let text = try logged()
                 if text.contains("the token's validity request was not answered") {
                     throw EndToEndFailure("the runner's sign-in probe reached no stand-in")
@@ -211,9 +217,31 @@ struct TokenWorkEndToEndTests {
                 $0.path == "/v1/models" && $0.headers.values.contains { $0.contains(token.marker) }
             }
             #expect(probes.count >= 2, "the token check at Add and the runner's probe: \(probes.count)")
-            let log = await wholeLog(world)
-            #expect(!log.contains { $0.type == .credentialSignedOut }, "a token that works is not signed out")
+
+            // The server has the failed run once the builder gives the task
+            // back; only then are the log's events read, from the server.
+            let released = try await world.follower.wait(
+                for: "the builder released the task after the failed run", deadline: deadline,
+                failing: {
+                    ($0.type == .credentialSignedOut && $0.subjectID == tokenID)
+                        || ($0.type == .holdOpened && $0.taskID == task)
+                },
+                where: { $0.type == .taskReleased && $0.taskID == task && $0.actorID == builder })
+            var log: [EventRecord] = []
+            var after = 0
+            while true {
+                let page = try await world.owner.events(afterSeq: after, limit: 500, wait: nil)
+                if page.events.isEmpty { break }
+                log += page.events
+                after = page.nextAfterSeq
+            }
+            #expect(log.contains { $0.seq == released.seq }, "the read includes the release")
+            #expect(!log.contains { $0.type == .credentialSignedOut && $0.subjectID == tokenID },
+                    "a token that works is not signed out")
+            #expect(!log.contains { $0.type == .holdOpened && $0.taskID == task }, "no hold opened on the task")
+            #expect(!RunningHelper.runnerRefused(folder: world.folder))
             try await stopTokenSeats(world, [builder, reviewer])
+            try await checkTokenKept(world, tokens: [token], runs: try world.opencodeRuns().count)
         }
     }
 

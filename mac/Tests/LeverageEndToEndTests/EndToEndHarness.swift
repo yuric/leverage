@@ -157,7 +157,13 @@ final class RunningHelper: Sendable {
     /// the address of a listener this harness owns, which closes every
     /// connection unanswered. An omitted address can then never select a
     /// real provider's endpoint, and no other program can answer for it.
-    init(token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL? = nil) throws {
+    ///
+    /// `executable` is the helper program; a test of the launch itself
+    /// gives a program that reports what it was given.
+    init(
+        token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL? = nil,
+        executable: String? = nil
+    ) throws {
         let base: URL
         let sink: ProviderSink?
         if let providerAPIBase {
@@ -171,7 +177,7 @@ final class RunningHelper: Sendable {
         do {
             let request = try Self.request(
                 token: token, folder: folder, tools: tools, providerAPIBase: base,
-                executable: try EndToEnd.program("LeverageHelper").path)
+                executable: try executable ?? EndToEnd.program("LeverageHelper").path)
             logFile = folder.logs.appendingPathComponent("helper.log")
             process = try Self.launch(request)
         } catch {
@@ -182,10 +188,18 @@ final class RunningHelper: Sendable {
     }
 
     /// The launch request of the helper, with `executable` the program to run.
+    ///
+    /// The helper's runner is `runner_launch_check.sh`, which starts the
+    /// real runner only when the runner's environment carries
+    /// `providerAPIBase` (FR-074). A helper that dropped the address would
+    /// otherwise start a runner whose token sign-in probe goes to the
+    /// provider's catalog URL; with the check nothing starts, the check
+    /// leaves `launch-check/refused`, and the test fails before any send.
     static func request(
         token: String, folder: TestFolder, tools: StandInTools?, providerAPIBase: URL, executable: String
     ) throws -> SubprocessRequest {
         try FileManager.default.createDirectory(at: folder.logs, withIntermediateDirectories: true)
+        let check = try launchCheck(folder: folder, tools: tools, providerAPIBase: providerAPIBase)
         let inherited = ProcessInfo.processInfo.environment
         var environment = [
             EnvironmentKeys.lang: "en_US.UTF-8",
@@ -193,7 +207,7 @@ final class RunningHelper: Sendable {
             EnvironmentKeys.apiURL: EndToEnd.apiURL.absoluteString,
             EnvironmentKeys.helperToken: token,
             EnvironmentKeys.supportDir: folder.support.path,
-            EnvironmentKeys.runnerPath: try EndToEnd.program("LeverageRunner").path,
+            EnvironmentKeys.runnerPath: check.path,
         ]
         if let tools {
             environment[EnvironmentKeys.path] = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -211,6 +225,25 @@ final class RunningHelper: Sendable {
             arguments: [],
             environment: environment,
             gracePeriod: .seconds(20))
+    }
+
+    /// Writes the values `runner_launch_check.sh` compares, beside the
+    /// support folder, and returns the script: the stand-ins' own, or a copy
+    /// of them made for a helper run with the real tools.
+    static func launchCheck(folder: TestFolder, tools: StandInTools?, providerAPIBase: URL) throws -> URL {
+        let values = folder.url.appendingPathComponent("launch-check", isDirectory: true)
+        try FileManager.default.createDirectory(at: values, withIntermediateDirectories: true)
+        try Data(providerAPIBase.absoluteString.utf8).write(
+            to: values.appendingPathComponent("provider-api-base"), options: .atomic)
+        try Data(try EndToEnd.program("LeverageRunner").path.utf8).write(
+            to: values.appendingPathComponent("runner"), options: .atomic)
+        return try (tools ?? StandIns.copy(into: folder.folder("launch-check-tools"))).runnerLaunchCheck
+    }
+
+    /// Whether the runner check refused to start a runner of this test.
+    static func runnerRefused(folder: TestFolder) -> Bool {
+        FileManager.default.fileExists(
+            atPath: folder.url.appendingPathComponent("launch-check/refused").path)
     }
 
     static func launch(_ request: SubprocessRequest) throws -> RunningSubprocess {

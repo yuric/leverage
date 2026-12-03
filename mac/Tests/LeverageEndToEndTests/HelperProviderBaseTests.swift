@@ -29,25 +29,31 @@ struct HelperProviderBaseTests {
         #endif
     }
 
-    @Test("an omitted provider address is a harness-owned loopback listener that answers no request")
+    @Test("a helper started with no provider address is given the harness's own loopback listener")
     func omittedOverride() async throws {
-        let sink = try ProviderSink()
-        defer { sink.close() }
+        let folder = try TestFolder("provider-base")
+        // The harness's own initializer, with the address left out; the
+        // child is `env`, which prints the environment it was given.
+        let helper = try RunningHelper(
+            token: Self.launcherToken, folder: folder, tools: nil, executable: "/usr/bin/env")
+        let sink = try #require(helper.providerSink)
+        let printed = String(decoding: (await helper.process.wait()).standardOutput, as: UTF8.self)
+        let prefix = EnvironmentKeys.providerAPIBase + "="
+        let received = printed.split(separator: "\n").filter { $0.hasPrefix(prefix) }
+            .map { String($0.dropFirst(prefix.count)) }
+        #expect(received == [sink.endpoint.absoluteString])
         #expect(sink.endpoint.host() == "127.0.0.1")
         #expect((sink.endpoint.port ?? 0) > 1)
-        let folder = try TestFolder("provider-base")
-        let request = try RunningHelper.request(
-            token: Self.launcherToken, folder: folder, tools: nil, providerAPIBase: sink.endpoint,
-            executable: "/usr/bin/env")
-        let given = try #require(request.environment[EnvironmentKeys.providerAPIBase])
-        #expect(given == sink.endpoint.absoluteString)
-        // The helper builds its executor from this address alone; a request
+        // The helper builds its executor from that address alone; a request
         // to it reaches the sink, which closes it without an answer.
+        let given = try #require(received.first)
         let http = try ProviderHTTP(executableURL: Self.helper, environment: [EnvironmentKeys.providerAPIBase: given])
         await #expect(throws: ProviderHTTP.Failure.self) {
             _ = try await http.get(.openaiApi, token: Self.marked, timeout: Patience.scaled(.seconds(30)))
         }
-        #expect(sink.connections == 1)
+        // URLSession may retry a GET whose connection was dropped.
+        #expect(sink.connections >= 1)
+        await helper.stop()
     }
 
     @Test("a named provider address is passed through")

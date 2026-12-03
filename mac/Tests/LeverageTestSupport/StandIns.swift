@@ -97,6 +97,7 @@ public enum StandIns {
 public struct StandInTools: Sendable {
     static let scripts = [
         "stand_in_runner.sh", "installer.sh", "big_output.sh", "sleeping_grandchild.sh", "token_runner.sh",
+        "runner_launch_check.sh",
     ]
 
     public let root: URL
@@ -118,6 +119,9 @@ public struct StandInTools: Sendable {
     /// The token channel's stand-in runner, which records the sizes of its
     /// standard input and exits (`token_runner.sh`).
     public var tokenRunner: URL { file("token_runner.sh") }
+    /// The end-to-end harness's runner, which starts the real runner only
+    /// with the test's loopback provider address (`runner_launch_check.sh`).
+    public var runnerLaunchCheck: URL { file("runner_launch_check.sh") }
     public var installer: URL { file("installer.sh") }
     public var archive: URL { file("standin-tool.tar.gz") }
     /// The copy's reply files, which the stand-ins play.
