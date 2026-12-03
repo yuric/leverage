@@ -27,6 +27,11 @@ class RouterKeyTest < Minitest::Test
     Hosting::Gate.derive(secret, "origin")
   end
 
+  # A made-up key of the form the secret holds, one per version.
+  def key_of(version)
+    OpenSSL::Digest::SHA256.hexdigest(version)
+  end
+
   # While CloudFront's new header reaches its edge locations, some still
   # send the previous one: the router takes both, and nothing else.
   def test_the_previous_origin_header_is_accepted_while_it_is_given
@@ -61,6 +66,39 @@ class RouterKeyTest < Minitest::Test
     assert_equal 302, response.status, "a cookie MACed with the previous key opens nothing"
   end
 
+  # A current key that is missing or empty fails closed, even when a valid
+  # previous key would let CloudFront's requests in: the gate key would
+  # be derived from nothing.
+  def test_an_empty_current_key_fails_closed_whatever_the_previous_one
+    [nil, "", "   "].each do |missing|
+      assert_raises(ArgumentError, missing.inspect) do
+        Hosting::Router.new(@w.deps, secret: missing, previous_secret: World::ROUTER_SECRET)
+      end
+    end
+  end
+
+  # A key read from the secret is the 64 letters and digits the data stack
+  # and change-router-key.sh make; anything else is refused before the
+  # router is built, the current version and the previous one alike.
+  def test_a_malformed_key_in_the_secret_is_refused
+    good = "a1" * 32
+    keys = { CURRENT_VERSION => "", PREVIOUS_VERSION => good }
+    client = Aws::SecretsManager::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_secret_value, lambda { |context|
+      { secret_string: JSON.generate({ "key" => keys.fetch(context.params[:version_id]) }) }
+    })
+    env = { "ROUTER_SECRET_ARN" => "arn:made-up", "ROUTER_KEY_VERSION" => CURRENT_VERSION, "ROUTER_PREVIOUS_KEY_VERSION" => PREVIOUS_VERSION }
+    ["", "short", "#{"a1" * 31}!!", " #{"a1" * 32}"].each do |bad|
+      keys[CURRENT_VERSION] = bad
+      assert_raises(ArgumentError, bad.inspect) { Hosting::Handlers.router_keys(client: client, env: env) }
+    end
+    keys[CURRENT_VERSION] = good
+    keys[PREVIOUS_VERSION] = ""
+    assert_raises(ArgumentError) { Hosting::Handlers.router_keys(client: client, env: env) }
+    keys[PREVIOUS_VERSION] = good
+    assert_equal({ secret: good, previous_secret: good }, Hosting::Handlers.router_keys(client: client, env: env))
+  end
+
   # The router reads exactly the versions its configuration names, never
   # whatever is current in Secrets Manager, so a key written by anyone
   # changes nothing until the service stack names its version.
@@ -69,10 +107,10 @@ class RouterKeyTest < Minitest::Test
     client = Aws::SecretsManager::Client.new(stub_responses: true, region: "us-east-1")
     client.stub_responses(:get_secret_value, lambda { |context|
       asked << context.params.slice(:secret_id, :version_id, :version_stage)
-      { secret_string: JSON.generate({ "key" => "key-of-#{context.params[:version_id]}" }) }
+      { secret_string: JSON.generate({ "key" => key_of(context.params[:version_id]) }) }
     })
     arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:leverage-hosting/router-AbCdEf"
-    assert_equal "key-of-#{CURRENT_VERSION}",
+    assert_equal key_of(CURRENT_VERSION),
                  Hosting::AwsAdapters::RouterSecret.read(client: client, secret_arn: arn, version_id: CURRENT_VERSION)
     assert_equal [{ secret_id: arn, version_id: CURRENT_VERSION }], asked
     ["", nil].each do |missing|
@@ -84,14 +122,14 @@ class RouterKeyTest < Minitest::Test
   def test_the_handler_reads_the_current_and_the_previous_version
     client = Aws::SecretsManager::Client.new(stub_responses: true, region: "us-east-1")
     client.stub_responses(:get_secret_value, lambda { |context|
-      { secret_string: JSON.generate({ "key" => "key-of-#{context.params[:version_id]}" }) }
+      { secret_string: JSON.generate({ "key" => key_of(context.params[:version_id]) }) }
     })
     env = { "ROUTER_SECRET_ARN" => "arn:made-up", "ROUTER_KEY_VERSION" => CURRENT_VERSION, "ROUTER_PREVIOUS_KEY_VERSION" => PREVIOUS_VERSION }
-    assert_equal({ secret: "key-of-#{CURRENT_VERSION}", previous_secret: "key-of-#{PREVIOUS_VERSION}" },
+    assert_equal({ secret: key_of(CURRENT_VERSION), previous_secret: key_of(PREVIOUS_VERSION) },
                  Hosting::Handlers.router_keys(client: client, env: env))
-    assert_equal({ secret: "key-of-#{CURRENT_VERSION}", previous_secret: nil },
+    assert_equal({ secret: key_of(CURRENT_VERSION), previous_secret: nil },
                  Hosting::Handlers.router_keys(client: client, env: env.merge("ROUTER_PREVIOUS_KEY_VERSION" => "")))
-    assert_equal({ secret: "key-of-#{CURRENT_VERSION}", previous_secret: nil },
+    assert_equal({ secret: key_of(CURRENT_VERSION), previous_secret: nil },
                  Hosting::Handlers.router_keys(client: client, env: env.except("ROUTER_PREVIOUS_KEY_VERSION")))
     assert_raises(KeyError) { Hosting::Handlers.router_keys(client: client, env: env.except("ROUTER_KEY_VERSION")) }
   end

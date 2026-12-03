@@ -942,12 +942,16 @@ class RouterKeyTest(unittest.TestCase):
 
 
 # A stand-in `aws` for change-router-key.sh: the service stack, the
-# router's secret and the distribution, kept in the JSON file
+# router's secrets and the distribution, kept in the JSON file
 # STAND_IN_AWS_STATE names, with every call recorded. A change set records
 # the stack's update count when it is made, and executing it fails once
 # another update has come in between, as CloudFormation's does
 # (ExecutionStatus OBSOLETE). With "race" set, another operator's update
-# lands just after the next change set is made.
+# lands just after the next change set is made. "fail" maps a command to
+# how many of its calls fail (-1: all); a failed wait for an update rolls
+# the stack back. Secrets keep their versions' staging labels as Secrets
+# Manager does, and each executed update records any version the stack
+# then names that carries none of the script's labels.
 KEY_STAND_IN = r'''#!/usr/bin/env python3
 import json, os, sys
 args, named, words = sys.argv[1:], {}, []
@@ -965,6 +969,7 @@ state = json.load(open(path))
 call = " ".join(words)
 state["calls"].append(sys.argv[1:])
 state["commands"].append(call)
+LABELS = ("leverage-router-current", "leverage-router-previous", "leverage-router-next")
 
 def done(text=None, status=0):
     json.dump(state, open(path, "w"))
@@ -976,39 +981,90 @@ def read_file(value):
     assert value.startswith("file://"), value
     return open(value[len("file://"):]).read()
 
+def stages(secret):
+    return state["secrets"][secret]["stages"]
+
+def holder(secret, label):
+    held = [v for v, labels in stages(secret).items() if label in labels]
+    return held[0] if held else None
+
 if named.get("--profile") != "apps" or named.get("--region") != "us-east-1":
     done("stand-in aws: unexpected profile or region", 252)
+left = state["fail"].get(call, 0)
+if left:
+    state["fail"][call] = left - 1 if left > 0 else -1
+    if call == "cloudformation wait stack-update-complete":
+        state["parameters"] = state.pop("before_update")
+        state["status"] = "UPDATE_ROLLBACK_COMPLETE"
+    done("stand-in aws: " + call + " failed", 255)
+
+if call.startswith("secretsmanager "):
+    secret = named.get("--secret-id")
+    if secret not in state["secrets"]:
+        done("stand-in aws: no such secret", 254)
 if call == "secretsmanager put-secret-value":
-    if named.get("--secret-id") != "leverage-hosting/router" or named.get("--query") != "VersionId":
-        done("stand-in aws: unexpected secret call", 252)
-    version = "%08d-0000-4000-8000-%012d" % (len(state["secrets"]), len(state["secrets"]))
-    state["secrets"][version] = json.loads(read_file(named["--secret-string"]))["key"]
+    versions = state["secrets"][secret]["versions"]
+    version = "%08d-0000-4000-8000-%012d" % (len(state["writes"]) + 1, len(versions))
+    versions[version] = json.loads(read_file(named["--secret-string"]))["key"]
+    state["writes"].append(version)
+    given = named.get("--version-stages")
+    if given:
+        for label in given.split(","):
+            old = holder(secret, label)
+            if old:
+                stages(secret)[old].remove(label)
+        stages(secret)[version] = given.split(",")
+    else:
+        for old, labels in stages(secret).items():
+            if "AWSCURRENT" in labels:
+                labels.remove("AWSCURRENT")
+        stages(secret)[version] = ["AWSCURRENT"]
     done(version)
+if call == "secretsmanager describe-secret":
+    done(json.dumps({"VersionIdsToStages": {v: l for v, l in stages(secret).items() if l}}))
+if call == "secretsmanager get-secret-value":
+    version = holder(secret, "AWSCURRENT")
+    done(json.dumps({"VersionId": version, "SecretString": json.dumps({"key": state["secrets"][secret]["versions"][version]})}))
+if call == "secretsmanager update-secret-version-stage":
+    label, to, frm = named["--version-stage"], named.get("--move-to-version-id"), named.get("--remove-from-version-id")
+    held = holder(secret, label)
+    if held and held != to and held != frm:
+        done("stand-in aws: the label is attached to another version; name it to remove", 254)
+    if frm and frm != held:
+        done("stand-in aws: the label is not on that version", 254)
+    if frm:
+        stages(secret)[frm].remove(label)
+    if to:
+        stages(secret).setdefault(to, []).append(label)
+    state["label_calls"] += 1
+    done()
 if call == "cloudfront wait distribution-deployed":
     state["distribution_waits"].append(named.get("--id"))
+    state["stages_at_wait"] = json.loads(json.dumps(stages("leverage-hosting/router")))
     done()
 if named.get("--stack-name") != "leverage-hosting-service":
     done("stand-in aws: no such stack", 254)
-query = named.get("--query", "")
 if call == "cloudformation describe-stacks":
-    if named.get("--output") == "json":
-        done(json.dumps({"Stacks": [{"Parameters": [{"ParameterKey": k, "ParameterValue": v}
-                                                     for k, v in state["parameters"].items()]}]}))
-    if query == "Stacks[0].StackStatus":
-        done(state["status"])
-    for kind in ("Parameter", "Output"):
-        prefix = "Stacks[0].%ss[?%sKey=='" % (kind, kind)
-        if query.startswith(prefix):
-            key = query[len(prefix):].split("'", 1)[0]
-            values = state["parameters"] if kind == "Parameter" else state["outputs"]
-            done(values.get(key) or "None")
-    done("stand-in aws: unexpected query " + query, 252)
+    if named.get("--output") != "json":
+        done("stand-in aws: unexpected output", 252)
+    done(json.dumps({"Stacks": [{
+        "StackStatus": state["status"],
+        "Parameters": [{"ParameterKey": k, "ParameterValue": "****" if k == "OriginSecret" else v}
+                       for k, v in state["parameters"].items()],
+        "Outputs": [{"OutputKey": k, "OutputValue": v} for k, v in state["outputs"].items()]}]}))
 if call == "cloudformation create-change-set":
-    if "--use-previous-template" not in named:
-        done("stand-in aws: the previous template only", 252)
     given = {p["ParameterKey"]: p for p in json.loads(read_file(named["--parameters"]))}
-    if set(given) != set(state["parameters"]):
+    body = named.get("--template-body")
+    if ("--use-previous-template" in named) == bool(body):
+        done("stand-in aws: the previous template or a template body, one of them", 252)
+    if body:
+        read_file(body)
+        if "RouterKeySlot" in given:
+            done("stand-in aws: Parameters: [RouterKeySlot] do not exist in the template", 254)
+    elif set(given) != set(state["parameters"]):
         done("stand-in aws: Parameters must name every parameter of the stack", 254)
+    if any(p.get("UsePreviousValue") and k not in state["parameters"] for k, p in given.items()):
+        done("stand-in aws: no previous value", 254)
     values = {k: (state["parameters"][k] if p.get("UsePreviousValue") else p["ParameterValue"]) for k, p in given.items()}
     state["change_sets"][named["--change-set-name"]] = {"values": values, "made_at": state["updates_count"]}
     if state.get("race"):
@@ -1016,7 +1072,10 @@ if call == "cloudformation create-change-set":
         state["parameters"]["RouterKeyVersion"] = "ffffffff-0000-4000-8000-ffffffffffff"
         state["updates_count"] += 1
     done("arn:made-up:changeSet/" + named["--change-set-name"])
-if call in ("cloudformation wait change-set-create-complete", "cloudformation wait stack-update-complete"):
+if call == "cloudformation wait change-set-create-complete":
+    done()
+if call == "cloudformation wait stack-update-complete":
+    state.pop("before_update", None)
     done()
 if call == "cloudformation delete-change-set":
     state["change_sets"].pop(named["--change-set-name"])
@@ -1025,22 +1084,35 @@ if call == "cloudformation execute-change-set":
     change = state["change_sets"].pop(named["--change-set-name"])
     if change["made_at"] != state["updates_count"]:
         done("stand-in aws: InvalidChangeSetStatus: the change set is OBSOLETE", 254)
+    state["before_update"] = state["parameters"]
     state["parameters"] = change["values"]
+    state["status"] = "UPDATE_COMPLETE"
     state["updates_count"] += 1
     state["updates"].append(dict(change["values"]))
+    for key in ("RouterKeyVersion", "PreviousRouterKeyVersion"):
+        version = change["values"].get(key)
+        if version and not set(stages("leverage-hosting/router").get(version, [])) & set(LABELS):
+            state["unprotected"].append([key, version])
     done()
 done("stand-in aws: unexpected call " + call, 252)
 '''
 
 OLD_VERSION = "aaaaaaaa-0000-4000-8000-aaaaaaaaaaaa"
 OLDER_VERSION = "bbbbbbbb-0000-4000-8000-bbbbbbbbbbbb"
+B_VERSION = "cccccccc-0000-4000-8000-cccccccccccc"
+OLD_KEY = "0a" * 32
+OLDER_KEY = "0b" * 32
+B_KEY = "0c" * 32
+WRITES = ("secretsmanager put-secret-value", "secretsmanager update-secret-version-stage",
+          "cloudformation create-change-set", "cloudformation execute-change-set")
 
 
 class RouterKeyChangeTest(unittest.TestCase):
     """change-router-key.sh against a stand-in aws: the router learns the
     new key before CloudFront sends its header, the previous header is
-    accepted only until the distribution is deployed, and no other
-    operator's update can leave the two on keys that do not match."""
+    accepted only until the distribution is deployed, every version the
+    stack names keeps a label, and no other operator's update or failed
+    read can leave the router and CloudFront on keys that do not match."""
 
     SCRIPT = HERE / "change-router-key.sh"
 
@@ -1055,35 +1127,47 @@ class RouterKeyChangeTest(unittest.TestCase):
         (self.root / "tmp").mkdir()
         self.state_file = self.root / "state.json"
 
-    def state(self, **changes):
+    def state(self, parameters=None, **changes):
         state = {
             "status": "UPDATE_COMPLETE",
-            "parameters": {"AppsDomain": "apps.example", "OriginSecret": origin_of("old-key"),
-                           "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": ""},
+            "parameters": parameters or {"AppsDomain": "apps.example", "OriginSecret": origin_of(OLD_KEY),
+                                         "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": ""},
             "outputs": {"DistributionId": "EMADEUP123"},
-            "secrets": {OLD_VERSION: "old-key"}, "change_sets": {}, "updates_count": 0, "updates": [],
-            "distribution_waits": [], "calls": [], "commands": [],
+            "secrets": {
+                "leverage-hosting/router": {"versions": {OLDER_VERSION: OLDER_KEY, OLD_VERSION: OLD_KEY},
+                                            "stages": {OLDER_VERSION: ["AWSPREVIOUS"], OLD_VERSION: ["AWSCURRENT"]}},
+                "leverage-hosting/router-b": {"versions": {B_VERSION: B_KEY}, "stages": {B_VERSION: ["AWSCURRENT"]}},
+            },
+            "change_sets": {}, "updates_count": 0, "updates": [], "writes": [], "label_calls": 0, "fail": {},
+            "unprotected": [], "distribution_waits": [], "calls": [], "commands": [],
         }
         state.update(changes)
         return state
 
-    def run_script(self, state):
+    def run_script(self, state, *arguments, script=None):
         import json
         import os
         import subprocess
         self.state_file.write_text(json.dumps(state))
         env = {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "STAND_IN_AWS_STATE": str(self.state_file),
                "AWS_PROFILE": "apps", "TMPDIR": str(self.root / "tmp")}
-        run = subprocess.run(["bash", str(self.SCRIPT)], env=env, capture_output=True, text=True, check=False)
+        run = subprocess.run(["bash", str(script or self.SCRIPT), *arguments], env=env, capture_output=True, text=True,
+                             check=False)
         return run, json.loads(self.state_file.read_text())
+
+    def labels(self, after):
+        stages = after["secrets"]["leverage-hosting/router"]["stages"]
+        return {label: [v for v, labels in stages.items() if label in labels]
+                for label in ("leverage-router-current", "leverage-router-previous", "leverage-router-next")}
 
     def test_a_change_takes_both_headers_until_the_distribution_is_deployed(self):
         run, after = self.run_script(self.state())
         self.assertEqual(0, run.returncode, run.stderr)
-        [new] = [version for version in after["secrets"] if version != OLD_VERSION]
+        [new] = after["writes"]
+        key = after["secrets"]["leverage-hosting/router"]["versions"][new]
         first, second = after["updates"]
         self.assertEqual({"RouterKeyVersion": new, "PreviousRouterKeyVersion": OLD_VERSION,
-                          "OriginSecret": origin_of(after["secrets"][new]), "AppsDomain": "apps.example"}, first)
+                          "OriginSecret": origin_of(key), "AppsDomain": "apps.example"}, first)
         self.assertEqual(dict(first, PreviousRouterKeyVersion=""), second)
         commands = after["commands"]
         executes = [n for n, command in enumerate(commands) if command == "cloudformation execute-change-set"]
@@ -1094,29 +1178,57 @@ class RouterKeyChangeTest(unittest.TestCase):
         self.assertIn(f"now on version {new}", run.stdout)
         self.assertEqual([], list((self.root / "tmp").iterdir()), "the private folder is removed")
 
+    # Secrets Manager deletes a version with no staging label as versions
+    # accumulate; the versions the stack names always carry one of the
+    # script's labels, and the labels are released once a version is no
+    # longer named.
+    def test_every_version_the_stack_names_keeps_a_label(self):
+        run, after = self.run_script(self.state())
+        self.assertEqual(0, run.returncode, run.stderr)
+        [new] = after["writes"]
+        self.assertEqual([], after["unprotected"])
+        stages_at_wait = after["stages_at_wait"]
+        self.assertIn("leverage-router-current", stages_at_wait[new])
+        self.assertIn("leverage-router-previous", stages_at_wait[OLD_VERSION])
+        self.assertEqual({"leverage-router-current": [new], "leverage-router-previous": [], "leverage-router-next": []},
+                         self.labels(after))
+
     def test_neither_the_key_nor_the_header_is_on_a_command_line(self):
         run, after = self.run_script(self.state())
         self.assertEqual(0, run.returncode, run.stderr)
-        [new] = [version for version in after["secrets"] if version != OLD_VERSION]
+        [new] = after["writes"]
+        key = after["secrets"]["leverage-hosting/router"]["versions"][new]
         line = "\n".join(" ".join(call) for call in after["calls"])
-        self.assertNotIn(after["secrets"][new], line)
-        self.assertNotIn(origin_of(after["secrets"][new]), line)
+        self.assertNotIn(key, line)
+        self.assertNotIn(origin_of(key), line)
 
     def test_an_unfinished_change_is_finished_without_a_new_key(self):
         run, after = self.run_script(self.state(parameters={
-            "AppsDomain": "apps.example", "OriginSecret": origin_of("old-key"),
+            "AppsDomain": "apps.example", "OriginSecret": origin_of(OLD_KEY),
             "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": OLDER_VERSION}))
         self.assertEqual(0, run.returncode, run.stderr)
-        self.assertEqual([OLD_VERSION], list(after["secrets"]))
-        self.assertEqual([{"AppsDomain": "apps.example", "OriginSecret": origin_of("old-key"),
+        self.assertEqual([], after["writes"])
+        self.assertEqual([{"AppsDomain": "apps.example", "OriginSecret": origin_of(OLD_KEY),
                            "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": ""}], after["updates"])
         self.assertEqual(["EMADEUP123"], after["distribution_waits"])
+        self.assertEqual([], after["unprotected"])
+        self.assertIn("leverage-router-previous", after["stages_at_wait"][OLDER_VERSION], "kept until it is cleared")
+        self.assertEqual([], self.labels(after)["leverage-router-previous"])
 
     def test_a_stack_being_updated_is_left_alone(self):
         run, after = self.run_script(self.state(status="UPDATE_IN_PROGRESS"))
         self.assertNotEqual(0, run.returncode)
-        self.assertEqual([OLD_VERSION], list(after["secrets"]))
-        self.assertEqual([], after["updates"])
+        self.assertFalse(set(WRITES) & set(after["commands"]))
+
+    # A failed read of the stack is never taken for an empty previous
+    # version: the script stops before it writes anything.
+    def test_a_failed_read_writes_nothing(self):
+        for fail in ({"cloudformation describe-stacks": -1}, {"secretsmanager describe-secret": -1}):
+            run, after = self.run_script(self.state(parameters={
+                "AppsDomain": "apps.example", "OriginSecret": origin_of(OLD_KEY),
+                "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": OLDER_VERSION}, fail=fail))
+            self.assertNotEqual(0, run.returncode, fail)
+            self.assertFalse(set(WRITES) & set(after["commands"]), fail)
 
     # Another operator's update lands between reading the stack and
     # executing the change set: the change stops, nothing is executed, and
@@ -1132,15 +1244,72 @@ class RouterKeyChangeTest(unittest.TestCase):
     # Without the check, CloudFormation's own refusal still stops it.
     def test_an_obsolete_change_set_is_not_executed(self):
         script = self.SCRIPT.read_text()
-        unchecked = script.replace('if [[ $(parameter RouterKeyVersion) != "$expected_current"',
-                                   'if false && [[ $(parameter RouterKeyVersion) != "$expected_current"', 1)
+        unchecked = script.replace('if [[ "$current|$previous|$slot" != "$expected" ]]',
+                                   'if false && [[ "$current|$previous|$slot" != "$expected" ]]', 1)
         self.assertNotEqual(script, unchecked)
-        self.SCRIPT = self.root / "unchecked.sh"
-        self.SCRIPT.write_text(unchecked)
-        run, after = self.run_script(self.state(race=True))
+        (self.root / "unchecked.sh").write_text(unchecked)
+        run, after = self.run_script(self.state(race=True), script=self.root / "unchecked.sh")
         self.assertNotEqual(0, run.returncode)
         self.assertIn("OBSOLETE", run.stderr)
         self.assertEqual([], after["updates"])
+
+    # A failed update rolls back; the labels stay on until the next run,
+    # which moves them back to what the stack names.
+    def test_labels_are_released_after_a_rollback_on_the_next_run(self):
+        run, after = self.run_script(self.state(fail={"cloudformation wait stack-update-complete": 1}))
+        self.assertNotEqual(0, run.returncode)
+        self.assertEqual(OLD_VERSION, after["parameters"]["RouterKeyVersion"])
+        [abandoned] = after["writes"]
+        self.assertEqual({"leverage-router-current": [OLD_VERSION], "leverage-router-previous": [OLD_VERSION],
+                          "leverage-router-next": [abandoned]}, self.labels(after))
+        after["fail"] = {}
+        run, after = self.run_script(dict(after, race=False))
+        self.assertEqual(0, run.returncode, run.stderr)
+        [_, new] = after["writes"]
+        self.assertEqual({"leverage-router-current": [new], "leverage-router-previous": [], "leverage-router-next": []},
+                         self.labels(after))
+        self.assertEqual([], after["unprotected"])
+
+    def slotted(self, slot):
+        return self.state(parameters={"AppsDomain": "apps.example", "RouterKeySlot": slot,
+                                      "OriginSecret": origin_of(OLD_KEY if slot == "a" else B_KEY)})
+
+    # A stack made with key slots moves to a pinned version of the key the
+    # router uses now, from either slot, CloudFront's header unchanged.
+    def test_a_stack_on_slot_a_moves_to_that_version(self):
+        run, after = self.run_script(self.slotted("a"), "--migrate")
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual([], after["writes"])
+        self.assertEqual({"AppsDomain": "apps.example", "OriginSecret": origin_of(OLD_KEY),
+                          "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": ""}, after["parameters"])
+        self.assertEqual([OLD_VERSION], self.labels(after)["leverage-router-current"])
+        self.assertEqual([], after["unprotected"])
+        self.assertTrue(any("--template-body" in call for call in after["calls"]))
+
+    def test_a_stack_on_slot_b_moves_to_a_copy_of_its_key(self):
+        run, after = self.run_script(self.slotted("b"), "--migrate")
+        self.assertEqual(0, run.returncode, run.stderr)
+        [copy] = after["writes"]
+        router = after["secrets"]["leverage-hosting/router"]
+        self.assertEqual(B_KEY, router["versions"][copy], "slot b's key, in the secret the router keeps")
+        self.assertEqual({"AppsDomain": "apps.example", "OriginSecret": origin_of(B_KEY),
+                          "RouterKeyVersion": copy, "PreviousRouterKeyVersion": ""}, after["parameters"])
+        self.assertEqual(origin_of(router["versions"][after["parameters"]["RouterKeyVersion"]]),
+                         after["parameters"]["OriginSecret"], "the router's key matches CloudFront's header")
+        self.assertEqual({"leverage-router-current": [copy], "leverage-router-previous": [], "leverage-router-next": []},
+                         self.labels(after))
+        self.assertEqual([], after["unprotected"])
+        line = "\n".join(" ".join(call) for call in after["calls"])
+        self.assertNotIn(B_KEY, line)
+
+    def test_migrate_refuses_a_pinned_stack_and_a_change_refuses_a_slotted_one(self):
+        run, after = self.run_script(self.state(), "--migrate")
+        self.assertNotEqual(0, run.returncode)
+        self.assertFalse(set(WRITES) & set(after["commands"]))
+        run, after = self.run_script(self.slotted("b"))
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("--migrate", run.stderr)
+        self.assertFalse(set(WRITES) & set(after["commands"]))
 
 
 def origin_of(key):

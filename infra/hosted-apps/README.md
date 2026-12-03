@@ -230,6 +230,9 @@ value = json.load(sys.stdin)
 key = json.loads(value["SecretString"])["key"].encode()
 open("router-key-version.txt", "x").write(value["VersionId"] + "\n")
 open("origin-secret.txt", "x").write(hmac.new(key, b"origin", hashlib.sha256).hexdigest() + "\n")'
+  aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager update-secret-version-stage \
+    --secret-id leverage-hosting/router --version-stage leverage-router-current \
+    --move-to-version-id "$(tr -d '\n' <router-key-version.txt)"
   echo "$dir"
 )
 ```
@@ -238,6 +241,13 @@ The folder can be read only by you. Put the service stack's parameters
 file in it, with `RouterKeyVersion` and `OriginSecret` from the two files
 and `PreviousRouterKeyVersion` left empty, and remove the folder once the
 stack is deployed.
+
+Secrets Manager deletes old versions that carry no staging label as
+versions accumulate, and `AWSCURRENT` and `AWSPREVIOUS` move with every
+new version. So each version the stack names carries a label of its own:
+`leverage-router-current` on `RouterKeyVersion`'s, put there above, and
+`leverage-router-previous` on `PreviousRouterKeyVersion`'s while a change
+is under way. `change-router-key.sh` moves them; nothing else does.
 
 ### Changing the key
 
@@ -253,8 +263,9 @@ It works in a private folder of its own, removed when it ends, also
 after a failure, and puts neither the key nor the header on a command
 line. In order, it:
 
-1. writes a new key as a new version of `leverage-hosting/router`, which
-   the router does not read yet;
+1. writes a new key as a new version of `leverage-hosting/router`,
+   labelled `leverage-router-next` so it is kept, which the router does
+   not read yet;
 2. updates the service stack: `RouterKeyVersion` becomes the new version,
    `PreviousRouterKeyVersion` the version before it and `OriginSecret`
    the new version's header. CloudFormation updates the router before
@@ -266,6 +277,16 @@ line. In order, it:
    sends the new header;
 4. updates the stack again with `PreviousRouterKeyVersion` empty, and
    the previous header is refused from then on.
+
+Before each update it puts the labels on the versions the stack is about
+to name, and after it takes them off the versions the stack no longer
+names, so every version the stack names keeps one. It first moves the
+labels to the versions the stack names now, which releases any a stopped
+run left on.
+
+It reads the stack in one call each time, and a failed read stops it
+before it writes anything: it never takes a read that failed for an empty
+`PreviousRouterKeyVersion`.
 
 Each update is a change set that the script executes only if the stack
 still names the versions it read, and CloudFormation itself refuses to
@@ -292,7 +313,8 @@ Rollback:
   send the new header, which the router stops accepting when it is
   rolled back, so a rollback can cause 403s until the distribution is
   deployed again (`aws cloudfront wait distribution-deployed`). Check
-  the apps then, and run the script again for a new key.
+  the apps then, and run the script again for a new key; that run also
+  takes the labels off the unused version and the previous one.
 - If the script stops after step 2, for any reason, the stack keeps
   `PreviousRouterKeyVersion`, and the router still accepts both headers.
   Run the script again: it sees the change that did not finish, waits
@@ -301,13 +323,37 @@ Rollback:
   previous version with that version's header, computed as for the first
   deploy with `--version-id` added to `get-secret-value`.
 
+### Moving from key slots
+
 A service stack deployed with `RouterKeySlot` moves to `RouterKeyVersion`
-in one update that sets it to the current version of
-`leverage-hosting/router` and keeps `OriginSecret`, which keeps the same
-key while `RouterKeySlot` is `a`, its default. Update the service stack
-before the data stack, which no longer exports the second slot; the
-secret `leverage-hosting/router-b` is kept by its retain policy and can be
-deleted by hand afterwards.
+with the key the router uses now, whichever slot holds it:
+
+```sh
+AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh --migrate
+```
+
+1. It reads `RouterKeySlot`. For slot `a`, the version is the current
+   version of `leverage-hosting/router`. For slot `b`, it copies the
+   current key of `leverage-hosting/router-b` into a new version of
+   `leverage-hosting/router`, since the router keeps reading only that
+   secret, never putting the key on a command line.
+2. It labels that version `leverage-router-current`, then updates the
+   service stack with the `service.yaml` beside the script, with
+   `RouterKeyVersion` set to that version, `RouterKeySlot` dropped and
+   every other parameter, `OriginSecret` among them, unchanged. The key
+   and CloudFront's header stay the same, so no request is refused.
+3. Then update the roles stack, whose router role no longer reads
+   `leverage-hosting/router-b`, and the data stack, which no longer
+   exports it. The service stack must be moved first: while it still
+   reads slot `b`, either update would end the router's access to its
+   key. The secret `leverage-hosting/router-b` is kept by its retain
+   policy and can be deleted by hand afterwards.
+
+The move uses the change set check of a change of key. A stack that
+already has `RouterKeyVersion` is refused, and a change of key on a
+stack with `RouterKeySlot` stops and asks for `--migrate`. Use a checkout
+whose `service.yaml` is the one you mean to deploy, with no other new
+parameter.
 
 ## The DNS Firewall's names
 
@@ -373,7 +419,6 @@ still `removing`, and the next run goes on.
 | The router function | `Router` in `service.yaml` | 35 s | Above the 30 s wait | — |
 | CloudFront's wait for the router | `OriginReadTimeout` | 45 s | HA-13: 45 s | — |
 | "Waking up" reloads, `Retry-After` | `Router#page`, `RETRY_AFTER` | 5 s | The hosting API: 5 s | — |
-| A `GET` or `HEAD` the app answers with an error, or not at all, after it did not answer in time: answered as a wake | `Router::WAKE_PATIENCE` | 120 s from the first wake each router environment sees, until the app answers | No requirement states a figure; above the measured deep wake ([question 51](../../docs/IMPLEMENTATION.md#questions-for-the-owner)) | After more than 24 hours asleep, the app's database connect timed out at 18 s with a 500, and the wake took about 75 s (item 2) |
 | An app's function | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | An invocation the router left ran 15.7 s (item 11) |
 | Each Data API statement while the cluster resumes: deploy worker, removal and teardown, figures | `DataApi::RESUME_WAIT` | 60 s per statement; none for the minute's guard | No requirement states a figure; ADR 0030, Waking and warm invokes, cites AWS's resume of about 15 s, and 30 s or more after a day asleep | The resume took 14.2 to 15.2 s (item 1) |
 | A new app function leaving Pending | `Functions::WAIT_ATTEMPTS` × `WAIT_SECONDS` | 300 s | None | 220.9 s for the first function in the network, 7.8 s for the next (item 8) |
