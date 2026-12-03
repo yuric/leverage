@@ -46,7 +46,7 @@ class CredentialsTest < ActionDispatch::IntegrationTest
 
   test "installer execution and version failures round-trip without provider text" do
     @helper = complete("issue_helper_token", body: { "name" => "Made-up helper" }).fetch("helper_token")
-    [nil, "no_answer"].each do |failure|
+    [ nil, "no_answer" ].each do |failure|
       id = complete("install_tool", ids: { "provider" => "codex" },
         body: { "confirmed" => true }).fetch("helper_request_id")
       assert_equal id, pickup("install_tool").fetch("id")
