@@ -947,6 +947,39 @@ struct AddCredentialModelTests {
         #expect(Fixtures.calls(owner, .getHelperRequest).allSatisfy { $0.path["id"] == requestID.contractString })
     }
 
+    @Test("installing while resuming an unfinished login keeps its original check")
+    func installDuringResume() async throws {
+        let waiting = Fixtures.request(requestID, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)])
+        let login = PendingLogin(id: credentialID, provider: .claude, name: "Example",
+                                 helperRequestID: requestID, state: .waitingForInstall)
+        let owner = owner(answers: [waiting])
+        let installed = installRequestID
+        let passed = passing()
+        let canSignIn = Locked(false)
+        owner.script {
+            $0.credentials = { CredentialsList(credentials: [], pendingLogins: [login], asOfSeq: 4) }
+            $0.installTool = { _, key in Fixtures.plain(.installTool, key: key, helperRequest: installed) }
+            $0.helperRequest = { id, _, _ in
+                if id == installed {
+                    return Fixtures.request(id, kind: .installTool, state: .finished, result: Fixtures.finished())
+                }
+                return canSignIn.value ? passed : waiting
+            }
+        }
+        let model = makeModel(owner)
+        await model.load()
+        let resumed = Task { await model.resume(login) }
+        defer { model.cancel() }
+        try #require(await ShellFixtures.eventually { model.installAsk != nil && model.canRetry })
+        let installation = Task { await model.install() }
+        #expect(await ShellFixtures.eventually { model.installNote == "Checking for Claude Code…" })
+        canSignIn.value = true
+        await installation.value
+        await resumed.value
+        #expect(model.step == .done)
+        #expect(Fixtures.calls(owner, .addCredential).isEmpty)
+    }
+
     @Test("Resume after a local wait expires follows the same check")
     func resumeAfterTimeout() async {
         let owner = owner(answers: [Fixtures.request(requestID, state: .pickedUp)])

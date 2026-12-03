@@ -673,7 +673,7 @@ final class AddCredentialModel {
         isInstalling = false
         isCheckingInstallStatus = false
         guard installed, !task.isCancelled, !Task.isCancelled else { return }
-        if canRetry {
+        if !isWorking, canRetry {
             await retry()
         } else {
             installFinished = isWorking && installAsk != nil

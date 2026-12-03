@@ -320,11 +320,11 @@ struct CredentialInstallActions: View {
             if let manual = ask.manual {
                 Text(verbatim: manual.instructions)
                     .font(.system(size: Tokens.FontSize.small))
-                if model.canRetry {
-                    Text(CredentialsCopy.manualRecheck.text)
-                        .font(.system(size: Tokens.FontSize.small))
-                } else if model.isWorking {
+                if model.isWorking {
                     Text(CredentialsCopy.manualContinues.text)
+                        .font(.system(size: Tokens.FontSize.small))
+                } else if model.canRetry {
+                    Text(CredentialsCopy.manualRecheck.text)
                         .font(.system(size: Tokens.FontSize.small))
                 }
                 Text(verbatim: manual.text)
