@@ -11,9 +11,9 @@ Parameters:
     Description: Where alarms and budget alerts go. The address must confirm the alarm subscription.
   MonthlyBudget:
     Type: Number
-    Default: 50
+    Default: 800
     MinValue: 1
-    Description: The apps account's monthly cost budget in US dollars (gate 1).
+    Description: The apps account's monthly cost budget in US dollars (gate 1). The owner set it to 800 on 2026-12-02 (HA-21).
   ConcurrencyThreshold:
     Type: Number
     Default: 1980
