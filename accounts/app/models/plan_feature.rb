@@ -85,9 +85,14 @@ class PlanFeature < ApplicationRecord
   # The plan whose features an owner has: that of a subscription that is
   # active, payment due, or cancelled but not yet ended (the states the app
   # shows, Subscription#state); otherwise No subscription, which is nil.
+  # A cancelled subscription whose end has passed is ended, as the Mac
+  # reads it, even before Stripe's last event arrives.
   def self.plan_key_for(user)
     subscription = Subscription.for(user)
-    subscription.plan if subscription&.plan && Subscription::SHOWN.include?(subscription.status)
+    return unless subscription&.plan && Subscription::SHOWN.include?(subscription.status)
+
+    ends = (subscription.cancel_at || subscription.current_period_end) if subscription.ending?
+    subscription.plan unless ends && ends <= Time.current
   end
 
   def self.for_user(user) = resolve(plan_key_for(user))

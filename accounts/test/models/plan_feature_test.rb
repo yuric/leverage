@@ -109,6 +109,17 @@ class PlanFeatureTest < ActiveSupport::TestCase
     assert_equal [true, 3], PlanFeature.for_user(owner)["agents"].values_at(:enabled, :limit), "after its end"
   end
 
+  test "a cancelled subscription past its end has No subscription's features before Stripe says it ended" do
+    subscription = subscribe(owner, "pro", cancel_at_period_end: true, current_period_end: 1.minute.from_now)
+    assert_equal 10, PlanFeature.live_apps_limit(owner)
+    subscription.update!(current_period_end: 1.second.ago)
+    assert_equal 1, PlanFeature.live_apps_limit(owner), "the period ended while the status is still active"
+    subscription.update!(cancel_at_period_end: false, cancel_at: 1.second.ago, current_period_end: 1.month.from_now)
+    assert_equal 1, PlanFeature.live_apps_limit(owner), "a cancel_at that has passed"
+    subscription.update!(cancel_at: nil, current_period_end: 1.second.ago)
+    assert_equal 10, PlanFeature.live_apps_limit(owner), "a renewing subscription waits for Stripe's renewal"
+  end
+
   test "a feature that is off answers no limit and keeps its count, and a missing row is on and unlimited" do
     PlanFeature.find_by!(plan_key: "plus", feature: "agents").update!(enabled: false)
     resolved = PlanFeature.resolve("plus")
