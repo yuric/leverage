@@ -45,62 +45,71 @@ extension TaskPageModel {
     /// the task left Ideas is listed apart, outside the total: the total runs
     /// from the move to Backlog, as the reports measure a task (PRD rule 7,
     /// L282, L321), so the rows alone add up to it (review finding 23).
+    ///
+    /// Where Time in Ideas ends is the server's: each step's `ideasSeconds` is
+    /// its part before the task's effective promotion, split as the analytics
+    /// read splits it, so a hold that spans the promotion is cut at it and an
+    /// idea never promoted is all Time in Ideas. A server that sends no split
+    /// leaves idea steps as the time in Ideas. The page only adds the parts
+    /// up, in whole microseconds, so the rows always equal the total exactly.
     var timing: TimingContent? {
         guard let page, !page.steps.isEmpty else { return nil }
-        // Time in Ideas ends at the effective task.promoted (PRD rule 7), so a
-        // hold inside Ideas is part of it, not of the total. The page's events
-        // are the task's own, all of them. Without a promotion only idea steps
-        // are before it.
-        let promotedAt = page.events.filter { $0.type == .taskPromoted }.map(\.effectiveAt).min()
-        var rows: [TimingRow] = []
-        var ideaSeconds = 0.0
+        var rows: [(index: Int, kind: StepKind, micros: Int64, open: Bool)] = []
+        var ideaMicros: Int64 = 0
         var ideaIndex: Int?
         for (index, step) in page.steps.enumerated() {
-            if step.kind == .idea || promotedAt.map({ step.openedAt < $0 }) == true {
-                ideaSeconds += step.seconds
+            let whole = Self.micros(step.seconds)
+            let fallback = step.kind == .idea ? step.seconds : 0
+            let ideas = min(max(Self.micros(step.ideasSeconds ?? fallback), 0), whole)
+            let inIdeas = ideas > 0 || step.kind == .idea
+            if inIdeas {
+                ideaMicros += ideas
                 ideaIndex = ideaIndex ?? index
-                continue
+                if ideas == whole { continue }
             }
-            rows.append(Self.timingRow(index, step.kind, step.seconds, open: step.closedAt == nil))
+            rows.append((index, step.kind, whole - ideas, step.closedAt == nil))
         }
-        let beforeIdeas = ideaIndex.map { Self.timingRow($0, .idea, ideaSeconds, open: false) }
-        let total = max(page.lifetimeSeconds - ideaSeconds, 0)
+        let total = rows.reduce(Int64(0)) { $0 + $1.micros }
         return TimingContent(
-            rows: Self.addingUp(rows, to: total), beforeIdeas: beforeIdeas, totalSeconds: total,
-            totalText: Self.duration(total))
+            rows: Self.addingUp(rows), beforeIdeas: ideaIndex.map { Self.timingRow($0, .idea, ideaMicros, open: false) },
+            totalSeconds: Self.seconds(total), totalText: Self.words(total))
     }
 
-    /// The rows with whole seconds that sum to the total's, so what the owner
-    /// reads adds up (Release acceptance: steps sum to the lifetime within one
-    /// second). The elapsed time at the end of each step is rounded, and a row
-    /// shows the difference between its boundary and the one before. A closed
-    /// step's row then never changes on a refresh: only the open, last step's
-    /// boundary moves. Rows that do not add up to the total in the first place
-    /// are left as they were rounded.
-    private static func addingUp(_ rows: [TimingRow], to total: Double) -> [TimingRow] {
-        let listed = rows.reduce(0) { $0 + $1.seconds }
-        guard !rows.isEmpty, abs(listed - total) < 1 else { return rows }
-        var elapsed = 0.0
+    /// Rows whose whole seconds sum to the total's (Release acceptance: steps
+    /// sum to the lifetime within one second). The elapsed microseconds at the
+    /// end of each step are rounded to the second, and a row shows the
+    /// difference between its boundary and the one before. The last boundary
+    /// is the total, so the rows add up to it exactly, and a closed step's row
+    /// never changes on a refresh: only the open, last step's boundary moves.
+    private static func addingUp(_ rows: [(index: Int, kind: StepKind, micros: Int64, open: Bool)]) -> [TimingRow] {
+        var elapsed: Int64 = 0
         var previous = 0
         return rows.map { row in
-            elapsed += row.seconds
-            let boundary = Int(elapsed.rounded())
+            elapsed += row.micros
+            let boundary = wholeSeconds(elapsed)
             defer { previous = boundary }
             return TimingRow(
-                id: row.id, kind: row.kind, name: row.name, seconds: row.seconds,
-                durationText: DurationWords.text(seconds: boundary - previous, showingSeconds: true),
-                isOpen: row.isOpen)
+                id: row.index, kind: row.kind, name: TaskPageCopy.stepName(row.kind).text, seconds: seconds(row.micros),
+                durationText: DurationWords.text(seconds: boundary - previous, showingSeconds: true), isOpen: row.open)
         }
     }
 
-    private static func timingRow(_ index: Int, _ kind: StepKind, _ seconds: Double, open: Bool) -> TimingRow {
+    private static func timingRow(_ index: Int, _ kind: StepKind, _ micros: Int64, open: Bool) -> TimingRow {
         TimingRow(
-            id: index, kind: kind, name: TaskPageCopy.stepName(kind).text, seconds: seconds,
-            durationText: duration(seconds), isOpen: open)
+            id: index, kind: kind, name: TaskPageCopy.stepName(kind).text, seconds: seconds(micros),
+            durationText: words(micros), isOpen: open)
     }
 
-    private static func duration(_ seconds: Double) -> String {
-        DurationWords.text(seconds: Int(seconds.rounded()), showingSeconds: true)
+    /// A step's seconds as whole microseconds, the server's own precision.
+    private static func micros(_ seconds: Double) -> Int64 { Int64((seconds * 1_000_000).rounded()) }
+
+    private static func seconds(_ micros: Int64) -> Double { Double(micros) / 1_000_000 }
+
+    /// Microseconds to the nearest whole second, a half second up.
+    private static func wholeSeconds(_ micros: Int64) -> Int { Int((max(micros, 0) + 500_000) / 1_000_000) }
+
+    private static func words(_ micros: Int64) -> String {
+        DurationWords.text(seconds: wholeSeconds(micros), showingSeconds: true)
     }
 
     /// The checklist, one line for each check in order of creation, those that
