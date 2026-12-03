@@ -167,6 +167,13 @@ part, and a median with nothing to measure shows a dash.
 - **Arithmetic.**
   - For every golden trace, each figure equals the value written by hand
     for it in the test.
+    (Proven: `api/test/queries/analytics_trace_figures_test.rb`, for each
+    golden trace, "each figure equals the value written by hand" for the
+    counts, tokens and spend, and "time to Done, Time in Ideas, rounds and
+    Done at the first review equal the values by hand", whose times are
+    the spans between the trace's own times. Step time by kind, waiting,
+    rule check times and recovery times are held to the other reads on
+    every trace instead, by `analytics_traces_test.rb`.)
   - For one task over All time, its step time by kind equals the steps of
     its task page's Timing section, the class totals add up to the total,
     the total equals its time to Done, and the part apart equals its Time

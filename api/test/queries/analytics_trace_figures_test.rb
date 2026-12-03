@@ -9,11 +9,11 @@ require_relative "../support/trace_runner"
 #
 # Each value below names the events it counts, by the trace's @event
 # references, and sums its amounts in the comment. A figure a trace leaves
-# out is 0. Only the figures a trace fixes are written: the counts and the
-# reported tokens and spend. A trace fixes the order of its times but not
-# their lengths (the runner binds each @t to the database's clock as the
-# command runs), so a duration, a median or a share of time has no value
-# a trace can give, and none is written.
+# out is 0. BY_HAND holds the counts and the reported tokens and spend. A
+# trace fixes the order of its times but not their lengths (the runner
+# binds each @t to the database's clock as the command runs), so a
+# duration is written as the two @t it spans (DONE_BY_HAND, IDEAS_BY_HAND)
+# and measured on the instants the runner bound them to.
 #
 # The counts follow the read's definitions: an event about a task counts
 # for Throughput, Reviews, Outward actions and questions; who added a task
@@ -613,6 +613,203 @@ class AnalyticsTraceFiguresTest < ActiveSupport::TestCase
       CHECKED.each do |figure|
         assert_equal expected.fetch(figure, 0), all.dig(*figure.split(".").map(&:to_sym)), "#{name}: #{figure}"
       end
+    end
+  end
+
+  # Trace => its tasks Done, each [ start, done, rounds, first ], read by
+  # hand from the trace's expected events:
+  #
+  # - start: the @t of the event its time to Done starts at (rule 7): the
+  #   task.created of a task added to Backlog, or the task.promoted of one
+  #   added to Ideas;
+  # - done: the @t of its task.done (every task.done below has
+  #   effective_at equal to at);
+  # - rounds: that task.done's round plus one;
+  # - first: whether it was Done at the first review, that is every one
+  #   of its review.passed, review.failed and task.returned_for_rework
+  #   events is a review.passed, and no check at task.before_done failed.
+  #   No golden trace has a failed task.before_done check on a task that
+  #   reaches Done: the only one (18, @event:66) is on $task:1, which is
+  #   cancelled.
+  #
+  # A trace fixes the order of its times but not their lengths: the runner
+  # binds each @t to the database's clock as the command runs. So a time
+  # to Done is written as the span between the two @t the trace names, and
+  # the test reads each instant back from the runner (TraceRunner#instant),
+  # as the trace 02 test below does. The median and 90th percentile are
+  # the nearest rank of those spans (Decisions 7), worked out here.
+  #
+  # A trace with no task.done has no time to Done and no rounds: its count
+  # is 0, its median and 90th percentile a dash (nil), and none of its
+  # tasks counts towards Done at the first review. Each says why.
+  DONE_BY_HAND = {
+    # $task:1: task.created @event:1 @t:0; task.done @event:14 @t:600 round 0;
+    #   verdicts: review.passed @event:13.
+    "01-happy-path" => [ [ 0, 600, 1, true ] ],
+    # $task:1: task.created @event:1 @t:0; task.done @event:28 @t:1000 round 1;
+    #   verdicts: review.failed @event:18, review.passed @event:27.
+    "02-failed-review-rework" => [ [ 0, 1000, 2, false ] ],
+    # $task:1: task.created @event:1 @t:0; task.done @event:51 @t:1000 round 1;
+    #   verdicts: review.passed @event:13, task.returned_for_rework @event:27,
+    #   review.passed @event:37.
+    "03-stop-rework-pass-approve-done" => [ [ 0, 1000, 2, false ] ],
+    # $task:1: task.created @event:2 @t:10; task.done @event:58 @t:760 round 0;
+    #   verdicts: review.passed @event:21. $task:2 (@event:12) is never Done.
+    "04-two-actions-custom-rule" => [ [ 10, 760, 1, true ] ],
+    # $task:1: task.created @event:1 @t:0; task.done @event:23 @t:2700 round 0;
+    #   verdicts: review.passed @event:22.
+    "05-limit-handoff" => [ [ 0, 2700, 1, true ] ],
+    # $task:1: task.created @event:1 @t:0; task.done @event:26 @t:1100 round 0;
+    #   verdicts: review.passed @event:25.
+    "06-signed-out-hold-verify" => [ [ 0, 1100, 1, true ] ],
+    # No task.done: $task:1 reaches Ready (@event:15) and is never claimed.
+    "07-pending-gate-check-error-override" => [],
+    # No task.done: $task:1's lease expires and the owner cancels it (@event:14).
+    "08-lease-expiry-and-cancel" => [],
+    # $task:1: task.created @event:1 @t:0; task.done @event:26 @t:500 round 1;
+    #   verdicts: review.failed @event:15, review.passed @event:25.
+    "09-core-loop-no-rules" => [ [ 0, 500, 2, false ] ],
+    # No task.done: $task:1 fails four reviews (@event:19, 28, 37, 52) and is
+    #   cancelled (@event:58).
+    "10-leases-no-rules" => [],
+    # $task:1: task.created @event:1 @t:0; task.done @event:22 @t:2700 round 0;
+    #   verdicts: review.passed @event:21.
+    "11-limit-handoff-no-rules" => [ [ 0, 2700, 1, true ] ],
+    # $task:1: task.created @event:1 @t:0; task.done @event:25 @t:1100 round 0;
+    #   verdicts: review.passed @event:24.
+    "12-signed-out-hold-verify-no-rules" => [ [ 0, 1100, 1, true ] ],
+    # $task:1: task.created @event:1 @t:0; task.done @event:26 @t:1100 round 0;
+    #   verdicts: review.passed @event:25.
+    "13-limit-next-signed-out-no-rules" => [ [ 0, 1100, 1, true ] ],
+    # $task:2: task.created @event:7 @t:30; task.done @event:64 @t:3900 round 0;
+    #   verdicts: review.passed @event:63.
+    # $task:3: task.created @event:13 @t:50; task.done @event:79 @t:4400 round 1;
+    #   verdicts: review.failed @event:68, review.passed @event:78.
+    # $task:1 (@event:1) is never Done.
+    "14-handoff-edges-no-rules" => [ [ 30, 3900, 1, true ], [ 50, 4400, 2, false ] ],
+    # $task:1: task.created into Ideas @event:1 @t:0, task.promoted @event:2
+    #   @t:10, so its time to Done starts @t:10; task.done @event:70 @t:1000
+    #   round 3; verdicts: review.failed @event:30, 39, 48, review.passed @event:69.
+    # $task:2: task.created @event:72 @t:1100; task.done @event:89 @t:1500
+    #   round 0; verdicts: review.passed @event:88.
+    "15-owner-controls-no-rules" => [ [ 10, 1000, 4, false ], [ 1100, 1500, 1, true ] ],
+    # No task.done: both tasks reach Ready and are cancelled (@event:38, 39).
+    "16-model-gate-and-draft" => [],
+    # $task:1: task.created @event:2 @t:10; task.done @event:79 @t:860 round 1;
+    #   verdicts: review.failed @event:22, review.passed @event:78.
+    # $task:2: task.created @event:59 @t:620; task.done @event:84 @t:960 round 0;
+    #   verdicts: review.passed @event:83 (its failed check @event:74 is at
+    #   task.before_submit, not task.before_done).
+    "17-submit-rule-rerun-and-override" => [ [ 10, 860, 2, false ], [ 620, 960, 1, true ] ],
+    # No task.done: $task:1's task.before_done check fails (@event:66) and it
+    #   is cancelled under a pending pass (@event:98); $task:2 is cancelled while
+    #   held at its claim gate (@event:56).
+    "18-claim-gate-done-gate-and-ends" => [],
+    # $task:1: task.created @event:12 @t:10; task.done @event:104 @t:2800 round 0;
+    #   verdicts: review.passed @event:103. $task:2 and $task:3 are never Done.
+    "19-provider-rule-offline-and-jobs" => [ [ 10, 2800, 1, true ] ],
+    # $task:1: task.created @event:3 @t:20; task.done @event:63 @t:740 round 0;
+    #   verdicts: review.passed @event:62.
+    "20-questions-and-access" => [ [ 20, 740, 1, true ] ],
+    # $task:1: task.created @event:3 @t:20; task.done @event:89 @t:450 round 2;
+    #   verdicts: review.failed @event:65, 75, review.passed @event:88.
+    # $task:2: task.created @event:8 @t:60; task.done @event:117 @t:640 round 2;
+    #   verdicts: review.failed @event:98, 107, review.passed @event:116.
+    # $task:3 (@event:52) is never Done.
+    "21-money-projects-escalation" => [ [ 20, 450, 3, false ], [ 60, 640, 3, false ] ],
+    # $task:1: task.created @event:2 @t:10; task.done @event:74 @t:605 round 0
+    #   (the owner marks its action done); verdicts: review.passed @event:12.
+    # $task:2: task.created @event:78 @t:635; task.done @event:136 @t:845 round 0;
+    #   verdicts: review.passed @event:88.
+    # $task:3: task.created @event:137 @t:855; task.done @event:199 @t:1327
+    #   round 1 (the owner waives its action); verdicts: review.passed @event:147,
+    #   task.returned_for_rework @event:163, review.passed @event:176.
+    # $task:4, $task:5 and $task:6 are never Done.
+    "22-finishing-edges" => [ [ 10, 605, 1, true ], [ 635, 845, 1, true ], [ 855, 1327, 2, false ] ],
+    # $task:2: task.created @event:7 @t:40; task.done @event:26 @t:445 round 0;
+    #   verdicts: review.passed @event:25. $task:1 is never Done.
+    "23-owner-housekeeping" => [ [ 40, 445, 1, true ] ],
+    # $task:1: task.created @event:1 @t:10; task.done @event:18 @t:150 round 0;
+    #   verdicts: review.passed @event:17. $task:2 is never Done.
+    "24-reading-ends-a-limit-wait" => [ [ 10, 150, 1, true ] ],
+    # No task.done: $task:1 reaches Ready (@event:11) and is never claimed;
+    #   $task:2 is cancelled (@event:18).
+    "25-agent-adds-task" => [],
+    # No task.done: $task:1 is cancelled (@event:7).
+    "26-task-comments" => [],
+    # No task.done: $task:1 is claimed (@event:12) and the trace ends while it
+    #   is being built.
+    "27-agent-restart" => [],
+    # No task.done: $task:1 is claimed again and cancelled (@event:12).
+    "28-reclaimed-task-wait" => [],
+    # $task:1: task.created @event:1 @t:0; task.done @event:24 @t:500 round 0
+    #   (by the deploy receipt); verdicts: review.passed @event:12.
+    "29-hosted-app-deploy" => [ [ 0, 500, 1, true ] ],
+    # No task.done: the trace has no task.
+    "30-chat-mention-attempts" => [],
+    # No task.done: the trace has no task.
+    "31-agent-mention-limit" => [],
+    # No task.done: the mentioned agent adds $task:1, which reaches Ready
+    #   (@event:8) and is cancelled (@event:11).
+    "32-mentioned-new-task" => [],
+    # $task:1: task.created @event:1 @t:0; task.done @event:19 @t:130 round 0;
+    #   verdicts: review.passed @event:18.
+    "33-blocked-tag-claim" => [ [ 0, 130, 1, true ] ],
+    # No task.done: $task:1 is cancelled (@event:15).
+    "34-stale-solution-pick" => [],
+    # No task.done: both tasks are cancelled (@event:18, 19).
+    "35-blocked-release-and-offer" => [],
+    # No task.done: $task:1 is cancelled (@event:18).
+    "36-solution-job-withdrawn" => [],
+    # No task.done: $task:1 is cancelled (@event:8).
+    "37-delegated-claim" => []
+  }.freeze
+
+  # Trace => Time in Ideas of its tasks Done that were added to Ideas, each
+  # [ @t of task.created, @t of task.promoted ]. Only trace 15 adds a task
+  # to Ideas: $task:1, task.created with state ideas @event:1 @t:0 and
+  # task.promoted @event:2 @t:10. Every other trace's Time in Ideas count is 0.
+  IDEAS_BY_HAND = { "15-owner-controls-no-rules" => [ [ 0, 10 ] ] }.freeze
+
+  # The nearest-rank median and 90th percentile (Decisions 7): the value at
+  # rank ceil(p * n) of the sorted values.
+  def nearest_rank(values, share) = values.sort.fetch((share * values.size).ceil - 1)
+
+  def assert_durations(spans, durations, label)
+    assert_equal spans.size, durations.fetch(:count), "#{label}: count"
+    if spans.empty?
+      assert_nil durations.fetch(:median_seconds), "#{label}: median"
+      assert_nil durations.fetch(:p90_seconds), "#{label}: 90th percentile"
+    else
+      assert_in_delta nearest_rank(spans, 0.5), durations.fetch(:median_seconds), 0.000_001, "#{label}: median"
+      assert_in_delta nearest_rank(spans, 0.9), durations.fetch(:p90_seconds), 0.000_001, "#{label}: 90th percentile"
+    end
+  end
+
+  test "every golden trace has its tasks Done written by hand" do
+    assert_equal TRACES, DONE_BY_HAND.keys.sort
+    assert_empty IDEAS_BY_HAND.keys - TRACES
+  end
+
+  TRACES.each do |name|
+    test "#{name}: time to Done, Time in Ideas, rounds and Done at the first review equal the values by hand" do
+      runner = TraceRunner.new(name).run
+      assert_empty runner.failures, runner.failures.join("\n")
+      all = A.call(runner.workspace_id, period: "all_time", time_zone: "America/Los_Angeles")
+      span = ->(from, to) { (runner.instant(to).to_r - runner.instant(from).to_r).to_f }
+      done = DONE_BY_HAND.fetch(name)
+
+      assert_durations done.map { |start, finish, _, _| span.call(start, finish) },
+        all.dig(:throughput, :time_to_done), "#{name}: time to Done"
+      assert_durations IDEAS_BY_HAND.fetch(name, []).map { |created, promoted| span.call(created, promoted) },
+        all.dig(:throughput, :time_in_ideas), "#{name}: Time in Ideas"
+
+      reviews = all.fetch(:reviews)
+      rounds = done.map { |_, _, round, _| round }.tally.sort.map { |round, tasks| { round: round, tasks: tasks } }
+      assert_equal rounds, reviews.fetch(:done_rounds), "#{name}: rounds"
+      first = done.count { |*, at_first| at_first }
+      share = done.empty? ? nil : Rational(first, done.size).round(6).to_f
+      assert_equal({ tasks: first, of: done.size, share: share }, reviews.fetch(:done_at_first_review), "#{name}: first review")
     end
   end
 
