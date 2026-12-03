@@ -459,7 +459,7 @@ struct AddCredentialModelTests {
         #expect(added.value == 0)
     }
 
-    @Test("Retry sends a new Add with a new key and the same credential id")
+    @Test("Retry supersedes the old login using a fresh credential id and command key")
     func retry() async {
         let owner = owner(answers: [failing(.signedIn, .notSignedIn), passing()])
         let model = makeModel(owner)
@@ -469,9 +469,57 @@ struct AddCredentialModelTests {
         let adds = Fixtures.calls(owner, .addCredential)
         #expect(adds.count == 2)
         #expect(adds[0].key != adds[1].key)
-        #expect(adds[0].body == adds[1].body)
+        guard case .object(let first)? = adds[0].body, case .object(let second)? = adds[1].body else {
+            Issue.record("Both Add commands need a request body")
+            return
+        }
+        #expect(first["credential_id"] != second["credential_id"])
+        #expect(second["retry_login_id"] == first["credential_id"])
         #expect(model.step == .done)
         #expect(model.failure == nil)
+    }
+
+    @Test("closing during the install wait and reopening restores the same check and install offer")
+    func resumeUnfinished() async {
+        let waiting = Fixtures.request(requestID, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)])
+        let owner = owner(answers: [waiting])
+        let first = makeModel(owner)
+        await start(first, .claude, name: "Example")
+        let initialCheck = Task { await first.signIn() }
+        #expect(await ShellFixtures.eventually { first.installAsk != nil })
+        first.cancel()
+        await initialCheck.value
+
+        let login = PendingLogin(id: credentialID, provider: .claude, name: "Example",
+                                 helperRequestID: requestID, state: .waitingForInstall)
+        owner.script { $0.credentials = { CredentialsList(credentials: [], pendingLogins: [login], asOfSeq: 4) } }
+        let reopened = makeModel(owner)
+        await reopened.load()
+        let resumedCheck = Task { await reopened.resume(login) }
+        #expect(await ShellFixtures.eventually { reopened.installAsk == first.installAsk })
+        let finished = passing()
+        owner.script { $0.helperRequest = { _, _, _ in finished } }
+        await resumedCheck.value
+        #expect(reopened.step == .done)
+        #expect(Fixtures.calls(owner, .addCredential).count == 1)
+        #expect(Fixtures.calls(owner, .getHelperRequest).allSatisfy { $0.path["id"] == requestID.contractString })
+    }
+
+    @Test("Resume after a local wait expires follows the same check")
+    func resumeAfterTimeout() async {
+        let owner = owner(answers: [Fixtures.request(requestID, state: .pickedUp)])
+        let model = AddCredentialModel(
+            api: owner, credentialID: credentialID, onAdded: {},
+            timing: FollowTiming(waitSeconds: 0, idleDelay: .milliseconds(2), retryDelay: .milliseconds(2),
+                                 giveUpAfter: .milliseconds(50)), helper: FakeAppRuntime().helper)
+        await start(model)
+        await model.signIn()
+        #expect(model.canResumeLogin)
+        let finished = passing()
+        owner.script { $0.helperRequest = { _, _, _ in finished } }
+        await model.signIn()
+        #expect(model.step == .done)
+        #expect(Fixtures.calls(owner, .addCredential).count == 1)
     }
 
     @Test("pressing Sign in again after the network failed sends the same command under the same key")

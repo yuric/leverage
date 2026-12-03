@@ -101,6 +101,37 @@ class CredentialsTest < ActionDispatch::IntegrationTest
     assert_empty Leverage::LogAudit.call(@scenario.workspace_id)
   end
 
+  test "interrupted login recovery replays only a verified login and leaves the original name available" do
+    @helper = complete("issue_helper_token", body: { "name" => "Made-up helper" }).fetch("helper_token")
+    old = SecureRandom.uuid
+    body = { "credential_id" => old, "kind" => "login", "provider" => "gemini", "name" => "Example",
+             "masked_label" => nil, "model" => nil, "effort" => nil, "strength_rank" => nil }
+    first = complete("add_credential", body: body)
+    older_request = pickup("run_add_checks", old)
+    assert_equal first, complete("add_credential", body: body.merge("credential_id" => SecureRandom.uuid, "name" => " Example "))
+    assert_empty list_credentials
+    assert_equal old, response.parsed_body.fetch("pending_logins").sole.fetch("id")
+    complete("rename_credential", ids: id_path(old), body: { "pending_login" => true, "name" => "Corrected" })
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+
+    replacement = SecureRandom.uuid
+    complete("add_credential", body: body.merge("credential_id" => replacement, "name" => "Corrected", "retry_login_id" => old))
+    request = pickup("run_add_checks", replacement)
+    finish(older_request, add_checks("login"))
+    assert_empty list_credentials
+    complete("remove_credential", ids: id_path(replacement), body: { "pending_login" => true })
+    finish(request, add_checks("login"))
+    assert_empty list_credentials
+    assert_empty response.parsed_body.fetch("pending_logins")
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+
+    verified = add_account("Example", "gemini")
+    assert_equal verified, list_credentials.sole.dig("credential", "id")
+    assert_equal 1, Event.where(workspace_id: @scenario.workspace_id, type: "credential.added").count
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id)
+  end
+
   private
 
   def id_path(id) = { "id" => id }

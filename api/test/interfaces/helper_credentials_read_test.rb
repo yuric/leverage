@@ -47,6 +47,18 @@ class HelperCredentialsReadTest < ActionDispatch::IntegrationTest
     assert_equal({ "workspace_id" => @scenario.workspace_id, "credential_ids" => [] }, response.parsed_body)
   end
 
+  test "explicit discarded login ids reach only their workspace helper, even when no credential remains" do
+    id = SecureRandom.uuid
+    HelperRequest.create!(workspace_id: @scenario.workspace_id, kind: "run_add_checks", state: "failed",
+      requested_at: Time.current, finished_at: Time.current, credential_id: id,
+      params: { "provider" => "codex", "credential_kind" => "login" })
+    get_as
+    assert_response :ok
+    assert_response_matches_contract
+    assert_equal [ id ], response.parsed_body.fetch("discarded_login_ids")
+    assert_empty response.parsed_body.fetch("credential_ids")
+  end
+
   test "is 401 with no token, a seat's token or an owner's token" do
     [ nil, @scenario.token_for(@scenario.seat(role: "builder")), @scenario.owner_token ].each do |token|
       get_as(token: token)

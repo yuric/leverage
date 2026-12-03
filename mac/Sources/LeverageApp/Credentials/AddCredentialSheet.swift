@@ -6,6 +6,8 @@ import SwiftUI
 /// environment. `finish` runs when the credential was added and when the owner
 /// cancels.
 struct AddCredentialSheet: View {
+    var pendingLogin: PendingLogin? = nil
+    var retryImmediately = false
     let finish: @MainActor () -> Void
     @Environment(ScreenContext.self) private var context
     @State private var box = ScreenModelBox<AddCredentialModel>()
@@ -29,7 +31,10 @@ struct AddCredentialSheet: View {
                 context.navigator.show(.subscription)
             }
         )
-        .task { await model.load() }
+        .task {
+            await model.load()
+            if let pendingLogin { await model.resume(pendingLogin, retryImmediately: retryImmediately) }
+        }
         .onDisappear { model.cancel() }
     }
 }
@@ -237,6 +242,9 @@ struct AddCredentialForm: View {
                         .disabled(!model.canSignIn)
                 }
             case .checking where model.canRetry:
+                if model.canResumeLogin {
+                    Button(CredentialsCopy.resume.text) { Task { await model.signIn() } }
+                }
                 Button(CredentialsCopy.retry.text) { Task { await model.retry() } }
                     .buttonStyle(PrimaryButtonStyle())
                     .keyboardShortcut(.defaultAction)

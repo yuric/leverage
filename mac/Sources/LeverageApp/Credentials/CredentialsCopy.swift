@@ -8,6 +8,8 @@ import LeverageKit
 enum CredentialsCopy: OwnerFacingCopy {
     // The list.
     case loading, empty, header, addCredential
+    case setupWaitingForInstall, setupWaitingForSignIn
+    case unfinishedLogins, setupChecking, setupFailure, setupInterrupted, resume, editName, retrySetup, unfinishedSlot
     case kindLogin, kindToken
     case statusSignedOut
     case usageReady, usageSignedOut
@@ -38,6 +40,16 @@ enum CredentialsCopy: OwnerFacingCopy {
 
     var text: String {
         switch self {
+        case .unfinishedLogins: "Unfinished logins"
+        case .setupWaitingForInstall: "Waiting for installation"
+        case .setupWaitingForSignIn: "Waiting for sign-in"
+        case .setupChecking: "Checking"
+        case .setupFailure: "Setup failed"
+        case .setupInterrupted: "Setup interrupted"
+        case .resume: "Resume"
+        case .editName: "Edit name"
+        case .retrySetup: "Login setup stopped. Retry to start a new check."
+        case .unfinishedSlot: "{name} is the unfinished {provider} login on this Mac. Resume or edit it in Credentials."
         case .loading: "Loading credentials…"
         case .empty: "No logins yet. Add one so an agent can run on it."
         case .header: "The order they take over in is set on Handoff."

@@ -93,6 +93,10 @@ final class AddCredentialModel {
     @ObservationIgnored private var added: Set<Provider> = []
     @ObservationIgnored private var addKey: IdempotencyKey?
     @ObservationIgnored private var addedRequest: AddCredentialRequest?
+    @ObservationIgnored private var currentLoginID: UUID?
+    @ObservationIgnored private var currentLoginCheck: UUID?
+    @ObservationIgnored private var retryLoginID: UUID?
+    @ObservationIgnored private var replacementID: UUID?
     @ObservationIgnored private var pendingTokenCheck: UUID?
     @ObservationIgnored private var installKey: IdempotencyKey?
     @ObservationIgnored private var checkTask: Task<Void, Never>?
@@ -227,6 +231,8 @@ final class AddCredentialModel {
         provider != nil && !isToken && !trimmedName.isEmpty && canStartChecks
     }
 
+    var canResumeLogin: Bool { canRetry && !isToken && currentLoginCheck != nil }
+
     var canAddToken: Bool {
         isToken && !trimmedName.isEmpty && !trimmedToken.isEmpty && tokenSettingsAreValid && canStartChecks
     }
@@ -279,8 +285,8 @@ final class AddCredentialModel {
 
         // The login uses the tool's default model and the agents' default rank (HE-5).
         let request = AddCredentialRequest(
-            credentialID: credentialID, kind: .login, provider: provider, name: typed,
-            model: ProviderNames.defaultModel(provider), strengthRank: 1)
+            credentialID: replacementID ?? credentialID, kind: .login, provider: provider, name: typed,
+            model: ProviderNames.defaultModel(provider), strengthRank: 1, retryLoginID: retryLoginID)
         await startChecks(request)
     }
 
@@ -359,7 +365,9 @@ final class AddCredentialModel {
         do {
             try Task.checkCancellation()
             let requestID: UUID
-            if let tokenCheck {
+            if !isToken, let currentLoginCheck {
+                requestID = currentLoginCheck
+            } else if let tokenCheck {
                 // The server already accepted Add. Keep following its check.
                 requestID = tokenCheck
             } else {
@@ -370,7 +378,19 @@ final class AddCredentialModel {
                 guard let result = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
                 addKey = nil
                 requestID = result.helperRequestID
-                if isToken { pendingTokenCheck = requestID }
+                if isToken {
+                    pendingTokenCheck = requestID
+                } else {
+                    if let retired = request.retryLoginID, retired != result.credentialID {
+                        // Confirmed supersession makes the old id safe to forget.
+                        // The helper journals this before trying to deliver it.
+                        try? await helper.send(.forget(credentialID: retired))
+                    }
+                    currentLoginID = result.credentialID
+                    currentLoginCheck = requestID
+                    retryLoginID = nil
+                    replacementID = nil
+                }
             }
             let follower = HelperRequestFollower(api: api, timing: timing)
             let end = try await follower.follow(requestID, giveUpAfter: timing.giveUpAfter) { [weak self] in
@@ -383,7 +403,7 @@ final class AddCredentialModel {
                     : CredentialsCopy.failTimedOut.filled(["tool": ProviderNames.tool(provider)])
                 return
             }
-            if isToken { pendingTokenCheck = nil }
+            if isToken { pendingTokenCheck = nil } else { currentLoginCheck = nil }
             if end.succeeded {
                 if isToken { discardTokenInput() }
                 step = .done
@@ -401,14 +421,44 @@ final class AddCredentialModel {
             if case LeverageClientError.refused(let refusal) = error, refusal.code == .duplicateName {
                 step = .nameIt
                 nameLine = ShellCopy.refusalDuplicateName.text
+            } else if !isToken, let transport = error as? TransportError, transport.code == .invalid,
+                      tables.singleLogin(provider),
+                      let unfinished = try? await api.credentials().pendingLogins.first(where: { $0.provider == provider }) {
+                step = .nameIt
+                nameLine = CredentialsCopy.unfinishedSlot.filled(["name": unfinished.name, "provider": ProviderNames.name(provider)])
             } else {
                 failure = ShellCopy.sentence(for: error).text
             }
         }
     }
 
+    func resume(_ login: PendingLogin, retryImmediately: Bool = false) async {
+        pick(login.provider)
+        guard selection?.provider == login.provider else { return }
+        name = login.name
+        currentLoginID = login.id
+        currentLoginCheck = login.state.ongoing ? login.helperRequestID : nil
+        if retryImmediately {
+            await retry()
+        } else if currentLoginCheck != nil {
+            await signIn()
+        } else {
+            step = .checking
+            failure = CredentialsCopy.retrySetup.text
+        }
+    }
+
     func retry() async {
-        if isToken { await addToken() } else { await signIn() }
+        if isToken {
+            await addToken()
+        } else {
+            if let currentLoginID, retryLoginID == nil {
+                retryLoginID = currentLoginID
+                replacementID = UUID()
+                currentLoginCheck = nil
+            }
+            await signIn()
+        }
     }
 
     /// Takes in what the helper has reported so far.

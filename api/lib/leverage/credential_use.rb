@@ -35,6 +35,19 @@ module Leverage
         reason: "credential_signed_out")
     end
 
+    # A replacement has its own id and therefore its own helper settings folder.
+    # Mark even a previously failed Add so a delayed report is harmless and
+    # the old id cannot later name another account.
+    def discard_pending_login(ctx, credential)
+      requests = HelperRequest.where(workspace_id: ctx.workspace.id, credential_id: credential.id, kind: "run_add_checks")
+      if requests.empty?
+        SeatRuns.queue(ctx, "run_add_checks", credential_id: credential.id,
+          params: { "provider" => credential.provider, "credential_kind" => "login" })
+      end
+      requests.update_all(state: "failed", result: nil, finished_at: ctx.at, updated_at: ctx.at)
+      credential.destroy!
+    end
+
     def release(ctx, credential)
       removed = Seat.where(workspace_id: ctx.workspace.id).where.not(removed_at: nil)
       removed.where(credential_id: credential.id).update_all(credential_id: nil, updated_at: ctx.at)

@@ -9,8 +9,8 @@ module Leverage
       #   run_add_checks  every check passed (at least one reported, the
       #                   outcome finished): the credential becomes active,
       #                   last_verified_at is set and credential.added is
-      #                   written. Anything else deletes the row, which was
-      #                   never an added credential (IN-24).
+      #                   written. Failed logins remain recoverable. Failed
+      #                   tokens are discarded.
       #   verify          every check passed: active, last_verified_at and
       #                   credential.verified. The signed_in check failed:
       #                   signed_out and credential.signed_out. Any other
@@ -73,7 +73,8 @@ module Leverage
           @result = {}
           return if removed_request?
 
-          @request.update!(state: @report["outcome"] == "finished" ? "finished" : "failed", finished_at: ctx.at,
+          finished = @report["outcome"] == "finished" && (@request.kind != "run_add_checks" || all_passed?)
+          @request.update!(state: finished ? "finished" : "failed", finished_at: ctx.at,
             result: @report.merge("plan" => nil, "account_email" => nil), updated_at: ctx.at)
           case @request.kind
           when "start_seat" then SeatRestarts.finish_launch(ctx, @request)
@@ -134,7 +135,7 @@ module Leverage
                          run_spend_ceiling: SpendCeiling.payload(credential.run_spend_ceiling) })
             Handoff.reevaluate(ctx, cause: added, verified: credential)
             UsageReads.queue(ctx, [ credential ])
-          else
+          elsif credential.token?
             credential.delete
           end
         end

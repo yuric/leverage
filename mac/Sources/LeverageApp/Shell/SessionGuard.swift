@@ -454,6 +454,10 @@ struct SessionGuard: OwnerAPI {
         try await guarded { try await base.renameCredential(credentialID: credentialID, request, key: key) }
     }
 
+    func removePendingLogin(credentialID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await guarded { try await base.removePendingLogin(credentialID: credentialID, key: key) }
+    }
+
     func removeCredential(credentialID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await guarded { try await base.removeCredential(credentialID: credentialID, key: key) }
     }

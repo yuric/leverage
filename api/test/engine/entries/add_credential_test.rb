@@ -51,13 +51,81 @@ class AddCredentialTest < ActiveSupport::TestCase
     assert_not HelperRequest.where(workspace_id: @scenario.workspace_id).any? { |row| row.attributes.to_json.include?("Made-up secret-free name") }
   end
 
-  test "a second add with the same name, provider and kind is duplicate_name while the first still runs" do
-    assert_completed(owner_command("add_credential", body(name: "Made-up twin")))
-    counts = -> { [ Credential.count, HelperRequest.count, Event.count ] }
-    before = counts.call
+  %w[claude gemini].each do |provider|
+    test "reopening Add for the same #{provider} login follows its picked-up request" do
+      first = assert_completed(owner_command("add_credential", body(provider: provider, name: "Made-up twin")))
+      request = HelperRequest.find(first.result.fetch("helper_request_id"))
+      request.update!(state: "picked_up")
+      Credential.find(request.credential_id).update!(name: "  Made-up twin ")
+      counts = -> { [ Credential.count, HelperRequest.count, Event.count ] }
+      before = counts.call
 
-    assert_refused("duplicate_name", owner_command("add_credential", body(name: "Made-up twin")))
-    assert_equal before, counts.call
+      repeat = assert_completed(owner_command("add_credential", body(provider: provider, name: "Made-up twin\t")))
+
+      assert_equal first.result, repeat.result
+      assert_equal before, counts.call
+    end
+  end
+
+  test "the owner reads unfinished logins separately including a legacy row without a request" do
+    outcome = assert_completed(owner_command("add_credential", body))
+    HelperRequest.find(outcome.result.fetch("helper_request_id")).update!(progress: [
+      { "check" => "tool_installed", "state" => "waiting_for_install" }
+    ])
+    orphan = scenario.credential(provider: "codex", name: "Made-up old login", added: false, position: 2)
+    add_token(body(kind: "api_token", provider: "openrouter", masked_label: "••••••••"))
+    list = Leverage::Reads::Credentials.call(scenario.workspace_id)
+
+    assert_empty list.fetch(:credentials)
+    pending = list.fetch(:pending_logins).index_by { |login| login.fetch(:id) }
+    assert_equal [ orphan.id, outcome.result.fetch("credential_id") ].sort, pending.keys.sort
+    assert_equal "interrupted", pending.fetch(orphan.id).fetch(:state)
+    assert_equal "waiting_for_install", pending.fetch(outcome.result.fetch("credential_id")).fetch(:state)
+    assert_equal outcome.result.fetch("helper_request_id"), pending.fetch(outcome.result.fetch("credential_id")).fetch(:helper_request_id)
+  end
+
+  test "pending edit and removal serialize with Add and emit no credential events" do
+    id = SecureRandom.uuid
+    add = assert_completed(owner_command("add_credential", body(id: id)))
+    params = { "id" => id, "pending_login" => true }
+    request_id = add.result.fetch("helper_request_id")
+    assert_empty events_written {
+      assert_completed owner_command("rename_credential", params.merge("name" => "  Corrected "))
+      assert_equal "Corrected", Credential.find(id).name
+      assert_completed owner_command("remove_credential", params)
+      assert_completed helper_command("report_request_result", { "id" => request_id, "result" => result_body })
+    }
+    assert_not Credential.exists?(id)
+    assert_nil HelperRequest.find(request_id).result
+    assert_raises(T::Invalid) { owner_command("add_credential", body(id: id, name: "Corrected")) }
+    assert_completed owner_command("add_credential", body(name: "Corrected"))
+  end
+
+  test "a pending edit or removal cannot affect a login whose add just succeeded" do
+    id = SecureRandom.uuid
+    add = assert_completed(owner_command("add_credential", body(id: id)))
+    assert_completed helper_command("report_request_result", { "id" => add.result.fetch("helper_request_id"), "result" => result_body })
+    params = { "id" => id, "pending_login" => true }
+    assert_raises(T::NotFound) { owner_command("remove_credential", params) }
+    assert_raises(T::NotFound) { owner_command("rename_credential", params.merge("name" => "Too late")) }
+    assert_not_nil Credential.find(id).last_verified_at
+  end
+
+  test "explicit retry replaces the pending login and ignores late success of its old request" do
+    old_id, new_id = SecureRandom.uuid, SecureRandom.uuid
+    first = assert_completed owner_command("add_credential", body(id: old_id, provider: "gemini"))
+    command = body(id: new_id, provider: "gemini", retry_login_id: old_id)
+    key = new_key
+    written = events_written do
+      replacement = assert_completed owner_command("add_credential", command, key: key)
+      assert_equal replacement.result, assert_completed(owner_command("add_credential", command, key: key)).result
+      assert_raises(T::NotFound) { owner_command("add_credential", command.merge("credential_id" => SecureRandom.uuid)) }
+      assert_completed helper_command("report_request_result", { "id" => first.result.fetch("helper_request_id"), "result" => result_body })
+      assert_nil Credential.find(new_id).last_verified_at
+      assert_completed helper_command("report_request_result", { "id" => replacement.result.fetch("helper_request_id"), "result" => result_body })
+    end
+    assert_equal [ "credential.added" ], written.map(&:type)
+    assert_equal [ new_id ], Credential.where(workspace_id: scenario.workspace_id).pluck(:id)
   end
 
   test "Add trims names and rejects a blank name" do
@@ -67,9 +135,10 @@ class AddCredentialTest < ActiveSupport::TestCase
     assert_raises(T::Invalid) { owner_command("add_credential", body(name: " \t ")) }
   end
 
-  test "Add checks the trimmed name against existing and pending names" do
-    scenario.credential(name: "  Made-up account ", added: false)
-    assert_refused "duplicate_name", owner_command("add_credential", body(name: "\tMade-up account "))
+  test "Add recovers a legacy pending name without a helper request" do
+    previous = scenario.credential(name: "  Made-up account ", added: false)
+    assert_completed owner_command("add_credential", body(name: "\tMade-up account "))
+    assert_not Credential.exists?(previous.id)
   end
 
   test "the same name with another provider is a new credential" do
@@ -224,12 +293,12 @@ class AddCredentialTest < ActiveSupport::TestCase
     assert_completed(helper_command("report_request_result",
       { "id" => first.result.fetch("helper_request_id"), "result" => result_body(outcome: "failed",
         checks: [ check("tool_installed", passed: false, failure: "not_installed") ]) }))
-    assert_not Credential.exists?(id)
+    assert_nil Credential.find(id).last_verified_at
 
     retry_outcome = assert_completed(owner_command("add_credential", body(id: id)))
 
-    assert_equal id, retry_outcome.result.fetch("credential_id")
-    assert Credential.exists?(id)
+    assert_not_equal id, retry_outcome.result.fetch("credential_id")
+    assert Credential.exists?(retry_outcome.result.fetch("credential_id"))
   end
 
   # Milestone 3 plan HE-5: Add credential sets strength rank 1 when the

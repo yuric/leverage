@@ -83,6 +83,27 @@ struct StartupCredentialSweepTests {
         #expect(setup.cleanup.workspace.id == workspace)
     }
 
+    @Test("a confirmed abandoned login cleans its own folder after relaunch even when the workspace is empty")
+    func interruptedAbandonment() async throws {
+        let setup = try Setup()
+        let retired = UUID(), unrelated = UUID(), other = UUID()
+        let retiredFolder = try setup.saved(retired, markedWith: workspace)
+        let unrelatedFolder = try setup.saved(unrelated, markedWith: workspace)
+        let otherFolder = try setup.saved(other, markedWith: UUID())
+        let workspace = self.workspace
+        setup.rig.api.script {
+            $0.listCredentials = {
+                HelperCredentialList(workspaceID: workspace, credentialIDs: [], discardedLoginIDs: [retired, other])
+            }
+        }
+
+        #expect(await setup.sweep() == .swept(deletedTokens: [], deletedFolders: [retired]))
+        #expect(!exists(retiredFolder))
+        #expect(exists(unrelatedFolder))
+        #expect(exists(otherFolder))
+        #expect(try setup.hasToken(retired))
+    }
+
     @Test("a failed read deletes nothing and leaves the workspace unknown")
     func failedReadDeletesNothing() async throws {
         let setup = try Setup()

@@ -25,8 +25,18 @@ class CredentialsCallsTest < ActionDispatch::IntegrationTest
     assert_command("/#{@credential_id}/ceiling", "set_spend_ceiling", body: body, params: body.merge("id" => @credential_id))
   end
 
-  test "remove takes no body and renders completed and credential in use outcomes" do
+  test "verified remove accepts an empty body and renders completed and credential in use outcomes" do
     assert_command("/#{@credential_id}/remove", "remove_credential", params: { "id" => @credential_id }, refusal: "credential_in_use")
+  end
+
+  test "pending rename forwards the unfinished-login condition" do
+    body = { "name" => "Corrected", "pending_login" => true }
+    assert_command("/#{@credential_id}/rename", "rename_credential", body: body, params: body.merge("id" => @credential_id))
+  end
+
+  test "pending remove forwards the unfinished-login condition" do
+    body = { "pending_login" => true }
+    assert_command("/#{@credential_id}/remove", "remove_credential", body: body, params: body.merge("id" => @credential_id))
   end
 
   test "reorder forwards the ids in the order the owner sent" do

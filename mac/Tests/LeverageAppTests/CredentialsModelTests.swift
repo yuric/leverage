@@ -58,6 +58,43 @@ struct CredentialsModelTests {
         #expect(reads.value == [17])
     }
 
+    @Test("unfinished logins refresh independently of the event sequence and verified rows")
+    func pendingLoginsRefresh() async {
+        let api = owner([])
+        let model = makeModel(api)
+        await model.load()
+        let login = PendingLogin(id: UUID(), provider: .codex, name: "Example",
+                                 helperRequestID: UUID(), state: .checking)
+        api.script { $0.credentials = { CredentialsList(credentials: [], pendingLogins: [login], asOfSeq: 11) } }
+        await model.load()
+        #expect(model.rows.isEmpty)
+        #expect(model.pendingLogins == [login])
+    }
+
+    @Test("pending edit and remove send the guard and forget only after confirmed removal")
+    func pendingActions() async {
+        let api = owner([])
+        let runtime = FakeAppRuntime()
+        let login = PendingLogin(id: UUID(), provider: .claude, name: "Example", helperRequestID: nil, state: .interrupted)
+        api.script {
+            $0.credentials = { CredentialsList(credentials: [], pendingLogins: [login], asOfSeq: 11) }
+            $0.renameCredential = { _, _, key in Fixtures.plain(.renameCredential, key: key) }
+            $0.removeCredential = { _, key in Fixtures.plain(.removeCredential, key: key) }
+        }
+        let model = makeModel(api, runtime: runtime)
+        await model.load()
+        #expect(await model.rename(login.id, to: "Corrected", pending: true) == nil)
+        #expect(runtime.fakeHelper.messages.value.isEmpty)
+        await model.remove(login.id, pending: true)
+        for op in [ContractOperation.renameCredential, .removeCredential] {
+            #expect(Fixtures.calls(api, op).first?.body?["pending_login"] == .bool(true))
+        }
+        let messages = runtime.fakeHelper.messages.value
+        #expect(messages.count == 1)
+        if case .forget(let id)? = messages.first { #expect(id == login.id) }
+        else { Issue.record("Confirmed removal must forget the unfinished login") }
+    }
+
     private var clock: ResetClock {
         let at = now
         return ResetClock(now: { at }, calendar: Fixtures.utc, locale: Fixtures.usEnglish)

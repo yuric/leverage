@@ -1,3 +1,4 @@
+import LeverageKit
 import SwiftUI
 
 /// The Credentials tab. The shell puts its ScreenContext in the environment.
@@ -37,6 +38,10 @@ struct CredentialsContent: View {
     let add: () -> Void
     /// The plan's count of API tokens while the list is over it (FR-194).
     var overTokenLimit: Int?
+    @State private var editingLogin: PendingLogin?
+    @State private var removingLogin: PendingLogin?
+    @State private var retryImmediately = false
+    @State private var resumingLogin: PendingLogin?
     @State private var renaming: CredentialRow?
     @State private var changingCeiling: CredentialRow?
 
@@ -69,6 +74,32 @@ struct CredentialsContent: View {
             if model.state == .loaded || !model.rows.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
+                        if !model.pendingLogins.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(CredentialsCopy.unfinishedLogins.text).accessibilityAddTraits(.isHeader)
+                                ForEach(model.pendingLogins) { login in
+                                    HStack {
+                                        Text(verbatim: login.name)
+                                        Text(verbatim: ProviderNames.name(login.provider))
+                                        Text(verbatim: setupState(login.state))
+                                        Spacer()
+                                        if login.state.ongoing {
+                                            Button(CredentialsCopy.resume.text) {
+                                                retryImmediately = false
+                                                resumingLogin = login
+                                            }
+                                        }
+                                        Button(CredentialsCopy.retry.text) {
+                                            retryImmediately = true
+                                            resumingLogin = login
+                                        }
+                                        Button(CredentialsCopy.editName.text) { editingLogin = login }
+                                        Button(CredentialsCopy.remove.text, role: .destructive) { removingLogin = login }
+
+                                    }
+                                }
+                            }
+                        }
                         ForEach(model.sections, id: \.kind) { section in
                             credentialSection(section)
                         }
@@ -79,10 +110,26 @@ struct CredentialsContent: View {
                 }
             }
         }
+        .sheet(item: $editingLogin) { login in RenameCredentialSheet(model: model, login: login) }
+        .sheet(item: $resumingLogin) { login in
+            AddCredentialSheet(pendingLogin: login, retryImmediately: retryImmediately) {
+                resumingLogin = nil
+                Task { await model.load() }
+            }
+        }
+        .confirmationDialog(
+            removingLogin.map { CredentialsCopy.removeTitle.filled(["name": $0.name]) } ?? "",
+            isPresented: Binding(get: { removingLogin != nil }, set: { if !$0 { removingLogin = nil } }),
+            titleVisibility: .visible, presenting: removingLogin
+        ) { login in
+            Button(CredentialsCopy.remove.text, role: .destructive) { Task { await model.remove(login.id, pending: true) } }
+            Button(CredentialsCopy.cancel.text, role: .cancel) { removingLogin = nil }
+        }
         .sheet(item: $renaming) { row in
             RenameCredentialSheet(model: model, row: row)
         }
-        .setupSheetOpen(renaming != nil || changingCeiling != nil || model.pendingRemoval != nil)
+        .setupSheetOpen(renaming != nil || changingCeiling != nil || model.pendingRemoval != nil ||
+                        editingLogin != nil || removingLogin != nil || resumingLogin != nil)
         .confirmationDialog(
             model.pendingRemoval.map { CredentialsCopy.removeTitle.filled(["name": $0.name]) } ?? "",
             isPresented: removing, titleVisibility: .visible, presenting: model.pendingRemoval
@@ -93,6 +140,16 @@ struct CredentialsContent: View {
             Button(CredentialsCopy.cancel.text, role: .cancel) { model.cancelRemoval() }
         } message: { _ in
             Text(CredentialsCopy.removeMessage.text)
+        }
+    }
+
+    private func setupState(_ state: PendingLogin.State) -> String {
+        switch state {
+        case .checking: CredentialsCopy.setupChecking.text
+        case .waitingForInstall: CredentialsCopy.setupWaitingForInstall.text
+        case .waitingForSignIn: CredentialsCopy.setupWaitingForSignIn.text
+        case .failed: CredentialsCopy.setupFailure.text
+        case .interrupted: CredentialsCopy.setupInterrupted.text
         }
     }
 
