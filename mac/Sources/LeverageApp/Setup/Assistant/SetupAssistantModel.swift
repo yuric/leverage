@@ -144,8 +144,8 @@ final class SetupAssistantModel {
 
     /// Where the assistant opens: on the first thing that is not there yet.
     static func opening(for facts: SetupModel.Facts) -> Screen {
-        if facts.credentials.isEmpty { return .welcome }
-        if !facts.isDone(.logins) { return .secondLogin }
+        if facts.logins.isEmpty { return .welcome }
+        if facts.loginProviders.count < SetupModel.Facts.providersNeeded { return .secondLogin }
         if !facts.isDone(.agents) { return .agents }
         return .firstTask
     }
@@ -160,8 +160,8 @@ final class SetupAssistantModel {
     var canContinue: Bool {
         switch screen {
         case .welcome: true
-        case .firstLogin: !facts.credentials.isEmpty && attempt == nil
-        case .secondLogin: facts.credentialProviders.count >= SetupModel.Facts.providersNeeded && attempt == nil
+        case .firstLogin: !facts.logins.isEmpty && attempt == nil
+        case .secondLogin: facts.loginProviders.count >= SetupModel.Facts.providersNeeded && attempt == nil
         case .agents: agentsStarted && !isStartingAgents
         case .firstTask: canSend
         }
@@ -196,7 +196,7 @@ final class SetupAssistantModel {
 
     /// The four logins; an API token runs no agent, so none is offered here.
     var tiles: [ProviderTile] {
-        let added = facts.credentialProviders
+        let added = facts.loginProviders
         return ProviderNames.logins.map { provider in
             ProviderTile(
                 provider: provider, name: ProviderNames.name(provider), tool: ProviderNames.tool(provider),
@@ -208,8 +208,8 @@ final class SetupAssistantModel {
     /// The tiles show until this screen's login is there.
     var showsTiles: Bool {
         switch screen {
-        case .firstLogin: facts.credentials.isEmpty
-        case .secondLogin: facts.credentialProviders.count < SetupModel.Facts.providersNeeded
+        case .firstLogin: facts.logins.isEmpty
+        case .secondLogin: facts.loginProviders.count < SetupModel.Facts.providersNeeded
         case .welcome, .agents, .firstTask: false
         }
     }
@@ -276,7 +276,7 @@ final class SetupAssistantModel {
 
     /// Continue with one provider: on to the agents.
     func continueWithOne() {
-        guard screen == .secondLogin, !facts.credentials.isEmpty else { return }
+        guard screen == .secondLogin, !facts.logins.isEmpty else { return }
         go(to: .agents)
     }
 

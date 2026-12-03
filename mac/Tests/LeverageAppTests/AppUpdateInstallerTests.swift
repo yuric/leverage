@@ -17,39 +17,63 @@ struct AppUpdateInstallerTests {
 
     @Test func sourceBuildOpensOnlyCanonicalDownloadAndRechecksOffer() async {
         var opened: [URL] = []
-        let driver = AppUpdateInstaller(installation: { nil }, openDownload: { opened.append($0); return true })
-        #expect(await driver.activate(update, currentOffer: { nil }) == .unavailable)
+        let driver = AppUpdateInstaller(installation: { .failure(.sourceBuild) }, openDownload: { opened.append($0); return true })
+        #expect(await driver.activate(update, currentOffer: { .notOffered }) == .unavailable)
         #expect(opened.isEmpty)
-        #expect(await driver.activate(update, currentOffer: { update }) == .downloadedInBrowser)
+        // FR-001: the verified download opens at once, and the outcome carries the reason.
+        #expect(await driver.activate(update, currentOffer: { .offered(update) }) == .openedInBrowser(.sourceBuild))
         #expect(opened == [ReleaseGate.downloadURL])
     }
 
+    @Test func eachIneligibleInstallationOpensTheDownloadWithItsOwnReason() async {
+        for reason in [AppUpdateInstaller.BrowserReason.sourceBuild, .notInApplications, .changedSinceLaunch] {
+            var opened: [URL] = []
+            let driver = AppUpdateInstaller(installation: { .failure(reason) }, openDownload: { opened.append($0); return true })
+            #expect(await driver.activate(update, currentOffer: { .offered(update) }) == .openedInBrowser(reason))
+            #expect(opened == [ReleaseGate.downloadURL])
+        }
+    }
+
     @Test func sourceBuildReportsAnUnopenedDownload() async {
-        let driver = AppUpdateInstaller(installation: { nil }, openDownload: { _ in false })
-        #expect(await driver.activate(update, currentOffer: { update }) == .failed)
+        let driver = AppUpdateInstaller(installation: { .failure(.sourceBuild) }, openDownload: { _ in false })
+        #expect(await driver.activate(update, currentOffer: { .offered(update) }) == .failed)
+    }
+
+    @Test func theSidePaneShowsTheReasonAfterTheDownloadOpenedAndTheFailureWhenItDidNot() {
+        typealias Outcome = AppUpdateInstaller.Outcome
+        #expect(Outcome.openedInBrowser(.sourceBuild).notice == .updateWhySourceBuild)
+        #expect(Outcome.openedInBrowser(.notInApplications).notice == .updateWhyNotInApplications)
+        #expect(Outcome.openedInBrowser(.changedSinceLaunch).notice == .updateWhyChangedSinceLaunch)
+        #expect(Outcome.openedInBrowser(.releaseNeedsDownload).notice == .updateWhyNeedsDownload)
+        #expect(Outcome.failed.notice == .updateOpenFailed)
+        #expect(Outcome.bundleChangedOnDisk.notice == .updateBundleChanged)
+        #expect(Outcome.unavailable.notice == .updateNoLongerAvailable)
+        #expect(Outcome.couldNotCheck.notice == .updateFeedUnreachable)
+        #expect(Outcome.busy.notice == .updateBusy)
+        #expect(Outcome.started.notice == nil)
     }
 
     @Test func staleSignedBundleCannotStartOrContinueAnInstall() async {
         var onDisk = installed
         var authorize: AppUpdateInstaller.Authorization?
         let driver = AppUpdateInstaller(
-            installation: { onDisk }, openDownload: { _ in false },
+            installation: { .success(onDisk) }, openDownload: { _ in false },
             startInPlace: { _, authorization in authorize = authorization; return .started }
         )
-        #expect(await driver.activate(update, currentOffer: { update }) == .started)
-        #expect(await authorize?() == true)
+        #expect(await driver.activate(update, currentOffer: { .offered(update) }) == .started)
+        #expect(await authorize?() == .confirmed)
         onDisk = AppUpdateInstaller.Installation(bundleURL: installed.bundleURL,
             buildID: installed.buildID, sourceRevision: installed.sourceRevision, codeHash: Data([2]))
-        #expect(await authorize?() == false)
-        #expect(await driver.activate(update, currentOffer: { update }) == .bundleChangedOnDisk)
+        #expect(await authorize?() == .installationChanged)
+        #expect(await driver.activate(update, currentOffer: { .offered(update) }) == .bundleChangedOnDisk)
     }
 
     @Test func inPlaceInstallUsesExactSignedReleaseURLsAndVersion() async throws {
         var target: AppUpdateInstaller.Target?
         var authorize: AppUpdateInstaller.Authorization?
-        let offered = Locked<ReleaseUpdate?>(update)
+        let offered = Locked<AppUpdateInstaller.OfferStatus>(.offered(update))
         let driver = AppUpdateInstaller(
-            installation: { installed }, openDownload: { _ in false },
+            installation: { .success(installed) }, openDownload: { _ in false },
             startInPlace: { item, authorization in target = item; authorize = authorization; return .started }
         )
         #expect(await driver.activate(update, currentOffer: { offered.value }) == .started)
@@ -62,18 +86,20 @@ struct AppUpdateInstallerTests {
         #expect(!selected.matches(version: "102", displayVersion: "0.1.1", assetURL: selected.assetURL, signedFeed: true))
         #expect(!selected.matches(version: "102", displayVersion: "0.1.0", assetURL: ReleaseGate.downloadURL, signedFeed: true))
         #expect(!selected.matches(version: "102", displayVersion: "0.1.0", assetURL: selected.assetURL, signedFeed: false))
-        #expect(await authorize?() == true)
-        offered.value = nil
-        #expect(await authorize?() == false)
+        #expect(await authorize?() == .confirmed)
+        offered.value = .notOffered
+        #expect(await authorize?() == .withdrawn)
+        offered.value = .unknown
+        #expect(await authorize?() == .couldNotCheck)
     }
 
-    @Test func publicBuildUsesDownloadForLegacyReleaseWithoutSourceRevision() async {
+    @Test func publicBuildOffersDownloadForLegacyReleaseWithoutSourceRevision() async {
         let legacy = ReleaseUpdate(
             buildID: update.buildID, version: update.version, tag: update.tag, sequence: update.sequence
         )
-        let driver = AppUpdateInstaller(installation: { installed }, openDownload: { $0 == ReleaseGate.downloadURL },
+        let driver = AppUpdateInstaller(installation: { .success(installed) }, openDownload: { $0 == ReleaseGate.downloadURL },
             startInPlace: { _, _ in .failed })
-        #expect(await driver.activate(legacy, currentOffer: { legacy }) == .downloadedInBrowser)
+        #expect(await driver.activate(legacy, currentOffer: { .offered(legacy) }) == .openedInBrowser(.releaseNeedsDownload))
     }
 }
 
@@ -178,7 +204,190 @@ private final class PromptDriver: FreshUpdateDriver {
 }
 
 @MainActor
+private final class FailureDriver: FreshUpdateDriver {
+    var shown: [UpdateFailure] = []
+    var choices: [Bool] = []
+    /// Replaces only the modal alert: what follows the owner's choice is the real code.
+    func recordAlerts() {
+        alertRunner = { [unowned self] failure in
+            shown.append(failure)
+            return choices.isEmpty ? false : choices.removeFirst()
+        }
+    }
+}
+
+@MainActor
 extension AppUpdateInstallerTests {
+    @Test func sparkleErrorsAreToldByPhaseAndAcknowledged() {
+        let driver = FailureDriver(hostBundle: .main, delegate: nil)
+        driver.recordAlerts()
+        let sparkle = UpdateFailure.sparkleDomain
+        var acknowledged = 0
+        // A bad archive signature, as Sparkle nests it (SUUpdateValidator.m:112).
+        let signature = NSError(domain: sparkle, code: 4005, userInfo: [
+            NSUnderlyingErrorKey: NSError(domain: sparkle, code: 3002)])
+        driver.showUpdaterError(signature, acknowledgement: { acknowledged += 1 })
+        driver.showUpdateNotFoundWithError(NSError(domain: sparkle, code: 1001, userInfo: [
+            SPUNoUpdateFoundReasonKey: NSNumber(value: 3)]), acknowledgement: { acknowledged += 1 })
+        driver.showUpdaterError(FreshUpdateDriver.invalidRelease, acknowledgement: { acknowledged += 1 })
+        // The same code, in the feed's phase and then the download's.
+        let transfer = NSError(domain: sparkle, code: 2001)
+        driver.showUpdaterError(transfer, acknowledgement: { acknowledged += 1 })
+        driver.enterDownloadPhase()
+        driver.showUpdaterError(transfer, acknowledgement: { acknowledged += 1 })
+        #expect(driver.shown == [.verificationFailed, .macOSTooOld, .noLongerAvailable, .feedUnreachable, .downloadFailed])
+        #expect(SPUNoUpdateFoundReasonKey == UpdateFailure.noUpdateReasonKey)
+        #expect(acknowledged == 5)
+    }
+
+    /// A failure alert wired to the installer's own recheck, as Update App wires it. `offer`
+    /// answers each fetch of the release record. While `holdFetch` is set, a fetch signals
+    /// `fetching` and waits for `release`, so a test can act while the recheck is suspended.
+    @MainActor
+    private final class AlertRig {
+        let driver = FailureDriver(hostBundle: .main, delegate: nil)
+        let opened = Locked<[URL]>([])
+        var onDisk: AppUpdateInstaller.Inspection
+        var offer: AppUpdateInstaller.OfferStatus
+        var opens = true
+        var holdFetch = false
+        let fetching = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        private var installer: AppUpdateInstaller!
+
+        init(update: ReleaseUpdate, installed: AppUpdateInstaller.Installation) async throws {
+            onDisk = .success(installed)
+            offer = .offered(update)
+            var authorize: AppUpdateInstaller.Authorization?
+            installer = AppUpdateInstaller(
+                installation: { [unowned self] in onDisk }, openDownload: { _ in false },
+                startInPlace: { _, authorization in authorize = authorization; return .started })
+            let currentOffer: @MainActor () async -> AppUpdateInstaller.OfferStatus = { [unowned self] in
+                if holdFetch {
+                    fetching.continuation.finish()
+                    for await _ in release.stream {}
+                }
+                return offer
+            }
+            let started = await installer.activate(update, currentOffer: currentOffer)
+            try #require(started == .started)
+            driver.recordAlerts()
+            driver.openDownload = { [unowned self] url in opened.value.append(url); return opens }
+            driver.configure(target: try #require(AppUpdateInstaller.Target(update)), authorize: try #require(authorize))
+        }
+    }
+
+    private var replaced: AppUpdateInstaller.Installation {
+        AppUpdateInstaller.Installation(bundleURL: installed.bundleURL, buildID: installed.buildID,
+                                        sourceRevision: 103, codeHash: Data([2]))
+    }
+
+    /// A bad archive signature in the download phase, as Sparkle nests it.
+    private static let rejectedArchive = NSError(domain: UpdateFailure.sparkleDomain, code: 4005, userInfo: [
+        NSUnderlyingErrorKey: NSError(domain: UpdateFailure.sparkleDomain, code: 3002)])
+
+    enum AlertRow: String, CaseIterable, CustomStringConvertible, Sendable {
+        case offerStands, offerWithdrawn, otherBuildOffered, manifestTimeout, replacedBeforeOpenDownload,
+             browserRefuses
+        var description: String { rawValue }
+    }
+
+    @Test("Open Download after a rejected installer: each recheck has its own follow-up", arguments: AlertRow.allCases)
+    func openDownloadAfterARejectedInstaller(row: AlertRow) async throws {
+        let rig = try await AlertRig(update: update, installed: installed)
+        let other = ReleaseUpdate(buildID: "e00e0000-0000-4000-8000-000000000003", version: "0.1.1",
+                                  tag: "v0.1.1-beta.1", sequence: 3, sourceRevision: 104)
+        switch row {
+        case .offerStands: break
+        case .offerWithdrawn: rig.offer = .notOffered
+        case .otherBuildOffered: rig.offer = .offered(other)
+        case .manifestTimeout: rig.offer = .unknown
+        case .replacedBeforeOpenDownload: rig.onDisk = .success(replaced)
+        case .browserRefuses: rig.opens = false
+        }
+        // The owner chooses Open Download, and would choose it again in any follow-up alert.
+        rig.driver.choices = [true, true]
+        var acknowledged = false
+        rig.driver.enterDownloadPhase()
+        rig.driver.showUpdaterError(Self.rejectedArchive, acknowledgement: { acknowledged = true })
+        let expected: (shown: [UpdateFailure], opened: [URL]) = switch row {
+        // The channel's separately checked copy, never the tagged asset Sparkle rejected.
+        case .offerStands: ([.verificationFailed], [ReleaseGate.downloadURL])
+        case .offerWithdrawn, .otherBuildOffered: ([.verificationFailed, .noLongerAvailable], [])
+        case .manifestTimeout: ([.verificationFailed, .offerUnconfirmed], [])
+        case .replacedBeforeOpenDownload: ([.verificationFailed, .bundleChanged], [])
+        case .browserRefuses: ([.verificationFailed, .downloadNotOpened], [ReleaseGate.downloadURL])
+        }
+        try #require(await ShellFixtures.eventually {
+            rig.driver.shown.count == expected.shown.count && rig.opened.value.count == expected.opened.count
+        })
+        #expect(rig.driver.shown == expected.shown)
+        #expect(rig.opened.value == expected.opened)
+        #expect(acknowledged)
+        // A follow-up alert only acknowledges: its owner's choice opens nothing.
+        #expect(rig.driver.choices == (expected.shown.count == 2 ? [] : [true]))
+    }
+
+    @Test func theAppReplacedWhileTheOfferIsFetchedIsToldToReopen() async throws {
+        let rig = try await AlertRig(update: update, installed: installed)
+        rig.holdFetch = true
+        rig.driver.choices = [true]
+        rig.driver.showUpdaterError(NSError(domain: UpdateFailure.sparkleDomain, code: 2001), acknowledgement: {})
+        for await _ in rig.fetching.stream {}
+        // The offer still stands, but the app on disk is replaced during the fetch.
+        rig.onDisk = .success(replaced)
+        rig.release.continuation.finish()
+        try #require(await ShellFixtures.eventually { rig.driver.shown.count == 2 })
+        #expect(rig.driver.shown == [.feedUnreachable, .bundleChanged])
+        #expect(UpdateFailure.bundleChanged.message == ShellCopy.updateBundleChanged.text)
+        #expect(rig.opened.value.isEmpty)
+    }
+
+    @Test func aManifestTimeoutNeverSaysTheUpdateIsGone() async throws {
+        let rig = try await AlertRig(update: update, installed: installed)
+        rig.offer = .unknown
+        rig.driver.choices = [true]
+        rig.driver.showUpdaterError(NSError(domain: UpdateFailure.sparkleDomain, code: 2001), acknowledgement: {})
+        try #require(await ShellFixtures.eventually { rig.driver.shown.count == 2 })
+        #expect(rig.driver.shown == [.feedUnreachable, .offerUnconfirmed])
+        #expect(UpdateFailure.offerUnconfirmed.message == ShellCopy.updateFeedUnreachable.text)
+        #expect(UpdateFailure.offerUnconfirmed.message != ShellCopy.updateNoLongerAvailable.text)
+        #expect(rig.opened.value.isEmpty)
+    }
+
+    @Test("every other failure that offers the download opens the confirmed build's pinned disk image", arguments: [
+        (2001, UpdatePhase.feed, UpdateFailure.feedUnreachable), (1000, .feed, .feedUnreadable),
+        (2001, .download, .downloadFailed), (3000, .download, .extractionFailed), (4005, .download, .installFailed),
+    ])
+    func everyOtherOfferedDownloadIsTheConfirmedBuildsAsset(row: (Int, UpdatePhase, UpdateFailure)) async throws {
+        let rig = try await AlertRig(update: update, installed: installed)
+        rig.driver.choices = [true]
+        if row.1 == .download { rig.driver.enterDownloadPhase() }
+        rig.driver.showUpdaterError(NSError(domain: UpdateFailure.sparkleDomain, code: row.0), acknowledgement: {})
+        try #require(await ShellFixtures.eventually { !rig.opened.value.isEmpty })
+        #expect(rig.driver.shown == [row.2])
+        #expect(rig.opened.value == [URL(string:
+            "https://github.com/yuric/leverage/releases/download/v0.1.0-beta.2/Leverage-macOS-arm64.dmg")!])
+    }
+
+    @Test func aPromotionStartedAfterTheRecheckCannotChangeTheBuildOpened() async throws {
+        let rig = try await AlertRig(update: update, installed: installed)
+        rig.holdFetch = true
+        rig.driver.choices = [true]
+        rig.driver.showUpdaterError(NSError(domain: UpdateFailure.sparkleDomain, code: 2001), acknowledgement: {})
+        for await _ in rig.fetching.stream {}
+        // The recheck confirms beta.2 (rig.offer); as it returns, a switch to the next build
+        // starts: the manifest now marks a pending download and offers nothing.
+        rig.release.continuation.finish()
+        try #require(await ShellFixtures.eventually { !rig.opened.value.isEmpty })
+        rig.offer = .notOffered
+        // The address names beta.2's own asset, which a promotion does not move.
+        #expect(rig.opened.value == [try #require(AppUpdateInstaller.Target(update)).assetURL])
+        #expect(rig.opened.value.first?.path.contains("/v0.1.0-beta.2/") == true)
+        #expect(rig.opened.value != [ReleaseGate.downloadURL])
+        #expect(rig.driver.shown == [.feedUnreachable])
+    }
+
     @Test func frameworkParsesSignedFeedAndQuitCancelsUnansweredOrSuspendedReadyReply() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -191,13 +400,13 @@ extension AppUpdateInstallerTests {
         for quitStage in ["download", "ready", "authorizing", "authorized"] {
             let driver = PromptDriver(hostBundle: .main, delegate: nil)
             var authorizationCount = 0
-            var delayed: CheckedContinuation<Bool, Never>?
+            var delayed: CheckedContinuation<AppUpdateInstaller.Recheck, Never>?
             driver.configure(target: target) {
                 authorizationCount += 1
                 if authorizationCount == 2 && quitStage == "authorizing" {
                     return await withCheckedContinuation { delayed = $0 }
                 }
-                return true
+                return .confirmed
             }
             #expect(driver.matches(item))
             var replies: [SPUUserUpdateChoice] = []
@@ -229,7 +438,7 @@ extension AppUpdateInstallerTests {
             try #require(await ShellFixtures.eventually { quitStarted })
             #expect(allowedToTerminate == (quitStage == "authorized"))
             driver.choice?(.install)
-            delayed?.resume(returning: true)
+            delayed?.resume(returning: .confirmed)
             await Task.yield()
             #expect(replies == [.install, quitStage == "authorized" ? .install : .skip])
             #expect(driver.authorizedToInstall == (quitStage == "authorized"))
@@ -250,9 +459,11 @@ extension AppUpdateInstallerTests {
         // app may relaunch once the ready step is authorized.
         let driver = FreshUpdateDriver(hostBundle: .main, delegate: nil)
         var authorizations = 0
-        driver.configure(target: target) { authorizations += 1; return true }
+        driver.configure(target: target) { authorizations += 1; return .confirmed }
         var replies: [SPUUserUpdateChoice] = []
+        #expect(driver.phase == .feed)
         driver.offer(item, stage: .notDownloaded, reply: { replies.append($0) }, present: driver.presentFound)
+        #expect(driver.phase == .download)
         try #require(await ShellFixtures.eventually { replies.count == 1 })
         #expect(!driver.authorizedToInstall)
         driver.showReady(toInstallAndRelaunch: { replies.append($0) })
@@ -260,6 +471,31 @@ extension AppUpdateInstallerTests {
         #expect(replies == [.install, .install])
         #expect(authorizations == 2)
         #expect(driver.authorizedToInstall)
+    }
+
+    @Test("a recheck that fails before installing skips the update and says why", arguments: [
+        (AppUpdateInstaller.Recheck.withdrawn, UpdateFailure.noLongerAvailable),
+        (.installationChanged, .bundleChanged), (.couldNotCheck, .offerUnconfirmed),
+    ])
+    func aFailedRecheckBeforeInstallingIsToldByItsReason(row: (AppUpdateInstaller.Recheck, UpdateFailure)) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let item = try await FixtureFeed().load(in: folder)
+        let offer = ReleaseUpdate(buildID: update.buildID, version: update.version, tag: update.tag,
+                                  sequence: 2, sourceRevision: 123)
+        let driver = FailureDriver(hostBundle: .main, delegate: nil)
+        driver.recordAlerts()
+        driver.choices = [true]
+        var opened: [URL] = []
+        driver.openDownload = { opened.append($0); return true }
+        driver.configure(target: try #require(AppUpdateInstaller.Target(offer))) { row.0 }
+        var replies: [SPUUserUpdateChoice] = []
+        driver.offer(item, stage: .notDownloaded, reply: { replies.append($0) }, present: driver.presentFound)
+        try #require(await ShellFixtures.eventually { !driver.shown.isEmpty })
+        #expect(replies == [.skip])
+        #expect(driver.shown == [row.1])
+        #expect(opened.isEmpty)
+        #expect(!driver.authorizedToInstall)
     }
 }
 #endif

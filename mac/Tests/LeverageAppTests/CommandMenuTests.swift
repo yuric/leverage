@@ -282,6 +282,7 @@ struct CommandMenuTests {
             $0.credentials = { CredentialsList(credentials: [], asOfSeq: 0) }
             $0.searchWorkspace = { _ in WorkspaceSearch(results: []) }
         }
+        SetupFixtures.answerHistory(rig.owner, SetupFixtures.newWorkspaceLog)
         await context.setup.load()
         #expect(context.setup.presentation == .assistant)
         let menu = CommandMenuModel(context: context)

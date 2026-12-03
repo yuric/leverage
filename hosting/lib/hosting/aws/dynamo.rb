@@ -91,11 +91,14 @@ module Hosting
         raise ConditionFailed
       end
 
-      def query(table, index:, key:)
+      # consistent: a strongly consistent read, which only the table
+      # itself gives, not an index.
+      def query(table, index:, key:, consistent: false)
         attr, value = key.first
         params = { table_name: @tables.fetch(table), key_condition_expression: "#k = :v",
                    expression_attribute_names: { "#k" => attr }, expression_attribute_values: { ":v" => value } }
         params[:index_name] = index if index
+        params[:consistent_read] = true if consistent
         @client.query(params).each_page.flat_map { |page| page.items.map { |item| normalize(item) } }
       end
 

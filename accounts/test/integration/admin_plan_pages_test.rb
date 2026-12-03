@@ -251,6 +251,39 @@ class AdminPlanPagesTest < ActionDispatch::IntegrationTest
     assert_select "td", "€49 a month"
   end
 
+  test "a shilling Price, which Stripe carries in hundredths, gives the plan its amount in whole shillings" do
+    stripe_price("price_test_team", amount: 500_000, currency: "ugx")
+    admin_post "/admin/plans", plan: FORM.merge(key: "team")
+    assert_redirected_to "/admin/plans"
+    plan = Plan.find_by!(key: "team")
+    assert_equal [5000, "ugx", "5000 UGX a month"], [plan.amount_cents, plan.currency, plan.price_text]
+  end
+
+  test "saving a plan reads its unchanged Price again and stores a UGX amount kept from before in whole shillings" do
+    Plan.find_by!(key: "plus").update_columns(amount_cents: 500_000, currency: "ugx")
+    stripe_price("price_test_plus", amount: 500_000, currency: "ugx")
+    admin_patch "/admin/plans/plus", plan: { name: "Plus" }
+    assert_redirected_to "/admin/plans"
+    plan = Plan.find_by!(key: "plus")
+    assert_equal [5000, "ugx", "price_test_plus", [], "5000 UGX a month"],
+      [plan.amount_cents, plan.currency, plan.stripe_price_id, plan.former_stripe_price_ids, plan.price_text]
+    assert_equal %w[plan_amount_cents], plan_changes.map(&:last)
+  end
+
+  test "a Price is written whole: another save while Stripe answers cannot leave its amount on this Price" do
+    # Plus is $20 (2000); a 2,000 UGX Price also converts to 2000. While
+    # Stripe answers for it, another admin moves Plus to a $7 Price.
+    stub_stripe(:get, "/prices/price_test_shilling") do
+      Plan.where(key: "plus").update_all(stripe_price_id: "price_test_seven", amount_cents: 700, currency: "usd")
+      { id: "price_test_shilling", object: "price", active: true, type: "recurring", unit_amount: 200_000, currency: "ugx",
+        recurring: { interval: "month", interval_count: 1, usage_type: "licensed" } }
+    end
+    admin_patch "/admin/plans/plus", plan: { stripe_price_id: "price_test_shilling" }
+    assert_redirected_to "/admin/plans"
+    assert_equal ["price_test_shilling", "ugx", 2000],
+      Plan.where(key: "plus").pick(:stripe_price_id, :currency, :amount_cents)
+  end
+
   test "a Price that is not an active, licensed, monthly recurring Price is refused and nothing is saved" do
     stub_stripe(:get, "/prices/price_missing", { error: { type: "invalid_request_error", message: "No such price" } }, status: 404)
     stripe_price("price_inactive", active: false)
@@ -296,10 +329,11 @@ class AdminPlanPagesTest < ActionDispatch::IntegrationTest
     assert_equal %w[plan_amount_cents plan_stripe_price_id], plan_changes.map(&:last).sort
     assert_equal "plus", Billing.plan_for_price("price_test_plus")
 
-    # The same Price again is not read from Stripe a second time.
+    # Saving with the same Price reads it again, so its current amount is kept.
     admin_patch "/admin/plans/plus", plan: FORM.except(:position).merge(name: "Plus+", stripe_price_id: "price_test_plus_2")
     assert_redirected_to "/admin/plans"
-    assert_requested read, times: 1
+    assert_requested read, times: 2
+    assert_equal [2500, ["price_test_plus"]], plan.reload.values_at(:amount_cents, :former_stripe_price_ids)
     assert_equal "Plus+", plan.reload.name
     assert_includes plan_changes.map(&:last), "plan_name"
     admin_patch "/admin/plans/plus", plan: { stripe_price_id: "price_test_pro" }
@@ -331,6 +365,12 @@ class AdminPlanPagesTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_select "input[name='plan[stripe_price_id]'][disabled]"
     assert_select ".field-help", /Billing is off/
+    assert_select "label[for=plan_amount_cents]", "Amount, in hundredths of the currency"
+    assert_select "#amount-help", "Enter whole units instead for BIF, CLP, DJF, GNF, JPY, KMF, KRW, MGA, PYG, RWF, UGX, VND, " \
+      "VUV, XAF, XOF, and XPF: ¥500 is 500. Every other currency takes hundredths, ISK included: $7.50 is 750 and 500 ISK is 50000."
+    assert_equal [100, 1], [Plan.minor_units_per_major("isk"), Plan.minor_units_per_major("jpy")]
+    admin_post "/admin/plans", plan: FORM.merge(key: "isk_team", amount_cents: "50000", currency: "ISK")
+    assert_equal "500 ISK a month", Plan.find_by!(key: "isk_team").price_text
     admin_post "/admin/plans", plan: FORM.merge(key: "team", amount_cents: "1250", currency: "CHF")
     assert_redirected_to "/admin/plans"
     plan = Plan.find_by!(key: "team")

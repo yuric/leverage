@@ -46,7 +46,7 @@ assistant plays the one-provider case further than the assistant does.
 | ID | Requirement |
 | --- | --- |
 | OB-1 | The four steps are never stored. The app reads them from the logins, the agents and the tasks each time: two providers have a login, agents of two providers are connected, a task has left Ideas and Backlog, and a task is Done. An API token is not a login. A removed agent does not count. |
-| OB-2 | The app keeps one word on this Mac, in `setup-progress` in the support folder: nothing yet, the assistant was opened, the assistant was left, or setup is over. It holds no secret. |
+| OB-2 | The app keeps one word on this Mac, in `setup-progress` in the support folder: nothing yet, the assistant was opened, the assistant was left, or setup is over. It holds no secret. (Proven: `mac/Tests/LeverageAppServicesTests/SetupProgressStoreTests.swift` "a choice written is read back by a new store on the same folder" and "the file is made in a folder that was not there, and only the owner can read it".) |
 | OB-3 | The first read after sign-in decides what the window shows, once. A new installation, which has no login, no agent and no task, opens the setup assistant. |
 | OB-4 | An assistant that was opened and neither finished nor left opens again at the next launch, at the first screen that still has something to do. |
 | OB-5 | After the assistant was left, the app shows with the setup checklist until all four steps are done or the owner hides it. |

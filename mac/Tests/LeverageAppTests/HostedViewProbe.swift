@@ -35,7 +35,7 @@ final class HostedViewProbe {
         host = NSHostingView(rootView: AnyView(
             view.frame(width: width, height: height).environment(\.colorScheme, scheme).background(Color.white)))
         host.frame.size = size
-        window = ProbeWindow(
+        window = HostedProbeWindow(
             contentRect: NSRect(x: -9000, y: -9000, width: width, height: height), styleMask: [.borderless],
             backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -175,7 +175,7 @@ final class HostedViewProbe {
 }
 
 /// A window that takes events as the key window does, also on a machine nobody is using.
-private final class ProbeWindow: NSWindow {
+private final class HostedProbeWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var isKeyWindow: Bool { true }
 }
