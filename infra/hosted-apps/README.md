@@ -230,9 +230,10 @@ value = json.load(sys.stdin)
 key = json.loads(value["SecretString"])["key"].encode()
 open("router-key-version.txt", "x").write(value["VersionId"] + "\n")
 open("origin-secret.txt", "x").write(hmac.new(key, b"origin", hashlib.sha256).hexdigest() + "\n")'
+  version=$(tr -d '\n' <router-key-version.txt)
   aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager update-secret-version-stage \
-    --secret-id leverage-hosting/router --version-stage leverage-router-current \
-    --move-to-version-id "$(tr -d '\n' <router-key-version.txt)"
+    --secret-id leverage-hosting/router --version-stage "leverage-router-keep-$(printf %.12s "$version")" \
+    --move-to-version-id "$version"
   echo "$dir"
 )
 ```
@@ -244,10 +245,17 @@ stack is deployed.
 
 Secrets Manager deletes old versions that carry no staging label as
 versions accumulate, and `AWSCURRENT` and `AWSPREVIOUS` move with every
-new version. So each version the stack names carries a label of its own:
-`leverage-router-current` on `RouterKeyVersion`'s, put there above, and
-`leverage-router-previous` on `PreviousRouterKeyVersion`'s while a change
-is under way. `change-router-key.sh` moves them; nothing else does.
+new version. So each version the stack may name carries a retention label
+of its own, `leverage-router-keep-` and the first 12 characters of its
+ID, put there above for the first version. The label is added before the
+stack names the version, and `change-router-key.sh` removes it only right
+after an update of its own has succeeded and a fresh read of the stack
+shows the version in neither `RouterKeyVersion` nor
+`PreviousRouterKeyVersion`. A run that stops, or whose change set is
+refused, removes nothing, so a stale run can never take the label off a
+version another operator's change put in use. A version abandoned by a
+failed update keeps its label; remove it by hand once the stack names it
+nowhere, if you want Secrets Manager to delete it.
 
 ### Changing the key
 
@@ -263,9 +271,8 @@ It works in a private folder of its own, removed when it ends, also
 after a failure, and puts neither the key nor the header on a command
 line. In order, it:
 
-1. writes a new key as a new version of `leverage-hosting/router`,
-   labelled `leverage-router-next` so it is kept, which the router does
-   not read yet;
+1. writes a new key as a new version of `leverage-hosting/router`, with
+   its retention label, which the router does not read yet;
 2. updates the service stack: `RouterKeyVersion` becomes the new version,
    `PreviousRouterKeyVersion` the version before it and `OriginSecret`
    the new version's header. CloudFormation updates the router before
@@ -276,13 +283,12 @@ line. In order, it:
 3. waits until the distribution is deployed, when every edge location
    sends the new header;
 4. updates the stack again with `PreviousRouterKeyVersion` empty, and
-   the previous header is refused from then on.
+   the previous header is refused from then on;
+5. removes the previous version's retention label, as above.
 
-Before each update it puts the labels on the versions the stack is about
-to name, and after it takes them off the versions the stack no longer
-names, so every version the stack names keeps one. It first moves the
-labels to the versions the stack names now, which releases any a stopped
-run left on.
+It first adds the retention label to the versions the stack names, if
+they lack it. It uses the stack's own template: only `--migrate` passes
+one, and no environment variable changes that.
 
 It reads the stack in one call each time, and a failed read stops it
 before it writes anything: it never takes a read that failed for an empty
@@ -313,15 +319,26 @@ Rollback:
   send the new header, which the router stops accepting when it is
   rolled back, so a rollback can cause 403s until the distribution is
   deployed again (`aws cloudfront wait distribution-deployed`). Check
-  the apps then, and run the script again for a new key; that run also
-  takes the labels off the unused version and the previous one.
+  the apps then, and run the script again for a new key.
 - If the script stops after step 2, for any reason, the stack keeps
   `PreviousRouterKeyVersion`, and the router still accepts both headers.
   Run the script again: it sees the change that did not finish, waits
   for the distribution and carries out step 4 only.
-- If the apps answer 403 after the change, update the stack back to the
-  previous version with that version's header, computed as for the first
-  deploy with `--version-id` added to `get-secret-value`.
+- To go back to the previous key after a change completed, run the
+  script with that version's ID, which the change printed as the
+  version it moved from:
+
+  ```sh
+  AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh --to <previous version ID>
+  ```
+
+  It adds the earlier version's retention label again, then makes the
+  same two updates as a change: the earlier version current with the
+  later one as previous and the earlier version's header, a wait for the
+  distribution, the previous cleared. Both versions keep their labels
+  through the update and CloudFront's move; the later one's goes last.
+  It writes no new key, and stops before any update if Secrets Manager
+  no longer holds the earlier version.
 
 ### Moving from key slots
 
@@ -329,19 +346,29 @@ A service stack deployed with `RouterKeySlot` moves to `RouterKeyVersion`
 with the key the router uses now, whichever slot holds it:
 
 ```sh
-AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh --migrate
+AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh \
+  --migrate --artifact-key <key of the package built from this commit>
 ```
+
+First build the hosting service's package from the same commit as the
+script and upload it to the artifact bucket under a new key, as in step
+10 of the first deploy. The earlier router reads its slot's secret at
+its current version and does not know `RouterKeyVersion`, so the move
+must also replace the router's code: `--migrate` refuses to run without
+`--artifact-key`, and never keeps the stack's earlier `ArtifactKey`.
 
 1. It reads `RouterKeySlot`. For slot `a`, the version is the current
    version of `leverage-hosting/router`. For slot `b`, it copies the
    current key of `leverage-hosting/router-b` into a new version of
-   `leverage-hosting/router`, since the router keeps reading only that
-   secret, never putting the key on a command line.
-2. It labels that version `leverage-router-current`, then updates the
-   service stack with the `service.yaml` beside the script, with
-   `RouterKeyVersion` set to that version, `RouterKeySlot` dropped and
-   every other parameter, `OriginSecret` among them, unchanged. The key
-   and CloudFront's header stay the same, so no request is refused.
+   `leverage-hosting/router` and makes it that secret's `AWSCURRENT`,
+   never putting the key on a command line. Either way, a router
+   environment that starts during the update finds the key CloudFront's
+   header is made from, whichever code and secret it has at that moment.
+2. It gives that version its retention label, then updates the service
+   stack with the `service.yaml` beside the script and the new
+   `ArtifactKey`, with `RouterKeyVersion` set to that version,
+   `RouterKeySlot` dropped and every other parameter, `OriginSecret`
+   among them, unchanged.
 3. Then update the roles stack, whose router role no longer reads
    `leverage-hosting/router-b`, and the data stack, which no longer
    exports it. The service stack must be moved first: while it still

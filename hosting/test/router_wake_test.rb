@@ -1,15 +1,17 @@
 require_relative "test_helper"
 require_relative "../lib/hosting/aws/functions"
 
-# A wake after the database's deep sleep (HA-17; infra/hosted-apps/README.md,
-# Timeouts). The spike saw the app's database connect time out at 18 s
-# and answer 500, and the database take about 75 s to wake after a day
-# asleep. A page visit gets "Waking up" while the app has not answered;
-# an answer the app has given, an error among them, is the visitor's.
+# A slow wake of the app's database (HA-17). The wake after more than 24
+# hours asleep is still to be measured (the spike checklist's item 2, open
+# in docs/IMPLEMENTATION.md), so these cases are simulated: a made-up
+# database that takes SIMULATED_WAKE seconds to wake, and an app whose
+# connect gives up after SIMULATED_CONNECT_TIMEOUT seconds with a 500. A
+# page visit gets "Waking up" while the app has not answered; an answer
+# the app has given, an error among them, is the visitor's.
 class RouterWakeTest < Minitest::Test
   PAGE = { "accept" => "text/html", "sec-fetch-mode" => "navigate", "user-agent" => "made-up browser" }.freeze
-  CONNECT_TIMEOUT = 18
-  DEEP_WAKE = 75
+  SIMULATED_CONNECT_TIMEOUT = 18
+  SIMULATED_WAKE = 75
   ERROR = JSON.generate({ "statusCode" => 500, "headers" => { "content-type" => "text/plain" }, "body" => "database connect timed out" })
   HELLO = JSON.generate({ "statusCode" => 200, "headers" => { "content-type" => "text/plain" }, "body" => "hello" })
 
@@ -32,15 +34,15 @@ class RouterWakeTest < Minitest::Test
     response.status == 503 && response.headers["retry-after"] == "5" && response.body.include?("Waking up")
   end
 
-  # The spike's timeline: until the database is up, a request the app
-  # takes to answer waits CONNECT_TIMEOUT seconds and then gets the app's
-  # 500, which the router's 5-second wait never reaches. The page reloads
-  # every 5 seconds and shows the app once it answers.
-  def test_a_deep_wake_shows_waking_up_until_the_app_answers
-    up_at = @w.time + DEEP_WAKE
+  # A simulated slow wake: until the database is up, a request the app
+  # takes to answer waits SIMULATED_CONNECT_TIMEOUT seconds and then gets
+  # the app's 500, which the router's 5-second wait never reaches. The
+  # page reloads every 5 seconds and shows the app once it answers.
+  def test_a_simulated_slow_wake_shows_waking_up_until_the_app_answers
+    up_at = @w.time + SIMULATED_WAKE
     answer_with do |_event, _qualifier, timeout|
       next HELLO if @w.time >= up_at
-      raise Hosting::InvokeTimeout if timeout < CONNECT_TIMEOUT
+      raise Hosting::InvokeTimeout if timeout < SIMULATED_CONNECT_TIMEOUT
       ERROR
     end
     answers = []
