@@ -226,7 +226,7 @@ rule of a token provider, and every opencode reply file, is `invented`
   records the owner's decision that developers and CI may use Docker to
   prepare release artifacts. [Draft #177](https://github.com/yuric/leverage/pull/177)
   rehearses Task board persistence, sweep and backup with development
-  sign-in. A separate fresh guest restored its exported dump and audited
+  sign-in. A one-off manual rehearsal restored its exported dump in a fresh guest and audited
   the original 16 events. Public packaging, migration and live-app
   approval rehearsals remain open.
 

@@ -44,8 +44,21 @@ instance=workspace
 printf 'Private rehearsal directory: %s\n' "$run_dir"
 guest() { limactl shell "$instance" -- "$@"; }
 stop() {
-  guest sudo systemctl stop leverage-probe-backup leverage-probe-sweep leverage-probe-api
-  guest sudo systemctl stop leverage-probe-db
+  guest sudo bash -se <<'GUEST'
+for service in backup sweep api db; do
+  signal=SIGTERM
+  if [[ "$service" == db ]]; then signal=SIGINT; fi
+  ctr -n workspace tasks kill --signal "$signal" "$service"
+  for attempt in $(seq 1 30); do
+    containers=$(ctr -n workspace containers list -q)
+    if ! grep -Fxq "$service" <<< "$containers"; then break; fi
+    sleep 1
+  done
+  if grep -Fxq "$service" <<< "$containers"; then exit 1; fi
+done
+test -z "$(ctr -n workspace tasks list -q)"
+test -z "$(ctr -n workspace containers list -q)"
+GUEST
   limactl stop "$instance"
 }
 cleanup() {
@@ -55,7 +68,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-python3 - "$base_image" "$base_checksum" > "$run_dir/guest.yaml" <<'PY'
+python3 -I - "$base_image" "$base_checksum" > "$run_dir/guest.yaml" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -103,6 +116,7 @@ if [[ ! -e "$state/db.env" ]]; then
   api=$(openssl rand -hex 20)
   secret=$(openssl rand -hex 64)
   cat > "$state/db.env" <<ENV
+POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256
 POSTGRES_USER=leverage
 POSTGRES_PASSWORD=$owner
 ENV
@@ -154,6 +168,7 @@ nft list table inet leverage_workspace >/dev/null
 tasks=$("${ctr[@]}" tasks list -q)
 [[ -z "$tasks" ]]
 containers=$("${ctr[@]}" containers list -q)
+if [[ "$3" != forced && -n "$containers" ]]; then exit 1; fi
 for service in backup sweep api db; do
   if grep -Fxq "$service" <<< "$containers"; then
     "${ctr[@]}" containers rm "$service"
@@ -242,8 +257,8 @@ PY
 
 start_services() {
   guest sudo bash -s < "$run_dir/guest-setup.sh"
-  /usr/bin/time -p limactl shell "$instance" -- sudo bash -s -- "$pg_image" "$api_image" < "$run_dir/guest-start.sh"
-  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+  /usr/bin/time -p limactl shell "$instance" -- sudo bash -s -- "$pg_image" "$api_image" "$1" < "$run_dir/guest-start.sh"
+  port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
   printf '%s\n' "$port" > "$run_dir/port"
   ssh -F "$LIMA_HOME/$instance/ssh.config" -o ExitOnForwardFailure=yes \
     -O forward -L "127.0.0.1:$port:127.0.0.1:3000" "lima-$instance"
@@ -283,7 +298,9 @@ fi
 printf '%s boot: %s fresh sweep run(s), %s recorded backup(s); all four services active.\n' \
   "$phase" "$sweep_count" "$backup_count"
 for service in api sweep; do
-  role=$(psql -c "
+  auth=$(psql -c "SELECT bool_and(auth_method = 'scram-sha-256') FROM pg_hba_file_rules WHERE type LIKE 'host%'")
+test "$auth" = t
+role=$(psql -c "
     SELECT count(*) > 0 AND bool_and(usename = 'leverage_api')
     FROM pg_stat_activity WHERE application_name = 'leverage-probe-$service'
   ")
@@ -292,6 +309,8 @@ for service in api sweep; do
     exit 1
   fi
 done
+auth=$(psql -c "SELECT bool_and(auth_method = 'scram-sha-256') FROM pg_hba_file_rules WHERE type LIKE 'host%'")
+test "$auth" = t
 role=$(psql -c "
   SELECT has_table_privilege('leverage_api','events','INSERT'),
     has_table_privilege('leverage_api','events','UPDATE'),
@@ -310,8 +329,8 @@ verify_services() {
   guest sudo bash -s -- "$api_image" "$1" < "$run_dir/check-services.sh"
 }
 
-start_services
-python3 "$run_dir/journey.py" "$run_dir"
+start_services initial
+python3 -I "$run_dir/journey.py" "$run_dir"
 verify_services initial
 dump=$(guest sudo find /var/lib/leverage-workspace-probe/dumps -maxdepth 1 -type f -name '*.dump')
 test -n "$dump"
@@ -329,8 +348,8 @@ restart_and_verify() {
     printf 'Expected a new, non-empty guest boot ID.\n' >&2
     exit 1
   fi
-  start_services
-  python3 "$run_dir/journey.py" "$run_dir"
+  start_services "$1"
+  python3 -I "$run_dir/journey.py" "$run_dir"
   verify_services "$1"
 }
 
@@ -340,7 +359,7 @@ stop
 restart_and_verify graceful
 boot_id=$(guest cat /proc/sys/kernel/random/boot_id)
 test -n "$boot_id"
-python3 "$run_dir/journey.py" "$run_dir" acknowledge
+python3 -I "$run_dir/journey.py" "$run_dir" acknowledge
 limactl stop --force "$instance"
 restart_and_verify forced
 du -sk "$LIMA_HOME/$instance/disk"

@@ -56,7 +56,7 @@ PostgreSQL must show the actual API and sweep sessions using the restricted
 role.
 
 The initial backup loop must produce a mode-0600 dump. The launcher copies
-it out of the guest and verifies its SHA-256. A separate rehearsal imported
+it out of the guest and verifies its SHA-256. A one-off manual restore rehearsal imported
 the same artifacts into a fresh VZ guest with only PostgreSQL running,
 mounted the export read-only and ran the stock
 `bin/restore /backups/workspace.dump` without `--replace`. An independent
