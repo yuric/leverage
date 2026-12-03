@@ -2462,7 +2462,16 @@ skeleton's pull request description, as rule AR-004 asks.
     full check, needs the RDS certificate bundle in the generated
     Dockerfile, `NODE_EXTRA_CA_CERTS` and `sslmode=verify-full`, a Mac
     change the spike did not test. Keep it, or ask for the full check.
-34. **Purchase gate: who may buy while production runs sandbox keys.**
+34. **A job result from a turned-off seat.** The owner's answer of
+    2026-12-03 to "A seat with Work on tasks off, or turned off" says the
+    seat "may finish a job or review it holds". For Work on tasks off that
+    is what the server does. For a seat the owner has turned off, UX-13b
+    still refuses its job result `forbidden` and leaves the job to its run
+    timeout; the question the owner answered asked only about the join
+    call, `permissions.create` and a held review. Claude kept UX-13b
+    unchanged, the smaller reading. The alternative is to accept a
+    turned-off seat's result until the job's run timeout.
+35. **Purchase gate: who may buy while production runs sandbox keys.**
     Decided by Claude in a delegated run on 2026-12-02, waiting for the
     owner. Production runs Stripe sandbox keys, and any verified account
     could open a Checkout. The account service now reads
@@ -2478,16 +2487,6 @@ skeleton's pull request description, as rule AR-004 asks.
     decides whether production should run with a list of test accounts
     until the live cutover, and whether `none` is the cutover's pause.
     See [Pausing purchases](../infra/accounts/README.md#pausing-purchases).
-
-34. **A job result from a turned-off seat.** The owner's answer of
-    2026-12-03 to "A seat with Work on tasks off, or turned off" says the
-    seat "may finish a job or review it holds". For Work on tasks off that
-    is what the server does. For a seat the owner has turned off, UX-13b
-    still refuses its job result `forbidden` and leaves the job to its run
-    timeout; the question the owner answered asked only about the join
-    call, `permissions.create` and a held review. Claude kept UX-13b
-    unchanged, the smaller reading. The alternative is to accept a
-    turned-off seat's result until the job's run timeout.
 
 ## Waiting for the owner
 
