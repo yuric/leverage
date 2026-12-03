@@ -404,7 +404,10 @@ A fresh run of the signed app built from e2bd4dd0 took 44.80 s. It
 verified the snapshot at 12 s and exported at 14 s. The Mac verified
 `sha256:9ecc890b13d588890ded6eecacd254c464a772b6302dfc03e30ad229016fbaf2`.
 The repository approval fixture then passed all 23 assertions and the
-workspace log replay for that exact archive.
+workspace log replay for that exact archive. A separate session ran the
+same signed package against a fresh disk in 47.89 s and passed all 23
+assertions for
+`sha256:c5637de0bed3b0848e186c3b8fd577a7f18b137f703c232b2c0ff1d0ac8cfefa`.
 
 After each VM exited, a separate native Crane process used a grant from
 the local hosting controller. The registry first refused the anonymous
