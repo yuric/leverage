@@ -112,8 +112,9 @@ to require Docker Desktop.
   apart from loopback SSH in this minimal VM.
 - Lima's VZ driver supports macOS 13 onward. A bundled direct VZ
   implementation needs Apple's virtualization entitlement and a
-  signed supervisor. The CLI 1.7.1 and library 0.58.0 manifests declare macOS 15,
-  while their READMEs specify macOS 26 for supported use. Neither
+  signed supervisor. Apple's `container` CLI 1.7.1 and Containerization
+  0.58.0 manifests declare macOS 15; their READMEs specify macOS 26
+  for supported use. Neither
   covers macOS 14. Sign the process creating the VM with
   `com.apple.security.virtualization` and verify its effective
   entitlements in the notarized prototype. Sources:
@@ -135,6 +136,19 @@ to require Docker Desktop.
   recovery, build cache and backups outside the VM disk.
 - The plain VM only proves startup. No release image was imported
   into it and no public workspace was launched.
+
+## Forced restart follow-up
+
+In a fresh disposable instance in the original isolated Lima home, the
+same pinned image booted with `limactl start --plain`, `vmType: vz`,
+2 vCPU, 2 GiB RAM and an 8 GiB sparse disk. The probe wrote a marker under
+`/var/tmp`, ran `sync`, then ran `limactl stop --force`. Restart reached SSH
+in 8.06 s, reported a new guest boot ID and returned the marker. The
+original 70 s failure remains unexplained. Its host log showed VZ running
+and the SSH forwarder receiving connection refusals. Before building the
+workspace guest, collect serial boot, guest network and SSH evidence on
+a reproduction and test recovery of acknowledged database writes.
+The marker only tested already-flushed file data.
 
 ## Hosted apps and migration gates
 
@@ -180,8 +194,8 @@ digest of its returned manifest both matched the recorded digest.
 This exercised artifact separation, not the Leverage approval and
 scoped-auth path. It used only a static site and a local unauthenticated
 registry. Expected speed on a real build or registry cannot be inferred.
-At the end of the probe the guest reported 319 MiB used, including
-unpacked files; the host showed 769,812 KiB allocated for the guest
+At the end of the probe the guest reported 319 MiB of used RAM after the
+build and push; the host showed 769,812 KiB allocated for the guest
 disk. This includes temporary archives and is not an installed package
 measurement.
 
@@ -197,57 +211,78 @@ container (159 runs, 7,681 assertions). Its stand-in test specifically
 refuses an absent image and a grant/digest mismatch. Those controls were
 tested separately from the guest pusher.
 
-Before choosing a runtime, build a signed arm64 prototype with pinned
-dependencies and measure exact beta and candidate on the same idle Mac.
-Record installer and installed size, downloaded bytes, fresh and warm
-time to interactive Task board, peak and steady idle memory and CPU, and
-allocated disk growth under DB writes, builds and guest updates. The
-component measurements above are instrument baselines only. For the
-next prototype, start with a managed VZ workspace guest and separate builder because it can
-reuse the existing workspace images and support the builder observed
-here. Measure the native bundle comparison before choosing a runtime.
-No option has met the full acceptance bar.
+First diagnose the forced-stop SSH failure on the disposable guest and
+measure the exact beta on the same idle comparison hardware. Save host
+and guest boot, network and SSH evidence before retrying or replacing
+the guest. Verify the durable marker and then test acknowledged database
+writes under a forced stop. Measure fresh and warm launch to the
+interactive board, peak and steady memory/CPU, download, installed
+size and disk growth with all host and guest processes included.
 
-Use a populated disposable workspace for migration: stop writes, verify
-the source log, take a PostgreSQL dump, leave the source volume intact,
-reserve a staging target, restore and secure role privileges, run schema
-checks, migrations and log verification before switching the workspace
-endpoint. Existing restore also handles transaction-ID ownership,
-short-lived device sessions, and step repair. Prove retry if Docker is
-stopped, preserve source recoverability after failure, keep hosted
-binding and prove offline expiry, then rehearse actual rollback. Exercise
-sweep, daily backup and restore, signed release permit and offline unlock
-after shutdown and relaunch. The final end-to-end gate requires a
-supported clean Mac with Docker Desktop, CLI and Engine absent, plus a
-disposable hosting account and registry under the real scoped grant.
-Prove a static and Node image, pre-approval push refusal, matching
-registry digest, different-digest refusal and working live app. A
-workspace-only SQLite rewrite or remote upload of work would be a
-separate architecture decision and is outside this evaluation.
+Prototype the shared builder and trusted pusher before comparing signed
+workspace candidates. Stop the guest workspace work if VM recovery
+cannot preserve acknowledged commits or misses the agreed host budget.
+Stop either path on a boundary leak, failed scoped push, unsafe cutover,
+or unsupported minimum Mac. These component probes have no comparable full-run budgets.
+[Decision and acceptance gates](../adr/0032-evaluate-an-app-managed-linux-runtime.md)
 
 ## Remaining rehearsal cases
 
+- Export a populated beta while writes are frozen. Record and protect
+  the source `.env`, `SECRET_KEY_BASE`, database owner and restricted role
+  credentials, `LEVERAGE_HOSTING_KEYS`, `API_PORT`, and backup destination,
+  cadence and retention. Keep host-side support and Keychain references,
+  export/backup folders, approval artifacts and the source volume
+  recoverable. Keep the signing key and receipt key set unchanged,
+  use the verified target build's hosted-mode and build-ID markers,
+  and issue its release permit. Generate the restricted credential
+  and apply `db:grants` in staging if the beta has no
+  `LEVERAGE_API_DB_PASSWORD`. Rehearse that supported legacy case
+  and fail closed when the candidate cannot establish least privilege.
+- Rehearse the cutover and reverse restore in the ADR. Compare locale,
+  time zone and collation. Verify separately dated/source-labeled backup
+  histories and independent pruning. Confirm source and target replay,
+  hosted account binding, scoped device-session cleanup and restore
+  repairs. Test a failed migration after an earlier commit. Preserve
+  both copies if reverse compatibility or replay fails.
 - With Docker stopped, prompt for restart and retry a verified export.
-  If the engine cannot be recovered, offer a verified dated external
-  backup from `LEVERAGE_BACKUP_DIR`, show its age and obtain confirmation
-  of the resulting recovery point. If neither source is available, keep
-  the volume intact and defer cutover until its runtime can be restored.
-- Exercise failure after an earlier migration has committed. Run target
-  replay, compare time zone, locale and collation, reproduce restore
-  repairs and verify the API and sweep connect with restricted grants
-  (including an actual denied event DELETE). Fail closed if the
-  restricted password is absent. Reserve owner privileges for migration
-  and backup. Reopen writes only after validating the staged endpoint.
-- Verify startup health ordering, restart unless stopped, bounded
-  per-service logs (three 10 MB files), secrets and loopback bindings.
-  Exercise disk pressure and sleep/wake with permit, offline-lease and
-  TLS clock checks. Recover the database after forced stop and boot
-  replacement and verify a restored external backup.
-- Run filtered static and Node arm64 builds in a separate, quota-limited
-  on-demand guest. Verify build steps cannot reach workspace storage,
-  grants or release permits. Terminate the worker and validate the
-  host-held layout and approved digest. Give only the trusted pusher a
-  scoped grant, private temporary authentication directory (0700) and
-  stdin credentials. Check logout, cleanup and logs after success and
-  failure. Prove explicit pre-approval and wrong-digest refusals, then
-  independently read the pushed manifest and exercise the live target.
+  When the engine was removed or cannot be recovered, show a verified
+  external backup's date and ask the owner to confirm that recovery
+  point. Defer cutover if neither source can be verified.
+- Verify API and database bindings from the host, a Dockerfile `RUN`
+  step and a second guest. Test the host gateway and every configured
+  alias, including `host.lima.internal` where present, plus workspace and
+  builder addresses on any shared subnet. Verify the owner API still
+  works on the Mac's loopback endpoint and cannot be reached from
+  another machine on the LAN. Deny builder and peer access
+  to both API and PostgreSQL ports. The native database requires a
+  private socket directory and authenticated owner/restricted roles.
+  Test passwordless owner refusal and an actual event DELETE refusal
+  as the restricted API role.
+- Verify startup ordering, startup after reboot, bounded per-service
+  logs and the behavior agreed for app quit. Exercise disk pressure,
+  sleep/wake, TLS clocks, offline expiry, forced stop and boot
+  replacement. Verify sweep, daily backups and an external restore.
+- Build static and Node arm64 images in a quota-limited disposable
+  builder without cached images. Prove approval refusal, worker
+  isolation, durable host artifact, trusted pusher cleanup and
+  credential secrecy. Verify both the registry's matching manifest
+  and rejection of a different digest under the real scoped grant.
+  Exercise the deployed app on the disposable target.
+
+## Docker call-site inventory
+
+The shipped app currently quits by checkpointing its lease and stopping
+the helper and its managed agents. Normal quit leaves the Compose API,
+PostgreSQL, sweep and backup running. The release block uses a distinct
+pause path. The owner decides whether the candidate must preserve
+background service operation after quit.
+
+| Callers today | Docker-free path and verification required |
+| --- | --- |
+| Mac startup and release checks: `Live`, `DockerLocator`, `StartupView`, `ServerSupervisor`, `ServerFiles` | Replace Docker discovery and launch, engine health, image inspect/load, volume inspection, Compose start/stop, upgrade backup/schema preflight and release pause. Exercise fresh GUI startup, missing images, upgrade, interrupted service, release block, quit and relaunch. |
+| Helper: `HostedApps` and `DockerTool` | Replace engine/store check, Buildx, image tags, context resolution, registry login/push/logout and digest checking. Run both approved live-app cases and the negative grant/digest cases on a Docker-free Mac. |
+| Bundled MCP: `LEVERAGE_MCP_COMMAND` | The product passes the absolute host `LeverageMCP` executable path into the API; it contains no Docker command. Pass it through replacement configuration and verify the join instructions launch that executable and reach loopback. |
+| Owner/operator runbook: [Deployment](../DEPLOY.md) | Replace Compose status/logs and stop, manual backup, staged restore, catalog maintenance and replay/diagnostics with supported runtime controls. Exercise each replacement on the disposable release. |
+| Release/rehearsal scripts: `build_app.sh`, `check_release_bundle_access.sh`, `caio_release_check.py`, and the Mac release wrappers | Build work may still use Docker on CI. Rehearse the signed artifact with a Docker-free Mac and update its support checks for the new bundle, sole workspace and cleanup. |
+| Development/CI scripts: `e2e_*`, `smoke_app.sh`, `restore_drill.sh`, `speed_run.sh`, `eval_rule.sh`, `real_*`, `made_up_provider_check.py`, and `check_*`/`test_*` fixtures | Retain developer Compose when useful and label it development-only. Audit direct and indirect Docker calls in `mac/`, `scripts/` and the deployment runbook at prototype review. Exercise release-entry smoke, restore, MCP and diagnostics with Docker absent, without treating fixture commands as owner prerequisites. |

@@ -2499,14 +2499,15 @@ skeleton's pull request description, as rule AR-004 asks.
     until the live cutover, and whether `none` is the cutover's pause.
     See [Pausing purchases](../infra/accounts/README.md#pausing-purchases).
 
-36. **Docker-free runtime, 2026-12-03.** Fund a signed managed guest
-    prototype followed by a signed native comparison? Confirm whether
-    8 GB is the minimum to qualify and whether to ship guided Docker
-    download meanwhile. Neither candidate passed. One forced stop left
-    SSH unavailable for 70 s with recovery unknown. Restart lost a
-    staged layout and a rebuild changed its digest. The proposed
-    design separates the database disk and host-held approved artifact
-    from disposable guests. A lost artifact requires fresh approval.
+36. **Docker-free runtime, 2026-12-03.** Should a signed Docker-free prototype
+    become a separate milestone? Diagnose forced-stop durability and
+    measure the exact beta first, then exercise the shared builder and
+    pusher before comparing the signed workspace candidates.
+    Confirm the minimum macOS and RAM to qualify, whether workspace
+    services should continue after app quit as the beta's do, and
+    whether to offer guided Docker download meanwhile. Stop a
+    candidate on unrecoverable writes, an unsafe cutover, a boundary
+    leak, or an unsupported minimum Mac. Item 1 remains open.
     [ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md)
 
 ## Waiting for the owner
