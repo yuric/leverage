@@ -290,8 +290,9 @@ research, and the following code and checks.
   Prompt connection, model report, task
   creation and Deliver cases), `e2e_handoff.sh`
   (nine runs interrupted by a limit or a sign-out and one restart case,
-  with stand-in tools; on a Mac the app's Needs you watcher and Activity
-  also show three of the runs' captures),
+  with stand-in tools; six runs keep a capture, which
+  `render_handoff_captures.sh` shows with the app's Needs you watcher and
+  Activity, on a Mac and in CI's macOS job),
   `e2e_rule_checks.sh` (nine runs, including two General agents taking a
   task from the form to Done and two builders giving a task back),
   `e2e_questions_approvals.sh` (nine stand-in cases, including an access solution pick through MCP),

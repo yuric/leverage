@@ -3,9 +3,9 @@
 # each from the first sign-in to the first Done with a run interrupted in
 # one of the three forms (a limit after work is saved, a login found signed
 # out, one account at its limit while the next is signed out), plus a run
-# that the sweep restarts after it stops with an error. Three of the nine
-# set the recovery time ceiling as the owner does, two of them so that the
-# owner's handoff order picks the other provider, and they keep what they
+# that the sweep restarts after it stops with an error. Six of the nine set
+# the recovery time ceiling as the owner does (two of them so that the
+# owner's handoff order picks the other provider), and each keeps what it
 # read from the API for the app's own code to show (step 2a). It is built
 # like scripts/e2e_core_loop.sh: the real API, sweep and backup in
 # containers, the real helper and runner built once with LEVERAGE_ONLY=e2e,
@@ -20,12 +20,14 @@
 #   1. a backup folder of its own (mode 1777), and db, api, sweep and backup
 #      started with both compose files on a port Docker picks;
 #   2. that one test, with swift test --filter and LEVERAGE_E2E=handoff;
-#   2a. when the test kept a capture (mac/Tests/LeverageTestSupport/
-#      HandoffCapture.swift) and this is a Mac, the app lane's
-#      HandoffCaptureRenderTests on it: the app's Needs you watcher posts
-#      the run's own item to a stand-in notifier, and the task's Activity
-#      is rendered from the run's log. Linux has no LeverageApp, so there
-#      the step is skipped and says so;
+#   2a. for a test that keeps a capture (mac/Tests/LeverageTestSupport/
+#      HandoffCapture.swift), exactly one capture.json, copied to
+#      LEVERAGE_E2E_CAPTURES when that is set; on a Mac,
+#      scripts/render_handoff_captures.sh on it: the app's Needs you watcher
+#      posts the run's own item to a stand-in notifier, and the task's
+#      Activity is rendered from the run's log. Linux has no LeverageApp, so
+#      there the step is skipped and says so, and CI's macOS job shows the
+#      copied captures instead;
 #   3. leverage:verify_log (replay, step partition, every command's events);
 #   4. leverage:recovery_times with OPEN=fail: each interval beside the
 #      workspace's recovery time ceiling when one is set, else beside the
@@ -50,6 +52,8 @@
 #   LEVERAGE_E2E_APP_SCRATCH  the app lane's build folder, on a Mac
 #                          (default: <the build folder>/app-lane)
 #   LEVERAGE_E2E_KEEP=1    keep the run's folder (logs, dumps) even when it passes
+#   LEVERAGE_E2E_CAPTURES  a folder each test's capture is copied into,
+#                          one folder per test (CI uploads it)
 #   LEVERAGE_E2E_RECOVERY_TIMES  a file the recovery-time tables are
 #                          appended to
 #   LEVERAGE_E2E_ONLY      run only the tests whose name holds this text
@@ -83,13 +87,21 @@ tests=(
   "HandoffOrderEndToEndTests/testOrderPicksClaude"
   "HandoffNoticeEndToEndTests/testNoticeAndCeiling"
 )
-# The tests that set the owner's ceiling: their recovery times must be
-# checked against it, never against the default bar.
-owner_ceiling_tests=(
+# The tests that set the owner's ceiling and keep a capture: their recovery
+# times must be checked against that ceiling, never against the default bar.
+capture_tests=(
+  "LimitHandoffEndToEndTests/testSameProvider"
+  "SignedOutEndToEndTests/testHandsOff"
+  "SignedOutEndToEndTests/testHeldUntilSignIn"
   "HandoffOrderEndToEndTests/testOrderPicksGemini"
   "HandoffOrderEndToEndTests/testOrderPicksClaude"
   "HandoffNoticeEndToEndTests/testNoticeAndCeiling"
 )
+keeps_capture() {
+  local name
+  for name in "${capture_tests[@]}"; do [ "$name" = "$1" ] && return 0; done
+  return 1
+}
 drill_test="LimitThenSignedOutEndToEndTests/testHeldUntilTheNextSignsIn"
 replies="$root/mac/Tests/StandIns/replies"
 
@@ -209,22 +221,27 @@ for test in "${tests[@]}"; do
     exit 1
   fi
 
-  # 2a. The app's own code on what the run read, on a Mac.
-  for capture in "$folder"/*/app-capture; do
-    [ -f "$capture/capture.json" ] || continue
-    if [ -z "$app_lane" ]; then
-      say "$n. $test: not a Mac, so the app lane cannot show the capture; skipped"
-      continue
-    fi
-    say "$n. $test: the app's watcher and Activity on the run's capture"
-    (cd mac && env -u LEVERAGE_REAL_PROVIDER LEVERAGE_ONLY=app LEVERAGE_E2E_HANDOFF_CAPTURE="$capture" \
-      swift test --skip-build --scratch-path "$app_scratch" --filter HandoffCaptureRenderTests)
-    if [ ! -s "$capture/rendered.txt" ]; then
-      say "$n. $test: the app lane checked nothing on the capture"
+  # 2a. The capture, and the app's own code on it, on a Mac.
+  captures=$(find "$folder" -path '*/app-capture/capture.json' -type f | wc -l | tr -d ' ')
+  if keeps_capture "$test"; then
+    if [ "$captures" -ne 1 ]; then
+      say "$n. $test: expected one capture.json, found $captures"
       exit 1
     fi
-    cat "$capture/rendered.txt"
-  done
+    if [ -n "${LEVERAGE_E2E_CAPTURES:-}" ]; then
+      mkdir -p "$LEVERAGE_E2E_CAPTURES/$n"
+      cp "$folder"/*/app-capture/capture.json "$LEVERAGE_E2E_CAPTURES/$n/capture.json"
+    fi
+    if [ -n "$app_lane" ]; then
+      say "$n. $test: the app's watcher and Activity on the run's capture"
+      LEVERAGE_ONLY=app scripts/render_handoff_captures.sh --expect 1 "$folder" --scratch-path "$app_scratch"
+    else
+      say "$n. $test: not a Mac, so the app lane cannot show the capture here; skipped"
+    fi
+  elif [ "$captures" -ne 0 ]; then
+    say "$n. $test: kept a capture, but is not one of the capture tests"
+    exit 1
+  fi
 
   # 3. The replay and the audit of every command.
   say "$n. $test: leverage:verify_log"
@@ -240,12 +257,10 @@ for test in "${tests[@]}"; do
     exit 1
   }
   cat "$folder/recovery-times.txt"
-  for owned in "${owner_ceiling_tests[@]}"; do
-    if [ "$test" = "$owned" ] && grep -q "(default)" "$folder/recovery-times.txt"; then
-      say "$n. $test: checked against the default bar, not the ceiling the owner set"
-      exit 1
-    fi
-  done
+  if keeps_capture "$test" && grep -q "(default)" "$folder/recovery-times.txt"; then
+    say "$n. $test: checked against the default bar, not the ceiling the owner set"
+    exit 1
+  fi
   if [ -n "${LEVERAGE_E2E_RECOVERY_TIMES:-}" ]; then
     cat "$folder/recovery-times.txt" >>"$LEVERAGE_E2E_RECOVERY_TIMES"
   fi
@@ -262,6 +277,9 @@ for test in "${tests[@]}"; do
   for logs in "$folder"/*/support/logs; do scan+=("$logs"); done
   for calls in "$folder"/*/StandIns/state/calls.jsonl; do
     if [ -f "$calls" ]; then scan+=("$calls"); fi
+  done
+  for capture in "$folder"/*/app-capture; do
+    if [ -d "$capture" ]; then scan+=("$capture"); fi
   done
   scan+=("$folder/containers.log" "$folder/backups.txt")
   say "$n. $test: scanning the logs, the dump and the backup folder's listing"

@@ -10,7 +10,9 @@ import Testing
 // adds the reviewer's login first, so it stands above the builder's and is
 // never one of the builder's candidates; no test interrupts the reviewer.
 // Reset times are near (L732) and are data only: the stand-ins' directives
-// count prompts (HD-11).
+// count prompts (HD-11). The same-provider limit and both sign-out tests
+// also set the owner's recovery time ceiling and keep a capture for the
+// app's Activity and notification (HandoffOrderNoticeCeilingEndToEndTests).
 
 private let criteria = ["criterion-1.txt exists.", "criterion-2.txt exists."]
 private let claudeModel = HandoffWorld.defaultModel(.claude)
@@ -36,6 +38,7 @@ struct LimitHandoffEndToEndTests {
                 .reply("claude/run-limit-five-hour.json", tool: "claude", account: world.accountFolder(one),
                        onPrompt: 2, resetInSeconds: 3600, times: 1),
             ]))
+            let ceiling = try await setOwnerCeiling(world)
             _ = try await world.addLogin(.codex, name: "Reviewer", id: reviewerLogin)
             _ = try await world.addLogin(.claude, name: "One", id: one)
             _ = try await world.addLogin(.claude, name: "Two", id: two)
@@ -63,6 +66,8 @@ struct LimitHandoffEndToEndTests {
             ])
             #expect(log.filter { $0.type == .credentialLimitReached }.count == 1)
             try await checkHandoff(world, task: task, builder: builder, recoveries: [.handedOff])
+            try await checkCeilingAndCapture(
+                world, task: task, stopped: one, continued: two, handedOff: true, ceiling: ceiling)
             try await world.stopSeats([builder, reviewer])
         }
     }
@@ -193,6 +198,7 @@ struct SignedOutEndToEndTests {
             try world.tools.write(scenario: StandInScenario(reviews: [.init()], directives: [
                 .signOut(tool: "claude", account: world.accountFolder(one), beforePrompt: 2),
             ]))
+            let ceiling = try await setOwnerCeiling(world)
             _ = try await world.addLogin(.codex, name: "Reviewer", id: reviewerLogin)
             _ = try await world.addLogin(.claude, name: "One", id: one)
             _ = try await world.addLogin(.claude, name: "Two", id: two)
@@ -213,6 +219,8 @@ struct SignedOutEndToEndTests {
             ])
             #expect(!log.contains { $0.type == .inboxOpened })
             try await checkHandoff(world, task: task, builder: builder, recoveries: [.handedOff])
+            try await checkCeilingAndCapture(
+                world, task: task, stopped: one, continued: two, handedOff: true, ceiling: ceiling)
             try await world.stopSeats([builder, reviewer])
         }
     }
@@ -224,6 +232,7 @@ struct SignedOutEndToEndTests {
             try world.tools.write(scenario: StandInScenario(reviews: [.init()], directives: [
                 .signOut(tool: "claude", account: world.accountFolder(one), beforePrompt: 2),
             ]))
+            let ceiling = try await setOwnerCeiling(world)
             _ = try await world.addLogin(.codex, name: "Reviewer", id: reviewerLogin)
             _ = try await world.addLogin(.claude, name: "One", id: one)
             let builder = try await world.owner.connect("Builder", role: .builder, login: one)
@@ -236,6 +245,7 @@ struct SignedOutEndToEndTests {
             // What the notification is posted from: the long poll of the
             // inbox from a cursor returns the item (HM-28, HM-29).
             let item = try await nextInboxItem(world, after: before) { $0.kind == .accountSignedOut }
+            let notice = try await captureNotice(world, item: item, task: task)
             #expect(item.credentialID == one)
             #expect(item.choices.contains { $0.rawValue == "sign_in_again" })
             #expect(world.tools.isSignedIn("claude", accountFolder: world.accountFolder(one)) == false)
@@ -256,6 +266,8 @@ struct SignedOutEndToEndTests {
                 .type(.taskDone) { $0.taskID == task },
             ])
             try await checkHandoff(world, task: task, builder: builder, recoveries: [.waited])
+            try await checkCeilingAndCapture(
+                world, task: task, stopped: one, continued: one, handedOff: false, ceiling: ceiling, notice: notice)
             try await world.stopSeats([builder, reviewer])
         }
     }

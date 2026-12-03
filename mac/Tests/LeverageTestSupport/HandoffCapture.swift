@@ -4,31 +4,39 @@ import LeverageKit
 /// What a handoff end-to-end run read from the real API, kept so that the
 /// app's own code can show it afterwards (PRD release acceptance, Handoff).
 /// The end-to-end lane has no `LeverageApp` (it builds on Linux), so
-/// `scripts/e2e_handoff.sh` writes this from the run and, on a Mac, hands
-/// the folder to the app lane's `HandoffCaptureRenderTests` in
-/// `HandoffCapture.environmentKey`. Every value is the API's own answer,
-/// read during or after that run: nothing in it is made up.
+/// `scripts/e2e_handoff.sh` writes this from the run and, on a Mac (or in
+/// CI's macOS job, from the Linux job's artifact), hands the folder to the
+/// app lane's `HandoffCaptureRenderTests` in `HandoffCapture.environmentKey`.
+/// Every value is the API's own answer, read during or after that run;
+/// only the stand-ins' made-up account detail is replaced when written.
 public struct HandoffCapture: Codable, Equatable, Sendable {
     /// The folder `scripts/e2e_handoff.sh` names to the app lane.
     public static let environmentKey = "LEVERAGE_E2E_HANDOFF_CAPTURE"
     /// The folder a test writes under its own, and its one file.
     public static let folderName = "app-capture"
     public static let fileName = "capture.json"
-    /// The file the app lane writes beside it, one line per check it made,
-    /// so the script can tell that the checks ran.
+    /// The file the app lane writes beside it, one line per check it made
+    /// (`activity ...`, `notification ...`), so the script can tell that
+    /// each check ran.
     public static let renderedFileName = "rendered.txt"
 
-    /// The Needs you item the run opened, and what the app reads to name it,
-    /// all read while the item was open.
+    /// The Needs you item the run opened, its `inbox.opened` event from the
+    /// run's log, and what the app reads to name it, all read while the
+    /// item was open.
     public struct Notice: Codable, Equatable, Sendable {
         public let itemID: UUID
+        public let opened: EventRecord
         public let inbox: InboxPage
         public let credentials: CredentialsList
         public let board: Board
         public let page: TaskPage
 
-        public init(itemID: UUID, inbox: InboxPage, credentials: CredentialsList, board: Board, page: TaskPage) {
+        public init(
+            itemID: UUID, opened: EventRecord, inbox: InboxPage, credentials: CredentialsList, board: Board,
+            page: TaskPage
+        ) {
             self.itemID = itemID
+            self.opened = opened
             self.inbox = inbox
             self.credentials = credentials
             self.board = board
@@ -37,7 +45,8 @@ public struct HandoffCapture: Codable, Equatable, Sendable {
     }
 
     public let taskID: UUID
-    /// The account whose run stopped, and the one the work went on with.
+    /// The account whose run stopped, and the one the work went on with
+    /// (the same one when the task waited for it).
     public let stopped: UUID
     public let continued: UUID
     /// Whether the work went on in the report's own command (0 s) or after a wait.
@@ -63,11 +72,22 @@ public struct HandoffCapture: Codable, Equatable, Sendable {
         self.credentials = credentials
     }
 
-    /// Writes `<folder>/app-capture/capture.json`.
+    /// The stand-ins' made-up account detail, which the secret scan looks
+    /// for, and what the written file holds in its place. The app shows
+    /// neither.
+    public static let scrubbed = [
+        (StandIns.statusEmail, "account@example.invalid"),
+        (StandIns.statusOrganisation, "Example organisation"),
+    ]
+
+    /// Writes `<folder>/app-capture/capture.json`, with the stand-ins'
+    /// account detail replaced, since CI keeps the file as an artifact.
     public func write(under folder: URL) throws {
         let capture = folder.appendingPathComponent(Self.folderName, isDirectory: true)
         try FileManager.default.createDirectory(at: capture, withIntermediateDirectories: true)
-        try LeverageJSON.encoder().encode(self).write(to: capture.appendingPathComponent(Self.fileName))
+        var text = String(decoding: try LeverageJSON.encoder().encode(self), as: UTF8.self)
+        for (detail, placeholder) in Self.scrubbed { text = text.replacingOccurrences(of: detail, with: placeholder) }
+        try Data(text.utf8).write(to: capture.appendingPathComponent(Self.fileName))
     }
 
     /// Reads the capture in `folder` (an `app-capture` folder).
