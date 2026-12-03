@@ -188,6 +188,14 @@ enum NeedsYouWords {
         }
     }
 
+    /// The harnesses whose descriptors say an agent the app runs there has an
+    /// image tool (FR-038), as "Antigravity or Codex"; nil when none does.
+    static func imageToolHarnesses(_ tables: ProviderTables = .generated) -> String? {
+        let names = tables.harnesses.filter(\.hasImageTool).map(\.displayName)
+        guard let last = names.last else { return nil }
+        return names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " or " + last
+    }
+
     static func needsTaskPage(_ kind: NeedsYouItem) -> Bool {
         switch kind {
         case .questionPassedOn, .approval, .stoppedAction, .unconfirmedAction, .accessRequest, .taskBudgetReached,
@@ -305,7 +313,11 @@ enum NeedsYouWords {
             return hostedBody(for: item, task: task)
         case .appChangeFailed:
             return appChangeBody(for: item, task: task)
-        case .noImageTool: return NeedsYouCopy.noImageToolBody.filled(["task": task])
+        case .noImageTool:
+            guard let harnesses = imageToolHarnesses() else {
+                return NeedsYouCopy.noImageToolBodyNoHarness.filled(["task": task])
+            }
+            return NeedsYouCopy.noImageToolBody.filled(["task": task, "harnesses": harnesses])
         case .reclaimedTaskWaiting:
             let seat = item.facts["seat_id"]?.stringValue.flatMap(UUID.init(uuidString:))
             let agent = agentName(seat, page: names.page(for: item), names: names)

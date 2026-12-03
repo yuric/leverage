@@ -262,6 +262,24 @@ struct RunnerLoopTests {
         #expect(calls.first?.body == .object(["capabilities": .array([])]))
     }
 
+    // FR-038, the owner's answer of 2026-12-03 ("Per harness, automatic"):
+    // each run declares image_tool exactly when its credential's harness
+    // has one, so a run the owner's Change moves to another login declares
+    // for the new harness.
+    @Test("each run declares image_tool exactly when its harness has an image tool",
+          arguments: [(Provider.codex, true), (.gemini, true), (.grok, false), (.claude, false), (.claudeApi, false)])
+    func imageToolFollowsTheHarness(provider: Provider, expected: Bool) async throws {
+        #expect(ProviderTables.generated.harness(for: provider)?.hasImageTool == expected)
+        let harness = try Harness()
+        let loop = harness.loop(.builder, driver: ScriptedDriver.agreeable(),
+                                interruption: Interruption(provider: provider, hasCredential: true))
+        harness.next([NextItem(kind: .none)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        let declared = harness.calls(.declareCapabilities).first?.body?["capabilities"]
+        #expect(declared == .array(expected ? [.string("image_tool")] : []))
+    }
+
     @Test("an answer for a known task is read once before the next poll")
     func questionAnswer() async throws {
         let harness = try Harness()

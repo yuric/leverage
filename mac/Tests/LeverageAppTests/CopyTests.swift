@@ -304,8 +304,9 @@ struct CopyTests {
     @Test("every placeholder of a Needs you sentence is one the screen fills in")
     func needsYouPlaceholders() throws {
         // "time": a reset time, which the offline item names (review finding 22).
+        // "harnesses": the harnesses with an image tool, from their descriptors (FR-038).
         let known: Set<String> = [
-            "account", "task", "provider", "count", "time",
+            "account", "task", "provider", "count", "time", "harnesses",
             "action", "agent", "amount", "assumption", "choice", "description", "project", "verb", "when", "who",
         ]
         let regex = try NSRegularExpression(pattern: #"\{(\w+)\}"#)

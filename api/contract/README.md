@@ -1327,3 +1327,18 @@ IMPLEMENTATION.md questions 28 and 35).
   capability enums; `CapabilitiesRequest` takes up to three capabilities.
 - Migration `AllowImageToolCapability` widens the `seat_capabilities`
   check.
+
+## What the per-harness image tool added
+
+The owner's answer "Per harness, automatic" (FR-038; IMPLEMENTATION.md
+question 36).
+
+- `harnesses/<harness>.json`: the required fact `has_image_tool`, in
+  `meta/harnesses.schema.json`, with its source: true for `codex` and
+  `agy`, false for `grok`, `claude_code` and `opencode`.
+- `Contract.swift`: `HarnessDescriptor.hasImageTool`. The reference
+  runner adds `image_tool` to the declaration it makes when its run
+  starts on such a harness; nothing else in the contract changed, and the
+  server derives nothing from the harness.
+- `needs_you.json`: the `no_image_tool` item's choices and closing say
+  that an agent the app runs on such a harness declares it.
