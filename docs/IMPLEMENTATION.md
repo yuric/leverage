@@ -2616,9 +2616,9 @@ skeleton's pull request description, as rule AR-004 asks.
       best-effort and that one on a tool with no read-only mode replies
       with its tools on.
 39. **The apps domain's cookie and safe-browsing risks.** Decided by the
-    owner on 2026-12-03, as relayed to this branch by the coordinating
-    session ("Accept for launch"; the owner's own words are not recorded
-    here): apps live at `<name>.ageoflever.com` at launch, with no Public
+    owner on 2026-12-03, who chose "Accept for launch" when the
+    coordinating session asked whether apps may be served on the main
+    domain without a Public Suffix List entry: apps live at `<name>.ageoflever.com` at launch, with no Public
     Suffix List entry, and the four risks of
     [ADR 0030's Domain](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#domain)
     are accepted for launch. Buying a separate domain and the list entry
