@@ -34,8 +34,8 @@ struct SubscriptionAmountTests {
         return [try JSONDecoder().decode(SubscriptionPlanDetails.self, from: Data(json.utf8))]
     }
 
-    static func money(_ cents: Int, _ currency: String, plans: [SubscriptionPlanDetails] = []) -> String {
-        SubscriptionCopy.money(cents: cents, currency: currency, plans: plans, clock: Fixture.clock)
+    static func money(_ cents: Int, _ currency: String) -> String {
+        SubscriptionCopy.money(cents: cents, currency: currency, clock: Fixture.clock)
     }
 
     @Test("an amount is scaled by Stripe's minor units for its currency, not by the locale's display digits")
@@ -81,15 +81,15 @@ struct SubscriptionAmountTests {
         let clock = Fixture.clock
         let plans = Fixture.plans
         let yen = Self.due(currency: "jpy")
-        #expect(SubscriptionCopy.paymentDueLine(yen, plans: plans, clock: clock) == "¥1,500, declined on December 15, 2026")
+        #expect(SubscriptionCopy.paymentDueLine(yen, clock: clock) == "¥1,500, declined on December 15, 2026")
         #expect(SubscriptionCopy.paymentFailedBody(yen, plans: plans, clock: clock)
             == "¥1,500 for Plus was declined on December 15, 2026. Update your payment method by December 29, 2026. "
             + "Until then, everything keeps working.")
         let dinar = Self.due(currency: "kwd")
-        #expect(SubscriptionCopy.paymentDueLine(dinar, plans: plans, clock: clock)
+        #expect(SubscriptionCopy.paymentDueLine(dinar, clock: clock)
             == "KWD\u{A0}15.000, declined on December 15, 2026")
         let older = Self.due(currency: nil, cents: 2000)
-        #expect(SubscriptionCopy.paymentDueLine(older, plans: plans, clock: clock) == "$20.00, declined on December 15, 2026")
+        #expect(SubscriptionCopy.paymentDueLine(older, clock: clock) == "$20.00, declined on December 15, 2026")
         #expect(SubscriptionCopy.paymentFailedBody(older, plans: plans, clock: clock)
             == "$20.00 for Plus was declined on December 15, 2026. Update your payment method by December 29, 2026. "
             + "Until then, everything keeps working.")
@@ -124,11 +124,28 @@ struct SubscriptionAmountTests {
         #expect(lines(try Self.plan(amount: 500_000, currency: "ugx", units: nil), 500_000, "ugx") == [shilling, shilling])
         let yen = "¥1,500 on February 15, 2027"
         #expect(lines(try Self.plan(amount: 1500, currency: "jpy", units: 1), 1500, "jpy") == [yen, yen])
-        // A list kept from a service that counted shillings whole: the
-        // service's units scale every amount in that currency, so the two
-        // lines still agree until the next plan read replaces the list.
-        let kept = "UGX\u{A0}500,000 on February 15, 2027"
-        #expect(lines(try Self.plan(amount: 500_000, currency: "ugx", units: 1), 500_000, "ugx") == [kept, kept])
+    }
+
+    @Test("a plan list kept from an older service never scales an amount Stripe reports")
+    func keptListDoesNotScaleStripeAmounts() throws {
+        // The service before this change listed shillings with 1 unit per
+        // shilling; the Mac keeps that list when a later read fails.
+        let kept = try Self.plan(amount: 5000, currency: "ugx", units: 1)
+        let clock = Fixture.clock
+        #expect(SubscriptionCopy.receiptAmount(Self.receipt(500_000, "ugx", plan: .plus), plans: kept, clock: clock)
+            == "UGX\u{A0}5,000, Plus")
+        #expect(SubscriptionCopy.nextPaymentLine(
+            .plus, plans: kept, payment: SubscriptionNextPayment(amountCents: 500_000, currency: "ugx"), on: Self.renews,
+            clock: clock) == "UGX\u{A0}5,000 on February 15, 2027")
+        let due = Self.due(currency: "ugx", cents: 500_000)
+        #expect(SubscriptionCopy.paymentDueLine(due, clock: clock) == "UGX\u{A0}5,000, declined on December 15, 2026")
+        #expect(SubscriptionCopy.paymentFailedBody(due, plans: kept, clock: clock)
+            == "UGX\u{A0}5,000 for Plus was declined on December 15, 2026. Update your payment method by December 29, 2026. "
+            + "Until then, everything keeps working.")
+        // The list's own price is read in the units the list declares.
+        #expect(SubscriptionCopy.price(kept[0], clock: clock) == "UGX\u{A0}5,000")
+        #expect(SubscriptionCopy.nextPaymentLine(.plus, plans: kept, payment: nil, on: Self.renews, clock: clock)
+            == "UGX\u{A0}5,000 on February 15, 2027")
     }
 
     @Test("the Mac's zero-decimal list is the account service's Plan::ZERO_DECIMAL")

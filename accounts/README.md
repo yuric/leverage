@@ -292,9 +292,22 @@ feature lines, included lines, support and offered state. Divide
 `amount_cents` by `minor_units_per_major` to obtain the monthly amount in
 major currency units: 1 for Stripe's zero-decimal currencies, otherwise 100,
 including ISK and UGX, which Stripe's API carries as two-decimal amounts.
-The Mac scales receipts and payments in a currency by the same number. The list includes retired plans so a subscriber can
-still see their plan. Administrators manage the catalog under
+The Mac scales every amount Stripe reports (receipts, the next payment and a
+declined payment) by Stripe's units for its currency, and a plan's price by
+the units the list gives for it. The list includes retired plans so a
+subscriber can still see their plan. Administrators manage the catalog under
 [Plans](../docs/admin/plan-catalog.md).
+
+Upgrading past the change that counts UGX in hundredths runs the migration
+`ScaleHandEnteredUgxPlanAmounts`. A UGX plan with no current or former
+Stripe Price had its amount typed in whole shillings, so the migration
+multiplies it by 100 and the price reads as before. A UGX plan with a Price
+is left as it is, because its amount came from the Price, already in
+hundredths. The migration names each such plan in its output; an operator
+compares the plan's price on the admin page with its Price in Stripe, since
+an amount typed while billing was off cannot be told apart from one copied
+from the Price. An amount too large to scale stops the migration and
+changes nothing; lower it on the admin page and migrate again.
 
 `subscription` has the shape the Mac's `SubscriptionState` decodes, with
 dates in ISO 8601 UTC whole seconds:

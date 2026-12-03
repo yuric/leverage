@@ -35,9 +35,7 @@ enum SubscriptionPageContent: Equatable {
         case .paymentDue(let due):
             return .subscription(SubscriptionDetails(
                 plan: plan, planLine: planLine, chip: .paymentDueChip, chipTone: .stop,
-                rows: [
-                    .init(label: .paymentDue, value: SubscriptionCopy.paymentDueLine(due, plans: plans, clock: clock)),
-                ] + includes,
+                rows: [.init(label: .paymentDue, value: SubscriptionCopy.paymentDueLine(due, clock: clock))] + includes,
                 banner: SubscriptionCopy.bannerBody(payBy: due.payBy, clock: clock),
                 methodTitle: SubscriptionCopy.methodTitle(method),
                 methodDetail: SubscriptionCopy.declinedOn(due.declinedOn, clock: clock), methodDetailIsProblem: true,

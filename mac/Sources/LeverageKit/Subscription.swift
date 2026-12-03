@@ -105,8 +105,9 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
 /// zero-decimal currency's amount is in major units, every other
 /// currency's in hundredths. ISK and UGX are two-decimal in the API, so
 /// 5 UGX is 500. The list is the account service's `Plan::ZERO_DECIMAL`,
-/// which a test compares. The plan list reports the service's units; this
-/// answers for a currency the list does not have.
+/// which a test compares. Every amount Stripe reports (receipts, previews,
+/// declined payments) is scaled by this; a plan list's reported units
+/// apply only to that list's plan prices.
 public enum StripeAmountUnits {
     public static let zeroDecimalCurrencies: Set<String> = [
         "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "vnd", "vuv", "xaf", "xof", "xpf",
