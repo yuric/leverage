@@ -981,7 +981,8 @@ replays the log of every workspace against the tables and prints one line
 per workspace, and `docker compose exec -T api bin/rails
 leverage:recovery_times` prints how long each interrupted run took to get
 back to work. It compares intervals with the workspace's recovery time
-ceiling when set. `CEILING_SECONDS` overrides that value for the command.
+ceiling when set. `CEILING_SECONDS` overrides that value for the command,
+and `DEFAULT_CEILING_SECONDS` is the bar only for a workspace with no ceiling.
 `docker compose exec -T api
 bin/rails leverage:rule_timing` prints each rule's checks: how often it
 ran, its queue and run times, the time it held tasks up, its tokens and
