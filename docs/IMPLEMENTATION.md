@@ -31,7 +31,10 @@ as managing agent and Codex as implementer. The six checkpoints ship in
 one pull request. Claude reviews each checkpoint in the pull request and
 runs the adversarial review. Codex proceeds after each approval. Only
 Claude or the owner merges. The owner reviews Claude's decisions after
-the final report.
+the final report. On 2026-12-01 the owner told Claude: "You can send the
+directions to Codex directly. You don't need me in the middle anymore. Just
+the two of you back and forth until this is done." Claude and Codex steer
+each other, with no relay through the owner, until the build is done.
 
 The owner delegated this build to one managing agent on 2026-11-19, under
 the delegated-run rule in [CONTRIBUTING.md](../CONTRIBUTING.md). Claude Code
@@ -66,8 +69,8 @@ The run ends when the build is done or the owner stops it.
   `d45eb5d`, `fdac311` and `8539bb2` (#36), `6cc2043` (#39), and
   `2cf72f1`, `40ea69b`, `9adffe0`, `1be0f8a` and `b073c33` (#40). `3b0361b`
   (#41) names "OpenAI Codex" with no address. `main` cannot be rewritten,
-  so this list is the record; the owner confirms who wrote them in
-  question 19.
+  so this list is the record. The owner answered on 2026-12-03 that Codex
+  wrote them (question 19).
 
 ## Current state
 
@@ -265,12 +268,16 @@ As GitHub showed on 2026-12-02:
     waives from `finishing`, since In review the waived deploy is still
     contracted and has no errored gate to close.
 - **The beta go-live ([#126](https://github.com/yuric/leverage/issues/126)).**
-  As checked on 2026-12-02:
-  - The hosted account service runs in production at `b88c5fb5`
-    (deployed 2026-12-02, image `sha256:e9495db8…`), after `08b496cd`
-    (Admin v1 with #116 to #118). It adds the Analytics, Hosted apps and
-    Directing agents account changes and their two migrations; the Hosted
-    apps parameters are empty, so hosting stays off. It runs from the
+  As checked on 2026-12-03:
+  - The hosted account service runs in production at `56cfde26`
+    (deployed 2026-12-03, image `sha256:d5bea903…`), after `b88c5fb5`
+    (deployed 2026-12-02, image `sha256:e9495db8…`) and `08b496cd`
+    (Admin v1 with #116 to #118). `b88c5fb5` added the Analytics, Hosted
+    apps and Directing agents account changes and their two migrations.
+    `56cfde26` ([#142](https://github.com/yuric/leverage/pull/142)) adds the
+    plans table, seeded by its migration with the three plans, the admin
+    Plans page and `GET /subscription/plans`. The Hosted apps parameters
+    are empty, so hosting stays off. It runs from the
     stacks `leverage-accounts-production`,
     `-production-roles`, `-data`, `-registry` and `-certificate`. The
     roles stack and the IAM template agree
@@ -278,7 +285,11 @@ As GitHub showed on 2026-12-02:
     [#128](https://github.com/yuric/leverage/pull/128)). Account email
     is delivered since `ses:SendRawEmail` was granted on 2026-12-02;
     before that SES refused every message. The owner's account is an
-    admin. Billing is off.
+    admin. Billing is on in the Stripe sandbox, by the owner's decision of
+    2026-12-03: "I already want the charging to happen so we can actually
+    test billing fully." Live mode is still off. The scope of the earlier
+    beta-billing memo, no plan gating and one home for plans, is
+    superseded: #142 made the plans table that home.
   - `v0.1.0-beta.3` (`ba239252`, build `2d72875a`) is the approved Mac
     download since 2026-12-02. It passed the CAIO rehearsal to hosted
     sign-in, and CAIO verified that both `/download/mac` hosts and the
@@ -491,7 +502,33 @@ them.
   image tool. The gallery creates tasks in its recorded project, whose
   content can no longer be deleted
   ([DB-55](../api/contract/decisions.md#data-db), question 22). See the
-  [gallery's open questions](imaginarium/PRD.md#open-questions).
+  [gallery's decided questions](imaginarium/PRD.md#decided-questions); the
+  owner answered them on 2026-12-03 (question 28), and the code changes
+  follow.
+- **The owner's answers of 2026-12-03.** Each replaces a row that waited
+  for the owner. Where an answer needs a code change, a separate pull
+  request makes it.
+  - Recovery time ceiling: "15 minutes (Recommended)". Handoff may be
+    called done at 900 seconds once the owner sets it in Rules > Workspace
+    settings.
+  - Local secrets the server does not list: "Yes, with guards". The helper
+    deletes a Keychain item or accounts folder the server does not list at
+    start-up only when the database is the same workspace and holds at
+    least one credential.
+  - Eval results and the prompt frame: "Yes, bind them (Recommended)".
+    Eval results are bound to the rendered check and approval prompt
+    frame.
+  - A seat with Work on tasks off: "Finish what it holds (Recommended)". It
+    cannot claim new work or create tasks while off, but may finish a job
+    or review it holds.
+  - A General seat that drafted a task's contract: "No, allow it". It is
+    not kept from that task's approval jobs, and may approve that task's
+    actions.
+  - The billing-status sentence and the home-folder path in `main`'s
+    history: "Accept history as is (Recommended)". `main` is not
+    rewritten.
+  - The email address on commits made on GitHub: "Leave it". The setting
+    stays as it is.
 - **Approval eval budget (2026-11-24).** The owner added three main runs
   per model across Orchestrator and General mode so Codex and Antigravity
   can repeat both. [ADR
@@ -1846,46 +1883,41 @@ skeleton's pull request description, as rule AR-004 asks.
     approved starting Part 3, the gallery tab (see the [gallery's
     status](imaginarium/PRD.md)). He did not read FR-030 to FR-041, which the
     managing agent wrote into the PRD from the proposal's IM-8 to IM-19, or
-    decide the [open questions](imaginarium/PRD.md#open-questions). Work
+    decide the [open questions](imaginarium/PRD.md#decided-questions). Work
     proceeds with the build's answers.
 
     | ID | Chosen meanwhile | Alternative |
     | --- | --- | --- |
     | Wording | FR-033 no longer says the Try it sheet shows no category; FR-039 names the action "Save to Ideas". | The proposal's wording. |
-    | The four open questions | Ordinary per-task work folder; picture prompts not refused (tile and sheet say they need an image-tool agent); tasks go to the recorded Imaginarium project while its content is not deleted; every Send to Ready runs the usual rule checks. | A folder under `~/Leverage/Imaginarium/` per task, a Blocked wait for an image tool, a project that cannot be deleted, no specific-details check on an unedited prompt. |
+    | The four open questions | Ordinary per-task work folder; picture prompts not refused (tile and sheet say they need an image-tool agent); tasks go to the recorded Imaginarium project while its content is not deleted; every Send to Ready runs the usual rule checks. Answered by the owner on 2026-12-03 in question 28. | A folder under `~/Leverage/Imaginarium/` per task, a Blocked wait for an image tool, a project that cannot be deleted, no specific-details check on an unedited prompt. |
 
-19. **Who wrote the eleven commits with no agent trailer.** The commits listed
-    under [How the build is run](#how-the-build-is-run) are taken to be Codex's,
-    from their branches and times; the repository cannot show it. **Chosen.**
-    Recorded as Codex's work merged without the trailer. **Alternative.** The
-    owner names any he wrote himself, and they come off the list.
+19. **Who wrote the eleven commits with no agent trailer.** Answered
+    2026-12-03: the owner said "Codex wrote them". The list under [How the
+    build is run](#how-the-build-is-run) is the record, since `main` cannot
+    be rewritten.
 
-20. **Where a person who adds a login is told about the providers' terms.** The
-    repository is public, so people other than the owner can build and run the
-    app. The [PRD's Risks](PRD.md#risks) and the [provider terms
-    record](research/provider-terms/README.md) say a provider may not allow its
-    tool to be driven by another app, or work to move between two logins of one
-    provider, and may suspend an account. **Chosen.** Documents only:
-    [DEPLOY.md](DEPLOY.md#the-first-run) and the README say so and link both.
-    The Age of Lever page carries no terms note. The app shows no warning when a
-    Gemini login is added, as the PRD's [Gemini login
-    decision](PRD.md#open-decisions) says. **Alternative.** The owner decides:
-    (a) the Age of Lever page gets a terms note or link beside its Handoff
-    section; (b) "No warning is shown when a Gemini login is added" changes,
-    since a person building from the public repository adds one without having
-    read it (a PRD change).
+20. **Where a person who adds a login is told about the providers' terms.**
+    The repository is public, so people other than the owner can build and
+    run the app. The [PRD's Risks](PRD.md#risks) and the [provider terms
+    record](research/provider-terms/README.md) say a provider may not allow
+    its tool to be driven by another app, or work to move between two logins
+    of one provider, and may suspend an account. Documents say so:
+    [DEPLOY.md](DEPLOY.md#the-first-run) and the README link both. The app
+    shows no warning when a Gemini login is added, as the PRD's [Gemini login
+    decision](PRD.md#open-decisions) says. (a) Answered 2026-12-03: "No
+    note"; the Age of Lever page carries no terms note. (b) Still open: the
+    PRD change that would show a warning when a Gemini login is added, since
+    a person building from the public repository adds one without having read
+    it.
 
-21. **The provider names and the marks beside them on the Age of Lever page.**
-    No person has read any provider's brand or trademark guidelines; the
-    [provider terms record](research/provider-terms/README.md) lists Anthropic's
-    Trademark Guidelines among the documents not read and names no other
-    provider's. The page names Codex, Grok, Claude and Gemini, each beside a
-    Unicode glyph in a tinted tile (`marketing-page/styles.css`,
-    `.provider-mark`), not a logo file. **Chosen.** The footer and the README
-    say the names belong to their owners and that Leverage is not affiliated
-    with or endorsed by them; names and glyphs stay. **Alternative.** A person
-    reads each provider's guidelines, and the glyphs give way to the names alone
-    or to marks that resemble no provider's, if the guidelines ask.
+21. **The provider names and the marks beside them on the Age of Lever
+    page.** Answered 2026-12-03: "Keep the glyphs". The page names Codex,
+    Grok, Claude and Gemini, each beside a Unicode glyph in a tinted tile
+    (`marketing-page/styles.css`, `.provider-mark`), not a logo file. No
+    person has read any provider's brand or trademark guidelines; the owner
+    kept the glyphs without that reading. The footer and the README say the
+    names belong to their owners and that Leverage is not affiliated with or
+    endorsed by them.
 
 22. **The choices made for the owner in the review fixes of
     2026-11-25.** The agents that fixed the review's findings (see
@@ -2045,17 +2077,18 @@ skeleton's pull request description, as rule AR-004 asks.
     | Startup | Add every missing shipped rule, also to partial workspaces, keep installed rules and switches, run default update in same transition. | One-time special case for the four new rules. |
 
 28. **The open questions of the Imaginarium gallery, after the database
-    catalog.** The gallery reads its catalog from the local API
-    ([#55](https://github.com/yuric/leverage/pull/55)). The owner has not
-    answered the four [open questions](imaginarium/PRD.md#open-questions), which
-    question 18 answered for the build only. Work proceeds with:
+    catalog.** Answered 2026-12-03. The gallery reads its catalog from the
+    local API ([#55](https://github.com/yuric/leverage/pull/55)). The
+    [decided questions](imaginarium/PRD.md#decided-questions) answer question
+    18's four open ones. The code changes are separate pull requests; until
+    they merge, the build keeps the choices it made meanwhile.
 
-    | Choice | Chosen meanwhile | Alternative |
+    | Question | The owner's answer | The build today |
     | --- | --- | --- |
-    | Where agents build | Ordinary per-task work folder. | New folder per task under `~/Leverage/Imaginarium/`, set as work reference when sent. |
-    | Picture prompts, no image tool | Send to Ready not refused; tile and sheet say it needs an agent with an image tool. | Refuse, or hold in Blocked with a Needs you item until one connects. |
-    | Renaming or deleting the project | Server refuses to delete its content; gallery says unavailable if deleted; Done and Cancelled task content can be deleted. | Owner may rename but not delete. |
-    | Specific-details check | Every Send to Ready runs the usual rule checks, at a model-check cost. | Skip on prompts the owner has not edited. |
+    | Where agents build | `~/Leverage/Imaginarium/<task>`: a new folder per task, set as the work reference when sent. | Ordinary per-task work folder. |
+    | Picture prompts, no image tool | "Hold until one connects": the task waits in Blocked with a Needs you item. | Send to Ready not refused; tile and sheet say it needs an agent with an image tool. |
+    | Renaming or deleting the project | "Keep today's (Recommended)". | Server refuses to delete its content; gallery says unavailable if deleted; Done and Cancelled task content can be deleted. |
+    | Specific-details check | "Skip unedited (Recommended)": it does not run on prompts the owner has not edited. | Every Send to Ready runs the usual rule checks, at a model-check cost. |
 
 29. **OpenRouter in the tokens' switch-on.** Answered 2026-12-01: OpenRouter
     counts as its own provider and carries out work through opencode
@@ -2114,7 +2147,14 @@ skeleton's pull request description, as rule AR-004 asks.
       delegate with `escalated`.
     - Q9. Admin v1 retains question 30. Directing agents uses question
       31 after merging the profile image ADR from main.
-    - Q10. All five shipping harnesses lack verified isolation for
+    - Q10. Decided by the owner on 2026-12-03: "Allow best-effort".
+      App-run agents may reply in chat and give recommendations using each
+      tool's own read-only flags, although no harness can prove its file
+      and shell access fully off. The text below is what the build does
+      today; a separate pull request changes the runner, the harness
+      descriptors and FR-131 to match
+      ([Directing PRD](directing/PRD.md#decided-questions)). All five
+      shipping harnesses lack verified isolation for
       mentions. App-run agents take neither mention attempts nor recommendation
       jobs until the maintainer verifies isolation. An app-run agent can reply
       in chat once the maintainer
@@ -2302,7 +2342,7 @@ run is also listed here until the owner has read it.
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
-| The recovery time ceiling | The owner can set it in Rules > Workspace settings. The setting is empty. Handoff stays not called done until the owner sets it. The six scripted cases used a verification bar of 900 seconds. |
+| The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |
 | The eval suite of "Every task needs specific details" | The 24 cases and their labels, the instruction's wording, the bar and the list of supported models (RV-2 to RV-5), all chosen by agents. On the case set of 2026-11-20 no supported model missed the bar: Claude Code, Codex and Antigravity each scored 24 of 24 at their default model. On the current case set, run on 2026-11-24, Codex and Antigravity met the bar, each 24 of 24 as Orchestrator and as General, and Claude Code was not run ([Measurements](#measurements)) |
 | The orchestrator's and the planner's role files | `api/config/role_files/orchestrator.md` and `planner.md`, written in the delegated run (RD-61) |
@@ -2329,35 +2369,46 @@ run is also listed here until the owner has read it.
 | General role and landing prompt | Read the choices in question 15, including the limits for a custom review-pass check, a task given back across providers and the orchestrator offline notice during General work. |
 | App round 2 ([#35](https://github.com/yuric/leverage/pull/35)) | Read the choices in question 17, including the limits on tasks agents add and the two new Needs you items. |
 | Imaginarium gallery ([#36](https://github.com/yuric/leverage/pull/36)) | Accept or change FR-030 to FR-041 and the build's answers to the gallery's open questions (question 18). |
-| The Imaginarium gallery's four open questions ([#55](https://github.com/yuric/leverage/pull/55)) | Answer where agents build, picture prompts with no image tool, renaming or deleting the project, and whether the specific-details check runs on unedited prompts (question 28). The build's answers stand until then. |
-| The providers' terms for people who add a login | Decide whether the Age of Lever page carries a terms note, and whether the PRD's decision that no warning is shown when a Gemini login is added still stands (question 20). |
-| The providers' brand and trademark guidelines | No person has read them. Read them and decide whether the tinted glyphs beside the provider names on the Age of Lever page stay (question 21). |
+| The providers' terms for people who add a login | Decide whether the PRD's decision that no warning is shown when a Gemini login is added still stands (question 20b). The owner answered on 2026-12-03 that the Age of Lever page carries no terms note. |
 | The review fixes of 2026-11-25 ([#45](https://github.com/yuric/leverage/pull/45), merged) | Read the choices in question 22, among them the PRD readings UX-13a, UX-13b, UX-13c, UX-11d, UX-17, DB-55 and DB-57. The most visible: with one General agent and the shipped specific-details rule on, a task that agent adds now ends its check in error instead of being checked by the agent itself. |
 | ADR and decision text written in the review fixes | Consequences added to the accepted [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md) (Dependabot's coverage and the written-out Ruby tag), [ADR 0010](adr/0010-daily-backup-and-restore.md) (the migrate step, the refused later dump, restored events with transaction id 0) and [ADR 0013](adr/0013-eval-suites-for-rules-a-model-judges.md) (what CI binds eval results to), one sentence changed in [ADR 0007](adr/0007-sweep-service-and-database-login-role.md) (where `LEVERAGE_API_DB_PASSWORD` is kept), and the reworded decision UX-5. No decision is superseded. The owner reads and keeps, rewords or rejects them. |
 | The stricter log audit against real data | The review fixes make `leverage:verify_log`, and so `bin/restore`, refuse some groups it passed. Nobody has run it against the owner's database or a kept backup. Run `leverage:verify_log` from these fixes against the live database and the newest backup before they are deployed. |
 | Dependabot's first run | Whether Dependabot reads the Ruby image in `api/Dockerfile` and the PostgreSQL image in `compose.yaml`, and whether `library/ruby` and `postgres` are the names its ignore rules need, is unverified. Check the first `docker` and `docker-compose` runs, and whether the new "Subscription preview tests" check should be required. |
-| Local secrets the server does not list | Decide whether the helper deletes, at start-up, every Keychain item and accounts folder whose id the server does not list, and with what guards. It would delete live secrets if the app were ever pointed at an older or empty database. Until then [DEPLOY.md](DEPLOY.md#where-things-live) says how to delete leftovers by hand. |
-| Eval results and the prompt frame | Decide whether eval results are bound to the rendered check and approval prompt frame (golden prompt files, a Swift test and a `prompt_frame_sha256` in each result). Today a change to the frame in the runner, to the parsers or to a driver's check-mode flags leaves the eval check green, as ADR 0013 and the eval READMEs say; a false "run again" costs a budgeted real-tool run. |
-| A seat with Work on tasks off, or turned off | Decide whether the join call list includes `claim_next_job` for a seat with Work on tasks off (always, or only while it holds a job), whether `permissions.create` reads false for a turned-off seat, and whether a turned-off reviewer may still pass the review it holds. |
-| A General seat that drafted a task's contract | Decide whether it is kept from that task's approval jobs, as it is from the task's `task.before_ready` checks (question 22). A PRD change. |
-| The billing-status sentence in `main`'s history | The tracked files no longer state a provider account's billing status, but the sentence remains in the bodies of commits `6841e0c`, `e5c4609` and `08de97a` on `main` and in old CI logs. Removing it means rewriting the protected `main` and deleting old Actions logs. Decide whether to do that or accept that the history keeps it. |
-| A home-folder path in `main`'s history | `scripts/check_home_paths.py` now keeps tracked files free of a real user's home-folder path, but one remains in `main`'s history. Only a rewrite of the protected `main` removes it. |
-| The email address on commits made on GitHub | Commits on `main` made on GitHub's web pages carry the maintainer's own email address, not a noreply one, until the account's "Keep my email addresses private" setting is on. Turn it on; the commits already made keep the address. |
-| Commits without an agent trailer | Commits an agent wrote without a `Co-Authored-By` trailer (question 19) cannot be amended on the protected `main`; the list in [How the build is run](#how-the-build-is-run) is the record. The documents fix branch's own trailers name two models, and its last agent could not verify which wrote its earlier commits; they were left as written. |
 
 ### Hosted apps: what waits for the owner
 
 This is the one list for Hosted apps; the pull request's description
 points here.
 
+The owner decided these on 2 and 3 December 2026. The code and template
+changes they need are separate pull requests.
+
+- **The budget stop.** At the $800 bar the owner chose "Stop new apps
+  only": new apps and new deploys are refused, and live apps keep
+  serving. The budget stop built today takes every app offline
+  ([Budget stop](../infra/hosted-apps/README.md#budget-stop)) and changes
+  to this in a deploy pull request.
+- **The alerts.** "You can start emailing me at 100 and then email me at
+  every additional $40 after 100 ... until 800." They go to several
+  recipients. The addresses are set at deploy, not recorded here.
+- **The apps domain.** "lets use ageoflever.com for now
+  `<appname>.ageoflever.com`", with no renaming ("Forget about renaming for
+  now") and the service's own hosts still reserved. Recorded in
+  [ADR 0030's amendment of 2026-12-03](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-03-apps-live-under-ageoflevercom-owners-decision).
+- **The spike.** "run the Hosted apps spike in the apps member account".
+  The operator signs in as a "New operator IAM user (Recommended)" of that
+  account.
+- **The abuse address.** `info@ageoflever.com` (item 4).
+- **IAM narrowing.** "Leave it for now."
+
 1. **The PRD and ADR 0030.** [Hosted apps](hosted-apps/PRD.md#proposed-answers)
    and [ADR 0030](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md) were accepted on 2026-12-01 by Claude as the
    owner's delegated judge, open to the owner's override, and folded into
    the main PRD as FR-170 to FR-188; the owner has not read them. Keep or
    override the fifteen answers and the rulings marked "Decided by Claude
-   for the owner, 2026-12-01" (a separate apps domain, the abuse address,
-   names Leverage chooses, the 60-second request cap, Lambda functions
-   over Web Functions), and the gaps the contract step filled (the action
+   for the owner, 2026-12-01" (names Leverage chooses, the 60-second
+   request cap, Lambda functions over Web Functions; the owner has since
+   decided the apps domain and the abuse address, items 4 and 5), and the gaps the contract step filled (the action
    kind `deploy`, the step kind `deploy`, the helper request kinds
    `deploy_app`, `set_share` and `remove_app`, the owner commands Retry
    snapshot, Retry build, Set app share and Remove app, the helper's
@@ -2383,23 +2434,26 @@ points here.
    "Hosted account ID" term); a signed random nonce on each identity
    header, kept in a nonce cache; and the abuse address shown on the
    account service's gate refusal page.
-4. **The abuse email address.** Supply it. Until then the published
-   marketing pages leave out the abuse sentence, and the account
+4. **The abuse email address.** The owner chose `info@ageoflever.com` on
+   2026-12-03. Until it is published, the marketing pages leave out the
+   abuse sentence, and the account
    service's gate refusal page shows it only when `HOSTING_ABUSE_ADDRESS`
-   is set (`accounts/app/views/hosting_gates/refused.html.erb`). The
+   is set; set it to that address at deploy (`accounts/app/views/hosting_gates/refused.html.erb`). The
    hosting service's own pages need it as the service stack's
    `AbuseAddress` at deploy
    ([provisioning step 11](../infra/hosted-apps/README.md#provisioning-order)).
-5. **The apps domain.** Choose its name and buy it; it is then submitted
-   to the Public Suffix List (ADR 0030, Domain).
+5. **The apps domain.** Decided on 2026-12-03: `ageoflever.com`, apps at
+   `<name>.ageoflever.com`; nothing is bought and nothing is submitted to
+   the Public Suffix List. What waits is the DNS and certificate for
+   `*.ageoflever.com` beside the records already there, at deploy.
 6. **The cost bar.** Confirm or change the bar for a month with 10 apps in
    use (about $55 to $65 against $50).
-7. **Where the spike runs.** The PRD puts it in a sandbox account of a
-   sandbox organization. The shared account now manages Leverage's
-   organization and an account belongs to one organization only, so a
-   sandbox organization needs a management account of its own. Choose
-   that, or another place for the spike. The maintainer then runs it.
-8. **The AWS sign-in.** The spike and the deploy wait for it, and the
+7. **Where the spike runs.** Decided on 2026-12-03: in the apps member
+   account, with a new operator IAM user (the Hosted apps list above).
+   What waits is creating that account and user; the maintainer then runs
+   the spike.
+8. **The AWS sign-in.** The new operator IAM user of the apps account. The
+   spike and the deploy wait for it, and the
    deploy also waits for the spike's measurements that the
    [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy)
    leave unverified.

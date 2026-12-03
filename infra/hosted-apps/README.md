@@ -79,12 +79,13 @@ fixed, so the roles stack can name them before they exist.
    `ControlConcurrency` (10); the other hosting functions share what is
    left unreserved. The service stack cannot be made until the quota
    leaves room for both reservations and the 100 unreserved.
-5. Buy the apps domain, a domain for apps alone, and make its public
-   hosted zone in the apps account. Request a DNS-validated ACM
-   certificate for `*.<apps domain>` in us-east-1 and validate it in that
-   zone. Submit the domain to the
-   [Public Suffix List](https://github.com/publicsuffix/list/wiki/Guidelines)
-   with the `_psl` TXT record its guidelines ask for (HA-14).
+5. The apps domain is `ageoflever.com`, by the owner's decision of
+   2026-12-03: apps live at `<name>.ageoflever.com`, and no domain is
+   bought or submitted to the Public Suffix List ([ADR 0030's second
+   amendment][amendment-domain]). Request a DNS-validated ACM certificate
+   for `*.ageoflever.com` in us-east-1. Where its hosted zone and the
+   records already in that domain are managed is not decided here: settle
+   it before this step, so that no existing record is overwritten.
 6. Have the IAM administrator deploy the roles stack with
    `ReceiptKeyArns` empty.
 7. Deploy the network stack with `ClusterNames` at its placeholder, then
@@ -287,6 +288,17 @@ Both find the receipt keys through the receipt key stacks' exports,
 
 ## Budget stop
 
+The owner decided on 2026-12-03 that at the $800 bar the stop is "Stop new
+apps only": the hosting service refuses new apps and new deploys, and live
+apps keep serving. The stop described below is what is built today; it
+takes every app offline and changes to that in a later pull request.
+
+The owner also decided on 2026-12-03 how the alerts go: "You can start
+emailing me at 100 and then email me at every additional $40 after 100 ...
+until 800." They go to several recipients. Today's budget emails at 50, 80
+and 100 percent of the budget; the alert steps in dollars change in the same
+later pull request, which sets the recipients at deploy.
+
 At all of the month's budget spent, the budget `leverage-hosting-monthly`
 publishes to the service stack's topic `leverage-hosting-budget-stop`, as
 well as emailing. Its function `leverage-hosting-budget-stop`:
@@ -323,12 +335,10 @@ CloudFormation does not see the change the stop made.
 
 ## The spike, as an operator checklist
 
-The spike of the [PRD](../../docs/hosted-apps/PRD.md#the-spike) runs in a
-sandbox account of a sandbox organization, never in the apps account. An
-account belongs to one organization only, and the shared account now
-manages this one, so a sandbox organization needs a management account of
-its own; where the spike runs waits for the owner
-([Waiting for the owner](../../docs/IMPLEMENTATION.md#waiting-for-the-owner)).
+The spike of the [PRD](../../docs/hosted-apps/PRD.md#the-spike) runs in
+the apps member account, as the owner decided on 2026-12-03, where the
+organization policies already bind it; never in the account service's
+account. The operator signs in as a new IAM user of the apps account.
 The bar is a wake under 30 seconds in 5 of 5 cold wakes and in the wake
 after more than 24 hours paused, with every wall and guard holding;
 otherwise the runtime is reconsidered.
@@ -499,3 +509,4 @@ it.
   guards, then close it from the management account.
 
 [amendment]: ../../docs/adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision
+[amendment-domain]: ../../docs/adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-03-apps-live-under-ageoflevercom-owners-decision

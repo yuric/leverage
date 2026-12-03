@@ -9,6 +9,10 @@ Amended on 2026-12-02 by the owner's own decision: the Organization is
 created in the shared account, which becomes its management account. See
 [the amendment][amendment].
 
+Amended on 2026-12-03 by the owner's decision: apps live under
+`ageoflever.com`, with no separate apps domain and no Public Suffix List
+entry. See [the second amendment][amendment-domain].
+
 ## Context
 
 [Hosted apps](../hosted-apps/PRD.md) put an app an agent built on
@@ -44,6 +48,10 @@ VPC endpoints except by the infrastructure role, and the guards of
 [Receipts](#receipts).
 
 ### Domain
+
+Reversed on 2026-12-03 by the owner: apps live at `<name>.ageoflever.com`
+([the amendment][amendment-domain]). The reasoning below is kept as the
+record of what the decision gives up.
 
 Apps live at `<name>.<apps domain>`, a domain bought for apps alone and
 submitted to the Public Suffix List, not under `ageoflever.com` (decided by
@@ -463,6 +471,35 @@ administrator there, as
 [the operator guide](../../infra/hosted-apps/README.md#provisioning-order)
 says.
 
+## Amendment, 2026-12-03: apps live under ageoflever.com (owner's decision)
+
+On 3 December 2026 the owner, asked where apps should live, decided: "lets
+use ageoflever.com for now `<appname>.ageoflever.com`". Apps live at
+`<name>.ageoflever.com`. This reverses [Domain](#domain), which chose a
+domain bought for apps alone and submitted to the Public Suffix List, and
+it drops the step that bought the domain and the submission. The owner also
+dropped renaming an app ("Forget about renaming for now"); Leverage still
+chooses each name (HA-26), and the service's own hosts stay reserved.
+
+The owner accepted, "for now", what Domain's four reasons guarded against:
+
+- An app can set cookies for `.ageoflever.com` that every visitor sends to
+  `accounts.ageoflever.com`, which can make sign-in fail until they clear
+  them. The accounts session cookie is a `__Host-` cookie, so it cannot be
+  overwritten, but it can be crowded out.
+- Apps can set cookies that other apps receive, until a separate domain
+  with a list entry replaces this choice. The gate's `__Host-` cookie stays
+  safe from that, and the router still strips it both ways.
+- A harmful shared app can put the domain that the account service and the
+  site use on browser safe-browsing lists.
+- An app is same-site with the account service, so browsers send the
+  account service's cookies on requests an app's page starts, leaving the
+  account service to its own CSRF checks.
+
+How the wildcard record and certificate for `ageoflever.com` sit beside the
+records already in that domain is settled when the stacks are deployed.
+
+[amendment-domain]: #amendment-2026-12-03-apps-live-under-ageoflevercom-owners-decision
 [amendment]: #amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision
 [orgs-mgmt]: https://docs.aws.amazon.com/organizations/latest/userguide/orgs_best-practices_mgmt-acct.html
 [psl]: https://github.com/publicsuffix/list/wiki/Guidelines

@@ -136,7 +136,7 @@ orchestrated run, awaiting the owner":
 
 Still the owner's, not decided here:
 
-- The four Imaginarium open questions ([docs/imaginarium/PRD.md](../imaginarium/PRD.md#open-questions)).
+- The four Imaginarium open questions ([docs/imaginarium/PRD.md](../imaginarium/PRD.md#decided-questions)).
 - The operator's legal name and the private support contact for the Privacy
   and Terms pages. Task B3 drafts both pages with marked placeholders.
 - The recovery time ceiling (Rules > Workspace settings).

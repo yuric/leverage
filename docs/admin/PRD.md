@@ -164,6 +164,11 @@ changes prorate as FR-014 does; Delete is refused while Stripe bills
 an admin's email change stays verified (AD-10); images use Active Storage on
 S3 (AD-9); and `/admin` asks for the password at sign-in only.
 
+## Source
+
+Decided by the owner on 2026-12-03: "Keep it public". The admin page's source
+stays in this public repository with the rest of the account service.
+
 ## Open questions
 
 1. **Privacy notice.** Admins can open private apps (AD-7); the Privacy page
