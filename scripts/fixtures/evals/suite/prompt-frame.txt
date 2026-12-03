@@ -1,0 +1,5 @@
+LEVERAGE CHECK
+
+{{ROLE_FILE_OR_JOB_RULES}}
+
+A made-up frame for the scorer's self-test: {{INSTRUCTION}} {{TITLE}}

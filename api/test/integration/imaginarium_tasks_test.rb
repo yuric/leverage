@@ -96,6 +96,41 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     assert_predicate check.fetch("reason"), :present?
   end
 
+  # FR-038, the owner's answer of 2026-12-03: catalog prompts are written to
+  # pass "Every task needs specific details", so the rule does not judge a
+  # prompt the owner has not edited. Make it yours fill-ins are not edits.
+  test "FR-038: an unedited gallery prompt goes to Ready without the specific-details check" do
+    @scenario.with_shipped_rules
+    unedited = catalog_prompt("look" => "a chalkboard", "extras" => "a dark mode")
+    task_id = add(source.merge(unedited.slice("title", "details")))
+    complete(task_id, unedited)
+
+    assert_equal "completed", response.parsed_body.fetch("outcome")
+    assert_equal "ready", Task.find(task_id).state
+    assert_equal "not_applicable", RuleCheck.find_by!(task_id: task_id, rule_id: specific_details.id).result
+    assert_empty Job.where(workspace_id: @scenario.workspace_id, kind: "rule_check")
+    assert_empty Leverage::Replay.diff(@scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(@scenario.workspace_id)
+  end
+
+  test "FR-038: an edited gallery prompt, title or check, or a blank fill-in, waits for the specific-details check" do
+    @scenario.with_shipped_rules
+    prompt = catalog_prompt
+    edits = [ prompt.merge("details" => "#{prompt.fetch("details")}\n\nMake it purple."),
+              prompt.merge("title" => "My to-do"),
+              prompt.merge("criteria" => [ { "text" => "It works.", "kind" => "build" }, checks.last ]),
+              catalog_prompt("look" => " ") ]
+    edits.each do |edited|
+      task_id = add(source.merge(edited.slice("title", "details")))
+      complete(task_id, edited)
+
+      assert_equal "pending", response.parsed_body.fetch("outcome"), edited.inspect
+      assert_equal "backlog", Task.find(task_id).state
+      assert_nil RuleCheck.find_by!(task_id: task_id, rule_id: specific_details.id).result
+    end
+    assert_equal edits.size, Job.where(workspace_id: @scenario.workspace_id, kind: "rule_check").count
+  end
+
   test "a workspace whose Imaginarium project lost its content before deletion was refused gets no gallery task" do
     Project.where(id: @project_id).update_all(name: nil, goal: nil, content_deleted_at: @scenario.database_now)
 
@@ -136,11 +171,24 @@ class ImaginariumTasksTest < ActionDispatch::IntegrationTest
     response.parsed_body.fetch("result").fetch("task_id")
   end
 
-  def complete(task_id)
+  def specific_details = Rule.find_by!(workspace_id: @scenario.workspace_id, key: "specific_details")
+
+  # The catalog's pocket-to-do title, its prompt with the given fill-ins
+  # (the defaults otherwise) and its Done when checks, as the gallery sends
+  # them.
+  def catalog_prompt(fills = {})
+    entry = ImaginariumCatalog.find(1).document.fetch("entries").find { |candidate| candidate["id"] == "pocket-to-do" }
+    values = entry.fetch("fills").to_h { |fill| [ fill.fetch("key"), fill.fetch("default") ] }.merge(fills)
+    { "title" => entry.fetch("title"),
+      "details" => entry.fetch("prompt").gsub(/\{(\w+)\}/) { values.fetch(Regexp.last_match(1)) },
+      "criteria" => entry.fetch("done_when").map { |text| { "text" => text, "kind" => "build" } } + [ checks.last ] }
+  end
+
+  def complete(task_id, edited = {})
     contract = source.slice("title", "details").merge("criteria" => checks, "actions" => [],
-      "minimum_strength_rank" => nil, "budget_cap" => nil, "work_reference" => nil)
+      "minimum_strength_rank" => nil, "budget_cap" => nil, "work_reference" => nil).merge(edited)
     call("complete_contract", token: @token, key: new_key, ids: { "id" => task_id }, body: contract)
-    assert_response :ok
+    assert_includes [ 200, 202 ], response.status, response.body
     assert_response_matches_contract
   end
 end
