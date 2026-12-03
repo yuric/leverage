@@ -72,12 +72,50 @@ inspection. To reclaim that disk, set `LIMA_HOME` to its `lima` folder
 and run `limactl delete workspace`. Delete the remaining private rehearsal
 directory when finished with the dump.
 
+## Rehearse a populated Docker cutover
+
+On a development Mac with Docker, keep the exact same tagged ARM64 API
+image in the local engine and add `--migration` before the six arguments
+above:
+
+```bash
+scripts/runtime-prototype/workspace-vz.sh --migration \
+  /path/to/ubuntu-24.04-minimal-cloudimg-arm64.img \
+  /path/to/postgres.tar "$postgres_sha256" \
+  /path/to/api.tar "$api_sha256" docker.io/library/leverage-api:workspace-probe
+```
+
+The script starts a disposable Compose project with a fresh volume,
+separate backup folder and random loopback endpoint. It creates a local
+owner and task through the API. It then stops all source writers, verifies
+and backs up the source, and removes its containers while retaining the
+volume. The first restore uses a valid archive made from a separate
+scratch database marked with a future schema migration. The stock restore
+must reject it and leave neither the intended target database nor a
+staging database. Only then does the source reopen and accept another
+task.
+
+After a second source freeze, the stock restore loads the current dump in
+the same fresh VZ database service, with the API, sweep and backup stopped.
+The script checks the final source event count, high-water mark and
+history hash, the workspace and owner identity hashes, and independent
+event replay before starting the target API. The same local owner session
+then reads both task IDs. The synthetic Compose project and volume are
+removed at cleanup. The private archives and stopped guest are retained
+for inspection and use the cleanup instructions above. If an unexpected
+error ends the rehearsal, the stopped synthetic source volume is retained
+for diagnosis.
+
+This is a same-schema development rehearsal. The only source startup path
+is the script's private Compose project. The test does not fence an older
+installed app or perform reverse restore after target writes.
+
 ## Scope
 
 The app, release image, approval protocol and shipped startup remain
 unchanged. This check does not test the hosted session, release permit,
-offline unlock, migration from Docker, reverse restore or the separate
-live-app builder. A customer-ready runtime still needs packaged, signed guest
+offline unlock, public migration from Docker, reverse restore or the
+separate live-app builder. A customer-ready runtime still needs packaged, signed guest
 supervision, a durable data disk, external backups and an authenticated
 loopback route, with the existing release gates on supported Macs.
 

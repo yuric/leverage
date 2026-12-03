@@ -227,11 +227,13 @@ rule of a token provider, and every opencode reply file, is `invented`
 - **Docker-free Mac runtime** is a separate milestone from beta onboarding.
   The [beta setup brief](beta-setup/PRD.md#verification-and-delivery-order)
   records the owner's decision that developers and CI may use Docker to
-  prepare release artifacts. [Draft #177](https://github.com/yuric/leverage/pull/177)
+  prepare release artifacts. [#177](https://github.com/yuric/leverage/pull/177)
   rehearses Task board persistence, sweep and backup with development
-  sign-in. A one-off manual rehearsal restored its exported dump in a fresh guest and audited
-  the original 16 events. Public packaging, migration and live-app
-  approval rehearsals remain open.
+  sign-in. A manual rehearsal restored its exported dump in a fresh guest
+  and audited the original 16 events. The [same-schema migration rehearsal](../scripts/runtime-prototype/README.md#rehearse-a-populated-docker-cutover)
+  also moves a synthetic Docker workspace to a fresh VZ guest, with a
+  schema-rejected restore and rollback to the original synthetic volume.
+  Public packaging, cutover and live-app approval rehearsals remain open.
 
 As GitHub showed on 2026-12-02:
 

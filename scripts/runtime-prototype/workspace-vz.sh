@@ -3,8 +3,13 @@
 set -euo pipefail
 umask 077
 
+mode=restart
+if [[ "${1:-}" == --migration ]]; then
+  mode=migration
+  shift
+fi
 if [[ "$#" != 6 ]]; then
-  printf 'Usage: %s BASE_IMAGE PG_TAR PG_SHA256 API_TAR API_SHA256 API_REF\n' "$0" >&2
+  printf 'Usage: %s [--migration] BASE_IMAGE PG_TAR PG_SHA256 API_TAR API_SHA256 API_REF\n' "$0" >&2
   exit 2
 fi
 base_image=$1
@@ -67,6 +72,10 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+if [[ "$mode" == migration ]]; then
+  script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+  source "$script_dir/workspace-migration.sh"
+fi
 
 python3 -I - "$base_image" "$base_checksum" > "$run_dir/guest.yaml" <<'PY'
 import json
@@ -155,6 +164,7 @@ set -euo pipefail
 state=/var/lib/leverage-workspace-probe
 pg=$1
 api=$2
+phase=${3:-all}
 ctr=(/usr/bin/ctr -n workspace)
 unit() {
   local service=$1
@@ -165,21 +175,24 @@ unit() {
 nft list table inet leverage_workspace >/dev/null
 # ctr --rm cannot reap metadata after power loss. In this dedicated namespace,
 # recover only stopped service records and never touch the bind-mounted data.
-tasks=$("${ctr[@]}" tasks list -q)
-[[ -z "$tasks" ]]
-containers=$("${ctr[@]}" containers list -q)
-if [[ "$3" != forced && -n "$containers" ]]; then exit 1; fi
-for service in backup sweep api db; do
-  if grep -Fxq "$service" <<< "$containers"; then
-    "${ctr[@]}" containers rm "$service"
-  fi
-done
-unit db --env-file "$state/db.env" --mount "type=bind,src=$state/db,dst=/var/lib/postgresql/data,options=rbind:rw" "$pg" db docker-entrypoint.sh postgres -c listen_addresses=127.0.0.1
-for i in $(seq 1 120); do
-  if timeout 1 bash -c 'true </dev/tcp/127.0.0.1/5432' 2>/dev/null; then break; fi
-  sleep .25
-done
-timeout 1 bash -c 'true </dev/tcp/127.0.0.1/5432'
+if [[ "$phase" != api ]]; then
+  tasks=$("${ctr[@]}" tasks list -q)
+  [[ -z "$tasks" ]]
+  containers=$("${ctr[@]}" containers list -q)
+  if [[ "$phase" != forced && -n "$containers" ]]; then exit 1; fi
+  for service in backup sweep api db; do
+    if grep -Fxq "$service" <<< "$containers"; then
+      "${ctr[@]}" containers rm "$service"
+    fi
+  done
+  unit db --env-file "$state/db.env" --mount "type=bind,src=$state/db,dst=/var/lib/postgresql/data,options=rbind:rw" "$pg" db docker-entrypoint.sh postgres -c listen_addresses=127.0.0.1
+  for i in $(seq 1 120); do
+    if timeout 1 bash -c 'true </dev/tcp/127.0.0.1/5432' 2>/dev/null; then break; fi
+    sleep .25
+  done
+  timeout 1 bash -c 'true </dev/tcp/127.0.0.1/5432'
+fi
+if [[ "$phase" == db ]]; then exit 0; fi
 unit api --env PGAPPNAME=leverage-probe-api --env-file "$state/api.env" "$api" api
 for i in $(seq 1 120); do
   if curl -fsS --max-time 1 http://127.0.0.1:3000/up >/dev/null 2>&1; then break; fi
@@ -187,6 +200,7 @@ for i in $(seq 1 120); do
 done
 curl -fsS --max-time 2 http://127.0.0.1:3000/v1/health
 printf '\n'
+if [[ "$phase" == api ]]; then exit 0; fi
 unit sweep --env PGAPPNAME=leverage-probe-sweep --env-file "$state/api.env" "$api" sweep /rails/bin/docker-entrypoint bin/sweep
 unit backup --env-file "$state/backup.env" --mount "type=bind,src=$state/dumps,dst=/backups,options=rbind:rw" "$api" backup /rails/bin/docker-entrypoint bin/backup
 
@@ -218,14 +232,18 @@ def call(path, token=None, body=None):
         return json.load(response)
 
 receipt = root / "private-session.json"
-crash_task = root / "private-crash-task"
-crash_title = "Docker-free workspace acknowledged before forced stop"
-if sys.argv[2:] == ["acknowledge"]:
+second_task = root / "private-second-task.json"
+if len(sys.argv) == 3:
+    title_by_action = {
+        "acknowledge": "Docker-free workspace acknowledged before forced stop",
+        "rollback": "Docker-free workspace acknowledged after source rollback",
+    }
+    second_title = title_by_action[sys.argv[2]]
     token = json.loads(receipt.read_text())["token"]
-    result = call("/v1/owner/tasks", token, body={"title": crash_title, "state": "ideas"})
+    result = call("/v1/owner/tasks", token, body={"title": second_title, "state": "ideas"})
     assert result["outcome"] == "completed"
-    crash_task.write_text(result["result"]["task_id"])
-    print("The API acknowledged a new task immediately before the forced stop.")
+    second_task.write_text(json.dumps([result["result"]["task_id"], second_title]))
+    print(f"The API acknowledged the second task ({sys.argv[2]}).")
     sys.exit(0)
 
 assert call("/v1/health")["status"] == "ok"
@@ -245,8 +263,8 @@ else:
 assert call("/v1/owner/setup")["owner_exists"]
 board = json.dumps(call("/v1/owner/board", token))
 tasks = [(task_id, title)]
-if crash_task.exists():
-    tasks.append((crash_task.read_text(), crash_title))
+if second_task.exists():
+    tasks.append(json.loads(second_task.read_text()))
 for identifier, expected_title in tasks:
     assert identifier in board, "task absent from board"
     page = call("/v1/owner/tasks/" + identifier, token)
@@ -328,6 +346,11 @@ GUEST
 verify_services() {
   guest sudo bash -s -- "$api_image" "$1" < "$run_dir/check-services.sh"
 }
+
+if [[ "$mode" == migration ]]; then
+  rehearse_migration
+  exit
+fi
 
 start_services initial
 python3 -I "$run_dir/journey.py" "$run_dir"
