@@ -1,0 +1,125 @@
+require "test_helper"
+require_relative "../support/admin_browser"
+require_relative "../support/hosting_stub"
+
+# The users list's live apps: one count call per page (AD-4), and Apps,
+# which opens the account's apps under its row (AD-6).
+class AdminUsersAppsTest < ActionDispatch::IntegrationTest
+  include AdminBrowser
+  include HostingStub
+
+  COUNTS = "/admin/v1/app-counts".freeze
+  APP_ID = "k7q2m4x6a3bd".freeze
+  HOST = "pocket-to-do-7k2q.apps.example".freeze
+
+  setup do
+    @admin = account("operator@example.test", role: "admin")
+    @owner = account("owner@example.test", first_name: "Ada", last_name: "Lane")
+    sign_in(@admin)
+  end
+
+  def count_cell(user)
+    row = css_select("tbody tr").find { |tr| tr.text.include?(user.email_address) }
+    row.at_css("td.live-apps").text.strip
+  end
+
+  test "a full page asks for the counts of its own rows in one call" do
+    40.times { |i| account("test#{i}@example.test") }
+    stub_admin(:post, COUNTS, { live_apps: {} })
+    get "/admin/users"
+    assert_response :success
+    page_ids = User.order(created_at: :desc, id: :desc).limit(40).pluck(:id)
+    assert_admin_called(:post, COUNTS, times: 1) do |request|
+      JSON.parse(request.body) == { "account_ids" => page_ids }
+    end
+    assert_requested(:any, /#{Regexp.escape(HostingStub::ADMIN_URL)}/, times: 1)
+    assert_select "th", text: "Live apps"
+  end
+
+  test "each row shows its account's count, and a dash for one the answer leaves out" do
+    stub_admin(:post, COUNTS, { live_apps: { @owner.id => 3, @admin.id => 0 } })
+    other = account("other@example.test")
+    get "/admin/users"
+    assert_response :success
+    assert_equal "3", count_cell(@owner)
+    assert_equal "0", count_cell(@admin)
+    assert_equal "—", count_cell(other)
+  end
+
+  test "without the hosting service the list renders with dashes and asks nothing" do
+    ENV.delete("HOSTING_ADMIN_URL")
+    get "/admin/users"
+    assert_response :success
+    assert_equal "—", count_cell(@owner)
+    assert_not_requested(:any, /lambda-url/)
+  end
+
+  test "when the hosting service does not answer the list still renders with dashes" do
+    stub_request(:post, "#{HostingStub::ADMIN_URL}#{COUNTS}").to_timeout
+    get "/admin/users"
+    assert_response :success
+    assert_equal "—", count_cell(@owner)
+
+    WebMock.reset!
+    stub_admin(:post, COUNTS, { error: { code: "internal" } }, status: 500)
+    get "/admin/users"
+    assert_response :success
+    assert_equal "—", count_cell(@owner)
+
+    WebMock.reset!
+    stub_admin(:post, COUNTS, { live_apps: { @owner.id => "many" } })
+    get "/admin/users"
+    assert_response :success
+    assert_equal "—", count_cell(@owner)
+  end
+
+  test "an empty search result asks for no counts" do
+    get "/admin/users", params: { q: "nobody-matches" }
+    assert_response :success
+    assert_not_requested(:any, /lambda-url/)
+  end
+
+  test "Apps on a row points at the account's apps, which load on their own" do
+    stub_admin(:post, COUNTS, { live_apps: { @owner.id => 1 } })
+    get "/admin/users"
+    assert_select "a[href=?][data-apps-url=?]", "/admin/users/#{@owner.id}#apps", "/admin/users/#{@owner.id}/apps", text: "Apps"
+  end
+
+  test "the row's apps are the profile's apps, without the page around them" do
+    stub_admin(:get, "/admin/v1/accounts/#{@owner.id}/apps",
+      { account_id: @owner.id, account_state: "active",
+        apps: [{ app_id: APP_ID, name: "pocket-to-do-7k2q", address: "https://#{HOST}", state: "live", shared: false,
+                 admin_private: false, awake: true, views_7d: 12, last_visit_at: "2026-12-01T09:00:00.000Z",
+                 deployed_at: "2026-11-30T10:00:00.000Z" }] })
+    get "/admin/users/#{@owner.id}/apps"
+    assert_response :success
+    assert_no_match(/<html/, response.body)
+    assert_select "section#apps-#{@owner.id}"
+    assert_select "td", text: "pocket-to-do-7k2q"
+    assert_select "td", text: "Awake"
+    assert_select "a[href=?]", "/admin/apps/#{APP_ID}", text: "Details"
+    assert_select "a[href=?]", "https://#{HOST}", text: "Open"
+    assert_admin_called(:get, "/admin/v1/accounts/#{@owner.id}/apps")
+  end
+
+  test "the row's apps say when they could not be read" do
+    stub_request(:get, "#{HostingStub::ADMIN_URL}/admin/v1/accounts/#{@owner.id}/apps").to_timeout
+    get "/admin/users/#{@owner.id}/apps"
+    assert_response :success
+    assert_select "[role=status]", text: "The apps couldn’t be read. Reload to try again."
+  end
+
+  test "the row's apps are for admins only" do
+    sign_in(@owner)
+    get "/admin/users/#{@owner.id}/apps"
+    assert_response :forbidden
+    assert_not_requested(:any, /lambda-url/)
+  end
+
+  # The admin page fetches a row's apps from its own origin, and nowhere else.
+  test "the admin page may fetch from its own origin" do
+    stub_admin(:post, COUNTS, { live_apps: {} })
+    get "/admin/users"
+    assert_includes response.headers["Content-Security-Policy"].split("; "), "connect-src 'self'"
+  end
+end

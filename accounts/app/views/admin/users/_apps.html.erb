@@ -1,5 +1,6 @@
-<section class="admin-panel" id="apps" aria-labelledby="apps-title">
-  <h2 id="apps-title">Apps</h2>
+<% section_id = local_assigns.fetch(:section_id, "apps") %>
+<section class="admin-panel" id="<%= section_id %>" aria-labelledby="<%= section_id %>-title">
+  <h2 id="<%= section_id %>-title">Apps</h2>
   <% if apps.nil? %>
     <p role="status">Hosted apps are not set up on this service.</p>
   <% elsif apps == :unavailable %>
