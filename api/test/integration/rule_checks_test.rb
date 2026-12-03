@@ -52,6 +52,17 @@ class RuleChecksHttpTest < ActionDispatch::IntegrationTest
     response.parsed_body
   end
 
+  # The workspace lock's clock set to at for the block: the time of every
+  # command the block sends (WorkspaceLock.clock).
+  def with_workspace_clock(at)
+    lock = Leverage::WorkspaceLock
+    original = lock.method(:clock)
+    lock.define_singleton_method(:clock) { at }
+    yield
+  ensure
+    lock.define_singleton_method(:clock, original)
+  end
+
   def get_task(task)
     call("get_task", token: owner, ids: { "id" => task.id })
     assert_response :ok
@@ -129,25 +140,38 @@ class RuleChecksHttpTest < ActionDispatch::IntegrationTest
     setup = @scenario.workspace.reload.last_seq
     turn_off("specific_details")
 
-    owner_post("complete_contract", ids: { "id" => task.id }, body: NO_BUILD)
+    first = owner_post("complete_contract", ids: { "id" => task.id }, body: NO_BUILD)
+    assert_equal "completed", first.fetch("outcome"), "the failed gate saves the contract and holds the task"
     assert_equal "backlog", task.reload.state
     check = RuleCheck.find_by!(task_id: task.id, rule_id: rule("acceptance_criteria").id)
     assert_equal "failed", check.result
-    # The check is made an hour before the override, so a "when" read
-    # from the check's own time cannot pass for the override's.
-    made = check.created_at - 1.hour
-    check.update_columns(created_at: made)
+    open_holds = -> { Hold.where(workspace_id: @scenario.workspace_id, task_id: task.id, closed_at: nil).pluck(:reason) }
+    assert_equal [ "contract_incomplete" ], open_holds.call
 
+    # The same body again, with a fresh key and no override: the task stays
+    # in Backlog on the same failed check, with the hold open again.
+    retried = owner_post("complete_contract", ids: { "id" => task.id }, body: NO_BUILD)
+    assert_equal "completed", retried.fetch("outcome")
+    assert_equal "backlog", task.reload.state
+    assert_equal [ "contract_incomplete" ], open_holds.call
+    assert_equal [ [ check.id, "failed", nil ] ],
+      RuleCheck.where(task_id: task.id, rule_id: check.rule_id).pluck(:id, :result, :overridden_at)
+
+    # The override runs at a known instant an hour after the check
+    # finished, so its "when" cannot be read from any earlier time.
+    finished = Event.where(workspace_id: @scenario.workspace_id, type: "check.finished", subject_id: check.id).order(:seq).last!
+    instant = finished.at + 1.hour
     reason = "The reviewer's criterion is enough for this made-up task."
-    assert_equal "completed", owner_post("override_check", ids: { "id" => check.id }, body: { "reason" => reason }).fetch("outcome")
+    with_workspace_clock(instant) do
+      assert_equal "completed", owner_post("override_check", ids: { "id" => check.id }, body: { "reason" => reason }).fetch("outcome")
+    end
     event = Event.where(workspace_id: @scenario.workspace_id, type: "check.overridden", subject_id: check.id).sole
-    assert_equal [ "owner", @scenario.owner.id ], [ event.actor_kind, event.actor_id ]
-    assert_operator event.at - made, :>=, 3600
+    assert_equal [ "owner", @scenario.owner.id, instant ], [ event.actor_kind, event.actor_id, event.at ]
     check.reload
-    assert_equal [ @scenario.owner.id, reason, event.at ], [ check.overridden_by_user_id, check.override_reason, check.overridden_at ]
+    assert_equal [ @scenario.owner.id, reason, instant ], [ check.overridden_by_user_id, check.override_reason, check.overridden_at ]
     overridden = get_task(task).fetch("rule_checks").find { |row| row.fetch("id") == check.id }
-    assert_equal [ @scenario.owner.id, reason ], overridden.values_at("overridden_by_user_id", "override_reason")
-    assert_equal event.at, Time.iso8601(overridden.fetch("overridden_at"))
+    assert_equal [ @scenario.owner.id, reason, instant ],
+      [ *overridden.values_at("overridden_by_user_id", "override_reason"), Time.iso8601(overridden.fetch("overridden_at")) ]
     assert_equal "backlog", task.reload.state, "the override itself moves nothing"
 
     assert_equal "completed", owner_post("complete_contract", ids: { "id" => task.id }, body: NO_BUILD).fetch("outcome")
