@@ -19,6 +19,8 @@ private final class StayOpen: NSObject, NSApplicationDelegate {
 final class HostedViewProbe {
     struct Line {
         let text: String
+        /// The line's box, in window coordinates.
+        let frame: NSRect
         /// Where the text is, in window coordinates (the origin at the lower left).
         let center: NSPoint
     }
@@ -88,6 +90,29 @@ final class HostedViewProbe {
         settle()
     }
 
+    /// Every view of a type in the hosted view.
+    func views<View: NSView>(ofType type: View.Type) -> [View] {
+        var found: [View] = []
+        func walk(_ view: NSView) {
+            if let match = view as? View { found.append(match) }
+            view.subviews.forEach(walk)
+        }
+        walk(host)
+        return found
+    }
+
+    /// What the hosted view draws, as the bytes of an image, to compare one drawing with another.
+    func picture() throws -> Data {
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = host.bounds.size
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        return try #require(bitmap.representation(using: .png, properties: [:]))
+    }
+
     /// The text on screen, line by line, from text recognition.
     func lines() throws -> [Line] {
         host.layoutSubtreeIfNeeded()
@@ -103,7 +128,12 @@ final class HostedViewProbe {
         return (request.results ?? []).compactMap { observation in
             guard let text = observation.topCandidates(1).first?.string else { return nil }
             let box = observation.boundingBox
-            return Line(text: text, center: NSPoint(x: box.midX * size.width, y: box.midY * size.height))
+            return Line(
+                text: text,
+                frame: NSRect(
+                    x: box.minX * size.width, y: box.minY * size.height, width: box.width * size.width,
+                    height: box.height * size.height),
+                center: NSPoint(x: box.midX * size.width, y: box.midY * size.height))
         }
     }
 
@@ -116,14 +146,14 @@ final class HostedViewProbe {
 
     /// A press and a release at `point`, in window coordinates. A switch tracks the mouse in a loop of
     /// its own, so it is pressed with `controls(named:)` and `performClick` instead.
-    func click(at point: NSPoint) throws {
+    func click(at point: NSPoint, settling seconds: TimeInterval = 0.15) throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try #require(NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
             window.sendEvent(event)
         }
-        settle(0.15)
+        settle(seconds)
     }
 
     /// Clicks the first line that contains `label`, ignoring case.

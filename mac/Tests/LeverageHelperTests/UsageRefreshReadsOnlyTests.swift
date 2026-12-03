@@ -63,15 +63,22 @@ struct UsageRefreshReadsOnlyTests {
 
         var timings = fastTimings
         timings.readLimit = Patience.scaled(.seconds(45))
-        let read = UsageRead(
+        var read = UsageRead(
             api: rig.api, settings: rig.settings, timings: timings, http: ProviderHTTP(), vault: MemoryTokenVault(),
             log: quietLog, testedVersions: { $0 == .codex ? ["0.169.0"] : [] })
+        // The read happens on 15 January 2026: after both credits were granted and before either expires.
+        let frozen = Date(timeIntervalSince1970: 1_768_435_200)
+        read.now = { frozen }
         let result = await read.run(loginRequest(credential, provider: .codex))
 
         #expect(result.outcome == .finished)
         #expect(readings.value.first?.state == .ok, "the read reached the reply")
-        // The account has two resets to spend; the refresh reports them and spends neither.
-        #expect(readings.value.first?.resets?.count == 2, "\(String(describing: readings.value.first?.resets))")
+        // The account has two resets to spend, both unexpired at the read's clock; the refresh reports
+        // them and spends neither: the counts of the unexpired entries still add up to two.
+        let reading = try #require(readings.value.first)
+        #expect(reading.observedAt == frozen)
+        let unexpired = (reading.resets ?? []).filter { $0.expiresAt.map { $0 > frozen } ?? true }
+        #expect(unexpired.reduce(0) { $0 + $1.count } == 2, "\(String(describing: reading.resets))")
 
         // The tool: the descriptor's version and status commands, then the one read channel.
         let entry = try #require(ProviderCatalog.entry(for: "codex"))
@@ -123,6 +130,7 @@ struct UsageRefreshReadsOnlyTests {
         #expect(readings.value.first?.state == .ok, "\(provider.rawValue)")
         #expect(RecordingProtocol.unrecognized().isEmpty, "unexpected requests: \(RecordingProtocol.unrecognized())")
         // The allow-list: the descriptor's own read, at its own URL.
+        #expect(RecordingProtocol.total() == 1, "\(provider.rawValue) made \(RecordingProtocol.total()) requests")
         let sent = RecordingProtocol.requests(marker)
         try #require(sent.count == 1, "\(provider.rawValue) sent \(sent.count) requests")
         let request = sent[0]
@@ -203,16 +211,20 @@ struct UsageRefreshReadsOnlyTests {
         nonisolated(unsafe) private static var answers: [String: Answer] = [:]
         nonisolated(unsafe) private static var stray: [Seen] = []
 
+        /// Makes `marker` the only token that is answered. A request that carries an earlier case's token
+        /// is as unrecognized as one that carries none.
         static func reset(_ marker: String, answering answer: Answer) {
             lock.withLock {
-                seen[marker] = []
-                answers[marker] = answer
+                seen = [marker: []]
+                answers = [marker: answer]
                 stray = []
             }
         }
 
         static func requests(_ marker: String) -> [Seen] { lock.withLock { seen[marker] ?? [] } }
         static func unrecognized() -> [Seen] { lock.withLock { stray } }
+        /// Every request intercepted since the last reset, whatever it carried.
+        static func total() -> Int { lock.withLock { seen.values.reduce(stray.count) { $0 + $1.count } } }
 
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }

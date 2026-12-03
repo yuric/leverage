@@ -11,18 +11,21 @@ private typealias Fixtures = AgentFixtures
 
 /// The Handoff tab "has no switch for any rule" (PRD, Credentials
 /// acceptance). The copy tests pin the eight sentences; these tests look for
-/// a switch in three places, because no single one sees everything:
+/// a switch in four places, because no single one sees everything:
 ///
 /// - the SwiftUI structure of the real tab, from its body's type, which names
 ///   every control a view is built from;
 /// - the AppKit views the tab is hosted in, where a native toggle, checkbox,
 ///   menu or segmented control would be an `NSControl`;
-/// - the tab's own source files, because a row's view is private and a unit
-///   test cannot read its accessibility tree: SwiftUI builds that tree only
-///   for assistive technology, and an offscreen host answers an empty one.
+/// - the drawn tab, read back as text, with the eight rules in full and in
+///   order;
+/// - the rows themselves, pressed across their whole width: a rule's row
+///   does nothing, and an account row only moves.
 ///
-/// The only control the tab may hold is the pair of move buttons in each
-/// row: reordering is the one thing the owner can change.
+/// A row's view is private and SwiftUI builds no accessibility tree in an
+/// offscreen host, so the rows are tested by pressing them. The only control
+/// the tab may hold is the pair of move buttons in each account row:
+/// reordering is the one thing the owner can change.
 @MainActor
 @Suite("Handoff tab has no switch")
 struct HandoffTabNoSwitchTests {
@@ -40,7 +43,13 @@ struct HandoffTabNoSwitchTests {
         .deletingLastPathComponent()
 
     private func loadedModel(accounts: Int = 2) async -> HandoffModel {
+        await loaded(accounts: accounts).model
+    }
+
+    /// The model, the server's calls, and the order the server was last asked for.
+    private func loaded(accounts: Int = 2) async -> (model: HandoffModel, owner: FakeOwnerAPI, asked: Locked<[UUID]>) {
         let owner = FakeOwnerAPI()
+        let asked = Locked<[UUID]>([])
         let list = [
             Fixtures.account(Fixtures.loginID, name: "Personal", position: 1),
             Fixtures.account(Fixtures.secondLoginID, name: "Team", provider: .codex, position: 2),
@@ -48,12 +57,16 @@ struct HandoffTabNoSwitchTests {
         owner.script {
             $0.credentials = { CredentialsList(credentials: Array(list), asOfSeq: 11) }
             $0.seats = { SeatsList(seats: [], asOfSeq: 12) }
+            $0.reorderCredentials = { request, key in
+                asked.value = request.order
+                return .completed(nil, key: key.value, command: .reorderCredentials)
+            }
         }
         let at = now
         let model = HandoffModel(
             api: owner, noteRead: { _ in }, now: { at }, calendar: Fixtures.utc, locale: Fixtures.usEnglish)
         await model.load()
-        return model
+        return (model, owner, asked)
     }
 
     /// The tab, laid out in a window, so its AppKit views exist.
@@ -122,23 +135,62 @@ struct HandoffTabNoSwitchTests {
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    @Test("drawn, the tab shows the order and each of the eight rules, numbered, and no rule is offered to change")
+    @Test("drawn, the tab shows the order and each of the eight rules whole, numbered and in order")
     func drawsTheRules() async throws {
         let model = await loadedModel()
         let probe = HostedViewProbe(HandoffContent(model: model), width: 900, height: 1400)
         let seen = Self.plain(try probe.text())
         #expect(seen.contains("handoff order"), "\(seen)")
         #expect(seen.contains("claude personal") && seen.contains("codex team"), "\(seen)")
-        #expect(seen.contains("run by code the same way every time"), "\(seen)")
+        try #require(HandoffCopy.rules.count == 8)
+        // Each rule's whole sentence, after the one before it: a shortened rule or a swapped pair fails.
+        var from = seen.startIndex
         for (index, rule) in HandoffCopy.rules.enumerated() {
-            // The first words of each sentence: text recognition reads a long line loosely.
-            let head = Self.plain(rule.text).split(separator: " ").prefix(5).joined(separator: " ")
-            #expect(seen.contains(head), "rule \(index + 1) is not drawn: \(head)")
+            let sentence = Self.plain("\(index + 1) \(rule.text)")
+            let found = seen.range(of: sentence, range: from..<seen.endIndex)
+            #expect(found != nil, "rule \(index + 1) is not drawn whole and in order: \(sentence) in \(seen)")
+            if let found { from = found.upperBound }
         }
         // Each rule is a sentence; nothing in the drawn text offers to turn one off.
         for word in ["turn off", "turn on", "disable", "enable"] {
             #expect(!seen.contains(word), "\(word)")
         }
+    }
+
+    @Test("pressing across a rule's row does nothing, and pressing an account row only moves it")
+    func rowsAct() async throws {
+        let (model, owner, asked) = await loaded()
+        let probe = HostedViewProbe(HandoffContent(model: model), width: 900, height: 1400)
+        let before = Self.plain(try probe.text())
+        let lines = try probe.lines()
+        owner.forgetCalls()
+        // Every rule's row, along its whole width.
+        for (index, rule) in HandoffCopy.rules.enumerated() {
+            let head = Self.plain(rule.text).split(separator: " ").prefix(3).joined(separator: " ")
+            let line = try #require(lines.first { Self.plain($0.text).contains(head) }, "rule \(index + 1): \(head)")
+            for x in stride(from: 8.0, to: 890.0, by: 60.0) {
+                try probe.click(at: NSPoint(x: x, y: line.center.y), settling: 0.03)
+            }
+        }
+        #expect(owner.calls.isEmpty, "a press on a rule's row sent \(owner.calls.map(\.operation))")
+        #expect(Self.plain(try probe.text()) == before, "a press on a rule's row changed the tab")
+
+        // The second account's row: a press on its move control moves it up, and nothing else is sent.
+        let names = model.rows.map(\.name)
+        try #require(names.count == 2)
+        let second = try #require(lines.first { Self.plain($0.text).contains(Self.plain(names[1])) })
+        // The name sits above the middle of the row, where the move controls are centered.
+        scan: for dy in [-10.0, 0.0, -20.0, 10.0] {
+            for x in stride(from: 880.0, to: 700.0, by: -8.0) {
+                try probe.click(at: NSPoint(x: x, y: second.center.y + dy), settling: 0.03)
+                if owner.calls.contains(where: { $0.operation == .reorderCredentials }) { break scan }
+            }
+        }
+        try #require(
+            await ShellFixtures.eventually { model.rows.map(\.name) == [names[1], names[0]] },
+            "the move control moved nothing: \(model.rows.map(\.name))")
+        #expect(asked.value == [Fixtures.secondLoginID, Fixtures.loginID], "\(asked.value)")
+        #expect(Set(owner.calls.map(\.operation)) == [.reorderCredentials], "\(owner.calls.map(\.operation))")
     }
 
     // MARK: AppKit
@@ -150,45 +202,11 @@ struct HandoffTabNoSwitchTests {
         #expect(controls.allSatisfy { $0 == "NSScroller" }, "\(accounts) accounts: \(controls)")
     }
 
-    // MARK: source
+    // MARK: model
 
     private static func source(_ file: String) throws -> String {
         try String(
             contentsOf: repository.appending(path: "mac/Sources/LeverageApp/Handoff/\(file)"), encoding: .utf8)
-    }
-
-    /// Source with its comments taken out, so a word in a comment is not read as code.
-    private static func code(_ file: String) throws -> String {
-        try source(file).split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-            guard let range = line.range(of: "//") else { return String(line) }
-            return String(line[..<range.lowerBound])
-        }.joined(separator: "\n")
-    }
-
-    @Test("the tab's source builds no choice control, and its one button kind sits in the account rows")
-    func sourceHasNoSwitch() throws {
-        let files = try FileManager.default.contentsOfDirectory(
-            atPath: Self.repository.appending(path: "mac/Sources/LeverageApp/Handoff").path
-        ).filter { $0.hasSuffix(".swift") }
-        try #require(files.contains("HandoffView.swift"))
-        for file in files {
-            let text = try Self.code(file)
-            for name in Self.choiceControls {
-                #expect(!Self.names(text, type: name), "\(file) uses \(name)")
-            }
-            #expect(!text.contains(".toggleStyle"), "\(file)")
-        }
-        let view = try Self.code("HandoffView.swift")
-        let rowStart = try #require(view.range(of: "struct HandoffRowView"))
-        let rowEnd = try #require(view.range(of: "struct HandoffDrop"))
-        let row = String(view[rowStart.lowerBound..<rowEnd.lowerBound])
-        let outside = String(view[..<rowStart.lowerBound]) + String(view[rowEnd.lowerBound...])
-        // The one button is the move button, made for the rows of the order.
-        #expect(row.matches(of: /\bButton\s*[({]/).count == 1)
-        #expect(outside.matches(of: /\bButton\s*[({]/).isEmpty, "a button outside a row of the order")
-        #expect(row.contains("moveButton(.moveUp"))
-        #expect(row.contains("moveButton(.moveDown"))
-        #expect(!outside.contains("moveButton("), "a reorder control outside the rows")
     }
 
     @Test("the model has nothing a switch could set, and the rules are the eight sentences of text")

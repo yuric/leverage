@@ -73,6 +73,10 @@ struct NoSubscriptionServiceTests {
         var server: any ServerSupervising { base.server }
         var helper: any HelperSupervising { base.helper }
         var sessions: any SessionStoring { base.sessions }
+        var notifier: any Notifying { base.notifier }
+        var inboxCursor: any InboxCursorStoring { base.inboxCursor }
+        var setupProgress: any SetupProgressStoring { base.setupProgress }
+        var hosting: (any HostingAPI)? { base.hosting }
         var subscriptionStore: any SubscriptionStoring { base.subscriptionStore }
         var subscriptionPlansStore: any SubscriptionPlansStoring { base.subscriptionPlansStore }
         var subscriptionService: any SubscriptionServiceClient { service }
@@ -104,6 +108,11 @@ struct NoSubscriptionServiceTests {
         }
         rig.owner.script {
             $0.ownerIdentity = { OwnerSessionIdentity(emailAddress: ShellFixtures.madeUpEmail, asOfSeq: 12) }
+            // The setup assistant's three reads, which decide that setup is over, and the Analytics figures.
+            $0.board = { NeedsYouFixtures.board() }
+            $0.credentials = { NeedsYouFixtures.credentials() }
+            $0.seats = { SeatsList(seats: [], asOfSeq: 32) }
+            $0.analytics = { _, _, _ in try AnalyticsFixtures.figures() }
             $0.listRules = {
                 RulesList(rules: Self.ruleNumbers.map { number in
                     RulesFixtures.row(
@@ -169,7 +178,12 @@ struct NoSubscriptionServiceTests {
             #expect(subscription.entitlements.limit(feature) == nil, "\(feature) is counted")
         }
         #expect(await subscription.entitlementsForCount() == .unlimited)
-        #expect(AgentFixtures.draws(AccountMenu(context: s.context, settingsAreOpen: false, signOut: {}), width: 300, height: 80))
+        // The drawn row names the owner and, under it, "No subscription".
+        let drawn = HostedViewProbe(
+            AccountMenu(context: s.context, settingsAreOpen: false, signOut: {}), width: 300, height: 80)
+        let rowText = try drawn.text()
+        #expect(rowText.contains(ShellFixtures.madeUpEmail.prefix(5).lowercased()), "the email is not drawn: \(rowText)")
+        #expect(rowText.contains("no subscription"), "the subscription line is not drawn: \(rowText)")
         #expect(Set(s.runtime.service.calls.value).isDisjoint(with: Self.acting), "\(s.runtime.service.calls.value)")
     }
 
@@ -217,7 +231,7 @@ struct NoSubscriptionServiceTests {
         var body: some View { AppearanceSettingsView(selection: $appearance) }
     }
 
-    @Test("pressing an appearance choice saves it, and Settings opened again has it, with no subscription call and no error")
+    @Test("pressing an appearance choice saves it, and Settings opened again draws it chosen, with no subscription call and no error")
     func appearance() async throws {
         let s = try await signedIn()
         let name = "leverage-no-subscription-\(UUID().uuidString)"
@@ -225,14 +239,25 @@ struct NoSubscriptionServiceTests {
         defer { defaults.removePersistentDomain(forName: name) }
         BoundAppearance.defaults = defaults
         defer { BoundAppearance.defaults = .standard }
+        func label(_ appearance: AppAppearance) -> String { appearance == .system ? "same as" : appearance.label.text }
+        func settings() -> HostedViewProbe { HostedViewProbe(BoundAppearance(), width: 480, height: 260) }
+        // What Settings draws with each choice chosen: three pictures that differ.
+        var drawn: [AppAppearance: Data] = [:]
+        for appearance in AppAppearance.allCases {
+            drawn[appearance] = try HostedViewProbe(
+                AppearanceSettingsView(selection: .constant(appearance)), width: 480, height: 260).picture()
+        }
+        try #require(Set(drawn.values).count == AppAppearance.allCases.count, "the choices are not told apart")
         #expect(defaults.string(forKey: AppAppearance.preferenceKey) == nil)
-        for appearance in [AppAppearance.dark, .light, .system] {
-            // Each time Settings opens, the owner presses the choice that is not the saved one.
-            let settings = HostedViewProbe(BoundAppearance(), width: 480, height: 260)
-            try settings.click(containing: appearance == .system ? "same as" : appearance.label.text)
+        // With nothing saved, Settings draws the default chosen.
+        #expect(try settings().picture() == drawn[.system])
+        for appearance in [AppAppearance.dark, .light, .system, .dark] {
+            try settings().click(containing: label(appearance))
             #expect(
                 defaults.string(forKey: AppAppearance.preferenceKey) == appearance.rawValue,
                 "pressing \(appearance.label.text) saved \(String(describing: defaults.string(forKey: AppAppearance.preferenceKey)))")
+            // Opened again on the same store, before any press: the saved choice is the one drawn chosen.
+            #expect(try settings().picture() == drawn[appearance], "Settings does not draw \(appearance.label.text) chosen")
         }
         #expect(s.runtime.service.calls.value.isEmpty, "\(s.runtime.service.calls.value)")
     }
@@ -263,7 +288,7 @@ struct NoSubscriptionServiceTests {
         #expect(Set(s.runtime.service.calls.value).isDisjoint(with: Self.acting), "\(s.runtime.service.calls.value)")
     }
 
-    @Test("the Rules tab opens its Analytics section, and the locked panel is not shown")
+    @Test("the Rules tab opens its Analytics section with the figures the server sent, and the locked panel is not shown")
     func analyticsOpens() async throws {
         let s = try await signedIn()
         // Setup is over: the app, not the assistant, is what the window shows.
@@ -272,12 +297,55 @@ struct NoSubscriptionServiceTests {
         s.context.navigator.show(.rules)
         let probe = HostedViewProbe(RootView(model: s.model), width: 1400, height: 900)
         try probe.choose(segment: AnalyticsCopy.title.text)
+        try #require(
+            await ShellFixtures.eventually { s.owner.calls.contains { $0.operation == .getAnalytics } },
+            "the Analytics read was not made")
+        // The figures arrive after the read: wait, letting the app's tasks run, until they are drawn.
+        _ = await ShellFixtures.eventually(timeout: .seconds(10)) {
+            probe.settle(0.1)
+            return ((try? probe.text()) ?? "").contains("tasks done")
+        }
         let analytics = try probe.text()
         let locked = SubscriptionCopy.locked("Analytics").lowercased()
         #expect(
             !analytics.contains(String(locked.prefix(24))), "the locked panel is shown: \(analytics)")
-        #expect(analytics.contains("figures across tasks"), "the Analytics section is not shown: \(analytics)")
+        // A figure of the response, which the error screen has none of.
+        #expect(analytics.contains("tasks done"), "the figures are not shown: \(analytics)")
+        #expect(analytics.contains("median time to done"), "the figures are not shown: \(analytics)")
         #expect(Set(s.runtime.service.calls.value).isDisjoint(with: Self.acting), "\(s.runtime.service.calls.value)")
+    }
+
+    @Test("choosing Subscription in the hosted shell opens its page and reads again, and buys nothing")
+    func menuOpensThePage() async throws {
+        let s = try await signedIn()
+        await s.context.setup.load()
+        try #require(s.context.setup.presentation == .none)
+        s.context.navigator.show(.board)
+        let probe = HostedViewProbe(RootView(model: s.model), width: 1400, height: 900)
+        // The shell's start-up reads are over; only what the choice causes is counted.
+        _ = await ShellFixtures.eventually { s.context.ownerEmail != nil }
+        probe.settle()
+        s.runtime.service.calls.value = []
+        let anchor = try #require(probe.views(ofType: AccountMenuAnchor.self).first, "the shell has no account menu")
+        let menu = anchor.makeMenu(title: s.context.ownerEmail ?? "", planLine: s.context.subscription.menuLine)
+        menu.performActionForItem(at: 2)
+        AccountMenu.perform(
+            anchor.choice, openSubscription: { s.context.navigator.show(.subscription) }, openSettings: {}, signOut: {})
+        try #require(s.context.navigator.place == .subscription)
+        try #require(
+            await ShellFixtures.eventually { s.runtime.service.calls.value.contains("plans") },
+            "the page read nothing: \(s.runtime.service.calls.value)")
+        probe.settle()
+        // The destination is drawn: the Subscription page's own text, not a blank.
+        let page = try probe.text()
+        let heading = SubscriptionCopy.choosePlanHeading.text.lowercased()
+        let unreadable = SubscriptionCopy.plansUnreadable.text.lowercased()
+        #expect(
+            page.contains(String(heading.prefix(12))) || page.contains(String(unreadable.prefix(12))),
+            "the Subscription page is not shown: \(page)")
+        let calls = s.runtime.service.calls.value
+        #expect(calls.contains("subscription") && calls.contains("plans"), "\(calls)")
+        #expect(Set(calls).isDisjoint(with: Self.acting), "\(calls)")
     }
 
     // MARK: the Subscription page
