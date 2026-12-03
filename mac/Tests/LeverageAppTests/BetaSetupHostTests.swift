@@ -85,6 +85,15 @@ final class BetaSetupHost {
         return try box(matching: pattern, in: surface) != nil
     }
 
+    /// Every line drawn now, in the open sheet when there is one, joined with newlines.
+    func recognizedText() throws -> String {
+        guard let surface else { return "" }
+        return try lines(of: surface).map(\.text.string).joined(separator: "\n")
+    }
+
+    /// Letters and digits only, lower case: OCR may misread a bar or a dash, never the words.
+    static func skeleton(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+
     /// Whether `pattern` is drawn in the window itself, behind any sheet.
     func windowShows(_ pattern: String) throws -> Bool { try box(matching: pattern, in: host) != nil }
 
@@ -105,13 +114,14 @@ final class BetaSetupHost {
         let fromTop = (1 - found.midY) * bounds.height
         let point = NSPoint(x: found.midX * bounds.width, y: surface.isFlipped ? fromTop : bounds.height - fromTop)
         let location = surface.convert(point, to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try #require(NSEvent.mouseEvent(
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
                 with: type, location: location, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-            target.sendEvent(event)
         }
+        target.sendEvent(try event(.leftMouseDown))
+        target.sendEvent(try event(.leftMouseUp))
     }
 
     /// A key chord to the window, as the owner types it.
@@ -131,29 +141,4 @@ final class BetaSetupHost {
 private final class BetaSetupWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var canBecomeKey: Bool { true }
-}
-
-/// The general pasteboard, saved and put back: the Copy control writes there and
-/// takes no other board.
-@MainActor
-struct BetaSetupGeneralPasteboard {
-    private let saved: [[(NSPasteboard.PasteboardType, Data)]]
-
-    init() {
-        let board = NSPasteboard.general
-        saved = (board.pasteboardItems ?? []).map { item in
-            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
-        }
-    }
-
-    func restore() {
-        let board = NSPasteboard.general
-        board.clearContents()
-        let items = saved.map { entries -> NSPasteboardItem in
-            let item = NSPasteboardItem()
-            for (type, data) in entries { item.setData(data, forType: type) }
-            return item
-        }
-        if !items.isEmpty { board.writeObjects(items) }
-    }
 }

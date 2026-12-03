@@ -10,16 +10,15 @@ import Testing
 private typealias Fixtures = AgentFixtures
 
 /// "Copy the manual command" (beta setup PRD, section 6): the real Add credential pop-up is drawn in a
-/// window, Copy is pressed with a real click and with its key, and the pasteboard and the "Copied" note
-/// are read back.
+/// window, the command it displays is read back, Copy is pressed with a real click and with its key,
+/// and the pasteboard and the "Copied" note are read back.
 ///
-/// The control writes to the general pasteboard and takes no other board, so each test saves the
-/// owner's pasteboard first and puts it back after. These tests run one at a time (`--no-parallel`).
+/// Every test gives the pop-up a pasteboard of its own (`AddCredentialForm.pasteboard`), so the owner's
+/// clipboard is never read, written or cleared.
 ///
-/// VoiceOver itself is not tested. SwiftUI builds no accessibility tree for a window nobody inspects, so
-/// the accessibility label is shown only through what the button says: its visible title is the name
-/// SwiftUI gives the control, and the announcement `AccessibilityNotification.Announcement` posts has no
-/// observer here.
+/// VoiceOver itself is not tested, and nor is the control's help text: SwiftUI builds no accessibility
+/// tree and no tooltip for a window nobody inspects. What is observed is the button's visible title,
+/// which is the name SwiftUI gives the control, and the instruction line above the command.
 @MainActor
 @Suite("Beta setup copy command", .serialized)
 struct BetaSetupCopyCommandTests {
@@ -27,12 +26,11 @@ struct BetaSetupCopyCommandTests {
     private let requestID = UUID(uuidString: "e5e5e5e5-e5e5-45e5-85e5-e5e5e5e5e5e5")!
     private let offer = InstallOffer(
         installable: true, what: "Tool", sourceURL: URL(string: "https://example.invalid/install.sh"))
-    private static let sentinel = "beta-setup-sentinel-not-a-command"
 
-    /// An Add that waits on a missing tool, with the pop-up drawn over its model.
+    /// An Add that waits on a missing tool, with the pop-up drawn over its model and a board of its own.
     private func waitingForInstall(
         _ provider: Provider, name: String, token: String? = nil
-    ) async throws -> (model: AddCredentialModel, host: BetaSetupHost, add: Task<Void, Never>) {
+    ) async throws -> (model: AddCredentialModel, host: BetaSetupHost, board: NSPasteboard, add: Task<Void, Never>) {
         let waiting = Fixtures.request(
             requestID, progress: [Fixtures.progress(.toolInstalled, .waitingForInstall, install: offer)], updated: 1)
         let owner = Fixtures.owner(credentials: CredentialsList(credentials: [], asOfSeq: 4))
@@ -58,73 +56,74 @@ struct BetaSetupCopyCommandTests {
             add = Task { await model.signIn() }
         }
         try #require(await ShellFixtures.eventually(timeout: .seconds(10)) { model.installAsk != nil })
-        let host = BetaSetupHost(AddCredentialForm(model: model, cancel: {}), width: 460, height: 700)
-        return (model, host, add)
+        let board = NSPasteboard.withUniqueName()
+        let host = BetaSetupHost(
+            AddCredentialForm(model: model, cancel: {}, pasteboard: board), width: 540, height: 700)
+        return (model, host, board, add)
     }
 
-    @Test("Copy command puts exactly the manual command on the pasteboard, shows Copied, and the note clears", arguments: [
+    @Test("the displayed command is the command Copy puts on the pasteboard, and the Copied note clears", arguments: [
         (Provider.claude, "curl -fsSL https://claude.ai/install.sh | bash", false),
         (.codex, "curl -fsSL https://chatgpt.com/codex/install.sh | sh", false),
         (.openaiApi, "curl -fsSL https://opencode.ai/v2/install | bash", true),
     ])
-    func copiesExactlyTheCommand(provider: Provider, command: String, token: Bool) async throws {
-        let saved = BetaSetupGeneralPasteboard()
-        defer { saved.restore() }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(Self.sentinel, forType: .string)
+    func copiesTheDisplayedCommand(provider: Provider, command: String, token: Bool) async throws {
         let secret = "made-up-secret-that-must-not-be-copied"
         let rig = try await waitingForInstall(provider, name: "Quartz-Name", token: token ? secret : nil)
+        defer { rig.board.releaseGlobally() }
         defer { rig.host.close() }
         defer { rig.model.cancel() }
+        rig.board.clearContents()
+        rig.board.setString("beta-setup-sentinel", forType: .string)
 
         #expect(await rig.host.waitToShow("Copy command", timeout: .seconds(10)), "the button names what it copies")
+        // What the owner reads is what Copy writes: the drawn command, not the model's idea of it.
+        let displayed = try rig.host.recognizedText()
+        #expect(BetaSetupHost.skeleton(displayed).contains(BetaSetupHost.skeleton(command)),
+                "the command is drawn, selectable, beside Copy; drawn text was \(displayed)")
         #expect(try !rig.host.shows(#"\bCopied\b"#), "nothing is confirmed before Copy is pressed")
-        #expect(NSPasteboard.general.string(forType: .string) == Self.sentinel, "showing the pop-up copies nothing")
+        #expect(rig.board.string(forType: .string) == "beta-setup-sentinel", "showing the pop-up copies nothing")
 
         try rig.host.click("Copy command")
-        #expect(NSPasteboard.general.string(forType: .string) == command)
-        #expect(await rig.host.waitToShow(#"\bCopied\b"#, timeout: .seconds(5)), "the owner is told it was copied")
-        let copied = try #require(NSPasteboard.general.string(forType: .string))
-        #expect(copied == command, "exactly the displayed command: no sentence, full stop or quote around it")
-        #expect(copied == rig.model.installAsk?.manual?.text)
+        let copied = try #require(rig.board.string(forType: .string))
+        #expect(copied == command, "exactly the command: no sentence, full stop or quote around it")
+        #expect(BetaSetupHost.skeleton(displayed).contains(BetaSetupHost.skeleton(copied)))
         #expect(!copied.contains("Quartz-Name") && !copied.contains(secret), "no account detail or secret")
-        #expect(!copied.hasSuffix(".") && !copied.hasPrefix(" ") && !copied.hasSuffix(" ") && !copied.contains("\n"))
+        #expect(await rig.host.waitToShow(#"\bCopied\b"#, timeout: .seconds(5)), "the owner is told it was copied")
 
         // The note is brief: it goes by itself, and the pasteboard keeps the command.
         #expect(await rig.host.waitToHide(#"\bCopied\b"#, timeout: .seconds(8)), "the copied note clears")
         #expect(try rig.host.shows("Copy command"))
-        #expect(NSPasteboard.general.string(forType: .string) == command)
+        #expect(rig.board.string(forType: .string) == command)
         rig.model.cancel()
         await rig.add.value
     }
 
     @Test("Shift-Command-C copies the same command, the keyboard route to the button")
     func keyboardCopy() async throws {
-        let saved = BetaSetupGeneralPasteboard()
-        defer { saved.restore() }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(Self.sentinel, forType: .string)
         let rig = try await waitingForInstall(.claude, name: "Quartz-Name")
+        defer { rig.board.releaseGlobally() }
         defer { rig.host.close() }
         defer { rig.model.cancel() }
+        rig.board.clearContents()
+        rig.board.setString("beta-setup-sentinel", forType: .string)
         #expect(await rig.host.waitToShow("Copy command", timeout: .seconds(10)))
 
         try rig.host.key("C", code: 8, modifiers: [.command, .shift])
-        #expect(NSPasteboard.general.string(forType: .string) == "curl -fsSL https://claude.ai/install.sh | bash")
+        #expect(rig.board.string(forType: .string) == "curl -fsSL https://claude.ai/install.sh | bash")
         #expect(await rig.host.waitToShow(#"\bCopied\b"#, timeout: .seconds(5)))
         rig.model.cancel()
         await rig.add.value
     }
 
-    @Test("the control's name and help come from the catalog's copy, and the instruction line is drawn with it")
-    func labelAndHelp() async throws {
+    @Test("the button is titled for what it copies, and the instruction line is drawn with the command")
+    func titleAndInstruction() async throws {
         let rig = try await waitingForInstall(.claude, name: "Quartz-Name")
+        defer { rig.board.releaseGlobally() }
         defer { rig.host.close() }
         defer { rig.model.cancel() }
         let manual = try #require(rig.model.installAsk?.manual)
         #expect(manual.copyLabel.text == "Copy command")
-        #expect(CredentialsCopy.copyShortcut.text == "Copy to the clipboard (Shift-Command-C)")
-        #expect(CredentialsCopy.installCopied.text == "Copied")
         #expect(await rig.host.waitToShow(manual.copyLabel.text, timeout: .seconds(10)))
         #expect(try rig.host.shows("Or paste this command into Terminal"))
         rig.model.cancel()

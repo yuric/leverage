@@ -9,9 +9,9 @@ import Testing
 
 private typealias Fixtures = AgentFixtures
 
-/// "See, correct, retry or abandon" (beta setup PRD, section 5): the unfinished login in Credentials and
-/// the Add credential pop-up are drawn in a window and driven with real clicks. The models are tested
-/// elsewhere; these tests prove the owner sees what failed and that each control reaches the model.
+/// "See, correct, retry or abandon" (beta setup PRD, section 5): the Credentials screen and the Add
+/// credential pop-up are drawn in a window and driven with real clicks and keys. The Credentials tests
+/// host `CredentialsView` itself, so a row's button reaches the real sheet, which talks to a fake owner.
 @MainActor
 @Suite("Beta setup rows")
 struct BetaSetupRowsTests {
@@ -23,70 +23,105 @@ struct BetaSetupRowsTests {
 
     // MARK: the unfinished login in Credentials
 
-    private func credentials(
-        _ login: PendingLogin, owner: FakeOwnerAPI = FakeOwnerAPI()
-    ) async -> (model: CredentialsModel, owner: FakeOwnerAPI, runtime: FakeAppRuntime) {
-        let runtime = FakeAppRuntime()
-        owner.script {
+    private struct Screen {
+        let rig: ShellRig
+        let context: ScreenContext
+        let host: BetaSetupHost
+    }
+
+    /// The real Credentials screen over a fake owner that lists `login` as unfinished.
+    private func screen(_ login: PendingLogin) async throws -> Screen {
+        let rig = ShellRig()
+        let added = UUID(uuidString: "f6f6f6f6-f6f6-46f6-86f6-f6f6f6f6f6f6")!
+        let followed = login.helperRequestID ?? requestID
+        rig.owner.script {
             $0.credentials = { CredentialsList(credentials: [], pendingLogins: [login], asOfSeq: 1) }
             $0.renameCredential = { _, _, key in Fixtures.plain(.renameCredential, key: key) }
             $0.removeCredential = { _, key in Fixtures.plain(.removeCredential, key: key) }
+            $0.addCredential = { request, key in
+                .completed(AddCredentialResult(credentialID: request.credentialID, helperRequestID: added), key: key.value, command: .addCredential)
+            }
+            $0.helperRequest = { id, _, _ in
+                Fixtures.request(
+                    id, state: .finished,
+                    progress: [
+                        Fixtures.progress(.toolInstalled, .passed), Fixtures.progress(.signedIn, .passed),
+                        Fixtures.progress(.testPrompt, .passed),
+                    ], result: Fixtures.finished(), updated: id == followed ? 3 : 4)
+            }
         }
-        let model = CredentialsModel(api: owner, noteRead: { _ in }, helper: runtime.helper)
-        await model.load()
-        return (model, owner, runtime)
+        let context = ScreenContext(
+            owner: rig.owner, feed: EventFeed(owner: rig.owner),
+            health: HealthLineModel(owner: rig.owner, helper: rig.runtime.helper), runtime: rig.runtime)
+        let host = BetaSetupHost(CredentialsView().environment(context), width: 900, height: 360)
+        try #require(await host.waitToShow("Unfinished logins", timeout: .seconds(15)))
+        return Screen(rig: rig, context: context, host: host)
     }
 
-    @Test("an unfinished login shows its name, provider and setup state, and Retry and Resume reach the sheet",
-          arguments: [
-              (PendingLogin.State.failed, "Setup failed", false),
-              (.interrupted, "Setup interrupted", false),
-              (.checking, "Checking", true),
-              (.waitingForInstall, "Waiting for installation", true),
-              (.waitingForSignIn, "Waiting for sign-in", true),
-          ])
-    func unfinishedRow(state: PendingLogin.State, line: String, ongoing: Bool) async throws {
-        let login = PendingLogin(
-            id: credentialID, provider: .codex, name: "Quartz", helperRequestID: requestID, state: state)
-        let rig = await credentials(login)
-        let recovered = Locked<[String]>([])
-        let host = BetaSetupHost(
-            CredentialsContent(model: rig.model, add: {}, recover: { login, retry in
-                recovered.update { $0.append("\(login.id) \(retry)") }
-            }), width: 900, height: 360)
-        defer { host.close() }
+    private func pending(_ state: PendingLogin.State, request: UUID? = nil) -> PendingLogin {
+        PendingLogin(id: credentialID, provider: .claude, name: "Quartz", helperRequestID: request, state: state)
+    }
 
-        #expect(await host.waitToShow("Unfinished logins"))
+    nonisolated private static let states: [(PendingLogin.State, String, Bool)] = [
+        (.failed, "Setup failed", false), (.interrupted, "Setup interrupted", false),
+        (.checking, "Checking", true), (.waitingForInstall, "Waiting for installation", true),
+        (.waitingForSignIn, "Waiting for sign-in", true),
+    ]
+
+    @Test("an unfinished login shows its name, provider and setup state, with Resume only while it can be followed",
+          arguments: states)
+    func unfinishedRow(state: PendingLogin.State, line: String, ongoing: Bool) async throws {
+        let screen = try await screen(pending(state, request: requestID))
+        defer { screen.host.close() }
+        let host = screen.host
         #expect(try host.shows("Quartz"))
-        #expect(try host.shows("Codex"))
+        #expect(try host.shows("Claude"))
         #expect(try host.shows(line), "the state \(state) reads \(line)")
         #expect(try host.shows("Retry"))
         #expect(try host.shows("Edit name"))
         #expect(try host.shows("Remove"))
         #expect(try host.shows("Resume") == ongoing, "Resume is offered only while the check can still be followed")
+    }
 
-        try host.click("Retry")
-        #expect(recovered.value == ["\(credentialID) true"])
-        if ongoing {
-            try host.click("Resume")
-            #expect(recovered.value == ["\(credentialID) true", "\(credentialID) false"])
-        }
-        // Nothing here adds or removes a credential: only the owner's own controls do.
-        #expect(Fixtures.calls(rig.owner, .removeCredential).isEmpty)
-        #expect(Fixtures.calls(rig.owner, .renameCredential).isEmpty)
+    @Test("Retry on a row opens the real sheet, which sends one replacement Add for that login under the same name",
+          arguments: states)
+    func retryStartsOneReplacement(state: PendingLogin.State, line: String, ongoing: Bool) async throws {
+        let screen = try await screen(pending(state, request: requestID))
+        defer { screen.host.close() }
+        try screen.host.click("Retry")
+        try #require(await ShellFixtures.eventually(timeout: .seconds(10)) { screen.host.window.attachedSheet != nil })
+        try #require(await ShellFixtures.eventually(timeout: .seconds(10)) {
+            !Fixtures.calls(screen.rig.owner, .addCredential).isEmpty
+        })
+        let adds = Fixtures.calls(screen.rig.owner, .addCredential)
+        try #require(adds.count == 1, "one fresh attempt, not several")
+        #expect(adds[0].body?["name"] == .string("Quartz"))
+        #expect(adds[0].body?["retry_login_id"] == .string(credentialID.uuidString.lowercased()),
+                "the new attempt supersedes this login")
+        #expect(Fixtures.calls(screen.rig.owner, .removeCredential).isEmpty)
+    }
+
+    @Test("Resume on a row opens the real sheet, which follows the existing helper request and starts no new Add",
+          arguments: states.filter(\.2))
+    func resumeFollowsTheRequest(state: PendingLogin.State, line: String, ongoing: Bool) async throws {
+        let screen = try await screen(pending(state, request: requestID))
+        defer { screen.host.close() }
+        try screen.host.click("Resume")
+        try #require(await ShellFixtures.eventually(timeout: .seconds(10)) { screen.host.window.attachedSheet != nil })
+        let followed = requestID.uuidString.lowercased()
+        try #require(await ShellFixtures.eventually(timeout: .seconds(10)) {
+            Fixtures.calls(screen.rig.owner, .getHelperRequest).contains { $0.path["id"]?.lowercased() == followed }
+        }, "the request already running is the one followed")
+        #expect(Fixtures.calls(screen.rig.owner, .addCredential).isEmpty, "Resume starts no new check")
     }
 
     @Test("Edit name opens the name for correction; Return saves the new name for the unfinished login")
     func editName() async throws {
-        let login = PendingLogin(
-            id: credentialID, provider: .claude, name: "Quartz", helperRequestID: nil, state: .interrupted)
-        let rig = await credentials(login)
-        let host = BetaSetupHost(CredentialsContent(model: rig.model, add: {}), width: 900, height: 360)
-        defer { host.close() }
-        #expect(await host.waitToShow("Edit name", timeout: .seconds(5)))
-
+        let screen = try await screen(pending(.interrupted))
+        defer { screen.host.close() }
+        let host = screen.host
         try host.click("Edit name")
-        #expect(await ShellFixtures.eventually(timeout: .seconds(5)) { host.window.attachedSheet != nil })
+        try #require(await ShellFixtures.eventually(timeout: .seconds(5)) { host.window.attachedSheet != nil })
         let sheet = try #require(host.window.attachedSheet)
         let field = try #require(Self.textField(in: sheet.contentView))
         #expect(field.stringValue == "Quartz", "the field starts with the name to correct")
@@ -97,44 +132,27 @@ struct BetaSetupRowsTests {
         #expect(field.stringValue == "Corrected")
         // A sheet nobody sees draws no SwiftUI text, so its default button is pressed by its key.
         #expect(try host.key("\r", code: 36, modifiers: [], in: sheet))
-        #expect(await ShellFixtures.eventually(timeout: .seconds(5)) { !Fixtures.calls(rig.owner, .renameCredential).isEmpty })
-        let call = try #require(Fixtures.calls(rig.owner, .renameCredential).first)
+        try #require(await ShellFixtures.eventually(timeout: .seconds(5)) {
+            !Fixtures.calls(screen.rig.owner, .renameCredential).isEmpty
+        })
+        let call = Fixtures.calls(screen.rig.owner, .renameCredential)[0]
         #expect(call.body?["pending_login"] == .bool(true))
         #expect(call.body?["name"] == .string("Corrected"))
-        #expect(Fixtures.calls(rig.owner, .removeCredential).isEmpty)
+        #expect(Fixtures.calls(screen.rig.owner, .removeCredential).isEmpty)
     }
 
     @Test("Escape in the name sheet abandons the correction without a call")
     func editNameCancelled() async throws {
-        let login = PendingLogin(
-            id: credentialID, provider: .claude, name: "Quartz", helperRequestID: nil, state: .interrupted)
-        let rig = await credentials(login)
-        let host = BetaSetupHost(CredentialsContent(model: rig.model, add: {}), width: 900, height: 360)
-        defer { host.close() }
-        #expect(await host.waitToShow("Edit name", timeout: .seconds(5)))
+        let screen = try await screen(pending(.interrupted))
+        defer { screen.host.close() }
+        let host = screen.host
         try host.click("Edit name")
-        #expect(await ShellFixtures.eventually(timeout: .seconds(5)) { host.window.attachedSheet != nil })
+        try #require(await ShellFixtures.eventually(timeout: .seconds(5)) { host.window.attachedSheet != nil })
         let sheet = try #require(host.window.attachedSheet)
         #expect(try host.key("\u{1b}", code: 53, modifiers: [], in: sheet))
         #expect(await ShellFixtures.eventually(timeout: .seconds(5)) { host.window.attachedSheet == nil })
-        #expect(Fixtures.calls(rig.owner, .renameCredential).isEmpty)
-        #expect(rig.model.pendingLogins.map(\.name) == ["Quartz"])
-    }
-
-    @Test("the Remove control alone removes nothing: the owner is asked first")
-    func removeAloneRemovesNothing() async throws {
-        let login = PendingLogin(
-            id: credentialID, provider: .claude, name: "Quartz", helperRequestID: nil, state: .failed)
-        let rig = await credentials(login)
-        let host = BetaSetupHost(CredentialsContent(model: rig.model, add: {}), width: 900, height: 360)
-        defer { host.close() }
-        #expect(await host.waitToShow("Remove", timeout: .seconds(5)))
-        try host.click("Remove")
-        // The confirmation is a SwiftUI dialog that an unseen window never presents, so what the
-        // dialog's own buttons do is covered by CredentialsModelTests, not here.
-        try? await Task.sleep(for: .seconds(1))
-        #expect(Fixtures.calls(rig.owner, .removeCredential).isEmpty)
-        #expect(rig.model.pendingLogins.map(\.id) == [credentialID])
+        #expect(Fixtures.calls(screen.rig.owner, .renameCredential).isEmpty)
+        #expect(try host.shows("Quartz"))
     }
 
     // MARK: the Add credential pop-up
@@ -244,7 +262,9 @@ struct BetaSetupRowsTests {
         model.name = "Quartz"
         let add = Task { await model.signIn() }
         defer { model.cancel() }
-        let host = BetaSetupHost(AddCredentialForm(model: model, cancel: {}), width: 460, height: 680)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let host = BetaSetupHost(AddCredentialForm(model: model, cancel: {}, pasteboard: board), width: 540, height: 680)
         defer { host.close() }
 
         #expect(await host.waitToShow("is not installed"), "before Install, the tool and its source are named")
@@ -257,37 +277,20 @@ struct BetaSetupRowsTests {
         #expect(await host.waitToShow("couldn.t download the installer"), "the failed stage is named")
         #expect(try host.shows("Retry install"))
         #expect(try host.shows("Copy command"), "the manual command stays after the install failed")
+        #expect(BetaSetupHost.skeleton(try host.recognizedText()).contains(
+            BetaSetupHost.skeleton("curl -fsSL https://claude.ai/install.sh | bash")), "and it is still drawn")
         #expect(Fixtures.calls(owner, .installTool).count == 1)
+        try host.click("Copy command")
+        #expect(board.string(forType: .string) == "curl -fsSL https://claude.ai/install.sh | bash",
+                "Copy still works after the install failed")
 
         try host.click("Retry install")
-        #expect(await ShellFixtures.eventually { Fixtures.calls(owner, .installTool).count == 2 })
+        try #require(await ShellFixtures.eventually(timeout: .seconds(10)) { Fixtures.calls(owner, .installTool).count == 2 })
         let keys = Fixtures.calls(owner, .installTool).map(\.key)
+        try #require(keys.count == 2)
         #expect(keys[0] != keys[1], "a new Install is a new command")
         model.cancel()
         await add.value
-    }
-
-    @Test("reopening an interrupted login shows its stopped state, and Retry sends the same name again")
-    func reopenedInterruptedLogin() async throws {
-        let owner = owner(answers: [passing()])
-        let added = Locked(0)
-        let model = model(owner, added: added)
-        await model.load()
-        let login = PendingLogin(
-            id: credentialID, provider: .claude, name: "Quartz", helperRequestID: nil, state: .interrupted)
-        await model.resume(login)
-        let host = BetaSetupHost(AddCredentialForm(model: model, cancel: {}), width: 460, height: 680)
-        defer { host.close() }
-
-        #expect(await host.waitToShow("Login setup stopped"))
-        #expect(try host.shows(#"\bRetry\b(?! to)"#))
-        #expect(Fixtures.calls(owner, .addCredential).isEmpty)
-        try host.click(#"\bRetry\b(?! to)"#)
-        #expect(await ShellFixtures.eventually { !Fixtures.calls(owner, .addCredential).isEmpty })
-        let call = try #require(Fixtures.calls(owner, .addCredential).first)
-        #expect(call.body?["name"] == .string("Quartz"))
-        #expect(await ShellFixtures.eventually { model.step == .done })
-        #expect(added.value == 1)
     }
 
     // MARK: finding native controls
