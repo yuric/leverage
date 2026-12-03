@@ -1,0 +1,18 @@
+{
+  "updated": "2026-12-02T23:54-07:00",
+  "verified": [
+    "2.1",
+    "2.2",
+    "3.1",
+    "7.1"
+  ],
+  "status": {
+    "1": "Draft PR #171 is with Fable. PostgreSQL restore and a Docker-free OCI build and push passed component tests. Neither candidate has passed a signed workspace rehearsal.",
+    "2": "Fable requested changes on PR #167. Recovery, withdrawn builds, registration validation and offline behavior now have regression coverage. Verifying the fixes.",
+    "3": "Draft PR #170 is with Fable. Claude Code 2.1.335, Codex 0.173.0 and OpenCode 2.4.4 installed and reported versions in disposable folders. Testing Antigravity.",
+    "4": "Draft PR #169 is with Fable for item 4. A populated beta-3 workspace preserved verified and unfinished logins through upgrade. Retry and late reports passed.",
+    "5": "Fable is separately reviewing item 5 on PR #169. Rename, removal, re-add and replay passed on a populated beta-3 upgrade. The full Rails suite passed 5,791 tests.",
+    "6": "Fable is separately reviewing item 6 on PR #170. In an integration test, reopening the sheet restored the copyable command and completed the original Add. 92 tests passed.",
+    "7": "Fable requested changes on PR #168 to preserve the public-signup gate and verify the fallback target, keyboard order and intermediate widths. Those checks are in progress."
+  }
+}
