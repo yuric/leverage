@@ -12,7 +12,8 @@ struct SetupAssistantView: View {
             SetupAssistantModel(
                 setup: context.setup, api: context.owner, helper: context.runtime.helper,
                 navigator: context.navigator,
-                planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() })
+                planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() },
+                sessionIsCurrent: { [subscription = context.subscription] in subscription.isCurrent })
         }
         SetupAssistantContent(model: model)
             .onDisappear { model.cancelSignIn() }

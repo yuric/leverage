@@ -99,14 +99,17 @@ struct SubscriptionTests {
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.cancelSubscription() }
     }
 
-    @Test("a store kept in memory starts with no subscription and keeps what it is given")
+    @Test("a store kept in memory starts with no subscription and keeps what it is given for its account alone")
     func inMemory() throws {
         let store = InMemorySubscriptionStore()
-        #expect(store.load() == .none)
+        let owner = UUID()
+        let other = UUID()
+        #expect(store.load(account: owner) == .none)
         let snapshot = SubscriptionSnapshot(
             .active(plan: .plus, renewsOn: Date(timeIntervalSince1970: 0)), paymentMethod: .init(kind: .link))
-        try store.save(snapshot)
-        #expect(store.load() == snapshot)
+        try store.save(snapshot, account: owner)
+        #expect(store.load(account: owner) == snapshot)
+        #expect(store.load(account: other) == .none)
     }
 
     // MARK: the snapshot and its payment method (FR-016, FR-023)
