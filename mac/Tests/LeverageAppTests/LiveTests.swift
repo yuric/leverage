@@ -92,7 +92,7 @@ struct LiveTests {
         snapshot.localNotes = [InboxNote(
             id: UUID(), inboxItemID: SubscriptionModel.itemID, text: "Check the company card.",
             createdAt: Date(timeIntervalSince1970: 1_800_000_000))]
-        let file = folder.appendingPathComponent("subscription-accounts.json")
+        let file = folder.appendingPathComponent("subscription-accounts-v3.json")
         try DiskSnapshotStore.encode(snapshot).write(to: file)
         return (file, snapshot)
     }
@@ -418,11 +418,11 @@ struct RuntimeFakesTests {
 
 /// The stored subscription as `SubscriptionStore` keeps it, for a test that
 /// does not link the services lane.
-/// The subscription file in its current shape, version 2, holding one
+/// The subscription file in its current shape, version 3, holding one
 /// snapshot for `FakeSubscriptionStore.account`.
 private final class DiskSnapshotStore: SubscriptionStoring, @unchecked Sendable {
     private struct File: Codable {
-        var version = 2
+        var version = 3
         var accounts: [String: SubscriptionSnapshot]
     }
 
