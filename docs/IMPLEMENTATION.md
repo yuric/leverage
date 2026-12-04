@@ -238,6 +238,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   [homepage publish](https://github.com/yuric/leverage/actions/runs/47362219169).
   Monitoring remains a prerequisite for invitations.
 - **Docker-free Mac runtime** is a separate milestone from beta onboarding.
+  The [signed beta.6 round trip](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
+  recovered a guest-side comment on a separate rollback volume. The owner’s
+  read of [#316](https://github.com/yuric/leverage/pull/316) is pending.
   The [beta setup brief](beta-setup/PRD.md#verification-and-delivery-order)
   records the owner's decision that developers and CI may use Docker to
   prepare release artifacts. [#177](https://github.com/yuric/leverage/pull/177)
@@ -249,10 +252,7 @@ rule of a token provider, and every opencode reply file, is `invented`
   and audited the original 16 events. The [same-schema migration rehearsal](../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)
   restored a synthetic workspace with two saved tasks and verified a third
   task written through the target API. Rollback reopened the original
-  volume before target writes. The [signed beta.6 round trip](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
-  also recovered a guest-side comment on a separate rollback volume.
-  The owner’s read of [#316](https://github.com/yuric/leverage/pull/316) is pending.
-  Public packaging, installed-beta cutover
+  volume before target writes. Public packaging, installed-beta cutover
   and a live-app push under production scoped credentials are among the
   open gates in ADR 0032. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
   returned a verified static-site archive to the Mac. The repository approval fixture

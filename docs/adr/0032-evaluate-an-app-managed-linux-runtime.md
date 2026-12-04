@@ -59,6 +59,9 @@ its open disposable guest disk and excluded other VMs. Summed RSS can
 count shared pages twice. These values, the beta's container working
 sets and whole-machine idle have different accounting boundaries.
 
+The table records the initial comparison. The December 4 follow-ups below
+report the later migration and registry rehearsals.
+
 | Option | Measured size | First launch | Peak | Idle | Runtimes and updates | Workspace / live-app rehearsal |
 | --- | --- | --- | --- | --- | --- | --- |
 | Shipping Compose or interim guided Docker download | App 208.6 MiB (0.1.0 build 138); Desktop 2.10 GiB excluding VM | Not measured; development health 9.67 s | Not measured | Not measured; containers sampled at 372.31 MiB | 1 runtime: Desktop supplies the workspace, builder and pusher. Docker maintains Desktop; Leverage pins its images | Docker-free gate does not apply; shipped live-app path uses Docker |
@@ -114,7 +117,7 @@ Prototype a durable workspace data disk and external backups. Keep pending
 OCI layouts and their digests in private, atomically written host storage.
 Require a fresh approval if the retained artifact is lost.
 
-The [developer staging command](../DEPLOY.md) requires an unused destination
+The [developer staging command](../DEPLOY.md#staging-a-runtime-change-in-a-developer-rehearsal) requires an unused destination
 and matching applied migrations, then publishes by rename after replay.
 The [signed beta.6 round trip](../beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
 recovered an additional guest-side comment using the released restore.

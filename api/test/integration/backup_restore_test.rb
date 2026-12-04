@@ -470,7 +470,7 @@ class BackupRestoreTest < CommittingTestCase
     on_database(long_name) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
   end
 
-  test "a database created while runtime staging replays survives publication" do
+  test "a database created during runtime staging survives publication" do
     walk = Walk.new(seed: 610).run
     file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
     competitor = nil
@@ -479,7 +479,7 @@ class BackupRestoreTest < CommittingTestCase
       B::SPAWN.call(env, argv, **redirects)
     end
 
-    error = assert_raises(B::Failed) do
+    error = assert_raises(B::Refused) do
       capture_io { B.restore(file, target: target(@scratch), workspace_id: walk.workspace_id, stage_runtime: true, spawner: spawner) }
     end
     on_database(@scratch) { assert_equal "Changed after the dump", Task.find(competitor.id).title }
@@ -487,6 +487,37 @@ class BackupRestoreTest < CommittingTestCase
     assert_includes error.message, staged
     assert_match(/appeared during staging/, error.message)
     on_database(staged) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
+  end
+
+  test "an interrupted runtime restore discards only its incomplete staging database" do
+    walk = Walk.new(seed: 611).run
+    file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    spawner = lambda do |env, argv, **redirects|
+      raise Interrupt if argv.first == "pg_restore" && argv.include?("--section=post-data")
+      B::SPAWN.call(env, argv, **redirects)
+    end
+    assert_raises(Interrupt) do
+      B.restore(file, target: target(@scratch), workspace_id: walk.workspace_id, stage_runtime: true, spawner: spawner)
+    end
+    assert_empty restoring_databases
+  end
+
+  test "a staging name taken by another restore is never cleaned up by this one" do
+    walk = Walk.new(seed: 612).run
+    file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    occupied = nil
+    spawner = lambda do |env, argv, **redirects|
+      if argv.first == "createdb"
+        occupied = argv.last
+        output, status = Open3.capture2e(env, *argv)
+        assert status.success?, output
+      end
+      B::SPAWN.call(env, argv, **redirects)
+    end
+    assert_raises(B::Failed) do
+      B.restore(file, target: target(@scratch), workspace_id: walk.workspace_id, stage_runtime: true, spawner: spawner)
+    end
+    assert_equal [ occupied ], restoring_databases
   end
 
   # This version's code cannot replay a log whose schema it has never

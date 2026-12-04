@@ -739,7 +739,8 @@ With the guest writers stopped, a fresh backup contained 19 events.
 A separate rollback volume refused a truncated archive, then restored
 the intact archive after guest shutdown. Both comments, credential states
 and all 19 events matched the guest snapshot. Replay and audit passed.
-The four beta.6 services reopened the board after another hosted sign-in.
+The four beta.6 services restarted on the recovery volume. An HTTP
+client read the board after another hosted sign-in.
 After stopping the rollback copy, the unmodified signed beta.6 app was
 launched against the retired project. It detected its original volume
 and refused startup because its database password was held separately.

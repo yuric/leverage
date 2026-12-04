@@ -301,8 +301,8 @@ module Leverage
     # include the one that rebuilds the steps of promoted Imaginarium ideas
     # (StepRepair); the call below is that repair for a schema that was
     # already current, and does nothing once the migration has run. On any
-    # failure, of whatever kind, staging is dropped, the target was never
-    # touched, and the error is a Failed.
+    # failure or graceful interruption, discard the unfinished copy we
+    # created. Leave the destination untouched.
     def restore_into(staging, file, workspace_id, spawner, stage_runtime: false)
       tool!(staging, spawner, "createdb", *staging.connection_args, "--maintenance-db=#{MAINTENANCE_DATABASE}",
         staging.database)
@@ -319,11 +319,13 @@ module Leverage
         StepRepair.call unless StepRepair.migrated?
         verify!(workspace_id)
       end
+      verified = true
     rescue StandardError => error
-      drop_quietly(staging, spawner) if created
       raise if error.is_a?(Failed)
 
       raise Failed, "#{error.class.name}: #{first_line(error.message)}"
+    ensure
+      drop_quietly(staging, spawner) if created && !verified
     end
 
     # Ends, in staging, every bearer token the dump holds (question 47). A
@@ -401,8 +403,8 @@ module Leverage
     def rename_database(target, from:, stage_runtime: false)
       with_pg(target, MAINTENANCE_DATABASE) do |pg|
         pg.exec("ALTER DATABASE #{pg.quote_ident(from)} RENAME TO #{pg.quote_ident(target.database)}")
-      rescue PG::DuplicateDatabase
-        raise unless stage_runtime
+      rescue PG::DuplicateDatabase, PG::UniqueViolation
+        raise unless stage_runtime && database_exists?(target)
 
         raise Refused, "The destination #{target.database} appeared during staging. " \
                        "Both databases were kept. Inspect #{from} and #{target.database} before starting the runtime."
