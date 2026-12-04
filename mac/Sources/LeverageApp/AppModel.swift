@@ -679,10 +679,22 @@ final class AppModel {
 
     // MARK: quitting
 
+    #if LEVERAGE_GUEST_REHEARSAL
+    var privateAccountSession: String? { try? runtime.hostedAccount?.sessions.load() }
+    func stoppedPrivateGuestCleanly() async -> Bool {
+        guard let server = runtime.server as? RehearsalServer else { return false }
+        return await server.stoppedCleanly
+    }
+    #endif
+
     /// Before the app quits: the events tail ends and the helper is asked to
     /// stop, which stops the runs (PK-8). The owner stays signed in.
+
     func prepareToQuit() async {
         isQuitting = true
+        #if LEVERAGE_GUEST_REHEARSAL
+        await runtime.server.pauseForRelease()
+        #endif
         await installer.prepareToQuit()
         if let lease = hostedLease { _ = try? runtime.hostedAccount?.checkpoint(lease, flush: true) }
         hostedCheck?.cancel()
