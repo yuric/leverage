@@ -403,33 +403,49 @@ identical compressed bytes, SHA-256
 A fresh run of the signed app built from e2bd4dd0 took 44.80 s. It
 verified the snapshot at 12 s and exported at 14 s. The Mac verified
 `sha256:9ecc890b13d588890ded6eecacd254c464a772b6302dfc03e30ad229016fbaf2`.
-The repository approval fixture then passed all 23 assertions and the
+The earlier repository approval fixture then passed all 23 assertions and the
 workspace log replay for that exact archive. A separate session ran the
 same signed package against a fresh disk in 47.89 s and passed all 23
 assertions for
 `sha256:c5637de0bed3b0848e186c3b8fd577a7f18b137f703c232b2c0ff1d0ac8cfefa`.
 
+Both retained apps passed a later strict Developer ID signature check
+for the release team `G5Y92AUZTW`. Their measured identities are below.
+The original run logs do not record per-launch package hashes.
+The corrected unmasked and offline-masked pairs used the respective
+package paths; the independent masked wrapper also verified its signature
+before launch.
+
+| Retained builder | Unmasked | Masked |
+| --- | --- | --- |
+| CDHash | `1477db0299c3aa585c4c951d2d8cde56b7fa66bf` | `13fac272cf428172efd94a4c0efa92ce2a3b60a6` |
+| NativeBuilder SHA-256 | `48de2fcb229b0d6b7d99f37384183bf398ee3561c337456c49e41475e860eb1f` | `e86cad779d113c63e23172512062e36d88dd8ddf599b7bf5248f390eac04ff70` |
+| Compressed base SHA-256 | `6a71ab295ddfa873cc432d430182387b105b2043b33c32d37344c92e3b630263` | `a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2` |
+| Builder ISO SHA-256 | `3a5a00c8f31b876bcc8712e24b109662d95837ec8e6aef514c40b7a99db32708` | `10c5cea41868fe4bb0621c0f64b5ed34aec7e58de075bd6d778e02d70d172332` |
+
 The 167.63 s, 160.79 s and 47.89 s runs used independent private
 approval wrappers outside the checkout. The 44.80 s run used the
-repository approval fixture. The same two masked artifacts (44.80 s and
-47.89 s) were then exercised with the repository fixture. The signed
-packaging inputs, guest scripts and Swift AppManifest are identical
-between e2bd4dd0 and 8f9efaaa. The intervening builder changes affected
-the README, host verifier and artifact staging. The measured 44.80 s
+repository approval fixture. Both retained masked artifacts (44.80 s and 47.89 s) subsequently
+passed the revised repository fixture at 998958c2 with 25 assertions
+and event-log replay apiece. The signed packaging inputs, guest scripts,
+Swift AppManifest, LeverageKit, API and hosting sources are identical
+between e2bd4dd0 and 998958c2. The changes in those input paths
+were confined to builder documentation, host verification, staging and
+the approval fixture. The measured 44.80 s
 includes 30 s after the guest reported export and began shutdown. The
 private guest journal does not establish how that time was divided.
 Each cold run expanded approximately 3.5 GiB into its own writable disk.
 
 With the host and fixture checks revised after independent review, the
 Mac verified each retained archive, rejected the wrong layout before an
-upload, pushed under the matching workspace approval and confirmed the
-registry digest. The loopback registry required credentials for a new
+upload, uploaded after the fixture observed the workspace approval and confirmed
+the registry digest. The loopback registry required credentials for a new
 upload (HTTP 401). The workspace refused a helper start before approval.
 The hosting controller refused the absent image, an uploaded alternate and
 another account. The approved digest queued and replay returned the
 same deploy. The trace supplies a synthetic snapshot hash. Binding the
-real helper snapshot to the build remains open. The local registry-wide
-basic credential can push other digests. The pusher checks locally and
+real helper snapshot to the build remains open. Issuance of a hosting grant before approval remains untested. The
+pre-existing, local registry-wide basic credential can push other digests. The pusher checks locally and
 hosting independently checks the deploy digest.
 
 A separate five-minute signed local grant test used an issuer and
