@@ -477,9 +477,8 @@ Where two inventories chose differently, the decision names the conflict.
   call, and every later report with a spend above zero in that project
   was refused. Alternatives: a lower ceiling, or one set in workspace
   settings; or a total that saturates instead of refusing.
-- **DB-58** `[shape]` Awaiting the owner (question 45 in
-  `docs/IMPLEMENTATION.md`; pull request #203 is held until it is
-  answered). `mention.attempt_ended` gains the ending `failed` as
+- **DB-58** `[shape]` Answered yes by the owner on 2026-12-04 (question
+  45 in `docs/IMPLEMENTATION.md`; pull request #203 built it). `mention.attempt_ended` gains the ending `failed` as
   version 2, not in place: the public beta-3 build wrote version 1, and a
   released version is never edited (README, Versioning). Version 1 stays
   registered for the logs that hold it, and every golden trace moved to
@@ -2031,9 +2030,9 @@ deploy". Each contract file is widened in place.
   and added anew. Descriptions and positions are not in the log, so
   replay is unchanged and no event changes version.
 - **An edit cannot drop a deploy still bound to the hosting service
-  (FR-180).** `[reading]` Until the owner answers question 57 in
-  docs/IMPLEMENTATION.md, Edit contract and Complete contract are refused
-  `invalid_state`, with a `reason` the owner can act on, when the new
+  (FR-180).** `[reading]` As decided on the owner's behalf on 2026-12-04
+  (question 57 in docs/IMPLEMENTATION.md), Edit contract and Complete
+  contract are refused `invalid_state`, with a `reason` the owner can act on, when the new
   contract has no deploy while the task's deploy may hold a place (the
   helper took up a `deploy_app` request for it) or is waived with a
   teardown unfinished or failed. Cancel still takes the place down. A
