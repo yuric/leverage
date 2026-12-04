@@ -56,5 +56,6 @@ Everything else in ADR 0004 stands.
   from a build before this rule, or when someone runs `docker image tag`.
 - Builds of one source differ in tag, so the tag alone does not show that
   two bundles hold the same image.
-- A source build still checks no schema before it starts
+- A source build still checks no schema before it starts, as decided on
+  the owner's behalf on 2026-12-04
   ([question 54](../IMPLEMENTATION.md#questions-for-the-owner)).
