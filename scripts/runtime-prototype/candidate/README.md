@@ -55,6 +55,17 @@ The installed beta and its updater keep their existing Compose workspace.
 For staging on an account that already used another candidate, preserve its
 closed support folder before testing another fresh installation.
 
+If the Mac or the app stops abruptly during the first setup, reopen the
+candidate. If it shows “Leverage could not start,” choose **Try again**.
+If setup still fails and this candidate has never reached sign-in or Task
+board, quit it. In Finder, choose Go > Go to Folder and enter
+`~/Library/Application Support`. Rename `Leverage Managed Candidate` to
+an unused name such as `Leverage Managed Candidate interrupted setup`.
+Reopen the same signed app. It creates a fresh disk and keeps the
+interrupted disk and its `logs/app.log` in the renamed folder. If this
+candidate has previously opened a workspace, keep its folder in place
+and provide the app log to the staging maintainer for recovery.
+
 This private image has no notarization ticket. The public release decision
 and the clean 8 GB M1 and macOS 14 checks are tracked in
 [ADR 0032](../../../docs/adr/0032-evaluate-an-app-managed-linux-runtime.md#acceptance-before-a-default-changes).
