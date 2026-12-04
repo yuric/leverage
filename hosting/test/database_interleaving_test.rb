@@ -57,7 +57,7 @@ class DatabaseInterleavingTest < Minitest::Test
 
   # Every pause point of first, for each pause; the violations found, with
   # where the first was paused.
-  def explore(setup, first, second)
+  def explore(setup, first, second, check: ->(_world, _context) { [] })
     found = []
     tried = 0
     PAUSES.each do |pause|
@@ -70,7 +70,9 @@ class DatabaseInterleavingTest < Minitest::Test
         tried += 1
         il.run_teardown_jobs
         il.finish_and_check
-        il.violations.uniq.each { |violation| found << "#{violation} (paused #{pause} s before #{il.paused_at})" }
+        (il.violations + check.call(world, context)).uniq.each do |violation|
+          found << "#{violation} (paused #{pause} s before #{il.paused_at})"
+        end
       end
     end
     assert_operator tried, :>, 10, "the first operation was paused at too few points"
@@ -272,7 +274,15 @@ class DatabaseInterleavingTest < Minitest::Test
     end
     first = ->(world, c, _il) { [Actor.new(:deploy, c[:a]["grant_id"]), -> { deploy_worker(world, c[:a_deploy]) }] }
     second = ->(world, c, il) { il.as(Actor.new(:deploy, c[:a]["grant_id"])) { deploy_worker(world, c[:a_deploy]) } }
-    assert_holds explore(setup, first, second)
+    assert_holds explore(setup, first, second, check: ->(world, c) { credential_failure(world, c[:a_deploy]) })
+  end
+
+  # A version that could not open its database when it migrated or was
+  # checked: the hosting service broke its credential. (Judged by the
+  # refused connection, not by the deploy's failure code, which a lost
+  # answer of the record store gives too.)
+  def credential_failure(world, _started = nil)
+    world.refused.empty? ? [] : ["credential: #{world.refused.size} connections of a version were refused"]
   end
 
   # --- a repair of a wrong image and a deploy ---------------------------------
@@ -430,7 +440,7 @@ class DatabaseInterleavingTest < Minitest::Test
     recover = lambda do |world, c, il|
       il.as(Actor.new(:deploy, c[:a]["grant_id"])) { il.outcome { deploy_worker(world, c[:a_deploy]) } }
       world.time += 1100
-      goes_live(world, il, World::OTHER_DIGEST)
+      credential_failure(world) + goes_live(world, il, World::OTHER_DIGEST)
     end
     assert_holds explore_crashes(setup, operation, recover)
   end
@@ -527,6 +537,14 @@ class DatabaseInterleavingTest < Minitest::Test
       problems
     end
     assert_holds explore_crashes(opening, the_figures, opened)
+    # The figures are not run again: the database grows over the cap
+    # first, and the guard must close it whatever was recorded.
+    regrown = lambda do |world, c, il|
+      size!(world, c[:app_id], true)
+      guard(world, il)
+      world.database.roles[Hosting::AppDatabase.login(c[:app_id])][:limit].zero? ? [] : ["capped: over the cap and open after the guard"]
+    end
+    assert_holds explore_crashes(opening, the_figures, regrown)
   end
 
   # --- the harness itself ----------------------------------------------------
