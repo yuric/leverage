@@ -755,6 +755,10 @@ final class AppModel {
 
     #if LEVERAGE_GUEST_REHEARSAL
     var privateAccountSession: String? { try? runtime.hostedAccount?.sessions.load() }
+    func claimedPrivateGuestTask() async -> RehearsalTask? {
+        guard let server = runtime.server as? RehearsalServer else { return nil }
+        return await server.claimedTask
+    }
     func stoppedPrivateGuestCleanly() async -> Bool {
         guard let server = runtime.server as? RehearsalServer else { return false }
         return await server.stoppedCleanly

@@ -324,7 +324,8 @@ research, and the following code and checks.
   `eval_rule.sh` (both suites, scored by `eval_score.py`),
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
 - `.github/workflows/private-workspace.yml` compiles the private guest app
-  and runs its runtime composition tests when the Mac or rehearsal sources change;
+  and tests its runtime composition and retained checkpoint when the Mac or
+  rehearsal sources change;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
   migrations-from-zero check, the import check, the home folder check, the image secret
   check, the reply-file check, the capture self-test, the complete-run check of each

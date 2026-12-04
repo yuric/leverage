@@ -105,6 +105,11 @@ its registry password before approval. Whether hosting will issue a
 grant before approval remains untested. Production grant issuance,
 ECR and a direct VZ web-app build remain open. [Developer observations](../beta-setup/runtime-evaluation.md)
 
+The private diagnostic has a two-launch rehearsal for a retained disk and
+EFI store. It compares the fixture task and its event history before any
+task write on reopen. Hosted sign-in stays in memory for each launch.
+[Private rehearsal procedure](../../scripts/runtime-prototype/hosted/README.md#verify-a-task-survives-a-private-reopen)
+
 Prototype a durable workspace data disk and external backups. Keep pending
 OCI layouts and their digests in private, atomically written host storage.
 Require a fresh approval if the retained artifact is lost.
