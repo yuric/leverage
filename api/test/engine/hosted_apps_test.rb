@@ -195,6 +195,36 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_nil held("snapshot_failed")
   end
 
+  { submitted: [ H::SNAPSHOT, "retry_snapshot" ], review_passed: [ H::BUILD, "retry_build" ],
+    started: [ H::DEPLOY_APP, "retry_deploy" ] }.each do |point, (kind, retry_command)|
+    test "a helper restart leaves #{kind} recoverable through the owner card" do
+      at(point)
+      interrupted = request(kind)
+      assert apply("issue_helper_token", @owner, { "name" => "Replacement helper" }).completed?
+      assert_equal "failed", interrupted.reload.state
+      assert_empty timer.result.fetch("timed_out_request_ids"), "respect the normal silence period"
+      silent(interrupted)
+      assert_equal [ interrupted.id ], timer.result.fetch("timed_out_request_ids")
+      assert held(H::HOLD_OF.fetch(kind))
+      assert_empty timer.result.fetch("timed_out_request_ids")
+      id = kind == H::SNAPSHOT ? @task.id : @action.id
+      assert apply(retry_command, @owner, { "id" => id }).completed?
+      assert_not held(H::HOLD_OF.fetch(kind))
+      assert_not_equal interrupted.id, request(kind).id
+      assert_empty timer.result.fetch("timed_out_request_ids"), "a fresh retry supersedes the interruption"
+    end
+  end
+
+  test "an interrupted snapshot never holds a cancelled task" do
+    at(:submitted)
+    interrupted = request(H::SNAPSHOT)
+    assert apply("issue_helper_token", @owner, { "name" => "Replacement helper" }).completed?
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    silent(interrupted)
+    assert_empty timer.result.fetch("timed_out_request_ids")
+    assert_not held("snapshot_failed")
+  end
+
   test "the helper's snapshot failure names its request, once, and Waive lets the review go on" do
     at(:submitted)
     asked = request("snapshot_work")

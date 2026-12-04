@@ -805,14 +805,31 @@ module Leverage
       end
     end
 
+    # A hosted work request failed by token replacement carries a result.
+    # Withdrawal and the dedicated failure commands leave result nil. The
+    # latest interrupted request can still open a hold, even after upgrade.
+    def timeout_candidates(workspace_id)
+      scope = HelperRequest.where(workspace_id: workspace_id)
+      interrupted = scope.where(kind: WORK_KINDS, state: "failed").where.not(result: nil)
+        .where(<<~SQL.squish)
+          NOT EXISTS (
+            SELECT 1 FROM helper_requests newer
+            WHERE newer.workspace_id = helper_requests.workspace_id AND newer.kind = helper_requests.kind
+              AND newer.params->>'action_id' = helper_requests.params->>'action_id'
+              AND (newer.requested_at, newer.id) > (helper_requests.requested_at, helper_requests.id)
+          )
+        SQL
+      scope.where(kind: TIMED_KINDS, state: UNFINISHED).or(interrupted)
+    end
+
     # The requests hosted_request_timeout is due on at at, oldest due
-    # first, each as [request, task, action, due_at]: unfinished, with no
+    # first, each as [request, task, action, due_at]: waiting, with no
     # progress for SILENCE seconds, and either for an open deploy whose
     # task is in the state the request waits in and has no open hold, or a
     # set_share or remove_app request, which waits held or not in any
     # state its command is accepted in (change_states; gate 9).
     def due_requests(workspace_id, at, limit:)
-      HelperRequest.where(workspace_id: workspace_id, kind: TIMED_KINDS, state: UNFINISHED)
+      timeout_candidates(workspace_id)
         .where(updated_at: ..(at - SILENCE)).order(:updated_at, :id).filter_map do |request|
           task = Task.find_by(workspace_id: workspace_id, id: request.params["task_id"])
           action = task && Action.find_by(workspace_id: workspace_id, id: request.params["action_id"], task_id: task.id)
