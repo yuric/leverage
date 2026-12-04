@@ -167,6 +167,7 @@
     {"command": "cancel", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": false, "refusal_guards": [{"when": "stale_solution_pick", "refusal": "invalid_state"}]},
     {"command": "ask_question", "work_call": true, "blocked_by_hold": false, "allowed_while_pending": false},
     {"command": "add_comment", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": true, "refusal_guards": [{"when": "invalid_mention_task", "refusal": "invalid_state"}, {"when": "stale_solution_pick", "refusal": "invalid_state"}]},
+    {"command": "record_transcript", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": true},
     {"command": "request_access", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": false},
     {"command": "answer_question", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": false, "refusal_guards": [{"when": "stale_solution_pick", "refusal": "invalid_state"}]},
     {"command": "overturn_answer", "work_call": false, "blocked_by_hold": false, "allowed_while_pending": false},
@@ -703,6 +704,17 @@
       "rows": [
         {"command": "add_comment", "from": null, "guard": ["task_content_retained"], "to": null, "refusal": null, "who": ["owner", "worker"], "hook": null, "builder_lease": null, "events": ["comment.added"], "conditional_events": [{"event": "mention.created", "when": "creates_mention"}, {"event": "inbox.revised", "when": "open_inbox_item_changed"}, {"event": "job.withdrawn", "when": "live_solution_job_for_item"}], "side_events": [], "holds_opened": [], "holds_closed": []},
         {"command": "add_comment", "from": null, "guard": ["task_content_deleted"], "to": null, "refusal": "invalid_state", "who": ["owner", "worker"], "hook": null, "builder_lease": null, "events": [], "conditional_events": [], "side_events": [], "holds_opened": [], "holds_closed": []}
+      ]
+    },
+    {
+      "id": "record_transcript",
+      "source": "derived",
+      "prd_lines": [645, 909, 912],
+      "decision": "RT-1",
+      "note": "The holder's runner adds entries to its current run's transcript (FR-200). Writes no event and changes no state, lease, hold or step (FR-204). A seat that connects on its own is refused forbidden (FR-203).",
+      "rows": [
+        {"command": "record_transcript", "from": "working", "guard": [], "to": "working", "refusal": null, "who": ["holder"], "hook": null, "builder_lease": null, "events": [], "conditional_events": [], "side_events": [], "holds_opened": [], "holds_closed": [], "note": "No event: the entries and the run are stored outside the log (FR-204, RT-1)."},
+        {"command": "record_transcript", "from": "finishing", "guard": [], "to": "finishing", "refusal": null, "who": ["holder"], "hook": null, "builder_lease": null, "events": [], "conditional_events": [], "side_events": [], "holds_opened": [], "holds_closed": [], "note": "No event: the entries and the run are stored outside the log (FR-204, RT-1)."}
       ]
     },
     {

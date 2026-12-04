@@ -1,0 +1,264 @@
+module Leverage
+  # Run transcripts (PRD FR-199 to FR-204): the one module that writes
+  # task_runs and task_run_entries. A run is one seat's work on a task on
+  # one credential, from its claim, fresh lease or start until it ends; its
+  # entries are Leverage's own copy of what the run did. Neither is in the
+  # event log: nothing here writes an event, and the task's state, lease,
+  # holds and handoff are left as they are (FR-204).
+  #
+  # Every write happens inside a command, under the workspace lock it
+  # holds, so two writers never race for a run; the unique indexes on
+  # (task_id, position) and (task_id, seat_id, run_key) back that up.
+  #
+  # A run's key says which start it belongs to: "run:<run_started_at>" for
+  # a seat the app runs whose run has started (SeatRuns.issue_token sets
+  # run_started_at), else "lease:<id of the event that granted the
+  # lease>". A retried claim, lease or start finds its run by that key, or
+  # takes over a run that never recorded anything (ensure).
+  module TaskRuns
+    # A run stores at most this many entries (FR-200).
+    MAX_ENTRIES = 500
+    # The events that end a run for a limit or a sign-out.
+    INTERRUPTIONS = { "credential.limit_reached" => "limit", "credential.signed_out" => "signed_out" }.freeze
+    # The work a credential event may name besides a task: such a run is a
+    # review's, a job's or a mention's, never a builder's run on the task.
+    OTHER_WORK = %w[review_id job_id mention_attempt_id].freeze
+
+    module_function
+
+    # Called by Transitions::Context#emit for every event. A claim
+    # (task.claimed) or a fresh lease (an event naming lease_seat_id) makes
+    # sure the seat has a run on the task; a limit or a sign-out met by a
+    # builder's run on a task ends that run.
+    def on_event(ctx, event)
+      return interrupted(ctx, event) if INTERRUPTIONS.key?(event.type)
+      return unless event.task_id
+
+      payload = event.payload || {}
+      claim = event.type == Leases::BUILDER_GRANT
+      seat_id = claim ? value(payload, "seat_id") : value(payload, "lease_seat_id")
+      return unless seat_id
+
+      task = Task.find_by(id: event.task_id, workspace_id: event.workspace_id)
+      seat = Seat.find_by(id: seat_id, workspace_id: event.workspace_id)
+      return unless task && seat
+
+      recorded = claim ? value(payload, "credential_id") : task.credential_id
+      credential_id = seat.credential_id && (recorded || SeatRuns.run_credential_id(seat))
+      ensure_run(ctx, task: task, seat: seat, credential_id: credential_id, key: key_for(seat, event.id))
+    end
+
+    # SeatRuns.issue_token: a start that continues a task the seat holds
+    # (its params name task_id) begins a run there, on the start's
+    # credential, keyed by the run's new start time.
+    def on_start(ctx, seat, start)
+      task_id = start.params.is_a?(Hash) && start.params["task_id"]
+      return unless task_id
+
+      task = Task.find_by(id: task_id, workspace_id: seat.workspace_id, holder_seat_id: seat.id, state: %w[working finishing])
+      return unless task
+
+      ensure_run(ctx, task: task, seat: seat, credential_id: start.credential_id || seat.credential_id,
+        key: key_for(seat, nil))
+    end
+
+    # The seat's run on the task under key, made if there is none:
+    #
+    # - a run of the seat with that key is the answer (a retried claim,
+    #   lease or start);
+    # - else the task's latest run, when it is the seat's, on the same
+    #   credential, with no entry, no provider thread id and no
+    #   interruption, takes the new key (FR-199: a duplicate start);
+    # - else every run of the task still open ends now, and a new run
+    #   starts, numbered after the task's last.
+    #
+    # Returns the TaskRun.
+    def ensure_run(ctx, task:, seat:, credential_id:, key:)
+      runs = TaskRun.where(workspace_id: task.workspace_id, task_id: task.id)
+      found = runs.find_by(seat_id: seat.id, run_key: key)
+      return found if found
+
+      latest = runs.order(:position).last
+      if latest && retried_start?(latest, seat, credential_id)
+        latest.update!(run_key: key, updated_at: ctx.at)
+        return latest
+      end
+
+      runs.where(ended_at: nil).update_all(ended_at: ctx.at, updated_at: ctx.at)
+      credential = credential_id && Credential.find_by(id: credential_id, workspace_id: task.workspace_id)
+      own = seat.credential_id.present?
+      TaskRun.create!(workspace_id: task.workspace_id, task_id: task.id, seat_id: seat.id, credential_id: credential_id,
+        provider: credential&.provider || seat.provider,
+        model: credential ? Candidates.model_for(seat, credential) : seat.model.presence,
+        position: runs.maximum(:position).to_i + 1, run_key: key, started_at: ctx.at,
+        transcript_state: own ? "recording" : "unavailable", unavailable_reason: (own ? nil : "connects_on_its_own"),
+        created_at: ctx.at, updated_at: ctx.at)
+    end
+
+    # The key of the seat's current run on the task, or nil when the seat
+    # has no lease on it.
+    def current_key(task, seat)
+      return key_for(seat, nil) if seat.credential_id && seat.run_started_at
+
+      lease = Briefing.lease_event(task, seat: seat)
+      lease && key_for(seat, lease.id)
+    end
+
+    # The seat's current run on the task, made when it is missing (a run
+    # that began before this module recorded runs). nil when the seat has
+    # no lease on the task.
+    def current(ctx, task, seat)
+      key = current_key(task, seat)
+      return nil unless key
+
+      credential_id = seat.credential_id && (task.credential_id || SeatRuns.run_credential_id(seat))
+      ensure_run(ctx, task: task, seat: seat, credential_id: credential_id, key: key)
+    end
+
+    # Adds entries to the run's transcript (FR-200, FR-203). An entry
+    # whose position is stored already is ignored, so a retry adds nothing
+    # twice; one past the run's 500th place is dropped and the run is
+    # marked truncated. thread_id, when given, is stored. state complete
+    # marks the transcript finished unless it is truncated; truncated
+    # stays.
+    #
+    # entries - Hashes with string keys position, kind, text, truncated,
+    #           recorded_at (a String or a Time).
+    #
+    # Returns the TaskRun, reloaded.
+    def record(ctx, run, entries:, thread_id: nil, state: nil)
+      stored = TaskRunEntry.where(task_run_id: run.id).pluck(:position).to_set
+      fresh = entries.reject { |entry| stored.include?(entry.fetch("position")) }.uniq { |entry| entry.fetch("position") }
+      kept = fresh.select { |entry| entry.fetch("position") < MAX_ENTRIES }.first([ MAX_ENTRIES - stored.size, 0 ].max)
+      dropped = kept.size < fresh.size
+      unless kept.empty?
+        TaskRunEntry.insert_all(kept.map { |entry| entry_row(ctx, run, entry) }, unique_by: %i[task_run_id position])
+      end
+
+      changes = { updated_at: ctx.at }
+      changes[:provider_thread_id] = thread_id if thread_id
+      if dropped || state == "truncated"
+        changes[:transcript_state] = "truncated"
+      elsif state == "complete" && run.transcript_state != "truncated"
+        changes[:transcript_state] = "complete"
+      end
+      run.update!(changes)
+      run.reload
+    end
+
+    # Delete content (FR-204): the task's transcripts go with its other
+    # content. The runs stay, since they hold no content; their provider
+    # thread ids are cleared, and a run that had entries says truncated:
+    # what it recorded is no longer stored. The stored answers of earlier
+    # Record transcript calls lose the thread id too.
+    def delete_content(ctx, task)
+      runs = TaskRun.where(workspace_id: task.workspace_id, task_id: task.id)
+      emptied = TaskRunEntry.where(task_run_id: runs.select(:id)).distinct.pluck(:task_run_id)
+      TaskRunEntry.where(task_run_id: runs.select(:id)).delete_all
+      runs.where(id: emptied).update_all(transcript_state: "truncated", updated_at: ctx.at)
+      runs.where.not(provider_thread_id: nil).update_all(provider_thread_id: nil, updated_at: ctx.at)
+      Command.where(workspace_id: task.workspace_id, command: "record_transcript", outcome: "completed")
+        .where("result -> 'run' ->> 'task_id' = ?", task.id)
+        .update_all("result = jsonb_set(result, '{run,provider_thread_id}', 'null'::jsonb)")
+    end
+
+    # --- reads ------------------------------------------------------------
+
+    # The task's runs in the contract's TaskRun shape, oldest first.
+    #
+    # audience - :seat or :owner, which transcript path each run carries.
+    def for_task(task, audience)
+      runs = TaskRun.where(workspace_id: task.workspace_id, task_id: task.id).order(:position).to_a
+      counts = TaskRunEntry.where(task_run_id: runs.map(&:id)).group(:task_run_id).count
+      last = runs.last&.position
+      runs.map { |run| shape(run, audience, entry_count: counts.fetch(run.id, 0), later: run.position != last) }
+    end
+
+    # A builder's Previous runs (FR-201): every run of the task but the
+    # seat's current one, oldest first.
+    def previous_for(task, seat, audience)
+      key = current_key(task, seat)
+      current = key && TaskRun.find_by(workspace_id: task.workspace_id, task_id: task.id, seat_id: seat.id, run_key: key)
+      for_task(task, audience).reject { |run| run.fetch("id") == current&.id }
+    end
+
+    # The contract's TaskRunTranscript for one run of the task, or nil when
+    # the run is not the task's.
+    def transcript(task, run_id, audience)
+      run = TaskRun.find_by(id: run_id, workspace_id: task.workspace_id, task_id: task.id)
+      return nil unless run
+
+      entries = TaskRunEntry.where(task_run_id: run.id).order(:position).to_a
+      { "run" => shape(run, audience, entry_count: entries.size), "entries" => entries.map { |entry| entry_shape(entry) } }
+    end
+
+    # A run in the contract's TaskRun shape. A run that has ended (it has
+    # an end time, or a later run of the task exists) with no entry while
+    # it still says recording is answered unavailable, not_recorded
+    # (FR-203).
+    def shape(run, audience, entry_count: nil, later: nil)
+      count = entry_count || TaskRunEntry.where(task_run_id: run.id).count
+      later = TaskRun.where(task_id: run.task_id).where("position > ?", run.position).exists? if later.nil?
+      state = run.transcript_state
+      reason = run.unavailable_reason
+      state, reason = "unavailable", "not_recorded" if state == "recording" && count.zero? && (run.ended_at || later)
+      { "id" => run.id, "task_id" => run.task_id, "position" => run.position, "seat_id" => run.seat_id,
+        "credential_id" => run.credential_id, "provider" => run.provider, "model" => run.model,
+        "started_at" => time(run.started_at), "interruption" => run.interruption,
+        "interruption_event_id" => run.interruption_event_id, "ended_at" => time(run.ended_at),
+        "provider_thread_id" => run.provider_thread_id, "transcript_state" => state, "unavailable_reason" => reason,
+        "entry_count" => count, "transcript_path" => path(run, audience) }
+    end
+
+    def path(run, audience)
+      prefix = audience == :owner ? "/v1/owner/tasks" : "/v1/tasks"
+      "#{prefix}/#{run.task_id}/runs/#{run.id}/transcript"
+    end
+
+    # --- helpers ----------------------------------------------------------
+
+    def key_for(seat, lease_event_id)
+      return "run:#{seat.run_started_at.utc.iso8601(6)}" if seat.credential_id && seat.run_started_at
+
+      "lease:#{lease_event_id}"
+    end
+
+    def retried_start?(run, seat, credential_id)
+      run.seat_id == seat.id && run.credential_id == credential_id && run.interruption.nil? &&
+        run.provider_thread_id.nil? && !TaskRunEntry.where(task_run_id: run.id).exists?
+    end
+
+    # A limit or a sign-out met by a seat's run on a task, and by no
+    # review, job or mention: the seat's latest run on the task ends with
+    # it, unless that run already ended for one.
+    def interrupted(ctx, event)
+      payload = event.payload || {}
+      seat_id = value(payload, "seat_id")
+      return unless event.task_id && seat_id && OTHER_WORK.all? { |key| value(payload, key).nil? }
+
+      run = TaskRun.where(workspace_id: event.workspace_id, task_id: event.task_id, seat_id: seat_id).order(:position).last
+      return unless run && run.interruption.nil?
+
+      run.update!(interruption: INTERRUPTIONS.fetch(event.type), interruption_event_id: event.id,
+        ended_at: run.ended_at || ctx.at, updated_at: ctx.at)
+    end
+
+    def entry_row(ctx, run, entry)
+      recorded = entry.fetch("recorded_at")
+      { workspace_id: run.workspace_id, task_run_id: run.id, position: entry.fetch("position"), kind: entry.fetch("kind"),
+        text: entry.fetch("text"), truncated: entry.fetch("truncated"),
+        recorded_at: recorded.is_a?(String) ? Time.iso8601(recorded) : recorded, created_at: ctx.at }
+    end
+
+    def entry_shape(entry)
+      { "position" => entry.position, "kind" => entry.kind, "text" => entry.text, "truncated" => entry.truncated,
+        "recorded_at" => time(entry.recorded_at) }
+    end
+
+    def value(payload, key) = payload[key] || payload[key.to_sym]
+
+    def time(value) = value&.utc&.iso8601(6)
+
+    private_class_method :key_for, :retried_start?, :interrupted, :entry_row, :entry_shape, :value, :time
+  end
+end

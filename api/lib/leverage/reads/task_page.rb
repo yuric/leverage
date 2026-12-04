@@ -81,6 +81,7 @@ module Leverage
           any_action_started: events.any? { |event| ACTION_STARTED.include?(event.type) },
           questions: ::Question.where(task_id: task.id).order(:asked_at, :id).map { |question| Question.shape(question) },
           comments: comments, mentions: mentions,
+          runs: TaskRuns.for_task(task, :owner),
           holds: holds.map { |hold| Shapes.hold(hold) },
           **waiting,
           reviews: reviews.map { |review| Shapes.review(review) },

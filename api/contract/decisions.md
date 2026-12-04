@@ -2282,6 +2282,28 @@ deploy". Each contract file is widened in place.
   an approval after the override passes it. No approval job is queued
   (FR-176).
 
+## Run transcripts
+
+- **RT-1** `[reading]` Record transcript (FR-200, FR-203) is a command
+  with its own derived group, `record_transcript`, so its refusals follow
+  the registry's precedence like every holder call: Working and Finishing
+  only, the holder under a live or paused lease, and `forbidden` for a
+  seat that connects on its own, the existing refusal for a caller whose
+  kind may not make the call. It writes no event: runs and transcripts are
+  outside the log (FR-204), so replay and the log audit do not see them.
+  It is not a work call, a hold does not block it and a pending
+  transition does not either, since a runner must send what it recorded
+  before it ends for a limit or a sign-out (FR-200). An entry whose
+  position is stored is ignored, which makes a retry under another key
+  harmless. The server also drops an entry past the run's 500th place and
+  marks the run truncated, although the request schema already bounds
+  positions to 0 to 499. Delete content deletes a task's entries and
+  clears its runs' provider thread ids; a run that had entries then says
+  `truncated`, since its material is no longer stored, and the runs, which
+  hold no content, stay. Alternative: a helper report, which would let the
+  helper write any seat's transcript; or `unavailable` after deletion,
+  whose reasons say nothing was recorded.
+
 ## Coverage index
 
 Every gap ID, with the decision that settles it.

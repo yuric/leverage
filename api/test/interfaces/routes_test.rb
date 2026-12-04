@@ -75,6 +75,9 @@ class RoutesTest < ActiveSupport::TestCase
     reply_to_agent_mention dismiss_agent_mention set_delegate clear_delegate
   ].freeze
 
+  # Run transcripts (FR-199 to FR-204).
+  RUN_TRANSCRIPTS = %w[get_task_runs get_task_run_transcript record_transcript get_owner_task_run_transcript].freeze
+
   DIRECTING_VIEWS = %w[list_labels create_label change_label remove_label set_task_labels list_views save_view
                        get_view_tasks remove_view].freeze
 
@@ -90,7 +93,8 @@ class RoutesTest < ActiveSupport::TestCase
       MILESTONE_7.keys +
       %w[add_comment add_task_comment get_agent_floor search_workspace add_inbox_note get_inbox_navigation
         get_access_response save_access_response declare_capabilities add_tag change_tag remove_tag resolve_task_tag
-        offer_blocked_task_again resolve_tag downgrade_tag] + HOSTED_APPS + DIRECTING_CHAT + DIRECTING_VIEWS
+        offer_blocked_task_again resolve_tag downgrade_tag] + HOSTED_APPS + DIRECTING_CHAT + DIRECTING_VIEWS +
+      RUN_TRANSCRIPTS
     assert_equal (expected + %w[get_owner_identity exchange_hosted_session get_imaginarium_catalog get_workspace_export
       list_helper_credentials]).sort, RouteTable::ROUTES.keys.sort
     assert_equal operations.keys.sort, RouteTable::ROUTES.keys.sort
