@@ -528,6 +528,17 @@ struct PlanFeaturesAppTests {
         }
     }
 
+    /// The app's record of unfinished Add token presses, on a clock that
+    /// stands still: these tests happen while the helper still keeps the
+    /// pasted token. On the real clock a test that a parallel run keeps
+    /// waiting on the main actor for more than the token's 60 seconds
+    /// crosses the bound it does not test, and Add is settled by reading its
+    /// record instead of being sent again. The bound has its own test.
+    private static func addsWithinTheTokensLifetime() -> UnfinishedTokenAdds {
+        let now = ContinuousClock.now
+        return UnfinishedTokenAdds(now: { now })
+    }
+
     private func tokenModel(
         _ owner: FakeOwnerAPI, id: UUID = UUID(), adds: UnfinishedTokenAdds, helper: FakeAppRuntime = FakeAppRuntime(),
         planCheck: @escaping @MainActor () async -> PlanEntitlements = { Self.noSubscription }
@@ -588,7 +599,7 @@ struct PlanFeaturesAppTests {
     @Test("an Add token closed while its check runs keeps its slot until that check ends (FR-193)")
     func tokenClosedMidCheckHoldsItsSlot() async throws {
         let server = TokenServer()
-        let adds = UnfinishedTokenAdds()
+        let adds = Self.addsWithinTheTokensLifetime()
         let first = try await firstAddClosed(server, adds: adds)
         let refused = await pressSecond(server, adds: adds)
         #expect(!admitted(refused, server), "the closed pop-up's token is still being checked")
@@ -602,7 +613,7 @@ struct PlanFeaturesAppTests {
           arguments: CountRead.allCases)
     func passedCheckStaysCounted(_ read: CountRead) async throws {
         let server = TokenServer()
-        let adds = UnfinishedTokenAdds()
+        let adds = Self.addsWithinTheTokensLifetime()
         let first = try await firstAddClosed(server, adds: adds)
         let second = await pressSecond(server, adds: adds, ending: first, as: .finished, at: read)
         #expect(!admitted(second, server))
@@ -612,7 +623,7 @@ struct PlanFeaturesAppTests {
           arguments: [CountRead.beforeCount, .beforeCheckRead, .afterCheckRead])
     func failedCheckFreesItsSlot(_ read: CountRead) async throws {
         let server = TokenServer()
-        let adds = UnfinishedTokenAdds()
+        let adds = Self.addsWithinTheTokensLifetime()
         let first = try await firstAddClosed(server, adds: adds)
         let second = await pressSecond(server, adds: adds, ending: first, as: .failed, at: read)
         #expect(admitted(second, server) == (read != .afterCheckRead))
@@ -621,7 +632,7 @@ struct PlanFeaturesAppTests {
     @Test("an Add token on its way to the server holds its slot (FR-193)")
     func addOnItsWayHoldsItsSlot() async throws {
         let server = TokenServer()
-        let adds = UnfinishedTokenAdds()
+        let adds = Self.addsWithinTheTokensLifetime()
         let id = UUID()
         let first = await tokenModel(server.owner, id: id, adds: adds)
         let gate = Gate()
@@ -702,7 +713,7 @@ struct PlanFeaturesAppTests {
           arguments: FirstAnswer.allCases)
     func firstAnswerHoldsOrFrees(_ row: FirstAnswer) async throws {
         let server = TokenServer()
-        let adds = UnfinishedTokenAdds()
+        let adds = Self.addsWithinTheTokensLifetime()
         let runtime = FakeAppRuntime()
         if row == .helperNotRunning { runtime.fakeHelper.sendFailure.value = URLError(.cannotConnectToHost) }
         try await firstPressed(server, id: UUID(), adds: adds, fate: row.fate, runtime: runtime,
@@ -719,7 +730,7 @@ struct PlanFeaturesAppTests {
           arguments: beforeLookupCodes)
     func takenThenAnsweredBeforeTheKey(_ code: TransportErrorCode) async throws {
         let server = TokenServer()
-        let adds = UnfinishedTokenAdds()
+        let adds = Self.addsWithinTheTokensLifetime()
         let id = UUID()
         try await firstPressed(server, id: id, adds: adds, fate: .takenThen(code))
         let second = await pressSecond(server, adds: adds)
@@ -727,7 +738,7 @@ struct PlanFeaturesAppTests {
 
         // Nothing ran: sending A again settles it.
         let fresh = TokenServer()
-        let freshAdds = UnfinishedTokenAdds()
+        let freshAdds = Self.addsWithinTheTokensLifetime()
         let other = UUID()
         let first = await tokenModel(fresh.owner, id: other, adds: freshAdds)
         fresh.fates.update { $0[other] = [.beforeLookup(code), .rolledBack] }
@@ -824,7 +835,7 @@ struct PlanFeaturesAppTests {
           arguments: SentAgain.allCases)
     func unsettledAddSentAgain(_ row: SentAgain) async throws {
         let server = TokenServer()
-        let adds = UnfinishedTokenAdds()
+        let adds = Self.addsWithinTheTokensLifetime()
         let id = UUID()
         let first = await tokenModel(server.owner, id: id, adds: adds)
         server.fates.update { $0[id] = row.fates }
@@ -916,7 +927,7 @@ struct PlanFeaturesAppTests {
     @Test("two Add token presses at once are counted one at a time, so only one takes the last slot (FR-193)")
     func tokenAddsCountedOneAtATime() async throws {
         let server = TokenServer()
-        let adds = UnfinishedTokenAdds()
+        let adds = Self.addsWithinTheTokensLifetime()
         let firstPlan = Gate()
         let planReads = Locked(0)
         let plan: @MainActor () async -> PlanEntitlements = {

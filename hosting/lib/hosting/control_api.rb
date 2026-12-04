@@ -118,6 +118,7 @@ module Hosting
       new_app = app.delete("new") { false }
       check_binding!(app, action_id)
       raise Error.new(409, "stack_changed") unless app["stack"] == manifest["stack"]
+      app = hold_web_place!(app) if app["stack"] == "web_app" && !new_app
       ensure_repository!(app["app_id"])
 
       now = @deps.now
@@ -176,10 +177,19 @@ module Hosting
     # account change that came after the checks above refuses the grant
     # here, and while the image is being deleted the helper tries again
     # (Images).
-    def take_latest_grant!(app_id, grant_id, digest, account_id)
-      @store.take_latest_grant(app_id, grant_id, digest, account_id)
+    #
+    # A web app's grant also needs its web app place (Store#take_web_place):
+    # one the hourly mend gave back meanwhile is taken again first.
+    def take_latest_grant!(app_id, grant_id, digest, account_id, tries: 2)
+      web = @store.app(app_id)&.fetch("stack", nil) == "web_app"
+      @store.take_latest_grant(app_id, grant_id, digest, account_id, web: web)
     rescue ConditionFailed => e
-      raise Error.new(409, "app_removed") if e.failed.include?(0)
+      if e.failed.include?(0)
+        app = @store.app(app_id)
+        raise Error.new(409, "app_removed") if app.nil? || %w[removing removed].include?(app["state"]) || tries < 2
+        hold_web_place!(app)
+        return take_latest_grant!(app_id, grant_id, digest, account_id, tries: tries - 1)
+      end
       ensure_usable!(@store.account(account_id)) if e.failed.include?(2)
       raise Error.new(503, "unavailable", "the image is being deleted", headers: { "retry-after" => BUSY_RETRY })
     end
@@ -203,14 +213,63 @@ module Hosting
         }
         name_entry = { "name" => name, "app_id" => app_id, "account_id" => account_id, "account_state" => "active",
                        "state" => "reserved", "stack" => manifest["stack"], "shared" => false, "gate_generation" => 1 }
-        outcome = @store.create_app(app, name_entry, limit: limit)
+        outcome = busy_tried { @store.create_app(app, name_entry, limit: limit, web_places: web_app_places) }
         return app.merge("new" => true) if outcome == :created
         # Another call made the task's app first, whatever else was refused.
         existing = @store.app_for_task(account_id, workspace_id, task_id)
         return existing.merge("new" => false) if existing
         raise Error.new(403, "app_limit_reached") if outcome == :limit
+        refuse_web_app! if outcome == :web_places_full
+        uncounted! if outcome == :uncounted
       end
       raise Error.new(500, "internal", "no free name")
+    end
+
+    def web_app_places
+      @deps.config.web_app_places.to_i
+    end
+
+    # The refusal, with a log line of its own that a metric filter and an
+    # alarm read (infra/hosted-apps/alarms.yaml).
+    def refuse_web_app!
+      @deps.log.call({ "event" => "web_app_places_full", "places" => web_app_places })
+      raise Error.new(403, "web_app_places_full")
+    end
+
+    # A web app found for its task holds its web app place before its
+    # grant: one the hourly mend gave back (its first grant never
+    # completed), or one a build that kept no count made, takes it again
+    # (Store#take_web_place). Returns the app as it now is.
+    def hold_web_place!(app)
+      return app if app["web_place"] == true || %w[removing removed].include?(app["state"])
+      outcome = busy_tried { @store.take_web_place(app, web_app_places) }
+      refuse_web_app! if outcome == :full
+      uncounted! if outcome == :uncounted
+      @store.app(app["app_id"])
+    end
+
+    # Admission fails closed until the count is initialized: the figures
+    # count every web app that holds a place and mark the count
+    # initialized (Store#initialize_web_places), and the service's
+    # provisioning runs them, and checks they did, before the service
+    # takes traffic (infra README, Provisioning order).
+    def uncounted!
+      raise Error.new(503, "unavailable", "the web app places are not counted yet", headers: { "retry-after" => UNAVAILABLE_RETRY })
+    end
+
+    # Every new web app's write raises the one count item, so two at once
+    # may meet in a transaction conflict (Busy): it is tried again a few
+    # times, with a short pause, and then answered 503 unavailable.
+    BUSY_TRIES = 4
+    BUSY_PAUSE = 0.05
+
+    def busy_tried
+      BUSY_TRIES.times do |i|
+        return yield
+      rescue Busy
+        @deps.sleeper.call(BUSY_PAUSE * (2**i)) if i < BUSY_TRIES - 1
+      end
+      raise Error.new(503, "unavailable", "the hosting service is busy", headers: { "retry-after" => BUSY_RETRY })
     end
 
     # --- Deploys -----------------------------------------------------------

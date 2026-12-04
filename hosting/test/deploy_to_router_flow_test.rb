@@ -159,10 +159,13 @@ class DeployToRouterFlowTest < Minitest::Test
 
     records = @w.kv.scan(:records)
     kinds = records.map { |item| item["sk"].split("#").first }.tally
-    assert_equal({ "ACCOUNT" => 1, "TASK" => 2, "APP" => 2, "GRANT" => 2, "DEPLOY" => 2, "REPO" => 2 }, kinds,
+    # WEB_APP_PLACES is the service's own count of web app places, not the
+    # account's (infra/hosted-apps/README.md, Web app places).
+    assert_equal({ "WEB_APP_PLACES" => 1, "ACCOUNT" => 1, "TASK" => 2, "APP" => 2, "GRANT" => 2, "DEPLOY" => 2, "REPO" => 2 }, kinds,
                  "no record of any other kind is left")
     account = records.find { |item| item["sk"] == "ACCOUNT" }
     assert_equal ["torn_down", 0], account.values_at("state", "places"), "no place is held"
+    assert_equal 0, records.find { |item| item["sk"] == "WEB_APP_PLACES" }["places"], "no web app place is held"
     apps = records.select { |item| item["sk"] == "APP" }
     assert(apps.all? { |item| item["state"] == "removed" && item["shared"] == false }, apps.inspect)
     uses = records.select { |item| item["sk"].start_with?("REPO#") }

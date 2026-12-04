@@ -62,16 +62,25 @@ struct ActivityModelTests {
         let earlierRequested = Locked(false)
         let allowEarlier = Locked(false)
         let live = Locked(false)
+        // The earlier window's gate is armed only once the first window has
+        // been read, so a first read that asked from the start of the log
+        // cannot wait on a gate the test opens later.
+        let armed = Locked(false)
+        let firstWindows = Locked<[Int]>([])
         let events = server.events
         server.api.script {
             $0.events = { after, limit, wait in
                 if wait != nil {
-                    try await ShellFixtures.waitForActivity { live.value && after < 511 }
+                    try await ShellFixtures.waitForActivity("the live tail's event") { live.value && after < 511 }
                     return Self.page(events + [Self.event(511)], after: after, limit: limit)
+                }
+                guard armed.value else {
+                    firstWindows.update { $0.append(after) }
+                    return Self.page(events, after: after, limit: limit)
                 }
                 if after == 0 {
                     earlierRequested.update { $0 = true }
-                    try await ShellFixtures.waitForActivity { allowEarlier.value }
+                    try await ShellFixtures.waitForActivity("the earlier window") { allowEarlier.value }
                 }
                 return Self.page(events, after: after, limit: limit)
             }
@@ -81,6 +90,8 @@ struct ActivityModelTests {
         model.attach(to: feed)
         defer { model.detach(); feed.stop() }
         await model.load()
+        try #require(firstWindows.value == [10], "the first window is the last 500 events: \(firstWindows.value)")
+        armed.value = true
         try #require(model.hasEarlier)
         let earlier = Task { await model.showEarlier() }
         defer { earlier.cancel() }
@@ -145,7 +156,7 @@ struct ActivityModelTests {
                            : CredentialsList(credentials: [initial], asOfSeq: 1)
             }
             $0.events = { after, limit, wait in
-                if wait != nil { try await ShellFixtures.waitForActivity { live.value && after < 2 } }
+                if wait != nil { try await ShellFixtures.waitForActivity("the live tail's event") { live.value && after < 2 } }
                 return Self.page(live.value ? [renamed, moved] : [renamed], after: after, limit: limit)
             }
         }
@@ -250,10 +261,19 @@ struct ActivityModelTests {
 }
 
 private extension ShellFixtures {
-    static func waitForActivity(_ condition: @Sendable () -> Bool) async throws {
-        let deadline = ContinuousClock.now + Patience.scaled(.seconds(20))
+    /// Holds a fake's answer until the test opens its gate, the reader is
+    /// cancelled, or `testLimit` has passed. In a parallel run the test can
+    /// spend tens of seconds on the main actor's queue before it opens the
+    /// gate, so the hold is as long as a test may take; past it the test is
+    /// broken, and the hold records why and fails the read.
+    static func waitForActivity(_ what: String, _ condition: @Sendable () -> Bool) async throws {
+        let limit = testLimit
+        let deadline = ContinuousClock.now + limit
         while !condition() {
-            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+            guard ContinuousClock.now < deadline else {
+                Issue.record("The fake held \(what) for \(limit) and the test never opened its gate")
+                throw URLError(.timedOut)
+            }
             try await Task.sleep(for: .milliseconds(10))
         }
     }
