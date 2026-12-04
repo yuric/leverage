@@ -130,6 +130,12 @@ and with `LEVERAGE_HOSTING_KEYS` empty, its default, the server accepts no
 deploy receipt, refuses to add Deploy a live app to a task (FR-170), and
 logs a warning naming the variable when it starts.
 
+An update of the hosting service across the release of
+[ADR 0035](adr/0035-one-fenced-lease-per-app-database.md), upgrade or
+rollback, is drained first, as
+[Upgrading across ADR 0035](../infra/hosted-apps/README.md#upgrading-across-adr-0035)
+describes.
+
 ## Packaging a Mac release
 
 Use a clean checkout and an Apple Silicon build Mac with Docker Desktop,

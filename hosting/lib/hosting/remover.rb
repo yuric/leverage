@@ -36,10 +36,11 @@ module Hosting
     # deploy that went live meanwhile is never taken with it. The grant
     # that made the app's function must be the one read too
     # (Store::RESOURCE_GRANTS and RESOURCE_ATTEMPTS: an attempt is written
-    # before the function is made), and so must the database's maker
-    # (Store::DATABASE_MAKER, recorded under the lease before anything is
-    # made), so a database another grant's deploy began making after the
-    # read is never dropped with it.
+    # before the function is made), and so must the makers of the login
+    # and the database (Store::MAKERS, each recorded under the lease before
+    # it is made) and every record of an earlier release, so a login or
+    # database another grant's deploy began making after the read is never
+    # dropped with it.
     def start(app, as_read: nil)
       return app if app["state"] == "removed"
       if app["state"] == "removing"
@@ -220,11 +221,12 @@ module Hosting
     # nothing to put back has its route withdrawn (run_deploy_removal).
     #
     # Nor does an app whose function another grant owns or claims
-    # (Store.owner, Store.claim), or whose database another grant made
-    # (Store::DATABASE_MAKER, or a record of an earlier release): a Waive
-    # takes only what its own
-    # grant made, so one of a grant that made nothing takes nothing of
-    # the app's. The whole app's mark is written only while those records are
+    # (Store.owner, Store.claim), whose login or database another grant
+    # made (Store::MAKERS), or about whose database an earlier release
+    # recorded anything, whichever grant it names
+    # (Store#resources_of_other_grants?): a Waive takes only what its own
+    # grant made, so one of a grant that made nothing takes nothing of the
+    # app's. The whole app's mark is written only while those records are
     # still as read (start).
     def remove_deploy(app, grant)
       live_before = app[Store::LIVE_BEFORE] == true

@@ -1,14 +1,15 @@
 module Hosting
   # The one exclusive, fenced lease on an app's database and login (ADR
   # 0035; hosting-api.md, "The app's database"). Every operation that
-  # makes, changes the password of, hardens, drops or records the maker of
-  # them holds it, from before its first check until after its last
-  # statement and its last record write: a deploy worker's database step,
-  # a Waive's removal of its grant's deploy, and a removal of the whole
-  # app.
+  # makes, changes the password of, hardens, opens, closes, drops or
+  # records the maker of them holds it, from before its first check until
+  # after its last statement and its last record write: a deploy worker's
+  # database step, a Waive's removal of its grant's deploy, a removal of
+  # the whole app, and the size cap's close or open (Jobs#limit_under_lease).
   #
   # Taking it is one conditional write on the app record (Store#take_database_lease)
-  # that succeeds only once the last holder's time has passed, and adds
+  # that succeeds only once the last holder's time has passed and no drop
+  # of the release before ADR 0035 has time left on its mark, and adds
   # one to the app's fence: the holder's token, larger than any taken
   # before. The holder then raises the database's own fence to its token
   # (AppDatabase#raise_fence!), so from that moment no statement of an

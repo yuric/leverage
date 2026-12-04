@@ -1143,11 +1143,16 @@ customer app, run on the disposable verification deployment
   DO $fence$ BEGIN INSERT INTO leverage_database_fences AS f VALUES ('<login>', <token>) ON CONFLICT (login) DO UPDATE SET token = EXCLUDED.token WHERE f.token <= EXCLUDED.token; IF NOT FOUND THEN RAISE EXCEPTION 'leverage_fenced'; END IF; <statement>; END $fence$
   ```
 
-  `hosting/test/app_database_test.rb` checks that the code runs exactly
-  them. Pass: every statement succeeds. Then send one fenced statement
-  again with a `<token>` one lower than the last: Pass: it fails with
-  `leverage_fenced` and changes nothing. Record which settings the login
-  can override in its own session.
+  The first deploy makes the database sealed as `making_<login>_1`, its
+  token's name, and publishes it by the fenced rename; the database runs
+  `ALTER DATABASE … ALLOW_CONNECTIONS` as its owner's member, which no
+  Aurora run has tried yet either. `hosting/test/app_database_test.rb`
+  checks that the code runs exactly them. Pass: every statement
+  succeeds, and before the `ALLOW_CONNECTIONS true` line a connection as
+  `<login>` to `making_<login>_1` and then to `<login>` is refused. Then
+  send one fenced statement again with a `<token>` one lower than the
+  last: Pass: it fails with `leverage_fenced` and changes nothing. Record
+  which settings the login can override in its own session.
 
   ```sql
   -- first deploy
@@ -1406,6 +1411,41 @@ deploy, the verification deployment included.
 - The writer's `max_connections` with a 2 ACU maximum and a 0 minimum
   ([The shared cluster's connections](#the-shared-clusters-connections)).
 
+## Upgrading across ADR 0035
+
+The release that put every app database operation under one fenced
+lease ([ADR 0035](../../docs/adr/0035-one-fenced-lease-per-app-database.md))
+and any release before it must never run at once: the earlier release
+makes and drops app databases with no lease and no fence, and a drop it
+began can take a database the newer release has since gone live on. The
+hosting service has never run on AWS, so no deployment runs an earlier
+release today. Any deployment that does is updated across this release,
+upgrade or rollback alike, only drained:
+
+1. Stop the functions that send app database statements:
+   `aws lambda put-function-concurrency --reserved-concurrent-executions 0`
+   for `leverage-hosting-deploy`, `leverage-hosting-teardown`,
+   `leverage-hosting-figures` and `leverage-hosting-database-guard`.
+   Their asynchronous and scheduled events wait, throttled, and Lambda
+   retries them; none of the four has reserved concurrency in the
+   template, so a stack update leaves the 0 in place.
+2. Wait 16 minutes, past the longest timeout of the four (900 seconds).
+   Then, as `leverage_admin` in `postgres` through the Data API, check
+   that `pg_stat_activity` shows no query that names `app_`.
+3. Update the service stack, or roll it back.
+4. Remove the 0: `aws lambda delete-function-concurrency` for each of the
+   four.
+5. Invoke the figures function and check the count, as in step 11 of
+   [Provisioning order](#provisioning-order).
+
+What the code enforces on its own: the newer release takes no database
+lease while an earlier release's drop mark (`database_dropping_until`)
+has time left, so it never reuses a database a drop that is still in
+time may take; and admission of new web apps stays closed until the
+running deployment recounts the count (step 5). What it cannot enforce
+is a worker of the earlier release that paused past its own mark: that
+is what the drain is for.
+
 ## Rollback and teardown
 
 - Roll back the service by updating it with the previous `ArtifactKey`.
@@ -1416,8 +1456,12 @@ deploy, the verification deployment included.
   [Provisioning order](#provisioning-order), with the `build` it shows
   the control function's revision or, for an artifact from before that
   (#291's), its `SERVICE_BUILD`, the artifact's key, which the stack
-  still sets for it and which is never a revision. Roll back only to an
-  artifact that keeps the count: an earlier one admits without it.
+  still sets for it and which is never a revision. The first refused
+  admission of a deployment closes a count another deployment recounted,
+  so an artifact rolled back to before the newer one's first recount
+  recounts before it admits again. Roll back only to an artifact that
+  keeps the count: an earlier one admits without it. A rollback across
+  ADR 0035 is drained ([Upgrading across ADR 0035](#upgrading-across-adr-0035)).
 - Stateful resources are retained when their stack is deleted: the
   tables, the bucket, the router's log group, the secrets, the cluster and
   its writer, and the receipt keys and their aliases. The cluster also has

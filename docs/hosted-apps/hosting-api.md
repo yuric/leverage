@@ -779,11 +779,12 @@ every attempt does not stay `removing`.
 
 ### The app's database
 
-An app's database and login (`app_<app_id>`) are made, changed and
-dropped only under the app's database lease, one per app
+An app's database and login (`app_<app_id>`) are made, changed, opened,
+closed and dropped only under the app's database lease, one per app
 ([ADR 0035](../adr/0035-one-fenced-lease-per-app-database.md)). Its
-holders are a deploy's `database` step, the settling of a Waive and the
-removal of the whole app.
+holders are a deploy's `database` step, the settling of a Waive, the
+removal of the whole app, and the size cap's close or open by the
+minute guard and the hourly figures.
 
 - The lease is taken by a conditional write of the app record that only
   succeeds when no other holder's time is left, and it adds one to the
@@ -791,8 +792,16 @@ removal of the whole app.
   seconds, longer than any one statement may wait for a paused cluster
   (60 seconds), and renewed by the same condition before every
   statement. A holder whose renewal fails stops and runs nothing more.
-  A holder waits up to 125 seconds for a lease another holds; then a
-  deploy fails `database_failed` and a removal stays `running`.
+  A deploy or a removal waits up to 125 seconds for a lease another
+  holds; then a deploy fails `database_failed` and a removal stays
+  `running`. The size cap does not wait: it tries again the next minute
+  or hour and logs `database_limit_deferred`.
+- The lease is also refused while a drop of the release before ADR 0035
+  still has time on its mark (`database_dropping_until`). A worker of
+  that release that paused past its own mark is outside what the lease
+  can stop: the service is updated across that release only once its
+  workers have drained
+  ([Upgrading across ADR 0035](../../infra/hosted-apps/README.md#upgrading-across-adr-0035)).
 - The cluster checks the token too. The first statement of every holder
   raises the login's fence, in the table `leverage_database_fences` in
   the administrator's `postgres` database, to its token. Every statement
@@ -801,25 +810,45 @@ removal of the whole app.
   changing nothing, when it is already higher. So a holder that paused
   past its time, even inside a statement, cannot change anything once a
   newer holder has begun. This needs no extension.
-- `CREATE DATABASE` and `DROP DATABASE` cannot run inside a block. A
-  database is made only for a login that is already there, under a name
-  that is still free, and is never dropped under the app's name: it is
-  renamed for dropping (`dropping_app_<app_id>`) in a fenced block and
-  then dropped under that name, which only a drop gives. A database left
-  under that name by a drop that stopped goes at the next drop or Waive.
-- The app records the grant whose deploy made the database and login
-  (its maker), under the lease, before the first statement that makes
-  them, and only when it found neither there. A deploy that finds
-  either there uses it and records nothing. What earlier releases
-  recorded about the database never proves a maker: a Waive of a grant
-  they name keeps the database and logs `waived_database_kept`, reason
-  `maker_unproven`; one whose grant made a database another deploy uses
-  keeps it with reason `in_use`. The database goes with the app.
+- `CREATE DATABASE` and `DROP DATABASE` cannot run inside a block, and
+  neither ever names the app's database. A database is made under the
+  holder's own name, `making_app_<app_id>_<token>`, allowing no
+  connection, made private, and then published: a fenced block renames
+  it to the app's name, and connections are allowed only after that. So
+  a `CREATE DATABASE` that lands after a newer holder began makes only a
+  database no one can connect to or publish; every holder drops such
+  databases first. A database is dropped only after a fenced block
+  stops its connections and renames it for dropping
+  (`dropping_app_<app_id>`), under that name. A database left under
+  either name goes at the next holder's drop or Waive, or the app's
+  removal.
+- The app records, under the lease, the grant whose deploy made the
+  login (`database_login_maker`) and the one whose deploy made the
+  database (`database_maker`), each before the first statement that
+  makes it and only when it found it not there. A deploy that finds
+  either there uses it and records nothing for it. A Waive drops only
+  what its own grant made and nothing kept uses; the login goes only
+  once no database is left that it owns. What earlier releases recorded
+  about the database never proves a maker: a Waive of any grant on an
+  app that has such a record never takes the whole app, and a Waive of
+  a grant it names keeps the database and logs `waived_database_kept`,
+  reason `maker_unproven`. One whose grant made a database another
+  deploy uses keeps it with reason `in_use`. The database goes with the
+  app.
+- A deploy reuses the password of the published live version, or of
+  the earlier version a Waive would put back, read from that version
+  itself; a new one only when neither uses the database. The function's
+  unqualified configuration is never read for it: a deploy without a
+  database that failed its health check leaves it without one.
+- Whether the database is closed at the size cap (`database_full`) is
+  written only under the lease, after the statements that close or open
+  it and after the size is read again under it, so a deploy, which reads
+  it under the lease, never opens a database the cap closed meanwhile.
 - A Waive records its removal `done` only under the lease, in the write
   that checks the lease is still its own, after it revoked the grant and
   failed the deploy, so no worker of the waived deploy can make anything
-  afterwards: one that had the lease before is fenced, and one that
-  takes it after finds the deploy failed.
+  reachable afterwards: one that had the lease before is fenced, and one
+  that takes it after finds the deploy failed.
 
 What is not yet proven on Aurora is in
 [the spike's item 4](../../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist).
