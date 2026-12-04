@@ -15,9 +15,14 @@ module Leverage
       # whose teardown failed (teardown_failed, gate 10) gets that teardown
       # again, scope deploy with its grant, or scope app for one that never
       # started: Try again on its Live app change failed item; the item
-      # resolves when the helper reports it done.
+      # resolves when the helper reports it done. Refused invalid_state,
+      # with a reason, while the helper still makes a change of the action
+      # (app_change_pending), and when it names no card revision, the app
+      # is live and the action once offered the removal of one deploy's
+      # grant (whole_app_removal_unseen): HostedApps.change_refusal. On a
+      # cancelled task it removes a live app as in Finishing and Done.
       #
-      # Params: id (the action).
+      # Params: id (the action), live_app_revision (optional).
       class RemoveApp < Entry
         def load(ctx)
           @action = Action.find_by(id: ctx.request.params["id"], workspace_id: ctx.workspace.id) ||
@@ -25,10 +30,10 @@ module Leverage
           @task = Task.find_by!(id: @action.task_id, workspace_id: ctx.workspace.id)
         end
 
-        def refusals(_ctx)
+        def refusals(ctx)
           guards = HostedApps.app_guards(@action)
           @guard = guards.last
-          [ state_refusal(@task.state, guards) ].compact
+          [ state_refusal(@task.state, guards) || HostedApps.change_refusal(ctx, @task, @action, @guard) ].compact
         end
 
         def perform(ctx)

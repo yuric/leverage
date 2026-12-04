@@ -30,3 +30,17 @@
   answers, now ends in Live app change failed instead of waiting for ever.
 - The helper's clean-up after an app is removed takes only the snapshots
   and images that app had, so a deploy added again keeps its own.
+- The Live app card of a cancelled task whose app is still online offers
+  Share off, when the app is shared, and Remove app, so a change that
+  failed after the Cancel can be made again. Share on is not offered
+  there.
+- A second Share or Remove app asked for while the helper still makes
+  one is refused, so two windows cannot queue two changes of one app.
+- Remove app sent by v0.1.0-beta.3 to v0.1.0-beta.6 is refused on a live
+  app whose deploy once failed after it started, instead of possibly
+  removing the whole app on a confirmation that offered less. Update the
+  app to remove such an app.
+- The helper's clean-up after an app is removed records what it has
+  already deleted and what a later deploy made, so a deploy added again
+  with unchanged work keeps its snapshot and image, and a folder it could
+  not read is tried again instead of being left.

@@ -532,4 +532,30 @@ class HostedAppsContractTest < Minitest::Test
       refute_includes row["holds_opened"], "action_unconfirmed"
     end
   end
+
+  # Fifth round, findings 1, 5 and 7 (FR-187): a live app's Share and
+  # Remove app are accepted in the same states, Cancelled among them, so a
+  # change that fails after Cancel is offered again; the refusals the rows
+  # do not carry are named; and the timer's note says where it is due.
+  def test_a_live_apps_changes_are_accepted_wherever_the_app_can_be
+    accepted = %w[set_app_share remove_app].to_h do |command|
+      live = rows_of(command).select { |row| row["guard"] == %w[deploy_action app_live] && row["refusal"].nil? }
+      live.each { |row| assert_equal row["from"], row["to"], command }
+      [ command, live.map { |row| row["from"] }.sort ]
+    end
+    assert_equal({ "set_app_share" => %w[cancelled done finishing], "remove_app" => %w[cancelled done finishing] }, accepted)
+    commands = machine.fetch("commands").to_h { |entry| [ entry.fetch("command"), entry.fetch("refusal_guards", []) ] }
+    conditions = machine.fetch("guard_conditions").map { |guard| guard.fetch("guard") }
+    { "set_app_share" => %w[app_change_pending share_on_cancelled_task],
+      "remove_app" => %w[app_change_pending whole_app_removal_unseen] }.each do |command, guards|
+      guards.each do |guard|
+        assert_includes commands.fetch(command), { "when" => guard, "refusal" => "invalid_state" }, command
+        assert_includes conditions, guard
+      end
+    end
+    note = Leverage::Contract.timers.fetch("timers").find { |entry| entry["timer"] == "hosted_request_timeout" }.fetch("note")
+    assert_includes note, "Finishing, Done and Cancelled for Share"
+    timed = rows_of("hosted_request_timeout").select { |row| row["refusal"].nil? }.map { |row| row["from"] }
+    assert_empty accepted.values.flatten - timed
+  end
 end

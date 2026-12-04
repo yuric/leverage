@@ -2003,9 +2003,9 @@ deploy". Each contract file is widened in place.
   item that teardown's failure opens offers `try_again`
   (`remove_app`, when `teardown_failed`) before `open_task`, and stays
   open until the helper reports the teardown done. Remove app's other
-  guards from Cancelled are refused, as every pair from Cancelled was
-  before: removing a cancelled task's live app from its card is not part
-  of this gate.
+  guards from Cancelled were refused then, as every pair from Cancelled
+  was before; a cancelled task's live app is since removed from its card
+  ("A cancelled task's app can be made private or removed" below).
 - **The card's offers come from the server (gate 11, FR-181).** `[shape]`
   `live_app` gains `share_offered` and `remove_offered`: whether Set app
   share and Remove app would be accepted now, read from the same state
@@ -2127,6 +2127,39 @@ deploy". Each contract file is widened in place.
   never turns the removal of one deploy's grant into the whole app's. A
   command without it, as an earlier Mac or Needs you sends, is checked
   against the state now; Needs you answers through item bindings.
+- **A cancelled task's app can be made private or removed (FR-187).**
+  `[shape]` Cancel leaves an app a receipt recorded online (it takes down
+  only what a started deploy created), and a Share or Remove app asked for
+  before it may fail afterwards. `set_app_share` and `remove_app` gain
+  rows from Cancelled for `app_live`, so the card of a cancelled task
+  offers the failed change again. Share on is refused there
+  (`share_on_cancelled_task`, a refusal guard of `set_app_share`, with a
+  `reason`): `share_offered` is true on a cancelled task only for a
+  shared app, whose toggle is Share off. This replaces the gate 10 note
+  above that Remove app's other guards from Cancelled are refused. FR-187
+  already says the card offers the failed change again; that a cancelled
+  task's app is not shared anew is recorded for the owner (question 60).
+- **One change of an app at a time (FR-181, FR-187).** `[shape]` Asking
+  for Share or Remove app writes no event, so `live_app_revision` cannot
+  tell a second card drawn from the same revision. Both commands are
+  refused `invalid_state`, with a `reason`, while a `set_share` or
+  `remove_app` request of the action is unfinished (`app_change_pending`),
+  read under the workspace lock every command takes
+  (`HostedApps.change_refusal`). The teardown a Waive or a Cancel queues
+  is not an owner's change and is queued regardless.
+- **A removal that names no card never widens (FR-178, FR-187).**
+  `[shape]` The Live app card of v0.1.0-beta.3 to v0.1.0-beta.6 sends
+  Remove app with the action alone, so the revision check cannot protect
+  its confirmation. Remove app with no `live_app_revision` on a live app
+  is refused `invalid_state` (`whole_app_removal_unseen`), with a `reason`
+  that says to update the app, when a `deploy_failed` hold was ever
+  opened on the action after a Start action: Remove app then meant the
+  removal of that deploy's grant, and the request may be the confirmation
+  of that offer. It stays refused for that action afterwards, since
+  nothing says when the confirmation was drawn. A live app whose deploy
+  never offered a grant's removal is still removed whole by those
+  releases, and a deploy whose receipt failed is still removed by its
+  grant.
 - **Letting a deploy's failed gate through asks for the owner's approval
   (FR-176).** `[reading]` L200 makes an override of the check that
   stopped an action the owner approving it. For Deploy a live app, which

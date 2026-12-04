@@ -244,7 +244,8 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
       digest = @guard.include?("snapshot_hash_differs") ? ("ef" * 32) : HASH
       { "id" => id, "helper_request_id" => @request.id, "image_digest" => "12" * 32, "snapshot_hash" => digest }
     when "record_deploy_receipt" then { "id" => id, "receipt" => receipt }
-    when "set_app_share" then { "id" => id, "shared" => true }
+    # A cancelled task's app is only ever made private (FR-187).
+    when "set_app_share" then { "id" => id, "shared" => @kase.from != "cancelled" }
     else { "id" => id }
     end
   end

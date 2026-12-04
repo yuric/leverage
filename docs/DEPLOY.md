@@ -145,7 +145,12 @@ tag:
   in Needs you offers Approve and Stop as numbered choices, which these
   releases send bound to the item and the digest the API lists, so those
   work. Their card's Waive, Try again and Return for rework are sent
-  unbound and still accepted.
+  unbound and still accepted. Their Remove app names no card, so the API
+  refuses it on a live app whose deploy once failed after it started
+  (when Remove app meant only what that deploy created), rather than
+  take the whole app with its database on a confirmation drawn then.
+  Update the app to remove such an app. Any other live app is removed as
+  before.
 
 ## Packaging a Mac release
 

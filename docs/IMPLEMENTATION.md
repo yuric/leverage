@@ -3308,6 +3308,22 @@ skeleton's pull request description, as rule AR-004 asks.
     review round: `hosted_request_timeout` now times out a `remove_app`
     request in every task state Remove app is accepted in.
 
+<!-- markdownlint-disable-next-line MD029 -->
+60. **What the card of a cancelled task's live app offers.** Cancel takes
+    down only what a started deploy created, so an app a receipt recorded
+    stays online, and a Share off or Remove app asked for before the
+    Cancel can fail after it. FR-187 says the card offers a failed change
+    again, but Set app share was accepted only in Finishing and Done and
+    Remove app of a live app not in Cancelled, so the app could stay
+    public with no control left. Chosen in
+    [#302](https://github.com/yuric/leverage/pull/302), the smallest
+    reversible option: on a cancelled task the card offers Share off, for
+    a shared app, and Remove app, and Share on is refused, so a cancelled
+    task's app is never made more public. FR-187 says so in one sentence.
+    Not chosen: offering Share on there too, or having Cancel take the
+    live app down. A Share on asked for before the Cancel that the helper
+    still makes is recorded as before.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged

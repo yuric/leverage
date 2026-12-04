@@ -384,10 +384,71 @@ module Leverage
     end
 
     # Whether the state table accepts command (set_app_share or
-    # remove_app) on the action now: what the card offers (gate 11), from
-    # the guards the commands themselves are refused by.
+    # remove_app) on the action now, from the guards the commands
+    # themselves are refused by.
     def accepts?(command, task, action)
       Transitions::Entry.new(command).state_refusal(task.state, app_guards(action)).nil?
+    end
+
+    # What the card offers (gate 11): the Share toggle, which asks for the
+    # opposite of what the app is, and Remove app, each exactly when the
+    # server would accept it from this card. Neither while a change is
+    # being made; on a cancelled task no Share on.
+    def share_offered?(task, action, shared:, pending:)
+      pending.nil? && accepts?("set_app_share", task, action) && (shared || task.state != "cancelled")
+    end
+
+    def remove_offered?(task, action, pending:) = pending.nil? && accepts?("remove_app", task, action)
+
+    # --- what Set app share and Remove app refuse beyond the state table ------
+
+    # FR-181, FR-187: asking for a change writes no event, so two cards
+    # drawn from the same revision could each queue one. While the helper
+    # still makes a change of the action, another is refused.
+    CHANGE_PENDING = "The app is already being changed, so nothing was done. Wait for that change to end, then look " \
+                     "at the card again.".freeze
+    # FR-187: Cancel leaves an app a receipt recorded online. Its card
+    # then offers what makes it less public (Share off, Remove app) and
+    # never Share on (docs/IMPLEMENTATION.md, question 60).
+    NO_SHARE_ON_CANCELLED = "This task is cancelled, so its app can't be shared. Share off and Remove app still " \
+                            "work.".freeze
+    # FR-178, FR-187: the Live app card of v0.1.0-beta.3 to v0.1.0-beta.6
+    # sends Remove app with the action alone. After the action has offered
+    # the removal of one deploy's grant, such a request may confirm that
+    # offer, and is never widened to the whole app with its database.
+    REMOVAL_UNSEEN = "Remove app would now remove the whole app with its database, and this request does not say " \
+                     "which card it was chosen on, so nothing was done. Update the Leverage app, then choose Remove " \
+                     "app again.".freeze
+
+    # The refusal of a Set app share or Remove app the state table accepts
+    # (guard is the live_app guard it answered to), or nil. Read under the
+    # workspace lock every command takes, so of two requests at once the
+    # second sees the first's helper request. One place for both commands,
+    # and what the card offers follows it (share_offered?, remove_offered?).
+    def change_refusal(ctx, task, action, guard)
+      request = ctx.request
+      reason = if pending_change(task, action)
+        CHANGE_PENDING
+      elsif request.command == "set_app_share" && request.params["shared"] == true && task.state == "cancelled"
+        NO_SHARE_ON_CANCELLED
+      elsif request.command == "remove_app" && guard == "app_live" && request.params["live_app_revision"].nil? &&
+          offered_grant_removal?(action)
+        REMOVAL_UNSEEN
+      end
+      reason && Transitions::Refusal.new(code: "invalid_state", reason: reason)
+    end
+
+    # Whether Remove app has at any time meant the removal of one deploy's
+    # grant for the action (app_unrecorded): a deploy_failed hold opened on
+    # it after a Start action. A hold opened before the first start (a
+    # deploy_app request that fell silent before its grant) offered none.
+    def offered_grant_removal?(action)
+      first = starts(action).first
+      return false unless first
+
+      holds = Hold.where(workspace_id: action.workspace_id, task_id: action.task_id, reason: "deploy_failed",
+        action_id: action.id).select(:id)
+      Event.where(workspace_id: action.workspace_id, type: "hold.opened", subject_id: holds).where("seq > ?", first.seq).exists?
     end
 
     # FR-180: a deploy that ends (Waive, Cancel) asks the helper to take
@@ -660,11 +721,12 @@ module Leverage
       hold = Hold.where(workspace_id: task.workspace_id, task_id: task.id, closed_at: nil, reason: HOLD_REASONS + [ "action_stopped" ])
         .order(:opened_at, :id).to_a.find { |open| open.action_id == action.id || open.action_id.nil? && open.reason == "snapshot_failed" }
       pending = pending_change(task, action)
+      shared = shared?(action)
       { action_id: action.id, workspace_id: task.workspace_id, revision: card_revision(action), step: card_step(task, action, hold),
         helper_step: helper_step(task, action), cause: hold && cause_of(hold),
-        address: action.app_address, shared: shared?(action), pending: pending,
-        share_offered: pending.nil? && accepts?("set_app_share", task, action),
-        remove_offered: pending.nil? && accepts?("remove_app", task, action) }
+        address: action.app_address, shared: shared, pending: pending,
+        share_offered: share_offered?(task, action, shared: shared, pending: pending),
+        remove_offered: remove_offered?(task, action, pending: pending) }
     end
 
     def card_step(task, action, hold)
