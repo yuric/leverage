@@ -3056,7 +3056,7 @@ skeleton's pull request description, as rule AR-004 asks.
     that started nothing, or a hard cutoff with a margin before minute 15.
 
 <!-- markdownlint-disable-next-line MD029 -->
-53. **Build provenance for the Mac release.** Each beta release now
+55. **Build provenance for the Mac release.** Each beta release now
     carries its disk image's SBOM as an asset
     ([Deployment](DEPLOY.md#packaging-a-mac-release)), but no signed
     provenance. The app is built and Developer ID signed on the release Mac
