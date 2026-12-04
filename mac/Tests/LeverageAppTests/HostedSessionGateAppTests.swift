@@ -68,7 +68,8 @@ final class HostedSessionGateAppTests {
     private let billing = "billing.hosted-session-gate.test"
 
     private func billingPosts() -> Int {
-        StubURLProtocol.requests(host: billing).filter { $0.method == "POST" }.count
+        // The billing stand-in is registered with this launch's scope.
+        StubURLProtocol.requests(host: billing, scope: scope).filter { $0.method == "POST" }.count
     }
     private let users = Locked<[String: UUID]>([:])
     private let accountUnreachable = Locked(false)
@@ -377,6 +378,17 @@ final class HostedSessionGateAppTests {
         #expect(once.value, "the ending reached the Keychain")
         #expect(outcome.value == "CancellationError")
         #expect(billingPosts() == 0)
+    }
+
+    // Finding 7 of the fifth review of #301: the count the tests of
+    // "nothing was sent" compare with zero sees a billing POST that is sent.
+    @Test("a billing POST of the open session is sent, and counted")
+    func billingPostsAreCounted() async throws {
+        let (model, _) = try await signedIn()
+        let screens = try #require(model.screens)
+        #expect(billingPosts() == 0)
+        _ = try await screens.subscriptionService.bound().cancelSubscription()
+        #expect(billingPosts() == 1)
     }
 
     // Finding 4 of the fourth review of #301: account B's hosted session is

@@ -109,15 +109,28 @@ public final class OpenHostedSession: SessionStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var digest: String?
     private var onEnding: (@Sendable () -> Void)?
+    private var opened: Opening?
+
+    /// One opening of the workspace: what a request started for it is
+    /// started under, and what its reply is checked against before the
+    /// reply ends or clears anything.
+    struct Opening: Sendable {
+        let id = UUID()
+        let gate: SessionGate?
+    }
 
     init(sessions: any SessionStoring) { self.sessions = sessions }
 
-    func open(_ digest: String?, onEnding: @escaping @Sendable () -> Void) {
+    func open(_ digest: String?, gate: SessionGate?, onEnding: @escaping @Sendable () -> Void) {
         lock.withLock {
             self.digest = digest
             self.onEnding = onEnding
+            opened = digest == nil ? nil : Opening(gate: gate)
         }
     }
+
+    /// The opening in force; nil when no workspace is open.
+    var opening: Opening? { lock.withLock { opened } }
 
     /// From here `load` answers none. Runs the hook of the session that was
     /// open, once.
@@ -125,7 +138,10 @@ public final class OpenHostedSession: SessionStoring, @unchecked Sendable {
         let hook = lock.withLock { () -> (@Sendable () -> Void)? in
             defer { onEnding = nil }
             digest = nil
-            return onEnding
+            let gate = opened?.gate
+            opened = nil
+            let hook = onEnding
+            return { gate?.close(); hook?() }
         }
         hook?()
     }
@@ -205,6 +221,9 @@ public final class HostedAccountAccess {
     /// never uses it again, but a build before the record would. The Sign
     /// in screen says so while it is true.
     public private(set) var hostedSignOutUnsettled = false
+    /// Counts the sign-outs and sign-ins of this process, so that a reply
+    /// to an earlier sign-out's revocation is told from the latest one's.
+    private var hostedSignOuts = 0
 
     /// `revocationMarkers` is the record's folder, `revoked-leases/` in the
     /// support folder; nil keeps the record in memory.
@@ -231,8 +250,14 @@ public final class HostedAccountAccess {
     /// The app opened the workspace with `lease`: its hosted session is
     /// the one `openSession` hands out, until the session begins to end,
     /// when `onEnding` runs first of all.
-    public func opened(_ lease: HostedWorkspaceLease, onEnding: @escaping @Sendable () -> Void) {
-        openSession.open(lease.hostedSession, onEnding: onEnding)
+    ///
+    /// `gate` is the gate of the app's session for it: the end closes it
+    /// before `onEnding`, and a request this class starts for the open
+    /// workspace (`deleteAccount`) starts under it.
+    public func opened(
+        _ lease: HostedWorkspaceLease, gate: SessionGate? = nil, onEnding: @escaping @Sendable () -> Void = {}
+    ) {
+        openSession.open(lease.hostedSession, gate: gate, onEnding: onEnding)
     }
 
     /// The app closed the workspace it opened, for a reason of its own.
@@ -456,19 +481,38 @@ public final class HostedAccountAccess {
     @discardableResult
     public func signOut() -> SignOutRecord {
         ending()
+        hostedSignOuts += 1
         // The hosted session an earlier sign-out read is not this one's.
         if let earlier = signedOutBearer { earlierBearers.append(earlier) }
         signedOutBearer = nil
-        var marked = record.write(sessionInUse.map(RevocationRecord.sessionName(digest:)) ?? RevocationRecord.unknownSessionName)
+        // Whatever hosted session the Keychain holds is signed out, also
+        // one this process never opened the workspace with: that is
+        // recorded before the Keychain is asked which it is.
+        var marked = record.write(RevocationRecord.unknownSessionName)
+        var inUseNamed = false
+        if let sessionInUse {
+            inUseNamed = record.write(RevocationRecord.sessionName(digest: sessionInUse))
+            marked = inUseNamed || marked
+        }
         let leaseRecorded = beginRevocation()
-        if case .success(let token?) = storedHostedSession() {
+        // Whether the record names the hosted session stored now.
+        var accounted = false
+        switch storedHostedSession() {
+        case .success(let token?):
             signedOutBearer = token
-            if HostedWorkspaceLease.digest(token) != sessionInUse {
-                marked = record.write(RevocationRecord.sessionName(token)) || marked
-            }
+            accounted = HostedWorkspaceLease.digest(token) == sessionInUse
+                ? inUseNamed : record.write(RevocationRecord.sessionName(token))
+            marked = accounted || marked
+        case .success(nil):
+            accounted = true
+        case .failure:
+            break
         }
         sessionInUse = nil
         let forgotten = forgetHostedSession()
+        // The stored hosted session is named, or there is none: the mark
+        // for one not yet known has done its part.
+        if accounted || forgotten { record.remove { $0 == RevocationRecord.unknownSessionName } }
         hostedSignOutUnsettled = !forgotten
         _ = recorded(marked || forgotten)
         return SignOutRecord(lease: leaseRecorded, session: forgotten)
@@ -509,6 +553,10 @@ public final class HostedAccountAccess {
     /// and the next launch tries again (`restore`).
     @discardableResult
     public func finishHostedSignOut() async -> Bool {
+        // What the account service answers is of the sign-out that asked:
+        // an answer that arrives after a later sign-out or sign-in changes
+        // nothing of theirs.
+        let issued = hostedSignOuts
         let stored = storedHostedSession()
         var forgotten = Self.holdsNone(stored)
         var bearers: [String] = []
@@ -519,13 +567,14 @@ public final class HostedAccountAccess {
         }
         var revoked = !bearers.isEmpty
         for bearer in bearers where !(await revokedByTheService(bearer)) { revoked = false }
+        guard issued == hostedSignOuts else { return forgotten || revoked }
         if revoked { signedOutBearer = nil }
+        hostedSignOutUnsettled = !(forgotten || revoked)
         // Earlier sign-outs' hosted sessions settle nothing of this one.
         for bearer in earlierBearers where await revokedByTheService(bearer) {
             earlierBearers.removeAll { $0 == bearer }
         }
-        hostedSignOutUnsettled = !(forgotten || revoked)
-        return !hostedSignOutUnsettled
+        return forgotten || revoked
     }
 
     /// Whether the account service revoked `bearer` now, or refuses it already.
@@ -557,6 +606,10 @@ public final class HostedAccountAccess {
     public func deleteAccount(password: String) async throws {
         // The account deleted is the open workspace's: the hosted session
         // its lease was validated with, never another one stored since.
+        // The request starts under that opening's gate, so not after the
+        // session began to end, and its reply ends and clears only that
+        // opening: one that arrives after it ended changes nothing.
+        guard let opening = openSession.opening else { throw HostedSessionError.onlineRequired }
         let token: String
         do {
             guard let held = try openSession.load() else { throw HostedSessionError.rejected }
@@ -565,12 +618,17 @@ public final class HostedAccountAccess {
             throw HostedSessionError.onlineRequired
         }
         do {
-            try await client.deleteAccount(token, password: password)
+            try await client.deleteAccount(token, password: password, while: opening.gate)
+        } catch is GatedSend.Refused {
+            throw CancellationError()
         } catch HostedSessionError.rejected {
-            beginRevocation()
-            clearHostedSession()
+            if openSession.opening?.id == opening.id {
+                beginRevocation()
+                clearHostedSession()
+            }
             throw HostedSessionError.rejected
         }
+        guard openSession.opening?.id == opening.id else { return }
         beginRevocation()
         clearHostedSession()
     }
@@ -604,7 +662,12 @@ public final class HostedAccountAccess {
         }
         var acknowledged: Set<String> = []
         defer {
-            let pendingCovered = readFailure == nil && generation == started && pendingTokens.isEmpty
+            // `pending` leaves only when this call's own listing read it,
+            // so that the lease it names was looked for above: a listing
+            // that failed found nothing to revoke, whatever a later one
+            // would read.
+            let pendingCovered = names?.contains(RevocationRecord.pendingName) == true
+                && readFailure == nil && generation == started && pendingTokens.isEmpty
             record.remove { name in
                 acknowledged.contains(name) || (name == RevocationRecord.pendingName && pendingCovered)
             }
@@ -654,6 +717,7 @@ public final class HostedAccountAccess {
         try await finishRevocation(using: revoking)
         guard let token = try sessions.load() else {
             hostedSignOutUnsettled = false
+            hostedSignOuts += 1
             beginRevocation()
             try await finishRevocation(using: revoking)
             return nil
@@ -667,6 +731,7 @@ public final class HostedAccountAccess {
             return nil
         }
         hostedSignOutUnsettled = false
+        hostedSignOuts += 1
         var prior = try loadLease()
         if let lease = prior, try observe(lease).remaining <= 0 {
             expired = true
@@ -680,13 +745,15 @@ public final class HostedAccountAccess {
         var mismatched = false
         do {
             let user = try await client.validate(token)
+            // An answer that arrives after a revocation or a sign-in began
+            // is of an earlier state: it ends and binds nothing.
+            try check(expected)
             // That session is never this workspace's.
             if let prior, prior.accountID != user.id {
                 ending()
                 mismatched = true
                 throw HostedSessionError.wrongOwner
             }
-            try check(expected)
             if prior != nil { bind(token, accountID: user.id) }
             var renewed: OwnerSession?
             if !expired, let lease = prior {
@@ -760,6 +827,7 @@ public final class HostedAccountAccess {
                 record.remove { $0.hasPrefix(RevocationRecord.sessionPrefix) }
                 sessionInUse = HostedWorkspaceLease.digest(login.token)
                 hostedSignOutUnsettled = false
+                hostedSignOuts += 1
                 throw HostedSessionError.localPasswordRequired
             }
             do {
@@ -827,6 +895,7 @@ public final class HostedAccountAccess {
         unrecordedRevocation = false
         sessionInUse = HostedWorkspaceLease.digest(bearer)
         hostedSignOutUnsettled = false
+        hostedSignOuts += 1
         latestObservation = lease
         return HostedWorkspaceAccess(lease: lease, offline: false)
     }

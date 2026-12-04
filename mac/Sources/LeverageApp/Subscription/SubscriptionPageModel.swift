@@ -538,9 +538,10 @@ final class SubscriptionPageModel {
         do {
             let client = try session()
             if subscription.snapshot.management == nil {
+                let asked = subscription.ticket()
                 let answer = try await client.subscription()
                 guard subscription.isCurrent else { return nil }
-                if answer.management != nil { await subscription.adopt(answer) }
+                if answer.management != nil { await subscription.adopt(answer, asked: asked) }
             }
             return client
         } catch {

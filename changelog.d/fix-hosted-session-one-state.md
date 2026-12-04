@@ -20,3 +20,5 @@
   written on, a subscription state the Mac could not save is saved
   again, a failed payment is announced once, also after an update, and
   an earlier build run again no longer hides notes written by this one.
+  A slow answer of the subscription service no longer replaces a newer
+  one, nor a note saved since.

@@ -527,6 +527,22 @@ public protocol SubscriptionStoring: AnyObject, Sendable {
     /// is none. A later `keep` of that payment, a note's included, decides
     /// it once the history can be read.
     func undecidedPayment(account: UUID) -> SubscriptionPaymentDue?
+    /// What is kept for `account`, its snapshot and its undecided failed
+    /// payment, from one read: either both are read or the subscription
+    /// is unknown (nil), never a snapshot whose question was lost.
+    func held(account: UUID) -> SubscriptionHeld?
+}
+
+/// What a store keeps for one account, as one read of it answered.
+public struct SubscriptionHeld: Equatable, Sendable {
+    public var snapshot: SubscriptionSnapshot
+    /// The failed payment whose announcement is still undecided.
+    public var undecided: SubscriptionPaymentDue?
+
+    public init(snapshot: SubscriptionSnapshot, undecided: SubscriptionPaymentDue? = nil) {
+        self.snapshot = snapshot
+        self.undecided = undecided
+    }
 }
 
 /// What an account's history says of the failed payment being kept.
@@ -573,6 +589,11 @@ extension SubscriptionSnapshot {
 extension SubscriptionStoring {
     /// A store whose history can always be read leaves nothing undecided.
     public func undecidedPayment(account: UUID) -> SubscriptionPaymentDue? { nil }
+
+    /// A store whose two answers cannot differ in whether they were read.
+    public func held(account: UUID) -> SubscriptionHeld? {
+        kept(account: account).map { SubscriptionHeld(snapshot: $0, undecided: undecidedPayment(account: account)) }
+    }
 
     /// `keep`, answering only what was kept.
     @discardableResult

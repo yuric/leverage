@@ -1108,11 +1108,14 @@ file to its accounts, and follows them:
   exactly when one of its files is written, and whatever begins one
   writes the record first, from what the process holds in memory, before
   it asks the Keychain anything: an expiry as soon as it is observed, a
-  sign-out before the hosted session is read. Each Sign out asks
-  the account service to revoke the hosted session it read itself, and
-  only that answer settles it: a hosted session an earlier Sign out of
-  the same process read is revoked again when it can be, and settles
-  nothing of the next. A process that ends while
+  sign-out before the hosted session is read. Sign out writes
+  `session-unknown` before it reads the Keychain, since the hosted
+  session stored may be another than the one the workspace was opened
+  with, and removes it once the stored one is named or there is none.
+  Each Sign out asks the account service to revoke the hosted session it
+  read itself, and only that answer settles it: a hosted session an
+  earlier Sign out of the same process read is revoked again when it can
+  be, and its answer, however late, settles nothing of the next. A process that ends while
   the Keychain is still answering leaves the revocation recorded.
   `HostedAccountAccess.revocation(for:)` answers absent, present or
   unreadable: every restore, offline or online, asks it first and opens
@@ -1121,8 +1124,8 @@ file to its accounts, and follows them:
   restore, so the offline time left is there once it can be read. A
   cleanup revokes the stored lease only when a file that was read, or the
   Keychain's mark, names it, and removes only the files of what the
-  device API acknowledged; `pending` only when no revocation began
-  meanwhile. A new grant empties the record except the files of
+  device API acknowledged; `pending` only when its own listing read it
+  and no revocation began meanwhile. A new grant empties the record except the files of
   revocations still waiting. The Keychain's mark on the lease is still
   written for earlier builds but is not a record. Sign out settles two
   halves apart: the lease (recorded, or acknowledged by the device API)
@@ -1147,7 +1150,13 @@ file to its accounts, and follows them:
   account) close it themselves, and `HostedAccountAccess` runs the
   app's closing of it at its one entry, `ending()`, which a revocation
   begun for any reason, a sign-out, an expiry seen, a hosted session of
-  another account and a deleted account all pass first. The device
+  another account and a deleted account all pass first. A reply ends or
+  clears only the state it was asked in: `HostedAccountAccess` checks
+  its generation after a validation or an exchange, the opening
+  (`OpenHostedSession.Opening`) after an account deletion, and the count
+  of sign-outs after a revocation of a hosted session, and `AppModel`
+  checks the session's generation in every handler. Account deletion's
+  request starts under the gate. The device
   sign-out, the hosted session's validation, exchange and revocation,
   and the helper's calls with the hosted session it was given at start
   are not bound to the gate; the helper is stopped when the session has
@@ -1183,7 +1192,10 @@ file to its accounts, and follows them:
   answer is unknown, never new: the question is kept in the file, and
   the first save that can read them answers it, a note's included;
   `SubscriptionModel` announces only an answer of new, in the flow of
-  the save that gave it.
+  the save that gave it. It reads the snapshot and its question in one
+  read of the store (`held`), and shows the service's answers in the
+  order they were asked for: a read answered after a later request's
+  answer was shown is dropped.
 
 Earlier-password proofs run under the workspace lock. Retry timestamps
 use the PostgreSQL clock. The persisted account rows track individual

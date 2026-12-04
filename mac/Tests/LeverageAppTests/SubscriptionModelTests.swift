@@ -502,6 +502,60 @@ struct SubscriptionModelTests {
         #expect(notifier.posted.value.count == 1)
     }
 
+    // Finding 4 of the fifth review of #301: two reads overlap, as the
+    // sidebar's and the page's do. The later one says the payment failed,
+    // the owner saves a note on it, and the earlier one's answer, from
+    // before the failure, arrives last.
+    @Test("a read answered after a later read was shown changes nothing: the failed payment and the note saved on it stay, and it is not announced again")
+    func earlierReadAnsweredLast() async throws {
+        let service = FakeSubscriptionService()
+        let notifier = FakeNotifier()
+        let store = FakeSubscriptionStore()
+        let (model, _) = makeModel(service: service, store: store, notifier: notifier)
+        let (waiting, release) = AsyncStream<Void>.makeStream()
+        service.readGate.value = waiting
+        let earlier = Task { await model.refresh() }
+        while service.reads.value < 1 { try await Task.sleep(for: .milliseconds(5)) }
+
+        service.readGate.value = nil
+        service.answer(.paymentDue(Self.declined))
+        #expect(await model.refresh())
+        try model.saveNote(for: Self.declined, previousCount: 0, text: "made-up note")
+        #expect(notifier.posted.value.count == 1)
+
+        // What the earlier read was answered: the state before the failure.
+        service.answer(.active(plan: .plus, renewsOn: Self.day("2027-02-15")))
+        release.finish()
+        #expect(await earlier.value == false, "its answer was dropped")
+        #expect(model.state == .paymentDue(Self.declined))
+        #expect(model.snapshot.localNotes.map(\.text) == ["made-up note"])
+        #expect(store.stored.value.state == .paymentDue(Self.declined))
+        #expect(store.stored.value.localNotes.count == 1)
+
+        service.answer(.paymentDue(Self.declined))
+        #expect(await model.refresh())
+        #expect(notifier.posted.value.count == 1, "announced once")
+        #expect(model.snapshot.localNotes.count == 1)
+    }
+
+    // The answer of a plan change or a cancel is the service's state after
+    // it: a read sent before it arrived, and answered after, is older.
+    @Test("a read sent before a cancel was answered, and answered after it, does not undo what the cancel answered")
+    func readAnsweredAfterAMutation() async throws {
+        let service = FakeSubscriptionService()
+        let (model, _) = makeModel(service: service)
+        let (waiting, release) = AsyncStream<Void>.makeStream()
+        service.readGate.value = waiting
+        service.answer(.active(plan: .plus, renewsOn: Self.day("2027-02-15")))
+        let earlier = Task { await model.refresh() }
+        while service.reads.value < 1 { try await Task.sleep(for: .milliseconds(5)) }
+        let cancelled = SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Self.day("2027-02-15")))
+        #expect(await model.adopt(cancelled))
+        release.finish()
+        #expect(await earlier.value == false)
+        #expect(model.snapshot == cancelled)
+    }
+
     @Test("a failed payment the store already held is not announced after a failed save and a note saved on it (FR-018)")
     func noteSaveOnAHeldPaymentAnnouncesNothing() async throws {
         let service = FakeSubscriptionService()

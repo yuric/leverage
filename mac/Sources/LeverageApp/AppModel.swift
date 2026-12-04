@@ -418,7 +418,7 @@ final class AppModel {
         // and the helper are handed, and whatever ends the session in
         // `HostedAccountAccess` closes this gate first.
         if let account = runtime.hostedAccount, let lease = hostedLease {
-            account.opened(lease, onEnding: { gate.close() })
+            account.opened(lease, gate: gate)
         }
         activeSessionGeneration = generation
         screens = ScreenContext(
@@ -666,6 +666,9 @@ final class AppModel {
             endHostedSession(generation: generation, error: HostedSessionError.rejected)
             throw HostedSessionError.rejected
         }
+        // The session the deletion was asked in is over, by another way:
+        // its answer ends nothing of whatever is open now.
+        guard activeSessionGeneration == generation else { return }
         hostedRecovery?.cancel()
         sessionEnded(generation: generation)
         signIn?.showAccountDeleted()

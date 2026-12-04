@@ -86,6 +86,13 @@ final class SubscriptionModel {
     /// The service refused this model's session: nothing it reads or is
     /// answered from now on is shown or kept.
     @ObservationIgnored private(set) var sessionEnded = false
+    /// How many requests of the subscription's state were asked, and the
+    /// order of the latest one whose answer was shown.
+    @ObservationIgnored private var issued = 0
+    @ObservationIgnored private var applied = 0
+    /// The same order for the reads of the plan list.
+    @ObservationIgnored private var plansAsked = 0
+    @ObservationIgnored private var plansApplied = 0
 
     /// `account` is the signed-in hosted account: only what is kept for it
     /// is shown. `sessionIsCurrent` says whether the session this model was
@@ -106,13 +113,16 @@ final class SubscriptionModel {
         self.account = account
         self.sessionIsCurrent = sessionIsCurrent
         self.onSignedOut = onSignedOut
-        let kept = account.flatMap { store.kept(account: $0) }
-        snapshot = kept ?? .none
+        // The snapshot and its undecided payment come from one read: when
+        // it fails the subscription is unknown and not kept, so the first
+        // answer is saved, and that save asks the store again.
+        let kept = account.flatMap { store.held(account: $0) }
+        snapshot = kept?.snapshot ?? .none
         known = kept != nil
         persisted = kept != nil
         // A failed payment kept while its history could not be read is
         // still to be decided, by this model's saves.
-        if let payment = account.flatMap({ store.undecidedPayment(account: $0) }), case .paymentDue(let due) = snapshot.state,
+        if let payment = kept?.undecided, case .paymentDue(let due) = snapshot.state,
            payment.isSamePayment(as: due) {
             undecided = (payment, nil)
         }
@@ -275,6 +285,7 @@ final class SubscriptionModel {
         // The read is bound to this session's bearer as it is now: one taken
         // after the session ended is never sent.
         guard isCurrent else { return false }
+        let asked = ticket()
         let answer: SubscriptionSnapshot
         do {
             answer = try await service.bound().subscription()
@@ -286,7 +297,8 @@ final class SubscriptionModel {
             return false
         }
         guard !Task.isCancelled, isCurrent else { return false }
-        await adopt(answer)
+        // A read answered after a later one was shown says nothing new.
+        guard await adopt(answer, asked: asked) else { return false }
         return true
     }
 
@@ -297,9 +309,13 @@ final class SubscriptionModel {
     @discardableResult
     func refreshPlans() async -> Bool {
         guard isCurrent else { return false }
+        plansAsked += 1
+        let asked = plansAsked
         do {
             let answer = try await service.bound().plans()
-            guard !Task.isCancelled, isCurrent else { return false }
+            // A list answered after a later read's was shown is older.
+            guard !Task.isCancelled, isCurrent, asked > plansApplied else { return false }
+            plansApplied = asked
             if answer != planList {
                 planList = answer
                 do {
@@ -347,8 +363,21 @@ final class SubscriptionModel {
     /// it stays undecided, the store is asked again with every answer, and
     /// the first save that can say decides it, a note's included. An answer
     /// that arrives after the session ended is dropped.
-    func adopt(_ answer: SubscriptionSnapshot) async {
-        guard isCurrent else { return }
+    ///
+    /// Answers are shown in the order they were asked for, not the order
+    /// they arrive in. A read is asked when it is sent (`ticket()`, passed
+    /// as `asked`), so a read that arrives after a later request's answer
+    /// was shown is dropped, with whatever was saved since, a note
+    /// included. The answer of a plan change or a cancel is the service's
+    /// state after it, later than every read sent before it arrived: it
+    /// passes no ticket and takes the next one. Answers whether the answer
+    /// was shown.
+    @discardableResult
+    func adopt(_ answer: SubscriptionSnapshot, asked: Int? = nil) async -> Bool {
+        guard isCurrent else { return false }
+        let order = asked ?? ticket()
+        guard order > applied else { return false }
+        applied = order
         answers += 1
         known = true
         let previousSnapshot = snapshot
@@ -363,7 +392,7 @@ final class SubscriptionModel {
             undecided = nil
             if updated != previousSnapshot || !persisted { updated = kept(updated) }
             snapshot = updated
-            return
+            return true
         }
         // Another payment than the one waiting: that question is over.
         if let waiting = undecided, !waiting.payment.isSamePayment(as: due) { undecided = nil }
@@ -374,6 +403,13 @@ final class SubscriptionModel {
         if updated != previousSnapshot || !persisted || asks { updated = kept(updated) }
         snapshot = updated
         if let notification = takeAnnouncement() { await notifier.post(notification) }
+        return true
+    }
+
+    /// The order of the next request of the subscription's state.
+    func ticket() -> Int {
+        issued += 1
+        return issued
     }
 
     /// `updated` as the store kept it, or as it is when the save failed.

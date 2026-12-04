@@ -298,6 +298,11 @@ struct SubscriptionStoreTests {
         let store = SubscriptionStore(folder: folder.url)
         #expect(try store.keep(asked, account: Self.owner).news == .unknown)
         #expect(try SubscriptionStore(folder: folder.url).keep(asked, account: Self.owner).news == .unknown)
+        // Finding 6 of the fifth review of #301: the snapshot and its
+        // question are one read's answer.
+        let due = heldThere ? Self.due : Self.ownersDue
+        #expect(SubscriptionStore(folder: folder.url).held(account: Self.owner) == SubscriptionHeld(snapshot: asked, undecided: due))
+        #expect(SubscriptionStore(folder: folder.url).held(account: UUID()) == nil)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
         let decided = SubscriptionStore(folder: folder.url)
         #expect(try decided.keep(asked, account: Self.owner).news == (heldThere ? .known : .new))

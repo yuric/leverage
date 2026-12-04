@@ -197,18 +197,18 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
 
     /// The snapshot kept for `account`. Nil when there is none, or the file
     /// cannot be read: the subscription is unknown.
-    public func kept(account: UUID) -> SubscriptionSnapshot? {
+    public func kept(account: UUID) -> SubscriptionSnapshot? { held(account: account)?.snapshot }
+
+    public func undecidedPayment(account: UUID) -> SubscriptionPaymentDue? { held(account: account)?.undecided }
+
+    /// The snapshot and the undecided failed payment kept for `account`,
+    /// from one read of the file.
+    public func held(account: UUID) -> SubscriptionHeld? {
         lock.withLock {
             setAsideEarlierFiles()
-            guard let contents = try? readContents(), !contents.unreadable else { return nil }
-            return Self.snapshot(contents.accounts[Self.key(account)])
-        }
-    }
-
-    public func undecidedPayment(account: UUID) -> SubscriptionPaymentDue? {
-        lock.withLock {
-            guard let contents = try? readContents(), !contents.unreadable else { return nil }
-            return Self.payment(contents.undecided[Self.key(account)])
+            guard let contents = try? readContents(), !contents.unreadable,
+                  let snapshot = Self.snapshot(contents.accounts[Self.key(account)]) else { return nil }
+            return SubscriptionHeld(snapshot: snapshot, undecided: Self.payment(contents.undecided[Self.key(account)]))
         }
     }
 

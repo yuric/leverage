@@ -37,6 +37,12 @@ final class HostedSessionInvariantsTests {
         let requests = Locked<[String]>([])
         /// The hosted sessions it was asked to revoke, and did.
         let revoked = Locked<[String]>([])
+        /// When set, an account deletion is refused with 401 and a
+        /// revocation is answered, each once this is signalled: a reply
+        /// that arrives late.
+        let hold = Locked<DispatchSemaphore?>(nil)
+        /// When set, who a hosted session is answered once this is signalled.
+        let holdValidation = Locked<DispatchSemaphore?>(nil)
 
         func answer(_ request: URLRequest) -> StubURLProtocol.Answer {
             let method = request.httpMethod ?? "GET"
@@ -50,15 +56,17 @@ final class HostedSessionInvariantsTests {
                     return .init(status: 401, json: #"{"error":"Sign in to Leverage again."}"#)
                 }
                 let user = #"{"id":"\#(id.uuidString.lowercased())","email_address":"owner@example.invalid","email_verified":true}"#
-                return .init(status: 200, json: #"{"user":\#(user)}"#)
+                let known = StubURLProtocol.Answer(status: 200, json: #"{"user":\#(user)}"#)
+                return holdValidation.value.map(known.held(until:)) ?? known
             case ("POST", "/workspace_grants"):
                 return .init(status: 201, json: #"{"grant":"\#(HostedSessionInvariantsTests.grant)"}"#)
             case ("DELETE", "/session"), ("POST", "/account_deletion"):
-                guard let bearer, users.value[bearer] != nil else {
-                    return .init(status: 401, json: #"{"error":"Sign in to Leverage again."}"#)
-                }
+                let refusal = StubURLProtocol.Answer(status: 401, json: #"{"error":"Sign in to Leverage again."}"#)
+                if let hold = hold.value, method == "POST" { return refusal.held(until: hold) }
+                guard let bearer, users.value[bearer] != nil else { return refusal }
                 if method == "DELETE" { revoked.update { $0.append(bearer) } }
-                return .init(status: 204, json: "")
+                let done = StubURLProtocol.Answer(status: 204, json: "")
+                return hold.value.map(done.held(until:)) ?? done
             default:
                 return .init(status: 404, json: "{}")
             }
@@ -282,6 +290,41 @@ final class HostedSessionInvariantsTests {
             asked = self.exchanges.value.isEmpty
         })
         #expect(revoked == [localToken] && asked, "read again, the record names the lease, and it is revoked first")
+    }
+
+    // Finding 1 of the fifth review of #301: the clean-up's own listing of
+    // the record fails, and the folder can be read again before the
+    // clean-up removes what it settled. `pending` was never read, so its
+    // lease was never looked for: it stays.
+    @Test("a clean-up whose listing of the record failed removes no `pending` it never read, also when the folder is readable again by its end")
+    func pendingNeverReadIsKept() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA]
+        let first = access(markers: markers.url)
+        localStore.failure.value = CocoaError(.fileWriteUnknown)
+        #expect(first.beginRevocation())
+        localStore.failure.value = nil
+        #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path) == [RevocationRecord.pendingName])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: markers.url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path) }
+        let second = access(markers: markers.url)
+        // The lease is read between the two listings: the folder is
+        // readable again from there.
+        let folder = markers.url.path
+        localStore.onAccess.value = { _ in
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+        }
+        var revoked: [String] = []
+        try await second.finishRevocation { revoked.append($0) }
+        localStore.onAccess.value = nil
+        #expect(revoked.isEmpty, "the listing that failed named no lease")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path) == [RevocationRecord.pendingName])
+
+        _ = try? await access(markers: markers.url).restore(at: url, revoking: { revoked.append($0) })
+        #expect(revoked == [localToken], "read at the next launch, the record names the lease, and it is revoked")
     }
 
     // Finding 5 of the second review of #301: no revocation at all, the
@@ -570,6 +613,42 @@ final class HostedSessionInvariantsTests {
         }
     }
 
+    // Finding 2 of the fifth review of #301: the Keychain holds another
+    // valid hosted session of the same account than the one the workspace
+    // was opened with, and the process ends at a Keychain call of Sign out.
+    @Test("a sign-out interrupted at any Keychain call opens nothing again, also with another hosted session of the account stored")
+    func interruptedSignOutWithAnotherStoredSession() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA, bearerB: accountA]
+        let mac = access(markers: markers.url)
+        _ = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        accountStore.token.value = bearerB
+        exchanges.value = []
+
+        let moments = watchKeychain(markers: markers.url)
+        mac.signOut()
+        stopWatching()
+        try #require(!moments.value.isEmpty)
+        #expect(moments.value.first?.bearer == bearerB)
+        for (index, moment) in moments.value.enumerated() {
+            let folder = try TemporaryFolder(prefix: "leverage-revoked-leases")
+            for name in moment.names { try Data().write(to: folder.url.appendingPathComponent(name)) }
+            localStore.token.value = moment.lease
+            accountStore.token.value = moment.bearer
+            let next = access(markers: folder.url)
+            let restored = try? await next.restore(at: url, revoking: { _ in })
+            #expect(restored == nil, "ended at Keychain call \(index), the \(moment.store)'s \(moment.call)")
+            #expect(exchanges.value.isEmpty, "no device session issued or renewed after call \(index)")
+        }
+        // Carried through, the mark for a hosted session not yet known is
+        // gone: the one stored was named.
+        let names = try FileManager.default.contentsOfDirectory(atPath: markers.url.path)
+        #expect(!names.contains(RevocationRecord.unknownSessionName))
+        #expect(names.contains(RevocationRecord.sessionName(bearerB)))
+    }
+
     @Test("a revocation with no lease in use is recorded before the Keychain is read: a process that ends there revokes the stored lease at the next launch")
     func revocationRecordedBeforeAnyKeychainCall() async throws {
         let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
@@ -705,6 +784,133 @@ final class HostedSessionInvariantsTests {
         #expect(mac.hostedSignOutUnsettled)
         #expect(accountStore.token.value == bearerB, "still in the Keychain")
         #expect(service.revoked.value == [bearerA], "the earlier one is still revoked, for its own sake")
+    }
+
+    private func arrived(_ request: String) async -> Bool {
+        for _ in 0..<800 {
+            if service.requests.value.contains(request) { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return false
+    }
+
+    // Finding 5 of the fifth review of #301: the account service answers
+    // an earlier sign-out's revocation after a later sign-out.
+    @Test("an earlier sign-out's revocation answered late settles nothing of a later sign-out")
+    func lateAcknowledgementOfAnEarlierSignOut() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA, bearerB: accountA]
+        let mac = access(markers: markers.url)
+        _ = try #require(try await mac.restore(at: url, revoking: { _ in }))
+
+        // The first sign-out: the Keychain keeps the hosted session, and
+        // the account service is slow to answer its revocation.
+        accountStore.clearFailure.value = CocoaError(.fileWriteUnknown)
+        #expect(mac.signOut().session == false)
+        let hold = DispatchSemaphore(value: 0)
+        service.hold.value = hold
+        let first = Task { await mac.finishHostedSignOut() }
+        try #require(await arrived("DELETE /session"))
+        service.hold.value = nil
+        accountStore.clearFailure.value = nil
+
+        // Signed in again with another hosted session, and signed out of
+        // it with a Keychain that can be neither read nor written.
+        try await mac.finishRevocation { _ in }
+        try storeLease(of: accountA, boundTo: bearerB)
+        try accountStore.save(bearerB)
+        _ = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        accountStore.failure.value = CocoaError(.fileReadUnknown)
+        #expect(mac.signOut().session == false)
+        #expect(mac.hostedSignOutUnsettled)
+
+        hold.signal()
+        #expect(await first.value, "the earlier one is revoked")
+        #expect(mac.hostedSignOutUnsettled, "which settles nothing of the later one")
+        #expect(await mac.finishHostedSignOut() == false)
+    }
+
+    // Finding 3 of the fifth review of #301: the deletion's request is the
+    // open session's, and so is its reply.
+    @Test("an account deletion whose request would start after the session's gate closed is not sent")
+    func deletionNotStartedAfterTheGateClosed() async throws {
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA]
+        let mac = access()
+        let access = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        let gate = SessionGate()
+        mac.opened(access.lease, gate: gate)
+        // The session ends as the request is about to start.
+        gate.beforeStart = { _ in gate.close() }
+        service.requests.value = []
+        await #expect(throws: CancellationError.self) { try await mac.deleteAccount(password: "made-up-password") }
+        #expect(!service.requests.value.contains("POST /account_deletion"))
+        #expect(accountStore.token.value == bearerA)
+    }
+
+    @Test("an account deletion refused after the owner signed in again ends nothing of the new session and clears none of its credentials")
+    func deletionRefusedAfterANewSignIn() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA, bearerB: accountA]
+        let mac = access(markers: markers.url)
+        let opened = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        mac.opened(opened.lease, gate: SessionGate())
+        let hold = DispatchSemaphore(value: 0)
+        service.hold.value = hold
+        let deletion = Task { try await mac.deleteAccount(password: "made-up-password") }
+        try #require(await arrived("POST /account_deletion"))
+
+        // Signed out, and in again with another hosted session, while the
+        // account service has not answered the deletion.
+        mac.signOut()
+        try await mac.finishRevocation { _ in }
+        try storeLease(of: accountA, boundTo: bearerB)
+        try accountStore.save(bearerB)
+        let again = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        let gate = SessionGate()
+        let ended = Locked(false)
+        mac.opened(again.lease, gate: gate, onEnding: { ended.value = true })
+        let lease = localStore.token.value
+
+        hold.signal()
+        await #expect(throws: HostedSessionError.rejected) { try await deletion.value }
+        #expect(gate.isOpen && !ended.value, "the new session is not ended")
+        #expect(accountStore.token.value == bearerB)
+        #expect(localStore.token.value == lease)
+        #expect(try mac.openSession.load() == bearerB)
+        #expect(mac.revocation(for: bearerB) == .absent)
+    }
+
+    // The own pass of the fifth round: every reply against "a reply of an
+    // earlier state changes nothing". A check of the hosted account finds
+    // another account's session, but is answered after a revocation began
+    // and a workspace was opened again.
+    @Test("a check of the hosted account answered after a revocation began ends nothing of what is open by then")
+    func lateValidationEndsNothing() async throws {
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerB)
+        service.users.value = [bearerA: accountA, bearerB: accountB]
+        let mac = access()
+        let hold = DispatchSemaphore(value: 0)
+        service.holdValidation.value = hold
+        let check = Task { try await mac.restore(at: url, revoking: { _ in }) }
+        try #require(await arrived("GET /session"))
+        service.holdValidation.value = nil
+
+        mac.beginRevocation()
+        try storeLease(of: accountB, boundTo: bearerB)
+        let gate = SessionGate()
+        mac.opened(try #require(try storedLease()), gate: gate)
+        hold.signal()
+        await #expect(throws: CancellationError.self) { _ = try await check.value }
+        #expect(gate.isOpen, "the answer was of the state before")
+        #expect(accountStore.token.value == bearerB)
+        #expect(try mac.openSession.load() == bearerB)
     }
 
     // MARK: the open workspace's hosted session, and the one entry of its end
