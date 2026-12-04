@@ -1210,6 +1210,12 @@ deploy, the verification deployment included.
   cluster resumes, which the hosting service waits out for up to 60
   seconds ([Timeouts](#timeouts)), or holds the call until the cluster is
   up. Deferred to the first deploy.
+- That an image function's `RevisionId` read once its update has
+  finished is still current when `PublishVersion` names it, that
+  `PublishVersion` refuses a stale `RevisionId` or `CodeSha256` with
+  `PreconditionFailedException`, and that `GetFunction` with a version
+  qualifier answers `Code.ResolvedImageUri` as `repository@sha256:digest`
+  (hosting-api.md, The deploy object). Deferred to the first deploy.
 
 - That Lambda writes the Ruby functions' JSON lines to their log groups
   as log events of their own, as the metric filters of [Alarms](#alarms)

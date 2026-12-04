@@ -389,7 +389,7 @@ reports to the server at least every 30 seconds.
   | `image_not_found` | The repository has no image with the digest | `push_failed` |
   | `image_invalid` | The image is not a `linux/arm64` image Lambda accepts, or a static site's image has no `/site/` folder or is over a [static site's caps](#static-site-caps) | `push_failed` |
   | `database_failed` | The database or login could not be made | `hosting_unreachable` |
-  | `function_failed` | The function or its version could not be made | `hosting_unreachable` |
+  | `function_failed` | The function or its version could not be made, or the version would not run this deploy's image (below) | `hosting_unreachable` |
   | `migration_failed` | The migrate event's answer was not the app's [migrated answer](#events-the-hosting-service-sends-an-app) | `health_check_failed` |
   | `health_check_failed` | The health check did not answer 2xx within 120 seconds | `health_check_failed` |
   | `superseded` | A newer grant for the app was issued | none: the newer grant's deploy is the one that counts |
@@ -397,6 +397,22 @@ reports to the server at least every 30 seconds.
   | `account_deleted` | The account is being torn down | `hosting_unreachable` |
   | `app_removed` | The app was taken down while the deploy ran | `hosting_unreachable` |
   | `internal` | Anything else | `hosting_unreachable` |
+
+  Deploys of one app update the same function, and Lambda publishes a
+  version from whatever the function's unpublished code is when asked.
+  So a `web_app` version is published only from the deploy's own code
+  update: once that update has finished, the function must still hold
+  the code it returned and the environment it set, and the version is
+  published bound to that code and the revision read (`PublishVersion`
+  with `CodeSha256` and `RevisionId`). Another deploy's update in between
+  fails the deploy `function_failed` with the message "another deploy
+  changed the function before its version was published", with no
+  version made. The version's resolved image is then read back on every
+  run of the step, before anything calls it: a digest other than the
+  deploy's fails it `function_failed`, "the published version runs
+  another image". Either way nothing switches and no receipt is signed,
+  so a receipt never names an image the app does not run. The binding
+  is tested against stubbed and in-memory Lambda, not on AWS.
 
 - `receipt` is null until `state` is `succeeded`, and then
   [the receipt](#the-receipt).

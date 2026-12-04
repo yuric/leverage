@@ -550,10 +550,23 @@ module Hosting
     # the mark has passed. The concurrency is reserved after the version is
     # recorded, on every run, so a retry that finds the version recorded
     # reserves it too.
+    #
+    # The version must run this deploy's image. Lambda publishes the
+    # function's unpublished code, which another deploy of the app can
+    # change at any moment, so the adapter binds the publication to its own
+    # update and raises PublishConflict when another came in between; and
+    # the version's resolved image is read back on every run, before
+    # anything calls it. Either way the deploy fails and nothing switches,
+    # so a receipt never names an image the app does not run.
     def publish_version
       record_version unless @deploy["version"]
+      ran = @deps.functions.image_digest(function_name, @deploy["version"])
+      raise DeployFailure.new("function_failed", IMAGE_MISMATCH) unless ran == digest
       @deps.functions.reserve_concurrency(function_name, RESERVED_CONCURRENCY)
     end
+
+    PUBLISH_CONFLICT = "another deploy changed the function before its version was published".freeze
+    IMAGE_MISMATCH = "the published version runs another image".freeze
 
     def record_version
       @password ||= current_password if @manifest["database"]
@@ -571,7 +584,19 @@ module Hosting
         end
         raise DuplicateWorker
       end
-      version = @deps.functions.publish(function_configuration)
+      version = begin
+        @deps.functions.publish(function_configuration)
+      rescue PublishConflict
+        # No version was made, so the mark goes now: a Waive need not wait
+        # for it to pass.
+        begin
+          @deploy = @store.update_deploy(@deploy["deploy_id"], remove: [PUBLISHING, PUBLISHER],
+                                                               condition: { equals: { PUBLISHER => owner } })
+        rescue ConditionFailed
+          nil
+        end
+        raise DeployFailure.new("function_failed", PUBLISH_CONFLICT)
+      end
       begin
         @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "version" => version }, remove: [PUBLISHING, PUBLISHER],
                                                              condition: { equals: { PUBLISHER => owner } })

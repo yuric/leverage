@@ -47,6 +47,11 @@ module Hosting
   # (Deployer::DEADLINE): nothing was written (Store#switch!).
   class PastDeadline < StandardError; end
 
+  # A publication whose function changed after its own update and before
+  # its version (another deploy's update of the same function): Lambda
+  # made no version (Functions#publish).
+  class PublishConflict < StandardError; end
+
   # A second delivery of the deploy worker that met the first one's
   # publication (Deployer#record_version): it stops without touching the
   # deploy, which the first delivery goes on with.
