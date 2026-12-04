@@ -75,7 +75,7 @@ observe form form-ready form-observed && observe board ready observed || result=
 if [[ "$mode" != fresh && "$result" = 0 ]]; then "$run/observe" "$child" quit || result=1; fi
 wait "$supervisor" || result=1
 [[ ! -e "$run/deadline" ]] || result=1
-grep -E '^PRIVATE_GUEST|^LEVERAGE_PROBE_(OK|TIMING|DENIED|HOSTED)|^Private app check failed' "$run/private.log" > "$run/board-receipt" || result=1
+grep -E '^PRIVATE_GUEST|^LEVERAGE_PROBE_(OK|TIMING|DENIED|HOSTED|DB_SHUTDOWN)|^Private app check failed' "$run/private.log" > "$run/board-receipt" || result=1
 printf 'debug_process_through_shutdown_seconds=%s\n' "$((SECONDS-start))" >> "$run/board-receipt"
 cat "$run/board-receipt"
 disk="$support/private-workspace-rehearsal/guest/workspace.raw"

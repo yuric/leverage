@@ -129,4 +129,24 @@ if [[ -f guest-bridge.py ]]; then
 else
   python3 -I health-bridge.py
 fi
+if [[ "$mode" == seed || "$mode" == reopen ]]; then
+  stage shutdown-services
+  for service in api db; do
+    signal=SIGTERM
+    if [[ "$service" == db ]]; then signal=SIGINT; fi
+    "${ctr[@]}" tasks kill --signal "$signal" "$service"
+    for attempt in $(seq 1 25); do
+      containers=$("${ctr[@]}" containers list -q)
+      if ! grep -Fxq "$service" <<< "$containers"; then break; fi
+      sleep 1
+    done
+    ! grep -Fxq "$service" <<< "$containers" || exit 1
+  done
+  test ! -e /var/lib/probe-db/postmaster.pid
+  cluster=$("${ctr[@]}" run --rm --env LC_ALL=C \
+    --mount type=bind,src=/var/lib/probe-db,dst=/var/lib/postgresql/data,options=rbind:ro \
+    "$pg" closed-state pg_controldata /var/lib/postgresql/data)
+  test "$(sed -n 's/^Database cluster state:[[:space:]]*//p' <<< "$cluster")" = 'shut down'
+  echo 'LEVERAGE_PROBE_DB_SHUTDOWN state=clean' >/dev/hvc0
+fi
 echo LEVERAGE_PROBE_OK >/dev/hvc0

@@ -13,6 +13,7 @@ actor RehearsalServer: ServerSupervising {
     private let guest: URL
     private var child: Process?
     private var control: URL?
+    private var shutdownWait = 60
     private(set) var stoppedCleanly = false
     private var current: ServerState = .notStarted
     private var disk: URL { root.appendingPathComponent("guest") }
@@ -75,6 +76,8 @@ actor RehearsalServer: ServerSupervising {
             try vm.run()
             child = vm
             control = boot
+            // On durable runs PostgreSQL flushes and closes before Linux powers off.
+            shutdownWait = mode == .fresh ? 60 : 100
             print("PRIVATE_GUEST_PROCESS mode=\(mode.rawValue) pid=\(vm.processIdentifier)")
             let endpoint = boot.appendingPathComponent("endpoint")
             for _ in 0..<450 {
@@ -101,7 +104,7 @@ actor RehearsalServer: ServerSupervising {
     func pauseForRelease() async {
         guard let child, let control else { return }
         try? Data().write(to: control.appendingPathComponent("finish"))
-        for _ in 0..<60 where child.isRunning { try? await Task.sleep(for: .seconds(1)) }
+        for _ in 0..<shutdownWait where child.isRunning { try? await Task.sleep(for: .seconds(1)) }
         stoppedCleanly = !child.isRunning && child.terminationReason == .exit && child.terminationStatus == 0
         if child.isRunning { child.terminate() }
         self.child = nil
