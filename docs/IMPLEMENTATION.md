@@ -223,10 +223,10 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 - **Run transcripts** (FR-199 to FR-204,
   [ADR 0036](adr/0036-run-transcripts-kept-by-leverage.md)) in
-  [#318](https://github.com/yuric/leverage/pull/318). ADR 0036 waits for
-  the owner. No end-to-end or real provider run has been made, and
-  whether Codex, Antigravity and Grok can read the earlier transcripts'
-  folder is not verified.
+  [#318](https://github.com/yuric/leverage/pull/318). The owner accepted
+  ADR 0036 on 2026-12-04. The end-to-end runs pass with stand-in tools;
+  no real provider run has been made, and whether Codex, Antigravity and
+  Grok can read the earlier transcripts' folder is not verified.
 
 - Subscription management covers customer renewal, per-user billing activity,
   revocation and the admin Settings cards. See the
