@@ -40,3 +40,4 @@ jobs:
           xcrun swiftc -target arm64-apple-macos14.0 -framework Virtualization \
             "$worker/main.swift" "$worker/WorkerExport.swift" -o "$RUNNER_TEMP/ImageBuilder"
           python3 -I "$worker/test_export.py"
+          python3 -I "$worker/test_package.py"

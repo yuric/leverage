@@ -328,7 +328,7 @@ research, and the following code and checks.
 - `.github/workflows/private-workspace.yml` compiles the private guest app
   and tests its runtime composition and retained checkpoint when the Mac or
   rehearsal sources change, compiles the on-demand image builder and tests its
-  output reader;
+  output reader and packager input checks;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
   migrations-from-zero check, the import check, the home folder check, the image secret
   check, the reply-file check, the capture self-test, the complete-run check of each

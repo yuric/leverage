@@ -50,10 +50,13 @@ the signed child, Virtualization.framework and the system zlib.
 The output reader tests include malformed lengths, duplicate names, escaping
 names, missing required files and an incomplete close marker. CI compiles
 the child against the macOS 14.0 ARM64 deployment target and runs those
-tests on macOS.
+tests on macOS. On Apple’s bash 3.2, the packaging tests supply a bad
+team, base and BuildKit archive to both builder packagers and require
+each to stop before invoking build or signing tools.
 
 ```bash
 python3 -I scripts/runtime-prototype/builder/worker/test_export.py
+python3 -I scripts/runtime-prototype/builder/worker/test_package.py
 ```
 
 ## December 4, 2026 measurements
@@ -75,3 +78,16 @@ no guest disk after success. These measurements exclude the workspace
 and pusher. Customer release signing and notarization of an enclosing
 app, operation on an 8 GB M1, and execution on macOS 14.x still require
 separate checks.
+
+The cold web run used signed CDHash
+`09c1ce2691cf0447c8df2612267ae90f9dd56e0c`, the recovery run used
+`a255cf88c6a040aa1de0f221ebc9d6b59a210354`, and a packaging recheck
+after explicit shell failure handling used
+`71ef1282ce33b00a019c81aed0fdeade37b4ce7f`.
+Hashing the base and reading `buildkit.tgz` directly from each sealed ISO
+gave the same SHA-256 values on all three packages.
+
+| Sealed input | SHA-256 |
+| --- | --- |
+| `base.raw.gz` | `a925dfb3c048094b6777b33ab0791d207b6e012adbdd102aa77a668094a95d01` |
+| `buildkit.tgz` | `46c7d1799250bd8b31266ed718715ab9d3464bad0455d5bfbe48e2eeb92ca965` |
