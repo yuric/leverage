@@ -185,7 +185,7 @@ module Leverage
 
       # A conversation never grants an action lease on unrelated work (FR-128/129).
       def independent_of_finishing?(entry, ctx)
-        %w[add_comment post_chat_message start_mention reply_to_mention report_mention_cost withdraw_mention ask_mention_again
+        %w[add_comment post_chat_message start_mention reply_to_mention report_mention_cost fail_mention withdraw_mention ask_mention_again
           reply_to_agent_mention dismiss_agent_mention delete_chat_message mention_attempt_expiry report_mention_signed_out
           report_mention_limit].include?(entry.command) || credential_bookkeeping?(entry, ctx)
       end

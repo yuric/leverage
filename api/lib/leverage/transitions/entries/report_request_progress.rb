@@ -17,12 +17,14 @@ module Leverage
       #
       # Params: "id" (the request), "check", "state", "failure", "install".
       #
-      # Hosted apps (the re-review, N3): a snapshot_work, build_image or
-      # deploy_app request takes the step the helper is on
-      # (HostedRequestProgress), at least every 30 seconds while it works.
-      # It replaces the request's progress and its updated_at, which resets
-      # hosted_request_timeout. A step of another request kind, or a check
-      # of a hosted request, is 422 invalid.
+      # Hosted apps (the re-review, N3): a snapshot_work, build_image,
+      # deploy_app, set_share or remove_app request takes the step the
+      # helper is on (HostedRequestProgress), at least every 30 seconds
+      # while it works. It replaces the request's progress and its
+      # updated_at, which resets hosted_request_timeout, so that the 120
+      # seconds measure silence, not how long a removal takes (FR-187). A
+      # step of another request kind, or a check of a hosted request, is
+      # 422 invalid.
       #
       # Params of a hosted request: "id" and "step".
       class ReportRequestProgress < Entry
@@ -30,7 +32,8 @@ module Leverage
         UNFINISHED = %w[queued picked_up].freeze
         INSTALL_STATES = %w[waiting_for_install failed].freeze
         STEPS = { HostedApps::SNAPSHOT => %w[snapshot], HostedApps::BUILD => %w[build],
-                  HostedApps::DEPLOY_APP => %w[upload start_database health_check] }.freeze
+                  HostedApps::DEPLOY_APP => %w[upload start_database health_check],
+                  HostedApps::SET_SHARE => %w[share], HostedApps::REMOVE_APP => %w[remove] }.freeze
 
         def load(ctx)
           params = ctx.request.params
@@ -41,7 +44,7 @@ module Leverage
             @step = params["step"]
             raise Invalid, "A #{@request.kind} request reports one of its steps" unless STEPS.fetch(@request.kind).include?(@step)
           else
-            raise Invalid, "Only a snapshot, build or deploy request reports a step" if params.key?("step")
+            raise Invalid, "Only a hosted apps request reports a step" if params.key?("step")
 
             @entry = params.slice("check", "state", "failure", "install")
             check_entry

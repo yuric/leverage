@@ -375,6 +375,9 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
     let credentialID: UUID?
     /// The work the run is started to continue (HD-9).
     let continuing: WorkToContinue?
+    /// The seat's id, set by the helper; nil keeps the run's unsent mention
+    /// cost reports in memory only.
+    let seatID: UUID?
 
     init(
         environment: [String: String],
@@ -407,6 +410,7 @@ struct RunnerConfiguration: Sendable, CustomStringConvertible, CustomDebugString
                 .appendingPathComponent("work", isDirectory: true)
         }
         credentialID = try Self.identifier(EnvironmentKeys.credentialID, in: environment)
+        seatID = try Self.identifier(EnvironmentKeys.seatID, in: environment)
         let task = try Self.identifier(EnvironmentKeys.continueTaskID, in: environment)
         let review = try Self.identifier(EnvironmentKeys.continueReviewID, in: environment)
         switch (task, review) {

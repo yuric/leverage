@@ -26,8 +26,11 @@ final class HostedRig: @unchecked Sendable {
     init(session: String? = StandInHostingService.session, hasHosting: Bool = true) throws {
         rig = try HelperRig(prefix: "hosted-test")
         service = StandInHostingService(dockerState: rig.tools.state)
-        hostedSession = session
-        self.hasHosting = hasHosting
+        hosted = HostedApps(
+            api: rig.api,
+            hosting: hasHosting ? GatedHostingClient(service: service, base: service.client(session: session)) : nil,
+            settings: rig.settings,
+            timings: fastHosted, log: quietLog)
         let manifest = #"{"stack": "web_app", "port": 8080, "health_check_path": "/health", "database": true}"#
         try write(manifest + "\n", to: work.appendingPathComponent(AppManifest.fileName))
         try write("console.log('hi')\n", to: work.appendingPathComponent("server.js"))
@@ -39,18 +42,13 @@ final class HostedRig: @unchecked Sendable {
     /// build made.
     static let baseScenario: [String: JSONValue] = ["push_digest": .string("built")]
 
-    private let hostedSession: String?
-    private let hasHosting: Bool
-
     deinit { WorkSnapshot.remove(rig.support.appendingPathComponent("snapshots")) }
 
     var work: URL { rig.settings.workRoot.appendingPathComponent(task.contractString, isDirectory: true) }
 
-    var hosted: HostedApps {
-        HostedApps(
-            api: rig.api, hosting: hasHosting ? service.client(session: hostedSession) : nil, settings: rig.settings,
-            timings: fastHosted, log: quietLog)
-    }
+    /// One helper's Hosted apps, as the helper keeps one: requests made of
+    /// it at once share what it knows of each task.
+    let hosted: HostedApps
 
     /// The stand-in docker's scenario: `json`'s keys over `baseScenario`'s.
     func scenario(_ json: String, base: [String: JSONValue] = HostedRig.baseScenario) throws {

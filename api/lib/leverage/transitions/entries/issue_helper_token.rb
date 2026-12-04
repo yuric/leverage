@@ -12,7 +12,8 @@ module Leverage
       # in step (IN-30), in the same transaction: every unfinished helper
       # request fails (an unfinished token loses its row, while a login
       # can be retried), except for a current automatic start the new helper can
-      # pick up. Every seat still marked running is treated as stopped
+      # pick up and a remove_app request, which is queued again (FR-180,
+      # FR-187). Every seat still marked running is treated as stopped
       # (SeatRuns.run_stopped: its token ends and a review it holds is
       # released, written as the app with this command's key), and
       # start_seat is queued for wanted seats outside error recovery.
@@ -57,6 +58,7 @@ module Leverage
         def fail_unfinished_requests(ctx)
           HelperRequest.where(workspace_id: ctx.workspace.id, state: UNFINISHED).order(:requested_at).each do |request|
             next if SeatRestarts.requeue(ctx, request)
+            next requeue_removal(ctx, request) if request.kind == HostedApps::REMOVE_APP
 
             request.update!(state: "failed", finished_at: ctx.at, result: FAILED_RESULT, updated_at: ctx.at)
             next unless request.kind == "run_add_checks" && request.credential_id
@@ -64,6 +66,13 @@ module Leverage
             # Token inputs are lost on restart. Login setup remains recoverable.
             Credential.tokens.where(id: request.credential_id, workspace_id: ctx.workspace.id, last_verified_at: nil).delete_all
           end
+        end
+
+        # A removal may be the only one a Waive or a Cancel asked for, and
+        # asking the hosting service for it again is harmless: the new
+        # helper takes it up from the start, with no step reported yet.
+        def requeue_removal(ctx, request)
+          request.update!(state: "queued", picked_up_at: nil, progress: [], updated_at: ctx.at)
         end
       end
     end
