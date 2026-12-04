@@ -54,7 +54,7 @@ echo "Anonymous registry upload refused with HTTP 401."
 cp "$here/workspace_test.rb" "$state/api/test/engine/approval_test.rb"
 # All code, the database, Image Distribution, credentials and the workspace are disposable.
 # The guest has no cloud credentials; the hosting World uses only local adapters.
-docker run --rm --name "$scope-test" --network "$scope" --user 0:0 \
+docker run --rm --name "$scope-test" --network "container:$scope-registry" --user 0:0 \
   -v "$state/api:/rails" -v "$state/hosting:/hosting:ro" -v "$state/ipc:/ipc" \
   -e DATABASE_URL=postgres://postgres@db:5432 -e PGPASSWORD="$db_password" -e PARALLEL_WORKERS=1 -e RAILS_ENV=test \
   -e SECRET_KEY_BASE_DUMMY=1 "$api_image" bin/rails test test/engine/approval_test.rb > "$state/rails.log" 2>&1 &

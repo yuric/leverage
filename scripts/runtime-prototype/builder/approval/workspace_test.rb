@@ -20,7 +20,7 @@ class LocalDistribution
   end
 
   def image(app_id, digest)
-    uri = URI("http://registry:5000/v2/apps/#{app_id}/manifests/sha256:#{digest}")
+    uri = URI("http://127.0.0.1:5000/v2/apps/#{app_id}/manifests/sha256:#{digest}")
     request = Net::HTTP::Get.new(uri)
     request.basic_auth("probe", File.read("/ipc/password").strip)
     request["Accept"] = "application/vnd.oci.image.manifest.v1+json"
