@@ -588,6 +588,8 @@
     "deploy_not_started",
     "deploy_retried",
     "deploy_in_progress",
+    "snapshot_request_timed_out",
+    "teardown_request_timed_out",
     "build_request_timed_out",
     "deploy_request_timed_out",
     "app_change_timed_out",

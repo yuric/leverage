@@ -77,6 +77,11 @@ class GateActionsTest < ActiveSupport::TestCase
     assert_equal "stopped", deploy.reload.state
     check = ::RuleCheck.find_by!(task_id: task.id, rule_id: failed.fetch(:id))
 
+    # The override requests the deploy again and the gates in force run.
+    # The stand-in keeps no stored results, so it is given none in force
+    # here; DeployOverrideGatesTest runs the rules engine on the overridden
+    # gate and on one enabled while the deploy was stopped.
+    G.implementation = G::StandIn.new(rules: [])
     assert_equal :completed, override(check).outcome
     assert_equal "requested", deploy.reload.state
     assert_nil Hold.find_by(task_id: task.id, reason: "action_stopped", closed_at: nil)

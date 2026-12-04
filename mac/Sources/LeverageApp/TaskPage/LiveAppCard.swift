@@ -86,10 +86,15 @@ struct LiveAppCard: Equatable, Sendable {
     /// card adds no rule of its own to either (FR-181).
     let shareOffered: Bool
     let removeOffered: Bool
+    /// The Needs you item each button answers, at the revision read, so the
+    /// server refuses a click on a card whose item has since closed or moved
+    /// on. A button with no open item to name has none.
+    let bindings: [LiveAppButton: SolutionBinding]
+
     /// What Approve deploy names (FR-176): the open approval item and the
     /// digest the card shows, so the server refuses it for any other image.
     /// Nil when the read has no such item or digest.
-    var approval: SolutionBinding? = nil
+    var approval: SolutionBinding? { bindings[.approveDeploy] }
 
     /// The card for `page`, or nil when the read has no `live_app`. The
     /// server folds the action, its holds' causes, the receipt and the
@@ -101,11 +106,49 @@ struct LiveAppCard: Equatable, Sendable {
             $0.kind == .stoppedAction && $0.state == .open && $0.actionID == live.actionID
                 && $0.choices.contains(.returnForRework)
         }
+        let state = state(of: live, in: page, app: app)
         return LiveAppCard(
-            taskID: page.task.id, actionID: live.actionID, state: state(of: live, in: page, app: app),
+            taskID: page.task.id, actionID: live.actionID, state: state,
             offersReturnForRework: rework, shared: live.shared,
             shareOffered: live.shareOffered, removeOffered: live.removeOffered,
-            approval: live.step == .waitingForApproval ? approval(of: live.actionID, in: page) : nil)
+            bindings: bindings(of: live, state: state, in: page))
+    }
+
+    /// The binding of each button that answers an open Needs you item, in one place.
+    static func bindings(of live: LiveApp, state: LiveAppState, in page: TaskPage) -> [LiveAppButton: SolutionBinding] {
+        let action = live.actionID
+        func binding(_ kind: NeedsYouItem, _ choice: InboxChoice, byAction: Bool = true) -> SolutionBinding? {
+            guard let item = page.inboxItems.last(where: {
+                $0.kind == kind && $0.state == .open && (!byAction || $0.actionID == action)
+            }), let revision = item.revision, item.choices.contains(choice) else { return nil }
+            let shown = item.solutions?.first(where: { $0.choice == choice })?.shownValues ?? [:]
+            return SolutionBinding(itemID: item.id, revision: revision, choice: choice, shownValues: shown)
+        }
+        var found: [LiveAppButton: SolutionBinding?] = [:]
+        switch state {
+        case .waitingForApproval:
+            if live.step == .waitingForApproval, let approve = approval(of: action, in: page) {
+                found[.approveDeploy] = approve
+                found[.stop] = SolutionBinding(
+                    itemID: approve.itemID, revision: approve.revision, choice: .stop, shownValues: approve.shownValues)
+            }
+        case .snapshotFailed:
+            found[.tryAgain] = binding(.snapshotFailed, .tryAgain, byAction: false)
+            found[.waive] = binding(.snapshotFailed, .waive, byAction: false)
+        case .buildNotPossible:
+            found[.tryAgain] = binding(.buildUnavailable, .tryAgain)
+            found[.waive] = binding(.buildUnavailable, .waive)
+        case .failedAfterStart:
+            found[.tryAgain] = binding(.deployFailed, .tryAgain)
+            found[.waive] = binding(.deployFailed, .waive)
+        case .failedBeforeStart:
+            found[.waive] = binding(.stoppedAction, .waive)
+            found[.returnForRework] = binding(.stoppedAction, .returnForRework)
+        default: break
+        }
+        // Try again of a failed teardown is Remove app.
+        found[.removeApp] = binding(.appChangeFailed, .tryAgain)
+        return found.compactMapValues { $0 }
     }
 
     /// The binding of the deploy's approval: its open approval item, at the

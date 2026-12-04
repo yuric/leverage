@@ -385,22 +385,34 @@ struct LiveAppCardTests {
     func commands() async throws {
         let action = Fixtures.actionID.contractString
         let task = Fixtures.taskID.contractString
-        let cases: [(TaskPage, LiveAppButton, ContractOperation, String, JSONValue?)] = [
-            (Fixtures.snapshotFailed(.copyFailed), .tryAgain, .retrySnapshot, task, nil),
-            (Fixtures.snapshotFailed(.copyFailed), .waive, .waiveAction, action, nil),
-            (Fixtures.buildUnavailable(.dockerNotRunning), .tryAgain, .retryBuild, action, nil),
-            (Fixtures.deployFailed(.pushFailed), .tryAgain, .retryDeploy, action, nil),
+        let cases: [(TaskPage, LiveAppButton, ContractOperation, String, ((TaskPage) -> JSONValue?)?)] = [
+            (Fixtures.snapshotFailed(.copyFailed), .tryAgain, .retrySnapshot, task,
+             { Self.itemBody($0, .snapshotFailed, "try_again") }),
+            (Fixtures.snapshotFailed(.copyFailed), .waive, .waiveAction, action,
+             { Self.itemBody($0, .snapshotFailed, "waive") }),
+            (Fixtures.buildUnavailable(.dockerNotRunning), .tryAgain, .retryBuild, action,
+             { Self.itemBody($0, .buildUnavailable, "try_again") }),
+            (Fixtures.buildUnavailable(.dockerNotRunning), .waive, .waiveAction, action,
+             { Self.itemBody($0, .buildUnavailable, "waive") }),
+            (Fixtures.deployFailed(.pushFailed), .tryAgain, .retryDeploy, action,
+             { Self.itemBody($0, .deployFailed, "try_again") }),
+            (Fixtures.deployFailed(.pushFailed), .waive, .waiveAction, action,
+             { Self.itemBody($0, .deployFailed, "waive") }),
+            // No open item to name while the deploy runs: the plain call.
             (Fixtures.deploying(.upload), .waive, .waiveAction, action, nil),
-            (Fixtures.waitingForApproval, .approveDeploy, .approveAction, action, .object(["binding": .object([
+            (Fixtures.waitingForApproval, .approveDeploy, .approveAction, action, { _ in .object(["binding": .object([
                 "item_id": .string(Fixtures.approvalItem.id.contractString), "revision": .number(2),
                 "choice": .string("approve"), "shown_values": .object(["image_digest": .string(Fixtures.digest)]),
-            ])])),
-            (Fixtures.waitingForApproval, .stop, .stopAction, action, .object(["binding": .object([
+            ])]) }),
+            (Fixtures.waitingForApproval, .stop, .stopAction, action, { _ in .object(["binding": .object([
                 "item_id": .string(Fixtures.approvalItem.id.contractString), "revision": .number(2),
                 "choice": .string("stop"), "shown_values": .object(["image_digest": .string(Fixtures.digest)]),
-            ])])),
+            ])]) }),
             (Fixtures.stopped(.manifestInvalid), .returnForRework, .returnForRework, task,
-             .object(["criterion_ids": .array([])])),
+             { Self.itemBody($0, .stoppedAction, "return_for_rework",
+                           extra: ["criterion_ids": .array([])]) }),
+            (Fixtures.stopped(.manifestInvalid), .waive, .waiveAction, action,
+             { Self.itemBody($0, .stoppedAction, "waive") }),
         ]
         for (page, button, operation, id, body) in cases {
             let (model, owner, _, _, _) = await loaded(page)
@@ -408,7 +420,7 @@ struct LiveAppCardTests {
             let call = try #require(owner.calls.last, "\(button)")
             #expect(call.operation == operation, "\(button)")
             #expect(call.path == ["id": id], "\(button)")
-            if let body { #expect(call.body == body, "\(button)") }
+            if let body { #expect(call.body == body(page), "\(button)") }
             #expect(model.failure == nil)
         }
     }
@@ -541,6 +553,45 @@ struct LiveAppCardTests {
         await unbound.perform(.approveDeploy)
         #expect(unboundOwner.calls.isEmpty)
         #expect(unbound.failure != nil)
+    }
+
+    /// The body of a command that names the page's open `kind` item, at its revision, for `choice`.
+    static func itemBody(
+        _ page: TaskPage, _ kind: NeedsYouItem, _ choice: String, extra: [String: JSONValue] = [:]
+    ) -> JSONValue {
+        let item = page.inboxItems.first { $0.kind == kind }!
+        var body = extra
+        body["binding"] = .object([
+            "item_id": .string(item.id.contractString), "revision": .number(Double(item.revision!)),
+            "choice": .string(choice), "shown_values": .object([:]),
+        ])
+        return .object(body)
+    }
+
+    @Test("a Waive clicked on the Build not possible card names that item, so the server refuses it once a retry has started")
+    func staleWaiveNamesItsItem() async throws {
+        let unavailable = Fixtures.buildUnavailable(.dockerNotRunning)
+        let (model, owner, _, _, _) = await loaded(unavailable)
+        let oldCard = try #require(model.card)
+        await model.update(page: Fixtures.building)
+        await model.perform(.waive, on: oldCard)
+        let call = try #require(owner.calls.last)
+        #expect(call.operation == .waiveAction)
+        #expect(call.path == ["id": Fixtures.actionID.contractString])
+        #expect(call.body == Self.itemBody(unavailable, .buildUnavailable, "waive"))
+    }
+
+    @Test("Remove app after a failed teardown names the app change failed item's Try again")
+    func removeAppNamesItsItem() async throws {
+        for page in [Fixtures.waivedTeardownFailed, Fixtures.cancelledTeardownFailed] {
+            let (model, owner, _, _, _) = await loaded(page)
+            await model.perform(.removeApp)
+            await model.confirmRemove()
+            let call = try #require(owner.calls.last)
+            #expect(call.operation == .removeApp)
+            #expect(call.path == ["id": Fixtures.actionID.contractString])
+            #expect(call.body == Self.itemBody(page, .appChangeFailed, "try_again"))
+        }
     }
 
     /// The binding a card waiting for approval sends for `choice`.

@@ -86,13 +86,55 @@ module Leverage
                          "a place for its app, or is taking the app down. Keep it in the contract, or cancel the task " \
                          "to take the app down.".freeze
 
-    def drop_refusal(task, inputs)
-      return if Array(inputs).any? { |input| input.is_a?(Hash) && input["kind"] == DEPLOY }
+    # The hosting service binds a task's app to the action of its first
+    # push grant, for good: any other action of the task is refused
+    # binding_mismatch, or app_removed once the app was taken down
+    # (hosting-api.md, push grants). A deploy added after one that held a
+    # place was dropped could therefore never run.
+    DEPLOY_NOT_AGAIN = "Deploy a live app can't be added to this task again: the hosting service keeps this task's app " \
+                       "bound to the deploy that was removed from its contract. Add a new task to deploy the app.".freeze
 
+    # The refusal Edit contract and Complete contract give a contract with
+    # actions inputs, or nil: one that drops a deploy still bound to the
+    # hosting service (question 57, meanwhile), or one that adds a deploy
+    # no push grant could ever be given for.
+    def contract_refusal(task, inputs)
+      deploy = Array(inputs).any? { |input| input.is_a?(Hash) && input["kind"] == DEPLOY }
       action = Actions.for_task(task).find_by(kind: DEPLOY)
+      if deploy
+        return if action || !bound_before?(task)
+
+        return Transitions::Refusal.new(code: "invalid_state", reason: DEPLOY_NOT_AGAIN)
+      end
       return unless action && (reserved_place?(task, action) || teardown_pending?(task, action))
 
       Transitions::Refusal.new(code: "invalid_state", reason: DEPLOY_STILL_BOUND)
+    end
+
+    # Whether a deploy of the task ever reached the hosting service: the
+    # helper took up a deploy_app request, which asks for a push grant,
+    # whatever became of the action since.
+    def bound_before?(task)
+      requests(task, DEPLOY_APP).where.not(picked_up_at: nil).exists?
+    end
+
+    # FR-176: the owner's Approve and Stop on a deploy name the approval
+    # item and the digest shown (SolutionBinding checks that they are the
+    # current ones). One with no binding, as the Live app card of an
+    # earlier Mac sends Stop, is refused with a reason that says where the
+    # owner can answer: the numbered choices of Needs you, which every Mac
+    # sends bound. One place for both commands.
+    APPROVE_UNBOUND = "Approve on Deploy a live app must name the image it shows. Choose Approve on the deploy's " \
+                      "approval in Needs you, or update the Leverage app.".freeze
+    STOP_UNBOUND = "Stop on Deploy a live app must name the image it shows. Choose Stop on the deploy's approval in " \
+                   "Needs you, or update the Leverage app.".freeze
+    UNBOUND = { "approve_action" => APPROVE_UNBOUND, "stop_action" => STOP_UNBOUND }.freeze
+
+    def unbound_refusal(ctx, action)
+      request = ctx.request
+      return unless deploy?(action) && request.caller_kind == "owner" && request.params["binding"].blank?
+
+      Transitions::Refusal.new(code: "invalid_state", reason: UNBOUND.fetch(request.command))
     end
 
     def helper_running?(workspace_id, at)
@@ -494,18 +536,31 @@ module Leverage
       BUILD => [ "finishing", %w[awaiting_build] ],
       DEPLOY_APP => [ "finishing", %w[approved started] ]
     }.freeze
-    # The task states a set_share or remove_app request waits in, those
-    # hosted_request_timeout has rows for.
-    CHANGE_STATES = %w[finishing done cancelled].freeze
+    # The command of the owner's that asks for each change.
+    CHANGE_COMMANDS = { SET_SHARE => "set_app_share", REMOVE_APP => "remove_app" }.freeze
+
+    # The task states a set_share or remove_app request waits in: every
+    # state whose state-table row accepts the command that asks for it.
+    # The acceptance rule and the timer read the same rows, so a state in
+    # which Try again can queue a teardown is always one the timer covers
+    # (hosted_request_timeout has a row for such a request in each,
+    # which the contract test checks). A Waive or a Cancel queues a
+    # teardown only in a state Remove app accepts too: In review,
+    # Finishing or Cancelled.
+    def change_states(kind)
+      command = CHANGE_COMMANDS.fetch(kind)
+      @change_states ||= {}
+      @change_states[command] ||= Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
+        .select { |row| row.fetch("command") == command && row.fetch("refusal").nil? && row.fetch("from") }
+        .map { |row| row.fetch("from") }.uniq.freeze
+    end
 
     # The requests hosted_request_timeout is due on at at, oldest due
     # first, each as [request, task, action, due_at]: unfinished, with no
     # progress for SILENCE seconds, and either for an open deploy whose
     # task is in the state the request waits in and has no open hold, or a
-    # set_share or remove_app request, which waits held or not in
-    # Finishing, Done or Cancelled (gate 9). Only a deploy that started
-    # leaves an app to change, and Return for rework is refused once one
-    # has, so no such request is ever made in another state.
+    # set_share or remove_app request, which waits held or not in any
+    # state its command is accepted in (change_states; gate 9).
     def due_requests(workspace_id, at, limit:)
       HelperRequest.where(workspace_id: workspace_id, kind: TIMED_KINDS, state: UNFINISHED)
         .where(updated_at: ..(at - SILENCE)).order(:updated_at, :id).filter_map do |request|
@@ -513,7 +568,7 @@ module Leverage
           action = task && Action.find_by(workspace_id: workspace_id, id: request.params["action_id"], task_id: task.id)
           next unless action
           if CHANGE_KINDS.include?(request.kind)
-            next unless CHANGE_STATES.include?(task.state)
+            next unless change_states(request.kind).include?(task.state)
           else
             state, action_states = WAITS.fetch(request.kind)
             next unless task.state == state && action_states.include?(action.state) && !Holds.held?(task)

@@ -86,22 +86,28 @@ final class LiveAppCardModel {
             await run("approve-\(action)-\(binding.itemID)") { try await self.api.submitSolution(command, key: $0) }
         case .stop:
             // The server stops only the image this card shows (FR-176).
-            guard let shownApproval = card.approval else {
+            guard let binding = card.bindings[.stop] else {
                 failure = ShellCopy.sentence(for: LeverageClientError.refused(
                     Refusal(code: .invalidState, ruleID: nil, reason: nil)))
                 return
             }
-            let binding = SolutionBinding(
-                itemID: shownApproval.itemID, revision: shownApproval.revision, choice: .stop,
-                shownValues: shownApproval.shownValues)
             let command = InboxSolutionCommand(.stopAction, id: action, binding: binding)
             await run("stop-\(action)-\(binding.itemID)") { try await self.api.submitSolution(command, key: $0) }
         case .waive:
-            await run("waive-\(action)") { try await self.api.waiveAction(actionID: action, key: $0) }
+            if let binding = card.bindings[.waive] {
+                await runBound(.waiveAction, id: action, binding, slot: "waive-\(action)")
+            } else {
+                await run("waive-\(action)") { try await self.api.waiveAction(actionID: action, key: $0) }
+            }
         case .returnForRework:
             let task = card.taskID
-            await run("rework-\(task)") {
-                try await self.api.returnForRework(taskID: task, ReturnForReworkRequest(criterionIDs: []), key: $0)
+            if let binding = card.bindings[.returnForRework] {
+                await runBound(
+                    .returnForRework, id: task, binding, fields: ["criterion_ids": .array([])], slot: "rework-\(task)")
+            } else {
+                await run("rework-\(task)") {
+                    try await self.api.returnForRework(taskID: task, ReturnForReworkRequest(criterionIDs: []), key: $0)
+                }
             }
         case .shareOn, .shareOff:
             let shared = button == .shareOn
@@ -112,11 +118,23 @@ final class LiveAppCardModel {
             switch card.state {
             case .snapshotFailed:
                 let task = card.taskID
-                await run("snapshot-\(task)") { try await self.api.retrySnapshot(taskID: task, key: $0) }
+                if let binding = card.bindings[.tryAgain] {
+                    await runBound(.retrySnapshot, id: task, binding, slot: "snapshot-\(task)")
+                } else {
+                    await run("snapshot-\(task)") { try await self.api.retrySnapshot(taskID: task, key: $0) }
+                }
             case .buildNotPossible:
-                await run("build-\(action)") { try await self.api.retryBuild(actionID: action, key: $0) }
+                if let binding = card.bindings[.tryAgain] {
+                    await runBound(.retryBuild, id: action, binding, slot: "build-\(action)")
+                } else {
+                    await run("build-\(action)") { try await self.api.retryBuild(actionID: action, key: $0) }
+                }
             default:
-                await run("deploy-\(action)") { try await self.api.retryDeploy(actionID: action, key: $0) }
+                if let binding = card.bindings[.tryAgain] {
+                    await runBound(.retryDeploy, id: action, binding, slot: "deploy-\(action)")
+                } else {
+                    await run("deploy-\(action)") { try await self.api.retryDeploy(actionID: action, key: $0) }
+                }
             }
         }
     }
@@ -129,7 +147,21 @@ final class LiveAppCardModel {
         isConfirmingRemove = false
         guard let card, card.buttons.contains(.removeApp) else { return }
         let action = card.actionID
-        await run("remove-\(action)") { try await self.api.removeApp(actionID: action, key: $0) }
+        if let binding = card.bindings[.removeApp] {
+            await runBound(.removeApp, id: action, binding, slot: "remove-\(action)")
+        } else {
+            await run("remove-\(action)") { try await self.api.removeApp(actionID: action, key: $0) }
+        }
+    }
+
+    /// Runs a command that names the Needs you item it answers; the item
+    /// is in the key's slot, so a later item gets a key of its own.
+    private func runBound(
+        _ operation: ContractOperation, id: UUID, _ binding: SolutionBinding,
+        fields: [String: JSONValue] = [:], slot: String
+    ) async {
+        let command = InboxSolutionCommand(operation, id: id, fields: fields, binding: binding)
+        await run("\(slot)-\(binding.itemID)") { try await self.api.submitSolution(command, key: $0) }
     }
 
     /// Runs one command: busy while it is out, its key kept until the

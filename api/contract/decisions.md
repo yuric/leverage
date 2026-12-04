@@ -1981,9 +1981,9 @@ deploy". Each contract file is widened in place.
   timer, in place of an earlier item for the action (`inbox.resolved`).
   It is due in Finishing (guard `app_change_timed_out`), Done or
   Cancelled, held or not, because a live app's changes do not wait on the
-  task. Such a request waits only in those three states: only a deploy
-  that started leaves an app to change, and Return for rework is refused
-  once one has.
+  task. A teardown of a deploy waived in review is also due in Backlog,
+  Ready, Working and In review (guard `teardown_request_timed_out`): see
+  "A failed teardown is tried again from any state" below.
 - **A late result for a timed-out change (gate 9's review, M7, FR-187).**
   `[shape]` The hosting service may make a change after the timer has
   ended its request. A `finished` result the helper reports later for a
@@ -2037,7 +2037,14 @@ deploy". Each contract file is widened in place.
   contract has no deploy while the task's deploy may hold a place (the
   helper took up a `deploy_app` request for it) or is waived with a
   teardown unfinished or failed. Cancel still takes the place down. A
-  waived deploy whose teardown is done may be dropped.
+  waived deploy whose teardown is done may be dropped. The hosting service
+  binds a task's app to the action of its first push grant for good and
+  refuses any other action of the task (`binding_mismatch`, or
+  `app_removed` once the app is gone), so a deploy added after one that
+  reached the hosting service (the helper took up a `deploy_app` request
+  for it) was dropped could never run: Edit contract and Complete
+  contract adding one are refused `invalid_state` with a `reason` that
+  says to add a new task (`HostedApps.contract_refusal`).
 - **A failed teardown is tried again from any state (FR-180, FR-187).**
   `[reading]` A deploy waived in review is kept through Edit contract, so
   its task can be in Backlog, Ready, Working or In review when its
@@ -2045,7 +2052,14 @@ deploy". Each contract file is widened in place.
   those states as in Finishing, Done and Cancelled. Cancel resolves the
   task's Needs you items, the Live app change failed item among them, so
   Cancel first asks for a failed teardown again; a new failure opens the
-  item on the cancelled task with Try again.
+  item on the cancelled task with Try again. `hosted_request_timeout` has
+  a row for such a request in every state `remove_app` or
+  `set_app_share` is accepted in, and the server reads the timer's states
+  from those same rows (`HostedApps.change_states`), so a teardown queued
+  in any of them that the helper never answers ends in Live app change
+  failed with Try again. In review the timer's two rows are told apart
+  by the guards `snapshot_request_timed_out` and
+  `teardown_request_timed_out`.
 - **The owner's deploy approval names the image shown (FR-176).**
   `[shape]` Because the action keeps its id through Return for rework and
   Edit contract, `approve_action` by the owner on a deploy must carry the
@@ -2063,15 +2077,38 @@ deploy". Each contract file is widened in place.
   `[shape]` `stop_action` by the owner on a deploy must carry the same
   `binding`, with the choice `stop`; one with none is refused
   `invalid_state`. A Stop shown for an earlier image then never stops the
-  next one, which stays requested.
+  next one, which stays requested. An owner's Approve or Stop of a deploy
+  with no binding is refused with a `reason` that says to answer in Needs
+  you (`HostedApps.unbound_refusal`, one place for both): the Live app
+  card of v0.1.0-beta.6 and earlier sends both unbound, while its Needs
+  you numbered choices send the item and the digest the server lists and
+  still work (docs/DEPLOY.md, Hosted apps).
+- **Every card button names the item it answers (FR-176, FR-181).**
+  `[shape]` The Live app card sends the `binding` of the open Needs you
+  item each button answers, at the revision read, from the card the
+  owner clicked: Approve deploy and Stop the approval, Try again and
+  Waive Work snapshot failed, Build not possible or Deploy failed, Waive
+  and Return for rework the stopped action, and Remove app the Live app
+  change failed item's Try again. The server's one binding check refuses
+  `invalid_state` any whose item has closed or moved on, so a Waive
+  clicked on Build not possible after a retry started never withdraws the
+  new build. A button with no item to answer (Waive while the deploy
+  runs, Share, Remove app of a live app) is sent unbound and checked
+  against the state now, as before.
 - **Letting a deploy's failed gate through asks for the owner's approval
   (FR-176).** `[reading]` L200 makes an override of the check that
   stopped an action the owner approving it. For Deploy a live app, which
   only the owner approves for the digest shown, the override clears the
   gate only: it writes `check.overridden`, then `action.requested` again
   (the action machine's `stopped` to `requested` by `override_check`),
-  closes `action_stopped` and holds the task with `owner_approval`, whose
-  Approval item shows the digest. No approval job is queued (FR-176).
+  closes `action_stopped` and runs `request_action`, as Record image
+  digest does: the gates in force at the new request run, the overridden
+  one cleared by its stored result. A blocking gate enabled while the
+  deploy was stopped stops it again, and only once every gate clears
+  does the task hold with `owner_approval`, whose Approval item shows the
+  digest. The log audit freezes the gates at each `action.requested`, so
+  an approval after the override passes it. No approval job is queued
+  (FR-176).
 
 ## Coverage index
 

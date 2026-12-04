@@ -1319,4 +1319,119 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal "requested", @action.reload.state
     assert held("owner_approval")
   end
+
+  # --- third round (PR #298 review) ----------------------------------------------
+
+  # Finding 1: a removal can be queued wherever Remove app is accepted, so the
+  # timer covers each of those states; a Try again in the Backlog that the
+  # helper never answers ends in Live app change failed, which offers Try
+  # again once more.
+  test "a teardown retried in the Backlog that the helper never answers times out and offers Try again again" do
+    waived_in_review
+    teardown = request("remove_app")
+    assert edit_deploy([ { "kind" => "deploy", "description" => "Deploy the to-do list as a live app." } ]).completed?
+    assert finish(teardown, "failed").completed?
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    again = request("remove_app")
+    assert_equal "backlog", @task.reload.state
+    silent(again)
+    assert_equal [ again.id ], timer.result.fetch("timed_out_request_ids")
+    assert_equal "failed", again.reload.state
+    assert_equal %w[try_again open_task other], change_items.sole.choices
+    assert_equal [ nil, true ], card.values_at(:pending, :remove_offered)
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?, "Try again is accepted again"
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "the teardown a Waive in review asks for times out In review too" do
+    waived_in_review
+    teardown = request("remove_app")
+    silent(teardown)
+    assert_equal [ teardown.id ], timer.result.fetch("timed_out_request_ids")
+    assert_equal %w[try_again open_task other], change_items.sole.choices
+  end
+
+  test "a removal waits, and times out, in every task state Remove app is accepted in" do
+    waived_in_review
+    teardown = request("remove_app")
+    assert_equal %w[backlog cancelled done finishing in_review ready working], H.change_states(H::REMOVE_APP).sort
+    H.change_states(H::REMOVE_APP).each do |state|
+      @task.update_columns(state: state)
+      silent(teardown)
+      assert_equal [ teardown.id ], H.due_requests(@workspace_id, Time.current, limit: 10).map { |due| due.first.id }, state
+    end
+  end
+
+  # Finding 4: the hosting service binds a task's app to the action of its
+  # first push grant and refuses any other (app_removed, binding_mismatch),
+  # so a deploy added after one that held a place was dropped could never
+  # run. The edit that would add it is refused with a reason.
+  test "a deploy added after a dropped one that held a place on the hosting service is refused" do
+    waived_in_review
+    assert finish(request("remove_app")).completed?
+    assert edit_deploy([]).completed?
+    before = last_seq
+    outcome = edit_deploy([ { "kind" => "deploy", "description" => "Deploy a live app." } ])
+    assert_equal [ "invalid_state", H::DEPLOY_NOT_AGAIN ], [ refused(outcome), outcome.refusal&.reason ]
+    assert_equal [], events_since(before).map(&:type)
+    assert_empty Action.where(task_id: @task.id)
+    complete = with_hosting_key { apply("complete_contract", @owner, edit_params([ { "kind" => "deploy", "description" => "Deploy." } ])) }
+    assert_equal [ "invalid_state", H::DEPLOY_NOT_AGAIN ], [ refused(complete), complete.refusal&.reason ]
+    assert with_hosting_key { apply("complete_contract", @owner, edit_params([])) }.completed?, "without the deploy it goes on"
+    assert_empty Leverage::Replay.diff(@workspace_id)
+  end
+
+  test "a deploy no helper ever took up can be dropped and added again" do
+    at(:approved)
+    criteria = Criterion.where(task_id: @task.id, kind: "build").pluck(:id)
+    assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => criteria }).completed?
+    assert edit_deploy([]).completed?
+    assert edit_deploy([ { "kind" => "deploy", "description" => "Deploy a live app." } ]).completed?
+    assert Action.find_by(task_id: @task.id, kind: "deploy")
+  end
+
+  # Finding 3: a card button names the Needs you item it answers, and a
+  # binding for an item a retry already answered is refused, wherever the
+  # command comes from.
+  test "a Waive bound to Build not possible is refused once Try again started a new build" do
+    at(:review_passed)
+    build = request("build_image")
+    assert apply("report_build_unavailable", @helper, { "id" => @action.id, "helper_request_id" => build.id,
+                                                      "cause" => "docker_not_running" }).completed?
+    item = InboxItem.find_by!(workspace_id: @workspace_id, kind: "build_unavailable", state: "open")
+    waive = { "item_id" => item.id, "revision" => item.revision, "choice" => "waive", "shown_values" => {} }
+    retry_build = waive.merge("choice" => "try_again")
+    assert apply("retry_build", @owner, { "id" => @action.id, "binding" => retry_build }).completed?
+    before = last_seq
+    assert_equal "invalid_state", refused(apply("waive_action", @owner, { "id" => @action.id, "binding" => waive }))
+    assert_equal "invalid_state", refused(apply("retry_build", @owner, { "id" => @action.id, "binding" => retry_build }))
+    assert_equal [], events_since(before).map(&:type)
+    assert_equal "awaiting_build", @action.reload.state
+    assert request("build_image"), "the new build still runs"
+  end
+
+  # Finding 7: the released beta's Live app card sends Stop with no binding.
+  # It is refused with a reason that says where to stop the image, and the
+  # numbered Stop of Needs you, which that Mac sends bound to the item and
+  # digest the server lists, still stops the deploy.
+  test "an unbound card Stop from an earlier Mac is refused with a reason, and the Needs you numbered Stop works" do
+    at(:image)
+    outcome = apply("stop_action", @owner, { "id" => @action.id })
+    assert_equal [ "invalid_state", H::STOP_UNBOUND ], [ refused(outcome), outcome.refusal&.reason ]
+    assert_equal "requested", @action.reload.state
+    item = InboxItem.find_by!(workspace_id: @workspace_id, kind: "approval", state: "open")
+    listed = Leverage::InboxSolutions.options(item).find { |option| option.fetch(:choice) == "stop" }
+    binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "stop", "shown_values" => listed.fetch(:shown_values) }
+    assert apply("stop_action", @owner, { "id" => @action.id, "binding" => binding }).completed?
+    assert_equal "stopped", @action.reload.state
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "an unbound owner approval of a deploy is refused with the same kind of reason" do
+    at(:image)
+    outcome = apply("approve_action", @owner, { "id" => @action.id })
+    assert_equal [ "invalid_state", H::APPROVE_UNBOUND ], [ refused(outcome), outcome.refusal&.reason ]
+  end
 end

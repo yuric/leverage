@@ -130,6 +130,16 @@ and with `LEVERAGE_HOSTING_KEYS` empty, its default, the server accepts no
 deploy receipt, refuses to add Deploy a live app to a task (FR-170), and
 logs a warning naming the variable when it starts.
 
+An API from the same build as the app is the supported pair. When an
+earlier Mac app, v0.1.0-beta.6 or older, talks to a newer API, as with a
+server run from source, its Live app card's Approve deploy and Stop send
+no binding to the image shown, and the API refuses both `invalid_state`
+with a `reason` that says to answer in Needs you instead (FR-176). The
+deploy's approval in Needs you offers Approve deploy and Stop as numbered
+choices, which every Mac sends bound to the item and the digest the API
+lists, so they still work. Its Waive, Try again and Return for rework on
+the card are sent unbound and still accepted.
+
 ## Packaging a Mac release
 
 Use a clean checkout and an Apple Silicon build Mac with Docker Desktop,

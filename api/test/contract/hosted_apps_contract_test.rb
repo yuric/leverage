@@ -462,14 +462,20 @@ class HostedAppsContractTest < Minitest::Test
   end
 
   # Gate 9: a Share or Remove app nobody finishes ends in Live app change
-  # failed, wherever the task is, through the same timer.
+  # failed, wherever the task is, through the same timer: the timer has a
+  # row in every state set_app_share or remove_app is accepted in, so a
+  # teardown Try again queues before Finishing can never wait for ever.
   def test_share_and_remove_app_time_out_into_live_app_change_failed
     timer = Leverage::Contract.timers.fetch("timers").find { |entry| entry["timer"] == "hosted_request_timeout" }
     assert_includes timer.dig("due_at", "plus"), "set_share or remove_app"
     changes = rows_of("hosted_request_timeout").select do |row|
-      row["guard"] == [ "app_change_timed_out" ] || %w[done cancelled].include?(row["from"])
+      row["guard"].intersect?(%w[app_change_timed_out teardown_request_timed_out]) || row["guard"].empty?
     end
-    assert_equal %w[cancelled done finishing], changes.map { |row| row["from"] }.sort
+    accepted = %w[set_app_share remove_app].flat_map { |command| rows_of(command) }
+      .select { |row| row["refusal"].nil? }.map { |row| row["from"] }.uniq.sort
+    assert_equal %w[backlog cancelled done finishing in_review ready working], accepted
+    assert_equal accepted, changes.map { |row| row["from"] }.sort
+    assert_equal accepted, Leverage::HostedApps::CHANGE_COMMANDS.keys.flat_map { |kind| Leverage::HostedApps.change_states(kind) }.uniq.sort
     changes.each do |row|
       assert_equal [ [ "inbox.opened" ], [], [ "inbox.resolved" ] ],
         [ row["events"], row["holds_opened"], row["side_events"].map { |entry| entry["event"] } ], row["from"]

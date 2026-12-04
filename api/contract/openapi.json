@@ -5449,7 +5449,7 @@
       "post": {
         "operationId": "override_check",
         "summary": "Overrides one failed or errored check for one task.",
-        "description": "Stores who, when and why. At `action.requested` it approves the action. Overriding the check that stopped an action is the owner approving it: the same command runs approve_action, with its fresh lease rule. Deploy a live app is approved only by the owner for the digest shown (FR-176): overriding the check that stopped it requests it again and holds the task with owner_approval.",
+        "description": "Stores who, when and why. At `action.requested` it approves the action. Overriding the check that stopped an action is the owner approving it: the same command runs approve_action, with its fresh lease rule. Deploy a live app is approved only by the owner for the digest shown (FR-176): overriding the check that stopped it requests it again, runs the gates in force at that request, and holds the task with owner_approval once they clear.",
         "tags": [
           "owner"
         ],
@@ -14008,7 +14008,7 @@
       "Refusal": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Why a command was refused. `code` is a registry refusal; `rule_id` and `reason` are set for `blocked_by_rule`. `reason` is also set for `add_task_limit`: which of the agent's Add task limits was met (UX-14). A bound Raise the cap choice refused with `invalid_state` can give its amount requirement in `reason` (FR-137), and Edit contract or Complete contract refused with `invalid_state` for dropping a Deploy a live app still bound to the hosting service says so in `reason` (FR-180).",
+        "description": "Why a command was refused. `code` is a registry refusal; `rule_id` and `reason` are set for `blocked_by_rule`. `reason` is also set for `add_task_limit`: which of the agent's Add task limits was met (UX-14). A bound Raise the cap choice refused with `invalid_state` can give its amount requirement in `reason` (FR-137), and Edit contract or Complete contract refused with `invalid_state` for dropping a Deploy a live app still bound to the hosting service, or for adding one after a deploy that reached the hosting service was dropped, says so in `reason` (FR-180). The owner's Approve or Stop of a Deploy a live app refused with `invalid_state` for naming no binding gives in `reason` where to answer instead (FR-176).",
         "properties": {
           "code": {
             "type": "string",

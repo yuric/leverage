@@ -3212,8 +3212,12 @@ skeleton's pull request description, as rule AR-004 asks.
     the deploy or cancel the task, when the new contract has no deploy
     while the task's deploy may hold a place or has a teardown still out.
     It needs no new event and no change to the PRD's command table, and
-    Cancel still takes the place down. The owner still chooses the final
-    semantics from the options below. The recommended fix would keep the
+    Cancel still takes the place down. A waived deploy whose teardown is
+    done may still be dropped; since the hosting service then refuses any
+    other action of the task, an edit that adds a deploy after one that
+    reached the hosting service was dropped is refused too, with a
+    `reason` that says to add a new task (third review round). The owner
+    still chooses the final semantics from the options below. The recommended fix would keep the
     old row as revoked and queue the existing `remove_app` teardown, as
     Cancel does. It needs things the contract lacks:
     - `action.revoked` and the queued teardown among Edit contract's
@@ -3265,17 +3269,15 @@ skeleton's pull request description, as rule AR-004 asks.
     [#298](https://github.com/yuric/leverage/pull/298) reads FR-176 as
     taking precedence for a deploy. *Chosen meanwhile:* Let it through
     once clears only the gate. The deploy is requested again
-    (`action.requested`, by `override_check`) and holds the task with
+    (`action.requested`, by `override_check`), the gates in force at that
+    request run, and once they clear the task holds with
     `owner_approval`, so the owner still approves it with the digest
     shown. The owner may confirm this, or restore the one-step override,
     which would then need to show and bind the digest itself.
 
-    Also noticed in that change, not fixed: the 120-second timer
-    (`hosted_request_timeout`) runs a `remove_app` request only while its
-    task is in Finishing, Done or Cancelled. A teardown queued while a
-    waived deploy's task is in Backlog, Ready, Working or In review is
-    never timed out there, so no Live app change failed item with Try
-    again opens if the helper falls silent.
+    The teardown timer gap noticed in that change is closed in the third
+    review round: `hosted_request_timeout` now times out a `remove_app`
+    request in every task state Remove app is accepted in.
 
 ## Waiting for the owner
 

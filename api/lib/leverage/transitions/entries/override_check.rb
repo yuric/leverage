@@ -24,7 +24,9 @@ module Leverage
       # gate, or let an action waiting on this errored gate be checked again.
       # Deploy a live app is approved only by the owner, for the digest
       # shown (FR-176): letting its failed gate through requests it again
-      # (action.requested) and holds the task with owner_approval.
+      # (action.requested), and the gates in force at that request run
+      # (Gate.request_action): a blocking gate enabled since stops it again,
+      # and once every gate is cleared the task holds with owner_approval.
       # An already overridden, final approval, or cancelled check is refused.
       #
       # Params: id (the rule check), reason.
@@ -101,9 +103,13 @@ module Leverage
 
         def override_action(ctx)
           if (hold = stopped_hold) && HostedApps.deploy?(action)
-            requested = Actions.request_again(ctx, action, rule_check: @check)
+            Actions.request_again(ctx, action, rule_check: @check)
             Holds.close(ctx, hold: hold, task: @task, choice: OVERRIDE_ONCE)
-            Finishing.open_owner_approval(ctx, action, cause: requested)
+            # The new request runs the gates in force now, as Record image
+            # digest does: the overridden one is cleared, one enabled since
+            # runs and may stop the deploy again, and only when all clear
+            # does the owner's approval of the image open.
+            Gate.request_action(ctx, action.reload)
           elsif hold
             approved = Actions.approve(ctx, action, by: ctx.actor, rule_check: @check)
             Holds.close(ctx, hold: hold, task: @task, choice: OVERRIDE_ONCE)
