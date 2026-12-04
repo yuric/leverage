@@ -3,7 +3,7 @@
 # (milestone 2 plan PK-1). Run it once on the Mac the app will run on:
 #
 #   scripts/build_app.sh                 # everything, in this Mac's Docker too
-#   scripts/build_app.sh --no-image      # the bundle only (CI's mac job)
+#   scripts/build_app.sh --no-image      # the bundle only, for the image built last
 #
 # 1. Unless --no-image: builds the API image in this Mac's Docker. The
 #    development build also pulls the pinned PostgreSQL image for this Mac.
@@ -12,17 +12,21 @@
 #    Contents/Resources the icon and the compose file scripts/app_compose.py
 #    makes from compose.yaml; Info.plist from mac/Packaging/Info.plist with
 #    the marketing version, the API image tag and, for clean complete
-#    mainline history, the first-parent source revision. A source build's
-#    tag is its own (scripts/source_revision.py --image-tag):
-#    source-r<revision>-<commit> on clean mainline, source-<commit> for
-#    another clean commit, and a random suffix for a dirty tree, so two
-#    source builds never share an image.
+#    mainline history, the first-parent source revision. Each source build
+#    that builds the image tags it anew (scripts/source_revision.py
+#    --image-tag): source-r<revision>-<commit>-<random> on clean mainline,
+#    source-<commit>-<random> on another clean commit and
+#    source-<commit>-dirty-<random> for a tree with changes, so no build
+#    moves the tag an earlier bundle starts. It records the tag in
+#    dist/.api-image.json.
 # 4. Signs the bundle and checks the signature and the Info.plist. The
 #    default is an ad hoc signature for development on this Mac.
 #
 # <version> is Leverage::VERSION in api/config/application.rb.
 # API_IMAGE_TAG, when set, names the image of a source build instead. Options:
-#   --no-image            skip step 1 (the tag is still written to Info.plist)
+#   --no-image            skip step 1, and name the image the last build of
+#                         this checkout made, when api/ is unchanged since;
+#                         otherwise stop, unless API_IMAGE_TAG names one
 #   --bundle-image        build both the app and its API image from a clean Git checkout
 #   --output-dir DIR      write Leverage.app in DIR (default: dist)
 #   --signing-identity ID use this Developer ID Application signing identity
@@ -37,6 +41,9 @@ output_dir="$root/dist"
 scratch=()
 arch=()
 tag=
+record_image=0
+# The tag of the last API image built from this checkout (--no-image).
+built_image="$root/dist/.api-image.json"
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-image) image=0 ;;
@@ -98,9 +105,14 @@ case "$version" in
 esac
 if [ -z "$tag" ] && [ -n "${API_IMAGE_TAG:-}" ]; then
   tag=$API_IMAGE_TAG
+elif [ -z "$tag" ] && [ "$image" = 0 ]; then
+  tag=$(python3 -I "$root/scripts/source_revision.py" --image-tag --reuse-image "$built_image" "$root" "$commit") \
+    || { echo "build_app: --no-image has no API image to name" >&2; exit 1; }
+  say "naming the image the last build made: leverage-api:$tag"
 elif [ -z "$tag" ]; then
   tag=$(python3 -I "$root/scripts/source_revision.py" --image-tag "$root" "$commit") \
     || { echo "build_app: could not name the source build's API image" >&2; exit 1; }
+  record_image=1
 fi
 case "$tag" in
   [-.]*|*[!A-Za-z0-9._-]*) echo "build_app: invalid API_IMAGE_TAG" >&2; exit 2 ;;
@@ -117,6 +129,9 @@ if [ "$image" = 1 ]; then
     docker build --platform linux/arm64 --build-arg LEVERAGE_SIGN_IN_MODE=hosted --build-arg "LEVERAGE_RELEASE_BUILD=$build_id" --load --tag "leverage-api:$tag" "$source/api"
   else
     docker build --tag "leverage-api:$tag" "$source/api"
+    if [ "$record_image" = 1 ]; then
+      python3 -I "$root/scripts/source_revision.py" --record-image "$built_image" "$tag" "$root" "$commit"
+    fi
     say "pulling $postgres"
     docker pull "$postgres"
   fi
