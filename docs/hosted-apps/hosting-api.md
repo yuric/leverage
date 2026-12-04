@@ -266,12 +266,26 @@ Response `201 Created`:
   digest (HA-7); another image pushed with the credentials runs nowhere.
 - `new_app` is true when this grant made the app and its place. The
   place, the name, the task's binding and the app are one write, so a
-  call that fails takes no place and claims no name. The repository is
-  made on every grant, so one a failed call left unmade is made by the
-  next. Each making is recorded first, only while the app is not being
-  removed, and a removal deletes the repository once more after every
-  recorded making has ended (90 seconds at most), so a grant never leaves
-  a repository behind a removal.
+  call that fails takes no place and claims no name. A new `web_app`
+  also takes one of the service's web app places in that write: a count
+  of the web apps made and not yet removed, which the write raises only
+  while it is below the places the Lambda quota leaves ([Web app
+  places](../../infra/hosted-apps/README.md#web-app-places)), so two
+  calls at once cannot both take the last one and no quota is read live.
+  A refused write is read again, and the call is refused `403
+  web_app_places_full` only when the count it reads has no place left;
+  with room it is tried again. The app's removal gives the place back
+  once, in the write that marks it removed; an app whose route was
+  withdrawn keeps its place until then. A place whose app's first grant
+  never completed is given back an hour after the app was made, while
+  the app still has no grant; a later grant for its task takes a place
+  again first, under the places, and is refused `403
+  web_app_places_full` when none is left. A `static_site` takes none.
+  The repository is made on every grant, so one a failed call left
+  unmade is made by the next. Each making is recorded first, only while
+  the app is not being removed, and a removal deletes the repository
+  once more after every recorded making has ended (90 seconds at most),
+  so a grant never leaves a repository behind a removal.
 - The grant becomes the app's newest in one write that also checks the
   app is not being removed, its account is not locked or deleted, and no
   deletion of the digest's image can still land.
@@ -281,7 +295,17 @@ stop holds, for a new app and for a redeploy of an app already there
 alike, with no app made and no place taken (HA-13, HA-21); `403
 app_limit_reached` when the task has
 no app yet and the account's apps holding a place already reach its live
-apps limit (HA-18); `409 binding_mismatch`; `409 stack_changed`; `409
+apps limit (HA-18); `403 web_app_places_full` when the task has no app
+yet, the manifest's stack is `web_app` and every web app place is taken,
+with no app made and no place taken (a redeploy of an app already there
+takes no new place); `503 unavailable` with `Retry-After: 1` when other
+new web apps' writes kept meeting this one's on the places' count, and
+`503 unavailable` with `Retry-After: 60` when a web app's place would
+be taken before the places' count is initialized (the service's
+provisioning does it before the service takes traffic,
+[Web app places](../../infra/hosted-apps/README.md#web-app-places));
+`409
+binding_mismatch`; `409 stack_changed`; `409
 app_removed` when the task's app was taken down, whose name is never
 reused, so the task cannot deploy again, also when its removal began
 during the call; `403 account_locked` or `403 account_deleted` when the
@@ -1264,6 +1288,7 @@ ending in `/`.
 | 403 | `account_locked` | The account is disabled (HA-23) |
 | 403 | `account_deleted` | The account is being torn down or was (HA-24) |
 | 403 | `app_limit_reached` | A new app over the account's live apps limit (HA-18) |
+| 403 | `web_app_places_full` | A new web app while every web app place the Lambda quota leaves is taken |
 | 403 | `budget_reached` | A push grant or a new deploy while the budget's stop holds, at the apps account's cost bar (HA-13, HA-21) |
 | 404 | `not_found` | No such grant, deploy, app or account for this caller |
 | 404 | `grant_not_found` | Remove app with a `grant_id` that names no grant of the task's app, which is there |
