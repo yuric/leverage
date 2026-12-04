@@ -151,6 +151,62 @@ class MentionFlowTest < ActiveSupport::TestCase
     assert_nil MentionAttempt.find(fresh).ending
   end
 
+  test "a failed run ends its attempt at once, the timer never fires for it and Ask again starts a separate attempt" do
+    declare(@seat)
+    task = scenario.task(state: "working", builder: @seat)
+    lease = task.lease_due_at
+    id = post("Please review.", @seat).result.fetch("mention_ids").sole
+    attempt = MentionAttempt.find(start(@seat, id))
+    params = { "id" => id, "attempt_id" => attempt.id }
+    assert_refused "forbidden", seat_command(@other, "fail_mention", params)
+    key = new_key
+    written = events_written { assert_completed seat_command(@seat, "fail_mention", params, key: key) }
+    assert_equal %w[mention.attempt_ended], written.map(&:type)
+    ended = written.sole
+    assert_equal [ 2, { "attempt_id" => attempt.id, "ending" => "failed" } ], [ ended.schema_version, ended.payload ]
+    assert_equal [ "seat", @seat.id, key, nil ], ended.values_at(:actor_kind, :actor_id, :command_id, :task_id)
+    assert_equal ended.at, ended.effective_at
+    assert_equal [ "failed", ended.at ], attempt.reload.values_at(:ending, :ended_at)
+    assert_operator attempt.ended_at, :<, attempt.ends_at
+    assert_equal [ "waiting", true ], Mention.find(id).values_at(:state, :rearm_required)
+    assert_empty events_written { assert_completed seat_command(@seat, "fail_mention", params, key: key) }
+    assert_refused "invalid_state", seat_command(@seat, "fail_mention", params)
+    assert_refused "invalid_state", seat_command(@seat, "reply_to_mention", params.merge("text" => "Late."))
+    refute_equal "mention", Leverage::Reads::NextItem.call(@seat).fetch("kind")
+    assert_equal [ @seat.id, lease ], task.reload.values_at(:holder_seat_id, :lease_due_at)
+
+    due = scenario.database_now - 1.second
+    attempt.update_columns(opened_at: due - 10.minutes, ends_at: due)
+    assert_empty events_written { Leverage::Sweep.sweep_workspace(scenario.workspace_id) }.select { |event| event.type == "mention.attempt_ended" }
+    assert_equal "failed", attempt.reload.ending
+    assert_completed seat_command(@seat, "report_mention_cost", params.merge("tokens" => 3, "spend" => 0.5))
+    assert_completed owner_command("ask_mention_again", { "id" => id })
+    fresh = start(@seat, id)
+    refute_equal fresh, attempt.id
+    assert_nil MentionAttempt.find(fresh).ending
+    assert_refused "invalid_state", seat_command(@seat, "fail_mention", params)
+    assert_empty Leverage::Replay.diff(scenario.workspace_id)
+    assert_empty Leverage::LogAudit.call(scenario.workspace_id, after_seq: 0).grep(/mention/)
+  end
+
+  test "a failure is refused for a withdrawn, replied or elapsed attempt" do
+    declare(@seat)
+    ids = 3.times.map { post("Please review.", @seat).result.fetch("mention_ids").sole }
+    withdrawn, replied, elapsed = ids.map { |id| [ id, start(@seat, id) ] }
+    assert_completed owner_command("withdraw_mention", { "id" => withdrawn.first })
+    assert_completed seat_command(@seat, "reply_to_mention", { "id" => replied.first, "attempt_id" => replied.last, "text" => "Done." })
+    due = scenario.database_now - 1.second
+    MentionAttempt.find(elapsed.last).update_columns(opened_at: due - 10.minutes, ends_at: due)
+    [ withdrawn, replied, elapsed ].each do |id, attempt|
+      assert_empty events_written {
+        assert_refused "invalid_state", seat_command(@seat, "fail_mention", { "id" => id, "attempt_id" => attempt })
+      }
+    end
+    assert_equal "interrupted", MentionAttempt.find(withdrawn.last).ending
+    assert_equal "replied", MentionAttempt.find(replied.last).ending
+    assert_nil MentionAttempt.find(elapsed.last).ending
+  end
+
   test "withdrawing an elapsed attempt records its timer deadline before the owner withdrawal" do
     declare(@seat)
     id = post("Please check the example.", @seat).result.fetch("mention_ids").sole

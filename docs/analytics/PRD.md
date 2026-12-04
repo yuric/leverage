@@ -314,6 +314,10 @@ part, and a median with nothing to measure shows a dash.
   rendering the JSON. CI runs the test with that switch after the other
   API tests and fails at 2 s. Without the switch the test seeds 200
   tasks, makes the HTTP read and times nothing.
+  (Proven: `api/test/queries/analytics_speed_test.rb` "the owner's HTTP read
+  over All time meets the speed bar on the seed": 100 timed reads of the owner's
+  HTTP read on the 10,000-task seed, failing when p95 reaches 2 s, run in CI
+  with `LEVERAGE_ANALYTICS_SPEED=1`.)
 - **Where the time goes.** Measured on the same seed with statement
   timings and `EXPLAIN (ANALYZE, BUFFERS)`: a read runs 42 statements,
   none of them per task or per row, so there is no N+1. The read shares

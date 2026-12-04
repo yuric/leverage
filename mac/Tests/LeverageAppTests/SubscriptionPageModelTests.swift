@@ -41,6 +41,10 @@ struct SubscriptionPageModelTests {
         let browserWorks = Locked(true)
         let subscription: SubscriptionModel
         let page: SubscriptionPageModel
+        /// How many times the service's refusal of the session reached the app.
+        let signedOut = Locked(0)
+        /// Whether the session the page was made for is still the app's.
+        let sessionIsCurrent = Locked(true)
 
         let plansStore: FakeSubscriptionPlansStore
 
@@ -51,8 +55,12 @@ struct SubscriptionPageModelTests {
         ) {
             store = FakeSubscriptionStore(stored: stored)
             plansStore = FakeSubscriptionPlansStore(stored: plans)
+            let signedOut = signedOut
+            let sessionIsCurrent = sessionIsCurrent
             subscription = SubscriptionModel(
-                store: store, plansStore: plansStore, service: service, notifier: FakeNotifier(), clock: clock)
+                store: store, plansStore: plansStore, service: service, notifier: FakeNotifier(), clock: clock,
+                account: FakeSubscriptionStore.account, sessionIsCurrent: { sessionIsCurrent.value },
+                onSignedOut: { signedOut.value += 1 })
             let opened = opened
             let browserWorks = browserWorks
             page = SubscriptionPageModel(
@@ -162,7 +170,7 @@ struct SubscriptionPageModelTests {
         let plansStore = FakeSubscriptionPlansStore(stored: Fixture.plans)
         let model = SubscriptionModel(
             store: FakeSubscriptionStore(), plansStore: plansStore, service: FakeSubscriptionService(),
-            notifier: FakeNotifier(), clock: Fixture.clock)
+            notifier: FakeNotifier(), clock: Fixture.clock, account: FakeSubscriptionStore.account)
         #expect(model.plans == Fixture.plans)
     }
 
@@ -769,13 +777,21 @@ struct SubscriptionPageModelTests {
         #expect(rig.page.failure == nil && !rig.page.canRetry)
     }
 
-    @Test("signed out while waiting: every read is refused, the sheet waits with nothing said and nothing ended")
+    @Test("signed out while waiting: the read is refused, the sheet waits with nothing said and nothing ended, and nothing more is sent")
     func signedOutWhileWaiting() async throws {
         let (rig, _) = await waitingRig()
         rig.service.answer.value = .failure(SubscriptionServiceError.signedOut)
         rig.service.checkoutStatusAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+        let before = rig.service.reads.value + rig.service.checkoutStatusReads.value.count
         let wait = Task { await rig.page.waitForPayment() }
-        try #require(await ShellFixtures.eventually { rig.service.checkoutStatusReads.value.count >= 3 })
+        try #require(await ShellFixtures.eventually {
+            rig.service.reads.value + rig.service.checkoutStatusReads.value.count > before
+        })
+        let sent = (rig.service.reads.value, rig.service.checkoutStatusReads.value.count)
+        // Many poll intervals pass: a session that ended sends no read.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.service.reads.value == sent.0)
+        #expect(rig.service.checkoutStatusReads.value.count == sent.1)
         #expect(rig.page.sheet == .waiting(.plus))
         #expect(rig.page.failure == nil)
         #expect(rig.service.cancels.value == 0)
@@ -886,6 +902,141 @@ struct SubscriptionPageModelTests {
         #expect(rig.page.canRetry == retry)
     }
 
+    /// Each of the page's own calls, refused by the service as signed out.
+    enum SignedOutCall: String, CaseIterable, Sendable {
+        case checkout, portal, changePlan, cancelSubscription, receipts, cancelCheckout, review, confirm, managementRead
+    }
+
+    @Test("an action the service refuses as signed out hides the kept plan and reaches the app once",
+          arguments: SignedOutCall.allCases)
+    func signedOutAction(call: SignedOutCall) async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews), paymentMethod: Self.visa))
+        #expect(rig.subscription.currentPlan == .plus)
+        switch call {
+        case .checkout:
+            rig.service.checkoutAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+            rig.page.choose(.pro)
+            await rig.page.continueToCheckout()
+            #expect(rig.page.failure == .signedOut)
+        case .portal:
+            rig.service.portalAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+            await rig.page.updatePaymentMethod()
+            #expect(rig.page.failure == .signedOut)
+        case .changePlan:
+            rig.service.planChangeAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+            rig.page.showChangePlan()
+            await rig.page.changePlan(to: .pro)
+            #expect(rig.page.failure == .signedOut)
+        case .cancelSubscription:
+            rig.service.cancelSubscriptionAnswer.value = { throw SubscriptionServiceError.signedOut }
+            rig.page.askToCancel()
+            await rig.page.confirmCancel()
+            #expect(rig.page.failure == .signedOut)
+        case .review:
+            rig.service.reviewAnswer.value = { _, _ in throw SubscriptionServiceError.signedOut }
+            await rig.page.review(.resume)
+            #expect(rig.page.failure == .signedOut)
+        case .confirm:
+            let terms = try Self.resumeReview()
+            rig.service.reviewAnswer.value = { _, _ in terms }
+            await rig.page.review(.resume)
+            rig.service.confirmAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+            await rig.page.confirmReview()
+            #expect(rig.page.failure == .signedOut)
+        case .managementRead:
+            rig.service.answer.value = .failure(SubscriptionServiceError.signedOut)
+            await rig.page.reviewCancellation()
+            #expect(rig.page.failure == .signedOut)
+            #expect(rig.page.sheet == nil)
+        case .receipts:
+            rig.service.receiptsAnswer.value = .failure(SubscriptionServiceError.signedOut)
+            await rig.page.loadReceipts()
+        case .cancelCheckout:
+            rig.page.choose(.pro)
+            rig.service.checkoutAnswer.value = {
+                SubscriptionCheckout(url: Self.checkoutPage, plan: $0, attempt: Self.madeUpAttempt)
+            }
+            await rig.page.continueToCheckout()
+            rig.service.cancelFailure.value = SubscriptionServiceError.signedOut
+            await rig.page.cancelCheckout()
+            #expect(rig.page.failure == .signedOut)
+        }
+        #expect(!rig.page.canRetry)
+        #expect(rig.subscription.currentPlan == nil)
+        #expect(rig.page.content == .choose)
+        #expect(rig.store.saves.value.isEmpty, "the kept subscription is hidden, not deleted")
+        #expect(rig.store.stored.value.state.plan == .plus)
+        #expect(rig.signedOut.value == 1)
+    }
+
+    @Test("a plan change answered after a refusal elsewhere ended the session is neither shown nor kept")
+    func planChangeAfterRefusal() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.gate.value = gate
+        rig.service.planChangeAnswer.value = { SubscriptionSnapshot(.active(plan: $0, renewsOn: Self.renews)) }
+        rig.page.showChangePlan()
+        let change = Task { await rig.page.changePlan(to: .pro) }
+        try #require(await ShellFixtures.eventually { rig.service.planChanges.value == [.pro] })
+        rig.service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        await rig.subscription.refresh()
+        #expect(rig.signedOut.value == 1)
+        release.finish()
+        await change.value
+        #expect(rig.subscription.currentPlan == nil)
+        #expect(rig.store.saves.value.isEmpty)
+        #expect(rig.store.stored.value.state.plan == .plus)
+    }
+
+    @Test("Checkout and the portal answered after the session ended open nothing in the browser")
+    func pagesAfterSessionEnded() async throws {
+        for call in ["checkout", "portal"] {
+            let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+            let (gate, release) = AsyncStream<Void>.makeStream()
+            rig.service.gate.value = gate
+            let task: Task<Void, Never>
+            if call == "checkout" {
+                rig.page.choose(.pro)
+                task = Task { await rig.page.continueToCheckout() }
+                try #require(await ShellFixtures.eventually { rig.service.checkouts.value == [.pro] })
+            } else {
+                task = Task { await rig.page.updatePaymentMethod() }
+                try #require(await ShellFixtures.eventually { rig.service.portals.value.count == 1 })
+            }
+            rig.sessionIsCurrent.value = false
+            release.finish()
+            await task.value
+            #expect(rig.opened.value.isEmpty, "\(call)")
+        }
+    }
+
+    @Test("a plan change answered after the session ended is neither shown nor kept")
+    func planChangeAfterSessionEnded() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.gate.value = gate
+        rig.service.planChangeAnswer.value = { SubscriptionSnapshot(.active(plan: $0, renewsOn: Self.renews)) }
+        rig.page.showChangePlan()
+        let change = Task { await rig.page.changePlan(to: .pro) }
+        try #require(await ShellFixtures.eventually { rig.service.planChanges.value == [.pro] })
+        rig.sessionIsCurrent.value = false
+        release.finish()
+        await change.value
+        #expect(rig.subscription.currentPlan == .plus)
+        #expect(rig.store.saves.value.isEmpty)
+    }
+
+    @Test("an action that fails for any other reason keeps the plan and reaches nobody")
+    func otherActionFailureKeepsPlan() async {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.portalAnswer.value = { _ in throw SubscriptionServiceError.unreachable }
+        await rig.page.updatePaymentMethod()
+        #expect(rig.page.failure == .unreachable)
+        #expect(rig.subscription.currentPlan == .plus)
+        #expect(rig.store.saves.value.isEmpty)
+        #expect(rig.signedOut.value == 0)
+    }
+
     @Test("Open checkout again answered already subscribed keeps the waiting sheet through the read and shows the paid plan")
     func alreadySubscribedWhileWaiting() async {
         let rig = Rig()
@@ -980,11 +1131,57 @@ struct SubscriptionPageModelTests {
         #expect(details.planLine == "Plus, UGX\u{A0}5,000 per month")
     }
 
+    private static func resumeReview() throws -> SubscriptionChangeReview {
+        try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
+            #"{"token":"once","action":"resume","plan":"plus","amount_cents":1400,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-15T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":0,"restarts_renewal":true}"#.utf8))
+    }
+
+    @Test("a management read completed after sign-out cannot open a legacy cancellation sheet")
+    func staleManagementRead() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        rig.service.readGate.value = gate
+        let task = Task { await rig.page.reviewCancellation() }
+        try #require(await ShellFixtures.eventually { rig.service.reads.value == 1 })
+        rig.sessionIsCurrent.value = false
+        release.finish()
+        await task.value
+        #expect(rig.page.sheet == nil)
+        #expect(rig.store.saves.value.isEmpty)
+    }
+
+    @Test("review terms from an ended session are neither shown nor confirmed")
+    func staleReview() async throws {
+        let rig = Rig()
+        let terms = try Self.resumeReview()
+        let current = rig.sessionIsCurrent
+        rig.service.reviewAnswer.value = { _, _ in
+            current.value = false
+            return terms
+        }
+        await rig.page.review(.resume)
+        #expect(rig.page.sheet == nil)
+        await rig.page.confirmReview()
+        #expect(rig.service.confirmations.value.isEmpty)
+    }
+
+    @Test("confirming terms after sign-out sends nothing")
+    func staleConfirmation() async throws {
+        let rig = Rig()
+        let terms = try Self.resumeReview()
+        rig.service.reviewAnswer.value = { _, _ in terms }
+        await rig.page.review(.resume)
+        try #require(rig.page.sheet == .review(terms))
+        rig.sessionIsCurrent.value = false
+        await rig.page.confirmReview()
+        #expect(rig.service.confirmations.value.isEmpty)
+    }
+
     @Test("an ending plan reviews the actual price and requires confirmation to restart renewal")
     func reviewResume() async throws {
         let rig = Rig(stored: SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Self.renews)))
-        let review = try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
-            #"{"token":"once","action":"resume","plan":"plus","amount_cents":1400,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-15T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":0,"restarts_renewal":true}"#.utf8))
+        let review = try Self.resumeReview()
         rig.service.reviewAnswer.value = { _, _ in review }
         rig.service.confirmAnswer.value = { _ in SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)) }
         await rig.page.review(.resume)
@@ -1217,12 +1414,8 @@ struct SubscriptionPageModelTests {
     @Test("Needs you's Update payment method opens the Subscription page with the reason when Stripe's page cannot open")
     func needsYouUpdateFails() async throws {
         let rig = ShellRig()
-        rig.scriptSignIn(ownerExists: true)
         rig.runtime.fakeSubscriptionStore.stored.value = SubscriptionSnapshot(.paymentDue(Fixture.declined))
-        try rig.runtime.sessions.save(ShellFixtures.madeUpSessionToken)
-        let model = rig.makeModel()
-        await model.launch()
-        let context = try #require(model.screens)
+        let context = rig.context(subscriptionAccount: FakeSubscriptionStore.account)
         // The fake service has no portal page to give, so no browser opens.
         await context.updateSubscriptionPaymentMethod()
         #expect(rig.runtime.fakeSubscriptionService.portals.value == [.paymentMethodUpdate])

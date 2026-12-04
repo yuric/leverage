@@ -31,7 +31,7 @@
             <td data-label="State"><%= app["awake"] ? "Awake" : "Asleep" %></td>
             <td class="tabular" data-label="Views, 7 days"><%= admin_app_count(app["views_7d"]) %></td>
             <td class="tabular" data-label="Last visit"><%= admin_app_time(app["last_visit_at"]) %></td>
-            <td class="tabular" data-label="Deployed"><%= admin_app_time(app["deployed_at"], "Not deployed") %></td>
+            <td class="tabular" data-label="Deployed"><%= admin_app_deployed(app) %></td>
             <td>
               <div class="account-actions">
                 <% if Hosting::APP_ID.match?(app["app_id"].to_s) %>

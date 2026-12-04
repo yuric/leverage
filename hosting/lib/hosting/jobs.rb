@@ -104,7 +104,13 @@ module Hosting
         @store.update_app(app_id, set: set)
       end
       reconcile_edge
+      counted = reconcile_web_places
       sweep
+      # Until the count is initialized every new web app is answered 503
+      # (ControlApi#uncounted!): the invocation fails, so the provisioning
+      # step's check and the figures function's Errors alarm both see it
+      # (infra/hosted-apps/README.md, Web app places).
+      raise "the web app places' count is not initialized" unless counted
     end
 
     # A succeeded deploy whose cleanup has not finished this long after it
@@ -116,8 +122,10 @@ module Hosting
     # The hourly sweep, after the edge's mend: ends what no call or worker
     # is left to end. A deploy with no worker left is failed
     # (Store#settle_deploy); a succeeded deploy whose cleanup did not
-    # finish (Deployer#clean_up!) is handed to a teardown worker, which
-    # runs the deploy worker's cleanup; and a removal of an app or of one
+    # finish (Deployer#clean_up!), or a switched one whose image check is
+    # due (image_check_due?), is handed to a teardown worker, which runs
+    # only the deploy worker's cleanup, check and repair, never its steps
+    # (Deployer#repair); and a removal of an app or of one
     # deploy whose worker stopped is started again (Remover). One item's
     # failure is logged and the rest go on; the sweep then raises, so the
     # figures function's Errors alarm counts it.
@@ -125,7 +133,7 @@ module Hosting
       now = @deps.now
       failures = each_swept(-> { @store.all_deploys }) do |deploy|
         deploy = @store.settle_deploy(deploy)
-        next unless cleanup_due?(deploy, now)
+        next unless cleanup_due?(deploy, now) || image_check_due?(deploy, now)
         @deps.functions.invoke_async(@deps.config.teardown_function_name, { "clean_up" => deploy["deploy_id"] })
       end
       remover = Remover.new(@deps)
@@ -155,6 +163,28 @@ module Hosting
       age > CLEANUP_RETRY_AFTER && age < CLEANUP_DAYS * 86_400
     end
 
+    # A switched web deploy with no receipt whose version was never read
+    # as running its own image, or whose repair is pending
+    # (Deployer#guard_live_image!): a teardown worker checks it and
+    # repairs the route (Deployer#repair), until the route is safe. Not
+    # while its own worker may still run (WORKER_SECONDS from its start).
+    # One that still owns the app's live route is checked however old it
+    # is (a deploy an older worker failed may still be serving); one that
+    # owns nothing, for at most CLEANUP_DAYS.
+    def image_check_due?(deploy, now)
+      return true if deploy[Deployer::REPAIR] == "pending"
+      return false unless deploy["switched"] && deploy["version"] && deploy["state"] != "succeeded"
+      return false if deploy[Deployer::WRONG_IMAGE] || deploy[Deployer::IMAGE_CHECKED] || deploy["started_at"].nil?
+      age = now - Time.iso8601(deploy["started_at"])
+      return false unless age > CLEANUP_RETRY_AFTER
+      age < CLEANUP_DAYS * 86_400 || owns_live_route?(deploy)
+    end
+
+    def owns_live_route?(deploy)
+      app = @store.app(deploy["app_id"])
+      !app.nil? && app["state"] == "live" && app["live_deploy_id"] == deploy["deploy_id"]
+    end
+
     # Returns the number of failures, each logged: the items' read, or
     # each item whose block raised.
     def each_swept(items)
@@ -168,6 +198,23 @@ module Hosting
     rescue StandardError => e
       @deps.log.call({ "event" => "sweep_failed", "error" => e.class.name })
       1
+    end
+
+    # The web app places' count and marks, initialized when they are not
+    # and mended hourly (Store#reconcile_web_places). Returns whether the
+    # count is initialized afterwards.
+    def reconcile_web_places
+      changes = @store.reconcile_web_places(@deps.now)
+      moved = changes["initialized"] || changes.values_at("taken", "released", "recorded").any?(&:positive?)
+      @deps.log.call({ "event" => "web_places_reconciled" }.merge(changes)) if moved
+      true
+    rescue StandardError => e
+      @deps.log.call({ "event" => "web_places_reconcile_failed", "error" => e.class.name })
+      begin
+        @store.web_places_initialized?
+      rescue StandardError
+        false
+      end
     end
 
     # The edge's copy of the name table, mended hourly (EdgeSites).

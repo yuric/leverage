@@ -33,7 +33,11 @@ module Hosting
     # as_read: the app as read when a Waive chose to remove the whole app
     # (remove_deploy); the mark is written only while the app's state and
     # live deploy are still those, and Changed is raised otherwise, so a
-    # deploy that went live meanwhile is never taken with it.
+    # deploy that went live meanwhile is never taken with it. The grants
+    # that made the app's database and function must be those read too
+    # (Store::RESOURCE_GRANTS: each is written once, before what it names
+    # is made), so a database another grant's deploy began making after
+    # the read is never dropped with it.
     def start(app, as_read: nil)
       return app if app["state"] == "removed"
       if app["state"] == "removing"
@@ -45,7 +49,10 @@ module Hosting
         @deps.log.call({ "event" => "removal_restarted", "app_id" => app["app_id"] })
       else
         condition = { not_in: { "state" => %w[removed removing] } }
-        condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"] } if as_read
+        if as_read
+          condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"] }
+          Store::RESOURCE_GRANTS.each_value { |attribute| condition[:equals][attribute] = as_read[attribute] }
+        end
         app = @store.update_app(app["app_id"], set: { "state" => "removing", "removal_started_at" => Time3339.format(@deps.now) },
                                                condition: condition)
       end
@@ -81,15 +88,21 @@ module Hosting
       @store.update_name(app["name"], set: { "state" => "removed", "shared" => false })
       clear(app)
       @store.delete_figures(app_id)
-      begin
-        app = @store.update_app(app_id, set: { "state" => "removed", "shared" => false, "removed_at" => Time3339.format(@deps.now) },
-                                        condition: { equals: { "state" => "removing" } })
-        # Only the call that moved the app to removed gives its place back.
-        @store.release_place(app["account_id"])
-      rescue ConditionFailed
+      # Only the write that moves the app to removed gives its places back,
+      # in the same transaction (Store#finish_removal). One refused because
+      # the app's web place mark changed meanwhile (the hourly mend) is
+      # made again from the app as it now is.
+      2.times do
         app = @store.app(app_id)
+        break unless app["state"] == "removing"
+        begin
+          @store.finish_removal(app, removed_at: Time3339.format(@deps.now))
+          break
+        rescue ConditionFailed
+          next
+        end
       end
-      app
+      @store.app(app_id)
     end
 
     # A removed app, cleared once more if asked.
@@ -177,13 +190,28 @@ module Hosting
     # the deploy it belonged to (a record written before that field), or
     # whose replaced version a later deploy's cleanup deleted
     # (previous_retired). Nothing goes, and the answer is done.
+    #
+    # An app whose route was withdrawn after an earlier deploy had gone
+    # live (Store::LIVE_BEFORE) is not one that never went live: its
+    # function and database are not the waived deploy's alone, so only
+    # what that deploy made goes; a deploy live on such an app with
+    # nothing to put back has its route withdrawn (run_deploy_removal).
+    #
+    # Nor does an app whose database or function another grant's deploy
+    # made (Store#claim_resource): a Waive takes only what its own grant
+    # made, so one of a grant that made nothing takes nothing of the
+    # app's. The whole app's mark is written only while those records are
+    # still as read (start).
     def remove_deploy(app, grant)
-      return { scope: "app" } unless app["state"] == "live"
+      live_before = app[Store::LIVE_BEFORE] == true
+      kept = live_before || @store.resources_of_other_grants?(app, grant["grant_id"])
+      return { scope: "app" } unless app["state"] == "live" || kept
       deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
       if deploy && deploy["deploy_id"] == app["live_deploy_id"]
         replaced = deploy.values_at("previous_version", "previous_digest", "previous_site_prefix").any?
-        return { scope: "app" } if deploy["previous_deploy_id"].nil? && !replaced
-        if deploy["previous_deploy_id"].nil? || deploy["previous_retired"]
+        first = deploy["previous_deploy_id"].nil? && !replaced
+        return { scope: "app" } if first && !kept
+        if !first && (deploy["previous_deploy_id"].nil? || deploy["previous_retired"])
           @deps.log.call({ "event" => "deploy_restore_unknown", "deploy_id" => deploy["deploy_id"] })
           return { scope: "deploy", done: true, app: app }
         end
@@ -242,16 +270,12 @@ module Hosting
       if deploy
         wait_for_deploy_work(app["app_id"], deploy["deploy_id"])
         deploy = @store.deploy(deploy["deploy_id"])
-        if deploy["deploy_id"] == app["live_deploy_id"] && deploy["previous_deploy_id"]
-          app = restore_previous!(app, deploy)
-        end
+        app = restore_previous!(app, deploy) if deploy["deploy_id"] == app["live_deploy_id"] && app["state"] == "live"
         if deploy["deploy_id"] != app["live_deploy_id"]
           @deps.sleeper.call(Deployer.cleanup_pause) if deploy["switched"]
           app = @store.app(app["app_id"])
           live = app["live_deploy_id"] && @store.deploy(app["live_deploy_id"])
-          if live && live["previous_deploy_id"] == deploy["deploy_id"]
-            @store.update_deploy(live["deploy_id"], set: { "previous_retired" => true })
-          end
+          retire_waived!(app, live) if live && live["previous_deploy_id"] == deploy["deploy_id"]
           delete_versions!(app, deploy)
           # A publication whose answer was lost keeps its mark; once it has
           # passed, Lambda is asked again for the deploy's versions.
@@ -313,13 +337,42 @@ module Hosting
     # live on this deploy, so a later deploy's switch is never undone. That
     # version, its image and files are still there: a deploy's cleanup
     # deletes only what the version before it replaced (Deployer#clean_up!).
+    # It goes back only as Deployer.restorable_previous allows: never one
+    # found running another image, waived, or whose image is not its
+    # approved digest. With none, the route is withdrawn instead, so the
+    # waived deploy's version, which is deleted next, never answers.
     # Returns the app.
     def restore_previous!(app, deploy)
-      @store.restore!(app, deploy)
-      @deps.log.call({ "event" => "deploy_restored", "deploy_id" => deploy["deploy_id"], "app_id" => app["app_id"] })
+      previous = Deployer.restorable_previous(@deps, deploy)
+      begin
+        if previous
+          @store.restore!(app, deploy, previous)
+          @deps.log.call({ "event" => "deploy_restored", "deploy_id" => deploy["deploy_id"], "app_id" => app["app_id"] })
+          return @store.app(app["app_id"])
+        end
+      rescue ConditionFailed
+        app = @store.app(app["app_id"])
+      end
+      begin
+        @store.withdraw_route!(app, deploy)
+        @deps.log.call({ "event" => "deploy_route_withdrawn", "deploy_id" => deploy["deploy_id"], "app_id" => app["app_id"] })
+      rescue ConditionFailed
+        nil
+      end
+      # A version found running another image on its way back goes now
+      # that no route names it.
+      Deployer.retire_wrong_previous(@deps, deploy)
       @store.app(app["app_id"])
+    end
+
+    # Marks the live deploy's replaced version, the waived one, as being
+    # deleted, only while the app is still live on that deploy as read
+    # (Store#retire_previous!). When the app changed after the read, the
+    # removal deletes nothing now and stays running for a later try.
+    def retire_waived!(app, live)
+      @store.retire_previous!(app["app_id"], live["deploy_id"])
     rescue ConditionFailed
-      @store.app(app["app_id"])
+      raise RemovalUnfinished, "the app changed while its removal read it"
     end
 
     private
@@ -376,6 +429,28 @@ module Hosting
 
     def apps_left(account_id)
       @store.apps_for_account(account_id).count { |app| app["state"] != "removed" }
+    end
+  end
+
+  # The teardown worker's events (handlers.rb, teardown_worker): a
+  # removal of an app or of one deploy, an account's teardown, and a
+  # deploy the hourly sweep hands over (Jobs#sweep).
+  module TeardownWorker
+    module_function
+
+    def run(deps, event)
+      if event["remove_app"]
+        Remover.new(deps).run(event["remove_app"])
+      elsif event["remove_deploy"]
+        Remover.new(deps).run_deploy_removal(event["remove_deploy"])
+      elsif event["clean_up"]
+        # A deploy the hourly sweep found with its cleanup unfinished, its
+        # switched version unchecked or a repair pending: never its steps
+        # or its receipt (Deployer#repair).
+        Deployer.new(deps).repair(event["clean_up"])
+      else
+        Teardown.new(deps).run(event.fetch("teardown_account"))
+      end
     end
   end
 end

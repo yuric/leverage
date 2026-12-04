@@ -114,6 +114,34 @@ class MentionedTaskRequestTest < ActiveSupport::TestCase
     assert_equal task_id, message.reload.requested_task_id
   end
 
+  test "a request that names its attempt is refused once that attempt has ended and Ask again started another" do
+    posted = assert_completed(owner_command("post_chat_message",
+      { "text" => "Add a task", "mentioned_seat_ids" => [ @seat.id ], "new_task_request" => { "project_id" => nil } })).result
+    mention = posted.fetch("mention_ids").sole
+    message = ChatMessage.find(posted.fetch("message_id"))
+    body = @body.merge("mention_id" => mention)
+    assert_completed seat_command(@seat, "declare_capabilities", { "capabilities" => [ "mention" ] })
+    first = assert_completed(seat_command(@seat, "start_mention", { "id" => mention })).result.fetch("attempt_id")
+    assert_completed seat_command(@seat, "fail_mention", { "id" => mention, "attempt_id" => first })
+    assert_completed owner_command("ask_mention_again", { "id" => mention })
+    second = assert_completed(seat_command(@seat, "start_mention", { "id" => mention })).result.fetch("attempt_id")
+
+    # The first attempt's proposal, delayed until after the second started.
+    assert_no_difference "Task.count" do
+      assert_refused "invalid_state", seat_command(@seat, "add_task", body.merge("attempt_id" => first))
+      assert_refused "invalid_state", seat_command(@seat, "add_task", body.merge("attempt_id" => SecureRandom.uuid))
+    end
+    assert_nil message.reload.requested_task_id
+    task_id = assert_completed(seat_command(@seat, "add_task", body.merge("attempt_id" => second))).result.fetch("task_id")
+    assert_equal task_id, message.reload.requested_task_id
+  end
+
+  test "an attempt without its mention is invalid" do
+    assert_raises(Leverage::Transitions::Invalid) do
+      seat_command(@seat, "add_task", @body.merge("attempt_id" => SecureRandom.uuid))
+    end
+  end
+
   private
 
   def with_workspace_clock(at)

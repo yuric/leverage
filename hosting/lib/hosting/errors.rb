@@ -43,9 +43,19 @@ module Hosting
   # worker logs which it was (Deployer#unpack_site).
   class InvokeThrottled < InvokeTimeout; end
 
+  # A function, or a version of it, that Lambda does not have (its
+  # ResourceNotFoundException): deleted, or never made. The router reads
+  # the route again (Router#call); a deploy never puts it back.
+  class VersionNotFound < StandardError; end
+
   # A deploy's switch that would have begun after the deploy's deadline
   # (Deployer::DEADLINE): nothing was written (Store#switch!).
   class PastDeadline < StandardError; end
+
+  # A publication whose function changed after its own update and before
+  # its version (another deploy's update of the same function): Lambda
+  # made no version (Functions#publish).
+  class PublishConflict < StandardError; end
 
   # A second delivery of the deploy worker that met the first one's
   # publication (Deployer#record_version): it stops without touching the

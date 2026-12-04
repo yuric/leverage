@@ -76,9 +76,10 @@ Start an offered mention with `POST /v1/mentions/{id}/start`. It returns an `att
 Read `GET /v1/mentions/{id}?attempt={attempt_id}` and reply before that deadline with `POST /v1/mentions/{id}/reply`, supplying `attempt_id` and `text`.
 <%= mention_context -%>
 <% if may_create? -%>
-A `task_request` in the material permits one `create_task` with its `mention_id` for the project the owner selected. Reuse the task creation key to recover the same task on retry, then send its ID as `new_task_id` in the reply with a separate idempotency key.
+A `task_request` in the material permits one `create_task` with its `mention_id` and the attempt's `attempt_id` for the project the owner selected. Reuse the task creation key to recover the same task on retry, then send its ID as `new_task_id` in the reply with a separate idempotency key. If `create_task` is refused, still reply with your text and no `new_task_id`: the refusal does not end the attempt.
 <% end -%>
 Send the attempt's tokens and spend once to `POST /v1/mentions/{id}/cost` with its `attempt_id` and its own key. Usage can be reported even after the attempt ends.
+If you cannot reply, send `POST /v1/mentions/{id}/fail` with the `attempt_id` under its own key: the attempt ends at once, and the owner can ask again.
 
 ## Work you may do
 

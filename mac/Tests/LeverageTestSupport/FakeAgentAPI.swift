@@ -26,6 +26,8 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
             -> CommandOutcome<MentionReplyResult> = { _, _, _ in throw FakeAPIError.notScripted(.replyToMention) }
         public var reportMentionCost: @Sendable (UUID, MentionCostRequest, IdempotencyKey) async throws
             -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.reportMentionCost) }
+        public var failMention: @Sendable (UUID, MentionFailRequest, IdempotencyKey) async throws
+            -> PlainOutcome = { _, _, _ in throw FakeAPIError.notScripted(.failMention) }
         public var createTask: @Sendable (CreateTaskRequest, IdempotencyKey) async throws
             -> CommandOutcome<AgentTaskCreated> = { _, _ in throw FakeAPIError.notScripted(.createTask) }
         public var claimNextTask: @Sendable (IdempotencyKey) async throws -> CommandOutcome<TaskClaim> = { _ in
@@ -152,6 +154,10 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
 
     public func reportMentionCost(mentionID: UUID, _ request: MentionCostRequest, key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(.reportMentionCost, Self.id(mentionID), key: key, body: request).reportMentionCost(mentionID, request, key)
+    }
+
+    public func failMention(mentionID: UUID, _ request: MentionFailRequest, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.failMention, Self.id(mentionID), key: key, body: request).failMention(mentionID, request, key)
     }
 
     public func createTask(_ request: CreateTaskRequest, key: IdempotencyKey) async throws

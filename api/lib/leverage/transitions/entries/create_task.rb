@@ -18,8 +18,10 @@ module Leverage
           body = ctx.request.params
           params = body.slice("title", "details", "priority", "project_id", "work_reference", "tags", "label_names")
           if body.key?("mention_id")
-            load_request(ctx, body["mention_id"], params)
+            load_request(ctx, body["mention_id"], body["attempt_id"], params)
             return if @invalid_request
+          elsif body.key?("attempt_id")
+            raise Invalid, "attempt_id names an attempt of the mention in mention_id."
           elsif (@work = AgentTasks.held_work(@seat, at: ctx.at))
             project_id = AgentTasks.task_of(@work)&.project_id
             if params["project_id"] && !params["project_id"].casecmp?(project_id.to_s)
@@ -58,9 +60,14 @@ module Leverage
 
         private
 
-        def load_request(ctx, mention_id, params)
+        # A request that names its attempt (FR-128) is taken only while that
+        # attempt is the open one: under the workspace lock, so a proposal of
+        # an attempt that has ended never uses the request of a later one.
+        # A request that names none is checked against whichever is open.
+        def load_request(ctx, mention_id, attempt_id, params)
           @mention = Mention.find_by(id: mention_id, workspace_id: ctx.workspace.id, seat_id: @seat.id, state: "started")
           attempt = Mentions.attempts(@mention).find_by(ended_at: nil) if @mention
+          attempt = nil if attempt_id && !attempt_id.to_s.casecmp?(attempt&.id.to_s)
           @task_request = TaskRequests.source(@mention)
           unless Mentions.open_attempt?(attempt, ctx.at) && TaskRequests.available?(@task_request)
             @invalid_request = true

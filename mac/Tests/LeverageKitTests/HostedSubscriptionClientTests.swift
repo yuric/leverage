@@ -502,6 +502,54 @@ struct HostedSubscriptionClientTests {
         await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.cancelSubscription() }
     }
 
+    @Test("a hosted session the Keychain cannot read is not a sign-out, and nothing is sent")
+    func unreadableSession() async throws {
+        let host = "keychain-unreadable.subscription.test"
+        let sessions = FakeSessionStore()
+        sessions.token.value = Self.bearer
+        sessions.failure.value = CocoaError(.fileReadUnknown)
+        let client = HostedSubscriptionClient(
+            sessions: sessions,
+            session: StubURLProtocol.session(host: host, answers: [
+                Self.json(200, #"{"plans":[]}"#),
+            ]),
+            origin: URL(string: "https://\(host)")!)
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.subscription() }
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.openCheckout(for: .plus) }
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.openPortal(nil) }
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.changePlan(to: .pro) }
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.cancelSubscription() }
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.receipts() }
+        #expect(StubURLProtocol.requests(host: host).isEmpty)
+        // The plan list needs no sign-in: it is read without a bearer.
+        _ = try await client.plans()
+        #expect(StubURLProtocol.requests(host: host).map { $0.header("Authorization") } == [nil])
+    }
+
+    @Test("a bound client sends the bearer it was bound with, never a later sign-in's, and keeps a failed read")
+    func boundBearer() async throws {
+        let host = "bound.subscription.test"
+        let sessions = FakeSessionStore()
+        sessions.token.value = "bearer-of-the-first-session"
+        let client = HostedSubscriptionClient(
+            sessions: sessions,
+            session: StubURLProtocol.session(host: host, answers: [Self.json(200, #"{"receipts":[]}"#)]),
+            origin: URL(string: "https://\(host)")!)
+        let bound = client.bound()
+        sessions.token.value = "bearer-of-a-later-session"
+        _ = try await bound.receipts()
+        #expect(StubURLProtocol.requests(host: host).map { $0.header("Authorization") }
+                == ["Bearer bearer-of-the-first-session"])
+        sessions.token.value = nil
+        let signedOut = client.bound()
+        sessions.token.value = "bearer-of-a-later-session"
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await signedOut.cancelSubscription() }
+        sessions.failLoads.value = 1
+        let unreadable = client.bound()
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await unreadable.receipts() }
+        #expect(StubURLProtocol.requests(host: host).count == 1)
+    }
+
     @Test("with no hosted session no receipt, plan change or cancel is sent")
     func manageNeedsBearer() async throws {
         let host = "manage-unsigned.subscription.test"
@@ -517,8 +565,10 @@ struct HostedSubscriptionClientTests {
     @Test(
         "each refusal of the service is told apart",
         arguments: [
-            (401, true, SubscriptionServiceError.signedOut),
-            (401, false, .signedOut),
+            // Only the service's own rejection of the session signs out; any
+            // other 401, as from a proxy, is not understood, as for the account service.
+            (401, true, SubscriptionServiceError.invalidResponse),
+            (401, false, .invalidResponse),
             (409, true, .alreadySubscribed),
             (502, true, .stripeFailed),
             (503, true, .notSetUp),
@@ -543,6 +593,28 @@ struct HostedSubscriptionClientTests {
         let host = "portal-grant.subscription.test"
         let client = client(host, answers: [Self.json(409, #"{"error":"Contact support.","code":"portal_unavailable_during_grant"}"#)])
         await #expect(throws: SubscriptionServiceError.portalUnavailableDuringGrant) { _ = try await client.openPortal(.paymentMethodUpdate) }
+    }
+
+    @Test("the service's own rejection of the session is a sign-out, on every call")
+    func sessionRejected() async throws {
+        let host = "rejected.subscription.test"
+        let rejection = Self.json(401, #"{"error":"Sign in to Leverage again."}"#)
+        let client = client(host, answers: Array(repeating: rejection, count: 12))
+        let checkout = SubscriptionCheckout(
+            url: URL(string: "https://checkout.stripe.com/c/pay/cs_test_plus")!, plan: .plus, attempt: "41")
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.subscription() }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.plans() }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.openCheckout(for: .plus) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.cancelCheckout(checkout) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.checkoutStatus(of: checkout) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.openPortal(nil) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.receipts() }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.changePlan(to: .pro) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.cancelSubscription() }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.review(.resume, plan: nil) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.confirm("once") }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.billingHistory() }
+        #expect(StubURLProtocol.requests(host: host).count == 12)
     }
 
     @Test("a 409 from the portal means there is nothing to manage")

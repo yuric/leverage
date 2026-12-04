@@ -209,6 +209,24 @@ public struct MentionMaterial: Codable, Equatable, Sendable {
     }
 }
 
+/// The open attempt whose run failed or returned nothing the seat can post (FR-128).
+public struct MentionFailRequest: Encodable, Equatable, Sendable {
+    public let attemptID: UUID
+
+    public init(attemptID: UUID) {
+        self.attemptID = attemptID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case attemptID = "attempt_id"
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encodeID(attemptID, forKey: .attemptID)
+    }
+}
+
 public struct MentionCostRequest: Encodable, Equatable, Sendable {
     public let attemptID: UUID
     public let tokens: Int

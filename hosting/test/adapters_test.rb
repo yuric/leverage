@@ -41,6 +41,18 @@ class AdaptersTest < Minitest::Test
   end
 
   # Share's write of the app and the check that its account is not held
+  # An update in a transaction can remove attributes, so a field the
+  # store asks for as absent is never left behind as a null.
+  def test_an_update_in_a_transaction_removes_attributes
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    kv.write_all([{ update: :records, key: { "pk" => "APP#a", "sk" => "APP" }, set: { "state" => "reserved" },
+                    remove: %w[live_deploy_id] }])
+    update = client.api_requests.last[:params][:transact_items].sole[:update]
+    assert_match(/\ASET #s0 = :s0 REMOVE #r0\z/, update[:update_expression])
+    assert_equal "live_deploy_id", update[:expression_attribute_names]["#r0"]
+  end
+
   # are one transaction; a failed check is ConditionFailed.
   def test_a_checked_update_is_one_transaction
     client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
@@ -169,25 +181,107 @@ class AdaptersTest < Minitest::Test
                  [client.api_requests.last[:operation_name]] + client.api_requests.last[:params].values_at(:table_name, :key)
   end
 
+  APP_VPC = { subnet_ids: %w[subnet-aaaa subnet-bbbb], security_group_ids: ["sg-apps"] }.freeze
+
+  def app_function_config
+    { function_name: "app-aaaaaaaaaaaa", role: "arn:aws:iam::123456789012:role/leverage-hosting-app",
+      image_uri: "repo@sha256:#{"a" * 64}", architectures: ["arm64"], memory_size: 512, timeout: 60,
+      vpc_config: APP_VPC, environment: { "PORT" => "8080" }, description: "deploy_d" }
+  end
+
+  # A function that is there: its configuration before the update, then
+  # after it, holding the code the update returned (code_after) and the
+  # environment it set.
+  def lambda_client_updating(code_after: "code-new", environment_after: { "PORT" => "8080" })
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_function_configuration, [
+                            { environment: { variables: { "PORT" => "3000" } }, code_sha_256: "code-old", revision_id: "rev-1" },
+                            { environment: { variables: environment_after }, code_sha_256: code_after, revision_id: "rev-3" }
+                          ])
+    client.stub_responses(:get_function, { configuration: { state: "Active", last_update_status: "Successful" } })
+    client.stub_responses(:update_function_code, { code_sha_256: "code-new", revision_id: "rev-2" })
+    client
+  end
+
   # HA-25: every change of an app function carries the whole VpcConfig.
   def test_updating_a_function_sends_the_vpc_configuration_and_publishes_a_version
-    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
-    client.stub_responses(:get_function_configuration, { environment: { variables: { "A" => "1" } } })
-    client.stub_responses(:get_function, { configuration: { state: "Active", last_update_status: "Successful" } })
+    client = lambda_client_updating
     client.stub_responses(:publish_version, { version: "3" })
     functions = Hosting::AwsAdapters::Functions.new(client: client)
-    vpc = { subnet_ids: %w[subnet-aaaa subnet-bbbb], security_group_ids: ["sg-apps"] }
-    version = functions.publish(function_name: "app-aaaaaaaaaaaa", role: "arn:aws:iam::123456789012:role/leverage-hosting-app",
-                                image_uri: "repo@sha256:#{"a" * 64}", architectures: ["arm64"], memory_size: 512, timeout: 60,
-                                vpc_config: vpc, environment: { "PORT" => "8080" }, description: "deploy_d")
+    version = functions.publish(app_function_config)
     assert_equal "3", version
     assert_equal "deploy_d", client.api_requests.find { |r| r[:operation_name] == :publish_version }[:params][:description]
     config = client.api_requests.find { |r| r[:operation_name] == :update_function_configuration }[:params]
-    assert_equal vpc, config[:vpc_config]
+    assert_equal APP_VPC, config[:vpc_config]
     assert_equal "arn:aws:iam::123456789012:role/leverage-hosting-app", config[:role]
     code = client.api_requests.find { |r| r[:operation_name] == :update_function_code }[:params]
     assert_equal "repo@sha256:#{"a" * 64}", code[:image_uri]
     refute client.api_requests.any? { |r| %i[create_function_url_config add_permission].include?(r[:operation_name]) }
+  end
+
+  # The version is published only from this call's own code update and
+  # the revision read once it finished, so another deploy's update in
+  # between is refused by Lambda rather than published.
+  def test_a_version_is_bound_to_its_own_code_update_and_the_revision_read_after_it
+    client = lambda_client_updating
+    client.stub_responses(:publish_version, { version: "3" })
+    Hosting::AwsAdapters::Functions.new(client: client).publish(app_function_config)
+    published = client.api_requests.find { |r| r[:operation_name] == :publish_version }[:params]
+    assert_equal ["code-new", "rev-3"], published.values_at(:code_sha_256, :revision_id)
+    operations = client.api_requests.map { |r| r[:operation_name] }
+    assert_equal :get_function_configuration, operations[operations.index(:publish_version) - 1]
+  end
+
+  # A new function is bound to the code its creation returned.
+  def test_a_new_functions_version_is_bound_to_the_code_it_was_created_with
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_function_configuration, [
+                            "ResourceNotFoundException",
+                            { environment: { variables: { "PORT" => "8080" } }, code_sha_256: "code-new", revision_id: "rev-2" }
+                          ])
+    client.stub_responses(:get_function, [
+                            "ResourceNotFoundException", { configuration: { state: "Active", last_update_status: "Successful" } }
+                          ])
+    client.stub_responses(:create_function, { code_sha_256: "code-new", revision_id: "rev-1" })
+    client.stub_responses(:publish_version, { version: "1" })
+    assert_equal "1", Hosting::AwsAdapters::Functions.new(client: client).publish(app_function_config)
+    published = client.api_requests.find { |r| r[:operation_name] == :publish_version }[:params]
+    assert_equal ["code-new", "rev-2"], published.values_at(:code_sha_256, :revision_id)
+  end
+
+  # Code or an environment that is not this call's, once its update
+  # finished, is another deploy's: nothing is published.
+  def test_a_function_another_update_changed_is_never_published
+    [{ code_after: "code-other" }, { environment_after: { "PORT" => "3000" } }].each do |changed|
+      client = lambda_client_updating(**changed)
+      functions = Hosting::AwsAdapters::Functions.new(client: client)
+      assert_raises(Hosting::PublishConflict) { functions.publish(app_function_config) }
+      refute client.api_requests.any? { |r| r[:operation_name] == :publish_version }, changed.inspect
+    end
+  end
+
+  # A change after the read: Lambda refuses the publication.
+  def test_a_publication_lambda_refuses_for_its_revision_is_a_conflict
+    client = lambda_client_updating
+    client.stub_responses(:publish_version, "PreconditionFailedException")
+    functions = Hosting::AwsAdapters::Functions.new(client: client)
+    assert_raises(Hosting::PublishConflict) { functions.publish(app_function_config) }
+  end
+
+  # The digest a version runs is the one Lambda resolved its image to.
+  def test_a_versions_image_digest_is_its_resolved_image
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_function, { code: { image_uri: "repo:latest", resolved_image_uri: "repo@sha256:#{"b" * 64}" } })
+    assert_equal "b" * 64, Hosting::AwsAdapters::Functions.new(client: client).image_digest("app-aaaaaaaaaaaa", "3")
+    assert_equal({ function_name: "app-aaaaaaaaaaaa", qualifier: "3" }, client.api_requests.last[:params])
+  end
+
+  # A version Lambda does not have (deleted, or never made) is
+  # VersionNotFound, so a repair withdraws the route rather than fail.
+  def test_a_missing_versions_image_digest_is_version_not_found
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_function, "ResourceNotFoundException")
+    assert_raises(Hosting::VersionNotFound) { Hosting::AwsAdapters::Functions.new(client: client).image_digest("app-aaaaaaaaaaaa", "3") }
   end
 
   # A deploy's versions are found by their description, page by page; a
@@ -207,7 +301,9 @@ class AdaptersTest < Minitest::Test
   end
 
   # The router and the deployer stop waiting on a throttled invoke as on a
-  # timeout (HA-17); any other Lambda error still reaches the caller.
+  # timeout (HA-17). A version deleted since the route was read is
+  # VersionNotFound, which the router answers by reading the route again;
+  # any other Lambda error still reaches the caller.
   def test_a_throttled_invoke_is_an_invoke_timeout
     client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
     functions = Hosting::AwsAdapters::Functions.new(client: client)
@@ -215,7 +311,9 @@ class AdaptersTest < Minitest::Test
     assert_raises(Hosting::InvokeThrottled) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
     assert_operator Hosting::InvokeThrottled, :<, Hosting::InvokeTimeout, "the router answers a throttle as a timeout"
     client.stub_responses(:invoke, "ResourceNotFoundException")
-    assert_raises(Aws::Lambda::Errors::ResourceNotFoundException) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+    assert_raises(Hosting::VersionNotFound) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+    client.stub_responses(:invoke, "ServiceException")
+    assert_raises(Aws::Lambda::Errors::ServiceException) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
   end
 
   # A paused cluster answers the Data API DatabaseResumingException while it

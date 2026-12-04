@@ -467,10 +467,24 @@ public struct SubscriptionReceipt: Equatable, Identifiable, Sendable {
 
 /// Keeps the subscription's state on this Mac, outside the event log, so the
 /// account row and Needs you can show it before the service answers (FR-023).
+/// Each snapshot belongs to the hosted account it was read for, and is given
+/// back only for that account: signing out, or another account signing in,
+/// hides it without deleting it.
 public protocol SubscriptionStoring: AnyObject, Sendable {
-    /// The stored snapshot; `.none` when none was stored or it cannot be read.
-    func load() -> SubscriptionSnapshot
-    func save(_ snapshot: SubscriptionSnapshot) throws
+    /// The snapshot kept for `account`; `.none` when none was kept for it or
+    /// it cannot be read.
+    func load(account: UUID) -> SubscriptionSnapshot
+    /// Keeps `snapshot` for `account`, leaving every other account's.
+    func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws
+    /// The owner's notes (FR-140) on `due` that an earlier build kept with
+    /// no account, given to `account` only when that very payment is the one
+    /// the earlier build kept and no other account was given them; none
+    /// otherwise.
+    func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote]
+}
+
+extension SubscriptionStoring {
+    public func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote] { [] }
 }
 
 /// A Stripe Checkout Session the service opened for a plan (FR-009): the
@@ -513,8 +527,11 @@ public enum SubscriptionServiceError: Error, Equatable, Sendable {
     case notSetUp
     /// The service could not reach Stripe (its JSON 502).
     case stripeFailed
-    /// No hosted session on this Mac, or the service refused it (401).
+    /// No hosted session on this Mac, or the service's own refusal of it (401).
     case signedOut
+    /// The hosted session could not be read from the Keychain. It is not a
+    /// sign-out: nothing is sent and nothing on this Mac changes.
+    case sessionUnreadable
     /// Checkout refused: a subscription has not ended (409).
     case alreadySubscribed
     case checkoutSettling
@@ -571,6 +588,10 @@ public protocol SubscriptionServiceClient: Sendable {
     /// Cancels the subscription at the end of the paid period (FR-015).
     /// Answers the subscription as it now is.
     func cancelSubscription() async throws -> SubscriptionSnapshot
+    /// This client bound to the hosted session as it is now (its bearer, or
+    /// the failure to read it): every call it makes is of that session, also
+    /// one sent after another sign-in.
+    func bound() -> any SubscriptionServiceClient
 }
 
 extension SubscriptionServiceClient {
@@ -585,6 +606,9 @@ extension SubscriptionServiceClient {
     public func billingHistory() async throws -> SubscriptionBillingHistory {
         try await SubscriptionBillingHistory(receipts: receipts(), settlements: [])
     }
+
+    /// A client with no session of its own is bound already.
+    public func bound() -> any SubscriptionServiceClient { self }
 }
 
 /// The client of a build with no hosted session, so no subscription
@@ -631,10 +655,12 @@ public final class InMemorySubscriptionStore: SubscriptionStoring, @unchecked Se
     public static let shared = InMemorySubscriptionStore()
 
     private let lock = NSLock()
-    private var stored = SubscriptionSnapshot.none
+    private var stored: [UUID: SubscriptionSnapshot] = [:]
 
     public init() {}
 
-    public func load() -> SubscriptionSnapshot { lock.withLock { stored } }
-    public func save(_ snapshot: SubscriptionSnapshot) throws { lock.withLock { stored = snapshot } }
+    public func load(account: UUID) -> SubscriptionSnapshot { lock.withLock { stored[account] ?? .none } }
+    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
+        lock.withLock { stored[account] = snapshot }
+    }
 }

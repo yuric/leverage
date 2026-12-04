@@ -129,7 +129,7 @@ struct IsolatedRunStandInTests {
         #expect(replies.first?.body?["text"] == .string("The stand-in read the message."))
         #expect(setup.harness.calls(.createTask).isEmpty)
         #expect(setup.harness.operations.filter { ![.getNext, .declareCapabilities].contains($0) }
-            == [.startMention, .getMention, .reportMentionCost, .replyToMention])
+            == [.startMention, .getMention, .replyToMention, .reportMentionCost], "the reply comes before the cost report")
         let runs = try setup.tools.calls().filter { $0.tool == test.tool }
         #expect(runs.count == 1)
         #expect(runs.first.map { URL(fileURLWithPath: $0.cwd).lastPathComponent.hasPrefix("leverage-mention-") } == true)

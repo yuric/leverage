@@ -653,6 +653,7 @@ else):
 scripts/e2e_core_loop.sh                             # 15 cases including mentions over HTTP, MCP and four app-run seats, and a delegated claim
 scripts/e2e_workspace_export_erasure.sh              # Mac only: erase content and inspect both real export files
 scripts/e2e_workspace_export_erasure.sh --saved-view-refresh  # Mac only: time the saved list and count on the local API
+scripts/e2e_workspace_export_erasure.sh --floor-refresh  # Mac only: time a claim and a connection boundary on the Agents floor
 scripts/e2e_handoff.sh                               # nine interrupted runs and a restart case, one compose project each
 scripts/e2e_rule_checks.sh                           # eleven runs, one compose project each
 scripts/e2e_questions_approvals.sh                   # nine runs with stand-ins, including MCP

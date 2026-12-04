@@ -66,12 +66,26 @@ From the repository root, on the Mac the app will run on:
 scripts/build_app.sh
 ```
 
-It builds the API image as `leverage-api:<version>` in this Mac's Docker,
-pulls the PostgreSQL image `compose.yaml` pins by its digest, builds the app,
-the helper, the runner and the MCP server in release mode, and writes `dist/Leverage.app`,
-signed ad hoc and not notarized, so it runs on this Mac only.
-`scripts/build_app.sh --no-image` builds the bundle without the image (CI
-does this). It is meant to be moved anywhere and opened from Finder; so
+It builds the API image in this Mac's Docker under a new tag, which it
+writes into the bundle's `Info.plist` as `LeverageAPIImageTag`:
+`source-r<revision>-<commit>-<random>` for a clean mainline commit,
+`source-<commit>-<random>` for another clean commit (each with the first 12
+digits of the commit), and `source-<commit>-dirty-<random>` for a tree with
+changes. The random part is new for every build, so no build, not even a
+rebuild of the same commit, moves the tag an earlier bundle starts.
+`API_IMAGE_TAG` names another tag. Builds made before this rule used
+`leverage-api:<version>`, or `source-<commit>` without the random part for
+a clean commit. Each build adds an image, which `docker image rm` removes
+once no installation uses it. The script also pulls the PostgreSQL image
+`compose.yaml` pins by its digest, builds the app, the helper, the runner
+and the MCP server in release mode, and writes `dist/Leverage.app`, signed
+ad hoc and not notarized, so it runs on this Mac only.
+
+`scripts/build_app.sh --no-image` builds the bundle without the image. It
+names the image the last full build of this checkout made, which that
+build records in `dist/.api-image.json`, as long as nothing under `api/`
+has changed since; otherwise it stops and says so, unless `API_IMAGE_TAG`
+names an image (CI names one that is never started). The bundle is meant to be moved anywhere and opened from Finder; so
 far it has been opened only by `scripts/smoke_app.sh`, with a Finder-like
 environment.
 
@@ -239,6 +253,30 @@ other disk image:
 `scripts/build_mac_release.sh` writes no SBOM: its disk image is not the
 file that is released.
 
+The kept SBOM is also a release asset, `Leverage-macOS-arm64.cdx.json`,
+beside the installer. While the release is still a draft, and before a
+stamped release's appcast is signed, the command checks that the SBOM is
+not on the release, records its SHA-256 in `in-flight.json` and uploads
+the kept file. It then reads the release back, and the asset's GitHub
+digest must be that SHA-256, with the other assets unchanged, or the
+release stops unpublished. The appcast is signed and uploaded only while
+the release holds exactly the assets that check verified, the SBOM
+included. Every later read of the release, up to the completion record,
+binds the asset to that digest, so the published SBOM names the SHA-256
+of the installer beside it. Just before `promote`, the published release
+must still have every verified asset, by ID and digest, for either kind of
+installer, or nothing is promoted. A rerun that finds the SBOM on the
+release uploads nothing; if its bytes differ, the release stops and the
+asset is never replaced. A rerun whose checkpoint records another SBOM
+digest stops before any upload. An interrupted upload's empty asset is
+cleared only when the checkpoint records this SBOM's digest; a run that
+refuses to clear it records nothing, so a rerun refuses too. A published
+release without its SBOM stops unchanged and is not promoted.
+`scripts/mac_draft_assets.py verify`, which a rerun of
+`scripts/stage_mac_installer.sh` and the notarizing workflow call, accepts
+the SBOM and the appcast only on a finalized draft, and requires each to
+keep its asset ID and digest across its reads.
+
 The SBOM lists only what the installer ships or builds from. It lists the
 gems Bundler installs in the linux/arm64 API image: from the locked gems in
 `DEPENDENCIES`, the variant of each gem for that platform and the gems that
@@ -246,9 +284,10 @@ variant depends on, with their checksums. Gemfile groups are not applied,
 because the lock file does not record them. It also lists the images that
 `api/Dockerfile`'s `FROM` lines and `compose.yaml`'s services name by
 digest, and the pinned Sparkle revision. The hosted accounts and hosting
-services are not in it. The SBOM is not yet a release asset, and it omits
-what a build pulls in without a pin. Build provenance attestation is not
-done.
+services are not in it. It omits what a build pulls in without a pin.
+Build provenance attestation is not done: the app is built and signed on
+the release Mac, not in GitHub Actions, and the options wait for the owner
+([question 55](IMPLEMENTATION.md#questions-for-the-owner)).
 
 The generator reads only these forms, and refuses anything else. A refusal
 stops a new release at the check before its tag and its build, before
@@ -643,7 +682,7 @@ folder under your home folder, are not refused.
 | The daily backups | `<support folder>/backups/leverage-<UTC time>.dump`, folder mode 0700, each file 0600 |
 | The last Needs you item the app announced | `<support folder>/inbox-cursor`, one number, mode 0600 |
 | Where the owner stands with first-run setup | `<support folder>/setup-progress`, one word, mode 0600 |
-| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016) |
+| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription-accounts.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016), with the owner's notes on a failed payment, kept per hosted account id and shown only to that signed-in account. An earlier build's `subscription.json` is moved aside unchanged to `subscription-v1.json`; a build rolled back to finds no `subscription.json` and reads the service again |
 | The API | `http://127.0.0.1:<port>`, the first free port from 47130 to 47139, kept in `API_PORT` in the server folder's `.env` |
 | A Claude or Codex login's settings | `<support folder>/accounts/<credential id>/` |
 | Pending local credential cleanup | `<support folder>/pending-removals/<credential id>`, empty files |
@@ -1410,6 +1449,9 @@ Run `scripts/e2e_workspace_export_erasure.sh --saved-view-refresh` on macOS
 to measure how long the app takes to update an open view and its sidebar count
 after a label change and after a time-in-state threshold passes without an
 event (FR-153). The case uses the normal timer in a workspace of its own.
+Run `scripts/e2e_workspace_export_erasure.sh --floor-refresh` on macOS to time
+how long the open floor takes to show a committed claim and a seat's
+connection boundary (FR-124, FR-050). It is not run in CI.
 `scripts/restore_drill.sh` alone fills a project of its own with a seeded
 log, dumps it, removes the volume and restores into the new cluster.
 `scripts/smoke_app.sh` opens the built app with a support folder and a
@@ -1624,9 +1666,13 @@ with.
    ```
 
    The ID is the earlier build; a tag may not be. A public build's tag
-   (`release-<build>-arm64`) is its own, but every source build of one
-   version uses the same tag (`leverage-api:0.1.0`), so building the new
-   one moves that tag to the new image. The `api` container still names,
+   (`release-<build>-arm64`) is its own, and so is a source build's
+   `source-…` tag with its random part
+   ([Building the app](#building-the-app)). A tag can still move when it
+   was given with `API_IMAGE_TAG`, when the build came before that rule
+   (every such build of one version used `leverage-api:0.1.0`, and a clean
+   rebuild of one commit reused `source-<commit>`), or when anyone runs
+   `docker image tag` by hand. The `api` container still names,
    by ID, the image it was made from until the new build makes it again,
    which is why the ID is read from the container. The tag keeps Docker
    from pruning the image as unused. A public build carries its image in
@@ -1805,15 +1851,28 @@ not print what it should: nothing is destroyed before step 8.
    image only makes the new schema again.
 
    With no ID recorded before the upgrade, there is nothing to check an
-   image against. A public build's image can still be named by its own
-   tag: load the earlier app's archive, set `tag` to the
-   `LeverageAPIImageTag` of its `Info.plist` and `before` to
-   `docker image inspect --format '{{.Id}}' "leverage-api:$tag"`, and run
-   the check. A source build's cannot: `leverage-api:<version>` does not
-   say which build it holds. Build that source again under a tag of its
-   own (`API_IMAGE_TAG=<a new tag> scripts/build_app.sh` in a checkout of
-   that commit), set `tag` and `before` from it the same way, and use the
-   app it builds as the earlier app.
+   image against. Never take `before` from a tag already in Docker: the
+   tag may have moved since the earlier build made it, and the check would
+   then compare an image with itself, and step 8 restore with it. Take the
+   image from one of these, and only then set `tag` and, from it, `before`
+   (`docker image inspect --format '{{.Id}}' "leverage-api:$tag"`):
+
+   - **A public build's archive.** Load
+     `$keep/Leverage.app/Contents/Resources/leverage-api.tar.gz` with
+     `docker image load --input`, after checking the copy's signature
+     with `codesign --verify --deep --strict "$keep/Leverage.app"`. The
+     load sets the archive's tag to its image; set `tag` to the
+     `LeverageAPIImageTag` of that app's `Info.plist`.
+   - **A source build's saved archive**, `$keep/leverage-api.tar.gz`,
+     loaded the same way; `docker image load` prints the tag it set.
+   - **A rebuild of the earlier source.** In a checkout of the commit the
+     earlier app was built from, run `scripts/build_app.sh`, which tags a
+     new image of its own; set `tag` to the `LeverageAPIImageTag` of the
+     app it builds, and copy that app to `$keep/Leverage.app`, in place of
+     the earlier one, as the app to put back. A build from a
+     tree with changes cannot be rebuilt this way.
+
+   Without one of the three, stop.
 
 3. For an earlier public build, check that it may still open a workspace,
    before anything is replaced. A withdrawn build, or one below the
@@ -1924,10 +1983,11 @@ not print what it should: nothing is destroyed before step 8.
     [ -n "$earlier" ] && [ "$(docker image inspect --format '{{.Id}}' "leverage-api:$earlier")" = "$before" ] && echo "the earlier app will start the earlier image"
     ```
 
-    A public build prints the line: its tag is its own. A source build
-    does not, because the version's tag now names the new image, which
-    the earlier app would start, and which would migrate the database
-    forward again. Before moving that tag, see which installations use
+    A public build prints the line: its tag is its own, and so does a
+    source build whose `source-…` tag has its random part. A source build
+    tagged `leverage-api:<version>` does not, because the version's tag now names
+    the new image, which the earlier app would start, and which would
+    migrate the database forward again. Before moving that tag, see which installations use
     it:
 
     ```bash
@@ -1937,9 +1997,8 @@ not print what it should: nothing is destroyed before step 8.
     When only this project is listed, move the tag and run the check
     again: `docker image tag "$before" "leverage-api:$earlier"`. When
     another project is listed, do not move it: that installation would
-    start the earlier image on its own, newer database. Build the earlier
-    source again under a tag of its own, as at the end of step 2, and use
-    the app it builds.
+    start the earlier image on its own, newer database. Rebuild the earlier
+    source, as in the last way of step 2, and use the app it builds.
 
 12. Put the earlier app back where the new one is installed
     (`ditto "$keep/Leverage.app" /Applications/Leverage.app`, after moving
@@ -1982,7 +2041,8 @@ dump brings back agents removed after the dump, with their tokens and
 their starts, and a source build's signed-out owner sessions; nothing in
 the product closes either before the API serves, and for a public build
 nothing outside it does. A source build checks no schema before it
-migrates or starts, and source builds of one version share an image tag.
+migrates or starts, and source builds made before their tags were their
+own, or given one `API_IMAGE_TAG`, share an image tag.
 Nothing tells whether an earlier build can read what a newer one wrote
 when their migrations are the same.
 

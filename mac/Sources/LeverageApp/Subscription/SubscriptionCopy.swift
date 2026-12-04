@@ -430,7 +430,9 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .nothingToManage: .nothingToManage
         case .reviewUnavailable: .reviewUnavailable
         case .unreachable: .unreachable
-        case .invalidResponse: .invalidResponse
+        // A Keychain that cannot be read is no sign-out: it reads as an
+        // answer not understood, and can be tried again.
+        case .invalidResponse, .sessionUnreadable: .invalidResponse
         }
     }
 

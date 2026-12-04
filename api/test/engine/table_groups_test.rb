@@ -70,14 +70,14 @@ class TableGroupsTest < ActiveSupport::TestCase
   HOSTED_TIMER = "hosted_request_timeout".freeze
 
   CHAT_COMMANDS = %w[
-    post_chat_message start_mention reply_to_mention report_mention_cost delete_chat_message withdraw_mention ask_mention_again
+    post_chat_message start_mention reply_to_mention report_mention_cost fail_mention delete_chat_message withdraw_mention ask_mention_again
     reply_to_agent_mention dismiss_agent_mention set_delegate clear_delegate report_mention_limit report_mention_signed_out
   ].freeze
   MENTION_TIMER = "mention_attempt_expiry".freeze
   VIEW_COMMANDS = %w[create_label change_label remove_label set_task_labels save_view remove_view install_default_views].freeze
 
   test "the Questions and approvals commands are served in their groups" do
-    assert_equal 152, Table::COMMANDS.size
+    assert_equal 153, Table::COMMANDS.size
     assert_equal registry.fetch("commands").sort, Table::COMMANDS.sort
     assert_equal MILESTONE_5_TIMERS, Table::TIMERS.drop(11).first(2)
     MILESTONE_5.each do |group, commands|
@@ -147,11 +147,11 @@ class TableGroupsTest < ActiveSupport::TestCase
     end
   end
 
-  test "the table names 152 distinct served commands with registry rows" do
+  test "the table names 153 distinct served commands with registry rows" do
     with_rows = Leverage::Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
       .map { |row| row.fetch("command") }
 
-    assert_equal 152, Table::COMMANDS.size
+    assert_equal 153, Table::COMMANDS.size
     assert_equal Table::COMMANDS.uniq, Table::COMMANDS
     Table::COMMANDS.each do |command|
       assert_includes registry.fetch("commands"), command

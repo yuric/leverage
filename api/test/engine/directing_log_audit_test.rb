@@ -51,6 +51,35 @@ class DirectingLogAuditTest < ActiveSupport::TestCase
     assert finding?(audit, "mention timeout", "deadline")
   end
 
+  test "a failed attempt is ended by its mentioned seat before the deadline and may be rearmed" do
+    opened = open_mention
+    failure = { attempt_id: opened[:attempt], ending: "failed" }
+    write("mention.attempt_ended", 300, subject: [ "mention", opened[:mention] ], actor: [ "seat", opened[:seat] ],
+      project_id: opened[:project], payload: failure, version: 2)
+    rearm = write("mention.rearmed", 320, subject: [ "mention", opened[:mention] ], actor: [ "owner", user ],
+      payload: { attempt_id: opened[:attempt] }, project_id: opened[:project])
+    assert_empty audit, audit.join("\n")
+
+    second = SecureRandom.uuid
+    write("mention.started", 330, subject: [ "mention", opened[:mention] ], actor: [ "seat", opened[:seat] ],
+      payload: { attempt_id: second, credential_id: nil }, project_id: opened[:project])
+    write("mention.attempt_ended", 340, subject: [ "mention", opened[:mention] ], actor: [ "seat", seat ],
+      project_id: opened[:project], payload: { attempt_id: second, ending: "failed" }, version: 2)
+    assert finding?(audit(after_seq: find(rearm).seq), "mention failure", "mentioned seat")
+  end
+
+  test "a failure after the deadline, under the app or with a task is not the seat's report" do
+    [ { actor: [ "app", nil ], at: 300 }, { at: 700 }, { at: 300, task: true }, { at: 300, key: nil } ].each do |shape|
+      opened = open_mention
+      fields = { subject: [ "mention", opened[:mention] ], actor: shape.fetch(:actor, [ "seat", opened[:seat] ]),
+        project_id: opened[:project], payload: { attempt_id: opened[:attempt], ending: "failed" }, version: 2 }
+      fields[:key] = shape[:key] if shape.key?(:key)
+      fields.merge!(task_id: opened[:task], round: 0) if shape[:task]
+      failed = write("mention.attempt_ended", shape.fetch(:at), **fields)
+      assert finding?(audit(after_seq: find(failed).seq - 1), "mention failure"), shape.inspect
+    end
+  end
+
   test "a waiting mention is not offered again until the owner rearms its latest ended attempt" do
     opened = open_mention
     expire(opened)
