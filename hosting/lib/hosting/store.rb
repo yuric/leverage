@@ -205,6 +205,11 @@ module Hosting
       Store.supported!(@kv.get(:records, app_key(app_id)))
     end
 
+    # The condition of a scheduled job's write about an app it read
+    # earlier in its run (update_app_figures, put_day): the record is there
+    # in this release's format and the app is live or reserved.
+    WORKED_ON = { exists: true, equals: { "format" => FORMAT }, not_in: { "state" => %w[removing removed] } }.freeze
+
     # The app record, when this release may work on it (FORMAT).
     def self.supported!(app)
       return app if app.nil? || app["format"] == FORMAT
@@ -261,10 +266,13 @@ module Hosting
     end
 
     # A scheduled job's write of what it computed for an app (the hourly
-    # figures), only while the record is there in this release's format.
-    # Returns nil when it is not.
+    # figures), from the app as read earlier in its run: only while the
+    # record is there in this release's format and still live or
+    # reserved (WORKED_ON), so it never writes a summary back onto an
+    # app whose removal began meanwhile (finish_removal clears it).
+    # Returns nil when it is not written.
     def update_app_figures(app_id, set)
-      update_app(app_id, set: set, condition: { exists: true, equals: { "format" => FORMAT } })
+      update_app(app_id, set: set, condition: WORKED_ON)
     rescue ConditionFailed
       nil
     end
@@ -376,12 +384,14 @@ module Hosting
     # and one that finds it removing gives back what is still held. While
     # the count is not initialized the app keeps its mark, so the
     # initialization counts it and the hourly mend gives it back.
+    # The app's 7-day summary goes with it (HA-20): a removed app an admin
+    # made private is still read, with no visitor figures.
     def finish_removal(app, removed_at:, counted: true)
       web = counted && app["web_place"] == true
       set = { "state" => "removed", "shared" => false, "removed_at" => removed_at }
       set["web_place"] = false if web
       writes = [
-        { update: :records, key: app_key(app["app_id"]), set: set,
+        { update: :records, key: app_key(app["app_id"]), set: set, remove: ["figures"],
           condition: { equals: { "state" => "removing", "web_place" => app["web_place"] } } },
         { update: :records, key: account_key(app["account_id"]), add: { "places" => -1 } }
       ]
@@ -901,8 +911,12 @@ module Hosting
     # otherwise as read too (removal_mark),
     # which is the recorded obligation to remove the whole app; the
     # caller then carries it out, and so does a redelivery or the hourly
-    # sweep. ConditionFailed, with nothing written, otherwise.
-    def finish_deploy_removal(grant_id, app_id, as_read:, holder: nil, token: nil, take: false, now: nil)
+    # sweep. kept_for: the newer grant the Waive kept the database or
+    # login for; the write then holds only while that grant is still the
+    # app's newest and is not revoked, so nothing is recorded done with
+    # them kept for a grant a newer one superseded or a Waive revoked.
+    # ConditionFailed, with nothing written, otherwise.
+    def finish_deploy_removal(grant_id, app_id, as_read:, holder: nil, token: nil, take: false, now: nil, kept_for: nil)
       condition = holder ? lease_held(holder, token) : { exists: true, equals: {} }
       ended = as_read[REMOVALS_ENDED]
       condition[:equals][REMOVALS_ENDED] = ended
@@ -913,8 +927,13 @@ module Hosting
         condition[:not_in] = mark[:not_in]
         set.merge!("state" => "removing", "removal_started_at" => now)
       end
-      @kv.write_all([{ update: :records, key: grant_key(grant_id), set: { "removal" => "done" }, condition: { exists: true } },
-                     { update: :records, key: app_key(app_id), set: set, remove: holder ? [WAIVE_DROPPING] : [], condition: condition }])
+      writes = [{ update: :records, key: grant_key(grant_id), set: { "removal" => "done" }, condition: { exists: true } }]
+      if kept_for
+        condition[:equals]["latest_grant_id"] = kept_for
+        writes << { check: :records, key: grant_key(kept_for), condition: { exists: true, not_in: { "revoked" => [true] } } }
+      end
+      writes << { update: :records, key: app_key(app_id), set: set, remove: holder ? [WAIVE_DROPPING] : [], condition: condition }
+      @kv.write_all(writes)
     end
 
     # The condition of the mark that takes the whole of an app for the
@@ -1202,8 +1221,33 @@ module Hosting
     # A Waive's first write: the grant's deploy may no longer switch
     # (switch!) or store a receipt (succeed_deploy), and its image may go
     # (Images).
-    def revoke_grant(grant_id)
-      update_grant(grant_id, set: { "revoked" => true })
+    # without_deploy: only while the grant has no deploy (a Waive that read
+    # none); ConditionFailed otherwise.
+    def revoke_grant(grant_id, without_deploy: false)
+      update_grant(grant_id, set: { "revoked" => true }, condition: without_deploy ? { equals: { "deploy_id" => nil } } : {})
+    end
+
+    # A Waive's revocation of a grant with a deploy, written only while the
+    # grant, its deploy and the app are as the snapshot its choice was made
+    # from read them (Remover#decide_waive): the grant neither revoked nor
+    # further on in its removal, the deploy's record of what it replaced
+    # unchanged, and the app in the same state, live on the same deploy.
+    # ConditionFailed otherwise.
+    def revoke_grant_as_read(grant, deploy, app)
+      writes = [{ update: :records, key: grant_key(grant["grant_id"]), set: { "revoked" => true },
+                  condition: { exists: true, equals: { "revoked" => grant["revoked"], "removal" => grant["removal"] } } },
+                { check: :records, key: app_key(app["app_id"]),
+                  condition: { exists: true, equals: { "format" => FORMAT, "state" => app["state"] }
+                                               .merge(app["live_deploy_id"] ? app.slice("live_deploy_id") : {}) } }]
+      # previous_retired, the one field of the choice a deploy gains after
+      # it went live, is written only as true: absent (nil) is its other
+      # value. An app with no live deploy is checked by its state, which
+      # changes when it goes live.
+      if deploy
+        writes << { check: :records, key: deploy_key(deploy["deploy_id"]),
+                    condition: { exists: true, equals: { "previous_retired" => deploy["previous_retired"] } } }
+      end
+      @kv.write_all(writes)
     end
 
     # Grants whose Waive's removal is running, for the hourly sweep.
@@ -1273,21 +1317,35 @@ module Hosting
       @kv.get(:records, grant_key(grant_id))
     end
 
+    # The grant, its deploy and their app as of one moment
+    # (TransactGetItems), for a Waive that decides from all three
+    # (Remover#remove_deploy). Busy when a transaction was writing one of
+    # them; an app record of another format is refused.
+    def waive_snapshot(grant_id, deploy_id, app_id)
+      grant, deploy, app = @kv.get_all([[:records, grant_key(grant_id)], [:records, deploy_key(deploy_id)],
+                                        [:records, app_key(app_id)]])
+      [grant, deploy, Store.supported!(app)]
+    end
+
     # One deploy per grant: the grant takes the deploy's ID only if it has
     # none, and the deploy is written in the same transaction, so a grant
     # never names a deploy that is not there. Returns the deploy the grant
-    # is bound to. Grants carry no expiry: a Waive names the grant, however
-    # long after its issuance (hosting-api.md, Remove app).
+    # is bound to, or nil when a Waive revoked the grant before it had
+    # one: a revoked grant takes no deploy (Remover#remove_deploy revokes
+    # a grant with none only while it still has none). Grants carry no
+    # expiry: a Waive names the grant, however long after its issuance
+    # (hosting-api.md, Remove app).
     def bind_deploy(grant_id, deploy)
       @kv.write_all([
                       { update: :records, key: grant_key(grant_id), set: { "deploy_id" => deploy["deploy_id"] },
-                        condition: { exists: true, equals: { "deploy_id" => nil } } },
+                        condition: { exists: true, equals: { "deploy_id" => nil, "revoked" => nil } } },
                       { put: :records, item: deploy.merge(deploy_key(deploy["deploy_id"])),
                         condition: { absent: true } }
                     ])
       deploy
     rescue ConditionFailed
-      deploy(grant(grant_id)["deploy_id"])
+      bound = grant(grant_id)["deploy_id"]
+      bound && deploy(bound)
     end
 
     # A deploy that is queued or running, and whose step started more than
@@ -1445,16 +1503,31 @@ module Hosting
 
     # --- Figures (HA-20) ---------------------------------------------------
 
+    # One day's figures of an app, written only while the app is still
+    # live or reserved, in this release's format, in one transaction: a
+    # removal marks the app removing before it deletes its figures
+    # (Remover#run), so a write that comes after the deletion is refused
+    # rather than bringing them back (HA-20). Returns whether it was
+    # written.
     def put_day(app_id, day, counts)
-      @kv.put(:figures, counts.merge("app_id" => app_id, "day" => day))
+      @kv.write_all([{ put: :figures, item: counts.merge("app_id" => app_id, "day" => day) },
+                     { check: :records, key: app_key(app_id), condition: WORKED_ON }])
+      true
+    rescue ConditionFailed
+      false
     end
 
-    def days(app_id)
-      @kv.query(:figures, index: nil, key: { "app_id" => app_id }).sort_by { |item| item["day"] }
+    # consistent: a strongly consistent read of the base table, which
+    # sees every day written before it.
+    def days(app_id, consistent: false)
+      @kv.query(:figures, index: nil, key: { "app_id" => app_id }, consistent: consistent).sort_by { |item| item["day"] }
     end
 
+    # Every day of a removed app, read consistently: a day written just
+    # before the app was marked removing is among them, and none can be
+    # written after (put_day).
     def delete_figures(app_id)
-      days(app_id).each { |item| @kv.delete(:figures, { "app_id" => app_id, "day" => item["day"] }) }
+      days(app_id, consistent: true).each { |item| @kv.delete(:figures, { "app_id" => app_id, "day" => item["day"] }) }
     end
 
     # --- The weekly visitor salt -------------------------------------------

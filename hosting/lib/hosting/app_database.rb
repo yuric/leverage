@@ -1,3 +1,5 @@
+require "timeout"
+
 module Hosting
   # Each app's database and login on the shared cluster, made and hardened
   # through the RDS Data API with the administrator secret (HA-12, ADR 0030
@@ -114,9 +116,13 @@ module Hosting
     # Run first by every holder of the lease, before it reads or decides
     # anything: from now on no statement of an earlier holder runs. A
     # holder whose token a newer one already passed is Fenced.
-    def raise_fence!(app_id, token)
-      fence_table!
-      run(self.class.fenced(self.class.login(app_id), token, "NULL"))
+    # time_left: for a holder with a deadline (DatabaseLease.hold), the
+    # seconds it may still spend; each statement is given what it says
+    # when the statement begins, and none begins with too little
+    # (Timeout::Error).
+    def raise_fence!(app_id, token, time_left: nil)
+      fence_table!(time_left)
+      run(self.class.fenced(self.class.login(app_id), token, "NULL"), timeout: bounded(time_left))
     rescue StandardError => e
       raise Fenced, e.message if e.message.include?(FENCED)
       raise
@@ -126,10 +132,14 @@ module Hosting
     # comes first. Two holders of different apps' leases that make it at
     # once can meet in PostgreSQL's catalog, and one fails though the
     # table is then there: a failure with the table there is no failure.
-    def fence_table!
-      run(FENCE_TABLE)
+    # A statement cut off at its deadline is a failure. Both statements
+    # keep to time_left (bounded).
+    def fence_table!(time_left = nil)
+      run(FENCE_TABLE, timeout: bounded(time_left))
+    rescue Timeout::Error
+      raise
     rescue StandardError
-      raise unless exists?("pg_tables", "tablename", FENCES)
+      raise unless exists?("pg_tables", "tablename", FENCES, timeout: bounded(time_left))
     end
 
     # The whole script under the lease: the login with this password, its
@@ -206,14 +216,18 @@ module Hosting
     # every database a holder made and never published, go. Only a drop
     # renames to the one name and only a making makes the others, so none
     # is ever an app's database. Returns the condemned name.
-    def drop_leftovers!(app_id, lease:, go: nil)
+    #
+    # time_left: for a caller with a deadline (the minute guard), the
+    # seconds it may still give a drop. It is asked after the lease is
+    # renewed, before each drop, and the drop is given only that long
+    # (bounded_drop!); with too little left, nothing more is dropped and
+    # nil is returned. The catalog reads keep to it too: each is given
+    # what is left, and none begins with too little.
+    def drop_leftovers!(app_id, lease:, time_left: nil)
       condemned = self.class.condemned(app_id)
-      if exists?("pg_database", "datname", condemned)
-        return nil unless go.nil? || go.call
-        lease.check!
-        run("DROP DATABASE IF EXISTS #{condemned} WITH (FORCE)")
-      end
-      drop_unpublished!(app_id, lease: lease, go: go) ? condemned : nil
+      return nil if (seconds = time_for(time_left)) == false
+      return nil if exists?("pg_database", "datname", condemned, timeout: seconds) && !bounded_drop!(condemned, lease, time_left)
+      drop_unpublished!(app_id, lease: lease, time_left: time_left) ? condemned : nil
     end
 
     # Over the size cap (HA-12): no new connection, then every session of
@@ -320,14 +334,38 @@ module Hosting
     # Under the lease: every database an earlier holder of the app's lease
     # made and never published. Their CREATE was sent before this holder
     # raised the fence, so none of them can be published any more.
-    def drop_unpublished!(app_id, lease:, go: nil)
+    def drop_unpublished!(app_id, lease:, time_left: nil)
       prefix = "#{UNPUBLISHED}#{self.class.login(app_id)}_"
-      run("SELECT datname FROM pg_database WHERE starts_with(datname, '#{prefix}')").each do |(name)|
+      return false if (seconds = time_for(time_left)) == false
+      run("SELECT datname FROM pg_database WHERE starts_with(datname, '#{prefix}')", timeout: seconds).each do |(name)|
         next unless name.match?(/\A#{prefix}\d+\z/) && name != self.class.unpublished(app_id, lease.token)
-        return false unless go.nil? || go.call
-        lease.check!
-        run("DROP DATABASE IF EXISTS #{name} WITH (FORCE)")
+        return false unless bounded_drop!(name, lease, time_left)
       end
+      true
+    end
+
+    # The shortest time a drop, or any statement with a deadline, is
+    # begun with: a second to connect and one to read
+    # (AwsAdapters::DataApi#execute with a timeout).
+    SHORTEST_DROP = 2
+
+    # Whether seconds are enough to begin a statement with a deadline
+    # (nil: no deadline).
+    def self.enough_time?(seconds)
+      seconds.nil? || seconds >= SHORTEST_DROP
+    end
+
+    # Under the lease, renewed first, which may itself take time: a
+    # leftover database dropped, given no more than what time_left says
+    # is left when asked after the renewal, and only when that is enough.
+    # The time is asked before the renewal too, so no lease is renewed
+    # for a drop that may no longer begin. Whether it was sent.
+    def bounded_drop!(name, lease, time_left)
+      return false unless self.class.enough_time?(time_left&.call)
+      lease.check!
+      seconds = time_left&.call
+      return false unless self.class.enough_time?(seconds)
+      run("DROP DATABASE IF EXISTS #{name} WITH (FORCE)", timeout: seconds)
       true
     end
 
@@ -359,12 +397,31 @@ module Hosting
       @log.call({ "event" => "database_close_step_failed", "app_id" => app_id, "step" => step, "error" => e.class.name })
     end
 
-    def exists?(catalog, column, value)
-      !run("SELECT 1 FROM #{catalog} WHERE #{column} = '#{value}'").empty?
+    def exists?(catalog, column, value, timeout: nil)
+      !run("SELECT 1 FROM #{catalog} WHERE #{column} = '#{value}'", timeout: timeout).empty?
     end
 
-    def run(statement)
-      @sql.execute(statement)
+    # The timeout of a statement under time_left (nil: none); Timeout::Error
+    # when too little is left to begin it.
+    def bounded(time_left)
+      return nil unless time_left
+      seconds = time_left.call
+      raise Timeout::Error, "no time left to begin the statement" unless self.class.enough_time?(seconds)
+      seconds
+    end
+
+    # As bounded, but false rather than Timeout::Error when too little is
+    # left, for a caller that then stops; nil with no deadline.
+    def time_for(time_left)
+      return nil unless time_left
+      seconds = time_left.call
+      self.class.enough_time?(seconds) ? seconds : false
+    end
+
+    # timeout: the seconds the statement may take at most, for a caller
+    # with a deadline; nil for the client's own.
+    def run(statement, timeout: nil)
+      timeout ? @sql.execute(statement, timeout: timeout) : @sql.execute(statement)
     end
   end
 end

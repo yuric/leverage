@@ -44,6 +44,9 @@ module Hosting
         normalize(@client.get_item(table_name: @tables.fetch(table), key: key, consistent_read: true).item)
       end
 
+      # A single write (put, update, delete) refused because a transaction
+      # was writing its item is Busy, as a cancelled transaction is: worth
+      # trying again.
       def put(table, item, condition: nil)
         params = { table_name: @tables.fetch(table), item: item }
         params.merge!(self.class.condition_expression(condition, Store::KEYS.fetch(table))) if condition
@@ -51,6 +54,8 @@ module Hosting
         nil
       rescue ::Aws::DynamoDB::Errors::ConditionalCheckFailedException
         raise ConditionFailed
+      rescue ::Aws::DynamoDB::Errors::TransactionConflictException
+        raise Busy
       end
 
       # Several writes in one transaction, all or none, each one of
@@ -93,6 +98,8 @@ module Hosting
         normalize(@client.update_item(params).attributes)
       rescue ::Aws::DynamoDB::Errors::ConditionalCheckFailedException
         raise ConditionFailed
+      rescue ::Aws::DynamoDB::Errors::TransactionConflictException
+        raise Busy
       end
 
       # One update, written only while each check ([table, key, condition])
@@ -117,6 +124,8 @@ module Hosting
         @client.delete_item(params)
       rescue ::Aws::DynamoDB::Errors::ConditionalCheckFailedException
         raise ConditionFailed
+      rescue ::Aws::DynamoDB::Errors::TransactionConflictException
+        raise Busy
       end
 
       # consistent: a strongly consistent read, which only the table

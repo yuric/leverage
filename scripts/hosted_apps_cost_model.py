@@ -75,6 +75,7 @@ LAMBDA_MIN_MEMORY_GB = 0.125  # and gives a function at least 128 MB
 DYNAMODB_READ_BYTES = 4096  # a read unit reads 4 KB, an eventually consistent read half a unit
 DYNAMODB_EVENTUAL_UNITS = 0.5
 DYNAMODB_WRITE_BYTES = 1024  # a write unit writes 1 KB
+DYNAMODB_TRANSACTION_UNITS = 2  # each item of a transaction is prepared and committed: twice the units
 DYNAMODB_ITEM_OVERHEAD_BYTES = 100  # DynamoDB counts 100 bytes of each item's storage
 FIGURE_DAYS = 2            # hosting Jobs::FIGURE_DAYS: each hourly run reads 48 hours of router lines
 FIGURE_DATES = FIGURE_DAYS + 1  # grouped by UTC date, 48 hours touch at most three dates
@@ -299,12 +300,16 @@ def lines(v, apps, in_use, hours):
     # query each app's every daily row (Store#days) before keeping seven, update
     # each app item, which its by-account index copies, and put each app in
     # use's rows of the UTC dates in the last 48 hours; the figures table has no index.
+    # Each daily row is put in a transaction with a check of the app item
+    # (Store#put_day): both items are billed as transactional writes, twice
+    # a standard write's units, the check by the app item's size.
     records_scan_units = eventual_read_units(apps * (v.app_item_bytes + v.other_record_bytes_per_app))
     weekly_warm_runs = WEEKS
     figures_read_units = records_scan_units + apps * eventual_read_units(v.figure_rows_per_app * v.figure_row_bytes)
     figures_write_units = (apps * math.ceil(v.app_item_bytes / DYNAMODB_WRITE_BYTES) * (1 + v.index_copies)
-                           + in_use * v.figures_day_rows_per_app_in_use
-                           * math.ceil(v.figure_row_bytes / DYNAMODB_WRITE_BYTES))
+                           + in_use * v.figures_day_rows_per_app_in_use * DYNAMODB_TRANSACTION_UNITS
+                           * (math.ceil(v.figure_row_bytes / DYNAMODB_WRITE_BYTES)
+                              + math.ceil(v.app_item_bytes / DYNAMODB_WRITE_BYTES)))
     # App items and name entries are indexed; other records and daily rows are not.
     stored_bytes_per_app = ((v.app_item_bytes + v.name_entry_bytes) * (1 + v.index_copies)
                             + v.other_record_bytes_per_app + v.figure_rows_per_app * v.figure_row_bytes)

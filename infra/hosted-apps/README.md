@@ -121,7 +121,15 @@ fixed, so the roles stack can name them before they exist.
 9. Deploy `leverage-hosting-receipt-key-1` with `KeyNumber=1`,
    `KeyStatus=current`, and `leverage-hosting-receipt-key-2` with
    `KeyNumber=2`, `KeyStatus=next`. Then have the IAM administrator update
-   the roles stack with both `KeyArn` outputs in `ReceiptKeyArns`.
+   the roles stack with both `KeyArn` outputs in `ReceiptKeyArns`. Once a
+   key is made, its policy can be changed only with the break-glass role:
+   the permission guard's `KeepReceiptKeys` statement denies
+   `kms:PutKeyPolicy` on every key tagged `leverage:key-id`
+   `hosting-p256-*` to every other role, the infrastructure role
+   included, so an update of a receipt key stack that changes its key
+   policy fails under the infrastructure role. That is also why the
+   template sets `BypassPolicyLockoutSafetyCheck`
+   ([Design choices](#design-choices-the-adr-leaves-open)).
 10. Build the hosting service's zip package (`handlers.rb` at its root,
     module `Hosting::Handlers`) for arm64, upload it to an artifact bucket
     in the apps account under a key of its own, and read the router key's
@@ -887,12 +895,17 @@ The first two checks are read only, need `AWS_PROFILE` and
   groups' rules, the DNS Firewall's association, rules and fail-closed
   setting, the cluster's capacity (at most 2 ACU), Data API, roles and
   extensions, a monthly budget equal to the alarms stack's
-  `MonthlyBudget` parameter whose one notification is at all of it spent,
-  the owner's 19 spend alerts and no other, the router's and the
+  `MonthlyBudget` parameter whose one notification is at all of it spent
+  (a percentage; Budgets leaves the default `ThresholdType` out of its
+  answer), the owner's 19 spend alerts and no other, the router's and the
   control API's reserved concurrency, the control role's lack of database
-  and app rights, the site unpacker role's actions, the receipt keys'
-  spec, state, signing deny, `leverage:key-id` tag and alias, and the app
-  execution role.
+  and app rights and its one managed policy, `leverage-hosting-edge-writes`
+  (roles.yaml's `EdgeWrites`), whose ARN must be the account's own and
+  whose default version's document must equal the template's, the site
+  unpacker role's actions, the receipt keys' spec, state, signing deny,
+  `leverage:key-id` tag and alias, and the app execution role. An AWS
+  call that fails, a listing included, fails the check that reads it;
+  it is never read as an empty answer.
 - `check-receipt-signatures.sh` is the monthly receipt check of
   ADR 0030: it counts the successful `kms:Sign` calls on every receipt key
   in CloudTrail's event history over the last 30 days and the `DEPLOY#`

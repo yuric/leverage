@@ -48,8 +48,10 @@ module Hosting
     # and drops what a stopped making or drop of a database left
     # (reap_database_leftovers).
     def database_guard
-      return 0 unless awake?
+      # The clock starts before CloudWatch is asked, so a slow answer
+      # counts against the run's budget too.
       started = @deps.now
+      return 0 unless awake?
       ended = 0
       database = AppDatabase.new(@deps.database, log: @deps.log)
       GUARD_PASSES.times do |pass|
@@ -70,17 +72,36 @@ module Hosting
     # cluster is already awake (HA-12, HA-20).
     def figures
       now = @deps.now
-      day_rows = @deps.logs.query(now - (FIGURE_DAYS * 86_400), now,
+      unwritten = []
+      from = now - (FIGURE_DAYS * 86_400)
+      day_rows = @deps.logs.query(from, now,
                                   "filter ispresent(app) | stats sum(view) as views, sum(woke) as wakeups, " \
                                   "sum(error) as errors by app, datefloor(@timestamp, 1d) as day")
+      # The window's oldest UTC date is only partly in it unless the
+      # window begins at its midnight: its count would be short, so it is
+      # not written. An earlier run, the day after it, read it whole.
+      start = from.utc
+      first_whole = (start.to_date + (start == Time.utc(start.year, start.month, start.day) ? 0 : 1)).iso8601
       apps = @store.all_apps
-      known = apps.to_set { |app| app["app_id"] }
+      # Only for an app this release may work on (Store#workable_rows) that
+      # is live or reserved: a removal deletes the figures (HA-20), and
+      # the write is refused once the app is being removed (Store#put_day).
+      known = apps.select { |app| %w[live reserved].include?(app["state"]) }.to_set { |app| app["app_id"] }
+      # The days this run wrote, by app, which its summary counts as
+      # written: an eventually consistent read may not see them yet.
+      written = Hash.new { |hash, app_id| hash[app_id] = {} }
       day_rows.each do |row|
-        # Only for an app this release may work on (Store#workable_rows).
         next unless known.include?(row["app"])
-        @store.put_day(row["app"], row["day"].to_s[0, 10], { "views" => row["views"].to_i, "wake_ups" => row["wakeups"].to_i,
-                                                             "server_errors" => row["errors"].to_i })
+        day = row["day"].to_s[0, 10]
+        next if day < first_whole
+
+        counts = { "views" => row["views"].to_i, "wake_ups" => row["wakeups"].to_i, "server_errors" => row["errors"].to_i }
+        put = unless_busy(row["app"], unwritten) { @store.put_day(row["app"], day, counts) }
+        written[row["app"]][day] = counts.merge("day" => day) if put
       end
+      # An app one of whose days was not written keeps the summary it had:
+      # one as of now would leave that day out.
+      days_unwritten = unwritten.to_set
       week_rows = @deps.logs.query(now - (7 * 86_400), now,
                                    "filter ispresent(app) | stats count_distinct(visitor) as visitors, " \
                                    "max(@timestamp) as last_visit by app")
@@ -94,10 +115,12 @@ module Hosting
         next unless %w[live reserved].include?(app["state"])
         app_id = app["app_id"]
         since = (now.utc.to_date - 6).iso8601
-        last7 = @store.days(app_id).select { |item| item["day"] >= since }
+        stored = @store.days(app_id).to_h { |item| [item["day"], item] }
+        last7 = stored.merge(written.fetch(app_id, {})).values.select { |item| item["day"] >= since }
         row = weekly[app_id] || {}
-        set = {
-          "figures" => {
+        set = {}
+        unless days_unwritten.include?(app_id)
+          set["figures"] = {
             "as_of" => Time3339.format(now),
             "views_7d" => last7.sum { |item| item["views"].to_i },
             "wake_ups_7d" => last7.sum { |item| item["wake_ups"].to_i },
@@ -105,14 +128,14 @@ module Hosting
             "visitors_7d" => row["visitors"].to_i,
             "last_visit_at" => row["last_visit"] ? Time3339.format(Time.parse("#{row["last_visit"]} UTC")) : app.dig("figures", "last_visit_at")
           }
-        }
+        end
         image = app["live_digest"] && @deps.registry.image(app_id, app["live_digest"])
         set["image_size_bytes"] = image[:size_bytes] if image
         if sizes&.key?(app_id)
           set["database_size_bytes"] = sizes[app_id]
           database_limit(app, sizes[app_id], limits[app_id], sessions.fetch(app_id, 0))
         end
-        @store.update_app_figures(app_id, set)
+        unless_busy(app_id, unwritten) { @store.update_app_figures(app_id, set) } unless set.empty?
       end
       reconcile_edge
       counted = reconcile_web_places
@@ -122,6 +145,28 @@ module Hosting
       # step's check and the figures function's Errors alarm both see it
       # (infra/hosted-apps/README.md, Web app places).
       raise "the web app places' count is not initialized or not mended" unless counted
+      # A write that kept meeting another transaction fails the invocation
+      # too, after every other app and the sweep, so its alarm fires; the
+      # next hour writes it again.
+      raise "the figures of #{unwritten.uniq.join(", ")} kept meeting another write" unless unwritten.empty?
+    end
+
+    # A figures write that meets another transaction on the app (Busy) is
+    # tried again after BUSY_PAUSE seconds, doubled each time, BUSY_TRIES
+    # times in all; then it is logged and left (unwritten), and the run
+    # goes on with the other apps.
+    BUSY_TRIES = 3
+    BUSY_PAUSE = 0.2
+
+    def unless_busy(app_id, unwritten)
+      BUSY_TRIES.times do |try|
+        return yield
+      rescue Busy
+        @deps.sleeper.call(BUSY_PAUSE * (2**try)) if try < BUSY_TRIES - 1
+      end
+      @deps.log.call({ "event" => "figures_write_busy", "app_id" => app_id })
+      unwritten << app_id
+      nil
     end
 
     # A succeeded deploy whose cleanup has not finished this long after it
@@ -315,6 +360,9 @@ module Hosting
     # run: one that then takes as long as a statement may (30 seconds)
     # still ends inside the function's 55.
     REAP_BUDGET = 10
+    # And every drop has answered or been given up this many seconds into
+    # the run: each is given only what is left until then.
+    REAP_END = REAP_BUDGET + 30
 
     # What a stopped making or drop of a database left on the cluster (a
     # sealed database a dead worker's CREATE DATABASE made, or one renamed
@@ -328,6 +376,8 @@ module Hosting
       return if apps.empty?
       reaped = 0
       in_time = -> { @deps.now - started <= REAP_BUDGET }
+      # What a drop may still be given: nothing once no clean-up may begin.
+      time_left = -> { in_time.call ? REAP_END - (@deps.now - started) : 0 }
       # Each minute begins one app further on, and only a clean-up that
       # was carried out counts toward the pass's few: apps whose drop
       # keeps failing, whose lease is held, or that this release may not
@@ -335,10 +385,11 @@ module Hosting
       apps.rotate((@deps.now.to_i / 60) % apps.length).first(REAP_TRIES).each do |app_id|
         break if reaped == REAP_APPS || !in_time.call
         next unless workable?(app_id)
-        # The time is asked again before each drop: an app may have left
-        # several databases, and each drop may take as long as the first.
-        done = DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0) do |lease|
-          database.drop_leftovers!(app_id, lease: lease, go: in_time)
+        # The time is asked again before each drop, after the lease is
+        # renewed: an app may have left several databases, each drop may
+        # take as long as the first, and a renewal takes time too.
+        done = DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0, time_left: time_left) do |lease|
+          database.drop_leftovers!(app_id, lease: lease, time_left: time_left)
         end
         break unless done
         reaped += 1

@@ -4,6 +4,7 @@ require "aws-sdk-kms"
 require "aws-sdk-rdsdataservice"
 require "aws-sdk-s3"
 require "aws-sdk-secretsmanager"
+require "timeout"
 
 module Hosting
   module AwsAdapters
@@ -60,12 +61,25 @@ module Hosting
       # whole answer, so the clock is read once more when the answer is
       # there: one that came after the wait is not taken, and the statement
       # fails as still resuming.
-      def execute(sql)
-        deadline = @clock.call + @resume_wait
-        client = @client
+      #
+      # timeout: for a caller with a deadline (the minute guard's drops),
+      # the whole seconds the statement may take at most: its first
+      # request is given one of them to connect and the rest to read, and
+      # the wait for a resume ends no later. At least two. A read timeout
+      # bounds each read, not the answer, so the whole request is also
+      # bounded by that deadline on the monotonic clock: cut off when it
+      # passes, and an answer that comes after it is not taken
+      # (Timeout::Error either way).
+      def execute(sql, timeout: nil)
+        started = @clock.call
+        ends = timeout && started + timeout
+        deadline = started + (timeout ? [@resume_wait, timeout].min : @resume_wait)
+        client = timeout ? bounded_client(timeout.floor) : @client
         resuming = nil
         begin
-          response = client.execute_statement(resource_arn: @cluster_arn, secret_arn: @secret_arn, database: "postgres", sql: sql)
+          response = within(ends) do
+            client.execute_statement(resource_arn: @cluster_arn, secret_arn: @secret_arn, database: "postgres", sql: sql)
+          end
           raise resuming if resuming && @clock.call > deadline
         rescue RESUMING => e
           resuming = e
@@ -82,6 +96,23 @@ module Hosting
         Array(response.records).map do |record|
           record.map { |field| field.to_h.values.first }
         end
+      end
+
+      private
+
+      # The request, given until ends at most (nil: no bound of its own).
+      def within(ends)
+        return yield unless ends
+        left = ends - @clock.call
+        raise Timeout::Error, "the statement's time is up" unless left.positive?
+        answer = Timeout.timeout(left) { yield }
+        raise Timeout::Error, "the statement answered after its time" if @clock.call > ends
+        answer
+      end
+
+      def bounded_client(seconds)
+        raise ArgumentError, "a statement needs a second to connect and one to read" if seconds <= CONNECT_SECONDS
+        @client_for_timeout.call(CONNECT_SECONDS, seconds - CONNECT_SECONDS)
       end
     end
 

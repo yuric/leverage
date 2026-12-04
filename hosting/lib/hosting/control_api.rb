@@ -283,6 +283,8 @@ module Hosting
       raise Error.new(404, "not_found") unless grant && grant["account_id"] == account_id
       raise Error.new(409, "digest_mismatch") unless grant["image_digest"] == digest
       return started_deploy(grant["deploy_id"]) if grant["deploy_id"]
+      # A Waive revoked it before it had a deploy: nothing is to start.
+      raise Error.new(409, "grant_superseded", "the grant was waived") if grant["revoked"]
 
       app = @store.app(grant["app_id"])
       raise Error.new(409, "app_removed") if %w[removing removed].include?(app["state"])
@@ -299,6 +301,8 @@ module Hosting
                                     "image_digest" => digest, "state" => "queued", "step" => "image",
                                     "step_started_at" => now, "started_at" => now
                                   })
+      # A Waive revoked the grant after the checks above, before the binding.
+      raise Error.new(409, "grant_superseded", "the grant was waived") unless deploy
       # Another call bound the grant first: that deploy is the grant's one,
       # answered as a repeated start, whose worker is asked again while it
       # is queued (that call may have stopped before asking it).
@@ -427,6 +431,10 @@ module Hosting
         end
       end
       raise Error.new(503, "unavailable", "the app is changing", headers: { "retry-after" => BUSY_RETRY })
+    rescue Busy
+      # The Waive's snapshot, or a write, met another transaction on the
+      # same items: worth asking again.
+      raise Error.new(503, "unavailable", "another write of the app ran at once", headers: { "retry-after" => BUSY_RETRY })
     end
 
     WAIVE_TRIES = 3

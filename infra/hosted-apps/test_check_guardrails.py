@@ -38,7 +38,8 @@ while i < len(args):
 output = named.get("--output", "json")
 query = named.get("--query", "")
 key = " ".join(words[:2])
-for option in ("--stack-name", "--role-name", "--policy-name", "--function-name", "--budget-name"):
+for option in ("--stack-name", "--role-name", "--policy-name", "--function-name", "--budget-name",
+               "--policy-arn", "--version-id"):
     if option in named:
         key += " " + named[option]
 match = re.search(r"Key=='(\w+)'", query)
@@ -49,6 +50,9 @@ if key not in state:
     sys.stderr.write("stand-in aws: no answer for " + key + "\n")
     sys.exit(254)
 value = state[key]
+if isinstance(value, dict) and "__fail__" in value:
+    sys.stderr.write("stand-in aws: " + value["__fail__"] + "\n")
+    sys.exit(255)
 if output == "text":
     if value is None:
         print("None")
@@ -79,6 +83,18 @@ ALERT_BUDGETS = {
 APP_DENY = {"Version": "2012-10-17", "Statement": [
     {"Effect": "Deny", "Action": "*", "Resource": "*",
      "Condition": {"Null": {"lambda:SourceFunctionArn": "false"}}}]}
+
+EDGE_ARN = f"arn:aws:iam::{ACCOUNT}:policy/leverage-hosting-edge-writes"
+# roles.yaml's EdgeWrites document.
+EDGE_DOCUMENT = {"Version": "2012-10-17", "Statement": [
+    {"Effect": "Allow",
+     "Action": ["cloudfront-keyvaluestore:DescribeKeyValueStore", "cloudfront-keyvaluestore:PutKey",
+                "cloudfront-keyvaluestore:DeleteKey", "cloudfront-keyvaluestore:ListKeys"],
+     "Resource": f"arn:aws:cloudfront::{ACCOUNT}:key-value-store/*"}]}
+
+# A stand-in answer that makes the call fail: a non-zero exit, a message on
+# standard error, nothing on standard output.
+FAILS = {"__fail__": "An error occurred (ThrottlingException)"}
 
 HEALTHY = {
     "sts get-caller-identity": ACCOUNT,
@@ -123,7 +139,13 @@ HEALTHY = {
     "iam list-role-policies leverage-hosting": ["records"],
     "iam get-role-policy leverage-hosting records": {"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Action": ["dynamodb:GetItem"], "Resource": ["arn:aws:dynamodb:us-east-1:111111111111:table/x"]}]},
-    "iam list-attached-role-policies leverage-hosting": [],
+    # roles.yaml attaches its one managed policy, EdgeWrites, to the
+    # control role.
+    "iam list-attached-role-policies leverage-hosting": [
+        {"PolicyName": "leverage-hosting-edge-writes",
+         "PolicyArn": EDGE_ARN}],
+    f"iam get-policy {EDGE_ARN}": "v1",
+    f"iam get-policy-version {EDGE_ARN} v1": EDGE_DOCUMENT,
     "iam list-role-policies leverage-hosting-site-unpack": ["unpack"],
     "iam get-role-policy leverage-hosting-site-unpack unpack": {"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Action": ["ecr:BatchGetImage", "s3:PutObject"], "Resource": "*"}]},
@@ -217,6 +239,104 @@ class CheckGuardrailsTest(unittest.TestCase):
              "ThresholdType": "PERCENTAGE"}]})
         self.assertEqual(1, result.returncode)
         self.assertIn("FAIL  the stop budget publishes once", result.stderr)
+
+    # Budgets leaves ThresholdType out of its answer when it is the default,
+    # PERCENTAGE, as the live account answered; ABSOLUTE_VALUE still fails.
+    def test_a_stop_budget_without_a_threshold_type_is_a_percentage(self):
+        key = "budgets describe-notifications-for-budget leverage-hosting-monthly"
+        result = self.run_script({key: [{"NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN",
+                                         "Threshold": 100.0, "NotificationState": "OK"}]})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("ok    the stop budget publishes once, at all of MonthlyBudget spent", result.stdout)
+        result = self.run_script({key: [{"NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN",
+                                         "Threshold": 100.0, "ThresholdType": "ABSOLUTE_VALUE"}]})
+        self.assertEqual(1, result.returncode)
+        self.assertIn("FAIL  the stop budget publishes once", result.stderr)
+
+    # A failed listing is never an empty one: whichever call fails, the
+    # script stops without "Every guardrail holds."
+    def test_a_failed_listing_of_inline_policies_fails_the_script(self):
+        for role in ("leverage-hosting", "leverage-hosting-site-unpack", "leverage-hosting-app"):
+            with self.subTest(role=role):
+                result = self.run_script({f"iam list-role-policies {role}": FAILS})
+                self.assertNotEqual(0, result.returncode, result.stdout)
+                self.assertNotIn("Every guardrail holds.", result.stdout)
+
+    def test_a_failed_listing_of_the_exports_or_aliases_fails_the_script(self):
+        for key in ("cloudformation list-exports", "kms list-aliases"):
+            with self.subTest(key=key):
+                result = self.run_script({key: FAILS})
+                self.assertNotEqual(0, result.returncode, result.stdout)
+                self.assertNotIn("Every guardrail holds.", result.stdout)
+
+    def test_any_failed_call_fails_the_script(self):
+        for key in HEALTHY:
+            with self.subTest(key=key):
+                result = self.run_script({key: FAILS})
+                self.assertNotEqual(0, result.returncode, result.stdout)
+                self.assertNotIn("Every guardrail holds.", result.stdout)
+
+    # The control role holds the edge writes policy roles.yaml attaches to
+    # it, and no other managed policy: none, another, or one more fails.
+    def test_the_control_role_holds_only_the_edge_writes_policy(self):
+        result = self.run_script({})
+        self.assertIn("ok    control role: only the managed policy leverage-hosting-edge-writes", result.stdout)
+        key = "iam list-attached-role-policies leverage-hosting"
+        edge = HEALTHY[key][0]
+        admin = {"PolicyName": "AdministratorAccess", "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"}
+        for attached in ([], [admin], [edge, admin]):
+            result = self.run_script({key: attached})
+            self.assertEqual(1, result.returncode, attached)
+            self.assertIn("FAIL  control role: only the managed policy leverage-hosting-edge-writes", result.stderr)
+
+    # The name alone proves nothing: the attached policy must be the
+    # account's own, and its default version must be roles.yaml's document.
+    CHECK = "control role: only the managed policy leverage-hosting-edge-writes"
+
+    def test_an_edge_writes_default_version_with_an_extra_permission_fails(self):
+        document = copy.deepcopy(EDGE_DOCUMENT)
+        document["Statement"].append({"Effect": "Allow", "Action": "rds-data:ExecuteStatement", "Resource": "*"})
+        result = self.run_script({f"iam get-policy-version {EDGE_ARN} v1": document})
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn("FAIL  " + self.CHECK, result.stderr)
+
+    def test_an_edge_writes_default_version_that_differs_from_the_template_fails(self):
+        wide = copy.deepcopy(EDGE_DOCUMENT)
+        wide["Statement"][0]["Resource"] = "*"
+        result = self.run_script({f"iam get-policy {EDGE_ARN}": "v2",
+                                  f"iam get-policy-version {EDGE_ARN} v2": wide})
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn("FAIL  " + self.CHECK, result.stderr)
+
+    def test_an_edge_writes_document_with_a_condition_or_not_action_fails(self):
+        for extra in ({"Condition": {"Bool": {"x": "true"}}}, {"NotAction": "s3:*"}):
+            document = copy.deepcopy(EDGE_DOCUMENT)
+            document["Statement"][0].update(extra)
+            result = self.run_script({f"iam get-policy-version {EDGE_ARN} v1": document})
+            self.assertEqual(1, result.returncode, extra)
+            self.assertIn("FAIL  " + self.CHECK, result.stderr)
+
+    def test_a_same_named_policy_in_another_account_or_aws_managed_fails(self):
+        key = "iam list-attached-role-policies leverage-hosting"
+        for arn in ("arn:aws:iam::222222222222:policy/leverage-hosting-edge-writes",
+                    "arn:aws:iam::aws:policy/leverage-hosting-edge-writes",
+                    f"arn:aws:iam::{ACCOUNT}:policy/other-path/leverage-hosting-edge-writes"):
+            attached = [{"PolicyName": "leverage-hosting-edge-writes", "PolicyArn": arn}]
+            result = self.run_script({key: attached})
+            self.assertEqual(1, result.returncode, arn)
+            self.assertIn("FAIL  " + self.CHECK, result.stderr)
+
+    def test_the_edge_writes_document_matches_roles_yaml(self):
+        roles = (HERE / "roles.yaml").read_text()
+        for action in EDGE_DOCUMENT["Statement"][0]["Action"]:
+            self.assertIn("              - " + action + "\n", roles)
+        self.assertIn("arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:key-value-store/*", roles)
+
+    def test_the_edge_writes_policy_is_attached_to_the_control_role(self):
+        roles = (HERE / "roles.yaml").read_text()
+        self.assertIn("      ManagedPolicyName: leverage-hosting-edge-writes\n", roles)
+        self.assertIn("      Roles: [!Ref HostingRole, !Ref JobsRole, !Ref DeployRole]\n", roles)
+        self.assertIn("  HostingRole:\n    Type: AWS::IAM::Role\n    Properties:\n      RoleName: leverage-hosting\n", roles)
 
     def test_the_template_default_is_the_owners_bar(self):
         lines = (HERE / "alarms.yaml").read_text().splitlines()

@@ -556,6 +556,62 @@ class AdaptersTest < Minitest::Test
     assert_equal [[58.0, 1, 1], 58.0], [client.sent.last, now.call], "two seconds left are one"
   end
 
+  # A statement given a timeout (the minute guard's drops) has its first
+  # request bounded too, a second to connect and the rest to read, and
+  # waits for a resume no longer than the timeout.
+  def test_a_statement_given_a_timeout_ends_within_it
+    data, client, now = timed_data_api([[30, :ok]])
+    assert_raises(Seahorse::Client::NetworkingError) { data.execute("DROP DATABASE x", timeout: 12.7) }
+    assert_equal [[[0.0, 1, 11]], 11.0], [client.sent, now.call]
+
+    data, client, now = timed_data_api([[3, :ok]])
+    assert_equal [[1]], data.execute("DROP DATABASE x", timeout: 12)
+    assert_equal [[[0.0, 1, 11]], 3.0], [client.sent, now.call]
+
+    data, client, now = timed_data_api([[0, :resuming]])
+    assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { data.execute("DROP DATABASE x", timeout: 12) }
+    assert_equal [[0.0, 1, 11], [5.0, 1, 6], [10.0, 1, 1]], client.sent, "each request fits what is left of the 12 seconds"
+    assert_equal 10.0, now.call
+
+    assert_raises(ArgumentError) { data.execute("DROP DATABASE x", timeout: 1.5) }
+  end
+
+  # The timeout bounds the whole request, not each read: an answer that
+  # trickles in, every read within the read timeout, past the deadline is
+  # not taken.
+  def test_a_statement_given_a_timeout_refuses_an_answer_past_it
+    data, client, now = timed_data_api([[15, :ok, 0, :trickle]])
+    assert_raises(Timeout::Error) { data.execute("DROP DATABASE x", timeout: 12) }
+    assert_equal [[[0.0, 1, 11]], 15.0], [client.sent, now.call]
+
+    data, = timed_data_api([[11, :ok, 0, :trickle]])
+    assert_equal [[1]], data.execute("DROP DATABASE x", timeout: 12)
+  end
+
+  # A client that blocks and never answers, on the real monotonic clock:
+  # the statement is cut off at its deadline while the request is still
+  # in flight, not when the client gives up.
+  def test_a_statement_given_a_timeout_cuts_off_a_request_that_blocks
+    blocking = Object.new
+    blocking.define_singleton_method(:execute_statement) { |**| sleep 20 }
+    data = Hosting::AwsAdapters::DataApi.new(client: blocking, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
+                                             client_for_timeout: ->(*) { blocking })
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_raises(Timeout::Error) { data.execute("DROP DATABASE x", timeout: 2) }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  end
+
+  # A single write that meets a transaction on its item is Busy, as a
+  # cancelled transaction is, so a caller can try it again.
+  def test_a_single_write_meeting_a_transaction_is_busy
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:update_item, "TransactionConflictException")
+    client.stub_responses(:put_item, "TransactionConflictException")
+    dynamo = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { records: "records" })
+    assert_raises(Hosting::Busy) { dynamo.update(:records, { "pk" => "APP#a", "sk" => "APP" }, set: { "x" => 1 }) }
+    assert_raises(Hosting::Busy) { dynamo.put(:records, { "pk" => "APP#a", "sk" => "APP" }) }
+  end
+
   # A networking error of the first request, which has the default
   # client's own timeouts, is the caller's as before.
   def test_a_networking_error_of_the_first_request_is_raised_as_it_is

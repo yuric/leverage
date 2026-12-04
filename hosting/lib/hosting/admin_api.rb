@@ -104,7 +104,11 @@ module Hosting
     def list_apps(account_id)
       account = @store.account(account_id)
       held = account["admin_hold"] == true
-      apps = @store.apps_for_account(account_id).reject { |app| app["state"] == "removed" && !flagged?(app) }.map do |app|
+      # The index, read eventually consistent, only says which apps: each
+      # is read again from the table, so one just removed is shown as it
+      # now is, with no visitor figures, or not at all (HA-20).
+      current = @store.apps_for_account(account_id).filter_map { |app| @store.app(app["app_id"]) }
+      apps = current.reject { |app| app["state"] == "removed" && !flagged?(app) }.map do |app|
         figures = app["figures"] || {}
         {
           "app_id" => app["app_id"], "name" => app["name"], "address" => @deps.config.address(app["name"]),
@@ -183,7 +187,9 @@ module Hosting
     def read_app(app_id)
       app = app!(app_id, flagged_removed: true)
       figures = app["figures"] || {}
-      days = @store.days(app_id).to_h { |item| [item["day"], item] }
+      # A removed app's days went with it (HA-20); an eventually
+      # consistent read may still return some, so none is read.
+      days = app["state"] == "removed" ? {} : @store.days(app_id).to_h { |item| [item["day"], item] }
       today = @deps.now.utc.to_date
       per_day = (0..13).map { |back| (today - 13 + back).iso8601 }.map { |day| { "date" => day, "views" => days.dig(day, "views").to_i } }
       Http.json(200, {

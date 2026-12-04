@@ -5,10 +5,20 @@ set -euo pipefail
 : "${AWS_PROFILE:?Set the authorized AWS CLI profile}"
 : "${APPS_ACCOUNT_ID:?Set APPS_ACCOUNT_ID to the apps account ID}"
 aws_cmd=(aws --profile "$AWS_PROFILE" --region us-east-1 --output json)
-[[ "$("${aws_cmd[@]}" sts get-caller-identity --query Account --output text)" == "$APPS_ACCOUNT_ID" ]]
+# A failed call is never an empty answer. A plain `var=$(aws ...)` stops the
+# script (set -e); a `$(aws ...)` inside an argument, a function run in a
+# `$(...)` or a process substitution does not, so every such call is either
+# captured first by a plain assignment or caught by `check`, which fails on
+# an empty answer, and by the explicit `|| return 1` in role_documents.
+caller=$("${aws_cmd[@]}" sts get-caller-identity --query Account --output text)
+[[ "$caller" == "$APPS_ACCOUNT_ID" ]] || { printf 'FAIL  the profile is not the apps account\n' >&2; exit 1; }
 
 # check <label> <jq filter> <json>: print the label, fail unless the filter holds.
 check() {
+  if [[ -z "$3" ]]; then
+    printf 'FAIL  %s (the call it reads failed or answered nothing)\n' "$1" >&2
+    exit 1
+  fi
   if jq -e "$2" <<<"$3" >/dev/null; then
     printf 'ok    %s\n' "$1"
   else
@@ -97,10 +107,11 @@ check "the monthly cost budget is the alarms stack's MonthlyBudget, $monthly_bud
        and .BudgetLimit.Unit == \"USD\" and (.BudgetLimit.Amount | tonumber) == $monthly_budget)" \
   "$("${aws_cmd[@]}" budgets describe-budgets --account-id "$APPS_ACCOUNT_ID" --query 'Budgets')"
 # "Stop new apps only" (HA-13): the stop budget publishes to the stop topic
-# once, at all of MonthlyBudget spent.
+# once, at all of MonthlyBudget spent. Budgets leaves ThresholdType out of
+# its answer when it is the default, PERCENTAGE.
 check 'the stop budget publishes once, at all of MonthlyBudget spent' \
   'length == 1 and (.[0] | .NotificationType == "ACTUAL" and .ComparisonOperator == "GREATER_THAN"
-     and .ThresholdType == "PERCENTAGE" and .Threshold == 100)' \
+     and (.ThresholdType // "PERCENTAGE") == "PERCENTAGE" and .Threshold == 100)' \
   "$("${aws_cmd[@]}" budgets describe-notifications-for-budget --account-id "$APPS_ACCOUNT_ID" \
      --budget-name leverage-hosting-monthly --query Notifications)"
 # The owner's alerts (HA-21): $100, then every $40 through $780, then $800,
@@ -123,24 +134,47 @@ for function in leverage-hosting-router leverage-hosting-control; do
 done
 
 # role_documents <role>: every inline policy document of the role, as one array.
+# It runs inside $(...), where set -e is off: a failed call returns 1 with
+# no output, and the caller's check stops on that empty answer.
 role_documents() {
-  local documents='[]' name document
+  local documents='[]' names name document
+  names=$("${aws_cmd[@]}" iam list-role-policies --role-name "$1" --query 'PolicyNames[]' --output text) || return 1
+  names=$(tr '\t' '\n' <<<"$names")
   while read -r name; do
     [[ -n "$name" ]] || continue
-    document=$("${aws_cmd[@]}" iam get-role-policy --role-name "$1" --policy-name "$name" --query PolicyDocument)
-    documents=$(jq -c --argjson d "$document" '. + [$d]' <<<"$documents")
-  done < <("${aws_cmd[@]}" iam list-role-policies --role-name "$1" --query 'PolicyNames[]' --output text | tr '\t' '\n')
+    document=$("${aws_cmd[@]}" iam get-role-policy --role-name "$1" --policy-name "$name" --query PolicyDocument) || return 1
+    documents=$(jq -c --argjson d "$document" '. + [$d]' <<<"$documents") || return 1
+  done <<<"$names"
   printf '%s\n' "$documents"
 }
 # The allowed actions and resources of a role's documents, flattened.
 allowed='[.[].Statement[] | select(.Effect == "Allow")
           | {a: (.Action | if type == "array" then . else [.] end), r: (.Resource | if type == "array" then . else [.] end)}]'
+# roles.yaml attaches one managed policy to it, the edge writes (EdgeWrites).
+# The name alone proves nothing: the attachment must be the account's own
+# policy, and its default version must be exactly the template's document.
+edge_arn="arn:aws:iam::$APPS_ACCOUNT_ID:policy/leverage-hosting-edge-writes"
+edge_version=$("${aws_cmd[@]}" iam get-policy --policy-arn "$edge_arn" --query Policy.DefaultVersionId --output text)
+edge_document=$("${aws_cmd[@]}" iam get-policy-version --policy-arn "$edge_arn" --version-id "$edge_version" \
+  --query PolicyVersion.Document)
+check 'control role: only the managed policy leverage-hosting-edge-writes' \
+  "(.attached | length == 1 and .[0].PolicyArn == \"$edge_arn\")
+   and (.document.Statement | if type == \"array\" then . else [.] end) as \$s
+   | (\$s | length) > 0
+   and all(\$s[]; ((keys - [\"Sid\"]) | sort) == [\"Action\", \"Effect\", \"Resource\"]
+        and .Effect == \"Allow\"
+        and ([.Resource | if type == \"array\" then .[] else . end] == [\"arn:aws:cloudfront::$APPS_ACCOUNT_ID:key-value-store/*\"]))
+   and ([\$s[].Action | if type == \"array\" then .[] else . end] | unique | sort)
+       == [\"cloudfront-keyvaluestore:DeleteKey\", \"cloudfront-keyvaluestore:DescribeKeyValueStore\",
+           \"cloudfront-keyvaluestore:ListKeys\", \"cloudfront-keyvaluestore:PutKey\"]" \
+  "$(jq -n \
+    --argjson attached "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name leverage-hosting --query AttachedPolicies)" \
+    --argjson document "$edge_document" '{attached: $attached, document: $document}')"
+control_documents=$(role_documents leverage-hosting)
 check 'control role: no Data API, no database secret, no invoke on app functions' \
   "$allowed | all(.[]; (.a | any(startswith(\"rds-data:\") or . == \"*\") | not)
      and (.r | any(test(\"db-admin|function:app-\")) | not))" \
-  "$(role_documents leverage-hosting)"
-check 'control role: no managed policies' 'length == 0' \
-  "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name leverage-hosting --query AttachedPolicies)"
+  "$(jq -c --argjson d "$edge_document" '. + [$d]' <<<"$control_documents")"
 check 'site unpacker role: only ECR reads and site writes' \
   "$allowed | all(.[]; .a | all(. == \"ecr:BatchGetImage\" or . == \"ecr:GetDownloadUrlForLayer\" or . == \"s3:PutObject\"
      or . == \"logs:CreateLogStream\" or . == \"logs:PutLogEvents\"))" \
@@ -152,6 +186,7 @@ receipt_keys=$("${aws_cmd[@]}" cloudformation list-exports --query Exports |
           | {number: (.Name | capture("(?<n>[0-9]+)").n), arn: .Value}]')
 check 'at least one receipt key export' 'length >= 1' "$receipt_keys"
 aliases=$("${aws_cmd[@]}" kms list-aliases --query "Aliases[?starts_with(AliasName, 'alias/leverage-hosting-receipt-')]")
+receipt_lines=$(jq -r '.[] | "\(.number) \(.arn)"' <<<"$receipt_keys")
 while read -r number key_arn; do
   check "receipt key $number: P-256, sign and verify, enabled" \
     '.KeySpec == "ECC_NIST_P256" and .KeyUsage == "SIGN_VERIFY" and .KeyState == "Enabled"' \
@@ -167,16 +202,12 @@ while read -r number key_arn; do
   check "receipt key $number: alias/leverage-hosting-receipt-$number names it" \
     "any(.[]; .AliasName == \"alias/leverage-hosting-receipt-$number\" and .TargetKeyId as \$t | \"$key_arn\" | endswith(\"/\" + \$t))" \
     "$aliases"
-done < <(jq -r '.[] | "\(.number) \(.arn)"' <<<"$receipt_keys")
+done <<<"$receipt_lines"
 
 # The app execution role.
 check 'app role: no managed policies' 'length == 0' \
   "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name leverage-hosting-app --query AttachedPolicies)"
-documents='[]'
-while read -r name; do
-  document=$("${aws_cmd[@]}" iam get-role-policy --role-name leverage-hosting-app --policy-name "$name" --query PolicyDocument)
-  documents=$(jq -c --argjson d "$document" '. + [$d]' <<<"$documents")
-done < <("${aws_cmd[@]}" iam list-role-policies --role-name leverage-hosting-app --query 'PolicyNames[]' --output text | tr '\t' '\n')
+documents=$(role_documents leverage-hosting-app)
 check 'app role: no logs permission' \
   '[.[].Statement[] | select(.Effect == "Allow") | .Action | if type == "array" then .[] else . end
     | select(startswith("logs:") or . == "*" or startswith("*"))] | length == 0' "$documents"

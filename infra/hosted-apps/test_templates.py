@@ -657,9 +657,26 @@ class ReceiptKeyTest(unittest.TestCase):
         self.assertRegex(self.KEY, r"Sid: AccountAdministers\n\s+Effect: Allow\n\s+Principal: \{AWS: !Sub "
                                    r"'arn:\$\{AWS::Partition\}:iam::\$\{AWS::AccountId\}:root'\}\n\s+Action: 'kms:\*'")
 
+    # The whole statement, so that a change of its effect, resource, tag
+    # condition or exempt role fails here too, not only one of its actions.
+    KEEP_RECEIPT_KEYS = (
+        "          - Sid: KeepReceiptKeys\n"
+        "            Effect: Deny\n"
+        "            Action: [kms:DisableKey, kms:ScheduleKeyDeletion, kms:PutKeyPolicy]\n"
+        "            Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:key/*'\n"
+        "            Condition:\n"
+        "              StringLike: {'aws:ResourceTag/leverage:key-id': 'hosting-p256-*'}\n"
+        "              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}\n"
+    )
+
     def test_the_guard_denies_the_policy_change_the_check_tries(self):
-        self.assertIn("Action: [kms:DisableKey, kms:ScheduleKeyDeletion, kms:PutKeyPolicy]",
-                      (HERE / "organization.yaml").read_text())
+        organization = (HERE / "organization.yaml").read_text()
+        start = organization.index("          - Sid: KeepReceiptKeys\n")
+        end = organization.index("          - Sid:", start + 1)
+        self.assertEqual(self.KEEP_RECEIPT_KEYS, organization[start:end])
+        [block] = [b for b in resources_of_type(organization, "AWS::Organizations::Policy")
+                   if "Name: leverage-apps-permission-guard" in "\n".join(b)]
+        self.assertIn(self.KEEP_RECEIPT_KEYS, "\n".join(block) + "\n", "the statement is the permission guard's")
 
 
 class BudgetStopTest(unittest.TestCase):
@@ -775,6 +792,8 @@ class FailureAlarmsTest(unittest.TestCase):
                                   "keeps it live and deletes nothing (hosting-api.md, Remove a task's app)",
         "sweep_failed": "re-raised at the end of the hourly sweep (jobs.rb, sweep), so the figures function's Errors "
                         "alarm counts it",
+        "figures_write_busy": "the figures run raises after every other app and the sweep (jobs.rb, figures), so the "
+                              "figures function's Errors alarm counts it",
         "database_close_step_failed": "the best-effort steps of closing a full database, not counted on (HA-12); "
                                       "the required steps raise into database_close_failed",
         "deploy_removal_unfinished": "re-raised out of the deploy worker (deployer.rb, finish_removal!), so the "
@@ -2203,7 +2222,8 @@ class DynamoPermissionsTest(unittest.TestCase):
     WRITE_ALL = {"put:": "dynamodb:PutItem", "update:": "dynamodb:UpdateItem", "check:": "dynamodb:ConditionCheckItem"}
     # The Remover methods the control API calls (control_api.rb, remove),
     # and theirs.
-    CONTROL_REMOVER = ["start", "restart_due?", "remove_deploy", "revoke!", "start_deploy_removal"]
+    CONTROL_REMOVER = ["start", "restart_due?", "remove_deploy", "decide_waive", "keeps_answering?", "fail_unfinished!",
+                       "start_deploy_removal"]
 
     # Readers of the store that make no call.
     READERS = {"kv", "edge"}

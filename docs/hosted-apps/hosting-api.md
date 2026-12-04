@@ -359,7 +359,9 @@ timeout).
 
 Refusals, besides the session's: `404 not_found` for a grant of another
 account or none; `409 grant_expired` after the grant's `expires_at`; `409
-grant_superseded`; `409 digest_mismatch`; `403 budget_reached` while the
+grant_superseded`, also for a grant a Waive revoked before it had a
+deploy, whenever the Waive came: the deploy is bound to the grant only
+while the grant is not revoked; `409 digest_mismatch`; `403 budget_reached` while the
 budget's stop holds, even for a grant issued before it; `409
 image_not_found` when the app's repository has no image with the grant's
 digest; `409 app_removed`. A grant that already has its deploy returns it
@@ -736,7 +738,22 @@ Request:
   version before it cannot be
   put back (a later cleanup deleted it, or the deploy's record does not
   name it), nothing goes and the answer is `200 done` with the app
-  `live`. A Waive first revokes the grant and fails a deploy that has not
+  `live`. That choice reads the grant, its deploy and the app together,
+  as of one moment: an app found `removing` or `removed` there is
+  answered with the app's removal; a Waive whose removal has already
+  begun is answered with its removal as recorded instead, and one that
+  revoked its grant and stopped before it recorded its removal is
+  started again, and answered `202 running`. The revocation is written
+  only while the grant, the deploy's `previous_retired` and the app's
+  state and live deploy are still as that read found them; refused, the
+  Waive reads and chooses again, three times in all. So two Waives of
+  one deploy never answer one `done` with the deploy kept and the other
+  remove it. A grant read with no deploy is revoked only while it still
+  has none; one that took a deploy since is chosen for as above. A read
+  that meets another write of them, or a choice still refused after the
+  third time, is answered `503 unavailable` with `Retry-After`, changing
+  nothing.
+  A Waive first revokes the grant and fails a deploy that has not
   ended, so a deploy still queued or running never switches or gets a
   receipt afterwards; the record of a site unpack is written only while the
   deploy has not ended and its grant is not revoked, so no unpack begins
@@ -839,7 +856,18 @@ making or drop left.
   guard, which lists them on the cluster, takes the lease of up to five
   apps a pass without waiting and logs `database_leftovers_dropped`.
   The guard ends long statements first and begins no drop later than
-  10 seconds into its run, asking the time before each one. The fence
+  10 seconds into its run, asking the time before each one both before
+  and after it renews the lease, so no lease is renewed for a drop that
+  can no longer begin. Its run's clock starts before it asks CloudWatch
+  whether the cluster is awake. It gives each drop only what is left
+  until 40 seconds into its run, as a deadline on the whole request: a
+  statement still unanswered then is cut off, and an answer that comes
+  after it is not taken. Taking the lease is held to the same time: no
+  lease is taken with too little left, the statements that raise the
+  database's fence, and the catalog read when making its table fails,
+  are given only what is left, and the time is asked again before the
+  first renewal. So are the catalog reads of the clean-up, none begun
+  with too little left. The fence
   table is shared: a holder whose making of it fails goes on when the
   table is there.
 - A holder writes, under the lease and before it sends `CREATE
@@ -879,7 +907,11 @@ making or drop left.
   keeps everything when a deploy switched first (reason
   `has_been_live`), drops when only a newer grant without a database
   arrived, and otherwise stays `running` for its next run, never `done`
-  with a database kept for nobody. The mark goes with the
+  with a database kept for nobody. A database or login kept for a newer
+  grant is kept only while that grant is still the app's newest and not
+  revoked: the removal's last write checks both, and when it is refused
+  for that the Waive settles the database again, up to three times, and
+  otherwise stays `running`. The mark goes with the
   removal's last write, or at the next deploy's `database` step.
 - The last Waive takes the whole app when the app is its alone (Remove
   app, above): no other grant is the app's newest or made or owns
@@ -974,7 +1006,10 @@ Response `200 OK` (FR-092, AD-4):
 ```
 
 Apps `removed` are left out, except one an admin made private and has not
-yet allowed, which still holds the account. An account the hosting
+yet allowed, which still holds the account. The account's index gives the
+apps; each is read again from its record before it is listed, so an app
+just removed is shown as it now is, with no visitor figures, or left out.
+An account the hosting
 service has never seen answers `200` with `account_state` `active` and no
 apps. `awake` is true when the app's last visit was in the 15 minutes
 before the last hourly fold of its figures.
@@ -1071,7 +1106,27 @@ Unknown `app_id`: `404 not_found`. A `removed` app answers `404` too: its
 figures went with it (HA-20). The one exception is a `removed` app that
 an admin made private and has not yet allowed: it still holds its account
 ([Allow Share again](#allow-share-again)), so it is read, with no figures,
-until it is allowed.
+until it is allowed. Its daily rows are not read, so `views_all_time`
+and every `views_per_day` are 0 even while an eventually consistent
+read could still return a deleted row. The removal's last write clears
+the app's 7-day summary, and the hourly figures write a summary or a
+daily row only
+while the app is `live` or `reserved`, so a fold that read the app
+before its removal began writes nothing back. The removal deletes the
+app's daily rows from a strongly consistent read, which sees a row
+written just before the app was marked `removing`. A figures write that
+meets another write of the app is tried again three times, with a
+pause that doubles from 0.2 seconds; one still refused is logged
+(`figures_write_busy`), the fold goes on with the other apps and the
+hourly sweep, and the run then fails, so its alarm fires, and the next
+hour writes it again. An app one of whose daily rows was not written
+keeps the summary it had, with its `as_of`, rather than one as of now
+without that day. A summary counts the daily rows its own run wrote,
+which an eventually consistent read may not return yet. Each hourly
+fold reads the last 48 hours of router lines by UTC date, and writes no
+row for the oldest date unless the 48 hours begin at its midnight: that
+date is only partly in the window, and the folds of the day after it
+read it whole, so its count is never cut short.
 
 ### Find an app by host
 
@@ -1508,7 +1563,7 @@ ending in `/`.
 | 409 | `binding_mismatch` | The task's app is bound to another `action_id` |
 | 409 | `stack_changed` | The manifest's stack differs from the app's |
 | 409 | `grant_expired` | The grant's `expires_at` has passed |
-| 409 | `grant_superseded` | A newer grant for the app was issued |
+| 409 | `grant_superseded` | A newer grant for the app was issued, or a Waive revoked the grant before its deploy |
 | 409 | `digest_mismatch` | The digest differs from the grant's |
 | 409 | `image_not_found` | The app's repository has no image with the grant's digest |
 | 409 | `app_not_live` | Share on an app not `live` |
