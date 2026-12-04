@@ -243,8 +243,8 @@ struct RequestLoopTests {
         #expect(results(rig.api).count == 1)
     }
 
-    @Test("a result still unsent when the helper stops is handed back")
-    func unsentIsHandedBack() async throws {
+    @Test("a finished Add with a lost reply is kept on shutdown")
+    func lostAddReplyOnShutdown() async throws {
         let rig = try HelperRig()
         let request = helperRequest(.runAddChecks, credential: UUID())
         let queue = Queue([.success(request)])
@@ -262,7 +262,7 @@ struct RequestLoopTests {
         #expect(back.all.isEmpty, "it is still being sent")
         running.cancel()
         _ = await running.value
-        #expect(back.all == [request.id])
+        #expect(back.all.isEmpty)
     }
 
     @Test("a result that came once the helper was stopping is handed back, and never sent")
@@ -494,6 +494,18 @@ struct RequestLoopTests {
         running.cancel()
         _ = await running.value
         return (sends.value, back.value, Set(rig.calls(.reportRequestResult).compactMap(\.key)).count)
+    }
+
+    @Test("an expired helper token cannot settle an earlier Add report whose reply was lost")
+    func expiredAfterLostAddReply() async throws {
+        let ended = try await changeSends(.network, times: 1, then: .unauthenticated, kind: .runAddChecks)
+        #expect(ended.sends == 2 && ended.back == 0 && ended.keys == 1)
+    }
+
+    @Test("an explicit workspace-lock refusal followed by a final refusal still rolls back the Add")
+    func refusedAfterTemporaryRefusal() async throws {
+        let ended = try await changeSends(.lockedRefusal, times: 1, then: .invalidState, kind: .runAddChecks)
+        #expect(ended.sends == 2 && ended.back == 1 && ended.keys == 1)
     }
 
     @Test("an exhausted workspace-lock window keeps the result until polling succeeds")
