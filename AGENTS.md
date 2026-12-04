@@ -162,17 +162,19 @@ local folder, after review it builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
 service and records a signed receipt; the task page's Live app card shows
 the app, Share and Remove app. Everything is tested against stand-ins,
-and the hosting service has not run on AWS
+and no app has run on the deployed hosting service
 ([docs/hosted-apps/PRD.md](docs/hosted-apps/PRD.md)). The spike ran in the
 apps member account
 ([its status](docs/IMPLEMENTATION.md#hosted-apps-what-waits-for-the-owner)).
 The twelve gates set before the first Hosted apps deploy are closed, except
 what only the spike can prove
 ([docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)).
-Deploys need the hosting origin compiled into public Mac builds and the
-receipt public keys in the API's `LEVERAGE_HOSTING_KEYS`, both set when
-the hosting service is deployed; until then no deploy can succeed, the
-server refuses to add one and warns at startup ([Deployment](docs/DEPLOY.md#hosted-apps)).
+The hosting service was deployed on 4 December 2026, and public Mac
+builds compile in its control origin. Its verification deployment (step 12
+of its runbook) has not been made and no customer app has been deployed.
+The receipt public keys are not yet in any build: the API reads them only
+from `LEVERAGE_HOSTING_KEYS`, so until they are set the server refuses to
+add a deploy and warns at startup ([Deployment](docs/DEPLOY.md#hosted-apps)).
 The Rules tab's Analytics section shows throughput, where task time goes,
 waiting, time per criterion, reviews, rule checks, interruptions, spend,
 figures by agent, outward actions and work in progress for a chosen period
@@ -240,11 +242,12 @@ research, and the following code and checks.
   its Minitest tests on in-memory fakes and stubbed AWS clients (run by
   `hosting/compose.test.yaml`, and by CI). Its HTTP interface is
   [docs/hosted-apps/hosting-api.md](docs/hosted-apps/hosting-api.md). It
-  has never run on AWS;
+  was deployed to AWS on 4 December 2026; no verification deployment or
+  customer app has run on it;
 - `infra/hosted-apps/`: the CloudFormation templates, operator checks and
   the spike's checklist for [Hosted apps](infra/hosted-apps/README.md),
   checked with cfn-lint and, in CI, by `test_templates.py` and
-  `test_check_guardrails.py`, and not yet deployed.
+  `test_check_guardrails.py`; the service stack is deployed.
 - `api/contract/`: the contract every part is built against (the fixed
   lists, event payloads, state and step tables, hooks, jobs, roles, timers,
   Needs you, the provider and harness descriptors, the interface schema and
@@ -276,6 +279,8 @@ research, and the following code and checks.
   as `prompt_frame_sha256`, and a run made with another frame is stale and
   counts as not meeting the bar until rerun (`EvalFrameTests`,
   `scripts/check_evals.py`, `scripts/eval_rule.sh`);
+- `scripts/runtime-prototype/builder/`: a signed, offline static-site builder
+  rehearsal with a separate local approval and registry check;
 - `compose.yaml` (the API, the sweep, the daily backup and PostgreSQL in
   Docker containers on the owner's Mac, the one environment in
   [docs/DEPLOY.md](docs/DEPLOY.md)), `compose.test.yaml` (lets Docker pick
@@ -319,7 +324,8 @@ research, and the following code and checks.
   `eval_rule.sh` (both suites, scored by `eval_score.py`),
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
 - `.github/workflows/private-workspace.yml` compiles the private guest app
-  and runs its runtime composition tests when the Mac or rehearsal sources change;
+  and tests its runtime composition and retained checkpoint when the Mac or
+  rehearsal sources change;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
   migrations-from-zero check, the import check, the home folder check, the image secret
   check, the reply-file check, the capture self-test, the complete-run check of each

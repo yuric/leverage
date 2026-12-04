@@ -171,29 +171,34 @@ public struct HelperCheckResult: Codable, Equatable, Sendable {
 
 /// `HelperRequestResult`: how a request ended; what the helper reports
 /// through `report_request_result`. `plan` and `accountEmail` go to the
-/// credential's row only (IN-25).
+/// credential's row only (IN-25). `appFound`, for a finished remove_app
+/// only: whether the hosting service had an app of the task to take down
+/// (FR-180); sent only when known.
 public struct HelperRequestResult: Codable, Equatable, Sendable {
     public let outcome: HelperRequestOutcome
     public let checks: [HelperCheckResult]
     public let toolVersion: String?
     public let plan: String?
     public let accountEmail: String?
+    public let appFound: Bool?
 
     public init(
         outcome: HelperRequestOutcome, checks: [HelperCheckResult], toolVersion: String?, plan: String? = nil,
-        accountEmail: String? = nil
+        accountEmail: String? = nil, appFound: Bool? = nil
     ) {
         self.outcome = outcome
         self.checks = checks
         self.toolVersion = toolVersion
         self.plan = plan
         self.accountEmail = accountEmail
+        self.appFound = appFound
     }
 
     enum CodingKeys: String, CodingKey {
         case outcome, checks, plan
         case toolVersion = "tool_version"
         case accountEmail = "account_email"
+        case appFound = "app_found"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -203,6 +208,7 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
         try container.encode(toolVersion, forKey: .toolVersion)
         try container.encode(plan, forKey: .plan)
         try container.encode(accountEmail, forKey: .accountEmail)
+        try container.encodeIfPresent(appFound, forKey: .appFound)
     }
 }
 

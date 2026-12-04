@@ -406,7 +406,9 @@ struct HostedDeployTests {
         let (_, digest) = try await hosted.snapshotAndBuild()
         #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
         let request = hosted.request(.removeApp, scope: .app)
-        #expect(await hosted.hosted.handle(request)?.outcome == .finished, "Remove app answers a result")
+        let result = await hosted.hosted.handle(request)
+        #expect(result?.outcome == .finished, "Remove app answers a result")
+        #expect(result?.appFound == true, "the hosting service had the app: it was bound (FR-180)")
         let removals = hosted.service.requests.filter { $0.path.hasSuffix("/app/remove") }
         #expect(removals.count == 2)
         #expect(removals.first?.body?["grant_id"] == .null)
@@ -424,6 +426,94 @@ struct HostedDeployTests {
         #expect(await hosted.hosted.perform(hosted.request(.removeApp, scope: .deploy, grantID: grant)))
         let removal = try #require(hosted.service.requests.first { $0.path.hasSuffix("/app/remove") })
         #expect(removal.body?["grant_id"] == .string(grant))
+    }
+
+    /// A live app, and the server refusing every progress report of the
+    /// requests in `ended`, as it does for one the timer ended.
+    func liveApp(ended: Locked<Set<UUID>>) async throws -> HostedRig {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        hosted.rig.api.script {
+            $0.reportHostedProgress = { id, _, key in
+                ended.value.contains(id)
+                    ? .refused(Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value,
+                               command: .reportRequestProgress)
+                    : .completed(.object([:]), key: key.value, command: .reportRequestProgress)
+            }
+        }
+        return hosted
+    }
+
+    @Test("a Share on the server has ended never reaches the hosting service, before or after a Make private (FR-187)")
+    func endedShareIsNotMade() async throws {
+        let ended = Locked<Set<UUID>>([])
+        let hosted = try await liveApp(ended: ended)
+        let shareOn = hosted.request(.setShare, shared: true)
+        _ = ended.update { $0.insert(shareOn.id) }
+        // The ended Share on is worked before the Make private.
+        #expect(await hosted.hosted.handle(shareOn)?.outcome == .failed, "its end is still reported")
+        #expect(hosted.service.shareCalls.isEmpty)
+        #expect(await hosted.hosted.handle(hosted.request(.setShare, shared: false))?.outcome == .finished)
+        // And once more after it: the app stays private.
+        #expect(await hosted.hosted.handle(shareOn)?.outcome == .failed)
+        #expect(hosted.service.shareCalls == [false])
+        #expect(hosted.service.app(task: hosted.task)?.shared == false)
+    }
+
+    @Test("a Share is not made when the server cannot be asked whether it is still wanted")
+    func shareNeedsTheServersWord() async throws {
+        let hosted = try await liveApp(ended: Locked<Set<UUID>>([]))
+        hosted.rig.api.script { $0.reportHostedProgress = { _, _, _ in throw URLError(.notConnectedToInternet) } }
+        #expect(!(await hosted.hosted.perform(hosted.request(.setShare, shared: true))))
+        #expect(hosted.service.shareCalls.isEmpty)
+    }
+
+    @Test("a removal the server has ended, or cannot be asked about, never reaches the hosting service (FR-187)")
+    func endedRemovalIsNotMade() async throws {
+        let ended = Locked<Set<UUID>>([])
+        let hosted = try await liveApp(ended: ended)
+        let removal = hosted.request(.removeApp, scope: .app)
+        _ = ended.update { $0.insert(removal.id) }
+        #expect(await hosted.hosted.handle(removal)?.outcome == .failed, "its end is still reported")
+        #expect(hosted.service.removalCalls == 0)
+        #expect(hosted.service.app(task: hosted.task)?.state == .live)
+        hosted.rig.api.script { $0.reportHostedProgress = { _, _, _ in throw URLError(.notConnectedToInternet) } }
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))?.outcome == .failed)
+        #expect(hosted.service.removalCalls == 0, "no answer is not the server's word")
+        #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder), "and nothing of the task is cleaned up")
+    }
+
+    @Test("a Share waits for the task's turn, and asks the server only then")
+    func shareTakesItsTurn() async throws {
+        let ended = Locked<Set<UUID>>([])
+        let hosted = try await liveApp(ended: ended)
+        let shareOn = hosted.request(.setShare, shared: true)
+        await hosted.hosted.tasks.begin(hosted.task)
+        let working = Task { await hosted.hosted.setShare(shareOn) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(hosted.service.shareCalls.isEmpty, "another request of the task has the turn")
+        // The timer ends it while it waits: it is asked for at its turn, and not made.
+        _ = ended.update { $0.insert(shareOn.id) }
+        await hosted.hosted.tasks.end(hosted.task)
+        #expect(!(await working.value))
+        #expect(hosted.service.shareCalls.isEmpty)
+        // The turn is given back.
+        #expect(await hosted.hosted.perform(hosted.request(.setShare, shared: false)))
+    }
+
+    @Test("a Share the hosting service's own read does not show is reported failed (FR-187)")
+    func shareIsReadBack() async throws {
+        let hosted = try await liveApp(ended: Locked<Set<UUID>>([]))
+        #expect(await hosted.hosted.perform(hosted.request(.setShare, shared: true)))
+        // Make private is answered, and the app is still shared.
+        hosted.service.dropShares()
+        #expect(await hosted.hosted.handle(hosted.request(.setShare, shared: false))?.outcome == .failed)
+        #expect(hosted.service.app(task: hosted.task)?.shared == true)
+        hosted.service.dropShares(false)
+        // Nor is it reported made when the app cannot be read afterwards.
+        hosted.service.refuseAppReads(status: 503, code: "unavailable")
+        #expect(await hosted.hosted.handle(hosted.request(.setShare, shared: false))?.outcome == .failed)
     }
 
     @Test("a start refused on_hold gives the request back: nothing pushed, stopped or reported failed")

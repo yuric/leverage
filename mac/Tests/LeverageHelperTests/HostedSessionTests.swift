@@ -115,5 +115,8 @@ struct HostedSessionTests {
     func publicOrigin() {
         #expect(HostedEndpoints.publicHostingOrigin.scheme == "https")
         #expect(HostedEndpoints.publicHostingOrigin.path.isEmpty)
+        // The deployed service's ControlUrl, not the placeholder that never resolved.
+        #expect(HostedEndpoints.publicHostingOrigin.host()?.hasSuffix(".invalid") == false)
+        #expect(HostedEndpoints.publicHostingOrigin.host()?.hasSuffix(".lambda-url.us-east-1.on.aws") == true)
     }
 }

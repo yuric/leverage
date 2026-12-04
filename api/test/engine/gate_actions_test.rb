@@ -77,6 +77,11 @@ class GateActionsTest < ActiveSupport::TestCase
     assert_equal "stopped", deploy.reload.state
     check = ::RuleCheck.find_by!(task_id: task.id, rule_id: failed.fetch(:id))
 
+    # The override requests the deploy again and the gates in force run.
+    # The stand-in keeps no stored results, so it is given none in force
+    # here; DeployOverrideGatesTest runs the rules engine on the overridden
+    # gate and on one enabled while the deploy was stopped.
+    G.implementation = G::StandIn.new(rules: [])
     assert_equal :completed, override(check).outcome
     assert_equal "requested", deploy.reload.state
     assert_nil Hold.find_by(task_id: task.id, reason: "action_stopped", closed_at: nil)
@@ -84,8 +89,9 @@ class GateActionsTest < ActiveSupport::TestCase
     assert_equal deploy.id, hold.action_id
     assert_empty Job.where(task_id: task.id, kind: "approval"), "the orchestrator never approves a deploy"
     item = InboxItem.find_by!(hold_id: hold.id)
-    approve = owner_request("approve_action", { "id" => deploy.id })
-    assert_equal "invalid_state", approve.refusal&.code, "an approval that names no digest is refused"
+    approve = owner_request("approve_action", { "id" => deploy.id, "live_app_revision" => Leverage::HostedApps.card_revision(deploy) })
+    assert_equal [ "invalid_state", Leverage::HostedApps::APPROVE_UNBOUND ], [ approve.refusal&.code, approve.refusal&.reason ],
+      "an approval that names its card and no digest is refused"
     binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "approve", "shown_values" => { "image_digest" => digest } }
     assert_equal :completed, owner_request("approve_action", { "id" => deploy.id, "binding" => binding }).outcome
     assert_equal "approved", deploy.reload.state

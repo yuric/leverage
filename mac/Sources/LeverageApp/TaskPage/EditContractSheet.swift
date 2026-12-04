@@ -21,12 +21,12 @@ struct EditContractSheet: View {
                 EditContractFields(model: model)
                     .padding(.trailing, 6)
             }
-            if let failure = model.failure {
+            if let failureLine = model.failureLine {
                 VStack(alignment: .leading, spacing: 4) {
                     if model.savedWithoutSending {
                         Text(AddTaskCopy.savedNotSent.text)
                     }
-                    Text(failure.text)
+                    Text(failureLine)
                 }
                 .font(.system(size: Tokens.FontSize.body, weight: .medium))
                 .foregroundStyle(Tokens.Tone.stop.foreground)

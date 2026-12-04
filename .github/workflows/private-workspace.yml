@@ -33,4 +33,4 @@ jobs:
         run: >-
           python3 -I scripts/swift_test_complete.py --package-path mac
           --no-parallel -Xswiftc -DLEVERAGE_GUEST_REHEARSAL -Xswiftc -enable-testing
-          --filter LiveTests
+          --filter 'LiveTests|RehearsalCheckpointTests'

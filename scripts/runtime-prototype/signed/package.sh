@@ -64,13 +64,23 @@ if $hosted; then
 fi
 printf '%s\n' "$ref" > "$media/api-ref"
 printf '%s\n' docker.io/library/postgres@sha256:e6bb6bb75193a073127c65d9b002789653507ef3db1dff4242c5a9a17cf3ed40 > "$media/postgres-ref"
-cat > "$media/user-data" <<'CLOUD'
+if $hosted; then
+  # Cloud-init runcmd runs only on first provisioning. Start a transient
+  # service on each boot after cloud-final, without making it wait on itself.
+  cat > "$media/user-data" <<'CLOUD'
+#cloud-config
+bootcmd:
+  - [systemd-run, --quiet, --no-block, --unit=leverage-probe-boot, --property=After=cloud-final.service, /bin/bash, -ec, 'mkdir -p /mnt/probe-seed; mount -o ro LABEL=cidata /mnt/probe-seed; exec /bin/bash /mnt/probe-seed/guest.sh']
+CLOUD
+else
+  cat > "$media/user-data" <<'CLOUD'
 #cloud-config
 runcmd:
   - [mkdir, -p, /mnt/probe-seed]
   - [mount, -o, ro, /dev/vdb, /mnt/probe-seed]
   - [bash, /mnt/probe-seed/guest.sh]
 CLOUD
+fi
 printf 'instance-id: lv-hosted-probe\nlocal-hostname: lv-hosted-probe\n' > "$media/meta-data"
 printf 'version: 2\nethernets: {}\n' > "$media/network-config"
 hdiutil makehybrid -quiet -iso -joliet -default-volume-name cidata -o "$resources/runtime.iso" "$media"

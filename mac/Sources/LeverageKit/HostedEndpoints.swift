@@ -21,10 +21,12 @@ public enum HostedEndpoints {
         #endif
     }()
 
-    /// The hosting service's control API in a public build. A placeholder
-    /// until the owner names the control host: `.invalid` never resolves,
-    /// so no public build sends the session anywhere before then.
-    public static let publicHostingOrigin = URL(string: "https://control.hosting.invalid")!
+    /// The hosting service's control API in a public build: the service
+    /// stack's `ControlUrl` output, its Lambda function URL, as deployed on
+    /// 4 December 2026. There is no control host alias yet
+    /// (infra/hosted-apps/README.md, Provisioning order step 17).
+    public static let publicHostingOrigin = URL(
+        string: "https://egg2isd3yjrrlihl5e75xrciw40tsewe.lambda-url.us-east-1.on.aws")!
 
     /// The control API's address: in a public build `publicHostingOrigin`;
     /// otherwise `LEVERAGE_HOSTING_URL` when it is HTTPS or loopback, and

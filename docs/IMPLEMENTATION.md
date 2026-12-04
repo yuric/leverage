@@ -229,8 +229,14 @@ rule of a token provider, and every opencode reply file, is `invented`
   payment method in the sandbox before deploying live billing.
 
 - [Beta setup on Mac](beta-setup/PRD.md). The [HTML checklist](beta-setup/index.html)
-  tracks the seven tasks. Native signup and unfinished-login recovery are
-  on main. The installer and homepage changes are in review.
+  tracks the seven tasks. The five Mac fixes shipped in
+  [beta.6](https://github.com/yuric/leverage/releases/tag/v0.1.0-beta.6).
+  On December 3 at 14:18 Arizona time, beta.4 showed “Update Leverage
+  to v0.1.0-beta.6” above the account menu.
+  The header and main Sign up buttons opened hosted registration on both
+  production domains after the
+  [homepage publish](https://github.com/yuric/leverage/actions/runs/47362219169).
+  Monitoring remains a prerequisite for invitations.
 - **Docker-free Mac runtime** is a separate milestone from beta onboarding.
   The [beta setup brief](beta-setup/PRD.md#verification-and-delivery-order)
   records the owner's decision that developers and CI may use Docker to
@@ -245,7 +251,11 @@ rule of a token provider, and every opencode reply file, is `invented`
   task written through the target API. Rollback reopened the original
   volume before target writes. Public packaging, installed-beta cutover
   and a live-app push under production scoped credentials are among the
-  open gates in ADR 0032. The owner’s read of #177 and
+  open gates in ADR 0032. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
+  returned a verified static-site archive to the Mac. The repository approval fixture
+  pushed both retained masked-build artifacts (44.80 s and 47.89 s)
+  after the builder had stopped.
+  The owner’s read of #177 and
   [#181](https://github.com/yuric/leverage/pull/181) is pending.
   A [signed diagnostic](beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
   booted the hosted API from its own offline media. It refused startup
@@ -259,6 +269,14 @@ rule of a token provider, and every opencode reply file, is `invented`
   A window observer also saw the synthetic task title in the signed
   guest-backed app. A separate ordinary Quit revoked the disposable
   hosted session before the guest stopped.
+  The [two-launch rehearsal](../scripts/runtime-prototype/hosted/README.md#verify-a-task-survives-a-private-reopen)
+  checks the same task and its history across separate guest and app
+  processes. Each launch authenticates separately and revokes its own
+  hosted session on ordinary Quit. The retained test disk is disposable.
+  The private workspace, builder and reopen PRs merged in
+  [#254](https://github.com/yuric/leverage/pull/254),
+  [#259](https://github.com/yuric/leverage/pull/259) and
+  [#281](https://github.com/yuric/leverage/pull/281).
 
 As GitHub showed on 2026-12-02:
 
@@ -283,12 +301,12 @@ As GitHub showed on 2026-12-02:
   the shared account, which becomes its management account,
   and to deploy as root; [ADR 0030's amendment](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision) records it and its
   guard gap: service control policies never bind the management account,
-  so it runs no Hosted apps workload. Deploys cannot succeed
-  until the hosting service is deployed and its origin is compiled into
-  public Mac builds and its receipt public keys are in the API's
-  `LEVERAGE_HOSTING_KEYS` ([Deployment](DEPLOY.md#hosted-apps)). Until
-  then the public hosting origin is the placeholder
-  `HostedEndpoints.publicHostingOrigin`. Building an app needs Docker
+  so it runs no Hosted apps workload. The hosting service was
+  deployed on 4 December 2026 and its origin is now
+  `HostedEndpoints.publicHostingOrigin`. Deploys still cannot succeed:
+  its receipt public keys are not in the API's `LEVERAGE_HOSTING_KEYS`
+  ([Deployment](DEPLOY.md#hosted-apps)), and the verification deployment
+  has not been made. Building an app needs Docker
   Desktop's containerd image store, the only store that keeps the
   manifest digest the owner approves through the push; without it the
   build is reported `docker_unsupported`. That branch merges before
@@ -430,8 +448,9 @@ This section records the defects the spike found. The measurements it took
 are recorded with the cost model (PR #212), not here, and the boxes of the
 [operator checklist](../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist)
 are not ticked from them: that checklist and the Unverified list are the
-record of what is still open. The Ruby hosting service in `hosting/` has
-never run on AWS; its tests use in-memory fakes and stubbed clients.
+record of what is still open. The Ruby hosting service in `hosting/` was
+deployed on 4 December 2026, but no verification deployment or customer
+app has run on it; its tests use in-memory fakes and stubbed clients.
 
 The build order's bar is not met by a measurement of the stand-ins alone.
 Before any customer's app is deployed, the first step of the
@@ -3243,8 +3262,14 @@ skeleton's pull request description, as rule AR-004 asks.
     the deploy or cancel the task, when the new contract has no deploy
     while the task's deploy may hold a place or has a teardown still out.
     It needs no new event and no change to the PRD's command table, and
-    Cancel still takes the place down. The other two options below were
-    not chosen. The fix described here, not chosen, would keep the
+    Cancel still takes the place down. A waived deploy whose teardown is
+    done may still be dropped; since the hosting service then refuses any
+    other action of the task, an edit that adds a deploy after one whose
+    teardown found an app on the hosting service (the helper's
+    `app_found`) was dropped is refused too, with a `reason` that says
+    to add a new task (third review round, fourth for the evidence). The
+    other two options below were not chosen. The fix described here, not
+    chosen, would keep the
     old row as revoked and queue the existing `remove_app` teardown, as
     Cancel does. It needs things the contract lacks:
     - `action.revoked` and the queued teardown among Edit contract's
@@ -3299,17 +3324,43 @@ skeleton's pull request description, as rule AR-004 asks.
     taking precedence for a deploy. Answered 2026-12-04 (decided on the
     owner's behalf under his delegation of that date): keep as built, so
     Let it through once clears only the gate. The deploy is requested again
-    (`action.requested`, by `override_check`) and holds the task with
+    (`action.requested`, by `override_check`), the gates in force at that
+    request run, and once they clear the task holds with
     `owner_approval`, so the owner still approves it with the digest
     shown. Restoring the one-step override, which would then need to show
     and bind the digest itself, was not chosen.
 
-    Also noticed in that change, not fixed: the 120-second timer
-    (`hosted_request_timeout`) runs a `remove_app` request only while its
-    task is in Finishing, Done or Cancelled. A teardown queued while a
-    waived deploy's task is in Backlog, Ready, Working or In review is
-    never timed out there, so no Live app change failed item with Try
-    again opens if the helper falls silent.
+    The teardown timer gap noticed in that change is closed in the third
+    review round: `hosted_request_timeout` now times out a `remove_app`
+    request in every task state Remove app is accepted in.
+
+<!-- markdownlint-disable-next-line MD029 -->
+60. **What the card of a cancelled task's live app offers.** Cancel takes
+    down only what a started deploy created, so an app a receipt recorded
+    stays online, and a Share off or Remove app asked for before the
+    Cancel can fail after it. FR-187 says the card offers a failed change
+    again, but Set app share was accepted only in Finishing and Done and
+    Remove app of a live app not in Cancelled, so the app could stay
+    public with no control left. Chosen in
+    [#302](https://github.com/yuric/leverage/pull/302), the smallest
+    reversible option: on a cancelled task the card offers Share off, for
+    a shared app, and Remove app, and Share on is refused, so a cancelled
+    task's app is never made more public. FR-187 says so in one sentence.
+    Not chosen: offering Share on there too, or having Cancel take the
+    live app down. A Share on asked for before the Cancel that the helper
+    still makes is recorded as before.
+
+<!-- markdownlint-disable-next-line MD029 -->
+61. **Make private on the owner's Live app card.** A Share on whose
+    result is lost can leave an app public while the task page says
+    private. Chosen in [#302](https://github.com/yuric/leverage/pull/302):
+    while the last Share change has no confirmed result the card says so
+    and offers Make private, which runs Set app share with Share off,
+    also on a cancelled task. FR-187 says so. The label is the one the
+    admin page uses for its own action (FR-093), which also keeps the
+    owner from sharing; the owner's Make private does not. Not chosen:
+    another label, or reading the hosting service from the API to settle
+    the sharing.
 
 ## Waiting for the owner
 

@@ -54,9 +54,12 @@ module Leverage
           allowed = Actions.allows?(@action, command)
           # The owner stops a deploy from its Approval item only, naming the
           # item and the digest shown (SolutionBinding), so a Stop shown
-          # for an earlier image never stops the next one.
-          allowed &&= Actions.owner_approval_holds(@action).any? && ctx.request.params["binding"].present? unless @helper
-          [ state_refusal(@task.state, guards), ("invalid_state" unless allowed) ].compact
+          # for an earlier image never stops the next one. One with no
+          # binding, as an earlier Mac's Live app card sends, is refused
+          # with a reason (HostedApps.unbound_refusal).
+          allowed &&= Actions.owner_approval_holds(@action).any? unless @helper
+          unbound = HostedApps.unbound_refusal(ctx, @action) if allowed && !@helper
+          [ state_refusal(@task.state, guards), ("invalid_state" unless allowed), unbound ].compact
         end
       end
     end

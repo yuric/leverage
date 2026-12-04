@@ -296,6 +296,10 @@ public struct LiveApp: Codable, Equatable, Sendable {
     /// The app's address from its receipt, or nil before one.
     public let address: String?
     public let shared: Bool
+    /// Whether the last Share change ended with no recorded success: it
+    /// failed, timed out or has not been reported, so `shared` may not be
+    /// what the hosting service holds (FR-187). An older server reads as false.
+    public let shareUnconfirmed: Bool
     /// The change the owner asked for that the helper has not yet reported,
     /// or nil (FR-187). An older server, which sends none, and a change this
     /// version does not know both read as nil.
@@ -304,9 +308,18 @@ public struct LiveApp: Codable, Equatable, Sendable {
     /// the checks Set app share makes, and the Mac adds no rule (FR-181). An
     /// older server, which sends none, reads as false.
     public let shareOffered: Bool
+    /// Whether the card offers Make private, a Share off whatever `shared`
+    /// says: the server offers it while the sharing is not confirmed and on
+    /// a cancelled task (FR-187). An older server reads as false.
+    public let makePrivateOffered: Bool
     /// Whether the card offers Remove app, from the checks Remove app makes
     /// (FR-181). An older server, which sends none, reads as false.
     public let removeOffered: Bool
+    /// The seq of the last event about the deploy, its own and its holds'.
+    /// Each card command sends it back as `live_app_revision`, so the server
+    /// refuses a click on a card that has since changed (FR-176, FR-187).
+    /// An older server, which sends none, reads as nil.
+    public let revision: Int?
 
     /// `LiveApp.pending`: a Share on, Share off or Remove app still being made.
     public enum Pending: String, Codable, Equatable, Sendable, CaseIterable {
@@ -317,9 +330,13 @@ public struct LiveApp: Codable, Equatable, Sendable {
 
     public init(
         actionID: UUID, workspaceID: UUID, step: Step, helperStep: HostedRequestProgress.Step? = nil,
-        cause: String? = nil, address: String? = nil, shared: Bool = false, pending: Pending? = nil,
-        shareOffered: Bool = false, removeOffered: Bool = false
+        cause: String? = nil, address: String? = nil, shared: Bool = false, shareUnconfirmed: Bool = false,
+        pending: Pending? = nil, shareOffered: Bool = false, makePrivateOffered: Bool = false,
+        removeOffered: Bool = false, revision: Int? = nil
     ) {
+        self.shareUnconfirmed = shareUnconfirmed
+        self.makePrivateOffered = makePrivateOffered
+        self.revision = revision
         self.actionID = actionID
         self.workspaceID = workspaceID
         self.step = step
@@ -333,8 +350,10 @@ public struct LiveApp: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case step, cause, address, shared, pending
+        case step, cause, address, shared, pending, revision
         case shareOffered = "share_offered"
+        case shareUnconfirmed = "share_unconfirmed"
+        case makePrivateOffered = "make_private_offered"
         case removeOffered = "remove_offered"
         case actionID = "action_id"
         case workspaceID = "workspace_id"
@@ -354,12 +373,16 @@ public struct LiveApp: Codable, Equatable, Sendable {
         pending = (try container.decodeIfPresent(String.self, forKey: .pending)).flatMap(Pending.init(rawValue:))
         shareOffered = try container.decodeIfPresent(Bool.self, forKey: .shareOffered) ?? false
         removeOffered = try container.decodeIfPresent(Bool.self, forKey: .removeOffered) ?? false
+        shareUnconfirmed = try container.decodeIfPresent(Bool.self, forKey: .shareUnconfirmed) ?? false
+        makePrivateOffered = try container.decodeIfPresent(Bool.self, forKey: .makePrivateOffered) ?? false
+        revision = try container.decodeIfPresent(Int.self, forKey: .revision)
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(actionID, forKey: .actionID)
         try container.encode(workspaceID, forKey: .workspaceID)
+        try container.encodeIfPresent(revision, forKey: .revision)
         try container.encode(step, forKey: .step)
         try container.encode(helperStep, forKey: .helperStep)
         try container.encode(cause, forKey: .cause)
@@ -368,5 +391,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
         try container.encode(pending, forKey: .pending)
         try container.encode(shareOffered, forKey: .shareOffered)
         try container.encode(removeOffered, forKey: .removeOffered)
+        try container.encode(shareUnconfirmed, forKey: .shareUnconfirmed)
+        try container.encode(makePrivateOffered, forKey: .makePrivateOffered)
     }
 }

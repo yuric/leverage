@@ -86,13 +86,57 @@ module Leverage
                          "a place for its app, or is taking the app down. Keep it in the contract, or cancel the task " \
                          "to take the app down.".freeze
 
-    def drop_refusal(task, inputs)
-      return if Array(inputs).any? { |input| input.is_a?(Hash) && input["kind"] == DEPLOY }
+    # The hosting service binds a task's app to the action of its first
+    # push grant, for good: any other action of the task is refused
+    # binding_mismatch, or app_removed once the app was taken down
+    # (hosting-api.md, push grants). A deploy added after one that held a
+    # place was dropped could therefore never run.
+    DEPLOY_NOT_AGAIN = "Deploy a live app can't be added to this task again: the hosting service keeps this task's app " \
+                       "bound to the deploy that was removed from its contract. Add a new task to deploy the app.".freeze
 
+    # The refusal Edit contract and Complete contract give a contract with
+    # actions inputs, or nil: one that drops a deploy still bound to the
+    # hosting service (question 57, meanwhile), or one that adds a deploy
+    # no push grant could ever be given for.
+    def contract_refusal(task, inputs)
+      deploy = Array(inputs).any? { |input| input.is_a?(Hash) && input["kind"] == DEPLOY }
       action = Actions.for_task(task).find_by(kind: DEPLOY)
+      if deploy
+        return if action || !bound_before?(task)
+
+        return Transitions::Refusal.new(code: "invalid_state", reason: DEPLOY_NOT_AGAIN)
+      end
       return unless action && (reserved_place?(task, action) || teardown_pending?(task, action))
 
       Transitions::Refusal.new(code: "invalid_state", reason: DEPLOY_STILL_BOUND)
+    end
+
+    # Whether the hosting service is known to hold a binding of the task:
+    # the helper's result of a removal of the task's app says it found one
+    # (app_found). A pickup alone is no evidence (the helper checks the
+    # manifest before it asks for a push grant), nor is a result from an
+    # earlier helper that does not say.
+    def bound_before?(task)
+      requests(task, REMOVE_APP).where(state: "finished").where("result->>'app_found' = 'true'").exists?
+    end
+
+    # FR-176: the owner's Approve and Stop on a deploy name the approval
+    # item and the digest shown (SolutionBinding checks that they are the
+    # current ones). One with no binding, as the Live app card of an
+    # earlier Mac sends Stop, is refused with a reason that says where the
+    # owner can answer: the numbered choices of Needs you, which every Mac
+    # sends bound. One place for both commands.
+    APPROVE_UNBOUND = "Approve on Deploy a live app must name the image it shows. Choose Approve on the deploy's " \
+                      "approval in Needs you, or update the Leverage app.".freeze
+    STOP_UNBOUND = "Stop on Deploy a live app must name the image it shows. Choose Stop on the deploy's approval in " \
+                   "Needs you, or update the Leverage app.".freeze
+    UNBOUND = { "approve_action" => APPROVE_UNBOUND, "stop_action" => STOP_UNBOUND }.freeze
+
+    def unbound_refusal(ctx, action)
+      request = ctx.request
+      return unless deploy?(action) && request.caller_kind == "owner" && request.params["binding"].blank?
+
+      Transitions::Refusal.new(code: "invalid_state", reason: UNBOUND.fetch(request.command))
     end
 
     def helper_running?(workspace_id, at)
@@ -340,10 +384,117 @@ module Leverage
     end
 
     # Whether the state table accepts command (set_app_share or
-    # remove_app) on the action now: what the card offers (gate 11), from
-    # the guards the commands themselves are refused by.
+    # remove_app) on the action now, from the guards the commands
+    # themselves are refused by.
     def accepts?(command, task, action)
       Transitions::Entry.new(command).state_refusal(task.state, app_guards(action)).nil?
+    end
+
+    # What the card offers (gate 11): the Share toggle, which asks for the
+    # opposite of what the app is, and Remove app, each exactly when the
+    # server would accept it from this card. Neither while a change is
+    # being made; on a cancelled task no Share on.
+    def share_offered?(task, action, shared:, pending:)
+      changeable?(action, pending) && accepts?("set_app_share", task, action) && (shared || task.state != "cancelled")
+    end
+
+    # No change is being made, and none the timer ended may still be.
+    def changeable?(action, pending) = pending.nil? && !change_unacknowledged?(action)
+
+    # FR-187: whether the app's sharing is not known. The last Share the
+    # owner asked for did not end in a recorded success: it failed, the
+    # timer ended it, or the helper still makes it. The hosting service
+    # may have made that change all the same (a result lost after Share
+    # on), so what the log says the app is (shared?) is not confirmed.
+    def share_unconfirmed?(task, action)
+      last = requests(task, SET_SHARE).where("params->>'action_id' = ?", action.id).order(:requested_at, :id).last
+      live_app?(action) && last.present? && last.state != "finished"
+    end
+
+    # The card's Make private: Share off whatever the card shows, offered
+    # wherever Set app share is accepted (Finishing, Done, Cancelled) while
+    # the sharing is not confirmed, and on a cancelled task's app whenever
+    # the toggle is not, so a cancelled task's app can always be made
+    # private, also when the hosting service says it is shared and the log
+    # does not.
+    def make_private_offered?(task, action, shared:, pending:, unconfirmed:)
+      changeable?(action, pending) && accepts?("set_app_share", task, action) &&
+        (unconfirmed || (task.state == "cancelled" && !shared))
+    end
+
+    def remove_offered?(task, action, pending:) = changeable?(action, pending) && accepts?("remove_app", task, action)
+
+    # --- what Set app share and Remove app refuse beyond the state table ------
+
+    # FR-181, FR-187: asking for a change writes no event, so two cards
+    # drawn from the same revision could each queue one. While the helper
+    # still makes a change of the action, another is refused.
+    CHANGE_PENDING = "The app is already being changed, so nothing was done. Wait for that change to end, then look " \
+                     "at the card again.".freeze
+    # FR-187: Cancel leaves an app a receipt recorded online. Its card
+    # then offers what makes it less public (Share off, Remove app) and
+    # never Share on (docs/IMPLEMENTATION.md, question 60).
+    NO_SHARE_ON_CANCELLED = "This task is cancelled, so its app can't be shared. Share off and Remove app still " \
+                            "work.".freeze
+    # FR-187: the timer ended a change a helper had taken up, and that
+    # helper has not said its work on it stopped. It may still be about to
+    # ask the hosting service for it, so no other change is queued behind
+    # it: a Share on must not land after a later Make private.
+    CHANGE_UNACKNOWLEDGED = "The helper has not yet said that the earlier change stopped, so nothing was done. Keep " \
+                            "Leverage open on this Mac, then look at the card again.".freeze
+    # The changes the timer ended (failed, no result) after a helper took
+    # them up, with no word from that helper since. Taken up means the
+    # helper said so itself, naming the request: it reported a step
+    # (report_request_progress), which it does before it may ask the
+    # hosting service for anything, and only a completed report lets that
+    # call go out. A poll that picked the request up does not count: its
+    # answer may never have reached the helper, which then knows no id,
+    # reports no step and asks the hosting service for nothing, so such a
+    # request is let go at its timeout like one no helper took.
+    def unacknowledged_changes(workspace_id)
+      HelperRequest.where(workspace_id: workspace_id, kind: CHANGE_KINDS, state: "failed", result: nil)
+        .where.not(finished_at: nil).where("progress <> '[]'::jsonb")
+    end
+
+    # The helper's late result, done or failed, or a new helper token,
+    # which ends the old helper's calls, acknowledges such a change
+    # (acknowledge_change).
+    def change_unacknowledged?(action)
+      unacknowledged_changes(action.workspace_id).where("params->>'action_id' = ?", action.id).exists?
+    end
+
+    # A new helper token: no earlier helper can report or be told anything
+    # more, so every change the timer ended is acknowledged with result.
+    def acknowledge_changes(ctx, result)
+      unacknowledged_changes(ctx.workspace.id).order(:requested_at, :id).each { |request| acknowledge_change(ctx, request, result) }
+    end
+
+    # The word that the helper's work on a change the timer ended has
+    # stopped, kept as the request's result. When the card was waiting for
+    # it, Live app change failed opens again in place of the timer's: the
+    # card offers the change again from here, and those events are what
+    # an open card in an otherwise idle workspace reads it again for.
+    def acknowledge_change(ctx, request, result)
+      waited_for = request.progress.any?
+      request.update!(result: result, updated_at: ctx.at)
+      record_change(ctx, request, finished: false) if waited_for
+    end
+
+    # The refusal of a Set app share or Remove app the state table
+    # accepts, or nil. Read under the workspace lock every command takes,
+    # so of two requests at once the second sees the first's helper
+    # request. One place for both commands, and what the card offers
+    # follows it (share_offered?, make_private_offered?, remove_offered?).
+    def change_refusal(ctx, task, action)
+      request = ctx.request
+      reason = if pending_change(task, action)
+        CHANGE_PENDING
+      elsif change_unacknowledged?(action)
+        CHANGE_UNACKNOWLEDGED
+      elsif request.command == "set_app_share" && request.params["shared"] == true && task.state == "cancelled"
+        NO_SHARE_ON_CANCELLED
+      end
+      reason && Transitions::Refusal.new(code: "invalid_state", reason: reason)
     end
 
     # FR-180: a deploy that ends (Waive, Cancel) asks the helper to take
@@ -461,14 +612,18 @@ module Leverage
     end
 
     # The helper may still make a change after the timer ended its request
-    # (M7). Its late done is accepted, once, so the log follows what the
-    # hosting service did: the request the timer ended, while no newer
-    # Share or Remove app of the action was asked for, whose own result then
-    # decides what the app is. A late failure changes nothing.
-    def late_change_accepted?(request)
-      CHANGE_KINDS.include?(request.kind) && request.state == "failed" && request.result.nil? &&
-        request.finished_at.present? && !newer_change?(request)
+    # (M7). Its late result is taken, once: it says the helper's work on
+    # the request has stopped (change_unacknowledged?). A late done is
+    # also recorded, so the log follows what the hosting service did,
+    # while no newer Share or Remove app of the action was asked for, whose
+    # own result then decides what the app is (late_change_accepted?). A
+    # late failure, or a done with a newer change, is kept as that word
+    # (acknowledge_change).
+    def late_change?(request)
+      CHANGE_KINDS.include?(request.kind) && request.state == "failed" && request.result.nil? && request.finished_at.present?
     end
+
+    def late_change_accepted?(request) = late_change?(request) && !newer_change?(request)
 
     def newer_change?(request)
       HelperRequest.where(workspace_id: request.workspace_id, kind: CHANGE_KINDS).where.not(id: request.id)
@@ -494,18 +649,42 @@ module Leverage
       BUILD => [ "finishing", %w[awaiting_build] ],
       DEPLOY_APP => [ "finishing", %w[approved started] ]
     }.freeze
-    # The task states a set_share or remove_app request waits in, those
-    # hosted_request_timeout has rows for.
-    CHANGE_STATES = %w[finishing done cancelled].freeze
+    # The command of the owner's that asks for each change.
+    CHANGE_COMMANDS = { SET_SHARE => "set_app_share", REMOVE_APP => "remove_app" }.freeze
+
+    # The task states a set_share or remove_app request can be outstanding
+    # in, the same for both kinds: every state whose state-table row
+    # accepts either command that asks for one, and every state a task
+    # reaches from those by any accepted row, since nothing but its result
+    # or the timer ends such a request (a Cancel leaves a Share queued in
+    # Finishing outstanding). The acceptance rule and the timer read the
+    # same rows, so a state in which a change can be queued, or left
+    # waiting, is always one the timer covers (hosted_request_timeout has
+    # a row for such a request in each, which the contract test checks).
+    # A Waive or a Cancel queues a teardown only in a state Remove app
+    # accepts too: In review, Finishing or Cancelled.
+    def change_states(kind)
+      CHANGE_COMMANDS.fetch(kind)
+      @change_states ||= begin
+        rows = Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
+          .select { |row| row.fetch("refusal").nil? && row.fetch("from") }
+        states = rows.select { |row| CHANGE_COMMANDS.value?(row.fetch("command")) }.map { |row| row.fetch("from") }.uniq
+        loop do
+          reached = rows.select { |row| states.include?(row.fetch("from")) }.filter_map { |row| row["to"] }
+          break if (reached - states).empty?
+
+          states |= reached
+        end
+        states.freeze
+      end
+    end
 
     # The requests hosted_request_timeout is due on at at, oldest due
     # first, each as [request, task, action, due_at]: unfinished, with no
     # progress for SILENCE seconds, and either for an open deploy whose
     # task is in the state the request waits in and has no open hold, or a
-    # set_share or remove_app request, which waits held or not in
-    # Finishing, Done or Cancelled (gate 9). Only a deploy that started
-    # leaves an app to change, and Return for rework is refused once one
-    # has, so no such request is ever made in another state.
+    # set_share or remove_app request, which waits held or not in any
+    # state its command is accepted in (change_states; gate 9).
     def due_requests(workspace_id, at, limit:)
       HelperRequest.where(workspace_id: workspace_id, kind: TIMED_KINDS, state: UNFINISHED)
         .where(updated_at: ..(at - SILENCE)).order(:updated_at, :id).filter_map do |request|
@@ -513,7 +692,7 @@ module Leverage
           action = task && Action.find_by(workspace_id: workspace_id, id: request.params["action_id"], task_id: task.id)
           next unless action
           if CHANGE_KINDS.include?(request.kind)
-            next unless CHANGE_STATES.include?(task.state)
+            next unless change_states(request.kind).include?(task.state)
           else
             state, action_states = WAITS.fetch(request.kind)
             next unless task.state == state && action_states.include?(action.state) && !Holds.held?(task)
@@ -540,6 +719,54 @@ module Leverage
 
     # --- the Live app card (FR-181) ----------------------------------------
 
+    # What each owner button of the card does is decided when its command
+    # runs (Remove app's scope, the build or deploy a Try again or a Waive
+    # answers, the Share a toggle changes). The card therefore names the
+    # revision it was drawn from: the seq of the last event about the
+    # deploy, its own and its holds' (a start, a receipt, a share, a
+    # removal, a hold opened or closed). An owner's card command on a task
+    # with Deploy a live app must say what it was drawn from: the card
+    # (live_app_revision), refused invalid_state with CARD_CHANGED when the
+    # deploy has moved on since, or the Needs you item it answers
+    # (binding, which SolutionBinding checks against the open item, its
+    # revision and the values listed). One that names neither is refused
+    # with CARD_UNSEEN and does nothing: no released Mac has had a live
+    # app (no hosting service was deployed before this check), so nothing
+    # is checked "against the state now". One place for every card command
+    # (CARD_COMMANDS), before the command's own checks.
+    CARD_CHANGED = "The Live app card changed after you chose this, so nothing was done. Look at the card again " \
+                   "and choose.".freeze
+    CARD_UNSEEN = "This request does not say which Live app card it was chosen on, so nothing was done. Update the " \
+                  "Leverage app, then choose again.".freeze
+    CARD_COMMANDS = { "approve_action" => :action, "stop_action" => :action, "waive_action" => :action,
+                      "retry_build" => :action, "retry_deploy" => :action, "set_app_share" => :action,
+                      "remove_app" => :action, "retry_snapshot" => :task, "return_for_rework" => :task }.freeze
+
+    def card_revision(action)
+      holds = Hold.where(workspace_id: action.workspace_id, task_id: action.task_id)
+        .where("action_id = ? OR (action_id IS NULL AND reason = 'snapshot_failed')", action.id).pluck(:id)
+      Event.where(workspace_id: action.workspace_id, subject_id: [ action.id, *holds ]).maximum(:seq) || 0
+    end
+
+    def card_refusal(ctx)
+      request = ctx.request
+      target = CARD_COMMANDS[request.command]
+      return unless target && ctx.workspace
+
+      action = if target == :action
+        Action.find_by(workspace_id: ctx.workspace.id, id: request.params["id"])
+      else
+        Action.find_by(workspace_id: ctx.workspace.id, task_id: request.params["id"], kind: DEPLOY)
+      end
+      shown = request.params["live_app_revision"]
+      reason = if shown.nil?
+        CARD_UNSEEN if deploy?(action) && request.caller_kind == "owner" && request.params["binding"].blank?
+      elsif !(deploy?(action) && card_revision(action) == shown)
+        CARD_CHANGED
+      end
+      reason && Transitions::Refusal.new(code: "invalid_state", reason: reason)
+    end
+
     STEPS = { "contracted" => "snapshot", "awaiting_build" => "build", "requested" => "waiting_for_approval",
               "approved" => "uploading", "started" => "deploying", "waived" => "waived", "revoked" => "cancelled",
               "stopped" => "failed" }.freeze
@@ -554,11 +781,14 @@ module Leverage
       hold = Hold.where(workspace_id: task.workspace_id, task_id: task.id, closed_at: nil, reason: HOLD_REASONS + [ "action_stopped" ])
         .order(:opened_at, :id).to_a.find { |open| open.action_id == action.id || open.action_id.nil? && open.reason == "snapshot_failed" }
       pending = pending_change(task, action)
-      { action_id: action.id, workspace_id: task.workspace_id, step: card_step(task, action, hold),
+      shared = shared?(action)
+      unconfirmed = share_unconfirmed?(task, action)
+      { action_id: action.id, workspace_id: task.workspace_id, revision: card_revision(action), step: card_step(task, action, hold),
         helper_step: helper_step(task, action), cause: hold && cause_of(hold),
-        address: action.app_address, shared: shared?(action), pending: pending,
-        share_offered: pending.nil? && accepts?("set_app_share", task, action),
-        remove_offered: pending.nil? && accepts?("remove_app", task, action) }
+        address: action.app_address, shared: shared, share_unconfirmed: unconfirmed, pending: pending,
+        share_offered: share_offered?(task, action, shared: shared, pending: pending),
+        make_private_offered: make_private_offered?(task, action, shared: shared, pending: pending, unconfirmed: unconfirmed),
+        remove_offered: remove_offered?(task, action, pending: pending) }
     end
 
     def card_step(task, action, hold)

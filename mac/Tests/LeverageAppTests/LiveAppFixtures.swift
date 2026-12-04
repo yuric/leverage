@@ -14,9 +14,15 @@ final class FakeHosting: HostingAPI, @unchecked Sendable {
         self.answer = Locked(answer)
     }
 
+    /// When set, a read takes its answer and then waits here before it
+    /// gives it: a read that answers late.
+    let hold = Locked<(@Sendable () async -> Void)?>(nil)
+
     func readApp(workspaceID: UUID, taskID: UUID) async throws -> HostedApp {
         reads.update { $0.append((workspaceID, taskID)) }
-        return try answer.value.get()
+        let answer = self.answer.value
+        if let wait = hold.value { await wait() }
+        return try answer.get()
     }
 
     func requestPushGrant(_ body: PushGrantRequest) async throws -> PushGrant { throw HostingError.notConfigured }
@@ -76,26 +82,42 @@ enum LiveAppFixtures {
             openedAt: start, openedSeq: 9)
     }
 
+    /// An open Needs you item the server offers `choices` on, at revision 1.
+    static func held(_ kind: NeedsYouItem, choices: [InboxChoice], cause: String? = nil) -> InboxItem {
+        var held = item(kind, cause: cause, choices: choices)
+        held.revision = 1
+        held.solutions = choices.map { InboxSolution(choice: $0, text: $0.rawValue) }
+        return held
+    }
+
+    /// The revision of every fixture's `live_app` unless a test says another.
+    static let revision = 7
+
     static func liveApp(
         _ step: LiveApp.Step, helperStep: HostedRequestProgress.Step? = nil, cause: String? = nil,
         address: String? = nil, shared: Bool = false, pending: LiveApp.Pending? = nil,
-        shareOffered: Bool = false, removeOffered: Bool = false
+        shareOffered: Bool = false, removeOffered: Bool = false, revision: Int? = revision,
+        shareUnconfirmed: Bool = false, makePrivateOffered: Bool = false
     ) -> LiveApp {
         LiveApp(
             actionID: actionID, workspaceID: workspaceID, step: step, helperStep: helperStep, cause: cause,
-            address: address, shared: shared, pending: pending, shareOffered: shareOffered,
-            removeOffered: removeOffered)
+            address: address, shared: shared, shareUnconfirmed: shareUnconfirmed, pending: pending,
+            shareOffered: shareOffered, makePrivateOffered: makePrivateOffered,
+            removeOffered: removeOffered, revision: revision)
     }
+
+    static let criterion = Criterion(
+        id: criterionID, taskID: taskID, position: 1, text: "It saves a to-do", kind: .build, state: .passed)
 
     static func page(
         _ liveApp: LiveApp?, action: OutwardAction? = action(.contracted), state: TaskState = .finishing,
-        holds: [Hold] = [], items: [InboxItem] = [], events: [EventRecord] = [], started: Bool = false
+        holds: [Hold] = [], items: [InboxItem] = [], events: [EventRecord] = [], started: Bool = false,
+        criteria: [Criterion] = [criterion]
     ) -> TaskPage {
         let created = event(.taskCreated, seq: 1, actorKind: .owner, subjectKind: nil, subject: nil)
         return TaskPage(
             task: TaskSummary(id: taskID, title: title, details: "A to-do list for a phone", state: state),
-            criteria: [Criterion(
-                id: criterionID, taskID: taskID, position: 1, text: "It saves a to-do", kind: .build, state: .passed)],
+            criteria: criteria,
             actions: action.map { [$0] } ?? [], holds: holds, inboxItems: items, events: [created] + events,
             reviewerSeatExists: true, asOfSeq: 20, anyActionStarted: started, liveApp: liveApp)
     }
@@ -114,13 +136,16 @@ enum LiveAppFixtures {
     static var snapshot: TaskPage { page(liveApp(.snapshot), state: .inReview) }
 
     static func snapshotFailed(_ cause: SnapshotFailureCause?) -> TaskPage {
-        page(liveApp(.failed, cause: cause?.rawValue), state: .inReview, holds: [hold(.snapshotFailed)])
+        page(liveApp(.failed, cause: cause?.rawValue), state: .inReview, holds: [hold(.snapshotFailed)],
+            items: [held(.snapshotFailed, choices: [.tryAgain, .waive, .openTask])])
     }
 
     static func buildUnavailable(_ cause: BuildUnavailableCause?) -> TaskPage {
         page(
             liveApp(.failed, cause: cause?.rawValue), action: action(.awaitingBuild),
-            holds: [hold(.buildUnavailable)], events: [event(.actionBuildRequested, seq: 5)])
+            holds: [hold(.buildUnavailable)],
+            items: [held(.buildUnavailable, choices: [.tryAgain, .waive, .openTask])],
+            events: [event(.actionBuildRequested, seq: 5)])
     }
 
     static var building: TaskPage {
@@ -192,6 +217,7 @@ enum LiveAppFixtures {
         return page(
             liveApp(.failed, cause: cause?.rawValue, pending: pending, removeOffered: remove), action: action(.started),
             holds: [hold(.deployFailed)],
+            items: [held(.deployFailed, choices: [.tryAgain, .waive, .openTask])],
             events: [event(.actionStarted, seq: 9, at: 110)], started: true)
     }
 
@@ -199,7 +225,7 @@ enum LiveAppFixtures {
         let choices: [InboxChoice] = rework ? [.waive, .returnForRework, .cancel] : [.waive, .cancel]
         return page(
             liveApp(.failed, cause: cause?.rawValue), action: action(.stopped), holds: [hold(.actionStopped)],
-            items: [item(.stoppedAction, cause: nil, choices: choices)],
+            items: [held(.stoppedAction, choices: choices)],
             events: [event(.actionStopped, seq: 9)])
     }
 
@@ -207,13 +233,15 @@ enum LiveAppFixtures {
     /// unless a test says what the server said.
     static func live(
         address: String? = address, shared: Bool = false, pending: LiveApp.Pending? = nil,
-        shareOffered: Bool? = nil, removeOffered: Bool? = nil
+        shareOffered: Bool? = nil, removeOffered: Bool? = nil,
+        shareUnconfirmed: Bool = false, makePrivateOffered: Bool = false, state: TaskState = .done
     ) -> TaskPage {
         page(
             liveApp(
                 .live, address: address, shared: shared, pending: pending,
-                shareOffered: shareOffered ?? (pending == nil), removeOffered: removeOffered ?? (pending == nil)),
-            action: action(.done), state: .done,
+                shareOffered: shareOffered ?? (pending == nil), removeOffered: removeOffered ?? (pending == nil),
+                shareUnconfirmed: shareUnconfirmed, makePrivateOffered: makePrivateOffered),
+            action: action(.done), state: state,
             events: [event(.actionReportedDone, seq: 10, at: 200)], started: true)
     }
 
@@ -226,11 +254,15 @@ enum LiveAppFixtures {
 
     /// A teardown after Waive or Cancel that failed: the server offers Remove app.
     static var waivedTeardownFailed: TaskPage {
-        page(liveApp(.waived, removeOffered: true), action: action(.waived), state: .done)
+        page(
+            liveApp(.waived, removeOffered: true), action: action(.waived), state: .done,
+            items: [held(.appChangeFailed, choices: [.tryAgain, .openTask, .other])])
     }
 
     static var cancelledTeardownFailed: TaskPage {
-        page(liveApp(.cancelled, removeOffered: true), action: action(.revoked), state: .cancelled)
+        page(
+            liveApp(.cancelled, removeOffered: true), action: action(.revoked), state: .cancelled,
+            items: [held(.appChangeFailed, choices: [.tryAgain, .openTask, .other])])
     }
     static var unknown: TaskPage { page(liveApp(.unknown("moving_house")), action: action(.started)) }
 }

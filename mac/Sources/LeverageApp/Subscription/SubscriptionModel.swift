@@ -42,6 +42,20 @@ final class SubscriptionModel {
     /// account: a snapshot kept on this Mac, or an answer. Until it has, the
     /// subscription is unknown, and no plan feature is applied (FR-192).
     private(set) var known: Bool
+    /// Whether what is shown is also kept on this Mac: a snapshot read from
+    /// the store, or one the store took. A save that failed leaves it
+    /// false, so the next answer is saved again even when it changes
+    /// nothing, and the next launch knows the subscription.
+    @ObservationIgnored private var persisted: Bool
+    /// A failed payment shown whose announcement is not settled. `isNew` is
+    /// nil while nothing could say whether it is new: the store could not
+    /// keep it, or could not read the account's history (`PaymentNews`).
+    /// The first save that can say decides it, a note's included; `isNew`
+    /// true is one decided new, which the flow that saved announces at
+    /// once (`takeAnnouncement`).
+    @ObservationIgnored private var undecided: (payment: SubscriptionPaymentDue, isNew: Bool?)?
+    /// The announcement a note's save started, for a test to wait for.
+    @ObservationIgnored private(set) var announcement: Task<Void, Never>?
     /// How many answers of the service this model has taken, so the page
     /// reads the receipts again after each, also one that changed nothing.
     private(set) var answers = 0
@@ -72,6 +86,17 @@ final class SubscriptionModel {
     /// The service refused this model's session: nothing it reads or is
     /// answered from now on is shown or kept.
     @ObservationIgnored private(set) var sessionEnded = false
+    /// How many requests of the subscription's state were asked, and the
+    /// order of the latest one whose answer was shown.
+    @ObservationIgnored private var issued = 0
+    @ObservationIgnored private var applied = 0
+    /// The requests sent and not yet answered, by their tickets.
+    @ObservationIgnored private var unanswered: Set<Int> = []
+    /// The requests sent while another was still unanswered.
+    @ObservationIgnored private var sentDuringAnother: Set<Int> = []
+    /// The same order for the reads of the plan list.
+    @ObservationIgnored private var plansAsked = 0
+    @ObservationIgnored private var plansApplied = 0
 
     /// `account` is the signed-in hosted account: only what is kept for it
     /// is shown. `sessionIsCurrent` says whether the session this model was
@@ -92,9 +117,19 @@ final class SubscriptionModel {
         self.account = account
         self.sessionIsCurrent = sessionIsCurrent
         self.onSignedOut = onSignedOut
-        let kept = account.flatMap { store.kept(account: $0) }
-        snapshot = kept ?? .none
+        // The snapshot and its undecided payment come from one read: when
+        // it fails the subscription is unknown and not kept, so the first
+        // answer is saved, and that save asks the store again.
+        let kept = account.flatMap { store.held(account: $0) }
+        snapshot = kept?.snapshot ?? .none
         known = kept != nil
+        persisted = kept != nil
+        // A failed payment kept while its history could not be read is
+        // still to be decided, by this model's saves.
+        if let payment = kept?.undecided, case .paymentDue(let due) = snapshot.state,
+           payment.isSamePayment(as: due) {
+            undecided = (payment, nil)
+        }
     }
 
     /// Whether an answer may still be shown, kept, or open a page: the
@@ -102,11 +137,31 @@ final class SubscriptionModel {
     var isCurrent: Bool { !sessionEnded && sessionIsCurrent() }
 
     /// Keeps `snapshot` for this model's account, and answers what was
-    /// kept: with the notes already kept on the same failed payment. Nothing
-    /// is kept without an account.
-    private func keep(_ snapshot: SubscriptionSnapshot) throws -> SubscriptionSnapshot {
-        guard let account else { return snapshot }
-        return try store.save(snapshot, account: account)
+    /// kept: with the notes already kept on the same failed payment, and
+    /// what the account's history says of that payment. Nothing is kept
+    /// without an account. Records whether the store took it, and settles
+    /// an undecided announcement of that payment when the store can say:
+    /// every save goes through here, so none loses the answer.
+    private func keep(_ snapshot: SubscriptionSnapshot) throws -> SubscriptionKept {
+        var kept = SubscriptionKept(snapshot: snapshot, news: .new)
+        if let account {
+            do {
+                kept = try store.keep(snapshot, account: account)
+                persisted = true
+            } catch {
+                persisted = false
+                throw error
+            }
+        }
+        if let waiting = undecided, waiting.isNew == nil, case .paymentDue(let due) = snapshot.state,
+           waiting.payment.isSamePayment(as: due) {
+            switch kept.news {
+            case .new: undecided = (waiting.payment, true)
+            case .known: undecided = nil
+            case .unknown: break
+            }
+        }
+        return kept
     }
 
     /// The plan the owner has now, if any.
@@ -140,11 +195,23 @@ final class SubscriptionModel {
     /// must stop and send nothing.
     func entitlementsForCount() async -> PlanEntitlements? {
         guard isCurrent else { return nil }
-        let read = await refresh()
+        let read = await read()
         guard isCurrent else { return nil }
-        let plansRead = await refreshPlans()
+        let plansRead = await readPlans()
         guard isCurrent else { return nil }
-        return read && plansRead ? entitlements : .unlimited
+        // A read whose answer came after a later request's was shown did
+        // not fail: what that later answer said is what the plan allows.
+        return read != .failed && plansRead != .failed ? entitlements : .unlimited
+    }
+
+    /// How a read of the service ended.
+    private enum ReadOutcome {
+        /// Its answer is shown.
+        case shown
+        /// It was answered, after a later request's answer was shown.
+        case superseded
+        /// It was not answered, or the session ended.
+        case failed
     }
 
     // MARK: what the window shows
@@ -168,7 +235,20 @@ final class SubscriptionModel {
         }
         var updated = snapshot
         updated.localNotes.append(InboxNote(id: UUID(), inboxItemID: Self.itemID, text: text, createdAt: clock.now()))
-        snapshot = try keep(updated)
+        snapshot = try keep(updated).snapshot
+        // A note's save can be the one that says the payment is new: it is
+        // announced here, not left for a read that a quit may come before.
+        if let notification = takeAnnouncement() {
+            announcement = Task { [notifier] in await notifier.post(notification) }
+        }
+    }
+
+    /// The announcement of a failed payment a save just decided is new,
+    /// taken once: nil while it is undecided, known or already taken.
+    private func takeAnnouncement() -> OwnerNotification? {
+        guard let decided = undecided, decided.isNew == true else { return nil }
+        undecided = nil
+        return needsYouRow.map { OwnerNotification(itemID: $0.id, title: $0.heading, body: $0.body) }
     }
     var needsYouRows: [NeedsYouRow] { needsYouRow.map { [$0] } ?? [] }
 
@@ -217,23 +297,42 @@ final class SubscriptionModel {
     /// service refuses as signed out (`signedOut()`). An answer that arrives
     /// after the session ended is dropped. Answers whether the read worked.
     @discardableResult
-    func refresh() async -> Bool {
+    func refresh() async -> Bool { await read() == .shown }
+
+    private func read() async -> ReadOutcome {
         // The read is bound to this session's bearer as it is now: one taken
         // after the session ended is never sent.
-        guard isCurrent else { return false }
+        guard isCurrent else { return .failed }
+        let asked = ticket()
+        defer { answered(asked) }
         let answer: SubscriptionSnapshot
         do {
             answer = try await service.bound().subscription()
         } catch SubscriptionServiceError.signedOut {
             signedOut()
-            return false
+            return .failed
         } catch {
             if !(error is CancellationError) { log.warning("the subscription could not be read: \(error.localizedDescription)") }
-            return false
+            return .failed
         }
-        guard !Task.isCancelled, isCurrent else { return false }
-        await adopt(answer)
-        return true
+        guard !Task.isCancelled, isCurrent else { return .failed }
+        // A read answered after a later one was shown says nothing new.
+        return await adopt(answer, asked: asked) ? .shown : (isCurrent ? .superseded : .failed)
+    }
+
+    /// Shows the answer of a plan change or a cancel that was sent as
+    /// `asked` (`ticket()`, taken before it was sent). When it overlapped
+    /// any other request, in either direction, one still unanswered when
+    /// it was sent or one sent before it was answered, the order the
+    /// service handled the two in is not known: either answer may be of
+    /// a state before the other's. So the subscription is read again and
+    /// that answer is shown instead; only when that read fails is this
+    /// answer shown, and then only if no later one was.
+    func adoptReply(_ answer: SubscriptionSnapshot, asked: Int) async {
+        let overlapped = sentDuringAnother.contains(asked) || issued > asked
+        answered(asked)
+        if overlapped, await read() != .failed { return }
+        await adopt(answer, asked: asked)
     }
 
     /// Asks the service for its plans, shows the list and keeps it on this
@@ -241,11 +340,18 @@ final class SubscriptionModel {
     /// after the session ended is neither shown nor kept, so it never writes
     /// over a newer session's. Answers whether the read worked.
     @discardableResult
-    func refreshPlans() async -> Bool {
-        guard isCurrent else { return false }
+    func refreshPlans() async -> Bool { await readPlans() == .shown }
+
+    private func readPlans() async -> ReadOutcome {
+        guard isCurrent else { return .failed }
+        plansAsked += 1
+        let asked = plansAsked
         do {
             let answer = try await service.bound().plans()
-            guard !Task.isCancelled, isCurrent else { return false }
+            guard !Task.isCancelled, isCurrent else { return .failed }
+            // A list answered after a later read's was shown is older.
+            guard asked > plansApplied else { return .superseded }
+            plansApplied = asked
             if answer != planList {
                 planList = answer
                 do {
@@ -255,14 +361,14 @@ final class SubscriptionModel {
                 }
             }
         } catch {
-            if error is CancellationError { return false }
+            if error is CancellationError { return .failed }
             log.warning("the plans could not be read: \(error.localizedDescription)")
             plansRead = true
             if error as? SubscriptionServiceError == .signedOut { signedOut() }
-            return false
+            return .failed
         }
         plansRead = true
-        return true
+        return .shown
     }
 
     /// The service refused the hosted session (its 401), or this Mac has
@@ -282,16 +388,33 @@ final class SubscriptionModel {
 
     /// Shows a subscription the service answered with, from a read, a plan
     /// change or a cancel, and keeps it on this Mac for its account: the
-    /// first answer always, as it makes the subscription known, and any
-    /// later one that changes it. Keeping it gives back the owner's notes
+    /// first answer always, as it makes the subscription known, any later
+    /// one that changes it, and any answer while what is shown is not kept,
+    /// as after a save that failed. Keeping it gives back the owner's notes
     /// already kept on the same failed payment, also ones this model could
-    /// not read when it was made. A failed payment that was not already
-    /// kept is announced once. An answer that arrives after the session
-    /// ended is dropped.
-    func adopt(_ answer: SubscriptionSnapshot) async {
-        guard isCurrent else { return }
+    /// not read when it was made. A failed payment is announced once: when
+    /// it is new to this model and the account's history, as the store
+    /// reads it, does not hold it. While the store cannot keep it, or
+    /// cannot read that history, nothing can say, and it is not announced:
+    /// it stays undecided, the store is asked again with every answer, and
+    /// the first save that can say decides it, a note's included. An answer
+    /// that arrives after the session ended is dropped.
+    ///
+    /// Answers are shown in the order they were asked for, not the order
+    /// they arrive in. A read is asked when it is sent (`ticket()`, passed
+    /// as `asked`), so a read that arrives after a later request's answer
+    /// was shown is dropped, with whatever was saved since, a note
+    /// included. A plan change or a cancel takes its ticket when sent too
+    /// (`adoptReply`). Without `asked` the answer is taken as asked now.
+    /// Answers whether the answer was shown.
+    @discardableResult
+    func adopt(_ answer: SubscriptionSnapshot, asked: Int? = nil) async -> Bool {
+        let order = asked ?? ticket()
+        answered(order)
+        guard isCurrent else { return false }
+        guard order > applied else { return false }
+        applied = order
         answers += 1
-        let wasKnown = known
         known = true
         let previousSnapshot = snapshot
         let previous = previousSnapshot.state
@@ -301,27 +424,55 @@ final class SubscriptionModel {
         if case .paymentDue(let due) = read, !Self.newFailure(due, after: previous) {
             updated.localNotes = previousSnapshot.localNotes
         }
-        if updated != previousSnapshot || !wasKnown {
-            do {
-                updated = try keep(updated)
-            } catch {
-                log.warning("the subscription could not be kept on this Mac: \(error.localizedDescription)")
-            }
+        guard case .paymentDue(let due) = read else {
+            undecided = nil
+            if updated != previousSnapshot || !persisted { updated = kept(updated) }
+            snapshot = updated
+            return true
         }
+        // Another payment than the one waiting: that question is over.
+        if let waiting = undecided, !waiting.payment.isSamePayment(as: due) { undecided = nil }
+        if Self.newFailure(due, after: previous), undecided == nil { undecided = (due, nil) }
+        // The store is asked while anything it holds may differ, and while
+        // it has yet to say whether this payment is new (`keep` settles it).
+        let asks = undecided.map { $0.isNew == nil } ?? false
+        if updated != previousSnapshot || !persisted || asks { updated = kept(updated) }
         snapshot = updated
-        // Notes kept on this payment mean it was kept, and announced, before.
-        let announced = !updated.localNotes.isEmpty
-        if case .paymentDue(let due) = read, previous != read, Self.newFailure(due, after: previous), !announced,
-           let row = needsYouRow {
-            await notifier.post(OwnerNotification(itemID: row.id, title: row.heading, body: row.body))
+        if let notification = takeAnnouncement() { await notifier.post(notification) }
+        return true
+    }
+
+    /// The order of the next request of the subscription's state, taken
+    /// when it is sent. Whoever takes one says when its request was
+    /// answered or failed (`answered`; `adopt` and `adoptReply` do).
+    func ticket() -> Int {
+        issued += 1
+        if !unanswered.isEmpty { sentDuringAnother.insert(issued) }
+        unanswered.insert(issued)
+        return issued
+    }
+
+    /// The request sent as `asked` was answered, or failed.
+    func answered(_ asked: Int) {
+        unanswered.remove(asked)
+        sentDuringAnother.remove(asked)
+    }
+
+    /// `updated` as the store kept it, or as it is when the save failed.
+    private func kept(_ updated: SubscriptionSnapshot) -> SubscriptionSnapshot {
+        do {
+            return try keep(updated).snapshot
+        } catch {
+            log.warning("the subscription could not be kept on this Mac: \(error.localizedDescription)")
+            return updated
         }
     }
 
-    /// Whether `due` is a failure the Mac did not know of: another day, or
-    /// none before.
+    /// Whether `due` is a failed payment the Mac did not know of: another
+    /// one (`SubscriptionPaymentDue.isSamePayment`), or none before.
     private static func newFailure(_ due: SubscriptionPaymentDue, after previous: SubscriptionState) -> Bool {
         guard case .paymentDue(let known) = previous else { return true }
-        return known.declinedOn != due.declinedOn
+        return !known.isSamePayment(as: due)
     }
 
     /// How often the subscription and the plans are read while the app runs (FR-197).

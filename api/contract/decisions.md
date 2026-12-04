@@ -1980,9 +1980,9 @@ deploy". Each contract file is widened in place.
   timer, in place of an earlier item for the action (`inbox.resolved`).
   It is due in Finishing (guard `app_change_timed_out`), Done or
   Cancelled, held or not, because a live app's changes do not wait on the
-  task. Such a request waits only in those three states: only a deploy
-  that started leaves an app to change, and Return for rework is refused
-  once one has.
+  task. A teardown of a deploy waived in review is also due in Backlog,
+  Ready, Working and In review (guard `teardown_request_timed_out`): see
+  "A failed teardown is tried again from any state" below.
 - **A late result for a timed-out change (gate 9's review, M7, FR-187).**
   `[shape]` The hosting service may make a change after the timer has
   ended its request. A `finished` result the helper reports later for a
@@ -1990,10 +1990,12 @@ deploy". Each contract file is widened in place.
   result) is accepted once: the request becomes finished, `app.share_set`
   or `app.removed` is written and the Live app change failed item the
   timeout opened resolves, so the log follows what the hosting service
-  did. It is refused `invalid_state` once the owner has asked for a newer
-  Share or Remove app of the action, whose own result decides what the
-  app is. A late `failed` result changes nothing and is refused
-  `invalid_state`; the owner tries the change again from the card.
+  did. Once the owner has asked for a newer Share or Remove app of the
+  action, whose own result decides what the app is, a late `finished`
+  writes nothing. Any other late result of such a request, a `failed` one
+  included, is kept on the request as the helper's word that it stopped,
+  once, and writes nothing; the owner tries the change again from the
+  card.
 - **Try again on a failed teardown (gate 10, FR-180, FR-187).** `[shape]`
   The `live_app` family gains `teardown_failed`: the deploy was waived or
   its task cancelled after Start action, an open Live app change failed
@@ -2003,9 +2005,9 @@ deploy". Each contract file is widened in place.
   item that teardown's failure opens offers `try_again`
   (`remove_app`, when `teardown_failed`) before `open_task`, and stays
   open until the helper reports the teardown done. Remove app's other
-  guards from Cancelled are refused, as every pair from Cancelled was
-  before: removing a cancelled task's live app from its card is not part
-  of this gate.
+  guards from Cancelled were refused then, as every pair from Cancelled
+  was before; a cancelled task's live app is since removed from its card
+  ("A cancelled task's app can be made private or removed" below).
 - **The card's offers come from the server (gate 11, FR-181).** `[shape]`
   `live_app` gains `share_offered` and `remove_offered`: whether Set app
   share and Remove app would be accepted now, read from the same state
@@ -2036,7 +2038,23 @@ deploy". Each contract file is widened in place.
   contract has no deploy while the task's deploy may hold a place (the
   helper took up a `deploy_app` request for it) or is waived with a
   teardown unfinished or failed. Cancel still takes the place down. A
-  waived deploy whose teardown is done may be dropped.
+  waived deploy whose teardown is done may be dropped. The hosting service
+  binds a task's app to the action of its first push grant for good and
+  refuses any other action of the task (`binding_mismatch`, or
+  `app_removed` once the app is gone), so a deploy added after one whose
+  app the hosting service had was dropped could never run: Edit contract
+  and Complete contract adding one are refused `invalid_state` with a
+  `reason` that says to add a new task (`HostedApps.contract_refusal`).
+  The evidence is the helper's result of the teardown: `app_found` true
+  in `HelperRequestResult`, kept on the request row and in no event,
+  says the hosting service had an app of the task, which binds it. A
+  pickup alone is not (the helper checks the manifest before it asks for
+  a push grant), nor is `app_found` false (the hosting service answered
+  it has no app of the task) or a result from an earlier helper, which
+  does not say: those leave the deploy free to be added again. Where a
+  binding exists without that evidence (an earlier helper's result), the
+  hosting service refuses the added deploy's push grant, which stops it
+  with `push_grant_refused`, as any refused grant does.
 - **A failed teardown is tried again from any state (FR-180, FR-187).**
   `[reading]` A deploy waived in review is kept through Edit contract, so
   its task can be in Backlog, Ready, Working or In review when its
@@ -2044,7 +2062,18 @@ deploy". Each contract file is widened in place.
   those states as in Finishing, Done and Cancelled. Cancel resolves the
   task's Needs you items, the Live app change failed item among them, so
   Cancel first asks for a failed teardown again; a new failure opens the
-  item on the cancelled task with Try again.
+  item on the cancelled task with Try again. `hosted_request_timeout` has
+  a row for a `set_share` or `remove_app` request in every state one can
+  be outstanding in, and the server reads the timer's states from the
+  same rows (`HostedApps.change_states`): the states `remove_app` or
+  `set_app_share` is accepted in, and every state a task reaches from
+  them by an accepted row, since nothing but its result or the timer ends
+  such a request. A Share queued in Finishing and left outstanding by a
+  Cancel thus ends in Live app change failed in Cancelled too, and a
+  teardown queued in any state that the helper never answers ends there
+  with Try again. In review the timer's two rows are told apart
+  by the guards `snapshot_request_timed_out` and
+  `teardown_request_timed_out`.
 - **The owner's deploy approval names the image shown (FR-176).**
   `[shape]` Because the action keeps its id through Return for rework and
   Edit contract, `approve_action` by the owner on a deploy must carry the
@@ -2062,15 +2091,148 @@ deploy". Each contract file is widened in place.
   `[shape]` `stop_action` by the owner on a deploy must carry the same
   `binding`, with the choice `stop`; one with none is refused
   `invalid_state`. A Stop shown for an earlier image then never stops the
-  next one, which stays requested.
+  next one, which stays requested. An owner's Approve or Stop of a deploy
+  with no binding is refused with a `reason` that says to answer in Needs
+  you (`HostedApps.unbound_refusal`, one place for both): the Live app
+  card of v0.1.0-beta.3 to v0.1.0-beta.6 sends both unbound, while its
+  Needs you numbered choices send the item and the digest the server
+  lists and still work; v0.1.0-beta.1 and v0.1.0-beta.2 have no card and
+  send both unbound from Needs you, so they must be updated
+  (docs/DEPLOY.md, Hosted apps).
+- **Every card button names the item it answers (FR-176, FR-181).**
+  `[shape]` The Live app card sends the `binding` of the open Needs you
+  item each button answers, at the revision read, from the card the
+  owner clicked: Approve deploy and Stop the approval, Try again and
+  Waive Work snapshot failed, Build not possible or Deploy failed, Waive
+  and Return for rework the stopped action, and Remove app the Live app
+  change failed item's Try again. The server's one binding check refuses
+  `invalid_state` any whose item has closed or moved on, so a Waive
+  clicked on Build not possible after a retry started never withdraws the
+  new build. A button with no item to answer (Waive while the deploy
+  runs, Share, Remove app of a live app) is sent unbound.
+- **Every card command names the card it was drawn from (FR-176, FR-181,
+  FR-187).** `[shape]` What some card commands do is decided when they
+  run: Remove app's scope (one deploy's grant for a deploy whose receipt
+  was never accepted, else the whole app), the build or deploy a Try
+  again or a Waive answers, the Share a toggle changes. `LiveApp` gains
+  `revision`, the seq of the last event about the deploy, its own and its
+  holds', and every card command's body (`BoundChoiceRequest`,
+  `SetAppShareRequest`, `ReturnForReworkRequest`) gains the optional
+  `live_app_revision`. The Live app card sends the revision of the card
+  the owner clicked, captured at the click and kept through Remove app's
+  confirmation and the rework criteria selector, which close when it
+  changes. The server checks it in one place before the command's own
+  checks (`HostedApps.card_refusal`, for every command in
+  `HostedApps::CARD_COMMANDS`) and refuses `invalid_state`, with a
+  `reason` that says to look at the card again, when the deploy has an
+  event since: a receipt that lands while the owner confirms Remove app
+  never turns the removal of one deploy's grant into the whole app's.
+  Needs you answers through item bindings, which name the item, its
+  revision, the choice and the values shown, and carry no card revision.
+- **A cancelled task's app can be made private or removed (FR-187).**
+  `[shape]` Cancel leaves an app a receipt recorded online (it takes down
+  only what a started deploy created), and a Share or Remove app asked for
+  before it may fail afterwards. `set_app_share` and `remove_app` gain
+  rows from Cancelled for `app_live`, so the card of a cancelled task
+  offers the failed change again. Share on is refused there
+  (`share_on_cancelled_task`, a refusal guard of `set_app_share`, with a
+  `reason`): `share_offered` is true on a cancelled task only for a
+  shared app, whose toggle is Share off. This replaces the gate 10 note
+  above that Remove app's other guards from Cancelled are refused. FR-187
+  already says the card offers the failed change again; that a cancelled
+  task's app is not shared anew is recorded for the owner (question 60).
+- **One change of an app at a time (FR-181, FR-187).** `[shape]` Asking
+  for Share or Remove app writes no event, so `live_app_revision` cannot
+  tell a second card drawn from the same revision. Both commands are
+  refused `invalid_state`, with a `reason`, while a `set_share` or
+  `remove_app` request of the action is unfinished (`app_change_pending`),
+  read under the workspace lock every command takes
+  (`HostedApps.change_refusal`). The teardown a Waive or a Cancel queues
+  is not an owner's change and is queued regardless.
+- **A card command names its card or its item (FR-181, FR-187).**
+  `[shape]` No hosting service has been deployed, so no released Mac has
+  had a live app, and nothing is kept for a card command that names no
+  card. An owner's command in `HostedApps::CARD_COMMANDS` on a Deploy a
+  live app (Approve, Stop, Waive, Try again, Return for rework, Set app
+  share, Remove app) must carry `live_app_revision` or a Needs you
+  `binding`. With neither it is refused `invalid_state`, with a `reason`
+  that says to update the app, and nothing is written or queued. The
+  helper's Stop and commands on other kinds of action carry none. This
+  replaces the earlier rule that refused only a revisionless Remove app on
+  an app whose deploy had once offered a grant's removal.
+- **A Share with no confirmed result leaves Make private (FR-187).**
+  `[shape]` The helper's result of a Share on can be lost after the
+  hosting service made it; the request then fails or times out and the log
+  still says private. `live_app` gains `share_unconfirmed`, true while the
+  last `set_share` request of a live app is not finished, and
+  `make_private_offered`: Set app share would be accepted, no change is
+  pending, and the sharing is unconfirmed or the task is cancelled with an
+  app not recorded as shared. Make private sends Set app share with
+  `shared` false, which the state table already accepts in Finishing, Done
+  and Cancelled; a cancelled task still never accepts Share on. The Mac
+  shows the app as shared when the hosting service's read says so,
+  whatever the page records. A later Share change reported made, or a late
+  report of the lost one, confirms the sharing again.
+- **An older Share never lands after a newer one (FR-187).** `[shape]`
+  The hosting service takes a Share from any request, in the order they
+  arrive, so a Share on the timer ended could reach it after a later Make
+  private. Three things keep the order on this side. The helper works a
+  `set_share` request in the task's turn and, as the last step before
+  each call to the hosting service, reports the request's progress: only
+  a completed report lets the call go out, and `report_request_progress`
+  refuses one for a request that has ended. The server refuses Set app
+  share and Remove app (`app_change_unacknowledged`, `invalid_state` with
+  a `reason`) while a change of the action that the timer ended after a
+  helper took it up has no result from that helper, and the card offers
+  neither until then; the helper's late result, or a new helper token,
+  which ends the old helper's calls, is that word
+  (`HostedApps.change_unacknowledged?`). A request no helper took up has
+  no worker and needs none. Chosen over leaving a taken-up request to
+  wait for its helper with no timer, which FR-187 rules out. After a
+  Share the helper reads the app from the hosting service and reports the
+  request failed when the read does not show what was asked. What is
+  left: a call the hosting service receives or applies after the helper
+  gave up on it, a first Share an earlier helper sends after a new helper
+  token while its client waits for a hosting token among them, and a
+  Share the hosting service wrote to the app's record and not to its
+  routing record, which a retry reports made; closing both needs a
+  per-app change sequence on the hosting service.
+- **Taken up is the helper's own word, not the poll's (FR-187).**
+  `[shape]` `get_helper_next` marks a request picked up before its answer
+  is sent, so a lost answer leaves a picked-up request whose id no helper
+  knows. A `set_share` or `remove_app` request therefore counts as taken
+  up only once the helper has reported a step of it
+  (`report_request_progress`, which names the request): `picked_up_at`
+  alone holds nothing back, and a request never reported on is let go at
+  its timeout. The helper sends that report, and needs it completed, as
+  the last step before every call that asks the hosting service for a
+  Share or a removal, so it never changes hosting for a request the
+  server does not know it has. The word that ends the wait, the helper's
+  late `failed` result or a new helper token, opens Live app change
+  failed again in place of the timer's (`HostedApps.acknowledge_change`):
+  the card's offers change with no event of the action, and those inbox
+  events are what an open task page reads again for. A deploy's
+  `reserved_place?` still goes by `picked_up_at`: there a pickup the
+  helper never learned of only asks for a removal that finds nothing.
+- **A Share a new helper token fails is a failed change (FR-187).**
+  `[shape]` `issue_helper_token` fails every unfinished request. For a
+  `set_share` request it now goes through `HostedApps.record_change`, so
+  Live app change failed opens, naming the change
+  (`share_change_unfinished` on the command's row).
 - **Letting a deploy's failed gate through asks for the owner's approval
   (FR-176).** `[reading]` L200 makes an override of the check that
   stopped an action the owner approving it. For Deploy a live app, which
   only the owner approves for the digest shown, the override clears the
   gate only: it writes `check.overridden`, then `action.requested` again
   (the action machine's `stopped` to `requested` by `override_check`),
-  closes `action_stopped` and holds the task with `owner_approval`, whose
-  Approval item shows the digest. No approval job is queued (FR-176).
+  closes `action_stopped` and runs `request_action`, as Record image
+  digest does: the gates in force at the new request run, the overridden
+  one cleared by its stored result. A blocking gate enabled while the
+  deploy was stopped stops it again, and only once every gate clears
+  does the task hold with `owner_approval`, whose Approval item shows the
+  digest. The log audit freezes the gates at each `action.requested`, so
+  an approval after the override passes it. No approval job is queued
+  (FR-176).
 
 ## Coverage index
 

@@ -75,6 +75,16 @@ requires a separate owner decision. The Apple tools exceed the macOS 14
 floor. [Docker terms](https://www.docker.com/legal/docker-subscription-service-agreement/)
 and [component measurements and platform sources](../beta-setup/runtime-evaluation.md).
 
+The direct static-site builder is separate from the workspace timings in
+the table. Its retained masked specimen took 44.80 and 47.89 s from
+launch through guest exit. Separately prepared masked copies took 49.14
+and 59.36 s; their run-time package identity was not recorded. The
+retained unmasked package path took 160.79 and 167.63 s. Its original
+clean build revision was not captured. Each cold run expanded about
+3.5 GiB. Both retained builders used the hardened virtualization
+entitlement. Rebuild and re-sign the masked derivative when its pinned
+base changes. [Builder measurements and package hashes](../beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
+
 ## Durability and rollback
 
 After a forced stop one guest failed to answer SSH within 70 s. Its cause
@@ -87,10 +97,18 @@ after push to a local unauthenticated registry. Its initial 404 showed
 absence only. A separate one-off local-adapter probe observed no workspace
 deploy request before approval. The local registry refused an anonymous
 push with 401 and accepted both artifacts using its password. The hosting
-controller refused deployment of the alternate digest. Grant issuance
-before approval, ECR and scoped credentials remain untested. Neither the
-local approval harness nor that earlier direct VZ launcher is available in the
-checkout. [Developer observations](../beta-setup/runtime-evaluation.md)
+controller refused deployment of the alternate digest. The checkout includes the [static-site direct VZ builder and local
+approval fixture](../../scripts/runtime-prototype/builder/README.md).
+Docker hosts its control-plane fixtures on the development Mac. The
+local workspace refused a premature helper start. The fixture created
+its registry password before approval. Whether hosting will issue a
+grant before approval remains untested. Production grant issuance,
+ECR and a direct VZ web-app build remain open. [Developer observations](../beta-setup/runtime-evaluation.md)
+
+The private diagnostic has a two-launch rehearsal for a retained disk and
+EFI store. It compares the fixture task and its event history before any
+task write on reopen. Hosted sign-in stays in memory for each launch.
+[Private rehearsal procedure](../../scripts/runtime-prototype/hosted/README.md#verify-a-task-survives-a-private-reopen)
 
 Prototype a durable workspace data disk and external backups. Keep pending
 OCI layouts and their digests in private, atomically written host storage.

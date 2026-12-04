@@ -22,6 +22,9 @@ enum LiveAppGone: Equatable, Sendable {
 struct LiveAppDetails: Equatable, Sendable {
     var address: URL?
     var shared: Bool
+    /// The last Share change ended with no recorded success, and no hosting
+    /// read says the app is shared: the card says it cannot tell (FR-187).
+    var shareUnconfirmed: Bool = false
     var databaseFull: Bool
     /// A Share on, Share off or Remove app the helper has not yet reported (FR-187).
     var pending: LiveApp.Pending? = nil
@@ -47,7 +50,10 @@ enum LiveAppState: Equatable, Sendable {
 
 /// The card's buttons, in the order the card shows them.
 enum LiveAppButton: CaseIterable, Hashable, Sendable {
-    case approveDeploy, stop, waive, tryAgain, returnForRework, open, copyLink, shareOn, shareOff, removeApp
+    case approveDeploy, stop, waive, tryAgain, returnForRework, open, copyLink, shareOn, shareOff
+    /// Share off, offered beside the toggle when it does not already offer it (FR-187).
+    case makePrivate
+    case removeApp
 }
 
 /// One line of the checklist.
@@ -80,32 +86,92 @@ struct LiveAppCard: Equatable, Sendable {
     let state: LiveAppState
     /// Whether the stopped action's Needs you item offers Return for rework.
     let offersReturnForRework: Bool
-    /// Whether Share is on, from `live_app`; it picks Share on or Share off.
+    /// Whether Share is on: `live_app` says so, or the hosting service's
+    /// read of the live app does, which is shown even when the task page has
+    /// no record of it (FR-187). It picks Share on or Share off.
     let shared: Bool
-    /// Whether the server offers Share on or Share off, and Remove app: the
-    /// card adds no rule of its own to either (FR-181).
+    /// Whether the server offers Share on or Share off, Make private, and
+    /// Remove app: the card adds no rule of its own to any (FR-181).
     let shareOffered: Bool
+    var makePrivateOffered: Bool = false
     let removeOffered: Bool
+    /// The Needs you item each button answers, at the revision read, so the
+    /// server refuses a click on a card whose item has since closed or moved
+    /// on. A button with no open item to name has none.
+    let bindings: [LiveAppButton: SolutionBinding]
+    /// `live_app`'s revision when this card was read, which every command
+    /// of the card sends back, so the server refuses a click once the deploy
+    /// has an event since (FR-176, FR-181, FR-187). Nil from an older server.
+    var revision: Int? = nil
+
     /// What Approve deploy names (FR-176): the open approval item and the
     /// digest the card shows, so the server refuses it for any other image.
     /// Nil when the read has no such item or digest.
-    var approval: SolutionBinding? = nil
+    var approval: SolutionBinding? { bindings[.approveDeploy] }
 
     /// The card for `page`, or nil when the read has no `live_app`. The
     /// server folds the action, its holds' causes, the receipt and the
     /// owner's Share and Remove app choices into it; `app`, the hosting
-    /// service's read, only says whether the database is full.
+    /// service's read, says whether the database is full and, when it says
+    /// the live app is shared, that it is (FR-187).
     static func make(page: TaskPage, app: HostedApp?) -> LiveAppCard? {
         guard let live = page.liveApp else { return nil }
         let rework = page.inboxItems.contains {
             $0.kind == .stoppedAction && $0.state == .open && $0.actionID == live.actionID
                 && $0.choices.contains(.returnForRework)
         }
+        let state = state(of: live, in: page, app: app)
         return LiveAppCard(
-            taskID: page.task.id, actionID: live.actionID, state: state(of: live, in: page, app: app),
-            offersReturnForRework: rework, shared: live.shared,
-            shareOffered: live.shareOffered, removeOffered: live.removeOffered,
-            approval: live.step == .waitingForApproval ? approval(of: live.actionID, in: page) : nil)
+            taskID: page.task.id, actionID: live.actionID, state: state,
+            offersReturnForRework: rework, shared: shared(live, app: app),
+            shareOffered: live.shareOffered, makePrivateOffered: live.makePrivateOffered,
+            removeOffered: live.removeOffered,
+            bindings: bindings(of: live, state: state, in: page), revision: live.revision)
+    }
+
+    /// Whether the app is shared: the task page's record, or a hosting read
+    /// of the live app that says it is. A lost result can leave the page
+    /// saying private while the app is public, never the reverse shown as
+    /// private (FR-187).
+    static func shared(_ live: LiveApp, app: HostedApp?) -> Bool {
+        live.shared || (app?.state == .live && app?.shared == true)
+    }
+
+    /// The binding of each button that answers an open Needs you item, in one place.
+    static func bindings(of live: LiveApp, state: LiveAppState, in page: TaskPage) -> [LiveAppButton: SolutionBinding] {
+        let action = live.actionID
+        func binding(_ kind: NeedsYouItem, _ choice: InboxChoice, byAction: Bool = true) -> SolutionBinding? {
+            guard let item = page.inboxItems.last(where: {
+                $0.kind == kind && $0.state == .open && (!byAction || $0.actionID == action)
+            }), let revision = item.revision, item.choices.contains(choice) else { return nil }
+            let shown = item.solutions?.first(where: { $0.choice == choice })?.shownValues ?? [:]
+            return SolutionBinding(itemID: item.id, revision: revision, choice: choice, shownValues: shown)
+        }
+        var found: [LiveAppButton: SolutionBinding?] = [:]
+        switch state {
+        case .waitingForApproval:
+            if live.step == .waitingForApproval, let approve = approval(of: action, in: page) {
+                found[.approveDeploy] = approve
+                found[.stop] = SolutionBinding(
+                    itemID: approve.itemID, revision: approve.revision, choice: .stop, shownValues: approve.shownValues)
+            }
+        case .snapshotFailed:
+            found[.tryAgain] = binding(.snapshotFailed, .tryAgain, byAction: false)
+            found[.waive] = binding(.snapshotFailed, .waive, byAction: false)
+        case .buildNotPossible:
+            found[.tryAgain] = binding(.buildUnavailable, .tryAgain)
+            found[.waive] = binding(.buildUnavailable, .waive)
+        case .failedAfterStart:
+            found[.tryAgain] = binding(.deployFailed, .tryAgain)
+            found[.waive] = binding(.deployFailed, .waive)
+        case .failedBeforeStart:
+            found[.waive] = binding(.stoppedAction, .waive)
+            found[.returnForRework] = binding(.stoppedAction, .returnForRework)
+        default: break
+        }
+        // Try again of a failed teardown is Remove app.
+        found[.removeApp] = binding(.appChangeFailed, .tryAgain)
+        return found.compactMapValues { $0 }
     }
 
     /// The binding of the deploy's approval: its open approval item, at the
@@ -137,9 +203,10 @@ struct LiveAppCard: Equatable, Sendable {
             return .working(step: step(helperStep: live.helperStep), since: since(.actionStarted), deployStarted: true)
         case .live:
             let full = app?.state == .live && app?.databaseFull == true
+            let hosted = app?.state == .live && app?.shared == true
             return .live(LiveAppDetails(
-                address: live.address.flatMap(URL.init(string:)), shared: live.shared, databaseFull: full,
-                pending: live.pending))
+                address: live.address.flatMap(URL.init(string:)), shared: shared(live, app: app),
+                shareUnconfirmed: live.shareUnconfirmed && !hosted, databaseFull: full, pending: live.pending))
         case .failed:
             let holds = Set(page.holds.filter { $0.closedAt == nil }.map(\.reason))
             if holds.contains(.snapshotFailed) {
@@ -220,7 +287,8 @@ struct LiveAppCard: Equatable, Sendable {
         case .snapshotFailed(let cause): LiveAppWords.snapshotFailure(cause)
         case .buildNotPossible(let cause): LiveAppWords.buildUnavailable(cause)
         case .working(let step, _, _): LiveAppWords.doing(step)
-        case .waitingForApproval: LiveAppCopy.waitingForApproval.text
+        // Until a rule's check opens the approval item, there is nothing to approve.
+        case .waitingForApproval: (approval == nil ? LiveAppCopy.checkingBeforeApproval : .waitingForApproval).text
         case .live(let details):
             if let pending = details.pending, details.address != nil {
                 LiveAppWords.changing(pending)
@@ -228,6 +296,8 @@ struct LiveAppCard: Equatable, Sendable {
                 LiveAppCopy.databaseFull.text
             } else if details.address == nil {
                 LiveAppCopy.liveNoDetails.text
+            } else if details.shareUnconfirmed {
+                LiveAppCopy.liveUnconfirmed.text
             } else {
                 (details.shared ? LiveAppCopy.liveShared : .livePrivate).text
             }
@@ -264,13 +334,15 @@ struct LiveAppCard: Equatable, Sendable {
     /// What the QR code holds: the app's address, when it is known.
     var qrText: String? { address?.absoluteString }
 
-    /// The choices FR-181 gives each state. Share on, Share off and Remove
-    /// app are offered exactly when the server says so (`share_offered`,
-    /// `remove_offered`); no state, step, cause or pending change adds or
-    /// hides them here.
+    /// The choices FR-181 gives each state. Share on, Share off, Make
+    /// private and Remove app are offered exactly when the server says so
+    /// (`share_offered`, `make_private_offered`, `remove_offered`); no state,
+    /// step, cause or pending change adds or hides them here. Make private
+    /// sends what Share off sends, so it is left out beside a Share off.
     var buttons: [LiveAppButton] {
         var buttons = otherButtons
         if shareOffered { buttons.append(shared ? .shareOff : .shareOn) }
+        if makePrivateOffered, !buttons.contains(.shareOff) { buttons.append(.makePrivate) }
         if removeOffered { buttons.append(.removeApp) }
         return buttons
     }
@@ -281,8 +353,9 @@ struct LiveAppCard: Equatable, Sendable {
         case .snapshotFailed, .buildNotPossible, .failedAfterStart: return [.tryAgain, .waive]
         case .working(_, _, let started): return started ? [.waive] : []
         // The deploy holds for the owner's approval, which Waive cannot
-        // answer: Stop does (FR-176, FR-181).
-        case .waitingForApproval: return [.approveDeploy, .stop]
+        // answer: Stop does (FR-176, FR-181). Both answer the approval item,
+        // which opens once the rules' checks of the deploy have finished.
+        case .waitingForApproval: return approval == nil ? [] : [.approveDeploy, .stop]
         case .failedBeforeStart: return (offersReturnForRework ? [.returnForRework] : []) + [.waive]
         // Every live app has its receipt's address; with none, no Open or Copy.
         case .live(let details): return details.address == nil ? [] : [.open, .copyLink]
@@ -404,6 +477,7 @@ enum LiveAppWords {
         case .open: LiveAppCopy.open.text
         case .copyLink: (shared ? LiveAppCopy.copyLink : .copy).text
         case .shareOn, .shareOff: LiveAppCopy.share.text
+        case .makePrivate: LiveAppCopy.makePrivate.text
         case .removeApp: LiveAppCopy.removeApp.text
         }
     }
@@ -418,6 +492,7 @@ enum LiveAppWords {
         case .open: LiveAppCopy.openHint.text
         case .copyLink: LiveAppCopy.copyHint.text
         case .shareOn, .shareOff: (shared ? LiveAppCopy.shareIsOn : .shareIsOff).text
+        case .makePrivate: LiveAppCopy.makePrivateHint.text
         case .removeApp: LiveAppCopy.removeAppHint.text
         }
     }

@@ -795,8 +795,8 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         try await record(.stopAction, Self.id(actionID), key: key).stopAction(actionID, key)
     }
 
-    public func waiveAction(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await record(.waiveAction, Self.id(actionID), key: key).waiveAction(actionID, key)
+    public func waiveAction(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.waiveAction, Self.id(actionID), key: key, body: Self.liveAppBody(liveAppRevision)).waiveAction(actionID, key)
     }
 
     public func markActionDone(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
@@ -807,25 +807,32 @@ public final class FakeOwnerAPI: OwnerAPI, HelperTokenIssuing, @unchecked Sendab
         try await record(.overturnApproval, Self.id(actionID), key: key).overturnApproval(actionID, key)
     }
 
-    public func retrySnapshot(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await record(.retrySnapshot, Self.id(taskID), key: key).retrySnapshot(taskID, key)
+    public func retrySnapshot(taskID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.retrySnapshot, Self.id(taskID), key: key, body: Self.liveAppBody(liveAppRevision)).retrySnapshot(taskID, key)
     }
 
-    public func retryBuild(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await record(.retryBuild, Self.id(actionID), key: key).retryBuild(actionID, key)
+    public func retryBuild(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.retryBuild, Self.id(actionID), key: key, body: Self.liveAppBody(liveAppRevision)).retryBuild(actionID, key)
     }
 
-    public func retryDeploy(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await record(.retryDeploy, Self.id(actionID), key: key).retryDeploy(actionID, key)
+    public func retryDeploy(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.retryDeploy, Self.id(actionID), key: key, body: Self.liveAppBody(liveAppRevision)).retryDeploy(actionID, key)
     }
 
-    public func setAppShare(actionID: UUID, shared: Bool, key: IdempotencyKey) async throws -> PlainOutcome {
-        let body = SetAppShareRequest(shared: shared)
+    public func setAppShare(actionID: UUID, shared: Bool, liveAppRevision: Int?, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        let body = SetAppShareRequest(shared: shared, liveAppRevision: liveAppRevision)
         return try await record(.setAppShare, Self.id(actionID), key: key, body: body).setAppShare(actionID, shared, key)
     }
 
-    public func removeApp(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await record(.removeApp, Self.id(actionID), key: key).removeApp(actionID, key)
+    /// What the HTTP client sends for a Live app card command with no other
+    /// field: the card's revision, or no body.
+    private static func liveAppBody(_ revision: Int?) -> LiveAppCommandRequest? {
+        revision.map { LiveAppCommandRequest(liveAppRevision: $0) }
+    }
+
+    public func removeApp(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await record(.removeApp, Self.id(actionID), key: key, body: Self.liveAppBody(liveAppRevision)).removeApp(actionID, key)
     }
 
     public func changeWorkspaceSettings(_ request: ChangeWorkspaceSettingsRequest, key: IdempotencyKey) async throws

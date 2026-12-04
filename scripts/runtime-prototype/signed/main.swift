@@ -77,44 +77,95 @@ func run() throws {
     defer { withExtendedLifetime(parentExit) {} }
     #endif
     #if LEVERAGE_GUEST_REHEARSAL
-    guard CommandLine.arguments.count == 5,
+    guard CommandLine.arguments.count == 7,
           let first = UInt16(CommandLine.arguments[3]), let last = UInt16(CommandLine.arguments[4]),
-          first > 1024, last >= first, last - first < 10 else { throw CocoaError(.fileReadInvalidFileName) }
+          first > 1024, last >= first, last - first < 10,
+          ["fresh", "seed", "reopen"].contains(CommandLine.arguments[6]) else { throw CocoaError(.fileReadInvalidFileName) }
+    let control = URL(fileURLWithPath: CommandLine.arguments[5], isDirectory: true)
+    let reopen = CommandLine.arguments[6] == "reopen"
     let timeout = 1000
     #else
     guard CommandLine.arguments.count == 3 else { throw CocoaError(.fileReadInvalidFileName) }
     let timeout = 420
+    let reopen = false
     #endif
     guard let media = Bundle.main.resourceURL else {
         throw CocoaError(.fileReadInvalidFileName)
     }
-    // Only create new state. A repeated invocation cannot overwrite another disk.
     let state = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-    guard mkdir(state.path, 0o700) == 0 else {
+    if !reopen, mkdir(state.path, 0o700) != 0 {
         throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
-    let disk = state.appendingPathComponent("workspace.raw")
-    guard FileManager.default.createFile(atPath: disk.path, contents: nil,
-                                         attributes: [.posixPermissions: 0o600]) else {
-        throw CocoaError(.fileWriteUnknown)
+    #if LEVERAGE_GUEST_REHEARSAL
+    guard control.deletingLastPathComponent() == state.deletingLastPathComponent(),
+          control.lastPathComponent.hasPrefix("boot-"),
+          UUID(uuidString: String(control.lastPathComponent.dropFirst(5))) != nil else {
+        throw CocoaError(.fileReadCorruptFile)
     }
-    let writable = try FileHandle(forWritingTo: disk)
-    let unpack = Process()
-    unpack.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
-    unpack.arguments = ["-dc", media.appendingPathComponent("base.raw.gz").path]
-    unpack.standardOutput = writable
-    try unpack.run()
-    unpack.waitUntilExit()
-    guard unpack.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
-    try writable.truncate(atOffset: 8 << 30)
-    try writable.close()
-    print("LEVERAGE_PROBE_DISK unpacked_kib=\(try diskKiB(disk))")
+    for directory in [state, control] {
+        var properties = stat()
+        guard lstat(directory.path, &properties) == 0, properties.st_uid == getuid(),
+              properties.st_mode & S_IFMT == S_IFDIR, properties.st_mode & 0o077 == 0 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+    let lock = open(state.appendingPathComponent("disk.lock").path,
+                    O_RDWR | O_CLOEXEC | O_NOFOLLOW | (reopen ? 0 : O_CREAT | O_EXCL), 0o600)
+    guard lock >= 0 else { throw POSIXError(.EIO) }
+    defer { close(lock) }
+    guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw POSIXError(.EBUSY) }
+    #endif
+    let disk = state.appendingPathComponent("workspace.raw")
+    let efi = state.appendingPathComponent("efi")
+    if reopen {
+        for file in [disk, efi] {
+            var properties = stat()
+            guard lstat(file.path, &properties) == 0, properties.st_uid == getuid(),
+                  properties.st_mode & S_IFMT == S_IFREG, properties.st_nlink == 1, properties.st_size > 0 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+    } else {
+        guard FileManager.default.createFile(atPath: disk.path, contents: nil,
+                                             attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let writable = try FileHandle(forWritingTo: disk)
+        defer { try? writable.close() }
+        let unpack = Process()
+        unpack.executableURL = URL(fileURLWithPath: "/usr/bin/gzip")
+        unpack.arguments = ["-dc", media.appendingPathComponent("base.raw.gz").path]
+        #if LEVERAGE_GUEST_REHEARSAL
+        // Zeros in the Ubuntu base need no allocated blocks. The same sparse
+        // disk is attached again on reopen.
+        let output = Pipe()
+        unpack.standardOutput = output
+        try unpack.run()
+        try? output.fileHandleForWriting.close()
+        var offset: UInt64 = 0
+        while let data = try output.fileHandleForReading.read(upToCount: 1 << 20), !data.isEmpty {
+            if data.contains(where: { $0 != 0 }) {
+                try writable.seek(toOffset: offset)
+                try writable.write(contentsOf: data)
+            }
+            offset += UInt64(data.count)
+        }
+        #else
+        unpack.standardOutput = writable
+        try unpack.run()
+        #endif
+        unpack.waitUntilExit()
+        guard unpack.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        try writable.truncate(atOffset: 8 << 30)
+    }
+    let allocation = try diskKiB(disk)
+    print("LEVERAGE_PROBE_DISK \(reopen ? "reopened" : "unpacked")_kib=\(allocation)")
 
     let configuration = VZVirtualMachineConfiguration()
     configuration.cpuCount = 2
     configuration.memorySize = 2 << 30
     let loader = VZEFIBootLoader()
-    loader.variableStore = try VZEFIVariableStore(creatingVariableStoreAt: state.appendingPathComponent("efi"))
+    loader.variableStore = reopen ? VZEFIVariableStore(url: efi) : try VZEFIVariableStore(creatingVariableStoreAt: efi)
     configuration.bootLoader = loader
     configuration.socketDevices = [VZVirtioSocketDeviceConfiguration()]
     configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
@@ -169,7 +220,7 @@ func run() throws {
         }
         #if LEVERAGE_GUEST_REHEARSAL
         guard let device = vm.socketDevices.first as? VZVirtioSocketDevice else { exit(EXIT_FAILURE) }
-        do { boot.bridge = try RehearsalBridge(state: state, device: device, ports: first...last) }
+        do { boot.bridge = try RehearsalBridge(state: control, device: device, ports: first...last) }
         catch { exit(EXIT_FAILURE) }
         #else
         readHealth(vm, boot: boot)

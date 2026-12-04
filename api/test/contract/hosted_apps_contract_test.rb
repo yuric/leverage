@@ -462,14 +462,20 @@ class HostedAppsContractTest < Minitest::Test
   end
 
   # Gate 9: a Share or Remove app nobody finishes ends in Live app change
-  # failed, wherever the task is, through the same timer.
+  # failed, wherever the task is, through the same timer: the timer has a
+  # row in every state set_app_share or remove_app is accepted in, so a
+  # teardown Try again queues before Finishing can never wait for ever.
   def test_share_and_remove_app_time_out_into_live_app_change_failed
     timer = Leverage::Contract.timers.fetch("timers").find { |entry| entry["timer"] == "hosted_request_timeout" }
     assert_includes timer.dig("due_at", "plus"), "set_share or remove_app"
     changes = rows_of("hosted_request_timeout").select do |row|
-      row["guard"] == [ "app_change_timed_out" ] || %w[done cancelled].include?(row["from"])
+      row["guard"].intersect?(%w[app_change_timed_out teardown_request_timed_out]) || row["guard"].empty?
     end
-    assert_equal %w[cancelled done finishing], changes.map { |row| row["from"] }.sort
+    accepted = %w[set_app_share remove_app].flat_map { |command| rows_of(command) }
+      .select { |row| row["refusal"].nil? }.map { |row| row["from"] }.uniq.sort
+    assert_equal %w[backlog cancelled done finishing in_review ready working], accepted
+    assert_equal accepted, changes.map { |row| row["from"] }.sort
+    assert_equal accepted, Leverage::HostedApps::CHANGE_COMMANDS.keys.flat_map { |kind| Leverage::HostedApps.change_states(kind) }.uniq.sort
     changes.each do |row|
       assert_equal [ [ "inbox.opened" ], [], [ "inbox.resolved" ] ],
         [ row["events"], row["holds_opened"], row["side_events"].map { |entry| entry["event"] } ], row["from"]
@@ -502,8 +508,17 @@ class HostedAppsContractTest < Minitest::Test
     page = schemas.fetch("TaskPage")
     assert_includes page.fetch("required"), "live_app"
     card = schemas.fetch("LiveApp")
-    assert_equal %w[action_id address cause helper_step pending remove_offered share_offered shared step workspace_id],
-      card.fetch("required").sort, "the card offers what the server would accept (gate 11)"
+    assert_equal %w[action_id address cause helper_step make_private_offered pending remove_offered revision share_offered
+                    share_unconfirmed shared step workspace_id],
+      card.fetch("required").sort, "the card offers what the server would accept (gate 11), from the revision it names"
+    # Every card command can send back the revision its button was drawn
+    # from, and the server checks it in one place (HostedApps.card_refusal).
+    Leverage::HostedApps::CARD_COMMANDS.each_key do |command|
+      operation = doc.fetch("paths").values.flat_map(&:values).find { |op| op.is_a?(Hash) && op["operationId"] == command }
+      ref = operation.dig("requestBody", "content", "application/json", "schema", "$ref")
+      body = schemas.fetch(ref.split("/").last)
+      assert body.fetch("properties").key?("live_app_revision"), command
+    end
     card.fetch("examples").each { |example| assert validator("LiveApp").valid?(example) }
   end
 
@@ -517,5 +532,31 @@ class HostedAppsContractTest < Minitest::Test
     rows_of("approve_action").select { |row| row["guard"].include?("deploy_action") }.each do |row|
       refute_includes row["holds_opened"], "action_unconfirmed"
     end
+  end
+
+  # Fifth round, findings 1, 5 and 7 (FR-187): a live app's Share and
+  # Remove app are accepted in the same states, Cancelled among them, so a
+  # change that fails after Cancel is offered again; the refusals the rows
+  # do not carry are named; and the timer's note says where it is due.
+  def test_a_live_apps_changes_are_accepted_wherever_the_app_can_be
+    accepted = %w[set_app_share remove_app].to_h do |command|
+      live = rows_of(command).select { |row| row["guard"] == %w[deploy_action app_live] && row["refusal"].nil? }
+      live.each { |row| assert_equal row["from"], row["to"], command }
+      [ command, live.map { |row| row["from"] }.sort ]
+    end
+    assert_equal({ "set_app_share" => %w[cancelled done finishing], "remove_app" => %w[cancelled done finishing] }, accepted)
+    commands = machine.fetch("commands").to_h { |entry| [ entry.fetch("command"), entry.fetch("refusal_guards", []) ] }
+    conditions = machine.fetch("guard_conditions").map { |guard| guard.fetch("guard") }
+    { "set_app_share" => %w[app_change_pending app_change_unacknowledged share_on_cancelled_task],
+      "remove_app" => %w[app_change_pending app_change_unacknowledged] }.each do |command, guards|
+      guards.each do |guard|
+        assert_includes commands.fetch(command), { "when" => guard, "refusal" => "invalid_state" }, command
+        assert_includes conditions, guard
+      end
+    end
+    note = Leverage::Contract.timers.fetch("timers").find { |entry| entry["timer"] == "hosted_request_timeout" }.fetch("note")
+    assert_includes note, "Finishing, Done and Cancelled for Share"
+    timed = rows_of("hosted_request_timeout").select { |row| row["refusal"].nil? }.map { |row| row["from"] }
+    assert_empty accepted.values.flatten - timed
   end
 end
