@@ -1255,7 +1255,7 @@ the best-effort isolation the owner accepted for all five harnesses. The state
 table’s `mention_machine` records the state and rearm flag on each
 mention event, including an interrupted, expired or failed attempt. The
 mentioned seat ends its own open attempt as failed with `fail_mention`
-when it cannot answer it (DB-58, awaiting the owner's question 45); the
+when it cannot answer it (DB-58, question 45, answered 2026-12-04); the
 mention then waits for Ask again, as after expiry. `CreateTaskRequest`
 takes the proposing attempt's `attempt_id` beside `mention_id`, and the
 task request is refused unless that attempt is the open one (DB-59). The

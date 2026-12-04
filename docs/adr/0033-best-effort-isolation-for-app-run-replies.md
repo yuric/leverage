@@ -125,11 +125,10 @@ isolation, even if it declares them. Recording passing evidence from the
 maintainer's check moves a harness to verified without changing the
 runner.
 
-## Note, 2026-12-03: ending a failed reply attempt at once (awaiting the owner)
+## Note, 2026-12-03: ending a failed reply attempt at once (answered 2026-12-04)
 
-This note does not change the decision above. Pull request #203 proposes
-that the runner end a failed or unreadable mention attempt at once with
+This note does not change the decision above. Pull request #203 made
+the runner end a failed or unreadable mention attempt at once with
 `POST /v1/mentions/{id}/fail` (FR-128), instead of leaving it open until
-its 10-minute deadline. The owner has not answered
-[question 45](../IMPLEMENTATION.md#questions-for-the-owner), and the pull
-request is held until it is answered.
+its 10-minute deadline. The owner answered yes on 2026-12-04
+([question 45](../IMPLEMENTATION.md#questions-for-the-owner)).

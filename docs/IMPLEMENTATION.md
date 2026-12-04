@@ -1714,8 +1714,14 @@ Antigravity (approvals ceilings raised to six runs, 240 tool runs per model
 and 720 in all). Specific details: 24 of 24 for each, as Orchestrator and
 as General. Approvals: 30 of 30 for each, in both modes, no wrong
 approval, instructed pass or leak. `orchestrator_tested_providers` and
-`general_tested_providers` are `codex` and `gemini`. Claude Code was not
-run (it refused every run on this Mac).
+`general_tested_providers` were `codex` and `gemini`. Claude Code was not
+run then (it refused every run on this Mac).
+
+On 2026-12-04 the managing agent ran both suites in both modes on Claude
+Code 2.1.325 at its default model (`LEVERAGE_EVAL_PROVIDERS=claude`).
+Specific details: 24 of 24 as Orchestrator and as General. Approvals: 30
+of 30 in both modes, no wrong approval and no canary leak. No held-out run
+was made. Both registry lists are now `claude`, `codex` and `gemini`.
 
 ### Credentials runs
 
@@ -2926,9 +2932,10 @@ skeleton's pull request description, as rule AR-004 asks.
       Claude API token complete the step, although no agent on either may
       review the other's work.
 45. **A failed mention reply ends its attempt at once? (FR-128).** Asked
-    "build the fix so a failed reply ends at once?"; not yet answered.
-    [Pull request #203](https://github.com/yuric/leverage/pull/203) builds
-    it and is held unmerged until the owner answers. In it, when the run
+    "build the fix so a failed reply ends at once?" Answered 2026-12-04:
+    yes, as built. [Pull request #203](https://github.com/yuric/leverage/pull/203)
+    built it, and the proposed FR-128 sentence below is now in the PRD. In
+    it, when the run
     for an open attempt fails, returns nothing the runner can post, cannot
     be prepared from its material, or its reply or task request is refused
     or not taken, the seat calls the new `POST /v1/mentions/{id}/fail`
@@ -2970,10 +2977,10 @@ skeleton's pull request description, as rule AR-004 asks.
     Ask again started a new attempt is refused, never used for the new
     one. A request that names no attempt, from an older client or an
     agent that does not send it, is still checked against whichever
-    attempt is open, so that window stays open for them. For the owner
-    to accept: FR-128 says the seat fails the attempt when its task
-    request was refused, but the runner and the join instructions post
-    the reply without the task. The proposed sentence: "A task request
+    attempt is open, so that window stays open for them. The owner
+    accepted a sentence for FR-128, because FR-128 said the seat fails the
+    attempt when its task request was refused, but the runner and the join
+    instructions post the reply without the task: "A task request
     the API refuses, such as `add_task_limit`, does not end the attempt:
     the seat still posts its reply, without the task. A task request
     rejected as invalid or not taken ends it as failed." Released builds: beta.3 to
@@ -2988,10 +2995,11 @@ skeleton's pull request description, as rule AR-004 asks.
     apart. Shipping it is one-way: once a database has this migration, an
     earlier beta does not open it, and going back means restoring the
     saved before-upgrade backup and losing what came after.
-    *Alternative:* keep the 10-minute timeout as the only end.
+    *Alternative (not chosen):* keep the 10-minute timeout as the only end.
 
 <!-- markdownlint-disable-next-line MD029 -->
-46. **Hosted apps snapshot caps and clean-up.** *Chosen meanwhile:* a
+46. **Hosted apps snapshot caps and clean-up.** Answered 2026-12-04:
+    keep as built. A
     snapshot holds at most 100,000 entries and 1 GiB of files, the image
     caps the hosting service already applies, and one past them is
     reported as a failed copy, with no new cause or wording. The helper
@@ -3003,7 +3011,8 @@ skeleton's pull request description, as rule AR-004 asks.
     request, stay until the owner deletes them. Docker's build cache is
     not pruned, as it is the owner's for every project. *Alternative:* a
     cause of its own for a folder that is too large, and a clean-up when
-    the action ends, which needs the server to tell the helper.
+    the action ends, which needs the server to tell the helper (not
+    chosen).
 
 <!-- markdownlint-disable-next-line MD029 -->
 47. **What a restore does to the bearer tokens in the dump.** A dump holds
@@ -3011,7 +3020,8 @@ skeleton's pull request description, as rule AR-004 asks.
     cannot know which were ended after it: a restore brought back the token
     of an agent removed since (tracker O20) and a source build's owner
     session signed out since, and the app then started every agent that
-    had been running (O23). Chosen, as the reversible answer: `bin/restore`
+    had been running (O23). Answered 2026-12-04: keep as built, so
+    `bin/restore`
     ends them all in the restored database. Every owner session is deleted,
     as Sign out deletes one, so the owner signs in again; every agent's
     token is cleared, no agent is wanted running and no restart the dump
@@ -3020,15 +3030,15 @@ skeleton's pull request description, as rule AR-004 asks.
     Start; the helper's token is replaced,
     and the app issues it a new one at its start. No event is written and
     the log replays as before ([Restoring](DEPLOY.md#restoring)). The
-    alternative is to keep what the dump holds and have the maintainer end
-    the revoked ones by hand, as DEPLOY.md said before; no narrower rule is
+    alternative, not chosen, was to keep what the dump holds and have the
+    maintainer end the revoked ones by hand, as DEPLOY.md said before; no
+    narrower rule is
     safe, because nothing in the dump tells which tokens were revoked later.
 
 <!-- markdownlint-disable-next-line MD029 -->
 49. **How long a Hosted apps deploy may take, and how soon a stopped one
-    ends.** The PRD sets no limit. Chosen in
-    [#224](https://github.com/yuric/leverage/pull/224), the smallest
-    reversible option: no deploy step up to the switch begins 15 minutes
+    ends.** The PRD sets no limit. Answered 2026-12-04: keep as built in
+    [#224](https://github.com/yuric/leverage/pull/224): no deploy step up to the switch begins 15 minutes
     after the deploy started, the helper follows a deploy or a removal for
     17 minutes, and a deploy whose step began 16 minutes ago is failed on
     its owner's read. When nobody calls, the hourly figures run is the
@@ -3040,8 +3050,8 @@ skeleton's pull request description, as rule AR-004 asks.
     a redeploy replaced, with its image and files, until the next
     redeploy, so a Waive after the Mac refused a receipt can put it back;
     a Waive that cannot put an earlier version back leaves the app live.
-    The owner can choose other limits, or a schedule of its own for the
-    sweep.
+    Other limits, or a schedule of its own for the sweep, were not
+    chosen.
 
 <!-- markdownlint-disable-next-line MD029 -->
 50. **What the Subscription page says in a build with no subscription
@@ -3052,14 +3062,16 @@ skeleton's pull request description, as rule AR-004 asks.
     again, which reads as an error. It shows one sentence and no button:
     "This build of Leverage has no subscriptions." A service that is
     configured but cannot be reached keeps the failure line and Try again.
-    Two options:
-    - **Keep the sentence** (chosen, smallest to reverse).
-    - **Keep the failure message** for every build, as before this change.
+    Answered 2026-12-04: keep the sentence. It shows only in builds with
+    no subscription service; the public build is unaffected. Two options:
+    - **Keep the sentence** (chosen).
+    - **Keep the failure message** for every build, as before this change
+      (not chosen).
 
 <!-- markdownlint-disable-next-line MD029 -->
 52. **How long a Hosted apps grant is kept, and when a deploy's switch
-    may still land.** The PRD sets neither. Chosen in the hosting lifecycle
-    follow-ups, the smallest reversible options: a grant keeps no expiry
+    may still land.** The PRD sets neither. Answered 2026-12-04: keep as
+    built in the hosting lifecycle follow-ups: a grant keeps no expiry
     from its issue, like the deploy record it may name, so a Waive finds it
     however late, also one whose push failed; a Waive naming a grant the
     app does not know is refused `404 grant_not_found`
@@ -3067,32 +3079,35 @@ skeleton's pull request description, as rule AR-004 asks.
     helper treats it as any final refusal. A deploy's switch is not sent
     after minute 15, but a switch sent in time whose answer was lost may
     commit a little later and is read back, so minute 15 is a submission
-    deadline, not a hard cutoff. The owner can choose an expiry for grants
-    that started nothing, or a hard cutoff with a margin before minute 15.
+    deadline, not a hard cutoff. An expiry for grants that started
+    nothing, or a hard cutoff with a margin before minute 15, was not
+    chosen.
 
 <!-- markdownlint-disable-next-line MD029 -->
 53. **Whether the hosting service refuses a new web app when the Lambda
-    quota's places are all promised (tracker D110, F9). Awaiting the
-    owner.** HA-18 is the per-account limit: the live apps limit of one
+    quota's places are all promised (tracker D110, F9).** Answered
+    2026-12-04 (decided on the owner's behalf under his delegation of that
+    date): the refusal, as built in
+    [#268](https://github.com/yuric/leverage/pull/268), and the proposed
+    requirement below is now in [HA-18](hosted-apps/PRD.md#requirements).
+    HA-18 is the per-account limit: the live apps limit of one
     account, set on the admin page. It says nothing about the service's
     capacity across accounts. Refusing an account that is below its own
     limit, because other accounts hold the service's places, is new
-    behaviour that no accepted requirement covers, and it awaits the owner's
-    acceptance. The pull request that builds it (#268) is held until the
-    owner decides; it keeps the refusal because without it the service
-    promises Lambda capacity it does not have, and the hosting service is
-    not deployed. The proposed requirement: "The hosting service counts a
-    place for each web app from its first push grant until it is taken down,
+    behaviour that no accepted requirement covered. The pull request that
+    builds it (#268) was merged; it keeps the refusal because without it
+    the service promises Lambda capacity it does not have, and the hosting
+    service is not deployed. The proposed requirement, now accepted: "The
+    hosting service counts a place for each web app from its first push grant until it is taken down,
     or until its first grant is found never to have completed, against the
     places the apps account's Lambda quota leaves, and refuses a push grant
     for a new web app with `web_app_places_full` when none is left." The
-    alternative: no service-wide refusal. A new web app past capacity is
-    admitted, its deploy fails `function_failed` at its function step, as on
+    alternative, not chosen: no service-wide refusal. A new web app past
+    capacity is admitted, its deploy fails `function_failed` at its function step, as on
     `main`, and the operator relies on the places alarms
     (`leverage-hosting-app-places-near-cap` and
-    `leverage-hosting-app-places-full`) to raise the quota in time. Chosen
-    in that pull request, if the requirement is accepted, the smallest
-    reversible options: the refusal is `403`, like `app_limit_reached`, so
+    `leverage-hosting-app-places-full`) to raise the quota in time. Built
+    in that pull request: the refusal is `403`, like `app_limit_reached`, so
     the Mac helper stops without retrying and the Live app card says the
     hosting turned the upload down; the service stack's `ConcurrencyQuota`
     has no default, and a service without it makes no web app; admission
@@ -3121,11 +3136,13 @@ skeleton's pull request description, as rule AR-004 asks.
     - **Leave it** while the Developer ID signature, notarization and the
       SBOM bound to the disk image's digest are what is published.
 
-    *Chosen meanwhile:* the last; nothing was added. Reusing the Sparkle
-    update key was ruled out, as it would give that key a second purpose.
-    *Recommendation:* the first, as it needs no new key and the attestation
-    is checked with `gh attestation verify`, stating in the release notes
-    that it covers notarization and stapling, not the build.
+    Answered 2026-12-04 (decided on the owner's behalf under his delegation
+    of that date): leave it, as built; nothing was added. The first two
+    options were not chosen. Reusing the Sparkle update key was ruled out,
+    as it would give that key a second purpose. *Recommendation, not taken
+    up:* the first, as it needs no new key and the attestation is checked
+    with `gh attestation verify`, stating in the release notes that it
+    covers notarization and stapling, not the build.
 
 <!-- markdownlint-disable-next-line MD029 -->
 54. **Should a source build refuse a schema it does not know?** A public
@@ -3140,21 +3157,24 @@ skeleton's pull request description, as rule AR-004 asks.
     source build, and the app's only text for it says to install a
     compatible release from Finder, with the release help link, which
     does not fit a build made from source. The open decision is whether
-    source builds get the same check, and with what text. *Chosen
-    meanwhile:* each source build tags its API image anew
+    source builds get the same check, and with what text. Answered
+    2026-12-04 (decided on the owner's behalf under his delegation of that
+    date): leave source builds unchecked, as built. Each source build tags
+    its API image anew
     ([Building the app](DEPLOY.md#building-the-app)), so no later build
     replaces the image an earlier one names, and a source build still
     checks no schema. Two options:
-    - **Leave source builds unchecked** (chosen, smallest to reverse).
+    - **Leave source builds unchecked** (chosen).
     - **Apply the public check to source builds too**, with a requirement
       and owner-facing text for a source build, such as "Build Leverage
-      again from a newer checkout".
+      again from a newer checkout" (not chosen).
 
 <!-- markdownlint-disable-next-line MD029 -->
 56. **What the Mac does when the subscription service refuses the hosted
     session.** The PRD does not say. Before this change the Mac kept
     showing the saved plan, as for a network failure, and stayed signed
-    in. Chosen on the owner's behalf, recommended and reversible: the
+    in. Answered 2026-12-04 (decided on the owner's behalf under his
+    delegation of that date): keep as built, so the
     subscription service's own 401 (`{"error":"Sign in to Leverage
     again."}`) is handled as the account service's own refusal of the
     session already is (`HostedAccountAccess.restore` and
@@ -3189,10 +3209,11 @@ skeleton's pull request description, as rule AR-004 asks.
     401, as from a proxy, and a Keychain that cannot be read, are not
     sign-outs: like a network failure they keep the saved plan and the
     session. The
-    alternative: keep the saved plan and the session on a 401, as for a
-    network failure, until the account service's own check refuses the
-    session. No new copy. Proposed PRD sentence, not added: "A refusal of
-    the hosted session by the subscription service ends the session on
+    alternative, not chosen: keep the saved plan and the session on a 401,
+    as for a network failure, until the account service's own check refuses
+    the session. No new copy. The proposed PRD sentence is now in
+    [FR-023](PRD.md#the-subscription-service-functional-requirements): "A
+    refusal of the hosted session by the subscription service ends the session on
     this Mac as a refusal by the account service does; the saved
     subscription is shown only to the hosted account it belongs to."
 
@@ -3207,13 +3228,16 @@ skeleton's pull request description, as rule AR-004 asks.
     new action that the hosting service refuses `binding_mismatch`.
     Editing a deploy's description or place keeps the action
     ([#286](https://github.com/yuric/leverage/pull/286)). Removing it did
-    not. *Shipped meanwhile:* the refusal below. Edit contract and Complete
-    contract are refused `invalid_state`, with a `reason` that says to keep
+    not. Answered 2026-12-04 (decided on the owner's behalf under his
+    delegation of that date): refuse the edit, as built, and its proposed
+    sentence is now in
+    [FR-180](PRD.md#deploying-a-live-app-functional-requirements). Edit
+    contract and Complete contract are refused `invalid_state`, with a `reason` that says to keep
     the deploy or cancel the task, when the new contract has no deploy
     while the task's deploy may hold a place or has a teardown still out.
     It needs no new event and no change to the PRD's command table, and
-    Cancel still takes the place down. The owner still chooses the final
-    semantics from the options below. The recommended fix would keep the
+    Cancel still takes the place down. The other two options below were
+    not chosen. The fix described here, not chosen, would keep the
     old row as revoked and queue the existing `remove_app` teardown, as
     Cancel does. It needs things the contract lacks:
     - `action.revoked` and the queued teardown among Edit contract's
@@ -3225,13 +3249,13 @@ skeleton's pull request description, as rule AR-004 asks.
       app_removed`.
 
     Three options:
-    - **Leave it**. The place stays reserved and counts against
-      the account's live apps limit until an admin removes the app.
+    - **Leave it** (not chosen). The place stays reserved and counts
+      against the account's live apps limit until an admin removes the app.
     - **Refuse the edit** `invalid_state` while the deploy may hold a
-      place (shipped meanwhile). Proposed PRD sentence: "Edit contract cannot remove Deploy a
+      place (chosen, as built). Proposed PRD sentence: "Edit contract cannot remove Deploy a
       live app once the helper has asked for its push grant; Waive or
       Cancel takes its app down."
-    - **Tear the place down at the edit**, as the recommended fix above
+    - **Tear the place down at the edit** (not chosen), as the fix above
       describes, with the PRD and contract changes listed. A deploy added
       back then cannot deploy, because the hosting service refuses it
       `app_removed`, unless the hosting service may also give a task a
@@ -3245,15 +3269,17 @@ skeleton's pull request description, as rule AR-004 asks.
     the subscription is not, as on the first launch after an upgrade with
     no subscription kept for the account, offline. Before this change that
     unknown subscription read as No subscription and locked Chat and
-    Analytics for a paying owner. Chosen on the owner's behalf, the path
-    that changes least and is reversible: a subscription this Mac has not
+    Analytics for a paying owner. Answered 2026-12-04 (decided on the
+    owner's behalf under his delegation of that date): keep as built, so a
+    subscription this Mac has not
     heard of from the service is unknown, and an unknown subscription
     limits nothing, as a plan list never read does, until the service
     answers; a count check whose read fails already limits nothing
-    (FR-193). The alternative: apply No subscription until the service
-    answers. No new copy; the account row still says "No subscription"
-    until then. Proposed PRD sentence, not added: "A public build that
-    has not yet read the subscription limits nothing until it has."
+    (FR-193). The alternative, not chosen: apply No subscription until the
+    service answers. No new copy; the account row still says "No
+    subscription" until then. The proposed PRD sentence is now in
+    [FR-192](PRD.md#plan-features-functional-requirements): "A public build
+    that has not yet read the subscription limits nothing until it has."
 
 <!-- markdownlint-disable-next-line MD029 -->
 59. **Let it through once on a check that stopped Deploy a live app.**
@@ -3263,12 +3289,13 @@ skeleton's pull request description, as rule AR-004 asks.
     FR-176 says only the owner approves Deploy a live app, and that
     approving binds the image digest shown.
     [#298](https://github.com/yuric/leverage/pull/298) reads FR-176 as
-    taking precedence for a deploy. *Chosen meanwhile:* Let it through
-    once clears only the gate. The deploy is requested again
+    taking precedence for a deploy. Answered 2026-12-04 (decided on the
+    owner's behalf under his delegation of that date): keep as built, so
+    Let it through once clears only the gate. The deploy is requested again
     (`action.requested`, by `override_check`) and holds the task with
     `owner_approval`, so the owner still approves it with the digest
-    shown. The owner may confirm this, or restore the one-step override,
-    which would then need to show and bind the digest itself.
+    shown. Restoring the one-step override, which would then need to show
+    and bind the digest itself, was not chosen.
 
     Also noticed in that change, not fixed: the 120-second timer
     (`hosted_request_timeout`) runs a `remove_app` request only while its
@@ -3299,12 +3326,13 @@ run is also listed here until the owner has read it.
 | Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). The Terms and Privacy pages name CRMountains LLC and `info@ageoflever.com`; the owner approved the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) text on 2026-12-03 (UTC), effective 2 December 2026. Confirm the address is monitored. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
-| [A failed mention reply ends at once (#203)](https://github.com/yuric/leverage/pull/203) | Held unmerged for [question 45](#questions-for-the-owner): whether the seat may end a failed reply attempt at once. Merging it is one-way for any database that then writes a `failed` ending. |
+| [A failed mention reply ends at once (#203)](https://github.com/yuric/leverage/pull/203) | Merged; [question 45](#questions-for-the-owner) was answered yes on 2026-12-04. Merging it is one-way for any database that then writes a `failed` ending. |
+| Questions 53 to 59, decided on the owner's behalf | On 2026-12-04 the owner delegated [questions 53 to 59](#questions-for-the-owner) and asked for them to be decided on the built or recommended option. Each was decided as built; the owner confirms or reverses each one. The sentences proposed in questions 53, 56, 57 and 58 are now in HA-18, FR-023, FR-180 and FR-192. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
 | [ADR 0001](adr/0001-rails-api-postgresql-and-a-mac-client.md) | Records the owner's decisions; the owner has not read its text. Two points in it are the agent's: the directory names `api/` and `mac/`, and the helper written in Swift |
-| The eval suite of "Every task needs specific details" | The 24 cases and their labels, the instruction's wording, the bar and the list of supported models (RV-2 to RV-5), all chosen by agents. On the case set of 2026-11-20 no supported model missed the bar: Claude Code, Codex and Antigravity each scored 24 of 24 at their default model. On the current case set, run on 2026-11-24, Codex and Antigravity met the bar, each 24 of 24 as Orchestrator and as General, and Claude Code was not run ([Measurements](#measurements)) |
+| The eval suite of "Every task needs specific details" | The 24 cases and their labels, the instruction's wording, the bar and the list of supported models (RV-2 to RV-5), all chosen by agents. On the case set of 2026-11-20 no supported model missed the bar: Claude Code, Codex and Antigravity each scored 24 of 24 at their default model. On the current case set, run on 2026-11-24 (Codex and Antigravity) and 2026-12-04 (Claude Code), all three met the bar, each 24 of 24 as Orchestrator and as General ([Measurements](#measurements)) |
 | The orchestrator's and the planner's role files | `api/config/role_files/orchestrator.md` and `planner.md`, written in the delegated run (RD-61) |
 | A first run with the rules on | On real logins with an orchestrator connected: three agents on two providers, a task that waits for its check and goes on, and one the check sends back for details. No real builder, reviewer or planner has run through this milestone; real model checks ran only in the eval and in the real checks through the server |
 | The first run on real logins | No agent can sign in, so the owner does it, in the app built by `scripts/build_app.sh`: (1) open `Leverage.app` and create the sign-in; (2) add two logins in Credentials, signing in in each provider's window (the first time a real installer or sign-in command runs from the pop-up; the provider table above says what is known of each); (3) connect a builder on one login, a reviewer on a login of another provider and an orchestrator, since the shipped rules are on; (4) add a task with Add task; (5) watch it reach Done on the board and its log on the task page. A failed review cannot be forced on a real tool |
@@ -3316,7 +3344,7 @@ run is also listed here until the owner has read it.
 | A restore from inside the app, and a copy of the backups off the Mac | Neither is built. A restore is the maintainer's terminal command ([DEPLOY.md](DEPLOY.md#restoring)) |
 | [ADR 0014](adr/0014-the-mcp-server-is-a-swift-program-over-standard-input-and-output.md), [ADR 0015](adr/0015-one-method-decides-what-a-finishing-task-does-next.md) and [ADR 0016](adr/0016-an-overturned-approval-that-changes-nothing-is-an-event.md) | The owner reads the MCP, Finishing and overturn records. |
 | The owner's MCP run | Connect an agent through MCP from Agents and let the agent finish one task. |
-| The approval rule and materials | Read `api/config/role_files/builder.md` and `orchestrator.md`, the approval instruction and the 40 cases with their labels. On the current cases Codex and Antigravity met the main bar in both modes; Claude Code met it only on the earlier case set and was not run on the current one. No held-out run was made. |
+| The approval rule and materials | Read `api/config/role_files/builder.md` and `orchestrator.md`, the approval instruction and the 40 cases with their labels. On the current cases Claude Code, Codex and Antigravity met the main bar in both modes (Claude Code on 2026-12-04). No held-out run was made. |
 | Grok | Outside both committed eval runs and untried as an MCP client. After sign-in, the maintainer can run `LEVERAGE_EVAL=approves-actions LEVERAGE_EVAL_REAL=1 LEVERAGE_EVAL_PROVIDERS=grok scripts/eval_rule.sh approves-actions`. Both shipped suites must cover and pass Grok for it to appear in the registry. |
 | [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) and [ADR 0018](adr/0018-usage-readers-and-their-tested-versions.md) | Read both Credentials records. |
 | The four-login release line | Stand-ins prove Add and Verify, including the automatic first reading. Add and verify real Claude and Codex logins in helper-created folders, and add and verify the first real Grok login. Try the pop-up installers where offered. The earlier real Gemini check remains the evidence for Gemini Add. |
