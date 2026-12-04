@@ -29,7 +29,7 @@ struct RootView: View {
                                 .font(.callout)
                                 .padding(6)
                         }
-                        AppShell(context: context, settingsAreOpen: settingsAreOpen, signOut: model.signOut)
+                        AppShell(context: context, settingsAreOpen: settingsAreOpen, signOut: { await model.signOut() })
                             .environment(model)
                             .task(id: scenePhase) {
                                 if scenePhase == .active { await model.watchSourceUpdates() }

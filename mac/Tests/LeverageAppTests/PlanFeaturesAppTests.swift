@@ -88,6 +88,13 @@ struct PlanFeaturesAppTests {
         service.answer(.none)
         #expect(await subscription.refresh())
         #expect(subscription.entitlements == Self.noSubscription, "No subscription once the service says so")
+        // The first answer is kept though it equals the placeholder: the
+        // next launch, offline, knows it.
+        let reopened = SubscriptionModel(
+            store: store, plansStore: FakeSubscriptionPlansStore(list: Self.list()), service: FakeSubscriptionService(),
+            notifier: FakeNotifier(), clock: Self.clock, account: FakeSubscriptionStore.account)
+        #expect(reopened.entitlements == Self.noSubscription)
+        #expect(!reopened.entitlements.isEnabled(.chat) && !reopened.entitlements.isEnabled(.analytics))
     }
 
     @Test("a list never read, or a build with no subscription service, limits nothing")
@@ -1191,6 +1198,33 @@ struct PlanFeaturesAppTests {
         release.finish()
         await adding.value
         #expect(Fixtures.calls(tokens, .addCredential).isEmpty)
+    }
+
+    @Test("a sign-out during the transport's pause before resending Add token stops the resend (FR-193)")
+    func signOutDuringTransportRetrySendsNoMore() async throws {
+        let host = "add-token-sign-out-\(UUID()).test"
+        let current = Locked(true)
+        // The first send is lost; the owner signs out while the transport
+        // waits to send it again.
+        let session = StubURLProtocol.session(host: host, scope: nil) { _, _ in
+            current.value = false
+            return .failure(.networkConnectionLost)
+        }
+        let client = OwnerClient(transport: HTTPTransport(
+            baseURL: URL(string: "http://\(host):3000")!, token: "made-up-session",
+            session: session, retry: RetryPolicy(attempts: 3, pause: .milliseconds(50))))
+        let tokens = Fixtures.owner(credentials: Fixtures.credentials())
+        tokens.script { $0.addCredential = { request, key in try await client.addCredential(request, key: key) } }
+        let add = AddCredentialModel(
+            api: tokens, credentialID: credentialID, onAdded: {}, timing: .quick, helper: FakeAppRuntime().helper,
+            locale: Locale(identifier: "en_US"), sessionIsCurrent: { current.value })
+        await add.load()
+        add.pick(.openrouter)
+        add.name = "Team"
+        add.token = Self.token
+        await add.addToken()
+        #expect(StubURLProtocol.requests(host: host).count == 1, "sent once, never again after the sign-out")
+        #expect(add.step != .done)
     }
 
     @Test("a sign-out while the count is settling earlier Adds sends none of them again (FR-193)")

@@ -147,75 +147,56 @@ struct SubscriptionStoreTests {
         #expect(written == String(decoding: Self.releasedFile, as: UTF8.self))
     }
 
-    @Test("upgrading sets the released file aside unchanged, and adopts it only for the account this workspace was linked to")
+    @Test("upgrading sets the released file aside unchanged and shows nothing of it to any account")
     func upgrade() throws {
         let folder = try TemporaryFolder(prefix: "leverage-subscription")
         try Self.releasedFile.write(to: folder.path(SubscriptionStore.legacyFileName))
         let store = SubscriptionStore(folder: folder.url)
-        store.setAsideEarlierBuild(linkedTo: Self.owner)
+        #expect(store.kept(account: Self.owner) == nil, "it holds no account id: unknown to every account")
+        #expect(store.kept(account: Self.other) == nil)
         #expect(!FileManager.default.fileExists(atPath: folder.path(SubscriptionStore.legacyFileName).path))
         let aside = folder.path(SubscriptionStore.setAsideName)
-        #expect(try Data(contentsOf: aside) == Self.releasedFile)
-        let released = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Self.releasedFile)
-        #expect(store.kept(account: Self.owner) == released, "the linked account's subscription is known at once")
-        #expect(store.kept(account: Self.other) == nil, "unknown to any other account")
-        #expect(store.legacyNotes(for: Self.due, account: Self.owner).map(\.text) == ["made-up note"])
-        #expect(store.legacyNotes(for: Self.due, account: Self.owner).map(\.text) == ["made-up note"],
-                "the same account may ask again")
-        #expect(SubscriptionStore(folder: folder.url).legacyNotes(for: Self.due, account: Self.other).isEmpty)
+        #expect(try Data(contentsOf: aside) == Self.releasedFile, "kept, with its notes, never deleted")
+        // The service answers the very payment it kept: none of its notes are given.
+        #expect(try store.save(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).localNotes.isEmpty)
+        #expect(store.load(account: Self.owner).localNotes.isEmpty)
         #expect(try Data(contentsOf: aside) == Self.releasedFile)
     }
 
-    @Test("an account with the very same payment that asks first gets nothing: matching fields are no evidence of owner")
-    func samePaymentOtherAccountFirst() throws {
-        let folder = try TemporaryFolder(prefix: "leverage-subscription")
-        try Self.releasedFile.write(to: folder.path(SubscriptionStore.legacyFileName))
-        let store = SubscriptionStore(folder: folder.url)
-        store.setAsideEarlierBuild(linkedTo: Self.owner)
-        #expect(store.legacyNotes(for: Self.due, account: Self.other).isEmpty)
-        try store.save(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.other)
-        #expect(store.load(account: Self.other).localNotes.isEmpty)
-        #expect(store.legacyNotes(for: Self.due, account: Self.owner).map(\.text) == ["made-up note"],
-                "the account linked before the upgrade still has them")
-    }
-
-    @Test("with no account linked before the upgrade, the released file stays unassigned and nothing of it is shown")
-    func upgradeUnlinked() throws {
-        let folder = try TemporaryFolder(prefix: "leverage-subscription")
-        try Self.releasedFile.write(to: folder.path(SubscriptionStore.legacyFileName))
-        let store = SubscriptionStore(folder: folder.url)
-        #expect(store.kept(account: Self.other) == nil)
-        store.setAsideEarlierBuild(linkedTo: Self.owner)
-        #expect(store.legacyNotes(for: Self.due, account: Self.other).isEmpty)
-        #expect(store.legacyNotes(for: Self.due, account: Self.owner).isEmpty, "set aside before any link was known")
-        #expect(store.kept(account: Self.owner) == nil)
-        #expect(try Data(contentsOf: folder.path(SubscriptionStore.setAsideName)) == Self.releasedFile)
-    }
-
-    @Test("rolled back, the released build finds no file; upgrading again keeps both, and merges the notes by id")
+    @Test("rolled back, the released build finds no file; upgrading again sets its new file aside too, unchanged")
     func rollback() throws {
         let folder = try TemporaryFolder(prefix: "leverage-subscription")
         try Self.releasedFile.write(to: folder.path(SubscriptionStore.legacyFileName))
         let store = SubscriptionStore(folder: folder.url)
-        store.setAsideEarlierBuild(linkedTo: Self.owner)
         try store.save(Self.states[1], account: Self.owner)
         #expect(Self.releasedRead(folder) == .none)
-        // The released build reads the service and writes its own file
-        // again, and the owner adds a second note to the payment still due.
-        var rolledBack = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Self.releasedFile)
-        let added = InboxNote(id: UUID(), inboxItemID: rolledBack.localNotes[0].inboxItemID, text: "added after rollback",
-                              createdAt: Self.later)
-        rolledBack.localNotes.append(added)
-        let rolledBackFile = try JSONEncoder.subscription.encode(rolledBack)
-        try rolledBackFile.write(to: folder.path(SubscriptionStore.legacyFileName))
+        // The released build reads the service and writes its own file again.
+        try Self.releasedActive.write(to: folder.path(SubscriptionStore.legacyFileName))
         let again = SubscriptionStore(folder: folder.url)
-        again.setAsideEarlierBuild(linkedTo: Self.owner)
         #expect(again.load(account: Self.owner) == Self.states[1])
         #expect(try Data(contentsOf: folder.path(SubscriptionStore.setAsideName)) == Self.releasedFile)
         let second = folder.path(SubscriptionStore.setAsideName.replacingOccurrences(of: ".json", with: "-2.json"))
-        #expect(try Data(contentsOf: second) == rolledBackFile)
-        #expect(again.legacyNotes(for: Self.due, account: Self.owner).map(\.text) == ["made-up note", "added after rollback"])
-        #expect(again.legacyNotes(for: Self.due, account: Self.other).isEmpty)
+        #expect(try Data(contentsOf: second) == Self.releasedActive)
+        #expect(again.kept(account: Self.other) == nil)
+    }
+
+    @Test("saving a failed payment keeps the notes already kept on it for that account, read under the same lock")
+    func saveKeepsNotesOnTheSamePayment() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let store = SubscriptionStore(folder: folder.url)
+        let note = InboxNote(id: UUID(), inboxItemID: UUID(), text: "made-up note", createdAt: Self.day)
+        var noted = SubscriptionSnapshot(.paymentDue(Self.due))
+        noted.localNotes = [note]
+        try store.save(noted, account: Self.owner)
+        try store.save(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.other)
+        // A caller that could not read them saves the same payment without them.
+        let kept = try store.save(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner)
+        #expect(kept.localNotes == [note])
+        #expect(SubscriptionStore(folder: folder.url).load(account: Self.owner).localNotes == [note])
+        // Another account's save, another payment, or a paid one, takes none of them.
+        #expect(try store.save(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.other).localNotes.isEmpty)
+        #expect(try store.save(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).localNotes.isEmpty)
+        #expect(try store.save(Self.states[1], account: Self.owner).localNotes.isEmpty)
     }
 
     @Test("a file that cannot be read for any reason but its absence is left as it was, and nothing is saved over it")

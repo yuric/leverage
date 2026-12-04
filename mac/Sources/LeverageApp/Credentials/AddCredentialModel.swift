@@ -169,7 +169,7 @@ final class AddCredentialModel {
     @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements?
     /// Whether the session this pop-up was opened in is still the app's;
     /// nothing is sent once it is not.
-    @ObservationIgnored private let sessionIsCurrent: @MainActor () -> Bool
+    @ObservationIgnored private let sessionIsCurrent: @MainActor @Sendable () -> Bool
     /// The token Adds this app started whose checks have not ended, shared
     /// by every pop-up, and the one-at-a-time count (FR-193).
     @ObservationIgnored private let tokenAdds: UnfinishedTokenAdds
@@ -185,7 +185,7 @@ final class AddCredentialModel {
             ModelCatalog.tokenEntry(for: $0)?.models ?? []
         },
         planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
-        sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
+        sessionIsCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
         tokenAdds: UnfinishedTokenAdds? = nil
     ) {
         self.api = api
@@ -509,17 +509,20 @@ final class AddCredentialModel {
                     // A token's Add, once sent, is answered even if the
                     // pop-up closes, so that its slot is known. Nothing is
                     // sent for a session that ended meanwhile: the session
-                    // is checked in the task, right before the send.
+                    // is checked right before each of the transport's
+                    // attempts, the first included.
                     let api = self.api
                     let isCurrent = sessionIsCurrent
                     do {
                         let outcome = try await Task { @MainActor in
-                            guard isCurrent() else { throw AddNotSent() }
-                            return try await api.addCredential(request, key: key)
+                            try await HTTPTransport.$mayStillSend.withValue({ await isCurrent() }) {
+                                guard isCurrent() else { throw HTTPTransport.SendNotAllowed() }
+                                return try await api.addCredential(request, key: key)
+                            }
                         }.value
                         guard let answered = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
                         result = answered
-                    } catch is AddNotSent {
+                    } catch is HTTPTransport.SendNotAllowed {
                         // Not sent: the reserved slot is given back.
                         throw CancellationError()
                     } catch {
@@ -604,9 +607,6 @@ final class AddCredentialModel {
             }
         }
     }
-
-    /// An Add token that was not sent, because the session ended.
-    private struct AddNotSent: Error {}
 
     private func returnToName(_ line: String) {
         // A new name or provider after a refused replacement starts a fresh Add.

@@ -3161,21 +3161,22 @@ skeleton's pull request description, as rule AR-004 asks.
     the Mac shows one only to that signed-in account, so it is hidden while
     signed out, after any sign-out, and from every other account, and
     comes back with the owner's payment notes when the same account signs
-    in. An earlier build's `subscription.json` is never written over: when
-    the app opens, before any sign-in, it is moved aside unchanged to
-    `subscription-v1.json` and recorded as belonging to the hosted account
-    the stored lease names, the account this workspace was linked to while
-    that build ran. Only that account is given it, its notes on a failed
-    payment merged with the ones kept since by note id; matching payment
-    fields are never taken as evidence of an owner, and with no lease the
-    file belongs to no one and nothing of it is shown. A build rolled back
-    to finds no `subscription.json` and reads the service again. A sign-out
-    is also recorded outside the Keychain, as a marker in the support
-    folder's `revoked-leases/` named by the SHA-256 of the local token, so
-    a lease whose Keychain mark could not be written is still never
-    reopened offline after a restart. Each billing action is
+    in. An earlier build's `subscription.json` holds no account id, so
+    whose it was cannot be established: it is moved aside unchanged to
+    `subscription-v1.json` and never deleted, nothing of it is shown to any
+    account, and the subscription service supplies the state again; notes
+    written in that build stay in the archived file and are not shown. A
+    build rolled back to finds no `subscription.json` and reads the service
+    again. A sign-out is also recorded outside the Keychain, as a marker in
+    the support folder's `revoked-leases/` named by the SHA-256 of the
+    local token, so a lease whose Keychain mark could not be written is
+    still never reopened offline after a restart; a marker that cannot be
+    looked for counts as one, and a sign-out neither could record is
+    reported and keeps this process from reopening anything offline. A
+    hosted session of another account than the lease's opens nothing and
+    is signed out. Each billing action is
     bound to the session it starts in and sends nothing once that session
-    ended; an answer that arrives after it ended is dropped; and a plan
+    ended, Add token's resends by the transport included; an answer that arrives after it ended is dropped; and a plan
     check that finds the session refused, or a session that ends before
     Start agents, Connect or Add token sends, stops the action. Any other
     401, as from a proxy, and a Keychain that cannot be read, are not

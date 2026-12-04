@@ -385,7 +385,8 @@ private final class DiskSnapshotStore: SubscriptionStoring, @unchecked Sendable 
         guard account == FakeSubscriptionStore.account else { return nil }
         return try? Self.decode(Data(contentsOf: file))
     }
-    func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
+    func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot {
         try Self.encode(snapshot).write(to: file, options: .atomic)
+        return snapshot
     }
 }

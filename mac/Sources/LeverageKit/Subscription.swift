@@ -404,6 +404,19 @@ public struct SubscriptionSnapshot: Equatable, Sendable {
 
     /// No subscription and no payment method.
     public static let none = SubscriptionSnapshot(.none)
+
+    /// This snapshot with the owner's notes (FR-140) that `kept` holds on
+    /// the same failed payment, declined the same day, and this one lacks:
+    /// `kept`'s notes first, then this one's others, each once, by note id.
+    /// Any other snapshot is answered as it is.
+    public func withNotes(keptIn kept: SubscriptionSnapshot?) -> SubscriptionSnapshot {
+        guard let kept, case .paymentDue(let due) = state, case .paymentDue(let earlier) = kept.state,
+              earlier.declinedOn == due.declinedOn, !kept.localNotes.isEmpty else { return self }
+        let keptIDs = Set(kept.localNotes.map(\.id))
+        var merged = self
+        merged.localNotes = kept.localNotes + localNotes.filter { !keptIDs.contains($0.id) }
+        return merged
+    }
 }
 
 extension SubscriptionSnapshot: Codable {
@@ -471,23 +484,18 @@ public protocol SubscriptionStoring: AnyObject, Sendable {
     /// from the subscription service for it, or what it kept cannot be read:
     /// the subscription is then unknown, not No subscription.
     func kept(account: UUID) -> SubscriptionSnapshot?
-    /// Keeps `snapshot` for `account`, leaving every other account's.
-    func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws
-    /// Moves aside the file an earlier build kept for no account, if there
-    /// is one, recording `account`, the hosted account this workspace was
-    /// linked to before this build first ran (its lease), as its owner. With
-    /// no such account it has no owner, and nothing of it is ever shown.
-    func setAsideEarlierBuild(linkedTo account: UUID?)
-    /// The owner's notes (FR-140) on `due` that an earlier build kept with
-    /// no account, from the files whose owner is `account`; none otherwise.
-    func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote]
+    /// Keeps `snapshot` for `account`, leaving every other account's, and
+    /// answers what it kept: `snapshot` with the notes already kept for
+    /// `account` on the same failed payment, read and written as one step
+    /// (`SubscriptionSnapshot.withNotes(keptIn:)`), so that no note is lost
+    /// when the caller could not read them.
+    @discardableResult
+    func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot
 }
 
 extension SubscriptionStoring {
     /// The snapshot kept for `account`; `.none` when it is unknown.
     public func load(account: UUID) -> SubscriptionSnapshot { kept(account: account) ?? .none }
-    public func setAsideEarlierBuild(linkedTo account: UUID?) {}
-    public func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote] { [] }
 }
 
 /// A Stripe Checkout Session the service opened for a plan (FR-009): the
@@ -647,7 +655,12 @@ public final class InMemorySubscriptionStore: SubscriptionStoring, @unchecked Se
     public init() {}
 
     public func kept(account: UUID) -> SubscriptionSnapshot? { lock.withLock { stored[account] } }
-    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
-        lock.withLock { stored[account] = snapshot }
+    @discardableResult
+    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot {
+        lock.withLock {
+            let merged = snapshot.withNotes(keptIn: stored[account])
+            stored[account] = merged
+            return merged
+        }
     }
 }
