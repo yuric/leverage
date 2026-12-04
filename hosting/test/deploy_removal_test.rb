@@ -5,8 +5,9 @@ require_relative "test_helper"
 class DeployRemovalTest < Minitest::Test
   DELETES = %i[delete_function delete_repository delete_prefix delete_version delete_image edge_delete].freeze
   # A statement that takes the database or login away: a drop, or the
-  # rename before one (AppDatabase#drop!).
-  DROPPING = /\A(DROP |ALTER DATABASE \w+ RENAME )/
+  # rename before one (AppDatabase#drop!). The rename that publishes a
+  # database a deploy made (AppDatabase#ensure!) takes nothing away.
+  DROPPING = /\A(DROP |ALTER DATABASE \w+ RENAME TO dropping_)/
   STATIC = { "stack" => "static_site" }.freeze
   UNPACKER = "leverage-hosting-site-unpack".freeze
 

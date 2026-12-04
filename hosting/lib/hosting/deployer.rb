@@ -361,19 +361,21 @@ module Hosting
     # Waive of this one, a lock, a removal or a teardown stops the step at
     # its next statement, and a worker that lost the lease while it paused
     # runs nothing more. The password is chosen only under the lease, from
-    # the function's own configuration (the one the live version was
-    # published with) or new when there is none. When neither the login
-    # nor the database is there, this deploy's grant is recorded as their
-    # maker before the first statement that makes either; a deploy that
-    # finds them there records nothing, whoever made them. Nothing here
-    # drops anything: a removal that began meanwhile drops what is there
-    # under its own lease (finish_removal!).
+    # the published versions that use the database (current_password), or
+    # new when none does. Whichever of the login and the database is not
+    # there, this deploy's grant is recorded as its maker before the first
+    # statement that makes it; a deploy that finds one there records
+    # nothing for it, whoever made it. Whether the database is closed at
+    # the size cap is read under the lease, which every writer of it holds
+    # (Jobs#database_limit). Nothing here drops anything: a removal that
+    # began meanwhile drops what is there under its own lease
+    # (finish_removal!).
     def step_database
       database = AppDatabase.new(@deps.database, log: @deps.log)
       DatabaseLease.hold(@deps, app_id, "deploy #{@deploy["deploy_id"]}", valid: -> { fence! }) do |lease|
-        @password = current_password || [@deps.random.bytes(32)].pack("m0").tr("+/", "-_").delete("=")
-        database.ensure!(app_id, @password, lease: lease, full: lease.app["database_full"] == true,
-                                            making: -> { lease.record_maker(@deploy["grant_id"]) })
+        @password = current_password(lease.app) || [@deps.random.bytes(32)].pack("m0").tr("+/", "-_").delete("=")
+        making = ->(resource, nothing_there) { lease.record_maker(resource, @deploy["grant_id"], nothing_there: nothing_there) }
+        database.ensure!(app_id, @password, lease: lease, full: lease.app["database_full"] == true, making: making)
       end
     rescue DeployFailure
       raise
@@ -618,11 +620,21 @@ module Hosting
       "#{@app["name"]}.#{@config.apps_domain}"
     end
 
-    # The function's own configuration holds the login's password; reusing it
-    # keeps the live version connecting while the new one starts.
-    def current_password
-      url = @deps.functions.environment(function_name)&.fetch("DATABASE_URL", nil)
-      url && URI.parse(url).password
+    # The password the app's published versions hold: the live version's,
+    # or, when it uses no database, the one a Waive would put back (the
+    # live deploy's previous_version), read from that version itself.
+    # Never the function's unqualified configuration, which a deploy
+    # without a database that failed its health check may have left with
+    # no DATABASE_URL while the live version still uses one. Reusing it
+    # keeps those versions connecting while the new one starts. nil when
+    # neither uses the database.
+    def current_password(app)
+      live = app["live_deploy_id"] && @store.deploy(app["live_deploy_id"])
+      [app["live_version"], live&.fetch("previous_version", nil)].compact.uniq.each do |version|
+        url = @deps.functions.environment(function_name, qualifier: version)&.fetch("DATABASE_URL", nil)
+        return URI.parse(url).password if url
+      end
+      nil
     end
 
     # HA-25: the app's function, always in the apps' subnets and security

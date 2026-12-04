@@ -12,11 +12,15 @@
 #   live:     no statement drops the app's database, or gives its login
 #             a password the live version does not hold, while the app is
 #             live on a deploy whose manifest uses the database;
-#   done:     no deploy worker of a grant makes the login or the database
-#             after a Waive of that grant recorded its removal done;
-#   creator:  a Waive of a grant drops only a database a deploy worker of
-#             that grant made, so at most one grant, its maker, is ever
-#             treated as its owner;
+#   done:     no deploy worker of a grant makes the login, or publishes a
+#             database under the app's name, after a Waive of that grant
+#             recorded its removal done;
+#   sealed:   every database is made allowing no connection, under a name
+#             that is not the app's (a stale CREATE DATABASE makes nothing
+#             anyone can reach);
+#   creator:  a Waive of a grant drops only a database, or a login, a
+#             deploy worker of that grant made, so at most one grant, its
+#             maker, is ever treated as the owner of each;
 #   crash:    no actor raises anything but RemovalUnfinished, the one
 #             failure a removal leaves for its next run (finding 8 of the
 #             review of #299: a teardown that always raised passed);
@@ -46,6 +50,7 @@ class Interleaving
     @violations = []
     @done = {}
     @made_by = {}
+    @login_made_by = {}
     @verifiers = {}
     @calls = 0
     @labels = []
@@ -117,10 +122,11 @@ class Interleaving
     check_final
   end
 
-  # Records that a deploy worker of actor made the login's database before
-  # this helper watched (a test's earlier history).
+  # Records that a deploy worker of actor made the login and its database
+  # before this helper watched (a test's earlier history).
   def made(login, actor)
     @made_by[login] = actor
+    @login_made_by[login] = actor
   end
 
   def paused_at
@@ -246,9 +252,16 @@ class Interleaving
       password = live_password(app)
       found << ["live", "#{actor} changes the password of the live app's login"] unless password && opens_with?(verifier, password)
     end
-    made = statement.match(/\ACREATE (ROLE|DATABASE) #{login}\b/)
+    made = statement.match(/\A(?:CREATE (ROLE|DATABASE) #{login}\b|ALTER DATABASE \w+ RENAME TO #{login}\z)/)
     if made && actor&.kind == :deploy && @done[actor.grant_id]
-      found << ["done", "#{actor} makes the #{made[1].downcase} after its Waive was done"]
+      found << ["done", "#{actor} makes the #{made[1]&.downcase || "database"} after its Waive was done"]
+    end
+    if statement.start_with?("CREATE DATABASE") && !statement.match?(/\ACREATE DATABASE (?!#{login}\b)\w+ OWNER \w+ ALLOW_CONNECTIONS false\z/)
+      found << ["sealed", "#{actor} makes a database that is not sealed under a name of its own"]
+    end
+    if statement.match?(/\ADROP ROLE IF EXISTS #{login}\b/) && @world.database.roles.key?(login) &&
+       actor&.kind == :waive && @login_made_by[login]&.grant_id != actor.grant_id
+      found << ["creator", "#{actor} drops a login made by #{@login_made_by[login] || "no deploy worker seen"}"]
     end
     found
   end
@@ -256,7 +269,10 @@ class Interleaving
   def after(statement, login, found)
     found.each { |invariant, message| violation(invariant, message) }
     actor = Interleaving.actor
-    @made_by[login] = actor if statement.match?(/\ACREATE DATABASE #{login}\b/) && actor&.kind == :deploy
+    published = statement.match?(/\A(CREATE DATABASE #{login}\b|ALTER DATABASE \w+ RENAME TO #{login}\z)/)
+    @made_by[login] = actor if published && actor&.kind == :deploy
+    @login_made_by[login] = actor if statement.match?(/\ACREATE ROLE #{login}\b/) && actor&.kind == :deploy
+    @login_made_by.delete(login) if statement.match?(/\ADROP ROLE IF EXISTS #{login}\b/)
     @made_by.delete(login) if statement.match?(/\A(DROP DATABASE IF EXISTS #{login}\b|ALTER DATABASE #{login} RENAME)/)
     verifier = statement[/PASSWORD '([^']+)'/, 1]
     @verifiers[login] = verifier if verifier

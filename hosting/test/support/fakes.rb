@@ -1,3 +1,5 @@
+require "set"
+
 # In-memory fakes of the adapters, so the domain tests run with no AWS.
 # Each fake writes what it is asked to do to a shared journal, which the
 # tests read to check order (teardown) and placement (HA-25).
@@ -233,8 +235,9 @@ module Fakes
       @unbound = false
     end
 
-    def environment(name)
-      @functions.dig(name, :config, :environment)
+    def environment(name, qualifier: nil)
+      return @functions.dig(name, :config, :environment) unless qualifier
+      @functions.dig(name, :versions, qualifier, :environment)
     end
 
     # As GetFunctionConfiguration's RevisionId (Hosting::Generation).
@@ -353,6 +356,14 @@ module Fakes
       @sizes = {}
       @fences = {}
       @fail_on = nil
+      # Databases that allow no connection (ALLOW_CONNECTIONS false).
+      @sealed = Set.new
+    end
+
+    # Whether a session may connect to the database: it is there and not
+    # sealed.
+    def connectable?(name)
+      @databases.key?(name) && !@sealed.include?(name)
     end
 
     # The inner statement of a fenced one, or the statement.
@@ -402,30 +413,45 @@ module Fakes
         raise "role \"#{login}\" does not exist" unless @roles.key?(login)
         @roles[login] = { inherit: inherit == "TRUE", set: set == "TRUE" }
         []
-      when /\ACREATE DATABASE (\w+) OWNER (\w+)\z/
-        name, owner = Regexp.last_match.captures
+      when /\ACREATE DATABASE (\w+) OWNER (\w+)( ALLOW_CONNECTIONS false)?\z/
+        name, owner, sealed = Regexp.last_match.captures
         raise "role \"#{owner}\" does not exist" unless @roles.key?(owner)
         raise "must be able to SET ROLE \"#{owner}\"" unless @roles.dig(owner, :set)
         raise "database \"#{name}\" already exists" if @databases.key?(name)
         @databases[name] = owner
+        @sealed << name if sealed
         []
+      when /\AALTER DATABASE (\w+) ALLOW_CONNECTIONS (true|false)\z/
+        name, allow = Regexp.last_match.captures
+        raise "database \"#{name}\" does not exist" unless @databases.key?(name)
+        raise "must be owner of database #{name}" unless @roles.dig(@databases[name], :inherit)
+        allow == "true" ? @sealed.delete(name) : @sealed << name
+        []
+      when /\ASELECT datname FROM pg_database WHERE starts_with\(datname, '(\w+)'\)\z/
+        prefix = Regexp.last_match(1)
+        @databases.keys.select { |name| name.start_with?(prefix) }.map { |name| [name] }
       when /\AALTER DATABASE (\w+) RENAME TO (\w+)\z/
         name, to = Regexp.last_match.captures
         raise "database \"#{name}\" does not exist" unless @databases.key?(name)
         raise "must be owner of database #{name}" unless @roles.dig(@databases[name], :inherit)
         raise "database \"#{to}\" already exists" if @databases.key?(to)
         @databases[to] = @databases.delete(name)
+        @sealed << to if @sealed.delete?(name)
         []
       when /\ADROP DATABASE IF EXISTS (\w+)/
         name = Regexp.last_match(1)
         raise "must be owner of database #{name}" if @databases.key?(name) && !@roles.dig(@databases[name], :inherit)
         @databases.delete(name)
+        @sealed.delete(name)
         []
       when /\ADROP ROLE IF EXISTS (\w+)/
         login = Regexp.last_match(1)
         raise "role \"#{login}\" cannot be dropped" if @databases.value?(login)
         @roles.delete(login)
         []
+      when /\ASELECT datname, pg_database_size\(datname\) FROM pg_database WHERE datname = '(\w+)'\z/
+        name = Regexp.last_match(1)
+        @databases.key?(name) ? [[name, @sizes.fetch(name, 0)]] : []
       when /pg_database_size/ then @sizes.map { |name, bytes| [name, bytes] }
       else []
       end || []

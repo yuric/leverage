@@ -71,7 +71,8 @@ class DeployerTest < Minitest::Test
     assert_equal %w[8080 8080 /health /events], env.values_at("PORT", "AWS_LWA_PORT", "AWS_LWA_READINESS_CHECK_PATH", "AWS_LWA_PASS_THROUGH_PATH")
 
     hardening = [
-      "ALTER ROLE #{login} CONNECTION LIMIT 5", "CREATE DATABASE #{login} OWNER #{login}",
+      "ALTER ROLE #{login} CONNECTION LIMIT 5", "CREATE DATABASE making_#{login}_1 OWNER #{login} ALLOW_CONNECTIONS false",
+      "ALTER DATABASE making_#{login}_1 RENAME TO #{login}", "ALTER DATABASE #{login} ALLOW_CONNECTIONS true",
       "REVOKE ALL ON DATABASE #{login} FROM PUBLIC", "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC",
       "REVOKE CONNECT ON DATABASE template1 FROM PUBLIC", "ALTER ROLE #{login} SET idle_session_timeout = '60s'",
       "ALTER ROLE #{login} SET statement_timeout = '25s'", "ALTER ROLE #{login} SET temp_file_limit = '256MB'",
@@ -88,7 +89,8 @@ class DeployerTest < Minitest::Test
     assert again.grep(/\ACREATE (ROLE|DATABASE)/).empty?, "kept across deploys"
     assert_match(/\AALTER ROLE #{login} WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD/, again.grep(/PASSWORD/).sole)
     assert_includes again, "GRANT #{login} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE"
-    (hardening - ["CREATE DATABASE #{login} OWNER #{login}"]).each { |statement| assert_includes again, statement }
+    (hardening - ["CREATE DATABASE making_#{login}_1 OWNER #{login} ALLOW_CONNECTIONS false",
+                  "ALTER DATABASE making_#{login}_1 RENAME TO #{login}"]).each { |statement| assert_includes again, statement }
     assert_equal password, URI.parse(@w.functions.environment("app-#{app_id}")["DATABASE_URL"]).password
   end
 

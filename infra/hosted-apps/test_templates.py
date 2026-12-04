@@ -770,8 +770,12 @@ class FailureAlarmsTest(unittest.TestCase):
         "deploy_image_check_failed": "the check is made again by the receipt step, by every later delivery and, "
                                      "while the version was never read, by the hourly sweep; a version found "
                                      "running another image logs deploy_wrong_image, which is alarmed",
-        "waived_database_dropped": "not a failure: a Waive removed the database and login its own grant made, "
-                                   "which nothing kept uses (HA-11, remover.rb, settle_database!)",
+        "waived_database_dropped": "not a failure: a Waive removed the database or the login (resource) its own "
+                                   "grant made, which nothing kept uses (HA-11, remover.rb, settle_database!)",
+        "database_limit_deferred": "not a failure: the size cap's close or open found the app's database lease "
+                                   "held (a deploy or a removal); the guard tries again the next minute and the "
+                                   "figures the next hour, and the holder reads the flag under the lease (ADR "
+                                   "0035, jobs.rb, limit_under_lease)",
         "waived_database_kept": "not a failure, deliberately not alarmed: under the database lease a Waive kept "
                                 "a database its grant made that another deploy uses (reason in_use), or one only "
                                 "an earlier release's record names, whose maker cannot be proven (reason "

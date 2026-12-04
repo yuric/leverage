@@ -1153,34 +1153,39 @@ customer app, run on the disposable verification deployment
   -- first deploy
   CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
   FENCED NULL
+  SELECT datname FROM pg_database WHERE starts_with(datname, 'making_<login>_')
   SELECT 1 FROM pg_roles WHERE rolname = '<login>'
   SELECT 1 FROM pg_database WHERE datname = '<login>'
   FENCED CREATE ROLE <login> WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<verifier>'
   FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
-  SELECT 1 FROM pg_database WHERE datname = '<login>'
-  CREATE DATABASE <login> OWNER <login>
+  CREATE DATABASE making_<login>_1 OWNER <login> ALLOW_CONNECTIONS false
+  FENCED REVOKE ALL ON DATABASE making_<login>_1 FROM PUBLIC
+  FENCED ALTER DATABASE making_<login>_1 RENAME TO <login>
   FENCED REVOKE ALL ON DATABASE <login> FROM PUBLIC
   FENCED REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
   FENCED REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
   FENCED ALTER ROLE <login> SET idle_session_timeout = '60s'
   FENCED ALTER ROLE <login> SET statement_timeout = '25s'
   FENCED ALTER ROLE <login> SET temp_file_limit = '256MB'
+  FENCED ALTER DATABASE <login> ALLOW_CONNECTIONS true
   FENCED GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
   FENCED ALTER DATABASE <login> RESET default_transaction_read_only
   FENCED ALTER ROLE <login> CONNECTION LIMIT 5
   -- second deploy: the login and its database exist
   CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
   FENCED NULL
+  SELECT datname FROM pg_database WHERE starts_with(datname, 'making_<login>_')
   SELECT 1 FROM pg_roles WHERE rolname = '<login>'
+  SELECT 1 FROM pg_database WHERE datname = '<login>'
   FENCED ALTER ROLE <login> WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '<verifier>'
   FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
-  SELECT 1 FROM pg_database WHERE datname = '<login>'
   FENCED REVOKE ALL ON DATABASE <login> FROM PUBLIC
   FENCED REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
   FENCED REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
   FENCED ALTER ROLE <login> SET idle_session_timeout = '60s'
   FENCED ALTER ROLE <login> SET statement_timeout = '25s'
   FENCED ALTER ROLE <login> SET temp_file_limit = '256MB'
+  FENCED ALTER DATABASE <login> ALLOW_CONNECTIONS true
   FENCED GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
   FENCED ALTER DATABASE <login> RESET default_transaction_read_only
   FENCED ALTER ROLE <login> CONNECTION LIMIT 5
@@ -1190,10 +1195,12 @@ customer app, run on the disposable verification deployment
   CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
   FENCED NULL
   SELECT 1 FROM pg_database WHERE datname = 'dropping_<login>'
+  SELECT datname FROM pg_database WHERE starts_with(datname, 'making_<login>_')
+  SELECT 1 FROM pg_database WHERE datname = '<login>'
   SELECT 1 FROM pg_roles WHERE rolname = '<login>'
   FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
-  SELECT 1 FROM pg_database WHERE datname = '<login>'
   FENCED ALTER ROLE <login> CONNECTION LIMIT 0
+  FENCED ALTER DATABASE <login> ALLOW_CONNECTIONS false
   FENCED PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '<login>'
   FENCED ALTER DATABASE <login> RENAME TO dropping_<login>
   DROP DATABASE IF EXISTS dropping_<login> WITH (FORCE)

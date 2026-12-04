@@ -99,13 +99,16 @@ class JobsTest < Minitest::Test
     @w.database.sizes["app_aaaaaaaaaaaa"] = 1024**3 + 1 # a database with no app record is left alone
     @w.database.statements.clear
     @jobs.database_guard
+    # Under the app's database lease (ADR 0035): its fence raised, the
+    # size read again, then the closing, fenced.
     closing = [
+      "SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname = '#{login}'",
       "ALTER ROLE #{login} CONNECTION LIMIT 0",
-      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{login}'",
+      "PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{login}'",
       "ALTER DATABASE #{login} SET default_transaction_read_only = on",
       "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE #{login} FROM #{login}"
     ]
-    assert_equal closing, @w.database.statements[1, 4], "in this order: no new session, the open ones end, then the best effort"
+    assert_equal closing, @w.database.statements[2, 5], "in this order: no new session, the open ones end, then the best effort"
     refute @w.database.statements.any? { |sql| sql.include?("app_aaaaaaaaaaaa") && !sql.include?("pg_database_size") }
     assert @w.store.app(app_id)["database_full"]
 
@@ -139,7 +142,7 @@ class JobsTest < Minitest::Test
     assert @w.store.app(app_id)["database_full"]
     assert_includes @w.database.statements, "ALTER ROLE #{login} CONNECTION LIMIT 0"
     assert_includes @w.database.statements, "ALTER DATABASE #{login} SET default_transaction_read_only = on"
-    assert_includes @w.database.statements, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{login}'"
+    assert_includes @w.database.statements, "PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{login}'"
     _, body = @w.call("GET", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app")
     assert body["app"]["database_full"]
 
@@ -157,7 +160,7 @@ class JobsTest < Minitest::Test
     refute @w.store.app(app_id)["database_full"]
     assert_equal ["GRANT CONNECT, CREATE, TEMPORARY ON DATABASE #{login} TO #{login}",
                   "ALTER DATABASE #{login} RESET default_transaction_read_only",
-                  "ALTER ROLE #{login} CONNECTION LIMIT 5"], @w.database.statements.drop(1)
+                  "ALTER ROLE #{login} CONNECTION LIMIT 5"], @w.database.statements.drop(3)
   end
 
   # One failing close never stops the guard from closing the next app.

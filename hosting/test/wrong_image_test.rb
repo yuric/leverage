@@ -569,7 +569,7 @@ class WrongImageTest < Minitest::Test
   def test_a_database_left_by_an_interrupted_deploy_is_used_and_never_adopted
     a_grant, a = started_deploy(World::DIGEST)
     app_id = a_grant["app"]["app_id"]
-    @w.database.fail_on = "REVOKE ALL ON DATABASE"
+    @w.database.fail_on = "REVOKE CONNECT ON DATABASE postgres"
     assert_equal "failed", run_deploy(a["deploy_id"])["state"]
     @w.database.fail_on = nil
     assert_includes @w.database.databases.keys, database_name(app_id)
@@ -690,9 +690,10 @@ class WrongImageTest < Minitest::Test
   # deploy and its database lease stay in storage. Lambda's redelivery
   # while the hold lasts stops as a duplicate; once it has passed, the
   # deploy is past its deadline and fails before any step. A new grant's
-  # deploy takes the lease once its time has passed, finds the login and
-  # database there and goes live on them, and a Waive of the old grant
-  # drops nothing.
+  # deploy takes the lease once its time has passed, finds the login
+  # there and the database the old worker made never published (it was
+  # made sealed under that worker's own name), drops that, makes the
+  # database and goes live; a Waive of the old grant drops nothing.
   def test_a_hard_timeout_inside_the_database_step_is_recovered_by_a_new_grant
     grant, started = started_deploy(World::DIGEST)
     app_id = grant["app"]["app_id"]
@@ -721,7 +722,8 @@ class WrongImageTest < Minitest::Test
     later = @w.deploy!(digest: World::OTHER_DIGEST)
     assert_equal "succeeded", later["state"]
     assert_equal [database_name(app_id)], @w.database.databases.keys
-    assert_equal grant["grant_id"], @w.store.app(app_id)[MAKER], "the maker is the grant that made them"
+    assert_equal [grant["grant_id"], later["grant_id"]],
+                 @w.store.app(app_id).values_at(Hosting::Store::LOGIN_MAKER, MAKER), "each maker is the grant that made it"
     waive(grant["grant_id"])
     @w.run_teardown_worker
     assert_equal [database_name(app_id)], @w.database.databases.keys, "a Waive of the old grant drops nothing"
@@ -759,7 +761,7 @@ class WrongImageTest < Minitest::Test
   def test_a_legacy_ownership_record_whose_database_is_there_is_not_adopted
     a_grant, a = started_deploy(World::DIGEST)
     app_id = a_grant["app"]["app_id"]
-    @w.database.fail_on = "REVOKE ALL ON DATABASE"
+    @w.database.fail_on = "REVOKE CONNECT ON DATABASE postgres"
     assert_equal "failed", run_deploy(a["deploy_id"])["state"]
     @w.database.fail_on = nil
     @w.kv.update(:records, app_key(app_id), set: { "database_grant_id" => a_grant["grant_id"] }, remove: [MAKER])
@@ -769,27 +771,32 @@ class WrongImageTest < Minitest::Test
   end
 
   # Finding 5: on a live app with no database, a redeploy makes the login
-  # and the database and fails before it finishes hardening them. A
-  # Waive of it drops what its grant made, recorded before it made it,
-  # since nothing else uses it, before its removal is done.
+  # and the database and fails before it finishes hardening them, or
+  # before it published the database it made. A Waive of it drops what
+  # its grant made, recorded before it made it, since nothing else uses
+  # it, before its removal is done.
   def test_a_waive_drops_what_its_grants_unfinished_making_made
-    first = @w.deploy!(manifest: World::WEB_APP.merge("database" => false))
-    app_id = first["app"]["app_id"]
-    @w.database.fail_on = "REVOKE ALL ON DATABASE"
-    failed = @w.deploy!(digest: World::OTHER_DIGEST)
-    @w.database.fail_on = nil
-    assert_equal "database_failed", failed.dig("failure", "code")
-    assert_includes @w.database.databases.keys, database_name(app_id)
+    ["REVOKE CONNECT ON DATABASE postgres", "REVOKE ALL ON DATABASE making_"].each do |failing|
+      @w = World.new
+      first = @w.deploy!(manifest: World::WEB_APP.merge("database" => false))
+      app_id = first["app"]["app_id"]
+      @w.database.fail_on = failing
+      failed = @w.deploy!(digest: World::OTHER_DIGEST)
+      @w.database.fail_on = nil
+      assert_equal "database_failed", failed.dig("failure", "code")
+      refute_empty @w.database.databases
 
-    status, body = waive(failed["grant_id"])
-    assert_equal "deploy", body["removal"]["scope"], "scoped to the deploy (#{status})"
-    @w.run_teardown_worker
-    refute_includes @w.database.databases.keys, database_name(app_id), "the database goes"
-    refute_includes @w.database.roles.keys, database_name(app_id), "and its login"
-    app = @w.store.app(app_id)
-    assert_equal ["live", first["deploy_id"]], app.values_at("state", "live_deploy_id")
-    refute app.key?(MAKER)
-    assert_equal "done", @w.store.grant(failed["grant_id"])["removal"]
+      status, body = waive(failed["grant_id"])
+      assert_equal "deploy", body["removal"]["scope"], "scoped to the deploy (#{status})"
+      @w.run_teardown_worker
+      assert_empty @w.database.databases, "the database goes, published or not (#{failing})"
+      refute_includes @w.database.roles.keys, database_name(app_id), "and its login"
+      app = @w.store.app(app_id)
+      assert_equal ["live", first["deploy_id"]], app.values_at("state", "live_deploy_id")
+      refute app.key?(MAKER)
+      refute app.key?(Hosting::Store::LOGIN_MAKER)
+      assert_equal "done", @w.store.grant(failed["grant_id"])["removal"]
+    end
   end
 
   # The first `times` withdrawals meet another transaction.

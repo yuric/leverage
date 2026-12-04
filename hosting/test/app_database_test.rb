@@ -58,16 +58,16 @@ class AppDatabaseTest < Minitest::Test
   end
 
   def test_close_ends_new_connections_then_sessions_before_the_best_effort_steps
-    database.close!(APP_ID)
+    database.close!(APP_ID, lease: lease)
     assert_equal ["ALTER ROLE #{LOGIN} CONNECTION LIMIT 0",
-                  "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{LOGIN}'",
+                  "PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{LOGIN}'",
                   "ALTER DATABASE #{LOGIN} SET default_transaction_read_only = on",
                   "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE #{LOGIN} FROM #{LOGIN}"], @sql.statements
     assert_empty @lines
   end
 
   def test_close_survives_a_read_only_setting_that_fails
-    database(raise_on: /\AALTER DATABASE/).close!(APP_ID)
+    database(raise_on: /\AALTER DATABASE/).close!(APP_ID, lease: lease)
     assert_equal 4, @sql.statements.length
     assert_equal({ "event" => "database_close_step_failed", "app_id" => APP_ID, "step" => "read_only", "error" => "RuntimeError" },
                  @lines.first)
@@ -75,29 +75,29 @@ class AppDatabaseTest < Minitest::Test
   end
 
   def test_close_survives_a_revoke_that_fails
-    database(raise_on: /\AREVOKE/).close!(APP_ID)
+    database(raise_on: /\AREVOKE/).close!(APP_ID, lease: lease)
     assert_equal({ "event" => "database_close_step_failed", "app_id" => APP_ID, "step" => "revoke", "error" => "RuntimeError" },
                  @lines.first)
     assert_equal 1, @lines.length
   end
 
   def test_close_raises_when_a_required_step_fails
-    assert_raises(RuntimeError) { database(raise_on: /CONNECTION LIMIT 0/).close!(APP_ID) }
+    assert_raises(RuntimeError) { database(raise_on: /CONNECTION LIMIT 0/).close!(APP_ID, lease: lease) }
     assert_equal 1, @sql.statements.length, "nothing else runs after the connection limit fails"
-    assert_raises(RuntimeError) { database(raise_on: /pg_terminate_backend/).close!(APP_ID) }
+    assert_raises(RuntimeError) { database(raise_on: /pg_terminate_backend/).close!(APP_ID, lease: lease) }
   end
 
   def test_ensure_never_sets_a_database_level_setting
-    database(raise_on: /\AALTER DATABASE/).ensure!(APP_ID, "made-up-password", lease: lease)
+    database(raise_on: /\AALTER DATABASE \w+ (SET|RESET) /).ensure!(APP_ID, "made-up-password", lease: lease)
     refute(@sql.statements.any? { |sql| sql.start_with?("ALTER DATABASE") && sql.include?(" SET ") })
     assert_includes @sql.statements, "ALTER ROLE #{LOGIN} SET statement_timeout = '25s'"
   end
 
   def test_open_grants_and_resets_best_effort_then_restores_the_limit_last
-    database(raise_on: /\A(GRANT|ALTER DATABASE)/).open!(APP_ID)
+    database(raise_on: /\A(GRANT|ALTER DATABASE)/).open!(APP_ID, lease: lease)
     assert_equal "ALTER ROLE #{LOGIN} CONNECTION LIMIT 5", @sql.statements.last
     assert_equal %w[grant reset_read_only], @lines.map { |line| line["step"] }
-    assert_raises(RuntimeError) { database(raise_on: /CONNECTION LIMIT/).open!(APP_ID) }
+    assert_raises(RuntimeError) { database(raise_on: /CONNECTION LIMIT/).open!(APP_ID, lease: lease) }
   end
 
   # On Aurora PostgreSQL 16 and later the administrator, a member of
@@ -110,7 +110,7 @@ class AppDatabaseTest < Minitest::Test
     database.ensure!(APP_ID, "made-up-password", lease: lease)
     grant = @sql.statements.index(GRANT)
     create_role = @sql.statements.index { |sql| sql.start_with?("CREATE ROLE #{LOGIN} ") }
-    create_database = @sql.statements.index("CREATE DATABASE #{LOGIN} OWNER #{LOGIN}")
+    create_database = @sql.statements.index("CREATE DATABASE making_#{LOGIN}_1 OWNER #{LOGIN} ALLOW_CONNECTIONS false")
     assert grant && create_role && create_database
     assert_operator create_role, :<, grant
     assert_operator grant, :<, create_database
@@ -138,38 +138,51 @@ class AppDatabaseTest < Minitest::Test
   # Under a lease every statement that changes anything is fenced with its
   # token, and the lease is checked before each; the two that cannot run
   # in a transaction (CREATE DATABASE and DROP DATABASE) are sent alone,
-  # after a check.
+  # after a check, and never name the app's database: it is made sealed
+  # under the holder's own name and published by a fenced rename, and
+  # dropped under the name a fenced rename gave it.
   def test_every_changing_statement_under_a_lease_is_fenced_and_checked_first
     held = lease
     database.ensure!(APP_ID, "made-up-password", lease: held)
-    changing = @sql.sent.grep_v(/\ASELECT 1 FROM/)
+    changing = @sql.sent.grep_v(/\ASELECT /)
     alone = changing.grep_v(/\ADO \$fence\$/)
-    assert_equal ["CREATE DATABASE #{LOGIN} OWNER #{LOGIN}"], alone
+    assert_equal ["CREATE DATABASE making_#{LOGIN}_1 OWNER #{LOGIN} ALLOW_CONNECTIONS false"], alone
+    assert_includes @sql.statements, "ALTER DATABASE making_#{LOGIN}_1 RENAME TO #{LOGIN}"
     assert(changing.grep(/\ADO \$fence\$/).all? { |sql| sql.include?("VALUES ('#{LOGIN}', 1)") })
     assert_equal changing.length, held.checks, "one check before each"
 
     database(existing: true).drop!(APP_ID, lease: held = lease)
-    alone = @sql.sent.grep_v(/\A(SELECT 1 FROM|DO \$fence\$)/)
+    alone = @sql.sent.grep_v(/\A(SELECT |DO \$fence\$)/)
     assert_equal ["DROP DATABASE IF EXISTS dropping_#{LOGIN} WITH (FORCE)"], alone, "only the condemned name is dropped"
-    assert_equal @sql.sent.grep_v(/\ASELECT 1 FROM/).length, held.checks
+    assert_equal @sql.sent.grep_v(/\ASELECT /).length, held.checks
   end
 
   def test_drop_renames_the_database_under_the_fence_before_it_drops_it
     database(existing: true).drop!(APP_ID, lease: lease)
-    assert_equal [GRANT, "ALTER ROLE #{LOGIN} CONNECTION LIMIT 0",
+    assert_equal [GRANT, "ALTER ROLE #{LOGIN} CONNECTION LIMIT 0", "ALTER DATABASE #{LOGIN} ALLOW_CONNECTIONS false",
                   "PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '#{LOGIN}'",
                   "ALTER DATABASE #{LOGIN} RENAME TO dropping_#{LOGIN}",
                   "DROP DATABASE IF EXISTS dropping_#{LOGIN} WITH (FORCE)", "DROP ROLE IF EXISTS #{LOGIN}"],
-                 @sql.statements.grep_v(/\ASELECT 1 FROM/)
+                 @sql.statements.grep_v(/\ASELECT /)
   end
 
-  # No login left (a teardown run again): nothing to grant or rename, and
-  # the drops are still safe to repeat; a database renamed by a drop that
-  # stopped is dropped now.
+  # No login left (a teardown run again): nothing to grant, rename or
+  # drop but the login, which is safe to repeat.
   def test_drop_without_a_login_grants_nothing
     database.drop!(APP_ID, lease: lease)
-    assert_equal ["DROP DATABASE IF EXISTS dropping_#{LOGIN} WITH (FORCE)", "DROP ROLE IF EXISTS #{LOGIN}"],
-                 @sql.statements.grep_v(/\ASELECT/)
+    assert_equal ["DROP ROLE IF EXISTS #{LOGIN}"], @sql.statements.grep_v(/\ASELECT/)
+  end
+
+  # What a stopped drop renamed, and what holders made and never
+  # published, go with the next drop, and only those.
+  def test_drop_takes_what_a_stopped_drop_or_an_unpublished_making_left
+    fake = Fakes::Database.new([])
+    fake.roles[LOGIN] = { inherit: true, set: true }
+    %W[dropping_#{LOGIN} making_#{LOGIN}_3 making_#{LOGIN}_4].each { |name| fake.databases[name] = LOGIN }
+    fake.databases["making_app_bbbbbbbbbbbb_3"] = "app_bbbbbbbbbbbb"
+    Hosting::AppDatabase.new(fake).drop!(APP_ID, lease: Lease.new(5))
+    assert_equal ["making_app_bbbbbbbbbbbb_3"], fake.databases.keys
+    assert_empty fake.roles
   end
 
   # A holder that lost the lease while it paused runs nothing more: the
@@ -184,7 +197,7 @@ class AppDatabaseTest < Minitest::Test
     fake.statements.clear
     assert_raises(Hosting::AppDatabase::Fenced) { database.ensure!(APP_ID, "made-up-other", lease: Lease.new(1)) }
     assert_raises(Hosting::AppDatabase::Fenced) { database.drop!(APP_ID, lease: Lease.new(1)) }
-    assert_empty fake.statements.grep_v(/\ASELECT 1 FROM/), "nothing ran"
+    assert_empty fake.statements.grep_v(/\ASELECT /), "nothing ran"
     assert_equal [[LOGIN], [LOGIN]], [fake.roles.keys, fake.databases.keys]
     assert_equal 2, fake.fences[LOGIN]
   end
@@ -196,15 +209,19 @@ class AppDatabaseTest < Minitest::Test
     assert_equal 1, @sql.statements.grep_v(/\ASELECT/).length, "the first statement ran, nothing after it"
   end
 
-  # making: called once, before the first statement that makes anything,
-  # and only when neither the login nor the database is there.
-  def test_making_is_called_only_when_nothing_is_there
-    made = 0
-    database.ensure!(APP_ID, "made-up-password", lease: lease, making: -> { made += 1 })
-    assert_equal 1, made
-    assert_equal 2, @sql.statements.take_while { |sql| sql.start_with?("SELECT") }.length, "before any statement"
-    database(existing: true).ensure!(APP_ID, "made-up-password", lease: lease, making: -> { made += 1 })
-    assert_equal 1, made
+  # making: called for the login and for the database, each before the
+  # first statement that makes it and only when it is not there; the
+  # login's call says whether nothing at all was there.
+  def test_making_is_called_for_each_only_when_it_is_not_there
+    made = []
+    db = database
+    db.ensure!(APP_ID, "made-up-password", lease: lease, making: lambda { |resource, nothing_there|
+      made << [resource, nothing_there, @sql.statements.grep(/\ACREATE /).length]
+    })
+    assert_equal [[:login, true, 0], [:database, false, 1]], made, "each before its CREATE"
+    made.clear
+    database(existing: true).ensure!(APP_ID, "made-up-password", lease: lease, making: ->(*args) { made << args })
+    assert_empty made
   end
 
   # Spike checklist item 4 (infra/hosted-apps/README.md) reruns exactly
@@ -219,33 +236,38 @@ class AppDatabaseTest < Minitest::Test
   SPIKE_ITEM_4 = <<~SQL.lines.map(&:chomp)
     CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
     #{FENCE} NULL; END $fence$
+    SELECT datname FROM pg_database WHERE starts_with(datname, 'making_<login>_')
     SELECT 1 FROM pg_roles WHERE rolname = '<login>'
     SELECT 1 FROM pg_database WHERE datname = '<login>'
     #{FENCE} CREATE ROLE <login> WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<verifier>'; END $fence$
     #{FENCE} GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE; END $fence$
-    SELECT 1 FROM pg_database WHERE datname = '<login>'
-    CREATE DATABASE <login> OWNER <login>
+    CREATE DATABASE making_<login>_1 OWNER <login> ALLOW_CONNECTIONS false
+    #{FENCE} REVOKE ALL ON DATABASE making_<login>_1 FROM PUBLIC; END $fence$
+    #{FENCE} ALTER DATABASE making_<login>_1 RENAME TO <login>; END $fence$
     #{FENCE} REVOKE ALL ON DATABASE <login> FROM PUBLIC; END $fence$
     #{FENCE} REVOKE CONNECT ON DATABASE postgres FROM PUBLIC; END $fence$
     #{FENCE} REVOKE CONNECT ON DATABASE template1 FROM PUBLIC; END $fence$
     #{FENCE} ALTER ROLE <login> SET idle_session_timeout = '60s'; END $fence$
     #{FENCE} ALTER ROLE <login> SET statement_timeout = '25s'; END $fence$
     #{FENCE} ALTER ROLE <login> SET temp_file_limit = '256MB'; END $fence$
+    #{FENCE} ALTER DATABASE <login> ALLOW_CONNECTIONS true; END $fence$
     #{FENCE} GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>; END $fence$
     #{FENCE} ALTER DATABASE <login> RESET default_transaction_read_only; END $fence$
     #{FENCE} ALTER ROLE <login> CONNECTION LIMIT 5; END $fence$
     CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
     #{FENCE} NULL; END $fence$
+    SELECT datname FROM pg_database WHERE starts_with(datname, 'making_<login>_')
     SELECT 1 FROM pg_roles WHERE rolname = '<login>'
+    SELECT 1 FROM pg_database WHERE datname = '<login>'
     #{FENCE} ALTER ROLE <login> WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '<verifier>'; END $fence$
     #{FENCE} GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE; END $fence$
-    SELECT 1 FROM pg_database WHERE datname = '<login>'
     #{FENCE} REVOKE ALL ON DATABASE <login> FROM PUBLIC; END $fence$
     #{FENCE} REVOKE CONNECT ON DATABASE postgres FROM PUBLIC; END $fence$
     #{FENCE} REVOKE CONNECT ON DATABASE template1 FROM PUBLIC; END $fence$
     #{FENCE} ALTER ROLE <login> SET idle_session_timeout = '60s'; END $fence$
     #{FENCE} ALTER ROLE <login> SET statement_timeout = '25s'; END $fence$
     #{FENCE} ALTER ROLE <login> SET temp_file_limit = '256MB'; END $fence$
+    #{FENCE} ALTER DATABASE <login> ALLOW_CONNECTIONS true; END $fence$
     #{FENCE} GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>; END $fence$
     #{FENCE} ALTER DATABASE <login> RESET default_transaction_read_only; END $fence$
     #{FENCE} ALTER ROLE <login> CONNECTION LIMIT 5; END $fence$
@@ -253,10 +275,12 @@ class AppDatabaseTest < Minitest::Test
     CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
     #{FENCE} NULL; END $fence$
     SELECT 1 FROM pg_database WHERE datname = 'dropping_<login>'
+    SELECT datname FROM pg_database WHERE starts_with(datname, 'making_<login>_')
+    SELECT 1 FROM pg_database WHERE datname = '<login>'
     SELECT 1 FROM pg_roles WHERE rolname = '<login>'
     #{FENCE} GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE; END $fence$
-    SELECT 1 FROM pg_database WHERE datname = '<login>'
     #{FENCE} ALTER ROLE <login> CONNECTION LIMIT 0; END $fence$
+    #{FENCE} ALTER DATABASE <login> ALLOW_CONNECTIONS false; END $fence$
     #{FENCE} PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '<login>'; END $fence$
     #{FENCE} ALTER DATABASE <login> RENAME TO dropping_<login>; END $fence$
     DROP DATABASE IF EXISTS dropping_<login> WITH (FORCE)

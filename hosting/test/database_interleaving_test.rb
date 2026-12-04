@@ -119,6 +119,26 @@ class DatabaseInterleavingTest < Minitest::Test
     assert_holds explore(setup, first, second)
   end
 
+  # Finding 3 of the review of #299: the same, but a newer grant is
+  # issued before the Waive, so the Waive keeps the login (the newer
+  # grant may use it) and records its removal done; the paused worker
+  # then resumes into its CREATE DATABASE. Nothing it makes after the
+  # Waive was done may be reachable under the app's name.
+  def test_a_deploy_and_the_waive_of_its_grant_once_a_newer_grant_is_issued
+    setup = lambda do |world, _il|
+      world.deploy!(manifest: NO_DATABASE)
+      grant, started = started_deploy(world, World::OTHER_DIGEST)
+      { g: grant, g_deploy: started }
+    end
+    first = ->(world, c, _il) { [Actor.new(:deploy, c[:g]["grant_id"]), -> { deploy_worker(world, c[:g_deploy]) }] }
+    second = lambda do |world, c, il|
+      world.grant(digest: World::THIRD_DIGEST)
+      waive(world, c[:g]["grant_id"])
+      il.run_teardown_jobs
+    end
+    assert_holds explore(setup, first, second)
+  end
+
   # --- Waive / its redelivery -----------------------------------------------
 
   # A live app with no database; grant G's deploy made one and failed its

@@ -14,8 +14,10 @@ module Hosting
         @client_for_timeout = client_for_timeout || ->(_seconds) { client }
       end
 
-      def environment(name)
-        @client.get_function_configuration(function_name: name).environment&.variables&.to_h
+      # The environment of the function's unqualified configuration, or of
+      # one published version (qualifier).
+      def environment(name, qualifier: nil)
+        @client.get_function_configuration({ function_name: name, qualifier: qualifier }.compact).environment&.variables&.to_h
       rescue ::Aws::Lambda::Errors::ResourceNotFoundException
         nil
       end

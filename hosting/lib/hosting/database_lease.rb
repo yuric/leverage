@@ -88,17 +88,26 @@ module Hosting
       raise Lost, "the database lease of #{@app_id} is no longer #{@holder}"
     end
 
-    # Records grant_id as the maker of the database and login, before the
-    # first statement that makes either, only while the lease is this
-    # holder's.
-    def record_maker(grant_id)
-      @app = @store.record_database_maker(@app_id, @holder, @token, grant_id)
+    # Records grant_id as the maker of the login or the database
+    # (resource), before the first statement that makes it, only while the
+    # lease is this holder's (Store#record_database_maker).
+    def record_maker(resource, grant_id, nothing_there: false)
+      @app = @store.record_database_maker(@app_id, @holder, @token, resource, grant_id, nothing_there: nothing_there)
     rescue ConditionFailed
       raise Lost, "the database lease of #{@app_id} is no longer #{@holder}"
     end
 
-    def clear_maker(grant_id)
-      @app = @store.clear_database_maker(@app_id, @holder, @token, grant_id)
+    def clear_maker(resource, grant_id)
+      @app = @store.clear_database_maker(@app_id, @holder, @token, resource, grant_id)
+    rescue ConditionFailed
+      raise Lost, "the database lease of #{@app_id} is no longer #{@holder}"
+    end
+
+    # Records whether the database is closed at the size cap, after the
+    # statements that closed or opened it, only while the lease is this
+    # holder's.
+    def record_full(full)
+      @app = @store.record_database_full(@app_id, @holder, @token, full)
     rescue ConditionFailed
       raise Lost, "the database lease of #{@app_id} is no longer #{@holder}"
     end

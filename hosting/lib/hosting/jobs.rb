@@ -232,15 +232,14 @@ module Hosting
     # Over 1 GB a login may not connect and its sessions end; making the
     # database read-only and revoking its writes are best effort, since the
     # login owns it and can undo both. Under it again, it may connect
-    # (HA-12).
+    # (HA-12). The decision, the statements and the app's database_full
+    # are all under the app's database lease (limit_under_lease), so no
+    # deploy opens a database the cap closed meanwhile, nor records it
+    # open. The flag is written there, not returned.
     def database_limit(app, bytes)
       full = bytes > AppDatabase::SIZE_LIMIT
       return {} if full == (app["database_full"] == true)
-      database = AppDatabase.new(@deps.database, log: @deps.log)
-      full ? database.close!(app["app_id"]) : database.open!(app["app_id"])
-      { "database_full" => full }
-    rescue StandardError => e
-      @deps.log.call({ "event" => "database_close_failed", "app_id" => app["app_id"], "error" => e.class.name })
+      limit_under_lease(app["app_id"], AppDatabase.new(@deps.database, log: @deps.log), close_only: false)
       {}
     end
 
@@ -251,13 +250,32 @@ module Hosting
         next unless bytes > AppDatabase::SIZE_LIMIT && Ids::APP_ID.match?(app_id)
         app = @store.app(app_id)
         next unless app && app["database_full"] != true && !%w[removing removed].include?(app["state"])
-        begin
-          database.close!(app_id)
-          @store.update_app(app_id, set: { "database_full" => true })
-        rescue StandardError => e
-          @deps.log.call({ "event" => "database_close_failed", "app_id" => app_id, "error" => e.class.name })
-        end
+        limit_under_lease(app_id, database, close_only: true)
       end
+    end
+
+    # Under the app's database lease, taken without waiting: the size read
+    # again, compared with database_full as the lease read it, and the
+    # database closed (or, unless close_only, opened) with every statement
+    # fenced, then the flag recorded while the lease is still this
+    # holder's. A lease another holds (a deploy's database step, a
+    # removal) leaves it for the next minute or hour: that holder reads the
+    # flag under the lease too, and the next pass sees the size again.
+    def limit_under_lease(app_id, database, close_only:)
+      DatabaseLease.hold(@deps, app_id, "size #{app_id}", patience: 0) do |lease|
+        app = lease.app
+        next if %w[removing removed].include?(app["state"])
+        bytes = database.size(app_id)
+        next if bytes.nil?
+        full = bytes > AppDatabase::SIZE_LIMIT
+        next if full == (app["database_full"] == true) || (close_only && !full)
+        full ? database.close!(app_id, lease: lease) : database.open!(app_id, lease: lease)
+        lease.record_full(full)
+      end
+    rescue DatabaseLease::Held
+      @deps.log.call({ "event" => "database_limit_deferred", "app_id" => app_id })
+    rescue StandardError => e
+      @deps.log.call({ "event" => "database_close_failed", "app_id" => app_id, "error" => e.class.name })
     end
 
     def awake?
