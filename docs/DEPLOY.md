@@ -66,19 +66,26 @@ From the repository root, on the Mac the app will run on:
 scripts/build_app.sh
 ```
 
-It builds the API image in this Mac's Docker under a tag of this source's
-own, which it writes into the bundle's `Info.plist` as
-`LeverageAPIImageTag`: `source-r<revision>-<commit>` for a clean mainline
-commit, `source-<commit>` for another clean commit (each with the first 12
+It builds the API image in this Mac's Docker under a new tag, which it
+writes into the bundle's `Info.plist` as `LeverageAPIImageTag`:
+`source-r<revision>-<commit>-<random>` for a clean mainline commit,
+`source-<commit>-<random>` for another clean commit (each with the first 12
 digits of the commit), and `source-<commit>-dirty-<random>` for a tree with
-changes, so that two source builds never share an image. `API_IMAGE_TAG`
-names another tag. Builds made before this rule used `leverage-api:<version>`.
-Each build adds an image, which `docker image rm` removes once no
-installation uses it. The script also pulls the PostgreSQL image `compose.yaml` pins by its digest, builds the app,
-the helper, the runner and the MCP server in release mode, and writes `dist/Leverage.app`,
-signed ad hoc and not notarized, so it runs on this Mac only.
-`scripts/build_app.sh --no-image` builds the bundle without the image (CI
-does this). It is meant to be moved anywhere and opened from Finder; so
+changes. The random part is new for every build, so no build, not even a
+rebuild of the same commit, moves the tag an earlier bundle starts.
+`API_IMAGE_TAG` names another tag. Builds made before this rule used
+`leverage-api:<version>`, or `source-<commit>` without the random part for
+a clean commit. Each build adds an image, which `docker image rm` removes
+once no installation uses it. The script also pulls the PostgreSQL image
+`compose.yaml` pins by its digest, builds the app, the helper, the runner
+and the MCP server in release mode, and writes `dist/Leverage.app`, signed
+ad hoc and not notarized, so it runs on this Mac only.
+
+`scripts/build_app.sh --no-image` builds the bundle without the image. It
+names the image the last full build of this checkout made, which that
+build records in `dist/.api-image.json`, as long as nothing under `api/`
+has changed since; otherwise it stops and says so, unless `API_IMAGE_TAG`
+names an image (CI names one that is never started). The bundle is meant to be moved anywhere and opened from Finder; so
 far it has been opened only by `scripts/smoke_app.sh`, with a Finder-like
 environment.
 
@@ -1632,10 +1639,12 @@ with.
 
    The ID is the earlier build; a tag may not be. A public build's tag
    (`release-<build>-arm64`) is its own, and so is a source build's
-   (`source-…`, [Building the app](#building-the-app)), unless the
-   earlier build gave `API_IMAGE_TAG`. Every source build made before
-   that rule uses its version's tag (`leverage-api:0.1.0`), so building
-   the new one moves that tag to the new image. The `api` container still names,
+   `source-…` tag with its random part
+   ([Building the app](#building-the-app)). A tag can still move when it
+   was given with `API_IMAGE_TAG`, when the build came before that rule
+   (every such build of one version used `leverage-api:0.1.0`, and a clean
+   rebuild of one commit reused `source-<commit>`), or when anyone runs
+   `docker image tag` by hand. The `api` container still names,
    by ID, the image it was made from until the new build makes it again,
    which is why the ID is read from the container. The tag keeps Docker
    from pruning the image as unused. A public build carries its image in
@@ -1814,17 +1823,28 @@ not print what it should: nothing is destroyed before step 8.
    image only makes the new schema again.
 
    With no ID recorded before the upgrade, there is nothing to check an
-   image against. A public build's image can still be named by its own
-   tag: load the earlier app's archive, set `tag` to the
-   `LeverageAPIImageTag` of its `Info.plist` and `before` to
-   `docker image inspect --format '{{.Id}}' "leverage-api:$tag"`, and run
-   the check. A source build's `source-…` tag can be used the same way,
-   unless a later build of the same source reused it. A tag given with
-   `API_IMAGE_TAG`, or an earlier build's `leverage-api:<version>`, does
-   not say which build it holds. Build that source again under a tag of its
-   own (`API_IMAGE_TAG=<a new tag> scripts/build_app.sh` in a checkout of
-   that commit), set `tag` and `before` from it the same way, and use the
-   app it builds as the earlier app.
+   image against. Never take `before` from a tag already in Docker: the
+   tag may have moved since the earlier build made it, and the check would
+   then compare an image with itself, and step 8 restore with it. Take the
+   image from one of these, and only then set `tag` and, from it, `before`
+   (`docker image inspect --format '{{.Id}}' "leverage-api:$tag"`):
+
+   - **A public build's archive.** Load
+     `$keep/Leverage.app/Contents/Resources/leverage-api.tar.gz` with
+     `docker image load --input`, after checking the copy's signature
+     with `codesign --verify --deep --strict "$keep/Leverage.app"`. The
+     load sets the archive's tag to its image; set `tag` to the
+     `LeverageAPIImageTag` of that app's `Info.plist`.
+   - **A source build's saved archive**, `$keep/leverage-api.tar.gz`,
+     loaded the same way; `docker image load` prints the tag it set.
+   - **A rebuild of the earlier source.** In a checkout of the commit the
+     earlier app was built from, run `scripts/build_app.sh`, which tags a
+     new image of its own; set `tag` to the `LeverageAPIImageTag` of the
+     app it builds, and copy that app to `$keep/Leverage.app`, in place of
+     the earlier one, as the app to put back. A build from a
+     tree with changes cannot be rebuilt this way.
+
+   Without one of the three, stop.
 
 3. For an earlier public build, check that it may still open a workspace,
    before anything is replaced. A withdrawn build, or one below the
@@ -1936,8 +1956,8 @@ not print what it should: nothing is destroyed before step 8.
     ```
 
     A public build prints the line: its tag is its own, and so does a
-    source build with a `source-…` tag. A source build tagged
-    `leverage-api:<version>` does not, because the version's tag now names
+    source build whose `source-…` tag has its random part. A source build
+    tagged `leverage-api:<version>` does not, because the version's tag now names
     the new image, which the earlier app would start, and which would
     migrate the database forward again. Before moving that tag, see which installations use
     it:
@@ -1949,9 +1969,8 @@ not print what it should: nothing is destroyed before step 8.
     When only this project is listed, move the tag and run the check
     again: `docker image tag "$before" "leverage-api:$earlier"`. When
     another project is listed, do not move it: that installation would
-    start the earlier image on its own, newer database. Build the earlier
-    source again under a tag of its own, as at the end of step 2, and use
-    the app it builds.
+    start the earlier image on its own, newer database. Rebuild the earlier
+    source, as in the last way of step 2, and use the app it builds.
 
 12. Put the earlier app back where the new one is installed
     (`ditto "$keep/Leverage.app" /Applications/Leverage.app`, after moving
