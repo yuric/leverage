@@ -427,6 +427,10 @@ module Hosting
         end
       end
       raise Error.new(503, "unavailable", "the app is changing", headers: { "retry-after" => BUSY_RETRY })
+    rescue Busy
+      # The Waive's snapshot, or a write, met another transaction on the
+      # same items: worth asking again.
+      raise Error.new(503, "unavailable", "another write of the app ran at once", headers: { "retry-after" => BUSY_RETRY })
     end
 
     WAIVE_TRIES = 3

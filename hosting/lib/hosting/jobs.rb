@@ -48,8 +48,10 @@ module Hosting
     # and drops what a stopped making or drop of a database left
     # (reap_database_leftovers).
     def database_guard
-      return 0 unless awake?
+      # The clock starts before CloudWatch is asked, so a slow answer
+      # counts against the run's budget too.
       started = @deps.now
+      return 0 unless awake?
       ended = 0
       database = AppDatabase.new(@deps.database, log: @deps.log)
       GUARD_PASSES.times do |pass|
@@ -70,6 +72,7 @@ module Hosting
     # cluster is already awake (HA-12, HA-20).
     def figures
       now = @deps.now
+      unwritten = []
       day_rows = @deps.logs.query(now - (FIGURE_DAYS * 86_400), now,
                                   "filter ispresent(app) | stats sum(view) as views, sum(woke) as wakeups, " \
                                   "sum(error) as errors by app, datefloor(@timestamp, 1d) as day")
@@ -80,8 +83,8 @@ module Hosting
       known = apps.select { |app| %w[live reserved].include?(app["state"]) }.to_set { |app| app["app_id"] }
       day_rows.each do |row|
         next unless known.include?(row["app"])
-        @store.put_day(row["app"], row["day"].to_s[0, 10], { "views" => row["views"].to_i, "wake_ups" => row["wakeups"].to_i,
-                                                             "server_errors" => row["errors"].to_i })
+        counts = { "views" => row["views"].to_i, "wake_ups" => row["wakeups"].to_i, "server_errors" => row["errors"].to_i }
+        unless_busy(row["app"], unwritten) { @store.put_day(row["app"], row["day"].to_s[0, 10], counts) }
       end
       week_rows = @deps.logs.query(now - (7 * 86_400), now,
                                    "filter ispresent(app) | stats count_distinct(visitor) as visitors, " \
@@ -114,7 +117,7 @@ module Hosting
           set["database_size_bytes"] = sizes[app_id]
           database_limit(app, sizes[app_id], limits[app_id], sessions.fetch(app_id, 0))
         end
-        @store.update_app_figures(app_id, set)
+        unless_busy(app_id, unwritten) { @store.update_app_figures(app_id, set) }
       end
       reconcile_edge
       counted = reconcile_web_places
@@ -124,6 +127,28 @@ module Hosting
       # step's check and the figures function's Errors alarm both see it
       # (infra/hosted-apps/README.md, Web app places).
       raise "the web app places' count is not initialized or not mended" unless counted
+      # A write that kept meeting another transaction fails the invocation
+      # too, after every other app and the sweep, so its alarm fires; the
+      # next hour writes it again.
+      raise "the figures of #{unwritten.uniq.join(", ")} kept meeting another write" unless unwritten.empty?
+    end
+
+    # A figures write that meets another transaction on the app (Busy) is
+    # tried again after BUSY_PAUSE seconds, doubled each time, BUSY_TRIES
+    # times in all; then it is logged and left (unwritten), and the run
+    # goes on with the other apps.
+    BUSY_TRIES = 3
+    BUSY_PAUSE = 0.2
+
+    def unless_busy(app_id, unwritten)
+      BUSY_TRIES.times do |try|
+        return yield
+      rescue Busy
+        @deps.sleeper.call(BUSY_PAUSE * (2**try)) if try < BUSY_TRIES - 1
+      end
+      @deps.log.call({ "event" => "figures_write_busy", "app_id" => app_id })
+      unwritten << app_id
+      nil
     end
 
     # A succeeded deploy whose cleanup has not finished this long after it

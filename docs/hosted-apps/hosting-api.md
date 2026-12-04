@@ -736,8 +736,13 @@ Request:
   version before it cannot be
   put back (a later cleanup deleted it, or the deploy's record does not
   name it), nothing goes and the answer is `200 done` with the app
-  `live`; a Waive whose removal has already begun is answered with its
-  removal as recorded instead. A Waive first revokes the grant and fails a deploy that has not
+  `live`. That choice reads the grant, its deploy and the app together,
+  as of one moment: a Waive whose removal has already begun is answered
+  with its removal as recorded instead, and one that revoked its grant
+  and stopped before it recorded its removal is started again, and
+  answered `202 running`. A read that meets another write of them is
+  answered `503 unavailable` with `Retry-After`, changing nothing.
+  A Waive first revokes the grant and fails a deploy that has not
   ended, so a deploy still queued or running never switches or gets a
   receipt afterwards; the record of a site unpack is written only while the
   deploy has not ended and its grant is not revoked, so no unpack begins
@@ -840,9 +845,13 @@ making or drop left.
   guard, which lists them on the cluster, takes the lease of up to five
   apps a pass without waiting and logs `database_leftovers_dropped`.
   The guard ends long statements first and begins no drop later than
-  10 seconds into its run, asking the time before each one, after it
-  renewed the lease, and gives each drop only what is left until 40
-  seconds into its run. The fence
+  10 seconds into its run, asking the time before each one both before
+  and after it renews the lease, so no lease is renewed for a drop that
+  can no longer begin. Its run's clock starts before it asks CloudWatch
+  whether the cluster is awake. It gives each drop only what is left
+  until 40 seconds into its run, as a deadline on the whole request: a
+  statement still unanswered then is cut off, and an answer that comes
+  after it is not taken. The fence
   table is shared: a holder whose making of it fails goes on when the
   table is there.
 - A holder writes, under the lease and before it sends `CREATE
@@ -1078,7 +1087,17 @@ Unknown `app_id`: `404 not_found`. A `removed` app answers `404` too: its
 figures went with it (HA-20). The one exception is a `removed` app that
 an admin made private and has not yet allowed: it still holds its account
 ([Allow Share again](#allow-share-again)), so it is read, with no figures,
-until it is allowed.
+until it is allowed. The removal's last write clears the app's 7-day
+summary, and the hourly figures write a summary or a daily row only
+while the app is `live` or `reserved`, so a fold that read the app
+before its removal began writes nothing back. The removal deletes the
+app's daily rows from a strongly consistent read, which sees a row
+written just before the app was marked `removing`. A figures write that
+meets another write of the app is tried again three times, with a
+pause that doubles from 0.2 seconds; one still refused is logged
+(`figures_write_busy`), the fold goes on with the other apps and the
+hourly sweep, and the run then fails, so its alarm fires, and the next
+hour writes it again.
 
 ### Find an app by host
 

@@ -1043,6 +1043,78 @@ class LifecycleTest < Minitest::Test
     assert_equal second["deploy_id"], @w.store.app(app_id)["live_deploy_id"]
   end
 
+  # The same race with the first request paused right after it read B's
+  # grant (no removal yet): meanwhile a second request starts B's removal
+  # and A's Waive retires the version B replaced. The first request then
+  # decides from the grant and the deploy read together, as of one
+  # moment, and answers B's removal as running, not done.
+  def test_a_waive_paused_after_its_grant_read_answers_the_removal_begun_meanwhile
+    first = @w.deploy!
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    store = @w.store
+    grant = store.method(:grant)
+    request = Fiber.new { waive(second["grant_id"]) }
+    paused = false
+    store.define_singleton_method(:grant) do |grant_id|
+      read = grant.call(grant_id)
+      if !paused && Fiber.current == request && grant_id == second["grant_id"]
+        paused = true
+        Fiber.yield(:paused)
+      end
+      read
+    end
+    assert_equal :paused, request.resume
+    assert_equal 202, waive(second["grant_id"]).first
+    @w.functions.async.clear
+    waive(first["grant_id"])
+    @w.run_teardown_worker
+    assert @w.store.deploy(second["deploy_id"])["previous_retired"]
+    status, body = request.resume
+    store.define_singleton_method(:grant, grant)
+    assert_equal [202, "running"], [status, body["removal"]["state"]]
+  end
+
+  # B's Waive revoked its grant and stopped before it recorded its removal
+  # running. A's Waive then retires the version B replaced. B's Waive
+  # asked again starts B's removal, which a revoked grant owes, rather
+  # than answer done with nothing removed.
+  def test_a_waive_that_stopped_after_revoking_is_started_when_asked_again
+    first = @w.deploy!
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    store = @w.store
+    update_grant = store.method(:update_grant)
+    store.define_singleton_method(:update_grant) do |grant_id, set:, condition: {}|
+      raise Interrupt, "made-up stop" if grant_id == second["grant_id"] && set["removal"] == "running"
+      update_grant.call(grant_id, set: set, condition: condition)
+    end
+    assert_raises(Interrupt) { waive(second["grant_id"]) }
+    store.define_singleton_method(:update_grant, update_grant)
+    assert_equal [true, nil], @w.store.grant(second["grant_id"]).values_at("revoked", "removal")
+    waive(first["grant_id"])
+    @w.run_teardown_worker
+    assert @w.store.deploy(second["deploy_id"])["previous_retired"]
+    @w.functions.async.clear
+
+    status, body = waive(second["grant_id"])
+    assert_equal [202, "running"], [status, body["removal"]["state"]]
+    assert_equal "running", @w.store.grant(second["grant_id"])["removal"]
+    assert_includes @w.functions.async.map { |call| call[1] }, { "remove_deploy" => second["grant_id"] }
+  end
+
+  # The Waive's snapshot read meeting another transaction on the grant,
+  # the deploy or the app (Busy) is answered 503 with Retry-After, not
+  # 500, and changes nothing.
+  def test_a_waive_whose_snapshot_meets_a_transaction_is_unavailable
+    @w.deploy!
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    kv = @w.kv
+    kv.define_singleton_method(:get_all) { |_reads| raise Hosting::Busy }
+    status, body = waive(second["grant_id"])
+    kv.singleton_class.send(:remove_method, :get_all)
+    assert_equal [503, "unavailable"], [status, body.dig("error", "code")]
+    assert_equal [nil, nil], @w.store.grant(second["grant_id"]).values_at("revoked", "removal")
+  end
+
   # A live deploy written before previous_deploy_id was recorded, with the
   # version it replaced: unknown, so the whole app does not go and nothing
   # is deleted.

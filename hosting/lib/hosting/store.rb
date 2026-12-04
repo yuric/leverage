@@ -205,6 +205,11 @@ module Hosting
       Store.supported!(@kv.get(:records, app_key(app_id)))
     end
 
+    # The condition of a scheduled job's write about an app it read
+    # earlier in its run (update_app_figures, put_day): the record is there
+    # in this release's format and the app is live or reserved.
+    WORKED_ON = { exists: true, equals: { "format" => FORMAT }, not_in: { "state" => %w[removing removed] } }.freeze
+
     # The app record, when this release may work on it (FORMAT).
     def self.supported!(app)
       return app if app.nil? || app["format"] == FORMAT
@@ -261,10 +266,13 @@ module Hosting
     end
 
     # A scheduled job's write of what it computed for an app (the hourly
-    # figures), only while the record is there in this release's format.
-    # Returns nil when it is not.
+    # figures), from the app as read earlier in its run: only while the
+    # record is there in this release's format and still live or
+    # reserved (WORKED_ON), so it never writes a summary back onto an
+    # app whose removal began meanwhile (finish_removal clears it).
+    # Returns nil when it is not written.
     def update_app_figures(app_id, set)
-      update_app(app_id, set: set, condition: { exists: true, equals: { "format" => FORMAT } })
+      update_app(app_id, set: set, condition: WORKED_ON)
     rescue ConditionFailed
       nil
     end
@@ -376,12 +384,14 @@ module Hosting
     # and one that finds it removing gives back what is still held. While
     # the count is not initialized the app keeps its mark, so the
     # initialization counts it and the hourly mend gives it back.
+    # The app's 7-day summary goes with it (HA-20): a removed app an admin
+    # made private is still read, with no visitor figures.
     def finish_removal(app, removed_at:, counted: true)
       web = counted && app["web_place"] == true
       set = { "state" => "removed", "shared" => false, "removed_at" => removed_at }
       set["web_place"] = false if web
       writes = [
-        { update: :records, key: app_key(app["app_id"]), set: set,
+        { update: :records, key: app_key(app["app_id"]), set: set, remove: ["figures"],
           condition: { equals: { "state" => "removing", "web_place" => app["web_place"] } } },
         { update: :records, key: account_key(app["account_id"]), add: { "places" => -1 } }
       ]
@@ -1282,6 +1292,16 @@ module Hosting
       @kv.get(:records, grant_key(grant_id))
     end
 
+    # The grant, its deploy and their app as of one moment
+    # (TransactGetItems), for a Waive that decides from all three
+    # (Remover#remove_deploy). Busy when a transaction was writing one of
+    # them; an app record of another format is refused.
+    def waive_snapshot(grant_id, deploy_id, app_id)
+      grant, deploy, app = @kv.get_all([[:records, grant_key(grant_id)], [:records, deploy_key(deploy_id)],
+                                        [:records, app_key(app_id)]])
+      [grant, deploy, Store.supported!(app)]
+    end
+
     # One deploy per grant: the grant takes the deploy's ID only if it has
     # none, and the deploy is written in the same transaction, so a grant
     # never names a deploy that is not there. Returns the deploy the grant
@@ -1462,19 +1482,23 @@ module Hosting
     # written.
     def put_day(app_id, day, counts)
       @kv.write_all([{ put: :figures, item: counts.merge("app_id" => app_id, "day" => day) },
-                     { check: :records, key: app_key(app_id),
-                       condition: { exists: true, equals: { "format" => FORMAT }, not_in: { "state" => %w[removing removed] } } }])
+                     { check: :records, key: app_key(app_id), condition: WORKED_ON }])
       true
     rescue ConditionFailed
       false
     end
 
-    def days(app_id)
-      @kv.query(:figures, index: nil, key: { "app_id" => app_id }).sort_by { |item| item["day"] }
+    # consistent: a strongly consistent read of the base table, which
+    # sees every day written before it.
+    def days(app_id, consistent: false)
+      @kv.query(:figures, index: nil, key: { "app_id" => app_id }, consistent: consistent).sort_by { |item| item["day"] }
     end
 
+    # Every day of a removed app, read consistently: a day written just
+    # before the app was marked removing is among them, and none can be
+    # written after (put_day).
     def delete_figures(app_id)
-      days(app_id).each { |item| @kv.delete(:figures, { "app_id" => app_id, "day" => item["day"] }) }
+      days(app_id, consistent: true).each { |item| @kv.delete(:figures, { "app_id" => app_id, "day" => item["day"] }) }
     end
 
     # --- The weekly visitor salt -------------------------------------------

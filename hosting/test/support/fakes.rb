@@ -77,11 +77,23 @@ module Fakes
       raise ArgumentError, "an index has no consistent read" if consistent && index
       attr, value = key.first
       attr = INDEXES.fetch([table, index]) if index
-      @tables[table].values.select { |item| item[attr] == value }.map { |item| Fakes.copy(item) }
+      read(table, consistent).values.select { |item| item[attr] == value }.map { |item| Fakes.copy(item) }
     end
 
     def scan(table, consistent: false)
-      @tables[table].values.map { |item| Fakes.copy(item) }
+      read(table, consistent).values.map { |item| Fakes.copy(item) }
+    end
+
+    # From now on, an eventually consistent query or scan of the table
+    # answers the table as it is now, as a read that lags the writes
+    # after it would, until settle!. A consistent read, and every get,
+    # always answers the table as it is.
+    def lag!(table)
+      lagging[table] = Fakes.copy(@tables[table])
+    end
+
+    def settle!
+      lagging.clear
     end
 
     # Several items as of one moment, as the adapter's TransactGetItems.
@@ -98,6 +110,14 @@ module Fakes
     end
 
     private
+
+    def lagging
+      @lagging ||= {}
+    end
+
+    def read(table, consistent)
+      !consistent && lagging.key?(table) ? lagging[table] : @tables[table]
+    end
 
     def key_of(table, item)
       Hosting::Store::KEYS.fetch(table).map { |attr| item.fetch(attr) }

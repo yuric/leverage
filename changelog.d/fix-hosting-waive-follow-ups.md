@@ -7,11 +7,19 @@
   deploy no longer finds rows the owner waived.
 - Hosted apps: a Waive asked again after its removal began answers that
   removal as recorded, never done because the deploy before it was
-  waived meanwhile.
+  waived meanwhile. It decides from the grant, the deploy and the app
+  read as of one moment, and a Waive that revoked its grant and stopped
+  before recording its removal starts that removal when asked again.
 - Hosted apps: the hourly figures no longer write back the daily figures
-  of an app that was removed, also when the removal ends while they run.
-- Hosted apps: the minute guard asks the time after it renews an app's
-  lease, and gives each drop of a leftover database only the time left.
+  or the 7-day summary of an app that was removed, also when the removal
+  ends while they run; a removed app an admin made private shows no
+  visitor figures, and its daily figures are all deleted. A figures
+  write that meets another write is tried again, and the run goes on
+  with the other apps before it fails.
+- Hosted apps: the minute guard asks the time before and after it renews
+  an app's lease, counts the CloudWatch read in its run, and gives each
+  drop of a leftover database only the time left, cutting off a
+  statement that answers later.
 - Hosted apps: the operator's guardrail check accepts a stop budget
   notification whose threshold type Budgets leaves out as the default
   percentage, and expects the control role to hold exactly the edge

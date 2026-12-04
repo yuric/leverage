@@ -237,20 +237,25 @@ module Hosting
     # (one that records the version but not its deploy, or whose replaced
     # version a later deploy's cleanup deleted, previous_retired) keeps
     # answering: nothing goes, and the answer is done. Only for a Waive
-    # not yet begun: one whose removal is recorded is answered as
-    # recorded, though a Waive of the deploy it replaced has retired
-    # that deploy since.
+    # not yet begun, judged from the grant, the deploy and the app read
+    # together as of one moment (Store#waive_snapshot): a Waive whose
+    # grant is revoked or whose removal is recorded is carried on and
+    # answered as recorded, though a Waive of the deploy it replaced has
+    # retired that deploy since. A Waive that revoked its grant and
+    # stopped before it recorded its removal is so started when asked
+    # again.
     def remove_deploy(app, grant)
       # An app already being removed, by this removal's own last write
       # (finish_deploy_removal!) or another's: the answer is the app's.
       return { scope: "app" } if %w[removing removed].include?(app["state"]) || whole_app?(app, grant["grant_id"])
-      deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
-      if deploy && deploy["deploy_id"] == app["live_deploy_id"] && grant["removal"].nil?
-        replaced = deploy.values_at("previous_version", "previous_digest", "previous_site_prefix").any?
-        if replaced && (deploy["previous_deploy_id"].nil? || deploy["previous_retired"])
+      deploy = nil
+      if grant["deploy_id"]
+        grant_now, deploy, app_now = @store.waive_snapshot(grant["grant_id"], grant["deploy_id"], app["app_id"])
+        if keeps_answering?(grant_now, deploy, app_now)
           @deps.log.call({ "event" => "deploy_restore_unknown", "deploy_id" => deploy["deploy_id"] })
-          return { scope: "deploy", done: true, app: app }
+          return { scope: "deploy", done: true, app: app_now }
         end
+        grant = grant_now || grant
       end
 
       revoke!(grant, deploy)
@@ -261,6 +266,16 @@ module Hosting
       done = @store.grant(grant["grant_id"])["removal"] == "done"
       app = @store.app(app["app_id"])
       { scope: "deploy", done: done && app["state"] != "removing", app: app }
+    end
+
+    # From one snapshot: a Waive not yet begun (its grant not revoked, no
+    # removal recorded) of the deploy the app is live on, whose replaced
+    # version cannot be put back.
+    def keeps_answering?(grant, deploy, app)
+      return false unless grant && deploy && app && !grant["revoked"] && grant["removal"].nil?
+      return false unless deploy["deploy_id"] == app["live_deploy_id"]
+      replaced = deploy.values_at("previous_version", "previous_digest", "previous_site_prefix").any?
+      replaced && (deploy["previous_deploy_id"].nil? || deploy["previous_retired"]) ? true : false
     end
 
     # Whether the removal of grant_id's deploy takes the whole app: no

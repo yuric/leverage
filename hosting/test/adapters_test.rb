@@ -576,6 +576,29 @@ class AdaptersTest < Minitest::Test
     assert_raises(ArgumentError) { data.execute("DROP DATABASE x", timeout: 1.5) }
   end
 
+  # The timeout bounds the whole request, not each read: an answer that
+  # trickles in, every read within the read timeout, past the deadline is
+  # not taken.
+  def test_a_statement_given_a_timeout_refuses_an_answer_past_it
+    data, client, now = timed_data_api([[15, :ok, 0, :trickle]])
+    assert_raises(Timeout::Error) { data.execute("DROP DATABASE x", timeout: 12) }
+    assert_equal [[[0.0, 1, 11]], 15.0], [client.sent, now.call]
+
+    data, = timed_data_api([[11, :ok, 0, :trickle]])
+    assert_equal [[1]], data.execute("DROP DATABASE x", timeout: 12)
+  end
+
+  # A single write that meets a transaction on its item is Busy, as a
+  # cancelled transaction is, so a caller can try it again.
+  def test_a_single_write_meeting_a_transaction_is_busy
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:update_item, "TransactionConflictException")
+    client.stub_responses(:put_item, "TransactionConflictException")
+    dynamo = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { records: "records" })
+    assert_raises(Hosting::Busy) { dynamo.update(:records, { "pk" => "APP#a", "sk" => "APP" }, set: { "x" => 1 }) }
+    assert_raises(Hosting::Busy) { dynamo.put(:records, { "pk" => "APP#a", "sk" => "APP" }) }
+  end
+
   # A networking error of the first request, which has the default
   # client's own timeouts, is the caller's as before.
   def test_a_networking_error_of_the_first_request_is_raised_as_it_is

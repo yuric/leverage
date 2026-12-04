@@ -338,13 +338,20 @@ module Hosting
     # Under the lease, renewed first, which may itself take time: a
     # leftover database dropped, given no more than what time_left says
     # is left when asked after the renewal, and only when that is enough.
-    # Whether it was sent.
+    # The time is asked before the renewal too, so no lease is renewed
+    # for a drop that may no longer begin. Whether it was sent.
     def bounded_drop!(name, lease, time_left)
+      return false unless enough_time?(time_left&.call)
       lease.check!
       seconds = time_left&.call
-      return false unless seconds.nil? || seconds >= SHORTEST_DROP
+      return false unless enough_time?(seconds)
       run("DROP DATABASE IF EXISTS #{name} WITH (FORCE)", timeout: seconds)
       true
+    end
+
+    # nil: no deadline.
+    def enough_time?(seconds)
+      seconds.nil? || seconds >= SHORTEST_DROP
     end
 
     # On PostgreSQL 16 and later a role that is not a superuser makes a

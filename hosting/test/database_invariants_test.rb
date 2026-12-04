@@ -1093,6 +1093,48 @@ class DatabaseInvariantsTest < Minitest::Test
     store.define_singleton_method(:renew_database_lease, renew)
   end
 
+  # The time is also asked before the renewal: once a first drop has
+  # used the budget, no lease is renewed for a second one that may not
+  # begin. And the guard's clock starts before it asks CloudWatch whether
+  # the cluster is awake, so a slow answer counts too.
+  def test_the_guard_renews_no_lease_past_its_budget_and_counts_its_awake_read
+    id = "aaaaaaaaaaab"
+    @w.kv.put(:records, app_key(id).merge("app_id" => id, "state" => "reserved", "format" => Hosting::Store::FORMAT))
+    %w[998 999].each { |token| @w.database.execute("CREATE DATABASE making_app_#{id}_#{token} ALLOW_CONNECTIONS false") }
+    database = @w.database
+    world = @w
+    execute = database.method(:execute)
+    dropped = false
+    database.define_singleton_method(:execute) do |sql, **options|
+      if sql.include?("DROP DATABASE IF EXISTS making_")
+        world.time += 30
+        dropped = true
+      end
+      execute.call(sql, **options)
+    end
+    store = @w.store
+    renew = store.method(:renew_database_lease)
+    late = 0
+    store.define_singleton_method(:renew_database_lease) do |*args|
+      late += 1 if dropped
+      renew.call(*args)
+    end
+    Hosting::Jobs.new(@w.deps).database_guard
+    assert_equal 1, database.databases.keys.grep(/\Amaking_/).length
+    assert_equal 0, late, "no renewal after the budget was spent"
+    database.define_singleton_method(:execute, execute)
+    store.define_singleton_method(:renew_database_lease, renew)
+
+    metrics = @w.metrics
+    metrics.define_singleton_method(:database_state) do
+      world.time += Hosting::Jobs::REAP_BUDGET + 1
+      :awake
+    end
+    @w.time += 60
+    Hosting::Jobs.new(@w.deps).database_guard
+    assert_equal 1, database.databases.keys.grep(/\Amaking_/).length, "the awake read used the budget"
+  end
+
   # Finding 5. Two first deploys on a fresh cluster make the shared
   # fence table at once, and PostgreSQL fails one of them in its
   # catalog though the table is then there. That deploy goes on.

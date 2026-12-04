@@ -418,10 +418,10 @@ class Arithmetic(unittest.TestCase):
 
     def test_the_fixtures_totals(self):
         # The literal fixtures, priced: (1,000 idle, one app adds, 10 in use 12 h a day)
-        expected = {"estimated": (25.58579469993625, 36.67603518128937, 65.85385079087438),
-                    "measured 13 h": (25.58579469993625, 36.67603518128937, 68.50387767869876),
-                    "measured 13 h at 1 ACU": (25.58579469993625, 47.73097268128938, 80.36637767869878),
-                    "measured 24 h at 2 ACU": (25.58579469993625, 91.95072268128939, 210.94206498499048)}
+        expected = {"estimated": (25.58579469993625, 36.68173830628937, 65.91088204087437),
+                    "measured 13 h": (25.58579469993625, 36.68173830628937, 68.56090892869875),
+                    "measured 13 h at 1 ACU": (25.58579469993625, 47.73667580628938, 80.42340892869878),
+                    "measured 24 h at 2 ACU": (25.58579469993625, 91.95642580628939, 210.99909623499047)}
         for (name, figures), data in zip(expected.items(), (ESTIMATED, MEASURED, MEASURED_ACU, MEASURED_ALL_DAY)):
             _, idle, one, month = model.cases(model.values(data), 1000, 10, 12)
             for got, want in zip((idle, one, month), figures):
@@ -457,7 +457,7 @@ class Check(unittest.TestCase):
         result = run("--check")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(result.stdout.splitlines(),
-                         ["cost model: 1,000 idle apps 25.59 USD a month, 10 of them in use 12 hours a day 65.85; "
+                         ["cost model: 1,000 idle apps 25.59 USD a month, 10 of them in use 12 hours a day 65.91; "
                           "the bar is under 800 each",
                           "cost model: 1,000 idle apps are under ADR 0030's former $50 bar, which is not enforced"])
 
@@ -568,7 +568,7 @@ class Finding1TheBarIsTheScripts(unittest.TestCase):
             result = run("--check", inputs=write(folder, data))
         self.assertEqual(result.returncode, 1)
         self.assertEqual(stderr_lines(result),
-                         ["cost model: 10 of 1,000 apps in use 12 hours a day cost 3349.17 a month, "
+                         ["cost model: 10 of 1,000 apps in use 12 hours a day cost 3349.23 a month, "
                           "over the bar of 800 (HA-21, Done when 7)"])
 
     def test_the_bar_and_scenario_are_constants_of_the_script(self):
@@ -778,12 +778,18 @@ class Finding5ScheduledCalls(unittest.TestCase):
                                0.000045625, places=12)
 
     def test_the_hourly_day_rows_of_apps_in_use_are_priced(self):
-        # 10 apps x 730 h x 2 rows x $0.000000625 = $0.009125; none while idle
-        # (a row of 200 B is one write unit)
+        # 10 apps x 730 h x 2 rows x 2 (a transaction prepares and commits)
+        # x $0.000000625 = $0.01825; none while idle (a row of 200 B is one
+        # write unit, and the check of an app item of 0 B none)
         v = zero(figures_day_rows_per_app_in_use=2, figure_row_bytes=200, dynamodb_write_unit_usd=0.000000625)
         label = "Hourly figures: records scan, each app's days, its writes"
-        self.assertAlmostEqual(line(v, label, apps=1000, in_use=10), 0.009125, places=12)
+        self.assertAlmostEqual(line(v, label, apps=1000, in_use=10), 0.01825, places=12)
         self.assertEqual(line(v, label, apps=1000), 0)
+        # The put's check of an app item of 1,500 B (two write units) adds
+        # 10 x 730 x 2 rows x 2 x 2 units x $0.000000625 = $0.0365 to the rows
+        v.app_item_bytes = 1500
+        self.assertAlmostEqual(line(v, label, apps=1000, in_use=10) - line(v, label, apps=1000),
+                               0.01825 + 0.0365, places=12)
 
     def test_the_fixtures_table_carries_the_reconcile(self):
         rows = run("--markdown").stdout.splitlines()
@@ -819,20 +825,20 @@ class Finding7Document(unittest.TestCase):
     def test_the_fixtures_document_quotes_its_figures(self):
         text = doc_for(ESTIMATED)
         self.assertEqual(self.marked(text, "idle"), ["25.59"])
-        self.assertEqual(self.marked(text, "month"), ["65.85"])
+        self.assertEqual(self.marked(text, "month"), ["65.91"])
         self.assertEqual(self.marked(text, "one"), ["36.68"])
 
     def test_the_staggered_2_acu_month_combines_both_overrides(self):
-        # Awake 24 h a day at 2 ACU: 730 h x 2 x $0.12 = $175.20 of the 210.94
+        # Awake 24 h a day at 2 ACU: 730 h x 2 x $0.12 = $175.20 of the 211.00
         text = doc_for(ESTIMATED)
-        self.assertEqual(self.marked(text, "all_day_cap_month"), ["210.94"])
+        self.assertEqual(self.marked(text, "all_day_cap_month"), ["211.00"])
         self.assertIn("--set measured_awake_hours_per_day=24 --set acu_awake=2", text)
 
     def test_the_fixtures_tables_are_what_the_script_prints(self):
         text = doc_for(ESTIMATED)
         table = text.split("<!-- cost-model:table -->\n", 1)[1].split("<!-- /cost-model:table -->", 1)[0]
         self.assertEqual(table, run("--markdown").stdout)
-        self.assertIn("| **Total** | US dollars a month | **25.59** | **36.68** | **65.85** |", table)
+        self.assertIn("| **Total** | US dollars a month | **25.59** | **36.68** | **65.91** |", table)
         block = text.split("<!-- cost-model:sensitivity -->\n", 1)[1].split("<!-- /cost-model:sensitivity -->", 1)[0]
         self.assertEqual(block, run("--markdown", "--sensitivity").stdout)
 
@@ -910,9 +916,9 @@ class Review3Finding2MeasuredSample(unittest.TestCase):
             self.assertEqual((checked.returncode, checked.stderr), (0, ""))
             text = doc.read_text(encoding="utf-8")
             # 13 h measured: $35.5875 of cluster where the estimate's 12.115 h gave $33.16
-            self.assertIn("$68.50<!-- fig:month -->", text)
+            self.assertIn("$68.56<!-- fig:month -->", text)
             # Awake all day is still 24 hours a day, not the measured 13.
-            self.assertIn("$101.44<!-- fig:all_day_month -->", text)
+            self.assertIn("$101.50<!-- fig:all_day_month -->", text)
 
     def test_the_fixtures_pass_the_check(self):
         for data in (ESTIMATED, MEASURED, MEASURED_ACU, MEASURED_ALL_DAY):
@@ -923,11 +929,11 @@ class Review3Finding3AllDay(unittest.TestCase):
     """"Awake all day" prices 24 hours a day whatever the measurement says."""
 
     def test_the_all_day_figures_ignore_a_shorter_measurement(self):
-        # 24 h x 30.41666 days x 0.75 ACU x $0.12 = $65.70 of cluster: $101.44 in all;
-        # at 2 ACU $175.20 of cluster: $210.94. At a measured 1 ACU the first is $123.34.
-        for data, all_day in ((ESTIMATED, "101.44"), (MEASURED, "101.44"), (MEASURED_ACU, "123.34")):
+        # 24 h x 30.41666 days x 0.75 ACU x $0.12 = $65.70 of cluster: $101.50 in all;
+        # at 2 ACU $175.20 of cluster: $211.00. At a measured 1 ACU the first is $123.40.
+        for data, all_day in ((ESTIMATED, "101.50"), (MEASURED, "101.50"), (MEASURED_ACU, "123.40")):
             figures, _ = model.doc_figures(data)
-            self.assertEqual((figures["all_day_month"], figures["all_day_cap_month"]), (all_day, "210.94"))
+            self.assertEqual((figures["all_day_month"], figures["all_day_cap_month"]), (all_day, "211.00"))
 
 
 class Review3Finding4Comparisons(unittest.TestCase):
@@ -1183,10 +1189,11 @@ class Review4Finding5ThreeDates(unittest.TestCase):
         self.assertEqual(model.invalid(v, 10, 12),
                          ["figures_day_rows_per_app_in_use: 3.5 is outside 1 to 3, the UTC dates the hourly "
                           "figures' 48 hours can touch"])
-        # 10 apps x 730 h x 3 rows of 200 B (one write unit) x $0.000000625 = $0.0136875
+        # 10 apps x 730 h x 3 rows of 200 B (one write unit) x 2 (transactional)
+        # x $0.000000625 = $0.027375
         v = zero(figures_day_rows_per_app_in_use=3, figure_row_bytes=200, dynamodb_write_unit_usd=0.000000625)
         self.assertAlmostEqual(line(v, "Hourly figures: records scan, each app's days, its writes",
-                                    apps=1000, in_use=10), 0.0136875, places=12)
+                                    apps=1000, in_use=10), 0.027375, places=12)
 
 
 class Review4Finding6Evidence(unittest.TestCase):

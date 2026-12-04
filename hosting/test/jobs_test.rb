@@ -222,4 +222,112 @@ class JobsTest < Minitest::Test
     assert_empty @w.store.days(removed), "the removed app's figures stay deleted"
     assert_empty @w.store.days(racing), "the app removed while the fold ran too"
   end
+
+  # A day written just before the app was marked removing is not yet in an
+  # eventually consistent read of the figures table. The removal reads
+  # the rows it deletes consistently, so none is left behind.
+  def test_a_removal_deletes_a_day_a_lagging_read_would_miss
+    app_id = @w.deploy!["app"]["app_id"]
+    @w.kv.lag!(:figures)
+    assert @w.store.put_day(app_id, "2026-12-01", { "views" => 4, "wake_ups" => 1, "server_errors" => 0 })
+    Hosting::Remover.new(@w.deps).run(app_id)
+    @w.kv.settle!
+    assert_equal "removed", @w.store.app(app_id)["state"]
+    assert_empty @w.store.days(app_id)
+  end
+
+  # HA-20: a removed app that an admin made private is still read by the
+  # admin page, with no visitor figures: the removal clears the 7-day
+  # summary, and a fold that read the app live before the removal ended
+  # does not write it back.
+  def test_a_removed_private_app_shows_no_visitor_figures
+    app_id = @w.deploy!["app"]["app_id"]
+    @w.logs.rows["datefloor"] = [{ "app" => app_id, "day" => "2026-12-01 00:00:00.000", "views" => "4", "wakeups" => "1", "errors" => "0" }]
+    @w.logs.rows["count_distinct"] = [{ "app" => app_id, "visitors" => "3", "last_visit" => "2026-12-01 09:30:00.000" }]
+    @jobs.figures
+    assert_equal 3, @w.store.app(app_id).dig("figures", "visitors_7d")
+    assert_equal 200, @w.admin_call("POST", "/admin/v1/apps/#{app_id}/make-private", {}).first
+    store = @w.store
+    deps = @w.deps
+    all_apps = store.method(:all_apps)
+    store.define_singleton_method(:all_apps) do
+      apps = all_apps.call
+      Hosting::Remover.new(deps).run(app_id)
+      apps
+    end
+    @jobs.figures
+    store.define_singleton_method(:all_apps, all_apps)
+    assert_equal "removed", @w.store.app(app_id)["state"]
+    status, body = @w.admin_call("GET", "/admin/v1/apps/#{app_id}")
+    assert_equal 200, status
+    assert_equal [0, 0, nil], body["figures"].values_at("visitors_7d", "views_7d", "last_visit_at")
+    listed = @w.admin_call("GET", "/admin/v1/accounts/#{World::ACCOUNT}/apps").last["apps"].sole
+    assert_equal [app_id, 0, nil], listed.values_at("app_id", "views_7d", "last_visit_at")
+  end
+
+  # Two apps, and every write of the first one's figures meets another
+  # transaction (Busy). The second app's day and summary are written, the
+  # sweep still runs, and the invocation fails at the end so its alarm
+  # fires. A conflict that clears on a later try is written.
+  def two_apps_for_figures
+    first = @w.deploy!["app"]["app_id"]
+    @w.accounts.limits[World::ACCOUNT] = 3
+    second = @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")["app"]["app_id"]
+    @w.logs.rows["datefloor"] = [first, second].map do |app_id|
+      { "app" => app_id, "day" => "2026-12-01 00:00:00.000", "views" => "4", "wakeups" => "1", "errors" => "2" }
+    end
+    [first, second]
+  end
+
+  def busy_for(app_id, times)
+    kv = @w.kv
+    write_all = kv.method(:write_all)
+    update = kv.method(:update)
+    left = { day: times, summary: times }
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      if writes.any? { |write| write[:put] == :figures && write[:item]["app_id"] == app_id } && left[:day].positive?
+        left[:day] -= 1
+        raise Hosting::Busy
+      end
+      write_all.call(writes, **options)
+    end
+    kv.define_singleton_method(:update) do |table, key, **options|
+      if key["pk"] == "APP##{app_id}" && options[:set]&.key?("figures") && left[:summary].positive?
+        left[:summary] -= 1
+        raise Hosting::Busy
+      end
+      update.call(table, key, **options)
+    end
+    -> { kv.define_singleton_method(:write_all, write_all) && kv.define_singleton_method(:update, update) }
+  end
+
+  def test_figures_meeting_a_conflict_on_one_app_go_on_and_fail_at_the_end
+    first, second = two_apps_for_figures
+    restore = busy_for(first, Float::INFINITY)
+    swept = false
+    sweep = @jobs.method(:sweep)
+    @jobs.define_singleton_method(:sweep) do
+      swept = true
+      sweep.call
+    end
+    error = assert_raises(RuntimeError) { @jobs.figures }
+    restore.call
+    assert_match(/#{first}/, error.message)
+    assert swept, "the sweep ran"
+    assert_empty @w.store.days(first)
+    assert_equal 1, @w.store.days(second).length
+    refute_nil @w.store.app(second)["figures"]
+    assert(@w.lines.any? { |line| line["event"] == "figures_write_busy" && line["app_id"] == first })
+  end
+
+  def test_figures_meeting_a_conflict_that_clears_are_written
+    first, = two_apps_for_figures
+    restore = busy_for(first, 2)
+    started = @w.time
+    @jobs.figures
+    restore.call
+    assert_equal 1, @w.store.days(first).length
+    refute_nil @w.store.app(first)["figures"]
+    assert_operator @w.time - started, :>, 0, "it paused before trying again"
+  end
 end

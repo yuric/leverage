@@ -792,6 +792,8 @@ class FailureAlarmsTest(unittest.TestCase):
                                   "keeps it live and deletes nothing (hosting-api.md, Remove a task's app)",
         "sweep_failed": "re-raised at the end of the hourly sweep (jobs.rb, sweep), so the figures function's Errors "
                         "alarm counts it",
+        "figures_write_busy": "the figures run raises after every other app and the sweep (jobs.rb, figures), so the "
+                              "figures function's Errors alarm counts it",
         "database_close_step_failed": "the best-effort steps of closing a full database, not counted on (HA-12); "
                                       "the required steps raise into database_close_failed",
         "deploy_removal_unfinished": "re-raised out of the deploy worker (deployer.rb, finish_removal!), so the "
