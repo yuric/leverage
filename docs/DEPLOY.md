@@ -1359,8 +1359,8 @@ only on `127.0.0.1`, over plain HTTP. The app's database is the volume
 `leverage_db-data`.
 
 CI runs the same containers with a `.env` made by `scripts/make_env.py`,
-and the whole loop with stand-in tools on Linux; see
-`.github/workflows/ci.yml`.
+and, on every push to `main`, the whole loop with stand-in tools on
+Linux; see `.github/workflows/ci.yml`.
 
 The move to a server the owner controls is not decided in detail: _TBD_.
 
