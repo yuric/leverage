@@ -103,7 +103,12 @@ struct CheckJob: Sendable {
     /// The whole seconds a tool run of the job may take at `now`: until 10
     /// seconds before `runDueAt`. Nil when less than one second is left.
     static func timeLimit(runDueAt: Date, now: Date) -> Int? {
-        let left = (runDueAt.timeIntervalSince(now) - endsBeforeDue).rounded(.down)
+        timeLimit(left: runDueAt.timeIntervalSince(now))
+    }
+
+    /// The same, from the seconds `left` until the run is due.
+    static func timeLimit(left due: TimeInterval) -> Int? {
+        let left = (due - endsBeforeDue).rounded(.down)
         guard left >= 1, left.isFinite else { return nil }
         return Int(min(left, Double(Int32.max)))
     }

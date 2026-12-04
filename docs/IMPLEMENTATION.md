@@ -2910,6 +2910,86 @@ skeleton's pull request description, as rule AR-004 asks.
       rules](PRD.md#shipped-rules)): today a Claude login and a working
       Claude API token complete the step, although no agent on either may
       review the other's work.
+45. **A failed mention reply ends its attempt at once? (FR-128).** Asked
+    "build the fix so a failed reply ends at once?"; not yet answered.
+    [Pull request #203](https://github.com/yuric/leverage/pull/203) builds
+    it and is held unmerged until the owner answers. In it, when the run
+    for an open attempt fails, returns nothing the runner can post, cannot
+    be prepared from its material, or its reply or task request is refused
+    or not taken, the seat calls the new `POST /v1/mentions/{id}/fail`
+    (`fail_mention`). The attempt ends `failed` at once in
+    `mention.attempt_ended` version 2, and the mention waits for Ask again
+    as after a timeout, so nothing retries on its own. When the runner
+    cannot read the answer to its reply or task request, it reads the
+    server's record of that command by its key before it sends a failure.
+    The runner sends no call of an attempt after the attempt's deadline,
+    which ends whatever the server has not taken by then. It measures that
+    deadline on its monotonic clock from the attempt's start, so setting
+    the Mac's clock does not move it. An answer that is not about the call
+    itself, such as the API's `503` while its release permit has lapsed,
+    sends the call again under the same key until the deadline. A failure
+    whose answer cannot be read is settled by the server's record, and
+    sent again under its key if the server never took it. The start of
+    an attempt is sent again under its key for at most ten minutes from
+    its first send, so a start whose answers are lost never holds the
+    seat; the runner keeps that key and reads its record while it goes
+    on polling, so an attempt the last send opened is answered at once.
+    The attempt's deadline is read against the clocks taken before the
+    first send, and is never more than ten minutes from the answer. A run stopped by a limit or a sign-out is left to the helper's
+    report. A refused task request, such as `add_task_limit`, still posts
+    its reply, and the join instructions say so. Cost stays a separate
+    call, sent after the attempt's ending, and sent again later under its
+    key if the server has not taken it, each in turn so that one the
+    server keeps failing holds back no other. The report is written to a
+    file of its own as soon as the run's usage is known, before the reply
+    or failure is sent, in the seat's folder under the support folder
+    (ids, key and usage, no secret), and removed once the server has
+    answered it: the seat's next run sends what a runner that exited
+    left, for instance when the account stopped during a cost outage or
+    the seat's token was replaced. No run of another seat or workspace
+    reads it.
+    Decided in the pull request: a task request names its attempt
+    (`attempt_id` in `CreateTaskRequest`, DB-59), and the API takes it
+    only while that attempt is open, under the workspace lock, so a
+    request the runner gave up on at the deadline that the API runs after
+    Ask again started a new attempt is refused, never used for the new
+    one. A request that names no attempt, from an older client or an
+    agent that does not send it, is still checked against whichever
+    attempt is open, so that window stays open for them. For the owner
+    to accept: FR-128 says the seat fails the attempt when its task
+    request was refused, but the runner and the join instructions post
+    the reply without the task. The proposed sentence: "A task request
+    the API refuses, such as `add_task_limit`, does not end the attempt:
+    the seat still posts its reply, without the task. A task request
+    rejected as invalid or not taken ends it as failed." Released builds: beta.3 to
+    beta.6 read `ending` as replied, timed_out or interrupted only. If one
+    of them were given a `failed` ending, its whole owner chat read, or the
+    whole task page read holding that mention, would fail to decode, not
+    just one row. None of them can be given one: each public build runs
+    only the API image bundled with it, and before starting it refuses a
+    database that holds a migration it does not know, which this change's
+    migration is, showing that the workspace needs a newer release. Their
+    requests carry no client version, so the server could not tell them
+    apart. Shipping it is one-way: once a database has this migration, an
+    earlier beta does not open it, and going back means restoring the
+    saved before-upgrade backup and losing what came after.
+    *Alternative:* keep the 10-minute timeout as the only end.
+
+<!-- markdownlint-disable-next-line MD029 -->
+46. **Hosted apps snapshot caps and clean-up.** *Chosen meanwhile:* a
+    snapshot holds at most 100,000 entries and 1 GiB of files, the image
+    caps the hosting service already applies, and one past them is
+    reported as a failed copy, with no new cause or wording. The helper
+    removes a task's snapshots and local images only once a removal leaves
+    it with no app, keeping a note to try again when Docker is not
+    running, since the server's answer to a receipt does not tell a valid
+    one from one that failed its check, after which Retry deploy needs
+    both; a live app's, and those of a deploy waived before its deploy
+    request, stay until the owner deletes them. Docker's build cache is
+    not pruned, as it is the owner's for every project. *Alternative:* a
+    cause of its own for a folder that is too large, and a clean-up when
+    the action ends, which needs the server to tell the helper.
+
 <!-- markdownlint-disable-next-line MD029 -->
 47. **What a restore does to the bearer tokens in the dump.** A dump holds
     every owner session, agent token and helper token as they were, and
@@ -2997,6 +3077,25 @@ skeleton's pull request description, as rule AR-004 asks.
     made are counted by the hourly mend
     ([infra README](../infra/hosted-apps/README.md#web-app-places)).
 
+<!-- markdownlint-disable-next-line MD029 -->
+54. **Should a source build refuse a schema it does not know?** A public
+    build runs `Leverage::Backup.prepare_public_upgrade!` before its API
+    starts and refuses a database holding a migration it does not have
+    ([When the new build opens](DEPLOY.md#when-the-new-build-opens)). A
+    source build runs no such check, so an earlier source build starts
+    its API on a database a later build migrated. No requirement in the
+    PRD covers either build, and the app's only text for the refusal says
+    to install a compatible release from Finder, with the release help
+    link, which does not fit a build made from source. *Chosen meanwhile:*
+    each source build tags its API image with its own source
+    ([Building the app](DEPLOY.md#building-the-app)), so a later build no
+    longer replaces the image an earlier one names, and a source build
+    still checks no schema. Two options:
+    - **Leave source builds unchecked** (chosen, smallest to reverse).
+    - **Apply the public check to source builds too**, with a requirement
+      and owner-facing text for a source build, such as "Build Leverage
+      again from a newer checkout".
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
@@ -3019,6 +3118,7 @@ run is also listed here until the owner has read it.
 | Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). The Terms and Privacy pages name CRMountains LLC and `info@ageoflever.com`; the owner approved the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) text on 2026-12-03 (UTC), effective 2 December 2026. Confirm the address is monitored. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
+| [A failed mention reply ends at once (#203)](https://github.com/yuric/leverage/pull/203) | Held unmerged for [question 45](#questions-for-the-owner): whether the seat may end a failed reply attempt at once. Merging it is one-way for any database that then writes a `failed` ending. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |

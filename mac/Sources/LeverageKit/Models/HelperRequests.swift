@@ -218,7 +218,12 @@ public struct HelperRequest: Codable, Equatable, Sendable {
     public let finishedAt: Date?
     public let result: HelperRequestResult?
     public let params: HelperRequestParams
+    /// Each check's state, for a run_add_checks, verify or open_sign_in
+    /// request (`HelperCheckProgress` entries of `RequestProgress`).
     public let progress: [HelperCheckProgress]
+    /// The step a hosted apps request last reported
+    /// (`HostedRequestProgress` entries of `RequestProgress`), or nil.
+    public let step: HostedRequestProgress.Step?
     /// Changes with every report; give it back as `changedAfter`.
     public let updatedAt: Date
 
@@ -226,7 +231,7 @@ public struct HelperRequest: Codable, Equatable, Sendable {
         id: UUID, kind: HelperRequestKind, seatID: UUID? = nil, credentialID: UUID? = nil,
         state: HelperRequestState, requestedAt: Date, pickedUpAt: Date? = nil, finishedAt: Date? = nil,
         result: HelperRequestResult? = nil, params: HelperRequestParams = HelperRequestParams(),
-        progress: [HelperCheckProgress] = [], updatedAt: Date? = nil
+        progress: [HelperCheckProgress] = [], step: HostedRequestProgress.Step? = nil, updatedAt: Date? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -239,6 +244,7 @@ public struct HelperRequest: Codable, Equatable, Sendable {
         self.result = result
         self.params = params
         self.progress = progress
+        self.step = step
         self.updatedAt = updatedAt ?? requestedAt
     }
 
@@ -250,6 +256,64 @@ public struct HelperRequest: Codable, Equatable, Sendable {
         case pickedUpAt = "picked_up_at"
         case finishedAt = "finished_at"
         case updatedAt = "updated_at"
+    }
+
+    /// One `RequestProgress` entry: a check's state or a hosted step.
+    private enum Entry: Codable {
+        case check(HelperCheckProgress)
+        case step(HostedRequestProgress)
+
+        private enum Keys: String, CodingKey { case step }
+
+        init(from decoder: any Decoder) throws {
+            if try decoder.container(keyedBy: Keys.self).contains(.step) {
+                self = .step(try HostedRequestProgress(from: decoder))
+            } else {
+                self = .check(try HelperCheckProgress(from: decoder))
+            }
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .check(let check): try check.encode(to: encoder)
+            case .step(let step): try step.encode(to: encoder)
+            }
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        kind = try container.decode(HelperRequestKind.self, forKey: .kind)
+        seatID = try container.decodeIfPresent(UUID.self, forKey: .seatID)
+        credentialID = try container.decodeIfPresent(UUID.self, forKey: .credentialID)
+        state = try container.decode(HelperRequestState.self, forKey: .state)
+        requestedAt = try container.decode(Date.self, forKey: .requestedAt)
+        pickedUpAt = try container.decodeIfPresent(Date.self, forKey: .pickedUpAt)
+        finishedAt = try container.decodeIfPresent(Date.self, forKey: .finishedAt)
+        result = try container.decodeIfPresent(HelperRequestResult.self, forKey: .result)
+        params = try container.decode(HelperRequestParams.self, forKey: .params)
+        let entries = try container.decode([Entry].self, forKey: .progress)
+        progress = entries.compactMap { if case .check(let check) = $0 { check } else { nil } }
+        step = entries.compactMap { if case .step(let step) = $0 { step.step } else { nil } }.last
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(kind, forKey: .kind)
+        try container.encodeIfPresent(seatID, forKey: .seatID)
+        try container.encodeIfPresent(credentialID, forKey: .credentialID)
+        try container.encode(state, forKey: .state)
+        try container.encode(requestedAt, forKey: .requestedAt)
+        try container.encodeIfPresent(pickedUpAt, forKey: .pickedUpAt)
+        try container.encodeIfPresent(finishedAt, forKey: .finishedAt)
+        try container.encodeIfPresent(result, forKey: .result)
+        try container.encode(params, forKey: .params)
+        let entries = progress.map(Entry.check) + (step.map { [Entry.step(HostedRequestProgress(step: $0))] } ?? [])
+        try container.encode(entries, forKey: .progress)
+        try container.encode(updatedAt, forKey: .updatedAt)
     }
 }
 

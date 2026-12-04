@@ -25,6 +25,8 @@ public protocol AgentAPI: Sendable {
     func replyToMention(mentionID: UUID, _ request: MentionReplyRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<MentionReplyResult>
     func reportMentionCost(mentionID: UUID, _ request: MentionCostRequest, key: IdempotencyKey) async throws -> PlainOutcome
+    /// `fail_mention`: ends the open attempt at once when its run failed or returned nothing to post.
+    func failMention(mentionID: UUID, _ request: MentionFailRequest, key: IdempotencyKey) async throws -> PlainOutcome
 
     // Building.
 
@@ -122,6 +124,11 @@ extension AgentAPI {
     public func reportMentionCost(mentionID: UUID, _ request: MentionCostRequest, key: IdempotencyKey) async throws
         -> PlainOutcome {
         throw LeverageClientError.unsupportedOperation(.reportMentionCost)
+    }
+
+    public func failMention(mentionID: UUID, _ request: MentionFailRequest, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        throw LeverageClientError.unsupportedOperation(.failMention)
     }
 
     public func getAccessResponse(taskID: UUID, requestID: UUID) async throws -> AccessRequest {
