@@ -90,6 +90,10 @@ struct LiveAppCard: Equatable, Sendable {
     /// server refuses a click on a card whose item has since closed or moved
     /// on. A button with no open item to name has none.
     let bindings: [LiveAppButton: SolutionBinding]
+    /// `live_app`'s revision when this card was read, which every command
+    /// of the card sends back, so the server refuses a click once the deploy
+    /// has an event since (FR-176, FR-181, FR-187). Nil from an older server.
+    var revision: Int? = nil
 
     /// What Approve deploy names (FR-176): the open approval item and the
     /// digest the card shows, so the server refuses it for any other image.
@@ -111,7 +115,7 @@ struct LiveAppCard: Equatable, Sendable {
             taskID: page.task.id, actionID: live.actionID, state: state,
             offersReturnForRework: rework, shared: live.shared,
             shareOffered: live.shareOffered, removeOffered: live.removeOffered,
-            bindings: bindings(of: live, state: state, in: page))
+            bindings: bindings(of: live, state: state, in: page), revision: live.revision)
     }
 
     /// The binding of each button that answers an open Needs you item, in one place.

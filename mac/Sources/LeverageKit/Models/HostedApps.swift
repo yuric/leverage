@@ -307,6 +307,11 @@ public struct LiveApp: Codable, Equatable, Sendable {
     /// Whether the card offers Remove app, from the checks Remove app makes
     /// (FR-181). An older server, which sends none, reads as false.
     public let removeOffered: Bool
+    /// The seq of the last event about the deploy, its own and its holds'.
+    /// Each card command sends it back as `live_app_revision`, so the server
+    /// refuses a click on a card that has since changed (FR-176, FR-187).
+    /// An older server, which sends none, reads as nil.
+    public let revision: Int?
 
     /// `LiveApp.pending`: a Share on, Share off or Remove app still being made.
     public enum Pending: String, Codable, Equatable, Sendable, CaseIterable {
@@ -318,8 +323,9 @@ public struct LiveApp: Codable, Equatable, Sendable {
     public init(
         actionID: UUID, workspaceID: UUID, step: Step, helperStep: HostedRequestProgress.Step? = nil,
         cause: String? = nil, address: String? = nil, shared: Bool = false, pending: Pending? = nil,
-        shareOffered: Bool = false, removeOffered: Bool = false
+        shareOffered: Bool = false, removeOffered: Bool = false, revision: Int? = nil
     ) {
+        self.revision = revision
         self.actionID = actionID
         self.workspaceID = workspaceID
         self.step = step
@@ -333,7 +339,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case step, cause, address, shared, pending
+        case step, cause, address, shared, pending, revision
         case shareOffered = "share_offered"
         case removeOffered = "remove_offered"
         case actionID = "action_id"
@@ -354,12 +360,14 @@ public struct LiveApp: Codable, Equatable, Sendable {
         pending = (try container.decodeIfPresent(String.self, forKey: .pending)).flatMap(Pending.init(rawValue:))
         shareOffered = try container.decodeIfPresent(Bool.self, forKey: .shareOffered) ?? false
         removeOffered = try container.decodeIfPresent(Bool.self, forKey: .removeOffered) ?? false
+        revision = try container.decodeIfPresent(Int.self, forKey: .revision)
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(actionID, forKey: .actionID)
         try container.encode(workspaceID, forKey: .workspaceID)
+        try container.encodeIfPresent(revision, forKey: .revision)
         try container.encode(step, forKey: .step)
         try container.encode(helperStep, forKey: .helperStep)
         try container.encode(cause, forKey: .cause)

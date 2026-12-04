@@ -541,20 +541,31 @@ module Leverage
     # The command of the owner's that asks for each change.
     CHANGE_COMMANDS = { SET_SHARE => "set_app_share", REMOVE_APP => "remove_app" }.freeze
 
-    # The task states a set_share or remove_app request waits in: every
-    # state whose state-table row accepts the command that asks for it.
-    # The acceptance rule and the timer read the same rows, so a state in
-    # which Try again can queue a teardown is always one the timer covers
-    # (hosted_request_timeout has a row for such a request in each,
-    # which the contract test checks). A Waive or a Cancel queues a
-    # teardown only in a state Remove app accepts too: In review,
-    # Finishing or Cancelled.
+    # The task states a set_share or remove_app request can be outstanding
+    # in, the same for both kinds: every state whose state-table row
+    # accepts either command that asks for one, and every state a task
+    # reaches from those by any accepted row, since nothing but its result
+    # or the timer ends such a request (a Cancel leaves a Share queued in
+    # Finishing outstanding). The acceptance rule and the timer read the
+    # same rows, so a state in which a change can be queued, or left
+    # waiting, is always one the timer covers (hosted_request_timeout has
+    # a row for such a request in each, which the contract test checks).
+    # A Waive or a Cancel queues a teardown only in a state Remove app
+    # accepts too: In review, Finishing or Cancelled.
     def change_states(kind)
-      command = CHANGE_COMMANDS.fetch(kind)
-      @change_states ||= {}
-      @change_states[command] ||= Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
-        .select { |row| row.fetch("command") == command && row.fetch("refusal").nil? && row.fetch("from") }
-        .map { |row| row.fetch("from") }.uniq.freeze
+      CHANGE_COMMANDS.fetch(kind)
+      @change_states ||= begin
+        rows = Contract.state_machine.fetch("groups").flat_map { |group| group.fetch("rows") }
+          .select { |row| row.fetch("refusal").nil? && row.fetch("from") }
+        states = rows.select { |row| CHANGE_COMMANDS.value?(row.fetch("command")) }.map { |row| row.fetch("from") }.uniq
+        loop do
+          reached = rows.select { |row| states.include?(row.fetch("from")) }.filter_map { |row| row["to"] }
+          break if (reached - states).empty?
+
+          states |= reached
+        end
+        states.freeze
+      end
     end
 
     # The requests hosted_request_timeout is due on at at, oldest due
@@ -597,6 +608,44 @@ module Leverage
 
     # --- the Live app card (FR-181) ----------------------------------------
 
+    # What each owner button of the card does is decided when its command
+    # runs (Remove app's scope, the build or deploy a Try again or a Waive
+    # answers, the Share a toggle changes). The card therefore names the
+    # revision it was drawn from: the seq of the last event about the
+    # deploy, its own and its holds' (a start, a receipt, a share, a
+    # removal, a hold opened or closed). A card command that sends it back
+    # (live_app_revision) is refused invalid_state with this reason when
+    # the deploy has moved on since; one that sends none, as an earlier Mac
+    # does, is checked against the state now. One place for every card
+    # command (CARD_COMMANDS), before the command's own checks.
+    CARD_CHANGED = "The Live app card changed after you chose this, so nothing was done. Look at the card again " \
+                   "and choose.".freeze
+    CARD_COMMANDS = { "approve_action" => :action, "stop_action" => :action, "waive_action" => :action,
+                      "retry_build" => :action, "retry_deploy" => :action, "set_app_share" => :action,
+                      "remove_app" => :action, "retry_snapshot" => :task, "return_for_rework" => :task }.freeze
+
+    def card_revision(action)
+      holds = Hold.where(workspace_id: action.workspace_id, task_id: action.task_id)
+        .where("action_id = ? OR (action_id IS NULL AND reason = 'snapshot_failed')", action.id).pluck(:id)
+      Event.where(workspace_id: action.workspace_id, subject_id: [ action.id, *holds ]).maximum(:seq) || 0
+    end
+
+    def card_refusal(ctx)
+      request = ctx.request
+      shown = request.params["live_app_revision"]
+      target = CARD_COMMANDS[request.command]
+      return if shown.nil? || target.nil?
+
+      action = if target == :action
+        Action.find_by(workspace_id: ctx.workspace.id, id: request.params["id"])
+      else
+        Action.find_by(workspace_id: ctx.workspace.id, task_id: request.params["id"], kind: DEPLOY)
+      end
+      return if action && deploy?(action) && card_revision(action) == shown
+
+      Transitions::Refusal.new(code: "invalid_state", reason: CARD_CHANGED)
+    end
+
     STEPS = { "contracted" => "snapshot", "awaiting_build" => "build", "requested" => "waiting_for_approval",
               "approved" => "uploading", "started" => "deploying", "waived" => "waived", "revoked" => "cancelled",
               "stopped" => "failed" }.freeze
@@ -611,7 +660,7 @@ module Leverage
       hold = Hold.where(workspace_id: task.workspace_id, task_id: task.id, closed_at: nil, reason: HOLD_REASONS + [ "action_stopped" ])
         .order(:opened_at, :id).to_a.find { |open| open.action_id == action.id || open.action_id.nil? && open.reason == "snapshot_failed" }
       pending = pending_change(task, action)
-      { action_id: action.id, workspace_id: task.workspace_id, step: card_step(task, action, hold),
+      { action_id: action.id, workspace_id: task.workspace_id, revision: card_revision(action), step: card_step(task, action, hold),
         helper_step: helper_step(task, action), cause: hold && cause_of(hold),
         address: action.app_address, shared: shared?(action), pending: pending,
         share_offered: pending.nil? && accepts?("set_app_share", task, action),

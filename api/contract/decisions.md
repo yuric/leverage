@@ -2061,11 +2061,15 @@ deploy". Each contract file is widened in place.
   task's Needs you items, the Live app change failed item among them, so
   Cancel first asks for a failed teardown again; a new failure opens the
   item on the cancelled task with Try again. `hosted_request_timeout` has
-  a row for such a request in every state `remove_app` or
-  `set_app_share` is accepted in, and the server reads the timer's states
-  from those same rows (`HostedApps.change_states`), so a teardown queued
-  in any of them that the helper never answers ends in Live app change
-  failed with Try again. In review the timer's two rows are told apart
+  a row for a `set_share` or `remove_app` request in every state one can
+  be outstanding in, and the server reads the timer's states from the
+  same rows (`HostedApps.change_states`): the states `remove_app` or
+  `set_app_share` is accepted in, and every state a task reaches from
+  them by an accepted row, since nothing but its result or the timer ends
+  such a request. A Share queued in Finishing and left outstanding by a
+  Cancel thus ends in Live app change failed in Cancelled too, and a
+  teardown queued in any state that the helper never answers ends there
+  with Try again. In review the timer's two rows are told apart
   by the guards `snapshot_request_timed_out` and
   `teardown_request_timed_out`.
 - **The owner's deploy approval names the image shown (FR-176).**
@@ -2103,8 +2107,26 @@ deploy". Each contract file is widened in place.
   `invalid_state` any whose item has closed or moved on, so a Waive
   clicked on Build not possible after a retry started never withdraws the
   new build. A button with no item to answer (Waive while the deploy
-  runs, Share, Remove app of a live app) is sent unbound and checked
-  against the state now, as before.
+  runs, Share, Remove app of a live app) is sent unbound.
+- **Every card command names the card it was drawn from (FR-176, FR-181,
+  FR-187).** `[shape]` What some card commands do is decided when they
+  run: Remove app's scope (one deploy's grant for a deploy whose receipt
+  was never accepted, else the whole app), the build or deploy a Try
+  again or a Waive answers, the Share a toggle changes. `LiveApp` gains
+  `revision`, the seq of the last event about the deploy, its own and its
+  holds', and every card command's body (`BoundChoiceRequest`,
+  `SetAppShareRequest`, `ReturnForReworkRequest`) gains the optional
+  `live_app_revision`. The Live app card sends the revision of the card
+  the owner clicked, captured at the click and kept through Remove app's
+  confirmation and the rework criteria selector, which close when it
+  changes. The server checks it in one place before the command's own
+  checks (`HostedApps.card_refusal`, for every command in
+  `HostedApps::CARD_COMMANDS`) and refuses `invalid_state`, with a
+  `reason` that says to look at the card again, when the deploy has an
+  event since: a receipt that lands while the owner confirms Remove app
+  never turns the removal of one deploy's grant into the whole app's. A
+  command without it, as an earlier Mac or Needs you sends, is checked
+  against the state now; Needs you answers through item bindings.
 - **Letting a deploy's failed gate through asks for the owner's approval
   (FR-176).** `[reading]` L200 makes an override of the check that
   stopped an action the owner approving it. For Deploy a live app, which

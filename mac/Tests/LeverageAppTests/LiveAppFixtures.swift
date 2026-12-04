@@ -84,15 +84,18 @@ enum LiveAppFixtures {
         return held
     }
 
+    /// The revision of every fixture's `live_app` unless a test says another.
+    static let revision = 7
+
     static func liveApp(
         _ step: LiveApp.Step, helperStep: HostedRequestProgress.Step? = nil, cause: String? = nil,
         address: String? = nil, shared: Bool = false, pending: LiveApp.Pending? = nil,
-        shareOffered: Bool = false, removeOffered: Bool = false
+        shareOffered: Bool = false, removeOffered: Bool = false, revision: Int? = revision
     ) -> LiveApp {
         LiveApp(
             actionID: actionID, workspaceID: workspaceID, step: step, helperStep: helperStep, cause: cause,
             address: address, shared: shared, pending: pending, shareOffered: shareOffered,
-            removeOffered: removeOffered)
+            removeOffered: removeOffered, revision: revision)
     }
 
     static let criterion = Criterion(

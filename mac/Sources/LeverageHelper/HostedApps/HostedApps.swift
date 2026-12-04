@@ -62,6 +62,9 @@ struct HostedApps: Sendable {
     let snapshotLimits: WorkSnapshot.Limits
     /// Shared by every copy of this value, as the helper keeps one.
     let tasks = HostedTasks()
+    /// What each pending clean-up owns, kept here too in case its note on
+    /// disk could not be written.
+    let cleanUpLists = CleanUpLists()
 
     init(
         api: any HelperAPI, hosting: (any HostingAPI)?, settings: HelperSettings,
@@ -654,25 +657,66 @@ struct HostedApps: Sendable {
     /// is not done yet, kept until it is.
     var cleanUpFolder: URL { hostedFolder.appendingPathComponent("clean-up", isDirectory: true) }
 
+    /// What one pending clean-up owns, as it was when the task's app went:
+    /// the names in the task's snapshot folder and the local image tags.
+    /// Nothing made later (a replacement deploy's snapshot or image) is
+    /// listed, so a retry never takes it. `images` is nil until Docker
+    /// could list them.
+    struct CleanUpList: Codable, Equatable, Sendable {
+        var snapshots: [String]
+        var images: [String]?
+    }
+
+    /// The lists `cleanUp` could not write to disk, by task.
+    final class CleanUpLists: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lists: [UUID: CleanUpList] = [:]
+        func get(_ task: UUID) -> CleanUpList? { lock.withLock { lists[task] } }
+        func set(_ task: UUID, _ list: CleanUpList?) { lock.withLock { lists[task] = list } }
+    }
+
+    /// The list a note holds; nil for a note that is empty or unreadable,
+    /// as an earlier helper left it (it listed nothing). Such a note is
+    /// treated as a new clean-up: what the task holds now is listed and
+    /// removed, which is what that helper did. A replacement made since is
+    /// not distinguishable then; no later note is empty.
+    func readCleanUpList(_ note: URL) -> CleanUpList? {
+        FileManager.default.contents(atPath: note.path).flatMap { try? JSONDecoder().decode(CleanUpList.self, from: $0) }
+    }
+
     /// Once the task's app is gone nothing of it is deployed again (the
     /// hosting service keeps a removed app's binding to its task), so its
-    /// snapshots and local images go too. A clean-up that fails, Docker
-    /// stopped among other causes, is kept on disk and done again at the
-    /// helper's next hosted request (`cleanUpLeftovers`).
+    /// snapshots and local images go too: those it owned when the app went,
+    /// listed in its note (`CleanUpList`), and no other. A clean-up that
+    /// fails, Docker stopped among other causes, is kept on disk and done
+    /// again at the helper's next hosted request (`cleanUpLeftovers`); a
+    /// snapshot or image made for a replacement deploy in between is not
+    /// listed and stays. (A replacement with the very same content has the
+    /// same hash and tag, and is not told apart.)
     func cleanUp(taskID: UUID) async {
         let manager = FileManager.default
         let pending = cleanUpFolder.appendingPathComponent(taskID.contractString)
         try? manager.createDirectory(
             at: cleanUpFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let noted = manager.fileExists(atPath: pending.path) || manager.createFile(atPath: pending.path, contents: Data())
+        var list = readCleanUpList(pending) ?? cleanUpLists.get(taskID)
+            ?? CleanUpList(snapshots: snapshots.names(taskID: taskID), images: nil)
+        // The images are listed once, the first time Docker answers, and
+        // that list is kept.
+        if list.images == nil { list.images = await docker.listImages(taskID: taskID) }
+        let noted = (try? JSONEncoder().encode(list)).map { manager.createFile(atPath: pending.path, contents: $0) } ?? false
+        cleanUpLists.set(taskID, noted ? nil : list)
         if !noted {
             log.warning("the clean-up of task \(taskID.contractString) could not be noted on disk; this helper keeps it")
         }
         await tasks.cleanUpPending(taskID)
-        let snapshotsGone = snapshots.removeAll(taskID: taskID)
-        let imagesGone = await docker.removeImages(taskID: taskID)
+        let snapshotsGone = snapshots.remove(names: list.snapshots, taskID: taskID)
+        var imagesGone = false
+        if let owned = list.images, let present = await docker.listImages(taskID: taskID) {
+            imagesGone = await docker.removeImages(tags: present.filter(owned.contains))
+        }
         if snapshotsGone && imagesGone {
             try? manager.removeItem(at: pending)
+            cleanUpLists.set(taskID, nil)
             await tasks.cleanUpDone(taskID)
         } else {
             log.warning("the clean-up of task \(taskID.contractString) is not done; it is tried again later")

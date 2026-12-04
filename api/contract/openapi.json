@@ -13842,7 +13842,7 @@
       "BoundChoiceRequest": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {"binding": {"$ref": "#/components/schemas/SolutionBinding"}},
+        "properties": {"binding": {"$ref": "#/components/schemas/SolutionBinding"}, "live_app_revision": {"$ref": "#/components/schemas/LiveAppRevision"}},
         "required": [],
         "examples": [{}]
       },
@@ -17097,7 +17097,8 @@
             },
             "maxItems": 50
           },
-          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"},
+          "live_app_revision": {"$ref": "#/components/schemas/LiveAppRevision"}
         },
         "required": [
           "criterion_ids"
@@ -30264,6 +30265,11 @@
           }
         ]
       },
+      "LiveAppRevision": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "The revision of the Live app card a button was drawn from: the LiveApp's revision, sent back by a command of the card (approve_action, stop_action, waive_action, retry_build, retry_deploy, retry_snapshot, set_app_share, remove_app, return_for_rework). Refused invalid_state, with a reason that says to look at the card again, when the deploy has an event since, so a command whose effect is decided when it runs (Remove app's scope, the build or deploy a Try again or a Waive answers, a Share) never acts on a state newer than the card showed (FR-176, FR-181, FR-187). Optional: a command without it, as an earlier Mac sends, is checked against the state now."
+      },
       "LiveApp": {
         "type": "object",
         "additionalProperties": false,
@@ -30277,6 +30283,11 @@
             "type": "string",
             "format": "uuid",
             "description": "The workspace, which the hosting service's paths name."
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The seq of the last event about the deploy, its own and its holds'. Card commands send it back as live_app_revision."
           },
           "step": {
             "type": "string",
@@ -30370,6 +30381,7 @@
         "required": [
           "action_id",
           "workspace_id",
+          "revision",
           "step",
           "helper_step",
           "cause",
@@ -30383,6 +30395,7 @@
           {
             "action_id": "00000000-0000-4000-8000-000000000301",
             "workspace_id": "00000000-0000-4000-8000-000000000303",
+            "revision": 42,
             "step": "live",
             "helper_step": null,
             "cause": null,
@@ -30632,7 +30645,8 @@
         "properties": {
           "shared": {
             "type": "boolean"
-          }
+          },
+          "live_app_revision": {"$ref": "#/components/schemas/LiveAppRevision"}
         },
         "required": [
           "shared"

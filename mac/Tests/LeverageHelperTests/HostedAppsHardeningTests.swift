@@ -792,6 +792,47 @@ struct HostedSnapshotScopeTests {
         #expect(hosted.localImages().isEmpty)
     }
 
+    @Test("a clean-up left by an earlier removal never takes the replacement's snapshot or image")
+    func leftoverSparesReplacement() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        let oldSnapshot = try hosted.snapshotFolder()
+        let oldImages = hosted.localImages()
+        #expect(!oldImages.isEmpty)
+        // The app is gone but Docker is stopped: the clean-up stays pending.
+        try hosted.scenario(#"{"engine": "down"}"#)
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))?.outcome == .finished)
+        let marker = hosted.hosted.cleanUpFolder.appendingPathComponent(hosted.task.contractString)
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+        // The owner re-adds the deploy: a new snapshot is recorded, Docker still stopped.
+        try write("console.log('replacement')\n", to: hosted.work.appendingPathComponent("server.js"))
+        // The re-added deploy is a new action; the removed one builds nothing.
+        let replacement = UUID()
+        let snapshotRequest = helperRequest(.snapshotWork, params: HelperRequestParams(
+            taskID: hosted.task, actionID: replacement, workReference: hosted.work.path))
+        #expect(await hosted.hosted.perform(snapshotRequest))
+        let newSnapshot = try hosted.snapshotFolder()
+        let newHash = try #require(hosted.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self)?.snapshotHash)
+        #expect(newSnapshot != oldSnapshot)
+        // Docker is back: the build retries the old clean-up first.
+        try hosted.scenario("{}")
+        let buildRequest = helperRequest(.buildImage, params: HelperRequestParams(
+            taskID: hosted.task, actionID: replacement, snapshotHash: newHash, catalogEntry: hosted.catalogEntry))
+        #expect(await hosted.hosted.perform(buildRequest), "the replacement builds, not snapshot_changed")
+        #expect(WorkSnapshot.isFolder(newSnapshot))
+        #expect(!FileManager.default.fileExists(atPath: oldSnapshot.path))
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+        let images = hosted.localImages()
+        let newDigest = try #require(hosted.body(.recordImageDigest, as: RecordImageDigestRequest.self)?.imageDigest)
+        let newTag = DockerTool.localTag(taskID: hosted.task, digest: newDigest)
+        #expect(images.contains(newTag), "the replacement's image is kept")
+        let oldTag = DockerTool.localTag(taskID: hosted.task, digest: digest)
+        #expect(!images.contains(oldTag), "the old image is gone")
+        // The build's own `:building` tag is the new build's, made after the clean-up.
+        #expect(Set(images) == [newTag, "leverage-app-\(hosted.task.contractString):building"])
+    }
+
     @Test("a removal that fails keeps the snapshots and images a Try again needs")
     func failedRemovalKeeps() async throws {
         let hosted = try HostedRig()

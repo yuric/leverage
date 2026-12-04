@@ -187,13 +187,25 @@ struct WorkSnapshot: Sendable {
         return (hash, final, true)
     }
 
-    /// Removes every snapshot of the task, and any half-made copy; true
-    /// when none is left.
-    @discardableResult
-    func removeAll(taskID: UUID) -> Bool {
+    /// The names in the task's snapshot folder: each snapshot's hash, and
+    /// any half-made copy.
+    func names(taskID: UUID) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder(taskID: taskID).path)) ?? []).sorted()
+    }
+
+    /// Removes the named entries of the task's snapshot folder and no
+    /// other, then the folder itself once it is empty; true when none of
+    /// them is left. A snapshot or copy made after the names were listed
+    /// stays.
+    func remove(names: [String], taskID: UUID) -> Bool {
         let taskFolder = folder(taskID: taskID)
-        Self.remove(taskFolder)
-        return !FileManager.default.fileExists(atPath: taskFolder.path)
+        for name in names where !name.isEmpty && !name.contains("/") && name != "." && name != ".." {
+            Self.remove(taskFolder.appendingPathComponent(name, isDirectory: true))
+        }
+        if let rest = try? FileManager.default.contentsOfDirectory(atPath: taskFolder.path), rest.isEmpty {
+            try? FileManager.default.removeItem(at: taskFolder)
+        }
+        return !names.contains { FileManager.default.fileExists(atPath: taskFolder.appendingPathComponent($0).path) }
     }
 
     /// Removes the task's snapshots but the one with `hash`, the one the

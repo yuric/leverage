@@ -233,18 +233,22 @@ struct DockerTool: Sendable {
                                  attributes: [.posixPermissions: 0o600]) else { throw Failure.pushFailed }
     }
 
-    /// Removes every local tag of the task's images
-    /// (`leverage-app-<task id>`), which frees the images no other tag
-    /// names. True when none is left or there was none; false when Docker
-    /// is missing, stopped, or refused.
-    func removeImages(taskID: UUID) async -> Bool {
+    /// Every local tag of the task's images (`leverage-app-<task id>:<tag>`);
+    /// nil when Docker is missing, stopped, or refused.
+    func listImages(taskID: UUID) async -> [String]? {
         let repository = "leverage-app-\(taskID.contractString)"
         guard let listed = try? await run(
             ["image", "ls", "--filter", "reference=\(repository)", "--format", "{{.Repository}}:{{.Tag}}"],
-            limit: timings.dockerCheck), listed.succeeded else { return false }
-        let tags = String(decoding: listed.standardOutput, as: UTF8.self).split(separator: "\n")
+            limit: timings.dockerCheck), listed.succeeded else { return nil }
+        return String(decoding: listed.standardOutput, as: UTF8.self).split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { $0.hasPrefix(repository + ":") }
+    }
+
+    /// Removes these local tags, which frees the images no other tag names.
+    /// True when there were none or they are removed; false when Docker is
+    /// missing, stopped, or refused.
+    func removeImages(tags: [String]) async -> Bool {
         guard !tags.isEmpty else { return true }
         guard let removed = try? await run(["image", "rm"] + tags, limit: timings.dockerCheck) else { return false }
         return removed.succeeded

@@ -39,6 +39,13 @@ class DeployOverrideGatesTest < ActiveSupport::TestCase
 
   def approval_hold = Hold.find_by(task_id: @task.id, reason: "owner_approval", closed_at: nil)
 
+  # The deploy's open approval items (kind approval, as Needs you and the
+  # Live app card read them).
+  def approval_items
+    InboxItem.where(workspace_id: @scenario.workspace_id, kind: "approval", state: "open")
+      .select { |item| item.facts["action_id"] == @deploy.id }
+  end
+
   def approve
     item = InboxItem.find_by!(hold_id: approval_hold.id)
     binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "approve",
@@ -79,7 +86,7 @@ class DeployOverrideGatesTest < ActiveSupport::TestCase
     assert_equal :completed, override(@first).outcome
     assert_equal "requested", @deploy.reload.state
     assert_nil approval_hold, "no approval while the gate's check runs"
-    assert_empty InboxItem.where(about_id: @task.id, kind: "owner_approval", state: "open")
+    assert_empty approval_items, "no approval item while the gate's check runs"
     assert_equal "waiting_for_approval", Leverage::HostedApps.card(@task.reload).fetch(:step)
     job = Job.find_by!(task_id: @task.id, kind: "rule_check", target_id: check_of(second).id)
     assert_log_accepted
@@ -89,6 +96,7 @@ class DeployOverrideGatesTest < ActiveSupport::TestCase
                                                           "result" => { "result" => "passed", "reason" => "Sample result" } })
     assert_equal :completed, submitted.outcome
     assert approval_hold, "the gate passed: the owner's approval of the image opens"
+    assert_equal [ approval_hold.id ], approval_items.map(&:hold_id), "its approval item opens with it"
     assert_equal :completed, approve.outcome
     assert_equal "approved", @deploy.reload.state
     assert_log_accepted

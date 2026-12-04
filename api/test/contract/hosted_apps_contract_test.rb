@@ -508,8 +508,16 @@ class HostedAppsContractTest < Minitest::Test
     page = schemas.fetch("TaskPage")
     assert_includes page.fetch("required"), "live_app"
     card = schemas.fetch("LiveApp")
-    assert_equal %w[action_id address cause helper_step pending remove_offered share_offered shared step workspace_id],
-      card.fetch("required").sort, "the card offers what the server would accept (gate 11)"
+    assert_equal %w[action_id address cause helper_step pending remove_offered revision share_offered shared step workspace_id],
+      card.fetch("required").sort, "the card offers what the server would accept (gate 11), from the revision it names"
+    # Every card command can send back the revision its button was drawn
+    # from, and the server checks it in one place (HostedApps.card_refusal).
+    Leverage::HostedApps::CARD_COMMANDS.each_key do |command|
+      operation = doc.fetch("paths").values.flat_map(&:values).find { |op| op.is_a?(Hash) && op["operationId"] == command }
+      ref = operation.dig("requestBody", "content", "application/json", "schema", "$ref")
+      body = schemas.fetch(ref.split("/").last)
+      assert body.fetch("properties").key?("live_app_revision"), command
+    end
     card.fetch("examples").each { |example| assert validator("LiveApp").valid?(example) }
   end
 

@@ -23,3 +23,10 @@
   Return for rework asks which criteria to reopen, as Needs you does.
 - While your rules still check a deploy, the Live app card says so
   instead of offering Approve deploy and Stop.
+- A Live app card button acts only on the card you clicked: if the deploy
+  moved on meanwhile, such as a confirmation arriving while you confirm
+  Remove app, nothing is done and the card says to look again.
+- A Share asked for before a task was cancelled, that the helper never
+  answers, now ends in Live app change failed instead of waiting for ever.
+- The helper's clean-up after an app is removed takes only the snapshots
+  and images that app had, so a deploy added again keeps its own.

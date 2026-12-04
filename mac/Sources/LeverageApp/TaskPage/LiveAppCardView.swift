@@ -33,14 +33,18 @@ struct LiveAppCardView: View {
                 .background(Tokens.Palette.inset, in: RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(LiveAppCopy.title.text)
+                // The dialog hands its buttons the Remove app captured at the
+                // click: its dismissal clears model.removal before the
+                // button's action runs, so the button sends its own copy.
                 .spotlightConfirmationDialog(
                     LiveAppCopy.removeQuestion.text,
                     isPresented: Binding(get: { model.isConfirmingRemove }, set: { if !$0 { model.dismissRemove() } }),
-                    titleVisibility: .visible
-                ) {
-                    Button(LiveAppCopy.removeApp.text, role: .destructive) { Task { await model.confirmRemove() } }
+                    titleVisibility: .visible,
+                    presenting: model.removal
+                ) { removal in
+                    Button(LiveAppCopy.removeApp.text, role: .destructive) { Task { await model.confirmRemove(removal) } }
                     Button(LiveAppCopy.keepApp.text, role: .cancel) { model.dismissRemove() }
-                } message: {
+                } message: { _ in
                     Text(LiveAppCopy.removeExplanation.text)
                 }
                 .spotlightSheet(isPresented: Binding(
@@ -82,8 +86,8 @@ struct LiveAppCardView: View {
             } else {
                 buttons(card, shared: card.shared)
             }
-            if let failure = model.failure {
-                Text(verbatim: failure.text)
+            if let failure = model.failureLine {
+                Text(verbatim: failure)
                     .font(.system(size: Tokens.FontSize.small))
                     .foregroundStyle(Tokens.Tone.stop.foreground)
             }
