@@ -24,8 +24,11 @@ full criteria. The shipping default stays in place.
 
 The [signed diagnostic](../beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
 ran the hosted API from read-only package media with a synthetic permit.
-Public-account binding, the signed customer app and clean-hardware
-qualification remain open.
+The private debug Mac app exercised ordinary hosted sign-in and grant
+redemption with a compiled-in manifest, memory stores and no hosted-app
+or subscription client. The signed and notarized customer app, public
+release authorization, Keychain-backed binding and clean hardware remain
+open.
 
 ## Comparison
 
@@ -33,9 +36,32 @@ The beta and candidates lack comparable budgets. First launch means public
 sign-in to interactive board. Peak and steady idle include all host and
 guest processes. Component timings below use different endpoints.
 
+On the same M3 Ultra, the released beta.6 took 11.515 seconds from the
+Sign in click to the Task board and Add task, including a manual Set up
+later action. In 12 samples after the board opened, the Mac app and its
+descendants used 159.59–160.84 MiB summed RSS, and the four workspace
+containers reported 542.38–586.78 MiB combined working set. Those
+samples exclude the shared Docker VM. The signed app occupied 215,024
+KiB. The signed private workspace app occupied 675,028 KiB, an
+increase of 460,004 KiB for the app bundle alone. The managed builder
+is a separate package. For the strict ebadc443 debug app, `du -sk` measured 675,036 KiB total,
+583,080 KiB in the nested guest and 91,948 KiB in `Contents/MacOS`. The two
+app bundles contain different binaries and services.
+
+The sampled private debug image (a7ed09ff, source 1794c923) ran the
+API and PostgreSQL in a 2 GiB guest. The beta.6 sample also included
+sweep and backup. The host was Mac15,14, macOS 26.5.1 (25F80), 96 GiB. During a
+25-second hold of the observed Task board, 24 samples showed
+204.42–204.83 MiB RSS in the Mac app tree and 2,641.97–2,642.05 MiB RSS
+in its dedicated Virtualization service. The largest combined sample
+across the run was 2,846.92 MiB. The sampler identified the service by
+its open disposable guest disk and excluded other VMs. Summed RSS can
+count shared pages twice. These values, the beta's container working
+sets and whole-machine idle have different accounting boundaries.
+
 | Option | Measured size | First launch | Peak | Idle | Runtimes and updates | Workspace / live-app rehearsal |
 | --- | --- | --- | --- | --- | --- | --- |
-| Shipping Compose or interim guided Docker download | App 208.6 MiB; Desktop 2.10 GiB excluding VM | Not measured; development health 9.67 s | Not measured | Not measured; containers sampled at 372.31 MiB | 1 runtime: Desktop supplies the workspace, builder and pusher. Docker maintains Desktop; Leverage pins its images | Docker-free gate does not apply; shipped live-app path uses Docker |
+| Shipping Compose or interim guided Docker download | App 208.6 MiB (0.1.0 build 138); Desktop 2.10 GiB excluding VM | Not measured; development health 9.67 s | Not measured | Not measured; containers sampled at 372.31 MiB | 1 runtime: Desktop supplies the workspace, builder and pusher. Docker maintains Desktop; Leverage pins its images | Docker-free gate does not apply; shipped live-app path uses Docker |
 | Native workspace with builder guest | PG 17.10 keg 78,480 KiB excluding dependency closure; measured PostgreSQL and Ruby binaries target macOS 26 | Not measured; cluster init 0.90 s, server start 0.12 s | Not measured | Not measured; postmaster alone 24,112 KiB RSS | 2 runtimes: native workspace and Linux builder. Maintain Ruby, gems and PostgreSQL plus guest, BuildKit, runc and pusher | PostgreSQL restore only; signed workspace and scoped live-app runs unattempted |
 | Managed Linux workspace and isolated builder | Current signed diagnostic DMG 577,213,146 bytes. An earlier signed guest allocated 3,680,384 KiB after densely unpacking the zero blocks. Earlier bare guest download 223,870,976 bytes, disk 610.3 MiB fresh and 769,812 KiB after build | Public first launch unmeasured. Signed diagnostic cold process through shutdown 179.20–226.90 s over seven runs on three packages (six with the Mac fixture, 196.51–226.90 s). This includes base expansion and guest provisioning. One passing guest spent 120.08 s waiting for a network. Earlier cold SSH 8.29–14.73 s. One-off direct VZ lifecycle 157.21 s from launch through checks and exit, with no stage timings | Not measured | Not measured; bare guest sampled at 231 MiB | 2 guest instances can share one pinned Linux base. Ubuntu superseded the pinned nftables build during rehearsal. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | A fresh guest using development sign-in retained a completed stand-in task through both restart types. Synthetic two-task restore and rollback before target writes. Target ran PostgreSQL and API with fresh secrets. Target sweep, backup and restoration of signed, sealed or hosted state untested. One-off local approval and digest refusals observed. Signed public workspace and production scoped push remain open |
 | Apple container tools | Not measured | Not measured | Not measured | Not measured | VM per container; count depends on service layout. Maintain the CLI, library, kernel and images | Desk evaluation; integration unattempted |

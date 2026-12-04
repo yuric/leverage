@@ -28,7 +28,7 @@ struct LiveTests {
         let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
-        #if LEVERAGE_PUBLIC_RELEASE
+        #if LEVERAGE_PUBLIC_RELEASE || LEVERAGE_GUEST_REHEARSAL
         #expect(runtime.hostedAccount != nil)
         #expect(runtime.releaseGate != nil)
         #else
@@ -36,6 +36,54 @@ struct LiveTests {
         #expect(runtime.releaseGate == nil)
         #endif
     }
+
+    #if canImport(LeverageAppServices)
+    @Test("the compiled runtime decides whether private inputs can open a second support folder")
+    @MainActor func privateGuestComposition() async throws {
+        let folder = try TemporaryFolder(prefix: "leverage-private-guest")
+        defer { folder.remove() }
+        let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
+        let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory",
+                           "LEVERAGE_PRIVATE_REHEARSAL_INPUTS": folder.url.path, "LEVERAGE_PRIVATE_AX_REQUIRED": "1"]
+        #if LEVERAGE_GUEST_REHEARSAL
+        let ordinaryLock = folder.path("app.lock")
+        let original = Data("existing ordinary workspace lock".utf8)
+        try original.write(to: ordinaryLock)
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        #expect(try Data(contentsOf: ordinaryLock) == original)
+        #expect(FileManager.default.fileExists(atPath: folder.path("private-workspace-rehearsal/app.lock").path))
+        let gate = try #require(runtime.releaseGate)
+        #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
+        let record = try Data(contentsOf: folder.url.appendingPathComponent("private-workspace-rehearsal/fixture-release-status/status.json"))
+        let decoded = try #require(JSONSerialization.jsonObject(with: record) as? [String: Any])
+        #expect(decoded["build_id"] as? String == RehearsalServer.syntheticBuild)
+        #expect(runtime.server is RehearsalServer)
+        #expect(await runtime.server.state() == .notStarted)
+        #expect(!FileManager.default.fileExists(atPath: folder.url.appendingPathComponent("server/release-status/status.json").path))
+        #expect(throws: LiveError.self) { try Live.make(settings: settings, environment: [:], home: folder.url) }
+        #else
+        let ordinaryEnvironment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
+        var ordinary: (any AppRuntime)? = try Live.make(settings: settings, environment: ordinaryEnvironment, home: folder.url)
+        withExtendedLifetime(ordinary) {
+            #expect(throws: LiveError.heldByAnotherCopy(processID: getpid())) {
+                _ = try Live.make(settings: settings, environment: environment, home: folder.url)
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: folder.path("private-workspace-rehearsal").path))
+        ordinary = nil
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        #expect(String(reflecting: type(of: runtime.server)) == "LeverageAppServices.ServerSupervisor")
+        #if LEVERAGE_PUBLIC_RELEASE
+        #expect(runtime.releaseGate != nil)
+        #expect(runtime.hostedAccount != nil)
+        #else
+        #expect(runtime.releaseGate == nil)
+        #expect(runtime.hostedAccount == nil)
+        #endif
+        #expect(await runtime.server.state() == .notStarted)
+        #endif
+    }
+    #endif
 
     /// A subscription file as a public build leaves it: a failed payment and
     /// an owner's note, which stay on this Mac (FR-023).
@@ -213,6 +261,14 @@ struct LiveTests {
         }
     }
 
+    private func stateFile(_ folder: TemporaryFolder, _ name: String) -> URL {
+        #if LEVERAGE_GUEST_REHEARSAL
+        return folder.path("private-workspace-rehearsal").appendingPathComponent(name)
+        #else
+        return folder.path(name)
+        #endif
+    }
+
     @Test("the runtime starts nothing when it is made, and keeps the session in memory when asked")
     func runtimeStartsNothing() async throws {
         let folder = try TemporaryFolder(prefix: "leverage-live")
@@ -231,8 +287,8 @@ struct LiveTests {
             try runtime.sessions.clear()
             #expect(try runtime.sessions.load() == nil)
             // The support folder now holds the lock and nothing else of the server's.
-            #expect(FileManager.default.fileExists(atPath: folder.path("app.lock").path))
-            #expect(!FileManager.default.fileExists(atPath: folder.path("server").path))
+            #expect(FileManager.default.fileExists(atPath: stateFile(folder, "app.lock").path))
+            #expect(!FileManager.default.fileExists(atPath: stateFile(folder, "server").path))
         }
     }
 
@@ -294,7 +350,7 @@ struct LiveTests {
         first = nil
         #expect(first == nil)
 
-        let file = folder.path("inbox-cursor")
+        let file = stateFile(folder, "inbox-cursor")
         #expect(FileManager.default.fileExists(atPath: file.path))
         let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
         #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)

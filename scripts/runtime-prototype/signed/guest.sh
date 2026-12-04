@@ -64,6 +64,11 @@ test "$(query "select count(*) from pg_database where datname='leverage_producti
 test "$(query "select count(*) from pg_roles where rolname='leverage_api'")" = 0
 echo 'LEVERAGE_PROBE_DENIED missing permit before database creation' >/dev/hvc0
 stage permitted-start
+if [[ -f guest-bridge.py ]]; then
+  # The stock --net-host container receives the disposable guest's hosts
+  # file. The pinned authority keeps TLS end to end with the real service.
+  printf '\n127.0.0.2 accounts.ageoflever.com\n' >>/etc/hosts
+fi
 systemd-run --quiet --unit=probe-api "${ctr[@]}" run --rm --net-host --env PGAPPNAME=probe-api --env-file /run/api.env \
   --mount type=bind,src=/run/probe-permit,dst=/run/leverage-release,options=rbind:ro "$api" api
 for i in $(seq 1 75); do if curl -fsS --max-time 1 http://127.0.0.1:3000/v1/health >/run/health.json; then break; fi; sleep 1; done
@@ -82,5 +87,20 @@ test "$(query "select count(*) > 0 and bool_and(usename='leverage_api' and datna
 echo 'LEVERAGE_PROBE_HOSTED health=200 local-setup=404 anonymous-board=401 role=leverage_api' >/dev/hvc0
 stage host-probe
 modprobe vmw_vsock_virtio_transport
-python3 -I health-bridge.py
+if [[ -f guest-bridge.py ]]; then
+  python3 -I guest-bridge.py &
+  bridge=$!
+  # Check the stock API user's DNS and TLS path before requesting a session.
+  for i in $(seq 1 10); do
+    if "${ctr[@]}" tasks exec --exec-id "hosted-check-$i" api curl --noproxy '*' -H 'Accept: application/json' -sS --max-time 8 \
+          -o /dev/null -w '%{http_code}' https://accounts.ageoflever.com/session >/run/authority-code &&
+          test "$(cat /run/authority-code)" = 401; then break; fi
+    sleep 1
+  done
+  test "$(cat /run/authority-code)" = 401
+  echo LEVERAGE_REHEARSAL_BRIDGE_READY >/dev/hvc0
+  wait "$bridge"
+else
+  python3 -I health-bridge.py
+fi
 echo LEVERAGE_PROBE_OK >/dev/hvc0
