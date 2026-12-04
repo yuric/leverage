@@ -226,9 +226,29 @@ module Hosting
     # count item as already read, if it was; generation: the deployment
     # as the caller read it.
     def web_places_room(places, count = @kv.get(:records, WEB_APP_PLACES), generation: nil)
-      return :uncounted unless counted?(count, generation)
+      unless counted?(count, generation)
+        close_foreign_count(count, generation || self.generation)
+        return :uncounted
+      end
       count.fetch("places", 0) < places ? :room : :web_places_full
     end
+
+    # A count another deployment recounted is closed by this one's first
+    # refused admission: its build becomes one no deployment runs as, so
+    # no deployment admits under it until one recounts it
+    # (initialize_web_places), the deployment that recounted it included,
+    # should it come back (a rollback before this one's first recount).
+    # Its moves go on: only admission waits for the recount.
+    def close_foreign_count(count, generation)
+      return unless @build && count && count["initialized"] == true && count["build"] != generation
+      return if count["build"].to_s.start_with?(CLOSED_BUILD)
+      @kv.update(:records, WEB_APP_PLACES, set: { "build" => "#{CLOSED_BUILD}#{generation}" },
+                                           condition: { equals: { "initialized" => true, "build" => count["build"] } })
+    rescue ConditionFailed
+      nil
+    end
+
+    CLOSED_BUILD = "closed by ".freeze
 
     # Whether the count item is initialized, under the current deployment
     # (generation, read now when not given) when the store knows its

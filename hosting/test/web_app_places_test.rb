@@ -738,6 +738,33 @@ class WebAppPlacesTest < Minitest::Test
     assert_equal 201, @w.grant(task: OTHER_TASK).first
   end
 
+  # Finding 7 of the review of #299: the artifact before #291 recounted
+  # the count under its key. The upgrade looked at the count before its
+  # own first recount, and was rolled back before that recount: the key is
+  # the same as before, so the earlier artifact would trust a count the
+  # newer build kept under its own rules. The newer build closes a count
+  # another deployment recounted the first time it reads it, so the
+  # earlier artifact recounts before it admits again.
+  def test_a_rollback_before_the_upgrades_first_recount_recounts_before_admitting
+    @w.deps.config.web_app_places = 2
+    earlier = "hosting/made-up-earlier-artifact.zip"
+    as_build = lambda do |build|
+      @w.deps.store = Hosting::Store.new(@w.kv, edge: @w.edge, log: ->(line) { @w.lines << line }, clock: -> { @w.time },
+                                                build: build)
+      @w.instance_variable_set(:@control, nil)
+    end
+    as_build.call(earlier)
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal 201, @w.grant.first
+    follow_the_control_functions_revision("rev-b-1") # the upgrade
+    assert_equal [503, "unavailable"], refusal(@w.grant(task: OTHER_TASK)), "closed until the upgrade's recount"
+    as_build.call(earlier) # the rollback, before that recount
+    assert_equal [503, "unavailable"], refusal(@w.grant(task: OTHER_TASK)), "closed until the rollback's recount"
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, true, earlier], counter.values_at("places", "initialized", "build")
+    assert_equal 201, @w.grant(task: OTHER_TASK).first
+  end
+
   # Finding 7: once the count is initialized, a recount whose scan fails
   # still makes the figures invocation fail, so the provisioning step's
   # check and the Errors alarm see it.
