@@ -15,13 +15,14 @@ struct HostedAccountDeletionTests {
     private func access(answer: StubURLProtocol.Answer) throws -> (HostedAccountAccess, String) {
         let host = "account-deletion-\(UUID()).test"
         let lease = HostedWorkspaceLease(accountID: UUID(), localToken: token, validatedAt: start,
-            expiresAt: start.addingTimeInterval(604_800), lastSeen: start)
+            expiresAt: start.addingTimeInterval(604_800), lastSeen: start, hostedSession: "made-up-account-session")
         try localStore.save(String(decoding: JSONEncoder().encode(lease), as: UTF8.self))
         try accountStore.save("made-up-account-session")
         let session = StubURLProtocol.session(host: host, answer: answer)
         let account = HostedAccountAccess(
             client: .init(session: session, accountEndpoint: URL(string: "https://\(host)/session")!),
             sessions: accountStore, leases: localStore, now: { [start] in start }, elapsed: { 0 })
+        account.opened(lease, onEnding: {})
         return (account, host)
     }
 
@@ -119,6 +120,19 @@ struct HostedAccountDeletionTests {
             try await account.deleteAccount(password: "made-up")
         }
         #expect(accountStore.token.value == "made-up-account-session")
+    }
+
+    // Finding 4 of the fourth review of #301: the account deleted is the
+    // open workspace's, not the one whose session was stored since.
+    @Test("a hosted session stored since the workspace opened is not sent, and every credential is kept")
+    func anotherSessionStored() async throws {
+        let (account, host) = try access(answer: .init(status: 204, json: ""))
+        let lease = try #require(localStore.token.value)
+        try accountStore.save("made-up-session-of-another-account")
+        await #expect(throws: HostedSessionError.onlineRequired) { try await account.deleteAccount(password: "made-up") }
+        #expect(StubURLProtocol.requests(host: host).isEmpty)
+        #expect(accountStore.token.value == "made-up-session-of-another-account")
+        #expect(localStore.token.value == lease)
     }
 
     @Test("without a Keychain session nothing is sent")

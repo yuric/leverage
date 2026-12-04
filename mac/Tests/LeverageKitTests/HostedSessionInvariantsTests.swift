@@ -35,6 +35,8 @@ final class HostedSessionInvariantsTests {
         let users = Locked<[String: UUID]>([:])
         let unreachable = Locked(false)
         let requests = Locked<[String]>([])
+        /// The hosted sessions it was asked to revoke, and did.
+        let revoked = Locked<[String]>([])
 
         func answer(_ request: URLRequest) -> StubURLProtocol.Answer {
             let method = request.httpMethod ?? "GET"
@@ -51,10 +53,11 @@ final class HostedSessionInvariantsTests {
                 return .init(status: 200, json: #"{"user":\#(user)}"#)
             case ("POST", "/workspace_grants"):
                 return .init(status: 201, json: #"{"grant":"\#(HostedSessionInvariantsTests.grant)"}"#)
-            case ("DELETE", "/session"):
+            case ("DELETE", "/session"), ("POST", "/account_deletion"):
                 guard let bearer, users.value[bearer] != nil else {
                     return .init(status: 401, json: #"{"error":"Sign in to Leverage again."}"#)
                 }
+                if method == "DELETE" { revoked.update { $0.append(bearer) } }
                 return .init(status: 204, json: "")
             default:
                 return .init(status: 404, json: "{}")
@@ -66,7 +69,7 @@ final class HostedSessionInvariantsTests {
     /// The device API's exchanges, with the local token each asked to renew.
     private let exchanges = Locked<[String?]>([])
 
-    private func access(markers: URL? = nil) -> HostedAccountAccess {
+    private func access(markers: URL? = nil, wall: Locked<Date>? = nil) -> HostedAccountAccess {
         let service = service
         let session = StubURLProtocol.session(host: host) { request, _ in service.answer(request) }
         let exchanges = exchanges
@@ -82,7 +85,8 @@ final class HostedSessionInvariantsTests {
         let now = start
         return HostedAccountAccess(
             client: HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!),
-            sessions: accountStore, leases: localStore, now: { now }, elapsed: { 0 }, revocationMarkers: markers)
+            sessions: accountStore, leases: localStore, now: { wall?.value ?? now }, elapsed: { 0 },
+            revocationMarkers: markers)
     }
 
     private func storeLease(of account: UUID, boundTo bearer: String?) throws {
@@ -663,6 +667,121 @@ final class HostedSessionInvariantsTests {
         #expect(try await second.restore(at: url, revoking: { _ in }) == nil)
         #expect(!second.hostedSignOutUnsettled && accountStore.token.value == nil)
         #expect(exchanges.value.isEmpty)
+    }
+
+    // Finding 2 of the fourth review of #301: a hosted session read by an
+    // earlier sign-out, which the account service never revoked, must not
+    // settle a later sign-out of another hosted session.
+    @Test("a hosted session an earlier sign-out read never settles a later sign-out that can neither read nor delete its own")
+    func earlierSignOutSettlesNothingOfTheNext() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA, bearerB: accountA]
+        let mac = access(markers: markers.url)
+        _ = try #require(try await mac.restore(at: url, revoking: { _ in }))
+
+        // The first sign-out, offline: the Keychain forgets the hosted
+        // session, which settles it; the account service was not reached.
+        service.unreachable.value = true
+        #expect(mac.signOut() == .init(lease: true, session: true))
+        try await mac.finishRevocation { _ in }
+        #expect(await mac.finishHostedSignOut())
+
+        // The owner is signed in again, with another hosted session.
+        service.unreachable.value = false
+        try storeLease(of: accountA, boundTo: bearerB)
+        try accountStore.save(bearerB)
+        _ = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        #expect(service.revoked.value.isEmpty)
+
+        // The second sign-out can neither read nor delete it, and the
+        // account service answers again.
+        accountStore.failure.value = CocoaError(.fileReadUnknown)
+        service.requests.value = []
+        #expect(mac.signOut().session == false)
+        try await mac.finishRevocation { _ in }
+        #expect(await mac.finishHostedSignOut() == false, "revoking the earlier hosted session settles nothing of this one")
+        #expect(mac.hostedSignOutUnsettled)
+        #expect(accountStore.token.value == bearerB, "still in the Keychain")
+        #expect(service.revoked.value == [bearerA], "the earlier one is still revoked, for its own sake")
+    }
+
+    // MARK: the open workspace's hosted session, and the one entry of its end
+
+    /// What happened, in order: `ending` when the hook of the open session
+    /// ran, and each Keychain call of either store.
+    private func recordingOrder(of mac: HostedAccountAccess) throws -> Locked<[String]> {
+        let order = Locked<[String]>([])
+        mac.opened(try #require(try storedLease()), onEnding: { order.update { $0.append("ending") } })
+        accountStore.onAccess.value = { call in order.update { $0.append("session " + call) } }
+        localStore.onAccess.value = { call in order.update { $0.append("lease " + call) } }
+        return order
+    }
+
+    // Finding 3 of the fourth review of #301, as a class: whatever ends the
+    // open session ends it before any Keychain call that follows.
+    @Test("every way the open session ends runs the app's hook first, before the Keychain is asked anything more",
+          arguments: ["revocation", "sign-out", "expiry", "deletion", "deletion refused", "another account's session", "closed by the app"])
+    func endingComesFirst(way: String) async throws {
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA, bearerB: accountB]
+        let wall = Locked(start)
+        let mac = access(wall: wall)
+        let access = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        let order = try recordingOrder(of: mac)
+        #expect(try mac.openSession.load() == bearerA)
+        order.value = []
+        switch way {
+        case "revocation": mac.beginRevocation()
+        case "sign-out": mac.signOut()
+        case "expiry":
+            wall.value = start.addingTimeInterval(8 * 86_400)
+            #expect(throws: HostedSessionError.onlineRequired) { _ = try mac.checkpoint(access.lease) }
+        case "deletion": try await mac.deleteAccount(password: "made-up-password")
+        case "deletion refused":
+            service.users.value = [:]
+            await #expect(throws: HostedSessionError.rejected) { try await mac.deleteAccount(password: "made-up-password") }
+        case "another account's session":
+            accountStore.onAccess.value = nil
+            try accountStore.save(bearerB)
+            accountStore.onAccess.value = { call in order.update { $0.append("session " + call) } }
+            await #expect(throws: HostedSessionError.wrongOwner) { _ = try await mac.restore(at: url, revoking: { _ in }) }
+        default: mac.closed()
+        }
+        let seen = order.value
+        let ended = try #require(seen.firstIndex(of: "ending"), "the hook ran: \(seen)")
+        #expect(!seen[..<ended].contains { $0.hasSuffix("save") || $0.hasSuffix("clear") }, "no Keychain write before it: \(seen)")
+        if ["revocation", "sign-out", "closed by the app"].contains(way) { #expect(ended == 0, "nothing at all before it: \(seen)") }
+        #expect(seen.filter { $0 == "ending" }.count == 1)
+        #expect(!mac.openSession.isOpen)
+        #expect(throws: OpenHostedSession.NotTheOpenSession.self) { _ = try mac.openSession.load() }
+    }
+
+    // Finding 4 of the fourth review of #301: account B's hosted session
+    // is stored while account A's workspace is open.
+    @Test("the open workspace's hosted session is handed out only while the stored one is the one its lease was validated with")
+    func openSessionIsTheLeasesOwn() async throws {
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA, bearerB: accountB]
+        let mac = access()
+        #expect(throws: OpenHostedSession.NotTheOpenSession.self) { _ = try mac.openSession.load() }
+        let access = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        #expect(throws: OpenHostedSession.NotTheOpenSession.self, "validated, but the app opened nothing yet") {
+            _ = try mac.openSession.load()
+        }
+        mac.opened(access.lease, onEnding: {})
+        #expect(try mac.openSession.load() == bearerA)
+        try accountStore.save(bearerB)
+        #expect(throws: OpenHostedSession.NotTheOpenSession.self) { _ = try mac.openSession.load() }
+        try accountStore.save(bearerA)
+        #expect(try mac.openSession.load() == bearerA)
+        try accountStore.clear()
+        #expect(try mac.openSession.load() == nil, "none stored is a sign-out, not a mismatch")
+        #expect(throws: OpenHostedSession.NotTheOpenSession.self) { try mac.openSession.save(bearerB) }
+        #expect(throws: OpenHostedSession.NotTheOpenSession.self) { try mac.openSession.clear() }
     }
 
     @Test("a hosted session the account service already refuses is settled, and one the Keychain forgets is too")

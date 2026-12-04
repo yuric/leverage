@@ -10,12 +10,13 @@
   offline time. When a sign-out could not be saved, including a Leverage
   account session the Mac could not forget, the Sign in screen says so,
   at later launches too.
-- After Sign out, no request of the signed-out session starts, billing and
-  hosting calls included, while the device sign-out after a locked
-  workspace is still sent.
+- Once a session ends, by Sign out or any other way, no request of it
+  starts, billing and hosting calls included, while the device sign-out
+  after a locked workspace is still sent. Billing, hosting and account
+  deletion are sent only with the Leverage account session the open
+  workspace was opened with.
 - Notes on a failed payment that came from an earlier build are no longer
-  shown, notes the owner wrote are kept and come back with the payment
-  they were written on once the subscription service reports it, a
-  subscription state the Mac could not save is saved again, a failed
-  payment is announced once, also after an update, and an earlier build
-  run again no longer hides notes written by this one.
+  shown, notes the owner wrote are kept with the payment they were
+  written on, a subscription state the Mac could not save is saved
+  again, a failed payment is announced once, also after an update, and
+  an earlier build run again no longer hides notes written by this one.

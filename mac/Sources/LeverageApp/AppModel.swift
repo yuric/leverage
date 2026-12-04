@@ -396,22 +396,30 @@ final class AppModel {
         let generation = UUID()
         let guarded = SessionGuard(base: raw, onUnauthenticated: { [weak self] in
             guard let self, self.activeSessionGeneration == generation else { return }
-            if let account = self.runtime.hostedAccount {
-                account.beginRevocation()
-                self.endHostedSession(generation: generation, error: HostedSessionError.onlineRequired)
+            if self.runtime.hostedAccount != nil {
+                self.endHostedSession(generation: generation, error: HostedSessionError.onlineRequired) {
+                    $0.beginRevocation()
+                }
             } else {
                 self.sessionEnded(generation: generation)
             }
         }, onWorkspaceLocked: { [weak self] in
-            guard let self, let account = self.runtime.hostedAccount,
+            guard let self, self.runtime.hostedAccount != nil,
                   self.activeSessionGeneration == generation else { return }
-            account.beginRevocation()
-            self.endHostedSession(generation: generation, error: HostedSessionError.onlineRequired)
+            self.endHostedSession(generation: generation, error: HostedSessionError.onlineRequired) {
+                $0.beginRevocation()
+            }
         })
         let feed = EventFeed(owner: guarded)
         let health = HealthLineModel(owner: guarded, helper: runtime.helper, server: runtime.server)
         sessionToken = token
         sessionGate = gate
+        // The hosted session of this lease is the one the session's clients
+        // and the helper are handed, and whatever ends the session in
+        // `HostedAccountAccess` closes this gate first.
+        if let account = runtime.hostedAccount, let lease = hostedLease {
+            account.opened(lease, onEnding: { gate.close() })
+        }
         activeSessionGeneration = generation
         screens = ScreenContext(
             owner: guarded, feed: feed, health: health, runtime: runtime,
@@ -445,10 +453,11 @@ final class AppModel {
     /// time it had left, and Sign in shows. A build with no hosted account
     /// has no subscription service to refuse.
     private func subscriptionSignedOut(generation: UUID) {
-        guard activeSessionGeneration == generation, let account = runtime.hostedAccount else { return }
-        account.beginRevocation()
-        try? account.sessions.clear()
-        endHostedSession(generation: generation, error: HostedSessionError.rejected)
+        guard activeSessionGeneration == generation, runtime.hostedAccount != nil else { return }
+        endHostedSession(generation: generation, error: HostedSessionError.rejected) {
+            $0.beginRevocation()
+            try? $0.sessions.clear()
+        }
     }
 
     private func apply(_ access: HostedWorkspaceAccess) {
@@ -531,8 +540,17 @@ final class AppModel {
         }
     }
 
-    private func endHostedSession(generation: UUID, error: any Error) {
+    /// The one way the app ends the open session other than Sign out, which
+    /// does the same in its own order: the gate closes first, before
+    /// `recording` or anything after it asks the Keychain or the network,
+    /// so no request of the session starts while they wait. `recording`
+    /// is what this end has to record for the hosted account.
+    private func endHostedSession(
+        generation: UUID, error: any Error, recording: (HostedAccountAccess) -> Void = { _ in }
+    ) {
         guard generation == activeSessionGeneration else { return }
+        sessionGate?.close()
+        if let account = runtime.hostedAccount { recording(account) }
         let token = sessionToken
         sessionEnded(generation: generation)
         signIn?.reportFailure(error)
@@ -683,6 +701,7 @@ final class AppModel {
     /// Closes the open session's gate: from here no request of it starts.
     private func closeSession() {
         sessionGate?.close()
+        runtime.hostedAccount?.closed()
         sessionGate = nil
         sessionToken = nil
     }

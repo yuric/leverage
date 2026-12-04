@@ -27,6 +27,10 @@ final class HostedSessionGateAppTests {
         let requests = Locked<[(method: String, path: String, bearer: String?)]>([])
         let lockAdds = Locked(false)
         let refuseSignOut = Locked(false)
+        /// The device API no longer knows the session: 401 to its reads.
+        let refuseSession = Locked(false)
+        /// Runs as the answer that ends the session is given: 401 or 423.
+        let onRefusal = Locked<(@Sendable () -> Void)?>(nil)
 
         func answer(_ request: URLRequest) -> StubURLProtocol.Answer {
             let method = request.httpMethod ?? "GET"
@@ -39,9 +43,13 @@ final class HostedSessionGateAppTests {
                 let outcome = ShellFixtures.sessionAnswer(
                     key: key, command: .signIn, expiresAt: Date().addingTimeInterval(604_800))
                 return .init(status: 200, body: try! LeverageJSON.encoder().encode(outcome))
+            case ("GET", _) where refuseSession.value:
+                onRefusal.value?()
+                return .init(status: 401, json: #"{"error":{"code":"unauthenticated","message":"Sign in"}}"#)
             case ("GET", "/v1/system/health"):
                 return .init(status: 200, body: try! LeverageJSON.encoder().encode(ShellFixtures.health()))
             case ("POST", "/v1/owner/credentials") where lockAdds.value:
+                onRefusal.value?()
                 return .init(status: 423, json: #"{"error":{"code":"workspace_locked","message":"Workspace locked"}}"#)
             case ("POST", "/v1/owner/session/sign-out"):
                 if refuseSignOut.value { return .failure(.cannotConnectToHost) }
@@ -64,10 +72,15 @@ final class HostedSessionGateAppTests {
     }
     private let users = Locked<[String: UUID]>([:])
     private let accountUnreachable = Locked(false)
+    /// The subscription service refuses the hosted session: 401 to its reads.
+    private let billingRefuses = Locked(false)
+    /// Runs as the account or subscription service gives the answer that
+    /// ends the session: its 401, or the account's deletion.
+    private let onEndingAnswer = Locked<(@Sendable () -> Void)?>(nil)
 
     private func app(markers: URL? = nil) -> (AppModel, FakeAppRuntime) {
         scope = UUID()
-        let users = users, unreachable = accountUnreachable
+        let users = users, unreachable = accountUnreachable, onEndingAnswer = onEndingAnswer
         let session = StubURLProtocol.session(host: host, scope: scope) { request, _ in
             if unreachable.value { return .failure(.timedOut) }
             let bearer = request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "")
@@ -80,6 +93,9 @@ final class HostedSessionGateAppTests {
                 return .init(status: 201, json: #"{"grant":"\#(HostedSessionGateAppTests.grant)"}"#)
             case ("DELETE", "/session"):
                 return .init(status: 204, json: "")
+            case ("POST", "/account_deletion"):
+                onEndingAnswer.value?()
+                return .init(status: 204, json: "")
             default:
                 return .init(status: 404, json: "{}")
             }
@@ -91,10 +107,14 @@ final class HostedSessionGateAppTests {
             sessions: accountStore, leases: localStore, revocationMarkers: markers)
         let runtime = FakeAppRuntime(hostedAccount: account)
         // The real subscription service client, over a stand-in account host.
-        let billing = billing
+        let billing = billing, billingRefuses = billingRefuses
         runtime.realSubscriptionService = HostedSubscriptionClient(
-            sessions: accountStore,
+            sessions: account.openSession,
             session: StubURLProtocol.session(host: billing, scope: scope) { request, _ in
+                if billingRefuses.value, request.httpMethod == "GET" {
+                    onEndingAnswer.value?()
+                    return .init(status: 401, json: #"{"error":"Sign in to Leverage again."}"#)
+                }
                 let json = request.httpMethod == "POST"
                     ? #"{"subscription":{"status":"cancelled","plan":"plus","ends_on":"2027-02-15T00:00:00Z"}}"#
                     : #"{"subscription":{"status":"active","plan":"plus","renews_on":"2027-02-15T00:00:00Z"}}"#
@@ -272,19 +292,22 @@ final class HostedSessionGateAppTests {
         #expect(billingPosts() == 0)
     }
 
-    // Finding 3 of the third review of #301: Confirm has its client and
-    // bearer, and Sign out is waiting on the Keychain. The gate is closed
-    // before the Keychain is asked anything, so the request does not start.
-    @Test("a billing call started while Sign out waits on the Keychain sends nothing")
-    func billingStartedWhileSignOutWaitsOnTheKeychain() async throws {
-        let (model, _) = try await signedIn()
+    // Finding 3 of the third review of #301 and of the fourth, as a
+    // class: Confirm has its client and bearer, and the session is ending,
+    // by whichever way, with its first Keychain call stalled. The gate is
+    // closed before the Keychain is asked anything, so the request does
+    // not start.
+    @Test("a billing call started while the ending session waits on the Keychain sends nothing, whichever way the session ends",
+          arguments: ["Sign out", "401 from the device API", "workspace locked", "401 from the subscription service", "account deleted"])
+    func billingStartedWhileTheEndWaitsOnTheKeychain(way: String) async throws {
+        let (model, runtime) = try await signedIn()
         let screens = try #require(model.screens)
         let confirm = screens.subscriptionService.bound()
         let once = Locked(false)
         let outcome = Locked<String?>(nil)
-        accountStore.onAccess.value = { _ in
+        let stalled: @Sendable (String) -> Void = { _ in
             guard !once.update({ (seen: inout Bool) -> Bool in defer { seen = true }; return seen }) else { return }
-            // The Keychain call stalls here, on Sign out's thread, while
+            // The Keychain call stalls here, on the ending's thread, while
             // the request is started and finishes on another.
             let done = DispatchSemaphore(value: 0)
             Task.detached {
@@ -298,11 +321,87 @@ final class HostedSessionGateAppTests {
             }
             _ = done.wait(timeout: .now() + 10)
         }
-        await model.signOut()
+        // The first Keychain call, of either item, after what ends the
+        // session: the owner's Sign out, or the answer that ends it.
+        let accountStore = accountStore, localStore = localStore
+        let arm: @Sendable () -> Void = {
+            accountStore.onAccess.value = stalled
+            localStore.onAccess.value = stalled
+        }
+        // What the open screen started on its own is over: its reads of
+        // the subscription service and of the Keychain. So the answer
+        // that ends the session is of the call below, and the next
+        // Keychain call after it is the ending's.
+        let calls = Locked(0)
+        let counted: @Sendable (String) -> Void = { _ in calls.update { $0 += 1 } }
+        accountStore.onAccess.value = counted
+        localStore.onAccess.value = counted
+        let scope = scope, billing = billing
+        let busy = { StubURLProtocol.requests(host: billing, scope: scope).count + calls.value }
+        var seen = -1
+        while seen != busy() {
+            seen = busy()
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        local.onRefusal.value = arm
+        onEndingAnswer.value = arm
+        switch way {
+        case "Sign out":
+            arm()
+            await model.signOut()
+        case "401 from the device API":
+            local.refuseSession.value = true
+            _ = try? await screens.owner.systemHealth()
+        case "workspace locked":
+            let add = AddCredentialModel(
+                api: screens.owner, onAdded: {}, timing: .quick, helper: runtime.helper,
+                locale: Locale(identifier: "en_US"), sessionIsCurrent: { screens.subscription.isCurrent })
+            add.pick(.openrouter)
+            add.name = "Team"
+            add.token = "made-up-token-for-gate-tests"
+            local.lockAdds.value = true
+            await add.addToken()
+        case "401 from the subscription service":
+            billingRefuses.value = true
+            await screens.subscription.refresh()
+        default:
+            // The account service answers the deletion; the Keychain is
+            // asked only after it.
+            try? await model.deleteHostedAccount(password: "made-up-password")
+        }
+        local.onRefusal.value = nil
+        onEndingAnswer.value = nil
         accountStore.onAccess.value = nil
-        #expect(once.value, "Sign out reached the Keychain")
+        localStore.onAccess.value = nil
+        #expect(model.phase == .signIn, "the session ended")
+        #expect(once.value, "the ending reached the Keychain")
         #expect(outcome.value == "CancellationError")
         #expect(billingPosts() == 0)
+    }
+
+    // Finding 4 of the fourth review of #301: account B's hosted session is
+    // stored while account A's workspace and its Subscription page are
+    // open. Nothing of the open screen is sent with it.
+    @Test("a hosted session stored under the open workspace is never sent for it: not by a refresh, not by Confirm")
+    func storedSessionReplacedUnderTheOpenScreen() async throws {
+        let (model, runtime) = try await signedIn()
+        let screens = try #require(model.screens)
+        _ = await screens.subscription.refresh()
+        let before = StubURLProtocol.requests(host: billing, scope: scope).count
+        let kept = runtime.subscriptionStore.kept(account: Self.account)
+
+        let other = "made-up-other-hosted-session"
+        users.value[other] = Self.other
+        try accountStore.save(other)
+        #expect(await screens.subscription.refresh() == false)
+        let page = screens.subscriptionPage
+        page.askToCancel()
+        await page.confirmCancel()
+        #expect(StubURLProtocol.requests(host: billing, scope: scope).count == before, "nothing was sent to the subscription service")
+        #expect(billingPosts() == 0)
+        #expect(model.phase == .ready, "a stored session that is not this workspace's is not a sign-out of it")
+        #expect(runtime.subscriptionStore.kept(account: Self.account) == kept, "nothing was kept under the open account")
+        #expect(runtime.subscriptionStore.kept(account: Self.other) == nil)
     }
 
     // Finding 1 on #296, in the app: the local API is healthy and would
