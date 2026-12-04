@@ -18,17 +18,25 @@
 # It exits non-zero if any step fails.
 require_relative "../config/environment"
 
-USAGE = "Usage: bin/restore <dump file> [--replace | --stage-runtime]".freeze
+USAGE = "Usage: bin/restore <dump file> [--replace | --stage-runtime [--source-checkpoint FILE]]".freeze
 args = ARGV.dup
 replace = !args.delete("--replace").nil?
 stage_runtime = !args.delete("--stage-runtime").nil?
+if (index = args.index("--source-checkpoint"))
+  args.delete_at(index)
+  checkpoint = args.delete_at(index)
+  unless stage_runtime && checkpoint && !checkpoint.start_with?("-")
+    warn USAGE
+    exit 2
+  end
+end
 if args.size != 1 || args.first.start_with?("-") || (replace && stage_runtime)
   warn USAGE
   exit 2
 end
 
 begin
-  target = Leverage::Backup.restore(args.first, replace: replace, stage_runtime: stage_runtime)
+  target = Leverage::Backup.restore(args.first, replace: replace, stage_runtime: stage_runtime, source_checkpoint: checkpoint)
   puts "Restored #{target.database} from #{args.first}; the log passes the replay test."
 rescue Leverage::Backup::Failed => error
   warn "The restore did not finish: #{error.message}"

@@ -323,6 +323,9 @@ jobs:
       - name: Self-test of the bundle's compose file
         working-directory: .
         run: python3 -I scripts/test_app_compose.py
+      - name: Check installed beta cutover recovery
+        working-directory: .
+        run: python3 -I scripts/test_beta_runtime_cutover.py
       - name: Build the app bundle
         working-directory: .
         env:

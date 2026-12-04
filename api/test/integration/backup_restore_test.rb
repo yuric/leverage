@@ -456,6 +456,34 @@ class BackupRestoreTest < CommittingTestCase
     on_database(@scratch) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
   end
 
+  test "installed cutover verifies the archive and all frozen workspace watermarks before publishing" do
+    source = "#{@scratch}_source"
+    create_database_from_schema(source)
+    file, marks = on_database(source) do
+      walk = Walk.new(seed: 718).run
+      events = Event.where(workspace_id: walk.workspace_id)
+      [ File.join(@folder, B.run!(folder: @folder, keep: 14).file_name),
+        [ { "id" => walk.workspace_id, "count" => events.count, "last" => events.maximum(:seq) } ] ]
+    end
+    checkpoint = File.join(@folder, "state.json")
+    proof = { version: 1, phase: "fenced", sha256: Digest::SHA256.file(file).hexdigest, workspaces: marks }
+    [ [ { sha256: "0" * 64 }, /archive digest/ ],
+      [ { phase: "exported" }, /source fence/ ],
+      [ { workspaces: [] }, /watermarks/ ],
+      [ { workspaces: [ marks.first.merge("last" => marks.first["last"] - 1) ] }, /watermarks/ ] ].each do |change, message|
+      File.write(checkpoint, JSON.generate(proof.merge(change)))
+      _out, err, status = bin_restore(@scratch, file, "--stage-runtime", "--source-checkpoint", checkpoint)
+      refute status.success?
+      assert_match message, err
+      refute database_exists?(@scratch)
+      assert_equal [ source ], restoring_databases
+    end
+    File.write(checkpoint, JSON.generate(proof))
+    _out, err, status = bin_restore(@scratch, file, "--stage-runtime", "--source-checkpoint", checkpoint)
+    assert status.success?, err
+    on_database(@scratch) { assert_empty Leverage::Replay.diff(marks.first["id"]) }
+  end
+
   test "a long runtime destination is never visible while its dump is being staged" do
     walk = Walk.new(seed: 609).run
     file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)

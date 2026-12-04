@@ -1371,6 +1371,68 @@ Only the recovery project opens that restored database. The original
 beta project stays fenced. The [beta.6 data rehearsal](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
 used the released image's stock restore. Beta.6 predates the staging flag.
 
+## Preparing an installed beta workspace for a candidate runtime
+
+Use the source command on the owner's Mac for an explicit, same-schema
+candidate cutover. Quit Leverage and leave the beta's original Docker
+engine running. The project and its database must still exist. The
+standard installation uses the support folder and project shown below.
+Use the original values for an isolated installation.
+
+```bash
+support="$HOME/Library/Application Support/leverage"
+project=leverage-app
+cutover() {
+  python3 -I scripts/beta_runtime_cutover.py "$@" --support "$support" --project "$project"
+}
+cutover prepare
+```
+
+The command takes the installed app's lock, checks the local engine,
+Compose container ownership and database volume, stops and removes the
+writers, runs replay and audit, then streams a PostgreSQL custom-format
+dump. It compares each workspace's event count and last sequence before
+and after export. It holds the original server environment in the private
+`runtime-cutover` folder under Application Support and leaves a directory
+at `server/.env`. The beta's retained volume and missing password fence
+its ordinary startup. It also removes the database container so Docker
+cannot restart it. The original volume and backups stay on the Mac.
+
+If interrupted, run `prepare` again. A source that could still reopen
+requires a fresh dump. If Docker is unavailable, restart the original
+engine and retry. With only a dated backup, use a separate read-only
+staging copy and defer handoff. Inspect `runtime-cutover/state.json` for
+the phase, source identity, archive SHA-256 and per-workspace watermarks.
+Before handoff, `cutover cancel` restores the original environment.
+Reopen the installed beta to resume services on its original volume.
+
+On a destination with only PostgreSQL running, mount **only** copies of
+`source.dump` and the fenced `state.json` read-only. Keep
+`original.env` private on the Mac. Use the destination's own configuration,
+new data volume and independent backup folder. Supply its explicit unused
+database name as in the staging procedure above.
+
+```bash
+bin/restore /migration/source.dump --stage-runtime --source-checkpoint /migration/state.json
+```
+
+The candidate verifies the archive digest, exact migration set, replay,
+audit and all source watermarks before it publishes the database.
+Record the SHA-256 of that staged archive. Keep all target writers stopped
+until the Mac completes the handoff for the same digest.
+
+```bash
+cutover handoff --staged-sha256 "$staged_sha256"
+```
+
+Handoff rechecks the source fence, archive and original volume. It records
+that the target may accept writes before returning success. `cancel` then
+refuses to reopen the source, including after an interrupted target launch.
+If the candidate needs recovery after handoff, retain both volumes, freeze
+all target writers, export the latest target data and follow the reverse
+restore procedure above. A public launcher that imports this database,
+checks server identity and enables the target writers is still pending.
+
 ## Running the server without the app
 
 This is the developer's path, from the repository root. The API and the
