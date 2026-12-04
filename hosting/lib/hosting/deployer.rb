@@ -459,7 +459,13 @@ module Hosting
       @deps.log.call({ "event" => "deploy_cleanup_failed", "deploy_id" => @deploy["deploy_id"], "error" => e.class.name })
     end
 
+    # A web app's version is read again before signing: a deploy tried
+    # again after its switch comes straight here, and its version may have
+    # been published before publications were bound to their own update
+    # (publish_version), so the receipt never names a digest the version
+    # does not run.
     def step_receipt
+      check_version_image! unless @manifest["stack"] == "static_site"
       fields = {
         "grant_id" => @grant["grant_id"], "address" => @config.address(@app["name"]),
         "image_digest" => digest, "action_id" => @grant["action_id"], "task_id" => @grant["task_id"],
@@ -550,10 +556,27 @@ module Hosting
     # the mark has passed. The concurrency is reserved after the version is
     # recorded, on every run, so a retry that finds the version recorded
     # reserves it too.
+    #
+    # The version must run this deploy's image. Lambda publishes the
+    # function's unpublished code, which another deploy of the app can
+    # change at any moment, so the adapter binds the publication to its own
+    # update and raises PublishConflict when another came in between; and
+    # the version's resolved image is read back on every run, before
+    # anything calls it. Either way the deploy fails and nothing switches,
+    # so a receipt never names an image the app does not run.
     def publish_version
       record_version unless @deploy["version"]
+      check_version_image!
       @deps.functions.reserve_concurrency(function_name, RESERVED_CONCURRENCY)
     end
+
+    def check_version_image!
+      ran = @deps.functions.image_digest(function_name, @deploy["version"])
+      raise DeployFailure.new("function_failed", IMAGE_MISMATCH) unless ran == digest
+    end
+
+    PUBLISH_CONFLICT = "another deploy changed the function before its version was published".freeze
+    IMAGE_MISMATCH = "the published version runs another image".freeze
 
     def record_version
       @password ||= current_password if @manifest["database"]
@@ -571,7 +594,19 @@ module Hosting
         end
         raise DuplicateWorker
       end
-      version = @deps.functions.publish(function_configuration)
+      version = begin
+        @deps.functions.publish(function_configuration)
+      rescue PublishConflict
+        # No version was made, so the mark goes now: a Waive need not wait
+        # for it to pass.
+        begin
+          @deploy = @store.update_deploy(@deploy["deploy_id"], remove: [PUBLISHING, PUBLISHER],
+                                                               condition: { equals: { PUBLISHER => owner } })
+        rescue ConditionFailed
+          nil
+        end
+        raise DeployFailure.new("function_failed", PUBLISH_CONFLICT)
+      end
       begin
         @deploy = @store.update_deploy(@deploy["deploy_id"], set: { "version" => version }, remove: [PUBLISHING, PUBLISHER],
                                                              condition: { equals: { PUBLISHER => owner } })

@@ -199,8 +199,18 @@ module Fakes
     end
   end
 
+  # Lambda's app functions as the adapter sees them. A function's
+  # unpublished code and configuration ($LATEST, :config) carry a revision
+  # that every change moves on, and a version is a copy of $LATEST when it
+  # is published.
   class Functions
     attr_reader :functions, :async, :handlers
+    # during_publish: called once with the function's name, after a
+    # publication changed $LATEST and before its version is made, as
+    # another deploy's update landing in between (update_code).
+    # unbound: a publication copies whatever $LATEST is by then, as
+    # PublishVersion does when it is not bound to a revision.
+    attr_accessor :during_publish, :unbound
 
     def initialize(journal, clock)
       @journal = journal
@@ -210,20 +220,47 @@ module Fakes
       # name => callable(payload, qualifier, timeout) returning the payload
       # string, or raising Hosting::InvokeTimeout.
       @handlers = {}
+      @during_publish = nil
+      @unbound = false
     end
 
     def environment(name)
       @functions.dig(name, :config, :environment)
     end
 
+    # As the adapter: changes $LATEST to the configuration given, then
+    # publishes a version only while $LATEST is still that revision, and
+    # raises Hosting::PublishConflict, with no version made, when another
+    # change came in between.
     def publish(config)
       @journal << [:publish, config]
-      function = (@functions[config[:function_name]] ||= { versions: {}, next: 1 })
+      name = config[:function_name]
+      function = (@functions[name] ||= { versions: {}, next: 1, revision: 0 })
       function[:config] = Fakes.copy(config)
+      function[:revision] += 1
+      bound = function[:revision]
+      if (hook = during_publish)
+        self.during_publish = nil
+        hook.call(name)
+      end
+      raise Hosting::PublishConflict, "the function changed before its version was published" if !unbound && function[:revision] != bound
       version = function[:next].to_s
       function[:next] += 1
-      function[:versions][version] = Fakes.copy(config)
+      function[:versions][version] = Fakes.copy(function[:config])
       version
+    end
+
+    # Another deploy's code update of $LATEST.
+    def update_code(name, image_uri)
+      @journal << [:update_code, name, image_uri]
+      function = @functions.fetch(name)
+      function[:config] = Fakes.copy(function[:config]).merge(image_uri: image_uri)
+      function[:revision] += 1
+    end
+
+    # The image digest a published version runs, as Lambda resolved it.
+    def image_digest(name, version)
+      @functions.dig(name, :versions, version, :image_uri)&.split("@sha256:", 2)&.last
     end
 
     def reserve_concurrency(name, count)

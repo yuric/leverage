@@ -24,6 +24,16 @@ module Hosting
       # with the whole VpcConfig (the organization policy refuses a change
       # without it, HA-25), waits until it is updated, and publishes a
       # version beside the live one.
+      #
+      # Another deploy of the app may update the same function at any
+      # moment, and PublishVersion copies whatever the unpublished code is
+      # by then. So the version is bound to this call's own update: once
+      # the update has finished, the function is read and must still hold
+      # the code (CodeSha256) that update returned and the environment it
+      # set, and the version is published only from that code and the
+      # revision read (PublishVersion's CodeSha256 and RevisionId, which
+      # Lambda refuses with PreconditionFailed when either has moved on).
+      # Raises PublishConflict, with no version made, otherwise.
       def publish(config)
         name = config.fetch(:function_name)
         exists = environment(name) || function_exists?(name)
@@ -35,15 +45,29 @@ module Hosting
         if exists
           @client.update_function_configuration(settings)
           wait_updated(name)
-          @client.update_function_code(function_name: name, image_uri: config.fetch(:image_uri),
-                                       architectures: config.fetch(:architectures))
+          code = @client.update_function_code(function_name: name, image_uri: config.fetch(:image_uri),
+                                              architectures: config.fetch(:architectures)).code_sha_256
           wait_updated(name)
         else
-          @client.create_function(settings.merge(package_type: "Image", code: { image_uri: config.fetch(:image_uri) },
-                                                 architectures: config.fetch(:architectures)))
+          code = @client.create_function(settings.merge(package_type: "Image", code: { image_uri: config.fetch(:image_uri) },
+                                                        architectures: config.fetch(:architectures))).code_sha_256
           @client.wait_until(:function_active_v2, { function_name: name }, max_attempts: WAIT_ATTEMPTS, delay: WAIT_SECONDS)
         end
-        @client.publish_version(function_name: name, description: config.fetch(:description)).version
+        read = @client.get_function_configuration(function_name: name)
+        unless read.code_sha_256 == code && read.environment&.variables.to_h == config.fetch(:environment)
+          raise PublishConflict, "the function changed before its version was published"
+        end
+        @client.publish_version(function_name: name, description: config.fetch(:description),
+                                code_sha_256: code, revision_id: read.revision_id).version
+      rescue ::Aws::Lambda::Errors::PreconditionFailedException => e
+        raise PublishConflict, e.class.name
+      end
+
+      # The image digest a published version runs, as Lambda resolved it
+      # (Code.ResolvedImageUri, the repository@sha256:digest it pulled).
+      def image_digest(name, version)
+        uri = @client.get_function(function_name: name, qualifier: version).code&.resolved_image_uri
+        uri&.split("@sha256:", 2)&.last
       end
 
       # The function's versions whose description is the one given: a

@@ -310,6 +310,35 @@ class LifecycleTest < Minitest::Test
     assert_equal "succeeded", @w.store.deploy(started["deploy_id"])["state"]
   end
 
+  # The same retry, of a deploy switched onto a version that runs another
+  # image (an older worker's, before publications were bound to their
+  # update): the version's image is read again before the receipt, so no
+  # receipt names a digest the app does not run.
+  def test_a_switched_deploy_whose_version_runs_another_image_signs_no_receipt
+    _, started = started_deploy
+    timeout = Class.new(Exception) # rubocop:disable Lint/InheritException
+    signer = @w.signer
+    original = signer.method(:sign)
+    signer.define_singleton_method(:sign) { |*| raise timeout, "made-up worker timeout" }
+    assert_raises(timeout) { Hosting::Deployer.new(@w.deps).run(started["deploy_id"]) }
+    deploy = @w.store.deploy(started["deploy_id"])
+    assert_equal [true, "running"], deploy.values_at("switched", "state")
+    name = Hosting::Deployer.function_name(started["app"]["app_id"])
+    version = @w.functions.functions.fetch(name)[:versions].fetch(deploy["version"])
+    version[:image_uri] = "#{@w.registry.repository_uri(started["app"]["app_id"])}@sha256:#{World::OTHER_DIGEST}"
+    signed = []
+    signer.define_singleton_method(:sign) do |*args|
+      signed << args
+      original.call(*args)
+    end
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    assert_empty signed, "no receipt was signed"
+    deploy = @w.store.deploy(started["deploy_id"])
+    assert_equal ["failed", "function_failed", Hosting::Deployer::IMAGE_MISMATCH],
+                 [deploy["state"], deploy.dig("failure", "code"), deploy.dig("failure", "message")]
+    assert_nil deploy["receipt"]
+  end
+
   # No step runs longer than the deploy worker's timeout, so a deploy whose
   # step began longer ago than that and a margin has no worker: its own
   # account's read reports it failed, and a late worker does nothing.
