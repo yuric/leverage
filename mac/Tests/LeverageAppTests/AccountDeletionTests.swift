@@ -145,6 +145,26 @@ final class AccountDeletionTests {
         #expect(await ShellFixtures.eventually { self.localStore.token.value == nil })
     }
 
+    // Finding 5 of the eighth review of #301: the session ends before the
+    // confirmation comes, and the owner is still at Sign in when it does.
+    @Test("a deletion confirmed after the session ended, with the owner still at Sign in, says there that the account is deleted")
+    func confirmedAtSignIn() async throws {
+        let hold = DispatchSemaphore(value: 0)
+        let app = await signedIn(deletion: StubURLProtocol.Answer(status: 204, json: "").held(until: hold), then: [
+            .init(status: 204, json: ""),
+        ])
+        let deletion = Task { try await app.deleteHostedAccount(password: ShellFixtures.madeUpPassword) }
+        #expect(await ShellFixtures.eventually { self.accountRequests.contains { $0.url?.path == "/account_deletion" } })
+        await app.signOut()
+        #expect(app.phase == .signIn)
+        #expect(app.signIn?.failure != .accountDeleted)
+
+        hold.signal()
+        try await deletion.value
+        #expect(app.phase == .signIn)
+        #expect(app.signIn?.failure == .accountDeleted)
+    }
+
     @Test("an ended sign-in locks the workspace as a refused check does, without saying the account is deleted")
     func sessionEnded() async throws {
         let app = await signedIn(deletion: .init(status: 401, json: #"{"error":"Sign in to Leverage again."}"#))

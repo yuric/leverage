@@ -1168,8 +1168,11 @@ file to its accounts, and follows them:
   the account id the opening captured and, record first, revokes every
   lease, hosted session and device session of that account that is
   open, in use or stored, also ones of a sign-in made while the
-  deletion was on its way, and nothing of another account; `AppModel`
-  ends a session opened since for the same account. The device
+  deletion was on its way. It asks each lease on its own whose it is
+  and never begins a general revocation, so a lease of another account
+  stored meanwhile is neither marked nor signed out. `AppModel` ends a
+  session opened since for the same account, and says the account is
+  deleted on the Sign in form when none has opened. The device
   sign-out, the hosted session's validation, exchange and revocation,
   and the helper's calls with the hosted session it was given at start
   are not bound to the gate; the helper is stopped when the session has
@@ -1199,7 +1202,10 @@ file to its accounts, and follows them:
   answer. A payment kept before the service named it carries none: then
   it is the plan, the amount and the currency (US dollars where an
   earlier build kept none), with dates that are equal or that the
-  service's move of one invoice's first failure explains. Notes follow
+  service's move of one invoice's first failure explains. An entry of
+  the `earlier` list matched that way to a payment the service names
+  is bound to that invoice from then on, so no other invoice matches
+  it or its notes. Notes follow
   that payment alone, and a failed payment is announced once: `keep`
   answers what the history holds of it (`PaymentNews`), from the
   account's entry in version 3 and the released builds' set-aside
@@ -1224,7 +1230,9 @@ file to its accounts, and follows them:
   values, and one function (`Contents.take`) decodes each part of the
   account being saved whole (its snapshot, its `earlier` list, each
   payment of it, its `undecided` payment) or keeps it as the value it
-  was written as. A part that is there and cannot be decoded is never
+  was written as. A snapshot whose status disagrees with what it holds
+  (a failed payment's details or notes under another status) counts as
+  not decodable. A part that is there and cannot be decoded is never
   taken for a missing one: the whole file is first copied aside
   unchanged, the part moves as written to the account's list under
   `unreadable`, which every later write carries, and its readable notes

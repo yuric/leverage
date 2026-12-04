@@ -681,9 +681,16 @@ final class AppModel {
         // it is. The deleted account's access is revoked all the same
         // (`HostedAccountAccess.deleteAccount`), and finished here.
         guard activeSessionGeneration == generation else {
-            if let current = activeSessionGeneration, let deleted, hostedLease?.accountID == deleted {
-                hostedRecovery?.cancel()
-                sessionEnded(generation: current)
+            if let current = activeSessionGeneration {
+                if let deleted, hostedLease?.accountID == deleted {
+                    hostedRecovery?.cancel()
+                    sessionEnded(generation: current)
+                    signIn?.showAccountDeleted()
+                }
+            } else {
+                // The workspace locked before the confirmation came and no
+                // session has opened since: the owner is at Sign in, and
+                // is told there that the account is deleted (FR-086).
                 signIn?.showAccountDeleted()
             }
             _ = try? await account.finishRevocation { try await self.revokeLocal($0, at: url) }

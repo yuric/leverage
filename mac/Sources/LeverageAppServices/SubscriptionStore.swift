@@ -316,10 +316,21 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
         }
     }
 
+    /// An account's snapshot as the file keeps it, when it is one this
+    /// store could have written: it decodes, and what it holds agrees with
+    /// its status. A failed payment's details and the owner's notes are
+    /// written only with the status of a failed payment, so an entry that
+    /// holds either under another status is not one whose status can be
+    /// believed: it is not readable, and is kept as written like any part
+    /// that cannot be decoded, never replaced by what its status says.
     private static func snapshot(_ entry: Any?) -> SubscriptionSnapshot? {
         guard let entry, JSONSerialization.isValidJSONObject(entry),
-              let data = try? JSONSerialization.data(withJSONObject: entry) else { return nil }
-        return try? JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: data)
+              let data = try? JSONSerialization.data(withJSONObject: entry),
+              let snapshot = try? JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: data) else { return nil }
+        if snapshot.paymentDue == nil {
+            guard snapshot.localNotes.isEmpty, (entry as? [String: Any])?["payment_due"] == nil else { return nil }
+        }
+        return snapshot
     }
 
     private static func object(_ snapshot: SubscriptionSnapshot) -> Any? {
@@ -385,7 +396,10 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
                 }
                 if !parts.isEmpty { contents.kept[key] = parts }
             }
-            let kept = SubscriptionKept.keeping(incoming, over: held.snapshot, earlier: &held.earlier, question: held.question)
+            // A question that was there and cannot be read is a question
+            // of the failed payment held, and goes where that payment goes.
+            let outgoing = held.question ?? (held.questionUnread ? held.snapshot?.paymentDue : nil)
+            let kept = SubscriptionKept.keeping(incoming, over: held.snapshot, earlier: &held.earlier, question: outgoing)
             // The question this payment is kept with: its own, the one it
             // took to the history and brings back, or one that was there
             // and cannot be read.
