@@ -45,7 +45,8 @@ module Leverage
 
       recorded = claim ? value(payload, "credential_id") : task.credential_id
       credential_id = seat.credential_id && (recorded || SeatRuns.run_credential_id(seat))
-      ensure_run(ctx, task: task, seat: seat, credential_id: credential_id, key: key_for(seat, event.id))
+      ensure_run(ctx, task: task, seat: seat, credential_id: credential_id, key: key_for(seat, event.id),
+        grant_id: event.id)
     end
 
     # SeatRuns.issue_token: a start that continues a task the seat holds
@@ -64,8 +65,11 @@ module Leverage
 
     # The seat's run on the task under key, made if there is none:
     #
-    # - a run of the seat with that key is the answer (a retried claim,
-    #   lease or start);
+    # - the seat's latest run under that key is the answer (a retried
+    #   claim, lease or start), unless a lease is granted (grant_id) after
+    #   a later run of the task: the same run of the seat claiming the task
+    #   again after another run starts a new run, keyed
+    #   "<key>/lease:<grant_id>";
     # - else the task's latest run, when it is the seat's, on the same
     #   credential, with no entry, no provider thread id and no
     #   interruption, takes the new key (FR-199: a duplicate start);
@@ -73,10 +77,12 @@ module Leverage
     #   starts, numbered after the task's last.
     #
     # Returns the TaskRun.
-    def ensure_run(ctx, task:, seat:, credential_id:, key:)
+    def ensure_run(ctx, task:, seat:, credential_id:, key:, grant_id: nil)
       runs = TaskRun.where(workspace_id: task.workspace_id, task_id: task.id)
-      found = runs.find_by(seat_id: seat.id, run_key: key)
-      return found if found
+      found = under_key(runs, seat, key)
+      return found if found && !(grant_id && runs.where("position > ?", found.position).exists?)
+
+      key = "#{key}/lease:#{grant_id}" if found
 
       latest = runs.order(:position).last
       if latest && retried_start?(latest, seat, credential_id)
@@ -178,7 +184,7 @@ module Leverage
     # seat's current one, oldest first.
     def previous_for(task, seat, audience)
       key = current_key(task, seat)
-      current = key && TaskRun.find_by(workspace_id: task.workspace_id, task_id: task.id, seat_id: seat.id, run_key: key)
+      current = key && under_key(TaskRun.where(workspace_id: task.workspace_id, task_id: task.id), seat, key)
       for_task(task, audience).reject { |run| run.fetch("id") == current&.id }
     end
 
@@ -223,6 +229,14 @@ module Leverage
       "lease:#{lease_event_id}"
     end
 
+    # The seat's latest run of runs under key, or under a key it derived
+    # for a later lease of the same run (ensure_run).
+    def under_key(runs, seat, key)
+      runs.where(seat_id: seat.id)
+        .where("run_key = ? OR run_key LIKE ?", key, "#{TaskRun.sanitize_sql_like(key)}/%")
+        .order(:position).last
+    end
+
     def retried_start?(run, seat, credential_id)
       run.seat_id == seat.id && run.credential_id == credential_id && run.interruption.nil? &&
         run.provider_thread_id.nil? && !TaskRunEntry.where(task_run_id: run.id).exists?
@@ -259,6 +273,6 @@ module Leverage
 
     def time(value) = value&.utc&.iso8601(6)
 
-    private_class_method :key_for, :retried_start?, :interrupted, :entry_row, :entry_shape, :value, :time
+    private_class_method :key_for, :under_key, :retried_start?, :interrupted, :entry_row, :entry_shape, :value, :time
   end
 end

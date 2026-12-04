@@ -134,6 +134,26 @@ class RunTranscriptsTest < ActionDispatch::IntegrationTest
     assert_equal listed.map { |run| run.fetch("id") }, task_page(task).fetch("runs").pluck("id")
   end
 
+  test "a seat whose same run claims the task again after another seat starts a new run" do
+    first_login = add_account("Main login", "claude")
+    second_login = add_account("Second", "codex")
+    first_seat, first_token = connect_builder(first_login)
+    task = claim_task(first_token, first_login, "Claimed again")
+    complete("release_task", token: first_token, ids: id_path(task), body: { "reason" => "unable_to_continue" })
+    second_seat, second_token = connect_builder(second_login)
+    assert_equal task, complete("claim_next_task", token: second_token).dig("task", "id")
+    record(second_token, task, entries(%w[prompt]))
+    complete("release_task", token: second_token, ids: id_path(task), body: { "reason" => "unable_to_continue" })
+    assert_equal task, complete("claim_next_task", token: first_token).dig("task", "id")
+
+    listed = runs(first_token, task)
+    assert_equal [ 1, 2, 3 ], listed.pluck("position")
+    assert_equal [ first_seat, second_seat, first_seat ], listed.pluck("seat_id")
+    assert_equal [ 1, 2 ], briefing(first_token, task).fetch("previous_runs").pluck("position")
+    assert_equal 3, record(first_token, task, entries(%w[prompt])).fetch("position")
+    assert_equal listed.pluck("id"), task_page(task).fetch("runs").pluck("id")
+  end
+
   test "a retried claim and a retried start add no second run" do
     login = add_account("Main login", "claude")
     other = add_account("Other provider", "codex")
