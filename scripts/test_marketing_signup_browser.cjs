@@ -14,7 +14,7 @@ const availability = execFileSync('python3', ['-I', '-c',
   path.join(__dirname, 'mac_release_channel.py')]);
 
 async function preview(browser, host, state, width, height, scripts = true, fontSize) {
-  const context = await browser.newContext({viewport: {width, height}, javaScriptEnabled: scripts});
+  const context = await browser.newContext({viewport: {width, height}, javaScriptEnabled: scripts, reducedMotion: 'reduce'});
   let intakeSucceeds = false;
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -57,6 +57,7 @@ async function preview(browser, host, state, width, height, scripts = true, font
     const downloads = page.locator('[data-beta-download]:visible');
     assert.equal(await downloads.count(), state === 'approved' && scripts ? 2 : 0);
     const header = page.locator('.site-header');
+    assert.equal(await header.getByRole('link', {name: 'Age of Lever', exact: true}).count(), 1);
     const expectedFocus = state === 'approved' && scripts ? 3 : 2;
     const reached = new Set();
     for (let i = 0; i < 25 && reached.size < expectedFocus; i++) {
@@ -76,25 +77,29 @@ async function preview(browser, host, state, width, height, scripts = true, font
     assert.equal(reached.size, expectedFocus);
     const sticky = await header.evaluate(el => getComputedStyle(el).position === 'sticky');
     assert.ok(sticky, 'the header stays sticky at increased zoom and in landscape');
-    if (scripts) {
-      await page.locator('a[href="#handoffs"]').first().click();
-      await page.waitForFunction(() => {
-        const handoffs = document.querySelector('#handoffs');
-        const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop);
-        const margin = parseFloat(getComputedStyle(handoffs).scrollMarginTop);
-        return Math.abs(handoffs.getBoundingClientRect().top - padding - margin) < 3;
-      });
-      const target = await page.locator('#handoffs').boundingBox();
-      const pinned = await header.boundingBox();
-      assert.ok(target.y >= pinned.y + pinned.height, 'the anchor clears the rendered sticky header');
-    }
+    await page.locator('a[href="#handoffs"]').first().click();
+    await page.waitForURL(url => url.hash === '#handoffs');
+    const aligned = await page.locator('#handoffs').evaluate(el => {
+      const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop);
+      const margin = parseFloat(getComputedStyle(el).scrollMarginTop);
+      return Math.abs(el.getBoundingClientRect().top - padding - margin) < 3;
+    });
+    assert.ok(aligned, 'the browser honors the anchor offset');
+    const target = await page.locator('#handoffs').boundingBox();
+    const pinned = await header.boundingBox();
+    assert.ok(target.y >= pinned.y + pinned.height, 'the anchor clears the rendered sticky header');
     await page.locator('#handoffs').scrollIntoViewIfNeeded();
     const bounds = await header.boundingBox();
     assert.ok(Math.abs(bounds.y) < 1 && bounds.height < height / 2, 'the sticky header leaves the content visible');
+    const headerLinks = [];
     for (const link of await header.getByRole('link').all()) {
       const box = await link.boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= width + 1);
       assert.ok(box.y >= 0 && box.y + box.height <= bounds.height + 1);
+      assert.ok(headerLinks.every(previous => box.x + box.width <= previous.x + 1 ||
+        previous.x + previous.width <= box.x + 1 || box.y + box.height <= previous.y + 1 ||
+        previous.y + previous.height <= box.y + 1), 'header links do not overlap');
+      headerLinks.push(box);
     }
     if (state === 'offline' && scripts) {
       const form = page.locator('[data-beta-request]');
@@ -132,6 +137,12 @@ async function preview(browser, host, state, width, height, scripts = true, font
         }
       }
       await preview(browser, host, 'approved', 640, 360, true, 20);
+      for (const fontSize of [20, 24]) {
+        await preview(browser, host, 'approved', 320, 256, true, fontSize);
+        await preview(browser, host, 'withdrawn', 320, 256, true, fontSize);
+      }
+      await preview(browser, host, 'offline', 320, 256, true, 20);
+      await preview(browser, host, 'offline', 320, 256, false, 20);
       await preview(browser, host, 'offline', 620, 900);
       await preview(browser, host, 'offline', 375, 812, false);
     }
