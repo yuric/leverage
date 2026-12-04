@@ -4,12 +4,12 @@ set -euo pipefail
 umask 077
 
 mode=restart
-if [[ "${1:-}" == --migration ]]; then
-  mode=migration
+if [[ "${1:-}" == --migration || "${1:-}" == --core-loop ]]; then
+  mode=${1#--}
   shift
 fi
 if [[ "$#" != 6 ]]; then
-  printf 'Usage: %s [--migration] BASE_IMAGE PG_TAR PG_SHA256 API_TAR API_SHA256 API_REF\n' "$0" >&2
+  printf 'Usage: %s [--migration|--core-loop] BASE_IMAGE PG_TAR PG_SHA256 API_TAR API_SHA256 API_REF\n' "$0" >&2
   exit 2
 fi
 base_image=$1
@@ -46,6 +46,23 @@ check_archive "$api_archive" "$api_checksum"
 run_dir=$(mktemp -d /tmp/lv-workspace-vz.XXXXXX)
 export LIMA_HOME="$run_dir/lima"
 instance=workspace
+if [[ "$mode" == core-loop ]]; then
+  # Keep only Lima and the system tools on the runtime path, including Swift.
+  lima_executable=$(command -v limactl)
+  mkdir "$run_dir/bin" "$run_dir/swift-home" "$run_dir/tmp"
+  ln -s "$lima_executable" "$run_dir/bin/limactl"
+  export PATH="$run_dir/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  swift --version
+  for command in docker docker-compose dockerd; do
+    if command -v "$command"; then exit 1; fi
+  done
+  printf 'Host runtime PATH excludes Docker tools.\n'
+  if [[ -S /var/run/docker.sock || -S "$HOME/.docker/run/docker.sock" ]]; then
+    printf 'A host Docker socket is present.\n'
+  else
+    printf 'Neither of the two checked host Docker sockets is present.\n'
+  fi
+fi
 printf 'Private rehearsal directory: %s\n' "$run_dir"
 guest() { limactl shell "$instance" -- "$@"; }
 stop() {
@@ -72,8 +89,8 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if [[ "$mode" == migration ]]; then
-  script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
   source "$script_dir/workspace-migration.sh"
 fi
 
@@ -337,7 +354,7 @@ role=$(psql -c "
 ")
 test "$role" = 't|f|f'
 printf 'API and sweep sessions use leverage_api; event INSERT allowed, UPDATE and DELETE denied.\n'
-if [[ "$phase" != graceful ]]; then
+if [[ "$phase" != graceful || "${3:-}" == core-loop ]]; then
   ctr -n workspace run --rm --net-host --env-file "$state/backup.env" \
     "$api" verify-log bin/rails leverage:verify_log </dev/null
 fi
@@ -345,7 +362,14 @@ assert_units
 GUEST
 
 verify_services() {
-  guest sudo bash -s -- "$api_image" "$1" < "$run_dir/check-services.sh"
+  if [[ "$mode" == core-loop ]]; then
+    local result="$run_dir/$1-services.log"
+    guest sudo bash -s -- "$api_image" "$1" "$mode" < "$run_dir/check-services.sh" | tee "$result"
+    grep -E '^verify_log: workspace [^:]+: [0-9]+ events, replay ok, audit ok$' "$result" > "$run_dir/$1-audit"
+    if [[ "$1" != initial ]]; then cmp "$run_dir/initial-audit" "$run_dir/$1-audit"; fi
+  else
+    guest sudo bash -s -- "$api_image" "$1" "$mode" < "$run_dir/check-services.sh"
+  fi
 }
 
 if [[ "$mode" == migration ]]; then
@@ -353,8 +377,36 @@ if [[ "$mode" == migration ]]; then
   exit
 fi
 
+check_board() {
+  if [[ "$mode" == core-loop ]]; then
+    python3 -I "$script_dir/completed-task.py" "$run_dir" > "$run_dir/$1-task.json"
+    if [[ "$1" != initial ]]; then
+      cmp "$run_dir/initial-task.json" "$run_dir/$1-task.json"
+    fi
+    printf '%s boot: authenticated Done task and its history verified.\n' "$1"
+  else
+    python3 -I "$run_dir/journey.py" "$run_dir"
+  fi
+}
+
 start_services initial
-python3 -I "$run_dir/journey.py" "$run_dir"
+if [[ "$mode" == core-loop ]]; then
+  # The existing test creates the only owner and task in this fresh guest.
+  # Its helper uses a private home, memory token store and stand-in tools.
+  mac_dir="$script_dir/../../mac"
+  git -C "$mac_dir" rev-parse HEAD > "$run_dir/source-commit"
+  git -C "$mac_dir" status --short > "$run_dir/source-status"
+  cat "$run_dir/source-commit" "$run_dir/source-status"
+  isolated=(env -i PATH="$PATH" HOME="$run_dir/swift-home" CFFIXED_USER_HOME="$run_dir/swift-home"
+    TMPDIR="$run_dir/tmp" LANG=en_US.UTF-8 LEVERAGE_ONLY=e2e LEVERAGE_E2E=1
+    LEVERAGE_E2E_DIR="$run_dir/tests" LEVERAGE_API_URL="http://127.0.0.1:$port")
+  scratch=${LEVERAGE_E2E_SCRATCH:-"$run_dir/swift-build"}
+  "${isolated[@]}" swift --version
+  "${isolated[@]}" swift build --package-path "$mac_dir" --build-tests --scratch-path "$scratch"
+  "${isolated[@]}" swift test --package-path "$mac_dir" --skip-build --scratch-path "$scratch" \
+    --filter 'CoreLoopEndToEndTests/coreLoop'
+fi
+check_board initial
 verify_services initial
 dump=$(guest sudo find /var/lib/leverage-workspace-probe/dumps -maxdepth 1 -type f -name '*.dump')
 test -n "$dump"
@@ -373,19 +425,32 @@ restart_and_verify() {
     exit 1
   fi
   start_services "$1"
-  python3 -I "$run_dir/journey.py" "$run_dir"
+  if [[ "$mode" == core-loop && "$1" == forced ]]; then
+    guest sudo journalctl --boot --unit leverage-probe-db --no-pager |
+      grep -F 'automatic recovery in progress' > "$run_dir/forced-postgres-recovery.log"
+  fi
+  check_board "$1"
   verify_services "$1"
 }
 
 boot_id=$(guest cat /proc/sys/kernel/random/boot_id)
 test -n "$boot_id"
-stop
-restart_and_verify graceful
-boot_id=$(guest cat /proc/sys/kernel/random/boot_id)
-test -n "$boot_id"
-python3 -I "$run_dir/journey.py" "$run_dir" acknowledge
-limactl stop --force "$instance"
-restart_and_verify forced
+if [[ "$mode" == core-loop ]]; then
+  limactl stop --force "$instance"
+  restart_and_verify forced
+  boot_id=$(guest cat /proc/sys/kernel/random/boot_id)
+  test -n "$boot_id"
+  stop
+  restart_and_verify graceful
+else
+  stop
+  restart_and_verify graceful
+  boot_id=$(guest cat /proc/sys/kernel/random/boot_id)
+  test -n "$boot_id"
+  python3 -I "$run_dir/journey.py" "$run_dir" acknowledge
+  limactl stop --force "$instance"
+  restart_and_verify forced
+fi
 du -sk "$LIMA_HOME/$instance/disk"
 guest free -m
 stop

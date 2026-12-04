@@ -229,7 +229,10 @@ rule of a token provider, and every opencode reply file, is `invented`
   records the owner's decision that developers and CI may use Docker to
   prepare release artifacts. [#177](https://github.com/yuric/leverage/pull/177)
   rehearses Task board persistence, sweep and backup with development
-  sign-in. A manual rehearsal restored its exported dump in a fresh guest
+  sign-in. The [completed-task rehearsal](beta-setup/runtime-evaluation.md#stand-in-task-completed-in-a-fresh-guest-december-3-2026)
+  drove a stand-in task to Done and verified its history after graceful
+  and forced guest restarts. A manual rehearsal restored the dump from
+  #177 in a fresh guest
   and audited the original 16 events. The [same-schema migration rehearsal](../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)
   restored a synthetic workspace with two saved tasks and verified a third
   task written through the target API. Rollback reopened the original
