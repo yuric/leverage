@@ -10,16 +10,20 @@
   drops what one leaves, and a Waive or removal is not done while a
   database of its grant may still appear. A Waive drops only the login
   or database its own grant's deploy is recorded as making, also on a
-  reserved app (ADR 0035).
+  reserved app, and what it had to keep for another deploy goes at the
+  Waive that ends its last use. A Waive never takes the whole app while
+  a newer grant's deploy may use it (ADR 0035).
 - Hosted apps: a redeploy keeps the password of every version that
   serves or may be put back, also during a wrong-image repair and on a
   second delivery, and the size cap is decided from the database's size
   and the login's connection limit under the same lease, so a deploy no
-  longer reopens a database the cap closed and a failed record write
-  cannot leave an oversized database open.
+  longer reopens a database the cap closed, a failed record write
+  cannot leave an oversized database open, and a close that stopped
+  half way still ends the sessions left. A version whose environment
+  Lambda could not read is never taken for one without a credential.
 - Hosted apps: the router reads a route to an app's function again
   before every call, so a withdrawn route is never served from its
   cache, even when the rejected version could not be deleted.
 - Hosted apps: the hosting service's first deployment is this release
   or later and it is never rolled back below it; an app record of
-  another format is refused.
+  another format is refused, by the scheduled jobs too.

@@ -1160,7 +1160,9 @@ customer app, run on the disposable verification deployment
   `<login>` to `making_<login>_1` and then to `<login>` is refused. Also
   run `SELECT rolname, rolconnlimit FROM pg_roles WHERE rolname LIKE
   'app\_%'`, which the size cap reads: Pass: it returns the login with
-  5. Then
+  5, and `SELECT usename, count(*) FROM pg_stat_activity WHERE usename
+  LIKE 'app\_%' GROUP BY usename`, which it reads too: Pass: it returns
+  the login while a session of it is connected. Then
   send one fenced statement again with a `<token>` one lower than the
   last: Pass: it fails with `leverage_fenced` and changes nothing. Record
   which settings the login can override in its own session.
@@ -1437,7 +1439,10 @@ The code enforces what it can: every app record carries the store's
 format (`format`, 1), and an app record of any other format is refused
 wherever it is read and by the database lease's own condition
 (`Hosting::UnsupportedFormat`), so nothing is made, changed or dropped
-for it. The data stack creates the records table empty; the first
+for it. The scheduled jobs leave such a record out
+(`app_format_unsupported`) and the recount of web app places refuses
+it, so the figures function fails and admission stays closed until the
+record is dealt with. The data stack creates the records table empty; the first
 service deployment is made on that table.
 
 ## Rollback and teardown

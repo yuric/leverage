@@ -48,6 +48,21 @@ class AdaptersTest < Minitest::Test
     end
   end
 
+  # Third review of #299, finding 2: Lambda answers Environment.Error and
+  # no variables when it could not read (decrypt) a version's
+  # environment. That is not a version without a DATABASE_URL.
+  def test_an_environment_lambda_could_not_read_is_an_error_not_an_empty_one
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    functions = Hosting::AwsAdapters::Functions.new(client: client)
+    client.stub_responses(:get_function_configuration,
+                          { environment: { error: { error_code: "AccessDeniedException", message: "made-up decrypt failure" } } })
+    assert_raises(Hosting::EnvironmentUnreadable) { functions.environment("app-aaaaaaaaaaaa", qualifier: "3") }
+    client.stub_responses(:get_function_configuration, { environment: { variables: { "DATABASE_URL" => "made-up" } } })
+    assert_equal({ "DATABASE_URL" => "made-up" }, functions.environment("app-aaaaaaaaaaaa", qualifier: "3"))
+    client.stub_responses(:get_function_configuration, {})
+    assert_nil functions.environment("app-aaaaaaaaaaaa", qualifier: "3")
+  end
+
   # Review of #291, finding 6: the generation the web app places are
   # counted under is the control function's revision.
   def test_a_functions_revision_is_its_revision_id

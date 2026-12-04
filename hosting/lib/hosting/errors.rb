@@ -53,6 +53,12 @@ module Hosting
   # the route again (Router#call); a deploy never puts it back.
   class VersionNotFound < StandardError; end
 
+  # Lambda answered a function's or a version's configuration without
+  # its environment, with Environment.Error instead (it could not read
+  # it). Never taken for an environment without variables: whoever asked
+  # stops (DatabaseUse).
+  class EnvironmentUnreadable < StandardError; end
+
   # A deploy's switch that would have begun after the deploy's deadline
   # (Deployer::DEADLINE): nothing was written (Store#switch!).
   class PastDeadline < StandardError; end

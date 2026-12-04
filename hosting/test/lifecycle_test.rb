@@ -1116,9 +1116,12 @@ class LifecycleTest < Minitest::Test
     end
   end
 
-  # A Waive of a first deploy that never went live chooses to remove the
-  # whole app; a newer deploy that goes live before the removal's mark
-  # makes it choose again, and only the waived deploy's own goes.
+  # A Waive of a first deploy that never went live, the app's only
+  # grant, chooses to remove the whole app; a newer grant issued, whose
+  # deploy goes live, before the removal's mark makes it choose again,
+  # and only the waived deploy's own goes. (A newer grant already there
+  # when the Waive chooses keeps the app at once: third review of #299,
+  # finding 1, database_invariants_test.rb.)
   def test_a_waive_of_a_first_deploy_never_takes_a_deploy_that_went_live_meanwhile
     _, grant = @w.grant
     app_id = grant["app"]["app_id"]
@@ -1127,15 +1130,19 @@ class LifecycleTest < Minitest::Test
     _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
     Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
     assert_equal "reserved", @w.store.app(app_id)["state"]
-    later_grant, later = started_deploy(digest: World::OTHER_DIGEST)
+    @w.time += 1100
+    later_grant = later = nil
     store = @w.store
     world = @w
+    test = self
     original = store.method(:update_app)
     once = true
     store.define_singleton_method(:update_app) do |id, **options|
       if once && options.dig(:set, "state") == "removing"
         once = false
-        Hosting::Deployer.new(world.deps).run(later["deploy_id"]) # goes live between the choice and the mark
+        # Issued and live between the choice and the mark.
+        later_grant, later = test.started_deploy(digest: World::OTHER_DIGEST)
+        Hosting::Deployer.new(world.deps).run(later["deploy_id"])
       end
       original.call(id, **options)
     end

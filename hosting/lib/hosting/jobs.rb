@@ -85,6 +85,7 @@ module Hosting
       cluster = awake? ? AppDatabase.new(@deps.database, log: @deps.log) : nil
       sizes = cluster&.sizes
       limits = cluster&.limits
+      sessions = cluster&.session_counts
 
       @store.all_apps.each do |app|
         next unless %w[live reserved].include?(app["state"])
@@ -106,9 +107,9 @@ module Hosting
         set["image_size_bytes"] = image[:size_bytes] if image
         if sizes&.key?(app_id)
           set["database_size_bytes"] = sizes[app_id]
-          database_limit(app, sizes[app_id], limits[app_id])
+          database_limit(app, sizes[app_id], limits[app_id], sessions.fetch(app_id, 0))
         end
-        @store.update_app(app_id, set: set)
+        @store.update_app_figures(app_id, set)
       end
       reconcile_edge
       counted = reconcile_web_places
@@ -243,19 +244,21 @@ module Hosting
     # are all under the app's database lease (limit_under_lease), so no
     # deploy opens a database the cap closed meanwhile, nor records it
     # open. limit: the login's connection limit as the cluster holds it.
-    def database_limit(app, bytes, limit)
-      return if limit.nil? || settled?(app, bytes > AppDatabase::SIZE_LIMIT, limit)
+    def database_limit(app, bytes, limit, sessions)
+      return if limit.nil? || settled?(app, bytes > AppDatabase::SIZE_LIMIT, limit, sessions)
       limit_under_lease(app["app_id"], AppDatabase.new(@deps.database, log: @deps.log), close_only: false)
     end
 
     # Whether the cap needs nothing done: the record says the database
     # was closed, or opened, in full (database_full is written only after
-    # the statements), and the cluster still holds it so (the login's
-    # connection limit is 0 exactly while it is closed). A close or an
-    # open whose record was never written, or that stopped half way, is
-    # therefore carried out again, whatever the record says.
-    def settled?(app, full, limit)
-      (app["database_full"] == true) == full && limit.zero? == full
+    # the statements), and the cluster still holds it so: the login's
+    # connection limit is 0 exactly while it is closed, and a closed
+    # database's login holds no session. A close or an open whose record
+    # was never written, or that stopped half way (the limit set and the
+    # sessions not ended, whatever the record already said), is therefore
+    # carried out again.
+    def settled?(app, full, limit, sessions)
+      (app["database_full"] == true) == full && limit.zero? == full && !(full && sessions.positive?)
     end
 
     # The guard's part of the cap: only closing. Opening again waits for the
@@ -264,23 +267,25 @@ module Hosting
       over = database.sizes.select { |app_id, bytes| bytes > AppDatabase::SIZE_LIMIT && Ids::APP_ID.match?(app_id) }
       return if over.empty?
       limits = database.limits
+      sessions = database.session_counts
       over.each_key do |app_id|
         app = @store.app(app_id)
-        next unless app && limits[app_id] && !settled?(app, true, limits[app_id]) && !%w[removing removed].include?(app["state"])
+        next unless app && limits[app_id] && !%w[removing removed].include?(app["state"])
+        next if settled?(app, true, limits[app_id], sessions.fetch(app_id, 0))
         limit_under_lease(app_id, database, close_only: true)
       rescue UnsupportedFormat
         next
       end
     end
 
-    # Under the app's database lease, taken without waiting: the size and
-    # the login's connection limit read again, compared with database_full
-    # as the lease read it (settled?), and the database closed (or, unless
-    # close_only, opened) with every statement fenced, then the flag
-    # recorded while the lease is still this holder's. A lease another
-    # holds (a deploy's database step, a removal) leaves it for the next
-    # minute or hour: that holder closes or opens by the size too, and
-    # the next pass sees the size again.
+    # Under the app's database lease, taken without waiting: the size, the
+    # login's connection limit and its sessions read again, compared with
+    # database_full as the lease read it (settled?), and the database
+    # closed (or, unless close_only, opened) with every statement fenced,
+    # then the flag recorded while the lease is still this holder's. A
+    # lease another holds (a deploy's database step, a removal) leaves it
+    # for the next minute or hour: that holder closes or opens by the size
+    # too, and the next pass sees the size again.
     def limit_under_lease(app_id, database, close_only:)
       DatabaseLease.hold(@deps, app_id, "size #{app_id}", patience: 0) do |lease|
         app = lease.app
@@ -289,9 +294,9 @@ module Hosting
         limit = database.limit(app_id)
         next if bytes.nil? || limit.nil?
         full = bytes > AppDatabase::SIZE_LIMIT
-        next if settled?(app, full, limit) || (close_only && !full)
+        next if settled?(app, full, limit, full ? database.sessions(app_id) : 0) || (close_only && !full)
         full ? database.close!(app_id, lease: lease) : database.open!(app_id, lease: lease)
-        lease.record_full(full)
+        lease.record_full(full) unless app["database_full"] == full
       end
     rescue DatabaseLease::Held
       @deps.log.call({ "event" => "database_limit_deferred", "app_id" => app_id })

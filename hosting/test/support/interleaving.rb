@@ -37,7 +37,7 @@
 #   reaped:   after the minute guard has run, with no further deploy, no
 #             database a stopped making or drop left is on the cluster;
 #   capped:   after the guard, no database over the size cap lets its
-#             login connect;
+#             login connect or leaves it a session;
 #   serves:   at the end, every version that serves or would be put back
 #             (the live one, the one a Waive of the live deploy restores,
 #             the one a pending repair restores) opens the database with
@@ -215,6 +215,9 @@ class Interleaving
       if database.databases.key?(login) && database.sizes.fetch(login, 0) > Hosting::AppDatabase::SIZE_LIMIT &&
          database.roles.dig(login, :limit) != 0
         violation("capped", "the database of #{app["app_id"]} is over the cap and its login may connect")
+      end
+      if database.sizes.fetch(login, 0) > Hosting::AppDatabase::SIZE_LIMIT && database.open_sessions[login].positive?
+        violation("capped", "the database of #{app["app_id"]} is over the cap and a session of its login goes on")
       end
       serving(app).each do |version, role|
         url = @world.functions.environment(Hosting::Deployer.function_name(app["app_id"]), qualifier: version)&.fetch("DATABASE_URL", nil)

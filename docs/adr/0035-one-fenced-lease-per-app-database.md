@@ -1,8 +1,9 @@
 # 0035. One fenced lease per app database
 
-Status: Proposed
+Status: Accepted
 
-Written by Claude for the owner, after four rounds of fixes to who may
+Written by Claude for the owner, and accepted on the owner's behalf on
+2026-12-04, when the owner delegated accepting it. It was written after four rounds of fixes to who may
 make and drop a hosted app's database (#269, #285, #291, #295), each
 closing the findings of the review before it. It refines
 [ADR 0030](0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md),
@@ -28,7 +29,7 @@ already decided.
 
 ## Decision
 
-Each item below is an invariant of the design. Two reviews of this
+Each item below is an invariant of the design. Three reviews of this
 decision's first pull request (#299) found interleavings the earlier
 versions did not hold; each is closed by its item, and by a scenario of
 the harness under Consequences.
@@ -82,10 +83,18 @@ the harness under Consequences.
    one's maker), before the first statement that makes it. A deploy that
    finds one there records nothing for it. A deploy may make the login
    and stop before the database, and another make the database; each
-   keeps its own maker. A Waive drops only what its own grant made, and
-   decides each under the lease from what uses it (item 8): on an app
-   that is live, reserved or between a repair's two steps alike, it
-   drops its grant's unused database and keeps another grant's login.
+   keeps its own maker. A Waive drops only what its own grant made, or
+   what a grant whose own Waive is done made and that Waive had to
+   keep, and decides each under the lease from what uses it (item 8):
+   on an app that is live, reserved or between a repair's two steps
+   alike, it drops its grant's unused database and keeps the login of
+   a grant that is not waived. So what one Waive keeps for a consumer
+   goes at the Waive that ends its last consumer. A Waive takes the
+   whole of an app that never went live only when no other grant has a
+   part in it: none that is the app's newest, or that made or owns
+   something of it, unless that grant's own Waive is done. The mark of
+   that removal is written only while the app's newest grant is still
+   the one read.
 6. A Waive settles the database, and records its removal done, under
    the lease, after it has revoked the grant and failed the deploy, in a
    write that checks the lease is still its own. A worker of the waived
@@ -98,7 +107,10 @@ the harness under Consequences.
    after the limit changed is found by the next pass, which compares
    the limit with the size again. A deploy's `database` step does the
    same for an existing database and makes a new login open; dropping
-   the database clears the flag. The minute guard and the hourly
+   the database clears the flag. A database is closed only once its
+   login holds no session: a close that set the limit and stopped
+   before it ended the sessions is carried out again, whatever the flag
+   says. The minute guard and the hourly
    figures take the lease without waiting and try again later when it
    is held.
 8. One set of consumers decides both the password and a Waive's drop:
@@ -111,14 +123,21 @@ the harness under Consequences.
    from one; never from the function's unqualified configuration. A
    Waive keeps the database and login while one of them holds a
    `DATABASE_URL` or a newer grant that asks for a database is not
-   waived.
+   waived. A version whose environment Lambda could not read
+   (`Environment.Error`) is not one without a `DATABASE_URL`: the
+   deploy fails `database_failed` before it changes the login, and the
+   Waive stays running.
 9. The first deployment of the hosting service is this release or a
    later one, and no deployment is rolled back below it. The hosting
    service has never run on AWS, so there is no earlier release's
    record to read, and the code keeps no rule for one. Every app record
    carries the store's format; a record of any other format is refused
    wherever an app is read and by the lease's own condition, so an
-   earlier build's rows cannot be operated on by mistake. Between two
+   earlier build's rows cannot be operated on by mistake. The scheduled
+   jobs, which read every app at once, leave such a record out and
+   write only to records of this format; the account's apps and the
+   recount of web app places refuse it, so admission stays closed over
+   it. Between two
    releases at or after this one, the count of web app places belongs
    to the control function's published revision: a deployment or a
    rollback changes the revision, which closes admission until the
@@ -161,7 +180,8 @@ The records and marks this replaces are removed from the code.
   connection limit agrees with the size. The scenarios are a deploy
   with a deploy, a Waive (also on a reserved app and once a newer grant
   is issued), its own second delivery, a wrong-image repair, the size
-  cap and a removal of the whole app; a Waive with its redelivery; the
+  cap and a removal of the whole app; a newer deploy with the Waive of
+  the grant that made everything; a Waive with its redelivery; the
   figures with a database that grows again; and each of a first deploy,
   a redeploy then waived, a Waive, a removal and the cap stopped
   anywhere.
@@ -170,7 +190,8 @@ The records and marks this replaces are removed from the code.
   `postgres`, `CREATE DATABASE … ALLOW_CONNECTIONS false` without an
   owner, `ALTER DATABASE … RENAME TO` and `OWNER TO` in one block as
   the administrator (a member of `rds_superuser`, not a superuser),
-  `ALTER DATABASE … ALLOW_CONNECTIONS` and reading `rolconnlimit` all
+  `ALTER DATABASE … ALLOW_CONNECTIONS`, reading `rolconnlimit` and
+  counting the logins' sessions in `pg_stat_activity` all
   behave as on PostgreSQL; that a statement the Data API accepted has
   run or been given up within 120 seconds; and that the control
   function's revision changes on every stack update and rollback. Item

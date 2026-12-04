@@ -241,6 +241,19 @@ module Hosting
         .to_h { |(name, value)| [name.delete_prefix("app_"), Integer(value)] }
     end
 
+    # How many sessions the app's login holds now. A database closed at
+    # the size cap must have none: the connection limit stops new ones
+    # only (close!).
+    def sessions(app_id)
+      Integer(run("SELECT count(*) FROM pg_stat_activity WHERE usename = '#{self.class.login(app_id)}'").first&.first || 0)
+    end
+
+    # {app_id => sessions} for every app login that holds any.
+    def session_counts
+      run("SELECT usename, count(*) FROM pg_stat_activity WHERE usename LIKE 'app\\_%' GROUP BY usename")
+        .to_h { |(name, count)| [name.delete_prefix("app_"), Integer(count)] }
+    end
+
     # The apps with a database a stopped drop renamed, or one a holder
     # made and never published: what drop_leftovers! takes.
     def leftover_apps

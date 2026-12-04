@@ -187,8 +187,10 @@ class DatabaseInvariantsTest < Minitest::Test
     assert live_version_connects?(app_id), "version 1 opens its database"
   end
 
-  # The first deploy of an app publishes its version and its worker dies
-  # in the health check. The worker's second delivery reuses the version
+  # The first deploy of an app publishes its version and its worker ends
+  # in the health check with an exception that unwinds it, so its hold
+  # of the deploy is released (a worker Lambda ends at its timeout is
+  # the next test). The worker's second delivery reuses the version
   # already published, so it must keep that version's password: the
   # deploy succeeds and its version opens the database.
   def test_a_redelivered_deploy_keeps_the_password_of_the_version_it_published
@@ -206,6 +208,48 @@ class DatabaseInvariantsTest < Minitest::Test
 
     @w.time += 30
     assert_equal "succeeded", run_deploy(started["deploy_id"])["state"]
+    assert live_version_connects?(app_id)
+  end
+
+  # Third review, finding 6: the same, with the worker ended as Lambda
+  # ends one at its timeout, which runs no cleanup: its hold of the
+  # deploy (900 seconds) and its published version stay. A delivery while
+  # the hold lasts stops as a duplicate and sends the cluster nothing;
+  # one after it finds the deploy past its deadline and fails it before
+  # any step. Neither changes the login's password. A deploy of a new
+  # grant then keeps nothing of the dead one's and goes live.
+  def test_a_deploy_killed_after_publishing_is_never_run_again_and_changes_no_password
+    grant, started = started_deploy(World::DIGEST)
+    app_id = grant["app"]["app_id"]
+    name = Hosting::Deployer.function_name(app_id)
+    deploy_key = { "pk" => "DEPLOY##{started["deploy_id"]}", "sk" => "DEPLOY" }
+    functions = @w.functions
+    kv = @w.kv
+    left = nil
+    functions.handlers[name] = lambda do |payload, qualifier, _timeout|
+      next functions.healthy_app(payload, qualifier, name) if payload == Hosting::AppEvents::MIGRATE
+      left = kv.get(:records, deploy_key)
+      raise Died, "made-up hard timeout"
+    end
+    assert_raises(Died) { run_deploy(started["deploy_id"]) }
+    functions.handlers.delete(name)
+    kv.put(:records, left) # Lambda ended the process: nothing was released.
+    held = @w.store.deploy(started["deploy_id"])
+    assert_equal ["1", "running"], held.values_at("version", "state")
+    assert_equal @w.time + Hosting::Deployer::WORKER_SECONDS, Time.iso8601(held["worker_until"]), "the hold is still there"
+    verifier = @w.database.roles[login(app_id)][:verifier]
+
+    sent = @w.database.sent.length
+    @w.time += 30
+    assert_equal "running", run_deploy(started["deploy_id"])["state"], "a duplicate while the hold lasts"
+    @w.time += Hosting::Deployer::WORKER_SECONDS
+    stored = run_deploy(started["deploy_id"])
+    assert_equal %w[failed internal], [stored["state"], stored.dig("failure", "code")], "past its deadline"
+    assert_equal sent, @w.database.sent.length, "no redelivery sent the cluster a statement"
+    assert_equal verifier, @w.database.roles[login(app_id)][:verifier]
+    assert_equal "reserved", @w.store.app(app_id)["state"]
+
+    assert_equal "succeeded", @w.deploy!(digest: World::OTHER_DIGEST)["state"]
     assert live_version_connects?(app_id)
   end
 
@@ -288,6 +332,168 @@ class DatabaseInvariantsTest < Minitest::Test
     assert_equal "reserved", @w.store.app(app_id)["state"]
   end
 
+  # --- The third review ------------------------------------------------------
+
+  # Finding 1. A new app, never live. Grant A's deploy made the function,
+  # the login and the database and failed its health check. Grant B's
+  # deploy reuses them and has migrated; before it switches, A is waived.
+  # B is still to use the database, so the Waive takes A's deploy only:
+  # B goes live on the database it migrated.
+  def test_a_waive_between_a_newer_deploys_migration_and_its_switch_keeps_the_database
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    failing_versions(app_id, ["1"])
+    assert_equal "health_check_failed", run_deploy(a["deploy_id"]).dig("failure", "code")
+    @w.time += 1100
+    _, b = started_deploy(World::OTHER_DIGEST)
+    name = Hosting::Deployer.function_name(app_id)
+    functions = @w.functions
+    waived = nil
+    functions.handlers[name] = lambda do |payload, qualifier, _timeout|
+      if payload != Hosting::AppEvents::MIGRATE && waived.nil?
+        _, waived = waive(a_grant["grant_id"])
+        run_teardown
+      end
+      functions.healthy_app(payload, qualifier, name)
+    end
+    assert_equal "succeeded", run_deploy(b["deploy_id"])["state"]
+    assert_equal "deploy", waived.dig("removal", "scope")
+    assert_equal "live", @w.store.app(app_id)["state"]
+    assert live_version_connects?(app_id), "B's version opens the database it migrated"
+  end
+
+  # Finding 4, on an app that never went live. Grant A's deploy made only
+  # the login; grant B's made the database and failed its health check.
+  # A is waived while B may still use the login, then B: every grant of
+  # the app is waived, so nothing of it stays.
+  def test_two_waives_on_a_reserved_app_leave_no_login
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    @w.database.fail_on = "CREATE DATABASE"
+    assert_equal "failed", run_deploy(a["deploy_id"])["state"]
+    @w.database.fail_on = nil
+    @w.time += 1100
+    failing_versions(app_id, ["1"])
+    b = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "health_check_failed", b.dig("failure", "code")
+
+    _, body = waive(a_grant["grant_id"])
+    assert_equal "deploy", body.dig("removal", "scope")
+    @w.run_teardown_worker
+    assert_equal "done", @w.store.grant(a_grant["grant_id"])["removal"]
+    assert_includes @w.database.roles.keys, login(app_id), "B may still use the login"
+    waive(b["grant_id"])
+    @w.run_teardown_worker
+    refute_includes @w.database.databases.keys, login(app_id)
+    refute_includes @w.database.roles.keys, login(app_id), "the login A made goes with its last consumer"
+  end
+
+  # Finding 4, on a live app without a database. A redeploy of grant A
+  # made only the login; one of grant B made the database and failed its
+  # health check. A is waived, then B: B's Waive drops its database and
+  # the login the earlier Waive had to keep. The app stays live.
+  def test_two_waives_on_a_live_app_leave_no_login
+    app_id = @w.deploy!(manifest: NO_DATABASE)["app"]["app_id"]
+    a_grant, a = started_deploy(World::OTHER_DIGEST)
+    @w.database.fail_on = "CREATE DATABASE"
+    assert_equal "failed", run_deploy(a["deploy_id"])["state"]
+    @w.database.fail_on = nil
+    @w.time += 1100
+    failing_versions(app_id, ["2"])
+    b = @w.deploy!(digest: World::THIRD_DIGEST)
+    assert_equal "health_check_failed", b.dig("failure", "code")
+
+    waive(a_grant["grant_id"])
+    @w.run_teardown_worker
+    assert_equal "done", @w.store.grant(a_grant["grant_id"])["removal"]
+    assert_includes @w.database.roles.keys, login(app_id), "B may still use the login"
+    waive(b["grant_id"])
+    @w.run_teardown_worker
+    assert_equal "done", @w.store.grant(b["grant_id"])["removal"]
+    refute_includes @w.database.databases.keys, login(app_id)
+    refute_includes @w.database.roles.keys, login(app_id), "the login A made goes with its last consumer"
+    assert_equal %w[live 1], @w.store.app(app_id).values_at("state", "live_version")
+  end
+
+  # Finding 3. The figures open a database under the cap again and the
+  # record of that is never written, so it still says closed. The app
+  # connects, and the database grows over the cap again. The guard sets
+  # the connection limit to 0 and stops before it ends the sessions. Its
+  # next pass finds the limit 0 and the record saying closed, and must
+  # still end the session that goes on writing.
+  def test_a_close_that_stopped_before_ending_the_sessions_is_finished_by_the_next_pass
+    app_id = @w.deploy!["app"]["app_id"]
+    oversized!(app_id)
+    Hosting::Jobs.new(@w.deps).figures
+    oversized!(app_id, over: false)
+    kv = @w.kv
+    update = kv.method(:update)
+    kv.define_singleton_method(:update) do |table, key, **options|
+      raise "made-up write failure" if options[:set]&.key?("database_full")
+      update.call(table, key, **options)
+    end
+    Hosting::Jobs.new(@w.deps).figures
+    kv.define_singleton_method(:update, update)
+    assert_equal true, @w.store.app(app_id)["database_full"], "the opening was never recorded"
+    @w.database.session!(login(app_id))
+
+    oversized!(app_id)
+    @w.time += 200
+    @w.database.fail_on = "pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = "
+    Hosting::Jobs.new(@w.deps).database_guard
+    @w.database.fail_on = nil
+    assert_equal [0, 1], [@w.database.roles[login(app_id)][:limit], @w.database.open_sessions[login(app_id)]]
+
+    @w.time += 200
+    Hosting::Jobs.new(@w.deps).database_guard
+    assert_equal 0, @w.database.open_sessions[login(app_id)], "the session that was writing is ended"
+    @w.database.session!(login(app_id)) rescue nil # rubocop:disable Style/RescueModifier
+    assert_equal 0, @w.database.open_sessions[login(app_id)]
+  end
+
+  # Lambda cannot read a version's environment for a while (the
+  # adapter's EnvironmentUnreadable).
+  def unreadable_environments
+    functions = @w.functions
+    environment = functions.method(:environment)
+    functions.define_singleton_method(:environment) { |*, **| raise Hosting::EnvironmentUnreadable, "made-up decrypt failure" }
+    yield
+  ensure
+    functions.define_singleton_method(:environment, environment)
+  end
+
+  # Finding 2. The app is live on version 1 and its database. A redeploy
+  # runs while Lambda cannot read version 1's environment: it must not
+  # take that for a version without a credential and give the login a
+  # new password. It fails before it changes the login.
+  def test_a_redeploy_that_cannot_read_the_live_versions_environment_changes_no_password
+    app_id = @w.deploy!["app"]["app_id"]
+    verifier = @w.database.roles[login(app_id)][:verifier]
+    failed = unreadable_environments { @w.deploy!(digest: World::OTHER_DIGEST) }
+    assert_equal "database_failed", failed.dig("failure", "code")
+    assert_equal verifier, @w.database.roles[login(app_id)][:verifier]
+    assert live_version_connects?(app_id)
+  end
+
+  # Finding 2, a Waive: a database whose consumers cannot be read is not
+  # unused. The removal stays running and drops it only once it can
+  # read that nothing uses it.
+  def test_a_waive_that_cannot_read_a_versions_environment_drops_nothing
+    app_id = @w.deploy!(manifest: NO_DATABASE)["app"]["app_id"]
+    failing_versions(app_id, ["2"])
+    failed = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "health_check_failed", failed.dig("failure", "code")
+    waive(failed["grant_id"])
+    unreadable_environments { run_teardown }
+    assert_equal "running", @w.store.grant(failed["grant_id"])["removal"]
+    assert_includes @w.database.databases.keys, login(app_id)
+    @w.time += 1000
+    Hosting::Jobs.new(@w.deps).sweep
+    @w.run_teardown_worker
+    assert_equal "done", @w.store.grant(failed["grant_id"])["removal"]
+    refute_includes @w.database.databases.keys, login(app_id)
+  end
+
   # --- The store's format (findings 1, 2 and 7) ------------------------------
 
   # The first deploy of the hosting service is ADR 0035's code or later.
@@ -310,5 +516,34 @@ class DatabaseInvariantsTest < Minitest::Test
       assert_includes @w.database.databases.keys, login(app_id)
       assert @w.functions.function_exists?(Hosting::Deployer.function_name(app_id))
     end
+  end
+  # Third review, finding 5: the scheduled jobs read every app at once.
+  # After a rollback, an app a newer release made (another format) is one
+  # of them: the jobs neither invoke it nor write to it, the account's
+  # apps are refused as the app itself is, and the web app places are not
+  # recounted over it, so the figures fail and admission stays closed.
+  def test_the_scheduled_jobs_leave_an_app_of_another_format_alone
+    app_id = @w.deploy!["app"]["app_id"]
+    @w.kv.update(:records, app_key(app_id), set: { "format" => Hosting::Store::FORMAT + 1 })
+    row = @w.kv.get(:records, app_key(app_id))
+    jobs = Hosting::Jobs.new(@w.deps)
+    @w.functions.async.clear
+    @w.time += 3600
+    oversized!(app_id)
+
+    assert_equal 0, jobs.warm
+    assert_empty @w.functions.async
+    assert_raises(RuntimeError) { jobs.figures }
+    jobs.database_guard
+    jobs.sweep
+    assert_equal row, @w.kv.get(:records, app_key(app_id)), "nothing was written to the app"
+    assert_equal Hosting::AppDatabase::CONNECTION_LIMIT, @w.database.roles[login(app_id)][:limit]
+    assert_empty @w.functions.async
+    assert_raises(Hosting::UnsupportedFormat) { @w.store.apps_for_account(World::ACCOUNT) }
+    assert_includes @w.lines, { "event" => "app_format_unsupported", "app_id" => app_id }
+
+    @w.kv.update(:records, app_key(app_id), set: { "state" => "removing", "removal_started_at" => "2026-01-01T00:00:00Z" })
+    jobs.sweep
+    assert_empty @w.functions.async, "its removal is not started again"
   end
 end

@@ -799,7 +799,10 @@ making or drop left.
   or hour and logs `database_limit_deferred`.
 - Every app record carries the store's format (`format`, 1). A record
   of another format is refused wherever an app is read, and the lease's
-  own condition refuses it too. The hosting service's first deployment
+  own condition refuses it too. The scheduled jobs leave it out, log
+  `app_format_unsupported` and write only to records of this format;
+  the recount of web app places refuses it, so the figures fail and
+  admission stays closed over it. The hosting service's first deployment
   is this release or later, and it is never rolled back below it
   ([Provisioning](../../infra/hosted-apps/README.md#the-first-release-and-rollback)).
 - The cluster checks the token too. The first statement of every holder
@@ -842,8 +845,13 @@ making or drop left.
   `waived_database_kept` and reason `in_use`, while a version that
   serves or may be put back holds a `DATABASE_URL`, or a newer grant
   that asks for a database is not waived. Otherwise the grant's
-  database goes, and its login once no database is left that it owns.
-  The database goes with the app.
+  database goes, and its login once no database is left. What a Waive
+  kept that way stays recorded as its grant's, and goes at the later
+  Waive that finds nothing using it. A Waive of a deploy on an app that
+  never went live takes the whole app only when no other grant is the
+  app's newest or made or owns something of it, a grant whose own Waive
+  is done apart; a newer grant's deploy may already have migrated the
+  database. The database goes with the app.
 - A deploy changes the login's password only when no version that
   serves or may be put back holds a `DATABASE_URL`: the live version,
   the earlier versions a Waive or a wrong-image repair would restore,
@@ -851,13 +859,18 @@ making or drop left.
   version the deploy's own earlier delivery published. Otherwise it
   reuses the password read from one of them. The function's unqualified
   configuration is never read for it: a deploy without a database that
-  failed its health check leaves it without one.
+  failed its health check leaves it without one. When Lambda answers a
+  version's configuration with `Environment.Error` instead of its
+  variables, the deploy fails `database_failed` with the login
+  unchanged, and a Waive stays `running`.
 - Whether the database is closed at the size cap is decided from the
   cluster under the lease: the size and the login's connection limit
   are read, the limit is changed when the two disagree, and
   `database_full` is written after it. The flag alone never proves the
   limit, so a write that failed after the limit changed is put right by
-  the next minute's or hour's pass. A deploy does the same for a
+  the next minute's or hour's pass. A closed database's login holds no
+  session: a pass that finds the limit 0 and a session left ends the
+  sessions again. A deploy does the same for a
   database already there; one it makes is open, and dropping the
   database clears the flag.
 - A Waive records its removal `done` only under the lease, in the write

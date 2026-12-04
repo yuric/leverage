@@ -260,6 +260,45 @@ class DatabaseInterleavingTest < Minitest::Test
     assert_holds explore(method(:reserved_app_with_two_makers), first, second)
   end
 
+  # Third review of #299, finding 1: a new app, never live. Grant A's
+  # deploy made the function, the login and the database and failed its
+  # health check. Grant B's deploy, which reuses them, is paused anywhere
+  # while A is waived and the Waive's removal runs. The Waive takes A's
+  # deploy only: the app and the database B uses, or has yet to use,
+  # stay, and B goes live unless its pause took it past its deadline or
+  # the Waive took the lease from its database step.
+  def test_a_newer_deploy_paused_across_the_waive_of_the_grant_that_made_everything
+    setup = lambda do |world, il|
+      a_grant, a = started_deploy(world, World::DIGEST)
+      app_id = a_grant["app"]["app_id"]
+      failing_version(world, app_id, "1")
+      il.as(Actor.new(:deploy, a_grant["grant_id"])) { deploy_worker(world, a) }
+      raise "A did not fail" unless world.store.deploy(a["deploy_id"]).dig("failure", "code") == "health_check_failed"
+      world.time += 1100
+      b_grant, b = started_deploy(world, World::OTHER_DIGEST)
+      { a: a_grant, b: b_grant, b_deploy: b, app_id: app_id }
+    end
+    first = ->(world, c, _il) { [Actor.new(:deploy, c[:b]["grant_id"]), -> { deploy_worker(world, c[:b_deploy]) }] }
+    second = lambda do |world, c, il|
+      waive(world, c[:a]["grant_id"])
+      il.run_teardown_jobs
+    end
+    check = lambda do |world, c|
+      app = world.store.app(c[:app_id])
+      deploy = world.store.deploy(c[:b_deploy]["deploy_id"])
+      problems = []
+      problems << "kept: the Waive of A took the app (#{app["state"]})" if %w[removing removed].include?(app["state"])
+      problems << "kept: the database B uses is gone" unless world.database.databases.key?(Hosting::AppDatabase.login(c[:app_id]))
+      # B may fail for its deadline, or because the Waive's settling took
+      # the lease from its database step (deploy again); never otherwise.
+      unless deploy["state"] == "succeeded" || %w[internal database_failed].include?(deploy.dig("failure", "code"))
+        problems << "kept: B ended #{deploy["state"]} #{deploy.dig("failure", "code")}"
+      end
+      problems + credential_failure(world)
+    end
+    assert_holds explore(setup, first, second, check: check)
+  end
+
   # --- a deploy and its own second delivery -----------------------------------
 
   # A deploy worker paused anywhere while a second delivery of the same
@@ -507,6 +546,7 @@ class DatabaseInterleavingTest < Minitest::Test
     closing = lambda do |world, _il|
       app_id = world.deploy!["app"]["app_id"]
       world.metrics.database_state = :awake
+      world.database.session!(Hosting::AppDatabase.login(app_id))
       size!(world, app_id, true)
       { app_id: app_id }
     end
@@ -540,6 +580,8 @@ class DatabaseInterleavingTest < Minitest::Test
     # The figures are not run again: the database grows over the cap
     # first, and the guard must close it whatever was recorded.
     regrown = lambda do |world, c, il|
+      login = Hosting::AppDatabase.login(c[:app_id])
+      world.database.session!(login) unless world.database.roles[login][:limit].zero?
       size!(world, c[:app_id], true)
       guard(world, il)
       world.database.roles[Hosting::AppDatabase.login(c[:app_id])][:limit].zero? ? [] : ["capped: over the cap and open after the guard"]

@@ -42,6 +42,10 @@ module Hosting
     # The DATABASE_URL of each version that may serve and holds one, read
     # from the version itself. own: a version the caller published and
     # may still switch to (a deploy worker's second delivery).
+    # A version whose environment Lambda could not read raises
+    # (EnvironmentUnreadable): the caller stops before it changes the
+    # login's password or drops anything, since that version may hold the
+    # credential.
     def urls(deps, app, own: nil)
       name = Deployer.function_name(app["app_id"])
       (versions(deps.store, app) + [own]).compact.uniq.filter_map do |version|

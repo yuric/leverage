@@ -39,7 +39,8 @@ module Hosting
     # before the function is made), and so must the makers of the login
     # and the database (Store::MAKERS, each recorded under the lease before
     # it is made), so a login or database another grant's deploy began
-    # making after the read is never dropped with it.
+    # making after the read is never dropped with it; and the app's newest
+    # grant, so one issued after the read keeps the app.
     def start(app, as_read: nil)
       return app if app["state"] == "removed"
       if app["state"] == "removing"
@@ -52,7 +53,8 @@ module Hosting
       else
         condition = { not_in: { "state" => %w[removed removing] } }
         if as_read
-          condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"] }
+          condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"],
+                                 "latest_grant_id" => as_read["latest_grant_id"] }
           (Store::RESOURCE_GRANTS.values + Store::RESOURCE_CONFIRMED.values + Store::RESOURCE_ATTEMPTS.values +
            Store::MAKERS.values).each do |attribute|
             condition[:equals][attribute] = as_read[attribute]
@@ -245,13 +247,19 @@ module Hosting
     #
     # Nor does an app whose function another grant owns or claims
     # (Store.owner, Store.claim), or whose login or database another grant
-    # made (Store::MAKERS; Store#resources_of_other_grants?): a Waive takes only what its own
-    # grant made, so one of a grant that made nothing takes nothing of the
-    # app's. The whole app's mark is written only while those records are
-    # still as read (start).
+    # made (Store::MAKERS; Store#other_grants_with_resources): a Waive
+    # takes only what its own grant made, so one of a grant that made
+    # nothing takes nothing of the app's. Nor one that has a newer grant:
+    # its deploy may already have reused the function and the database
+    # this grant's deploy made, and migrated (ADR 0035, item 8). A grant
+    # whose own Waive is done counts for neither: it uses nothing more, so
+    # the Waive of the last grant of an app that never went live takes
+    # the whole app, with whatever the earlier Waives had to keep. The
+    # whole app's mark is written only while those records and the app's
+    # newest grant are still as read (start).
     def remove_deploy(app, grant)
       live_before = app[Store::LIVE_BEFORE] == true
-      kept = live_before || @store.resources_of_other_grants?(app, grant["grant_id"])
+      kept = live_before || others_use?(app, grant["grant_id"])
       return { scope: "app" } unless app["state"] == "live" || kept
       deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
       if deploy && deploy["deploy_id"] == app["live_deploy_id"]
@@ -267,6 +275,20 @@ module Hosting
       revoke!(grant, deploy)
       start_deploy_removal(@store.grant(grant["grant_id"]))
       { scope: "deploy", done: @store.grant(grant["grant_id"])["removal"] == "done", app: @store.app(app["app_id"]) }
+    end
+
+    # Whether a grant other than grant_id still has a part in the app:
+    # the app's newest grant, or one that owns, claims or made something
+    # of it, unless its own Waive is done.
+    def others_use?(app, grant_id)
+      others = [app["latest_grant_id"]].compact - [grant_id] + @store.other_grants_with_resources(app, grant_id)
+      others.uniq.any? { |other| !waived?(other) }
+    end
+
+    # A grant whose Waive has revoked it and finished its removal.
+    def waived?(grant_id)
+      grant = @store.grant(grant_id)
+      !grant.nil? && grant["revoked"] == true && grant["removal"] == "done"
     end
 
     def revoke!(grant, deploy)
@@ -362,7 +384,7 @@ module Hosting
         settle_database!(lease, grant_id)
         @store.finish_deploy_removal(grant_id, app["app_id"], lease.holder, lease.token)
       end
-    rescue DatabaseLease::Held, DatabaseLease::Lost, AppDatabase::Fenced, ConditionFailed => e
+    rescue DatabaseLease::Held, DatabaseLease::Lost, AppDatabase::Fenced, ConditionFailed, EnvironmentUnreadable => e
       raise RemovalUnfinished, e.message
     end
 
@@ -370,33 +392,37 @@ module Hosting
     # goes in every case. Then the database, and the login, each go only
     # when this grant's deploy worker made it (Store::DATABASE_MAKER,
     # Store::LOGIN_MAKER, each recorded under the lease by the worker
-    # that found it not there) and nothing uses or may come to use it
+    # that found it not there), or a grant whose own Waive is done and
+    # had to keep it, and nothing uses or may come to use it
     # (DatabaseUse.used?): no version that may serve, live, to be put
     # back or waiting for a repair to put it back, holds a DATABASE_URL,
-    # and no newer grant asks for a database. The app need not be live:
-    # on one that never went live, a database this grant made beside a
-    # login another grant made goes, and that login stays. The login goes
-    # only once no database is left that it owns. What another grant made
-    # is never dropped here.
+    # and no newer grant asks for a database. So what a Waive kept for a
+    # consumer goes at the Waive that ends its last consumer. The app
+    # need not be live: on one that never went live, a database this
+    # grant made beside a login another grant made goes, and that login
+    # stays while its grant is not waived. The login goes only once no
+    # database is left. What a grant not waived made is never dropped
+    # here.
     def settle_database!(lease, grant_id)
       app = lease.app
       app_id = app["app_id"]
       database = AppDatabase.new(@deps.database, log: @deps.log)
       database.drop_leftovers!(app_id, lease: lease)
-      made = Store::MAKERS.keys.select { |resource| app[Store::MAKERS.fetch(resource)] == grant_id }
+      made = Store::MAKERS.keys.to_h { |resource| [resource, app[Store::MAKERS.fetch(resource)]] }
+                          .select { |_resource, maker| maker && (maker == grant_id || waived?(maker)) }
       return if made.empty?
       if DatabaseUse.used?(@deps, app, grant_id)
         @deps.log.call({ "event" => "waived_database_kept", "grant_id" => grant_id, "app_id" => app_id, "reason" => "in_use" })
         return
       end
-      if made.include?(:database)
+      if made.key?(:database)
         database.drop_database!(app_id, lease: lease)
-        lease.clear_maker(:database, grant_id)
+        lease.clear_maker(:database, made.fetch(:database))
         @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app_id, "resource" => "database" })
       end
-      return unless made.include?(:login) && !database.database?(app_id)
+      return unless made.key?(:login) && !database.database?(app_id)
       database.drop_login!(app_id, lease: lease)
-      lease.clear_maker(:login, grant_id)
+      lease.clear_maker(:login, made.fetch(:login))
       @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app_id, "resource" => "login" })
     end
 

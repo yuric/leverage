@@ -357,7 +357,8 @@ module Fakes
     # sent: every statement as sent. fences: each login's fence. roles:
     # login => { inherit:, set: (the administrator's membership),
     # verifier:, limit: }. databases: name => owner.
-    attr_reader :statements, :sent, :roles, :databases, :sizes, :fences
+    # open_sessions: login => how many sessions it holds (session!).
+    attr_reader :statements, :sent, :roles, :databases, :sizes, :fences, :open_sessions
     attr_accessor :fail_on
 
     def initialize(journal)
@@ -368,6 +369,7 @@ module Fakes
       @databases = {}
       @sizes = {}
       @fences = {}
+      @open_sessions = Hash.new(0)
       @fail_on = nil
       # Databases that allow no connection (ALLOW_CONNECTIONS false).
       @sealed = Set.new
@@ -387,6 +389,14 @@ module Fakes
       return false unless connectable?(name) && role && role[:limit] != 0 && role[:verifier]
       salt, stored = role[:verifier].match(%r{\ASCRAM-SHA-256\$4096:([A-Za-z0-9+/=]+)\$([A-Za-z0-9+/=]+):}).captures
       Hosting::Scram.keys(password, salt.unpack1("m0"))[:stored_key] == stored.unpack1("m0")
+    end
+
+    # A session of the login that stays connected, as an app's pooled
+    # connection does, until the cluster ends it (pg_terminate_backend) or
+    # its database is dropped. Refused as a new connection would be.
+    def session!(login)
+      raise "connection refused" unless connectable?(login) && @roles.dig(login, :limit).to_i != 0
+      @open_sessions[login] += 1
     end
 
     # The same from a DATABASE_URL, as an app's version holds it.
@@ -449,6 +459,12 @@ module Fakes
         role ? [[role.fetch(:limit, -1)]] : []
       when /\ASELECT rolname, rolconnlimit FROM pg_roles /
         @roles.select { |login, _| login.start_with?("app_") }.map { |login, role| [login, role.fetch(:limit, -1)] }
+      when /pg_terminate_backend\(pid\) FROM pg_stat_activity WHERE (?:usename|datname) = '(\w+)'\z/
+        @open_sessions.delete(Regexp.last_match(1))
+        []
+      when /\ASELECT count\(\*\) FROM pg_stat_activity WHERE usename = '(\w+)'\z/ then [[@open_sessions.fetch(Regexp.last_match(1), 0)]]
+      when /\ASELECT usename, count\(\*\) FROM pg_stat_activity /
+        @open_sessions.select { |login, count| login.start_with?("app_") && count.positive? }.to_a
       when /\ACREATE ROLE (\w+) WITH .* CONNECTION LIMIT (\d+) PASSWORD '([^']+)'\z/
         login, limit, verifier = Regexp.last_match.captures
         raise "role \"#{login}\" already exists" if @roles.key?(login)
@@ -505,6 +521,7 @@ module Fakes
         @databases.delete(name)
         @sealed.delete(name)
         @sizes.delete(name)
+        @open_sessions.delete(name.delete_prefix("dropping_"))
         []
       when /\ADROP ROLE IF EXISTS (\w+)/
         login = Regexp.last_match(1)

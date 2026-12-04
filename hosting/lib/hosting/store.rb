@@ -166,9 +166,12 @@ module Hosting
       binding && app(binding["app_id"])
     end
 
+    # The account's apps. One of another format is refused, as when it
+    # is read alone (app): nothing is listed, counted or removed for the
+    # account over a record this release may not work on.
     def apps_for_account(account_id)
       @kv.query(:records, index: "by-account", key: { "gsi1pk" => "ACCOUNT##{account_id}" })
-         .select { |item| item["sk"] == "APP" }
+         .select { |item| item["sk"] == "APP" }.each { |app| Store.supported!(app) }
     end
 
     # The account's number of apps in the live state, counted on the
@@ -179,8 +182,24 @@ module Hosting
                           timeout: timeout)
     end
 
+    # Every app this release may work on (FORMAT), for the scheduled
+    # jobs. A record of another format (a newer release made it, and the
+    # service was rolled back) is left out and logged, so no job invokes,
+    # sweeps or writes to it, and the jobs still do the others' work.
     def all_apps
-      @kv.scan(:records).select { |item| item["sk"] == "APP" }
+      apps = @kv.scan(:records).select { |item| item["sk"] == "APP" }
+      supported, others = apps.partition { |app| app["format"] == FORMAT }
+      others.each { |app| @log.call({ "event" => "app_format_unsupported", "app_id" => app["app_id"] }) }
+      supported
+    end
+
+    # A scheduled job's write of what it computed for an app (the hourly
+    # figures), only while the record is there in this release's format.
+    # Returns nil when it is not.
+    def update_app_figures(app_id, set)
+      update_app(app_id, set: set, condition: { exists: true, equals: { "format" => FORMAT } })
+    rescue ConditionFailed
+      nil
     end
 
     # A new app (HA-18, HA-26): its place under the limit, its name, its
@@ -396,9 +415,14 @@ module Hosting
     end
 
     # A strongly consistent scan: the initialization and the recount must
-    # not miss an app written just before them.
+    # not miss an app written just before them. A web app of another
+    # format is refused (UnsupportedFormat): its place can be neither
+    # judged nor marked, so the count is not initialized or recounted over
+    # it, the figures fail, and admission stays closed while the count is
+    # another deployment's.
     def web_apps
       @kv.scan(:records, consistent: true).select { |item| item["sk"] == "APP" && item["stack"] == "web_app" }
+         .each { |app| Store.supported!(app) }
     end
 
     # The write of an app's mark, only while the app is as read. Each
@@ -408,7 +432,7 @@ module Hosting
     def mark_write(app, holds)
       { update: :records, key: app_key(app["app_id"]), set: { "web_place" => holds },
         condition: { equals: { "state" => app["state"], "latest_grant_id" => app["latest_grant_id"],
-                               "web_place" => app["web_place"] } } }
+                               "web_place" => app["web_place"], "format" => FORMAT } } }
     end
 
     # How long one initialization holds the count (the figures function's
@@ -684,16 +708,15 @@ module Hosting
       token.to_s.split("/", 2).first
     end
 
-    # Whether the app holds a function another grant owns or claims, or a
-    # login or database another grant made (LOGIN_MAKER, DATABASE_MAKER):
-    # its ownership is not this grant's alone.
-    def resources_of_other_grants?(app, grant_id)
-      function = RESOURCE_GRANTS.each_key.any? do |resource|
-        owner = Store.owner(app, resource)
+    # The other grants that own or claim the app's function, or made its
+    # login or database (LOGIN_MAKER, DATABASE_MAKER): while one of them
+    # is there, the app's resources are not grant_id's alone.
+    def other_grants_with_resources(app, grant_id)
+      function = RESOURCE_GRANTS.each_key.flat_map do |resource|
         claim, = Store.claim(app, resource)
-        (owner && owner != grant_id) || (claim && Store.attempt_grant(claim) != grant_id)
+        [Store.owner(app, resource), claim && Store.attempt_grant(claim)]
       end
-      function || MAKERS.values.any? { |attribute| app[attribute] && app[attribute] != grant_id }
+      (function + MAKERS.values.map { |attribute| app[attribute] }).compact.uniq - [grant_id]
     end
 
     # --- The database lease (DatabaseLease) ----------------------------------

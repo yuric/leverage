@@ -785,6 +785,10 @@ class FailureAlarmsTest(unittest.TestCase):
                                       "sealed database a stopped making left or one a stopped drop had renamed (ADR "
                                       "0035, jobs.rb, reap_database_leftovers); a failure of it logs "
                                       "database_close_failed, which is alarmed",
+        "app_format_unsupported": "not a failure of the job: a scheduled job left out an app record of a format "
+                                  "this release does not work on (a rollback below the release that made it; "
+                                  "store.rb, all_apps); the recount of web app places refuses such a record, "
+                                  "which logs web_places_reconcile_failed, which is alarmed",
         "database_lease_unreleased": "not a failure: the release of an app's database lease failed after its "
                                      "operation finished; the lease lapses on its own after DatabaseLease::SECONDS "
                                      "(ADR 0035, database_lease.rb)",

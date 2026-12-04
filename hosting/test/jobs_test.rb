@@ -101,17 +101,18 @@ class JobsTest < Minitest::Test
     @w.database.statements.clear
     @jobs.database_guard
     # Under the app's database lease (ADR 0035): its fence raised, the
-    # size and the login's connection limit read again, then the closing,
-    # fenced.
+    # size, the login's connection limit and its sessions read again, then
+    # the closing, fenced.
     closing = [
       "SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname = '#{login}'",
       "SELECT rolconnlimit FROM pg_roles WHERE rolname = '#{login}'",
+      "SELECT count(*) FROM pg_stat_activity WHERE usename = '#{login}'",
       "ALTER ROLE #{login} CONNECTION LIMIT 0",
       "PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{login}'",
       "ALTER DATABASE #{login} SET default_transaction_read_only = on",
       "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE #{login} FROM #{login}"
     ]
-    assert_equal closing, @w.database.statements[3, 6], "in this order: no new session, the open ones end, then the best effort"
+    assert_equal closing, @w.database.statements[4, 7], "in this order: no new session, the open ones end, then the best effort"
     refute @w.database.statements.any? { |sql| sql.include?("app_aaaaaaaaaaaa") && !sql.include?("pg_database_size") }
     assert @w.store.app(app_id)["database_full"]
 
@@ -163,7 +164,7 @@ class JobsTest < Minitest::Test
     refute @w.store.app(app_id)["database_full"]
     assert_equal ["GRANT CONNECT, CREATE, TEMPORARY ON DATABASE #{login} TO #{login}",
                   "ALTER DATABASE #{login} RESET default_transaction_read_only",
-                  "ALTER ROLE #{login} CONNECTION LIMIT 5"], @w.database.statements.drop(5)
+                  "ALTER ROLE #{login} CONNECTION LIMIT 5"], @w.database.statements.drop(6)
   end
 
   # One failing close never stops the guard from closing the next app.
