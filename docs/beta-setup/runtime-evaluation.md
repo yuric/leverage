@@ -85,6 +85,15 @@ to require Docker Desktop.
   Hosted apps. Two runtime paths means two independent update and
   support surfaces.
 
+On December 3, `xcrun vtool -show-build` reported an `LC_BUILD_VERSION`
+minimum macOS of 26.0 for both locally installed executables, PostgreSQL
+17.10 and Ruby 4.0.9. The public app targets macOS 14. `otool -L`
+reported absolute Homebrew paths for PostgreSQL and dependencies including
+gettext, zstd, lz4, OpenSSL, krb5 and ICU. Ruby also linked its Homebrew
+library by absolute path. These installed binaries cannot be copied into
+the supported app. A native candidate needs a relocatable build targeting
+the supported minimum, with its gems and library closure.
+
 ## App-managed Linux VM component
 
 - Lima 2.3.0, using Apple Virtualization.framework, booted an
@@ -369,3 +378,97 @@ background service operation after quit.
 | Owner/operator runbook: [Deployment](../DEPLOY.md) | Replace Compose status/logs and stop, manual backup, staged restore, catalog maintenance and replay/diagnostics with supported runtime controls. Exercise each replacement on the disposable release. |
 | Release/rehearsal scripts: `build_app.sh`, `check_release_bundle_access.sh`, `caio_release_check.py`, and the Mac release wrappers | Build work may still use Docker on CI. Rehearse the signed artifact with a Docker-free Mac and update its support checks for the new bundle, sole workspace and cleanup. |
 | Development/CI scripts: `e2e_*`, `smoke_app.sh`, `restore_drill.sh`, `speed_run.sh`, `eval_rule.sh`, `real_*`, `made_up_provider_check.py`, and `check_*`/`test_*` fixtures | Retain developer Compose when useful and label it development-only. Audit direct and indirect Docker calls in `mac/`, `scripts/` and the deployment runbook at prototype review. Exercise release-entry smoke, restore, MCP and diagnostics with Docker absent, without treating fixture commands as owner prerequisites. |
+
+## Signed hosted-workspace diagnostic, December 3, 2026
+
+A [private Developer ID package](../../scripts/runtime-prototype/signed/README.md)
+booted the pristine Ubuntu ARM64 base directly with Virtualization.framework
+on macOS 26.5.1 (25F80), M3 Ultra, 96 GiB. The native executable targets
+macOS 14 and carries the hardened runtime and virtualization entitlement.
+Both it and the read-only disk image passed strict signature verification.
+The unsigned test permit was supplied separately. The guest had no network
+interface or host folder mounts. System gzip and the signed package media
+were sufficient on the host at runtime. The development Mac had Docker
+Desktop installed. Docker prepared the API archive.
+
+The signed disk image was 576,931,480 bytes, SHA-256
+`f8064145f993f3627ecb20ef5c5d0e68ef33af1de25f2d484df6839f7fc81fff`.
+Its compressed base and workspace media occupied 583,552 KiB in the
+mounted app. The new writable guest disk occupied 3,685,704 KiB following
+the first run. One cold run from the read-only mount took 179.20 s from
+process start through guest shutdown with a hand-written fixture. A fresh
+run with the Mac ReleaseGate fixture took 207.33 s. Its first attempt
+failed because the ISO kept the host-only permissions on the permit. The
+fixed fixture makes its status readable by the guest API user inside the
+private ISO. Its SHA-256 was
+`07e66b53ac1356525a5ef32cd43bfdf84e9e540af65268adc7bfd6769d314f63`;
+an independent fresh run passed in 209.40 s. A failed run of an earlier build
+spent about 120 s before cloud-init's network phase on a guest that had
+only loopback. These are component measurements on the development Mac.
+Public sign-in to an interactive board and combined host/guest peak and
+idle costs remain unmeasured.
+
+Without a permit the stock hosted API refused startup before it created
+the workspace database. With the separately mounted fixture for the synthetic build,
+it served health (200), refused the local setup-state read (404), denied
+anonymous board access (401) and queried the database as `leverage_api`
+for an unissued owner session. The native host read the actual HTTP 200
+health response over virtio before the guest shut down.
+
+The API archive was built from `e99eff47` in hosted mode with a synthetic
+build UUID. Its transferred SHA-256 was
+`8c114c30b64366b0b68a1e9d71e7f37cf0cf6f3b7e88f9749ebb036aa37b5006`.
+It exercised neither the public manifest transport nor hosted account
+redemption. Notarization, public-app integration, clean physical Mac
+qualification, fresh hosted sign-in, persistence, and the approved live-app
+build and push remain release gates.
+
+The strengthened package built from `a3b47748` used a clean Git export of
+the API at `e99eff47`. Its signed DMG was 576,858,442 bytes, SHA-256
+`e174e584aab2a500a312edcbeb047cda4c919059e8cf2f775de0f1c25df0be4a`.
+The verified API archive was
+`b79e81728862eff9037dade4505f4b849d23f52e05f9b6dffdaefddaab1bb807`.
+The fresh Mac fixture ISO was
+`c6019269a95cb1cc5836134d699fe615012b480df3f3ce1f1296a35a16583fe1`.
+This run compared the same database before and after the permit,
+checked that the unprivileged serving role lacked four administrative
+attributes, and observed a fresh query after sending the unissued bearer.
+
+On that run the disk occupied 3,680,384 KiB after decompression and
+3,678,556 KiB before shutdown. The pristine base has a 3.5 GiB virtual
+size, and the pump writes its zero blocks. The allocation includes the
+expanded base. From process launch, the media and offline-install stages
+started at 160 s, database startup at 174 s, the denied case at 175 s,
+the allowed case at 176 s, and the role and virtio checks at 182 s.
+The entire process, including shutdown, took 196.51 s.
+
+An independent run of that image passed in 223.00 s. A later private
+app run exposed a startup race shared by the diagnostic. The Unix socket
+answered during PostgreSQL's temporary initialization server, which then
+shut down and refused the next query. The diagnostic now waits for the
+final server's loopback TCP listener before issuing SQL. The rebuilt
+private disk image from `c185a2e9` was 577,213,146 bytes, SHA-256
+`0ef6acc8323b93e1d0b2a5903cfc181f8b6fad340d44966d97cf8623824a972a`.
+
+Two fresh runs of that corrected image, including an independent rerun,
+reached the native HTTP 200 and all guest denial and serving-role checks.
+The built copy of `guest.sh` had SHA-256
+`02bf9b923b30b67efa8cf9cea286970a6f0c9dea03aa790d5898d4ca1fcea6ec`.
+Earlier packages could mistake the initialization server for the final
+server. The corrected package requires the TCP connection first.
+
+| Package and lifecycle | First media | Database | Absent permit | Allowed start | Role | Host probe | Allocated at unpack / before shutdown |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Previous, independent 223.00 s | 167 s | 199 s | 203 s | 204 s | 211 s | 212 s | 3,670,080 / 3,675,848 KiB |
+| Corrected, 226.90 s | 174 s | 201 s | 204 s | 205 s | 212 s | 213 s | 3,670,080 / 3,674,700 KiB |
+| Corrected, independent 209.51 s | 170 s | 185 s | 187 s | 188 s | 196 s | 196 s | 3,678,272 / 3,678,676 KiB |
+
+Times start at process launch. These are first-boot provisioning and
+shutdown timings. In the retained passing 207.33 s guest's system
+journal, `systemd-networkd-wait-online` started at guest uptime 1.323 s,
+timed out at 121.406 s and cloud-init's final stage began at 156.407 s.
+The guest had no NIC. Unpack time and the exact network wait in each
+later run were not recorded separately. The host's two allocation samples
+include the dense base. Their difference cannot measure growth from
+installed packages. The 196.51 s run allocated fewer blocks at shutdown
+than at unpack.
