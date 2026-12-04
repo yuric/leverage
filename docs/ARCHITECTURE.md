@@ -1029,9 +1029,13 @@ and `USER` for Claude.
   subscription's state and payment method summary as the Mac last learned
   them, outside the event log, FR-016, FR-023, kept per hosted account id
   and shown only to that signed-in account), `subscription-v1.json` (an
-  earlier build's `subscription.json`, set aside unchanged; its notes on a
-  failed payment go to the account that very payment is due for) and
-  `app.lock`. A provider's own sign-in lives in
+  earlier build's `subscription.json`, set aside unchanged when the app
+  opens and given only to the hosted account its stored lease named then;
+  with no lease it belongs to no one), `revoked-leases/` (one empty file
+  per local lease whose sign-out has begun, named by the SHA-256 of its
+  token, so it holds no secret; a lease with one is never reopened
+  offline, and the file goes when the device API acknowledges the
+  sign-out or a new sign-in replaces the lease) and `app.lock`. A provider's own sign-in lives in
   that folder or, for a provider with one sign-in for the Mac, where the
   tool keeps it. The bundled helper keeps API tokens in the Keychain as
   described in [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md).

@@ -38,6 +38,10 @@ final class SubscriptionModel {
     /// The state, the payment method summary of FR-016 and the next
     /// payment, as last read.
     private(set) var snapshot: SubscriptionSnapshot
+    /// Whether this Mac has heard from the subscription service for this
+    /// account: a snapshot kept on this Mac, or an answer. Until it has, the
+    /// subscription is unknown, and no plan feature is applied (FR-192).
+    private(set) var known: Bool
     /// How many answers of the service this model has taken, so the page
     /// reads the receipts again after each, also one that changed nothing.
     private(set) var answers = 0
@@ -88,7 +92,9 @@ final class SubscriptionModel {
         self.account = account
         self.sessionIsCurrent = sessionIsCurrent
         self.onSignedOut = onSignedOut
-        snapshot = account.map { store.load(account: $0) } ?? .none
+        let kept = account.flatMap { store.kept(account: $0) }
+        snapshot = kept ?? .none
+        known = kept != nil
     }
 
     /// Whether an answer may still be shown, kept, or open a page: the
@@ -108,9 +114,13 @@ final class SubscriptionModel {
 
     /// What the owner's plan lets the app do now (FR-192). It changes as soon
     /// as a read changes the subscription or the plan list (FR-197), so the
-    /// screens that show it lock and unlock without a restart.
+    /// screens that show it lock and unlock without a restart. A
+    /// subscription this Mac has not yet heard of from the service limits
+    /// nothing: it is unknown, not No subscription (question 58 in
+    /// docs/IMPLEMENTATION.md).
     var entitlements: PlanEntitlements {
-        PlanEntitlements.resolve(
+        guard known else { return .unlimited }
+        return PlanEntitlements.resolve(
             state: state, now: clock.now(), plans: planList, serviceAvailable: service.isAvailable)
     }
 
@@ -276,21 +286,27 @@ final class SubscriptionModel {
     func adopt(_ answer: SubscriptionSnapshot) async {
         guard isCurrent else { return }
         answers += 1
+        known = true
         let previousSnapshot = snapshot
         let previous = previousSnapshot.state
         let read = answer.state
         var updated = answer
         updated.localNotes = []
         var announced = false
-        if case .paymentDue(let due) = read, !Self.newFailure(due, after: previous) {
-            updated.localNotes = previousSnapshot.localNotes
-        } else if case .paymentDue(let due) = read, let account {
-            // An earlier build kept this very payment, for no account, with
-            // the owner's notes: they are this account's, and it was
-            // announced then.
-            let notes = store.legacyNotes(for: due, account: account)
-            updated.localNotes = notes
-            announced = !notes.isEmpty
+        if case .paymentDue(let due) = read {
+            // An earlier build, run while this workspace was linked to this
+            // account, kept this very payment with the owner's notes: they
+            // are this account's, and it was announced then. Notes added
+            // there during a rollback join the ones kept here, each once,
+            // by note id.
+            let earlier = account.map { store.legacyNotes(for: due, account: $0) } ?? []
+            if Self.newFailure(due, after: previous) {
+                updated.localNotes = earlier
+                announced = !earlier.isEmpty
+            } else {
+                let kept = Set(previousSnapshot.localNotes.map(\.id))
+                updated.localNotes = previousSnapshot.localNotes + earlier.filter { !kept.contains($0.id) }
+            }
         }
         snapshot = updated
         if updated != previousSnapshot {

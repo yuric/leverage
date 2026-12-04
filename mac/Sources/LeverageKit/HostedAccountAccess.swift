@@ -85,23 +85,34 @@ public final class HostedAccountAccess {
     private var generation = UUID()
     private var pendingTokens: Set<String> = []
     private var latestObservation: HostedWorkspaceLease?
+    /// The folder of revocation markers in the support folder: one empty
+    /// file per lease whose revocation has begun, named by the SHA-256 of
+    /// its local token, so it holds no secret. Nil keeps none.
+    private let markers: URL?
 
     public nonisolated convenience init(client: HostedSessionClient = .init(), sessions: any SessionStoring,
-                                       leases: any SessionStoring) {
+                                       leases: any SessionStoring, revocationMarkers: URL? = nil) {
         self.init(client: client, sessions: sessions, leases: leases, now: { Date() },
-                  elapsed: HostedLeaseClock.elapsed, boot: HostedLeaseClock.bootID)
+                  elapsed: HostedLeaseClock.elapsed, boot: HostedLeaseClock.bootID,
+                  revocationMarkers: revocationMarkers)
     }
 
     nonisolated init(client: HostedSessionClient, sessions: any SessionStoring, leases: any SessionStoring,
                      now: @escaping @Sendable () -> Date, elapsed: @escaping @Sendable () -> TimeInterval,
-                     boot: UUID = UUID()) {
+                     boot: UUID = UUID(), revocationMarkers: URL? = nil) {
         self.client = client
         self.sessions = sessions
         self.leases = leases
         self.now = now
         self.elapsed = elapsed
         self.boot = boot
+        self.markers = revocationMarkers
     }
+
+    /// The hosted account the stored lease was granted to: the account this
+    /// workspace is linked to on this Mac. Nil when there is no lease or it
+    /// cannot be read.
+    public func linkedAccount() -> UUID? { try? loadLease()?.accountID }
 
     private func loadLease() throws -> HostedWorkspaceLease? {
         guard let stored = try leases.load() else { return nil }
@@ -118,12 +129,49 @@ public final class HostedAccountAccess {
         try leases.save(String(decoding: JSONEncoder().encode(lease), as: UTF8.self))
     }
 
+    // MARK: revocation markers
+
+    // A sign-out marks the lease in the Keychain, and that write can fail
+    // as the Keychain can. So the revocation is also recorded outside it,
+    // in the support folder, before anything else that can fail: a lease
+    // with a marker is never reopened offline, by this instance or by the
+    // next launch's, until the device API acknowledges the sign-out or a
+    // new sign-in replaces the lease.
+
+    private func marker(_ token: String) -> URL? {
+        markers?.appendingPathComponent(SHA256Hasher.hex(Data(token.utf8)))
+    }
+
+    private func mark(_ token: String) {
+        guard let folder = markers, let file = marker(token) else { return }
+        try? FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard !FileManager.default.fileExists(atPath: file.path) else { return }
+        FileManager.default.createFile(atPath: file.path, contents: Data(), attributes: [.posixPermissions: 0o600])
+    }
+
+    private func isMarked(_ token: String) -> Bool {
+        marker(token).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+    }
+
+    private func unmark(_ token: String) {
+        guard let file = marker(token) else { return }
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    private func unmarkAll() {
+        guard let folder = markers,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+    }
+
     /// Account for elapsed time while the app is open, including while idle.
     /// Flush the latest sample before a clean quit.
     public func checkpoint(
         _ previous: HostedWorkspaceLease, flush: Bool = false
     ) throws -> (HostedWorkspaceLease, TimeInterval) {
         guard let lease = try loadLease(), lease.pendingRevocation != true, !pendingTokens.contains(lease.localToken),
+              !isMarked(lease.localToken),
               lease.accountID == previous.accountID, lease.localToken == previous.localToken else {
             throw HostedSessionError.onlineRequired
         }
@@ -180,12 +228,17 @@ public final class HostedAccountAccess {
 
     /// Keep an unusable record until loopback acknowledges the lock. A failed call
     /// is retried on the next launch or sign-in, including after the native bearer ended.
-    /// The active lease's token is queued from memory before any Keychain
-    /// read, so a read that fails still revokes it; the lease is then marked
-    /// from the stored record, or from the one in memory when it cannot be read.
+    /// The active lease's token is queued from memory, and its revocation
+    /// marker written, before any Keychain read, so a read or write that
+    /// fails still revokes it, also after a restart; the lease is then
+    /// marked from the stored record, or from the one in memory when it
+    /// cannot be read.
     public func beginRevocation() {
         generation = UUID()
-        if let active = latestObservation { pendingTokens.insert(active.localToken) }
+        if let active = latestObservation {
+            mark(active.localToken)
+            pendingTokens.insert(active.localToken)
+        }
         let stored: HostedWorkspaceLease?
         do {
             stored = try loadLease()
@@ -196,6 +249,7 @@ public final class HostedAccountAccess {
             return
         }
         guard var lease = stored else { return }
+        mark(lease.localToken)
         pendingTokens.insert(lease.localToken)
         guard lease.pendingRevocation != true else { return }
         lease.pendingRevocation = true
@@ -223,13 +277,14 @@ public final class HostedAccountAccess {
 
     public typealias Revoker = @MainActor (String) async throws -> Void
 
-    /// Revokes every queued token, and the stored one marked for revocation.
-    /// A token stays queued until the device API acknowledges it; a stored
-    /// record that cannot be read does not hold back the queued ones.
+    /// Revokes every queued token, and the stored one marked for revocation,
+    /// in the Keychain or by its marker. A token stays queued until the
+    /// device API acknowledges it; a stored record that cannot be read does
+    /// not hold back the queued ones.
     public func finishRevocation(using revoke: Revoker) async throws {
         var readFailure: (any Error)?
         do {
-            if let pending = try loadLease(), pending.pendingRevocation == true {
+            if let pending = try loadLease(), pending.pendingRevocation == true || isMarked(pending.localToken) {
                 pendingTokens.insert(pending.localToken)
             }
         } catch {
@@ -252,6 +307,7 @@ public final class HostedAccountAccess {
             try leases.clear()
             latestObservation = nil
         }
+        unmark(token)
         pendingTokens.remove(token)
     }
 
@@ -394,6 +450,8 @@ public final class HostedAccountAccess {
         lease.clock = anchor
         lease.remaining = remaining
         try save(lease)
+        // The new lease replaces any lease whose revocation was marked.
+        unmarkAll()
         latestObservation = lease
         return HostedWorkspaceAccess(lease: lease, offline: false)
     }

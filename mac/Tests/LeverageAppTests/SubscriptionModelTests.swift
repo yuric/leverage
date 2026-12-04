@@ -108,6 +108,26 @@ struct SubscriptionModelTests {
         #expect(notifier.posted.value.count == 1)
     }
 
+    @Test("a note added in the released build during a rollback shows after the upgrade, merged by note id")
+    func rollbackNoteMerged() async {
+        let service = FakeSubscriptionService()
+        service.answer(.paymentDue(Self.declined))
+        let notifier = FakeNotifier()
+        let kept = Self.noted(Self.declined)
+        let (model, store) = makeModel(service: service, store: FakeSubscriptionStore(stored: kept), notifier: notifier)
+        // The released build, run again, kept the same payment with the
+        // note this build kept and one the owner added there.
+        var released = kept
+        released.localNotes.append(InboxNote(
+            id: UUID(), inboxItemID: SubscriptionModel.itemID, text: "added after rollback",
+            createdAt: Self.day("2027-01-22")))
+        store.legacy.value = released
+        #expect(await model.refresh())
+        #expect(model.needsYouRow?.localNotes.map(\.text) == ["made-up note", "added after rollback"])
+        #expect(store.stored.value.localNotes == released.localNotes, "kept for this account")
+        #expect(notifier.posted.value.isEmpty, "the payment was known")
+    }
+
     static func noted(_ due: SubscriptionPaymentDue) -> SubscriptionSnapshot {
         var kept = SubscriptionSnapshot(.paymentDue(due))
         kept.localNotes = [InboxNote(

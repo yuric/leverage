@@ -3153,12 +3153,19 @@ skeleton's pull request description, as rule AR-004 asks.
     the Mac shows one only to that signed-in account, so it is hidden while
     signed out, after any sign-out, and from every other account, and
     comes back with the owner's payment notes when the same account signs
-    in. An earlier build's `subscription.json` is never written over: it is
-    moved aside unchanged to `subscription-v1.json`, nothing of it is
-    shown, and its notes on a failed payment go to the first account the
-    service reports that very payment due for (the whole payment record
-    must match, as it holds no invoice id). A build rolled back to finds no
-    `subscription.json` and reads the service again. Each billing action is
+    in. An earlier build's `subscription.json` is never written over: when
+    the app opens, before any sign-in, it is moved aside unchanged to
+    `subscription-v1.json` and recorded as belonging to the hosted account
+    the stored lease names, the account this workspace was linked to while
+    that build ran. Only that account is given it, its notes on a failed
+    payment merged with the ones kept since by note id; matching payment
+    fields are never taken as evidence of an owner, and with no lease the
+    file belongs to no one and nothing of it is shown. A build rolled back
+    to finds no `subscription.json` and reads the service again. A sign-out
+    is also recorded outside the Keychain, as a marker in the support
+    folder's `revoked-leases/` named by the SHA-256 of the local token, so
+    a lease whose Keychain mark could not be written is still never
+    reopened offline after a restart. Each billing action is
     bound to the session it starts in and sends nothing once that session
     ended; an answer that arrives after it ended is dropped; and a plan
     check that finds the session refused, or a session that ends before
@@ -3172,6 +3179,24 @@ skeleton's pull request description, as rule AR-004 asks.
     the hosted session by the subscription service ends the session on
     this Mac as a refusal by the account service does; the saved
     subscription is shown only to the hosted account it belongs to."
+
+<!-- markdownlint-disable-next-line MD029 -->
+58. **What plan features apply before the subscription service has
+    answered.** FR-192 says what applies once the subscription is known,
+    and that a public build that has not yet read the plans limits
+    nothing; it does not say what applies while the plans are known but
+    the subscription is not, as on the first launch after an upgrade with
+    no subscription kept for the account, offline. Before this change that
+    unknown subscription read as No subscription and locked Chat and
+    Analytics for a paying owner. Chosen on the owner's behalf, the path
+    that changes least and is reversible: a subscription this Mac has not
+    heard of from the service is unknown, and an unknown subscription
+    limits nothing, as a plan list never read does, until the service
+    answers; a count check whose read fails already limits nothing
+    (FR-193). The alternative: apply No subscription until the service
+    answers. No new copy; the account row still says "No subscription"
+    until then. Proposed PRD sentence, not added: "A public build that
+    has not yet read the subscription limits nothing until it has."
 
 ## Waiting for the owner
 

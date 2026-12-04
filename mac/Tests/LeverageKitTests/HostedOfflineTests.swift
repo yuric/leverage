@@ -22,11 +22,12 @@ struct HostedOfflineTests {
 
     private func access(_ host: String, now: Locked<Date>, elapsed: Locked<TimeInterval>,
                         responses: [StubURLProtocol.Answer] = [.failure(.notConnectedToInternet)],
-                        boot: UUID = UUID()) -> HostedAccountAccess {
+                        boot: UUID = UUID(), markers: URL? = nil) -> HostedAccountAccess {
         let session = StubURLProtocol.session(host: host, answers: responses)
         return HostedAccountAccess(
             client: .init(session: session, accountEndpoint: URL(string: "https://\(host)/session")!),
-            sessions: accountStore, leases: localStore, now: { now.value }, elapsed: { elapsed.value }, boot: boot)
+            sessions: accountStore, leases: localStore, now: { now.value }, elapsed: { elapsed.value }, boot: boot,
+            revocationMarkers: markers)
     }
 
     private let url = URL(string: "http://127.0.0.1:47130")!
@@ -47,6 +48,49 @@ struct HostedOfflineTests {
         await #expect(throws: HostedSessionError.onlineRequired) { _ = try await service.restore(at: url, revoking: { _ in }) }
         try await service.finishRevocation { _ in }
         #expect(try localStore.load() == nil)
+    }
+
+    @Test("a sign-out whose Keychain writes fail survives a restart: a new instance never reopens that lease offline")
+    func signOutSurvivesRestart() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try writeLease()
+        let wall = Locked(start), elapsed = Locked(0.0)
+        let first = access("offline-\(UUID()).test", now: wall, elapsed: elapsed, markers: markers.url)
+        let restored = try #require(try await first.restore(at: url, revoking: { _ in }))
+        #expect(restored.offline)
+
+        // The Keychain fails once the sign-out starts: neither marking the
+        // lease nor clearing the hosted session is written.
+        localStore.failure.value = CocoaError(.fileWriteUnknown)
+        accountStore.failure.value = CocoaError(.fileWriteUnknown)
+        first.beginRevocation()
+        try? accountStore.clear()
+        // The app quits before the device API acknowledges it; the Keychain works again.
+        localStore.failure.value = nil
+        accountStore.failure.value = nil
+        #expect(try localStore.load() != nil && accountStore.load() != nil)
+
+        let names = try FileManager.default.contentsOfDirectory(atPath: markers.url.path)
+        #expect(names.count == 1)
+        #expect(!names.contains { $0.contains(token) }, "the marker holds no token")
+
+        let second = access("offline-\(UUID()).test", now: wall, elapsed: elapsed, markers: markers.url)
+        var asked: [String] = []
+        await #expect(throws: (any Error).self) {
+            _ = try await second.restore(at: url, revoking: {
+                asked.append($0)
+                throw URLError(.notConnectedToInternet)
+            })
+        }
+        #expect(asked == [token], "the new instance revokes the marked lease")
+        #expect(throws: HostedSessionError.onlineRequired) { _ = try second.checkpoint(restored.lease) }
+        #expect(second.offlineReleaseDeadline() == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path).count == 1,
+                "the marker stays until the device API acknowledges the sign-out")
+
+        try await second.finishRevocation { asked.append($0) }
+        #expect(try localStore.load() == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path).isEmpty)
     }
 
     @Test("ten stop and rollback cycles still spend each hour across new boots")

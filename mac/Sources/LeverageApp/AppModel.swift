@@ -270,6 +270,10 @@ final class AppModel {
     private func openSession(at url: URL) async {
         apiURL = url
         if let hosted = runtime.hostedAccount {
+            // Before any sign-in can replace the lease: an earlier build's
+            // subscription file belongs to the account this workspace was
+            // linked to while that build ran, and to no other.
+            runtime.subscriptionStore.setAsideEarlierBuild(linkedTo: hosted.linkedAccount())
             do {
                 if let access = try await restoredAccess(hosted, at: url, revoking: { [self] stale in
                     await runtime.helper.stop()
