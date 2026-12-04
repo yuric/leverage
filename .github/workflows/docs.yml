@@ -17,9 +17,10 @@ on:
 permissions:
   contents: read
 
+# Deploys look up the Docs checks for the exact main commit.
 concurrency:
-  group: docs-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: docs-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   markdown:

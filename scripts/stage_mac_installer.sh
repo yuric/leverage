@@ -17,11 +17,7 @@ if [[ $(git rev-parse "$tag^{commit}") != "$source_commit" ]] || ! git merge-bas
   echo 'Build the exact tagged commit on main.' >&2; exit 1
 fi
 [[ -z $(git status --porcelain --untracked-files=all) ]] || { echo 'Use a clean release worktree.' >&2; exit 1; }
-for workflow in ci.yml docs.yml; do
-  conclusion=$(gh api --method GET "repos/$repo/actions/workflows/$workflow/runs" -f event=push -f branch=main \
-    -f head_sha="$source_commit" -f per_page=1 --jq '.workflow_runs[0].conclusion')
-  [[ $conclusion == success ]] || { echo "$workflow has not passed for $source_commit." >&2; exit 1; }
-done
+python3 -I scripts/require_main_ci.py "$source_commit"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 input=Leverage-signed-candidate.dmg

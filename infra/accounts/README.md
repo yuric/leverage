@@ -11,8 +11,12 @@ Use the production account in us-east-1. Select the authorized AWS CLI
 profile explicitly and check `aws sts get-caller-identity` before deployment.
 The job and backup scripts require `AWS_PROFILE` and verify the account.
 The deployment operator needs AWS CLI v2, Docker with ARM64 build support,
-Bash and jq. Use change sets to review before executing. On an existing
-installation, inspect replacements before updating any stateful resource.
+Bash, jq, Python 3, Git and an authenticated GitHub CLI. The operator profile
+needs ECR push and pull, `ecr:DescribeImages`, `ecr:DescribeRepositories`
+and the CloudFormation change set permissions, including
+`cloudformation:GetTemplate`. Use change sets to review before executing.
+On an existing installation, inspect replacements before updating any
+stateful resource.
 
 | Stack | Template | Responsibility |
 | --- | --- | --- |
@@ -31,14 +35,35 @@ installation, inspect replacements before updating any stateful resource.
    administrator password. The mail worker task role permits SES sending from
    the single configured address. The web task role permits reading, writing
    and deleting objects in the profile image bucket.
-3. Provision the registry and certificate. Build the accounts Dockerfile for
-   `linux/arm64` from the reviewed commit, label it with the Git revision, and
-   tag it with the full commit SHA. For a release image, build with
-   `docker buildx build --pull --no-cache-filter base --platform linux/arm64`,
-   so the Debian package layer is fetched again and a cached one cannot
-   carry old versions; CI's test builds keep their cache. Push to the
-   dedicated ECR repository. Record its immutable digest and run
-   `dpkg-query -W libc6 libzstd1 login.defs passwd` in the image to see the
+3. Provision the registry and certificate. From a clean checkout of the
+   release commit, authenticate Docker to the production registry and build the
+   ARM64 accounts image. Keep the full commit SHA and the returned digest
+   together in the release record.
+
+   ```sh
+   registry=138035228493.dkr.ecr.us-east-1.amazonaws.com
+   aws --profile "$AWS_PROFILE" --region us-east-1 ecr get-login-password |
+     docker login --username AWS --password-stdin "$registry"
+   revision=$(git rev-parse HEAD)
+   candidate_digest=$(infra/accounts/release.sh build "$revision")
+   ```
+
+   The build requires successful CI and Docs push runs on `main` for that SHA.
+   It feeds Git's archive of the committed `accounts/` tree to Buildx,
+   uses `--pull --no-cache-filter base`, sets the image revision label, and
+   pushes the full SHA tag to the immutable repository. It checks the digest
+   Buildx returned against that tag, then pulls by digest and verifies the
+   ARM64 image's revision label. If the push finishes before the digest is
+   recorded, use the immutable commit tag to recover and verify the digest:
+
+   ```sh
+   candidate_digest=$(aws --profile "$AWS_PROFILE" --region us-east-1 ecr describe-images \
+     --repository-name leverage-accounts-production --image-ids "imageTag=$revision" \
+     --query 'imageDetails[0].imageDigest' --output text)
+   infra/accounts/release.sh verify "$revision" "$candidate_digest"
+   ```
+
+   Run `dpkg-query -W libc6 libzstd1 login.defs passwd` in the image to see the
    versions it holds. Inspect scan findings for the ARM64 manifest.
    The Dockerfile upgrades `libc6`, `libc-bin`, `libzstd1`, `login.defs` and
    `passwd` to the versions Debian currently offers; the pinned Ruby base
@@ -56,23 +81,45 @@ installation, inspect replacements before updating any stateful resource.
    has private addressing, encryption, 14-day automated backups and deletion
    protection. The generated passwords stay in Secrets Manager. Confirm the
    retained profile image bucket blocks public access and requires HTTPS.
-5. Create the service stack with the image digest, `DesiredCount=0`,
-   `Publish=false`, `EnableDownload=false` and `AlarmEmail` set to the
-   operator's address, which is never written in the repository. Confirm the
-   SNS subscription email that address receives; until then no alarm reaches
-   it. ALB and tasks use existing public subnets. The tasks' inbound port
+5. Prepare a service change set with the candidate digest, `DesiredCount=0`,
+   `Publish=false`, `EnableDownload=false` and the operator's `AlarmEmail`.
+   From the same checkout, run:
+
+   ```sh
+   aws --profile "$AWS_PROFILE" --region us-east-1 cloudformation deploy \
+     --stack-name leverage-accounts-production --template-file infra/accounts/service.yaml \
+     --parameter-overrides "ImageDigest=$candidate_digest" DesiredCount=0 Publish=false \
+       EnableDownload=false "AlarmEmail=$alarm_email" --no-execute-changeset
+   ```
+
+   For each service promotion, review the change set with
+   `aws cloudformation describe-change-set` under the same profile and region.
+   Pass its full ARN to the release command to execute it, then wait for stack
+   creation or update to finish:
+
+   ```sh
+   infra/accounts/release.sh apply "$revision" "$candidate_digest" "$change_set_arn"
+   ```
+
+   Apply checks the main CI result, image and tag again. It checks that the
+   immutable change set ARN names the production service stack, contains the
+   same explicit `ImageDigest` parameter and uses the service template from
+   the commit. Confirm the SNS subscription email that the operator receives.
+   Alarms reach that address once the subscription is confirmed. ALB and tasks use existing public subnets. The tasks' inbound port
    accepts the ALB security group. Public IPs give tasks access to ECR,
    CloudWatch Logs, Secrets Manager, S3 and SES.
 6. From the repository root, run these release tasks in order.
 
    ```sh
-   infra/accounts/run-job.sh bootstrap
-   infra/accounts/run-job.sh migrate
-   infra/accounts/run-job.sh check
+   infra/accounts/run-job.sh bootstrap "$revision" "$candidate_digest"
+   infra/accounts/run-job.sh migrate "$revision" "$candidate_digest"
+   infra/accounts/run-job.sh check "$revision" "$candidate_digest"
    ```
 
-7. Update the service stack to `DesiredCount=1`. Wait for both ECS services to
-   stabilize, inspect stopped reasons, verify one healthy web target, and test
+7. Repeat step 5's change set preparation and execution with
+   `"ImageDigest=$candidate_digest" DesiredCount=1` as the parameter overrides.
+   Wait for both ECS services to stabilize, inspect stopped reasons,
+   verify one healthy web target, and test
    the listener using the canonical host and its certificate before setting the
    public alias. Obtain the load balancer hostname from the stack outputs.
 
@@ -81,18 +128,20 @@ installation, inspect replacements before updating any stateful resource.
      --fail --silent --show-error https://accounts.ageoflever.com/up >/dev/null
    ```
 
-8. Update `Publish=true` and check the public HTTPS health response and the
-   signup and password reset forms. Have the release tester complete email
+8. Repeat step 5 with `"ImageDigest=$candidate_digest" Publish=true`. Check
+   the public HTTPS health response and the signup and password reset forms. Have the release tester complete email
    verification and password recovery. Check SES delivery and the worker
    backlog. Keep `EnableDownload=false` until the signed installer and
    download requirements are ready.
-9. For later releases, retain the serving digest. With the old web and worker
-   still running, run `infra/accounts/run-job.sh migrate "$candidate_digest"`
-   and then `infra/accounts/run-job.sh check "$candidate_digest"`. Each command
+9. For later releases, retain the serving revision and digest, build the new
+   release as in step 3, and keep the old web and worker running. Run
+   `infra/accounts/run-job.sh migrate "$revision" "$candidate_digest"` and then
+   `infra/accounts/run-job.sh check "$revision" "$candidate_digest"`. Each command
    registers a temporary task revision with the candidate image from the same
    repository and the web task's network and credentials. After both succeed,
-   update the service stack to that exact digest. For the Admin v1 upgrade,
-   the IAM administrator updates the IAM bootstrap stack first, then the
+   prepare and apply a service change set as in step 5, with
+   `"ImageDigest=$candidate_digest"` as the parameter override. For the Admin
+   v1 upgrade, the IAM administrator updates the IAM bootstrap stack first, then the
    operator updates the data stack before running the candidate migration.
    Update the service stack after migration and promote the first admin as
    described below. Roll back the services to their previous digest if health
@@ -361,16 +410,18 @@ To deploy:
    task. Then wait one minute: a task that is stopping may still finish a
    request until its stop timeout, which the template leaves at the
    default of 30 seconds.
-2. Run `infra/accounts/run-job.sh migrate "$candidate_digest"` and then
-   `infra/accounts/run-job.sh check "$candidate_digest"`. The migrations
+2. Run `infra/accounts/run-job.sh migrate "$revision" "$candidate_digest"` and then
+   `infra/accounts/run-job.sh check "$revision" "$candidate_digest"`. The migrations
    only add two columns and a table, which the previous release ignores.
-3. Update the service stack with the candidate digest and the count
+3. Use step 5's reviewed change set and `release.sh apply` to
+   update the service stack with the candidate digest and the count
    still zero. Wait for the update to complete, and run the check: both
    services show `1 0`. No task starts in this step. It makes the
    candidate the only revision the services hold, so that nothing the
    next step does can start the previous one.
-4. Update the service stack with `DesiredCount=1` and nothing else. Wait
-   for the update to complete. Run the check: both services show `1 1`.
+4. Change `DesiredCount=1` and nothing else. Again prepare and apply the
+   change set with the same explicit candidate digest. Wait for the update
+   to complete. Run the check: both services show `1 1`.
    Check `https://accounts.ageoflever.com/up`. If the new task fails its
    health check, the update fails and the stack returns to step 3's
    state, the candidate at zero: the ECS rollback the template enables

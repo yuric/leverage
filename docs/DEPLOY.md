@@ -89,6 +89,23 @@ names an image (CI names one that is never started). The bundle is meant to be m
 far it has been opened only by `scripts/smoke_app.sh`, with a Finder-like
 environment.
 
+## Selecting a release commit
+
+Before publishing new code, the release commands require successful
+`CI` and `Docs checks` push runs on `yuric/leverage`'s `main` for the
+full source SHA. To check a candidate revision, run
+`python3 -I scripts/require_main_ci.py <commit>`. Each merge keeps its
+own runs, so later merges can proceed while the candidate finishes.
+PR checks and manual CI runs can be used to test work before merge.
+
+The marketing publisher uploads the selected Git tree. The Mac release
+checks the tag, notarization receipt and installer checksum at promotion.
+The [accounts runbook](../infra/accounts/README.md) ties the checked
+commit to its ECR digest at migration and service rollout.
+The [hosting service runbook](../infra/hosted-apps/README.md) prepares
+the service change set with the artifact version built from its checked
+commit.
+
 ## Shared account infrastructure
 
 The [hosted Rails account service](../accounts/README.md) owns the Leverage account database.
