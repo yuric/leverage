@@ -754,6 +754,8 @@ class FailureAlarmsTest(unittest.TestCase):
                                      "running another image logs deploy_wrong_image, which is alarmed",
         "waived_database_dropped": "not a failure: a Waive removed the database and login its own grant made, "
                                    "which nothing kept uses (HA-11, remover.rb, drop_waived_database!)",
+        "waived_database_kept": "not a failure: a Waive's drop tried again found the database another deploy's "
+                                "or in use, and correctly dropped nothing (HA-11, remover.rb, take_database_drop!)",
         "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
                                   "may put back (HA-11, remover.rb, restore_previous!)",
     }
@@ -2047,15 +2049,32 @@ class WebAppPlacesCapTest(unittest.TestCase):
         for name in ["LAMBDA_CONCURRENCY_QUOTA", "ROUTER_CONCURRENCY", "CONTROL_CONCURRENCY"]:
             self.assertIn(f'"{name}"', config)
 
-    # Review of #268, finding 3: the functions that admit web apps and
-    # recount their places know the release they run as, the package's
-    # key, new for each release, so an upgrade closes admission until a
-    # recount under it (store.rb, initialize_web_places).
-    def test_the_control_and_figures_functions_know_their_release(self):
+    # Review of #268, finding 3, and of #291, finding 6: the functions
+    # that admit web apps and recount their places follow the deployment,
+    # not the artifact: the control function's revision, which every
+    # update of the stack moves on, a rollback and a deploy of an earlier
+    # artifact included (generation.rb, store.rb initialize_web_places).
+    # Both read it from Lambda, and their roles may read that function's
+    # configuration and no other.
+    def test_the_control_and_figures_functions_follow_the_control_functions_revision(self):
+        self.assertIn("      FunctionName: leverage-hosting-control", resource_block(self.service, "Control"))
         for function in ("Control", "Figures"):
             with self.subTest(function=function):
-                self.assertEqual("!Ref ArtifactKey", self.environment(function).get("SERVICE_BUILD"))
-        self.assertIn('ENV["SERVICE_BUILD"]', (self.LIB.parent.parent / "handlers.rb").read_text())
+                environment = self.environment(function)
+                self.assertEqual("leverage-hosting-control", environment.get("CONTROL_FUNCTION_NAME"))
+                self.assertNotIn("SERVICE_BUILD", environment, "the artifact's key alone is no deployment")
+        handlers = (self.LIB.parent.parent / "handlers.rb").read_text()
+        self.assertIn('ENV["CONTROL_FUNCTION_NAME"]', handlers)
+        self.assertIn("Generation.new", handlers)
+        roles = (HERE / "roles.yaml").read_text()
+        control = "function:leverage-hosting-control'"
+        for role in ("HostingRole", "JobsRole"):
+            with self.subTest(role=role):
+                block = "\n".join(resource_block(roles, role))
+                self.assertRegex(block, r"Action: lambda:GetFunctionConfiguration\n\s+Resource: !Sub '[^']*"
+                                        + re.escape(control))
+        self.assertEqual(2, roles.count("Action: lambda:GetFunctionConfiguration"), "no other role reads it")
+        self.assertEqual(2, roles.count(control))
 
     def test_the_code_counts_places_as_the_alarms_do(self):
         deployer = (self.LIB / "deployer.rb").read_text()

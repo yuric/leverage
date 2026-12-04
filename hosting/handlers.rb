@@ -129,6 +129,7 @@ module Hosting
           hash[seconds] = ::Aws::Lambda::Client.new(region: REGION, http_read_timeout: seconds, retry_limit: 0)
         end
         for_timeout = ->(seconds) { clients[seconds] }
+        functions = AwsAdapters::Functions.new(client: lambda_client, client_for_timeout: for_timeout)
         Deps.new(
           config: config,
           store: Store.new(AwsAdapters::Dynamo.new(client: ::Aws::DynamoDB::Client.new(region: REGION), tables: {
@@ -139,10 +140,12 @@ module Hosting
                              client: ::Aws::CloudFrontKeyValueStore::Client.new(region: REGION), arn: ENV["EDGE_STORE_ARN"]
                            ),
                            log: ->(line) { $stdout.puts(JSON.generate(line)) },
-                           # The release (the package's key, service.yaml):
-                           # admission and the recount of the web app
-                           # places follow it (Store#initialize_web_places).
-                           build: ENV["SERVICE_BUILD"]),
+                           # The deployment: admission and the recount of
+                           # the web app places follow the control
+                           # function's revision (Generation,
+                           # Store#initialize_web_places).
+                           build: ENV["CONTROL_FUNCTION_NAME"] &&
+                                  Generation.new(functions: functions, function_name: ENV["CONTROL_FUNCTION_NAME"])),
           accounts: ENV["ACCOUNTS_URL"] && AccountsClient.new(
             base_url: ENV["ACCOUNTS_URL"],
             identity: AwsAdapters::StsIdentity.new(credentials_provider: ::Aws::CredentialProviderChain.new.resolve)
@@ -151,7 +154,7 @@ module Hosting
           # so a function that never uses it (the admin API) never waits on
           # STS for it.
           registry: (Lazy.new { registry } unless timeouts),
-          functions: AwsAdapters::Functions.new(client: lambda_client, client_for_timeout: for_timeout),
+          functions: functions,
           database: data_api(resume_wait: AwsAdapters::DataApi::RESUME_WAIT),
           signer: AwsAdapters::Signer.new(client: ::Aws::KMS::Client.new(region: REGION)),
           sites: ENV["SITES_BUCKET"] && AwsAdapters::Sites.new(client: ::Aws::S3::Client.new(region: REGION), bucket: ENV["SITES_BUCKET"]),

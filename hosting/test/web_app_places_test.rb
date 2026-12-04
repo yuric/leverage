@@ -679,6 +679,63 @@ class WebAppPlacesTest < Minitest::Test
     assert_equal ["removed", 1], [@w.store.app(app_id)["state"], promised]
   end
 
+  # --- Review of #291 -----------------------------------------------------
+
+  CONTROL = "leverage-hosting-control".freeze
+
+  # The service's stores follow the control function's revision, as
+  # handlers.rb builds them.
+  def follow_the_control_functions_revision(revision)
+    control = { versions: {}, next: 1, revision: revision }
+    @w.functions.functions[CONTROL] = control
+    generation = Hosting::Generation.new(functions: @w.functions, function_name: CONTROL)
+    @w.deps.store = Hosting::Store.new(@w.kv, edge: @w.edge, log: ->(line) { @w.lines << line }, clock: -> { @w.time },
+                                              build: generation)
+    @w.instance_variable_set(:@control, nil)
+    control
+  end
+
+  # Finding 6: the count was recounted under release A's deployment. A
+  # rollback to a release that ignored the count made a web app it never
+  # counted, and A's artifact was then deployed again: the artifact is
+  # the same, the deployment is not. Admission stays closed until the
+  # count is recounted under this deployment.
+  def test_a_deploy_of_an_earlier_artifact_again_recounts_before_admitting
+    @w.deps.config.web_app_places = 2
+    control = follow_the_control_functions_revision("rev-a-1")
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [0, true, "rev-a-1"], counter.values_at("places", "initialized", "build")
+    assert_equal 201, @w.grant.first
+    # Made by the release that ignored the count: no mark, nothing counted.
+    @w.store.update_app(app_id, remove: ["web_place"])
+    @w.kv.update(:records, Hosting::Store::WEB_APP_PLACES, add: { "places" => -1 })
+    control[:revision] = "rev-o" # the rollback
+    control[:revision] = "rev-a-2" # A's artifact again
+    assert_equal [503, "unavailable"], refusal(@w.grant(task: OTHER_TASK)), "admission is closed after the deploy"
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, true, "rev-a-2"], counter.values_at("places", "initialized", "build")
+    assert_equal 201, @w.grant(task: OTHER_TASK).first
+    assert_equal [403, "web_app_places_full"], refusal(@w.grant(task: THIRD_TASK))
+  end
+
+  # Finding 7: once the count is initialized, a recount whose scan fails
+  # still makes the figures invocation fail, so the provisioning step's
+  # check and the Errors alarm see it.
+  def test_figures_fail_when_the_recount_fails_after_the_count_is_initialized
+    @w.deploy!
+    Hosting::Jobs.new(@w.deps).figures
+    assert @w.store.web_places_initialized?
+    kv = @w.kv
+    original = kv.method(:scan)
+    kv.define_singleton_method(:scan) do |table, consistent: false|
+      raise "made-up scan failure" if consistent
+      original.call(table, consistent: consistent)
+    end
+    error = assert_raises(RuntimeError) { Hosting::Jobs.new(@w.deps).figures }
+    assert_match(/not initialized or not mended/, error.message)
+    assert(@w.lines.any? { |line| line["event"] == "web_places_reconcile_failed" })
+  end
+
   # The first write that moves the count and is refused runs the
   # initialization before its refusal reaches the caller.
   def initialize_after_the_first_refusal!
