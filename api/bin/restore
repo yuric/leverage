@@ -22,7 +22,7 @@ USAGE = "Usage: bin/restore <dump file> [--replace | --stage-runtime]".freeze
 args = ARGV.dup
 replace = !args.delete("--replace").nil?
 stage_runtime = !args.delete("--stage-runtime").nil?
-if args.size != 1 || args.first.start_with?("-")
+if args.size != 1 || args.first.start_with?("-") || (replace && stage_runtime)
   warn USAGE
   exit 2
 end

@@ -1132,16 +1132,29 @@ read. `dc`, `clean`, `$support`, `$server` and `$project` are used under
 these names in the rest of this guide.
 
 Then quit `Leverage.app`, so that it does not start the services again.
-For a runtime cutover or reverse restore, stop all writers first. Point the
-backup service at an unused database name in the destination cluster and
-run `bin/restore /backups/<file> --stage-runtime` with a supporting image.
-The dump must contain exactly the migrations in that image. The command
-restores and replays a temporary copy, then renames it to the destination.
-If another database takes the name, both databases survive and the error
-names the verified copy. Inspect both before choosing which to reopen.
-Keep the source stopped and retain its volume and secrets. After a target
-write, make a new target backup and reverse-restore that backup into a
-fresh destination before starting the previous runtime.
+**Developer rehearsal for a runtime change.** The installed beta has
+no automatic cutover. Use a separate disposable cluster and backup
+folder for each direction. Keep the original volume, its backup files
+and environment intact. Stop the writers and compare the final dump's
+workspace ID, event count and highest sequence with the stopped source.
+
+Start only PostgreSQL in the fresh destination. The backup service and
+the runtime that will open the database must use the same build and
+migration set. Set the backup service's `DATABASE_URL` to its connection
+in this new cluster, with the destination database name as the URL path.
+The standard production name is `leverage_production`. Verify that name
+is unused before running `bin/restore /backups/<file> --stage-runtime`.
+The command validates a temporary copy and publishes it by rename.
+If another database takes the name, inspect both copies and keep the
+runtime stopped. On success check the event sequence and run
+`bin/rails leverage:verify_log` using the opening runtime's configuration.
+Start its daily backup in the new folder and verify the first dump.
+
+For the reverse rehearsal, stop guest writers, take a fresh target dump,
+and repeat in a dedicated recovery Compose project with a new volume.
+Only the recovery project opens that restored database. The original
+beta project stays fenced. The [beta.6 data rehearsal](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
+used the released image's stock restore. Beta.6 predates the staging flag.
 
 Before the restore, check that the dump is of this workspace: the two
 commands must print the same ID.

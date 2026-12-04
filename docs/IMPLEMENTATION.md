@@ -251,6 +251,7 @@ rule of a token provider, and every opencode reply file, is `invented`
   task written through the target API. Rollback reopened the original
   volume before target writes. The [signed beta.6 round trip](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
   also recovered a guest-side comment on a separate rollback volume.
+  The owner’s read of [#316](https://github.com/yuric/leverage/pull/316) is pending.
   Public packaging, installed-beta cutover
   and a live-app push under production scoped credentials are among the
   open gates in ADR 0032. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)

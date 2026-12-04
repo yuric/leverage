@@ -722,14 +722,19 @@ the complete remaining evaluation and release requirements.
 
 ## Signed beta.6 migration and reverse restore, December 4, 2026
 
-The Apple Silicon rehearsal used the signed beta.6 API image on both sides.
+An M3 Ultra running macOS 26.5.1 (25F80) used the signed beta.6 API
+image on both sides. The build ID was
+`4043797e-f0a1-49aa-8996-4e72a3229076` and the image configuration
+digest was `sha256:97ebce62cefbd2b3818c6f33b3ec88e50fc830748b2003ed4e40bfc8bc1bec13`.
+The destination ran ARM64 Ubuntu 24.04 in an Apple Virtualization guest.
 The source was a disposable hosted workspace with one task, one comment,
 one verified login and one interrupted login. Its backup held 18 events
 and 42 migrations. With the source stopped and its volume retained,
 a fresh Docker-free Linux guest restored the dump. The compared workspace,
 task, comment, credential, event and migration rows matched. Replay passed.
 
-After fresh hosted sign-in, the guest API accepted a second comment.
+After fresh hosted sign-in, an HTTP client added a second comment through
+the guest API.
 With the guest writers stopped, a fresh backup contained 19 events.
 A separate rollback volume refused a truncated archive, then restored
 the intact archive after guest shutdown. Both comments, credential states
@@ -739,9 +744,15 @@ After stopping the rollback copy, the unmodified signed beta.6 app was
 launched against the retired project. It detected its original volume
 and refused startup because its database password was held separately.
 No original or rollback container started, and the guest stayed stopped.
+The evidence came from the board read, row comparison and event replay.
+Seat and scheduled-job continuity were outside this fixture.
 
 This exercised the released restore command on an isolated Mac fixture.
-The newer operator command in [Deployment](../DEPLOY.md) separately checks
-migration-set equality and requires an unused destination. The installed
+The [new staging command](../DEPLOY.md) was exercised separately in Rails
+production mode in a disposable PostgreSQL cluster. It refused the beta.6
+dump with 42 migrations. An independent copy was upgraded to the current
+43 migrations and backed up. Staging that dump restored both comments and
+all 19 events, cleared the source backup history and passed replay and
+audit. A second staging attempt refused the occupied destination. The installed
 app still needs automated writer fencing across crashes, cutover selection
 and a rehearsal through its normal launch path before public rollout.

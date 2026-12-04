@@ -114,6 +114,11 @@ Prototype a durable workspace data disk and external backups. Keep pending
 OCI layouts and their digests in private, atomically written host storage.
 Require a fresh approval if the retained artifact is lost.
 
+The [developer staging command](../DEPLOY.md) requires an unused destination
+and matching applied migrations, then publishes by rename after replay.
+The [signed beta.6 round trip](../beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
+recovered an additional guest-side comment using the released restore.
+
 Cut over in a same-schema release. Freeze old writes, verify the final
 dump, and stop and remove the old Compose project's API, sweep, backup
 and database containers while keeping the volume. Fence the retired

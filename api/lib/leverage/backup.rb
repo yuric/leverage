@@ -37,7 +37,9 @@ module Leverage
   # ends every bearer token the dump holds (end_bearer_tokens!), gives the
   # roles their rights again
   # (db:grants: a dump of one database holds no role) and runs
-  # leverage:verify_log there. Only then is the database dropped and the
+  # leverage:verify_log there. Runtime staging requires an unused destination
+  # and matching migrations, clears backup history and publishes by rename.
+  # For an ordinary restore, only then is the database dropped and the
   # staging database renamed to its name, so a dump that cannot be
   # restored leaves the database as it was. One path, whatever was there
   # before.
@@ -264,7 +266,7 @@ module Leverage
 
       if stage_runtime
         raise Refused, "--stage-runtime cannot replace a database." if replace
-        raise Refused, "The staging destination #{target.database} already exists." if database_exists?(target)
+        raise Refused, "The destination database #{target.database} already exists." if database_exists?(target)
       elsif holds_events?(target) && !replace
         raise Refused, "The database #{target.database} holds events. Nothing was changed. " \
                        "To replace it with the dump, run bin/restore again with --replace."
@@ -272,11 +274,11 @@ module Leverage
 
       tool!(target, spawner, "pg_restore", "--list", file)
       staging = staging_target(target)
-      restore_into(staging, file, workspace_id, spawner, same_schema: stage_runtime)
+      restore_into(staging, file, workspace_id, spawner, stage_runtime: stage_runtime)
       if stage_runtime
         # Publish only by renaming. A destination created during replay wins
         # the race and the verified staging database remains recoverable.
-        rename_database(target, from: staging.database)
+        rename_database(target, from: staging.database, stage_runtime: true)
       else
         replace_with(target, staging, spawner)
       end
@@ -301,7 +303,7 @@ module Leverage
     # already current, and does nothing once the migration has run. On any
     # failure, of whatever kind, staging is dropped, the target was never
     # touched, and the error is a Failed.
-    def restore_into(staging, file, workspace_id, spawner, same_schema: false)
+    def restore_into(staging, file, workspace_id, spawner, stage_runtime: false)
       tool!(staging, spawner, "createdb", *staging.connection_args, "--maintenance-db=#{MAINTENANCE_DATABASE}",
         staging.database)
       created = true
@@ -310,8 +312,9 @@ module Leverage
       pg_restore!(staging, spawner, file, "post-data")
       connected_to(staging) do
         load_tasks
-        migrate!(same_schema: same_schema)
+        migrate!(same_schema: stage_runtime)
         end_bearer_tokens!
+        BackupRun.delete_all if stage_runtime # The new runtime has its own backup folder.
         DbGrants.apply(ActiveRecord::Base.lease_connection)
         StepRepair.call unless StepRepair.migrated?
         verify!(workspace_id)
@@ -395,10 +398,17 @@ module Leverage
 
     # Gives the database from its name the target's, over the maintenance
     # database.
-    def rename_database(target, from:)
+    def rename_database(target, from:, stage_runtime: false)
       with_pg(target, MAINTENANCE_DATABASE) do |pg|
         pg.exec("ALTER DATABASE #{pg.quote_ident(from)} RENAME TO #{pg.quote_ident(target.database)}")
+      rescue PG::DuplicateDatabase
+        raise unless stage_runtime
+
+        raise Refused, "The destination #{target.database} appeared during staging. " \
+                       "Both databases were kept. Inspect #{from} and #{target.database} before starting the runtime."
       end
+    rescue Refused
+      raise
     rescue Failed => error
       raise Failed, "the restored database #{from} could not take the name #{target.database} " \
                     "(rename it by hand): #{error.message}"

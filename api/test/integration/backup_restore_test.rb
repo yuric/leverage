@@ -429,6 +429,7 @@ class BackupRestoreTest < CommittingTestCase
     create_database_from_schema(source)
     walk, file = on_database(source) do
       walk = Walk.new(seed: 608).run
+      BackupRun.create!(file_name: "leverage-20261201T000000000Z.dump", ran_at: Time.current, bytes: 1)
       [ walk, File.join(@folder, B.run!(folder: @folder, keep: 14).file_name) ]
     end
     older = dump_changed_by(file, "DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations)")
@@ -440,12 +441,18 @@ class BackupRestoreTest < CommittingTestCase
     refute database_exists?(@scratch)
     assert_equal [ "#{@scratch}_earlier", source ].sort, restoring_databases.sort
 
+    error = assert_raises(B::Refused) { B.restore(file, **options, replace: true) }
+    assert_match(/cannot replace/, error.message)
     _out, err, status = bin_restore(@scratch, file, "--stage-runtime")
     assert status.success?, err
-    on_database(@scratch) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
+    on_database(@scratch) do
+      assert_empty Leverage::Replay.diff(walk.workspace_id)
+      assert_empty BackupRun.all
+      assert B.due?
+    end
+    on_database(source) { refute_empty BackupRun.all }
     error = assert_raises(B::Refused) { B.restore(file, **options) }
     assert_match(/already exists/, error.message)
-    assert_raises(B::Refused) { B.restore(file, **options, replace: true) }
     on_database(@scratch) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
   end
 
@@ -478,6 +485,7 @@ class BackupRestoreTest < CommittingTestCase
     on_database(@scratch) { assert_equal "Changed after the dump", Task.find(competitor.id).title }
     staged = restoring_databases.excluding(@scratch).sole
     assert_includes error.message, staged
+    assert_match(/appeared during staging/, error.message)
     on_database(staged) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
   end
 
