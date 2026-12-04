@@ -222,8 +222,8 @@ rule of a token provider, and every opencode reply file, is `invented`
 ### In flight
 
 The Docker-free runtime rehearsal also exercises a helper restart while a
-live-app request is queued. The timer recovery change is on
-`codex/recover-interrupted-hosted-requests` (FR-173, FR-175, FR-180).
+live-app request is queued. The interrupted request can open its usual owner retry through the
+workspace timer (FR-173, FR-175, FR-180).
 
 - Subscription management covers customer renewal, per-user billing activity,
   revocation and the admin Settings cards. See the

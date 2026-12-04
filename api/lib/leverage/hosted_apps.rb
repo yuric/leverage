@@ -805,17 +805,20 @@ module Leverage
       end
     end
 
-    # A hosted work request failed by token replacement carries a result.
-    # Withdrawal and the dedicated failure commands leave result nil. The
-    # latest interrupted request can still open a hold, even after upgrade.
+    # Recover the last request the helper restart interrupted, including
+    # rows written before this release. Completed and held tasks need no
+    # further lookup on each timer pass.
     def timeout_candidates(workspace_id)
       scope = HelperRequest.where(workspace_id: workspace_id)
-      interrupted = scope.where(kind: WORK_KINDS, state: "failed").where.not(result: nil)
+      held_tasks = Hold.where(workspace_id: workspace_id, closed_at: nil).select(:task_id)
+      waiting = Task.where(workspace_id: workspace_id, state: WAITS.values.map(&:first)).where.not(id: held_tasks)
+      interrupted = scope.where(kind: WORK_KINDS, state: "failed", result: HelperRequest::INTERRUPTED_RESULT)
+        .where("params->>'task_id' IN (?)", waiting.select("tasks.id::text"))
         .where(<<~SQL.squish)
           NOT EXISTS (
             SELECT 1 FROM helper_requests newer
             WHERE newer.workspace_id = helper_requests.workspace_id AND newer.kind = helper_requests.kind
-              AND newer.params->>'action_id' = helper_requests.params->>'action_id'
+              AND newer.params->>'task_id' = helper_requests.params->>'task_id'
               AND (newer.requested_at, newer.id) > (helper_requests.requested_at, helper_requests.id)
           )
         SQL
@@ -850,7 +853,7 @@ module Leverage
     def time_out(ctx, request, task, action, due_at)
       return time_out_change(ctx, request, due_at) if CHANGE_KINDS.include?(request.kind)
 
-      cause = if request.kind == DEPLOY_APP && helper_running?(task.workspace_id, ctx.at)
+      cause = if request.kind == DEPLOY_APP && UNFINISHED.include?(request.state) && helper_running?(task.workspace_id, ctx.at)
         "hosting_unreachable"
       else
         "no_helper_running"

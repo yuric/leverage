@@ -196,22 +196,37 @@ class HostedAppsTest < ActiveSupport::TestCase
   end
 
   { submitted: [ H::SNAPSHOT, "retry_snapshot" ], review_passed: [ H::BUILD, "retry_build" ],
-    started: [ H::DEPLOY_APP, "retry_deploy" ] }.each do |point, (kind, retry_command)|
-    test "a helper restart leaves #{kind} recoverable through the owner card" do
+    approved: [ H::DEPLOY_APP, "retry_deploy" ], started: [ H::DEPLOY_APP, "retry_deploy" ] }.each do |point, (kind, retry_command)|
+    test "a helper restart leaves #{kind} at #{point} recoverable through the owner card" do
       at(point)
       interrupted = request(kind)
       assert apply("issue_helper_token", @owner, { "name" => "Replacement helper" }).completed?
       assert_equal "failed", interrupted.reload.state
+      @helper.update!(last_reported_at: Time.current)
+      assert_nil request(kind), "a restart must not dispatch outgoing work"
       assert_empty timer.result.fetch("timed_out_request_ids"), "respect the normal silence period"
       silent(interrupted)
       assert_equal [ interrupted.id ], timer.result.fetch("timed_out_request_ids")
-      assert held(H::HOLD_OF.fetch(kind))
+      item = InboxItem.find_by!(hold_id: held(H::HOLD_OF.fetch(kind)).id)
+      assert_equal "no_helper_running", item.facts["cause"]
+      assert_nil request(kind), "the timer offers an owner choice"
       assert_empty timer.result.fetch("timed_out_request_ids")
       id = kind == H::SNAPSHOT ? @task.id : @action.id
       assert apply(retry_command, @owner, { "id" => id }).completed?
       assert_not held(H::HOLD_OF.fetch(kind))
       assert_not_equal interrupted.id, request(kind).id
+      assert_equal @action.image_digest, request(kind).params["image_digest"] if kind == H::DEPLOY_APP
       assert_empty timer.result.fetch("timed_out_request_ids"), "a fresh retry supersedes the interruption"
+    end
+  end
+
+  test "failed snapshots with other results are not interrupted work" do
+    at(:submitted)
+    asked = request(H::SNAPSHOT)
+    [ nil, { "outcome" => "failed", "cause" => "copy_failed" } ].each do |result|
+      asked.update!(state: "failed", finished_at: Time.current, result: result)
+      silent(asked)
+      assert_empty timer.result.fetch("timed_out_request_ids")
     end
   end
 
