@@ -74,13 +74,18 @@ struct SavedViewsFlowTests {
     @Test func viewsFollowCommittedEventsAndTimeThresholdsWithoutAnEvent() async throws {
         let owner = FakeOwnerAPI()
         let saved = view("No change for a day", filters: ViewFilters(minimumHoursInState: 24))
+        // A view that is not selected: its row shows the list's own count,
+        // where the selected row shows the count of the selected view's read.
+        let other = view("Ready", position: 1)
         let task = BoardTask(task: TaskScreenFixtures.summary(.working))
         let count = Locked(0)
         let replies = Locked(0)
         let signal = Locked(false)
         let event = TaskScreenFixtures.event(.taskLabelsChanged, seq: 2, taskID: task.task.id)
         owner.script {
-            $0.views = { .init(views: [.init(view: saved, count: count.value)]) }
+            $0.views = {
+                .init(views: [.init(view: saved, count: count.value), .init(view: other, count: count.value + 10)])
+            }
             $0.viewTasks = { _ in
                 let read = count.value
                 let reply = replies.update { $0 += 1; return $0 }
@@ -95,6 +100,7 @@ struct SavedViewsFlowTests {
         }
         let model = SavedViewsModel(api: owner)
         let feed = EventFeed(owner: owner)
+        let otherCount = { model.views.first { $0.view.id == other.id }?.count }
         await model.select(saved.id)
         let initial = try #require(model.selected)
         #expect(initial.view.count == 0)
@@ -102,7 +108,7 @@ struct SavedViewsFlowTests {
         defer { watched.cancel(); feed.stop() }
         try #require(await ShellFixtures.eventually(timeout: .seconds(3)) {
             model.selected.map { $0.asOf > initial.asOf && $0.view.count == 0 } == true
-                && model.views.first?.count == 0
+                && model.views.first?.count == 0 && otherCount() == 10
         })
         feed.noteRead(asOfSeq: 1)
         let appliedAt = Locked<ContinuousClock.Instant?>(nil)
@@ -113,13 +119,14 @@ struct SavedViewsFlowTests {
         // The patient wait is for the test's own setup; FR-153's five seconds
         // is a limit whose shortness this test checks, so it is not scaled.
         let followed = await ShellFixtures.eventually(timeout: .seconds(5)) {
-            feed.revision != 0 && model.selected?.view.count == 1 && appliedAt.value != nil
+            feed.revision != 0 && model.selected?.view.count == 1 && appliedAt.value != nil && otherCount() == 11
         }
         #expect(followed)
         let applied = try #require(appliedAt.value, "the refreshed state was applied")
         #expect(applied - committed < .seconds(5), "tasks and count follow a committed event within 5 seconds (FR-153)")
         #expect(feed.revision == 1)
         #expect(model.views.first?.count == 1)
+        #expect(otherCount() == 11, "the list read again on the event")
         #expect(model.selected?.tasks.count == 1)
         watched.cancel()
         await watched.value
@@ -128,14 +135,16 @@ struct SavedViewsFlowTests {
         defer { timingOnly.cancel() }
         try #require(await ShellFixtures.eventually(timeout: .seconds(3)) {
             model.selected.map { $0.asOf > afterEvent.asOf && $0.view.count == 1 } == true
-                && model.views.first?.count == 1
+                && model.views.first?.count == 1 && otherCount() == 11
         })
         count.value = 0
         // The list's count and the selected view's read are two reads: wait
-        // for both, not only the one that answers first.
+        // for both, not only the one that answers first. The selected row
+        // shows the selected read's count, so only the other row shows that
+        // the list was read again.
         #expect(await ShellFixtures.eventually(timeout: .seconds(3)) {
-            model.selected?.view.count == 0 && model.views.first?.count == 0
-        })
+            model.selected?.view.count == 0 && model.views.first?.count == 0 && otherCount() == 10
+        }, "the other view's count: \(String(describing: otherCount()))")
         #expect(model.selected?.tasks.isEmpty == true)
         #expect(feed.revision == 1)
         #expect(SavedViewsModel.refreshEvery <= .seconds(60))

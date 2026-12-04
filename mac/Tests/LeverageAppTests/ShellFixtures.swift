@@ -50,48 +50,59 @@ enum ShellFixtures {
     /// wait that never holds ends near its timeout.
     static let extraLooks = 50
 
-    /// The most of one look's time that `eventually` counts, before the
-    /// run's patience. A look asks for 10 milliseconds; anything past this
-    /// is the main actor serving someone else.
+    /// The most of one sleep between looks that `eventually` counts, before
+    /// the patience. A look asks to sleep 10 milliseconds; anything past
+    /// this is the main actor serving someone else.
     static let lookAllowance = Duration.milliseconds(50)
 
+    /// The longest one app test may hold anything for, times the run's
+    /// patience: a fake's gate that the test opens, or a follow the app makes
+    /// whose give-up no test checks. It ends a broken test instead of leaving
+    /// it to hang. Every app test runs on the main actor, and in a parallel
+    /// run the whole lane has taken about 160 seconds on a loaded Mac, so a
+    /// test can spend most of that waiting its turn.
+    static var testLimit: Duration { Patience.scaled(.seconds(120)) }
+
     /// Waits until `condition` holds; returns whether it did. It stops when
-    /// `timeout` times the run's patience has been counted and `extraLooks`
-    /// more looks have been taken, or when twice that time has been counted
-    /// (at least a second, so the extra looks fit), whichever is first.
+    /// `timeout` times the patience has been counted and `extraLooks` more
+    /// looks have been taken, or when twice that time has been counted (at
+    /// least a second, so the extra looks fit), whichever is first.
     ///
-    /// Every app test runs on the main actor, and with the tests in
-    /// parallel the main actor is the run's bottleneck: siblings' drawing,
-    /// text recognition and fixture work queue on it, so one look can come
-    /// back seconds after it asked to. That time is the main actor serving
-    /// others, not the code under test being slow, and the code under test
-    /// waits in the same queue. So a look counts its time only up to
-    /// `lookAllowance` (times the patience): the wait lasts as many turns
-    /// of the main actor as it would on an idle one, however long the queue
-    /// makes them. With the main actor free a look takes its 10
-    /// milliseconds, and the wait ends on the clock as before. (This is a
-    /// diagnosis from local parallel runs; CI runs the lane serially.)
+    /// What is counted: the time `condition` itself takes, in full, and of
+    /// each sleep between looks no more than `lookAllowance` times the
+    /// patience. Every app test runs on the main actor, and with the tests
+    /// in parallel the main actor is the run's bottleneck: siblings'
+    /// drawing, text recognition and fixture work queue on it, so a 10
+    /// millisecond sleep can come back seconds late. That time is the main
+    /// actor serving others, not the code under test being slow, and the
+    /// code under test waits in the same queue; so the wait lasts as many
+    /// turns of the main actor as on an idle one. A slow condition, such as
+    /// one that draws and reads the window, is the test's own work and uses
+    /// up the time. With the main actor free a sleep takes its 10
+    /// milliseconds, and the wait ends on the clock. (This is a diagnosis
+    /// from local parallel runs; CI runs the lane serially.)
     ///
-    /// `now` and `sleep` are a test-only seam for the helper's own test; the
-    /// defaults are the real clock and `Task.sleep`.
+    /// `patience`, `now` and `sleep` are a test-only seam for the helper's
+    /// own test; the defaults are the run's patience, the real clock and
+    /// `Task.sleep`.
     @MainActor
     static func eventually(
         timeout: Duration = .seconds(20),
+        patience: Double = Patience.factor,
         now clock: @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now },
         sleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         _ condition: @MainActor () -> Bool
     ) async -> Bool {
-        let patient = Patience.scaled(timeout)
-        let allowance = Patience.scaled(lookAllowance)
+        let patient = timeout * patience
+        let allowance = lookAllowance * patience
         let hardStop = max(patient * 2, .seconds(1))
         var counted = Duration.zero
-        var last = clock()
+        var lookStarted = clock()
         var extra = extraLooks
         while true {
             if condition() { return true }
-            let now = clock()
-            counted += min(now - last, allowance)
-            last = now
+            let looked = clock()
+            counted += looked - lookStarted
             if counted >= hardStop { break }
             if counted >= patient {
                 if extra == 0 { break }
@@ -100,6 +111,8 @@ enum ShellFixtures {
             // Every app test runs on the main actor: a looser look leaves
             // it to the code under test.
             await sleep(.milliseconds(10))
+            lookStarted = clock()
+            counted += min(lookStarted - looked, allowance)
         }
         return condition()
     }

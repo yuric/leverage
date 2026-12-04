@@ -8,15 +8,16 @@ import Testing
 private typealias Fixtures = AgentFixtures
 
 extension FollowTiming {
-    /// Short waits, so a test that follows a request does not sit still. The
-    /// give-up is the app's own: no test that uses these timings checks
-    /// giving up (those set a give-up of their own), and the follow measures
-    /// it on the clock, which in a parallel run also counts the seconds the
-    /// main actor spends on other tests. A shorter ceiling let a follow give
-    /// up while the test still waited for its fake's answer.
+    /// Short waits, so a test that follows a request does not sit still. No
+    /// test that uses these timings checks giving up (those set a give-up of
+    /// their own), so the give-up is only a ceiling that ends a broken test:
+    /// `ShellFixtures.testLimit`. The follow measures it on the clock, which
+    /// in a parallel run also counts the seconds the main actor spends on
+    /// other tests; 30 seconds let a follow give up while the test still
+    /// waited for its fake's answer.
     static let quick = FollowTiming(
         waitSeconds: 1, idleDelay: .milliseconds(2), retryDelay: .milliseconds(2),
-        giveUpAfter: FollowTiming.normal.giveUpAfter)
+        giveUpAfter: ShellFixtures.testLimit)
 }
 
 @MainActor

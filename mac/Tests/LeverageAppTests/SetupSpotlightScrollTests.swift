@@ -168,8 +168,10 @@ struct SetupSpotlightScrollTests {
         let shell = try await MountedShell(layout: layout, width: 1340)
         defer { shell.close() }
 
-        shell.finishTask()
-        await shell.context.setup.load()
+        // Only setup learns the task is done; the board's reads fail from
+        // here on, its timed one included, while it still shows Working.
+        shell.finishTaskForSetupOnly()
+        await shell.loadSetup()
         shell.boardFails.value = true
         await shell.context.board.load()
         #expect(SetupGuide.visibleNote(shell.context.setup, navigator: shell.context.navigator)?.target == .doneTask)

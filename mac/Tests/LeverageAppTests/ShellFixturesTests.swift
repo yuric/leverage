@@ -18,52 +18,78 @@ struct ShellFixturesTests {
         func sleep(step: Duration) { sleeps += 1; elapsed += step }
     }
 
+    // These tests pin the patience at 1, so that the counts are exact: a
+    // fractional `LEVERAGE_TEST_PATIENCE`, such as 1.1, scales the steps and
+    // the deadline separately, and Duration rounding can move the last look
+    // by one.
+
     @Test("a condition that never holds ends at the hard stop while extra looks remain")
     func neverTrueEndsAtTheHardStop() async {
         let clock = FakeClock()
-        // Each look takes 40 milliseconds times the patience, inside its
-        // allowance, so it counts in full: at every patience the time is up
-        // after 20 looks and the hard stop, twice that, after 40, with 20
-        // extra looks used of the 50.
-        let step = Patience.scaled(.milliseconds(40))
+        // Each sleep takes 40 milliseconds, inside its allowance, so it
+        // counts in full: the time is up after 20 looks and the hard stop,
+        // twice that, after 40, with 20 extra looks used of the 50.
         let held = await ShellFixtures.eventually(
-            timeout: .milliseconds(800), now: { clock.now() }, sleep: { _ in clock.sleep(step: step) }
+            timeout: .milliseconds(800), patience: 1, now: { clock.now() },
+            sleep: { _ in clock.sleep(step: .milliseconds(40)) }
         ) { false }
         #expect(held == false)
         #expect(clock.sleeps == 40, "it stops at the hard stop, twice the time")
         #expect(clock.sleeps - 20 < ShellFixtures.extraLooks, "extra looks were still left")
     }
 
-    @Test("a look the main actor answers late counts only its allowance, so the wait keeps its turns")
+    @Test("a sleep the main actor answers late counts only its allowance, so the wait keeps its turns")
     func aBusyMainActorDoesNotUseUpTheWait() async {
         let clock = FakeClock()
-        // Each look comes back 5 seconds (times the patience) after it asked,
-        // as when siblings hold the main actor; it counts 50 milliseconds
-        // times the patience. The time is up after 40 looks and the hard stop
-        // after 80, as on an idle main actor, though 400 seconds have passed.
-        let step = Patience.scaled(.seconds(5))
+        // Each sleep comes back 5 seconds after it asked, as when siblings
+        // hold the main actor; it counts 50 milliseconds. The time is up
+        // after 40 looks and the hard stop after 80, as on an idle main
+        // actor, though 400 seconds have passed.
         let held = await ShellFixtures.eventually(
-            timeout: .seconds(2), now: { clock.now() }, sleep: { _ in clock.sleep(step: step) }
+            timeout: .seconds(2), patience: 1, now: { clock.now() },
+            sleep: { _ in clock.sleep(step: .seconds(5)) }
         ) { false }
         #expect(held == false)
         #expect(clock.sleeps == 80, "the wait took the turns an idle main actor gives it")
     }
 
-    @Test("a condition that holds after many late looks is still seen")
+    @Test("a condition that holds after many late sleeps is still seen")
     func heldAfterLateLooks() async {
         let clock = FakeClock()
-        let step = Patience.scaled(.seconds(5))
         let held = await ShellFixtures.eventually(
-            timeout: .seconds(2), now: { clock.now() }, sleep: { _ in clock.sleep(step: step) }
+            timeout: .seconds(2), patience: 1, now: { clock.now() },
+            sleep: { _ in clock.sleep(step: .seconds(5)) }
         ) { clock.sleeps >= 30 }
-        #expect(held, "30 looks at 5 seconds each are 150 seconds on the clock, and 1.5 counted")
+        #expect(held, "30 sleeps of 5 seconds each are 150 seconds on the clock, and 1.5 counted")
+    }
+
+    @Test("the condition's own time counts in full, so a slow condition uses up the wait")
+    func aSlowConditionCountsInFull() async {
+        let clock = FakeClock()
+        var looks = 0
+        // Each look takes a second of the test's own work, such as drawing
+        // and reading the window; the sleeps take no time. The time is up
+        // after 2 looks and the hard stop, 4 seconds, after 4; the wait then
+        // looks once more before it answers.
+        let held = await ShellFixtures.eventually(
+            timeout: .seconds(2), patience: 1, now: { clock.now() },
+            sleep: { _ in clock.sleep(step: .zero) }
+        ) {
+            looks += 1
+            clock.elapsed += .seconds(1)
+            return false
+        }
+        #expect(held == false)
+        #expect(looks == 5, "4 looks to the hard stop and the last one: \(looks)")
+        #expect(clock.sleeps == 3)
     }
 
     @Test("with no time at all it still takes its extra looks before giving up")
     func extraLooksFitAfterAZeroTimeout() async {
         let clock = FakeClock()
         _ = await ShellFixtures.eventually(
-            timeout: .zero, now: { clock.now() }, sleep: { _ in clock.sleep(step: .milliseconds(10)) }
+            timeout: .zero, patience: 1, now: { clock.now() },
+            sleep: { _ in clock.sleep(step: .milliseconds(10)) }
         ) { false }
         #expect(clock.sleeps == ShellFixtures.extraLooks)
     }
