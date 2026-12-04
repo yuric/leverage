@@ -1627,4 +1627,4 @@ missing from this list):
 - [0031. The account service's task roles call the hosting admin API](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
 - [0032. Evaluate an app-managed Linux runtime](adr/0032-evaluate-an-app-managed-linux-runtime.md) (proposed)
 - [0033. Best-effort isolation for app-run replies and recommendations](adr/0033-best-effort-isolation-for-app-run-replies.md)
-- [0034. Each source build tags its own API image](adr/0034-each-source-build-tags-its-own-api-image.md) (proposed)
+- [0034. Each source build tags its own API image](adr/0034-each-source-build-tags-its-own-api-image.md)

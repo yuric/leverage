@@ -2,6 +2,9 @@
 
 Status: Accepted
 
+Amended by [ADR 0034](0034-each-source-build-tags-its-own-api-image.md)
+(the image tag of a source build). The rest of this decision stands.
+
 ## Context
 
 The PRD's Core loop milestone is the first one the owner can use end to end
