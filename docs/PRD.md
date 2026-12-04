@@ -943,8 +943,29 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
 
 - [ ] Adding a login through the pop-up takes two steps and ends with the account listed and its usage shown, with no other click when the provider's tool is already installed.
 - [ ] A provider's tool that is missing is installed from the pop-up after the owner confirms, with no terminal.
+  (Proven with a stand-in installer:
+  `mac/Tests/LeverageAppTests/AddCredentialModelTests.swift` "a missing tool
+  shows what will be installed and from where, with Install and Cancel" and
+  "Install sends install_tool for that provider under a new key and says it is
+  installing"; `mac/Tests/LeverageHelperTests/ToolInstallerTests.swift` "an
+  install_tool request installs the tool and reports it installed with its
+  version"; `mac/Tests/LeverageHelperTests/AddChecksTests.swift` "a missing tool
+  names what would be installed and from where, and fails when the wait ends".)
 - [ ] A signed-out tool is caught in the pop-up, and the flow continues on its own once the owner has signed in.
+  (Proven with stand-in tools:
+  `mac/Tests/LeverageHelperTests/AddChecksTests.swift` "installed, signed out,
+  then signed in in the provider's own window: the add goes on with no Retry"
+  and "Gemini has no status command: the repeated test prompt notices the
+  sign-in and goes on";
+  `mac/Tests/LeverageAppTests/AddCredentialModelTests.swift` "waiting for the
+  owner's sign-in says so, and goes away by itself once the sign-in is seen".)
 - [ ] Two accounts of one provider show separate limits and both stay signed in, for Claude and Codex, and for Grok when two accounts are available.
+  (Proven with stand-in tools:
+  `mac/Tests/LeverageEndToEndTests/AddAndReadEndToEndTests.swift` "Add schedules
+  a first read, Refresh preserves sign-in, and Verify finds a sign-out", run by
+  `scripts/e2e_credentials.sh` with two Claude and two Codex logins; the two
+  accounts of each show different figures and every login stays active. Grok has
+  one login only, so its clause does not arise.)
 - [ ] A Codex account shows the same number of resets as the Codex tool reports for it.
 - [ ] A Claude account with a reset grant shows its count and kind. This needs an account that has one.
 - [x] A saved token is not returned by any interface, appears only masked, and is never sent to the server.
@@ -955,7 +976,19 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
 - [x] A login found signed out during a run hands off like a limit. With no candidate available, the task is held with `credential_signed_out` until a login is verified.
 - [x] Removing a credential that a seat uses or that open work records is refused.
 - [ ] Refreshing usage spends no reset and changes no sign-in.
+  (Proven with stand-in tools:
+  `mac/Tests/LeverageHelperTests/UsageRefreshReadsOnlyTests.swift` "a Codex
+  refresh runs only the version, status and app-server reads, and leaves the
+  sign-in as it was" and "a token refresh sends one read of the provider's
+  catalogue URL and no body, and keeps the token";
+  `mac/Tests/LeverageHelperTests/CodexAppServerTests.swift` "usage sends only
+  the handshake and the two parameterless reads". No other login has a reader.)
 - [ ] The Handoff tab shows the fixed rules and the one order, and has no switch for any rule.
+  (Proven: `mac/Tests/LeverageAppTests/HandoffTabNoSwitchTests.swift` "the tab's
+  structure holds the order and the rules and no toggle, picker, menu or other
+  choice", "drawn, the tab shows the order and each of the eight rules whole,
+  numbered and in order" and "pressing across a rule's row does nothing, and
+  pressing an account row only moves it".)
 
 The limit and sign-out lines are shown by replaying recorded provider replies with a near reset time. Recorded replies are scrubbed of account emails, account ids, tokens and the providers' plan identifiers before they are committed. A usage reply recorded from a real account is not committed: the repository holds made-up replies that follow its shape.
 
@@ -1033,9 +1066,23 @@ Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
 - [x] `scripts/check_model_catalog.py` rejects a model with no evidence, no price or, where it is required, no tool support. The server refuses a model the snapshot does not list. `scripts/refresh_models.py` is run only by the maintainer, never in continuous integration.
 - [x] While every token provider says it does not carry out work, no token is an available candidate.
 - [ ] The Candidates tests cover a harness that cannot act and one that cannot run commands. Eligibility reads neither fact itself: it places a seat only on the first credential `Candidates.first_available` keeps for the task, which passes over such a harness.
+  (Proven: `api/test/engine/entries/token_work_test.rb` "FR-072: a harness that
+  cannot run commands is passed over for a build criterion still open, not for a
+  review" and "FR-072: a harness that cannot act is passed over while the task
+  has an approved outward action";
+  `api/test/engine/eligibility_cannot_act_test.rb` "a harness that cannot act:
+  approving the outward action grants its builder no action lease" and "a
+  harness that cannot run commands: a Ready task with a build criterion is not
+  offered, with only a review criterion it is".
+  `api/lib/leverage/eligibility.rb` names neither fact and reaches them only
+  through `Candidates.first_available`.)
 - [ ] Own loop: a stand-in model that reaches outside the work folder by a path or a symbolic link, or writes during a review, is refused. A loop past its turn cap ends as a failure. Connect does not offer a build on the loop. (Not applicable while tokens carry out work through opencode, [ADR 0024](adr/0024-tokens-through-opencode.md).)
 - [ ] A scan of the network traffic of the automated tests in continuous integration finds no request to a provider host (FR-074). A scan of the tracked files for provider host names, which allows the tests' own folders, does not show it.
 - [ ] The provider rule's tests cover the decided answer to the aggregator decision: an OpenRouter token counts as its own provider, so it may review work a Claude login built (FR-075).
+  (Proven: `api/test/engine/rules/provider_rule_test.rb` "a login and an API
+  token of one vendor are one provider; OpenRouter is its own";
+  `api/test/engine/providers_test.rb` "the real descriptors: logins carry out
+  work on one harness each, every token on opencode (FR-071, FR-075)".)
 - [x] A test in continuous integration adds a made-up provider to a copy of the contract, regenerates, builds the runner on Linux, and runs the conformance suite and the chosen way of carrying out a token's work against the stand-in to an answer.
 - [x] A stand-in token run reports spend before it ends. A run that crosses the task's cap is held with `budget`. A run on a model with no price never starts.
 - [x] The generator and the contract tests refuse a base address whose host is off the allow-list, and a loopback host.
@@ -1130,6 +1177,13 @@ app applies them are in [docs/subscription/plan-features.md](subscription/plan-f
 ### Acceptance criteria for Subscription
 
 - [ ] The row, the menu, the appearance settings, and the Rules tab work with no subscription service at all.
+  (Proven: `mac/Tests/LeverageAppTests/NoSubscriptionServiceTests.swift` "the
+  row says No subscription with no problem, nothing is offered, and no plan
+  feature is limited", "the menu opens with the email and No subscription, and
+  Settings and Sign out act", "pressing an appearance choice saves it, and
+  Settings opened again draws it chosen, with no subscription call and no error"
+  and "the owner turns a rule off with its switch and the Rules tab shows it
+  off, with no error and no billing call".)
 - [ ] With Stripe in test mode, an owner with no subscription chooses Plus, pays in the browser with Stripe's test card, and the app shows "You're on Plus" without being restarted.
 - [ ] With Stripe's test card that fails on renewal, the row, the banner and one Needs you item appear, a run in progress goes on, and all three clear when the card is updated.
 - [ ] A search of the repository, the logs and the event log after those runs finds no card number, security code or Stripe secret key.

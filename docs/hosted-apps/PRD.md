@@ -165,9 +165,23 @@ Decided in the design review on 1 December 2026, for HA-16.
    (HA-12, HA-17).
 4. A second app at the limit of 1 is refused by the hosting service, and a
    second deploy of the same app is not (HA-18).
+   (Proven on stand-ins only; the AWS run is still open:
+   `hosting/test/control_api_test.rb`
+   `test_limit_one_refuses_a_second_app_but_not_a_second_deploy_of_the_same_app`.)
 5. A folder changed after Submit and an image other than the approved
    digest are both refused, and the task is not Done without the receipt
    (HA-4 to HA-9).
+   (Proven on stand-ins only; the AWS run is still open:
+   `mac/Tests/LeverageHelperTests/HostedAppsTests.swift` "a snapshot changed
+   after Submit is never built: the action stops with snapshot_changed";
+   `mac/Tests/LeverageHelperTests/HostedAppsHardeningTests.swift` "a registry
+   that reports another digest than the approved one is caught: nothing is
+   deployed"; `hosting/test/deployer_test.rb`
+   `test_a_deploy_that_does_not_match_its_grant_is_refused_before_any_step`;
+   `api/test/engine/hosted_apps_test.rb` "the owner cannot mark a deploy done,
+   and a builder cannot start it (FR-179)" and "an invalid receipt holds the
+   task; after a retry the earlier grant's receipt is stale; the new one
+   finishes".)
 6. A static-site entry deploys to S3 and opens at its address (HA-13).
 7. The priced model in [answer 10](#proposed-answers), with its inputs
    replaced by the measured sample that answer describes, gives the cost
