@@ -248,18 +248,27 @@ file that is released.
 
 The kept SBOM is also a release asset, `Leverage-macOS-arm64.cdx.json`,
 beside the installer. While the release is still a draft, and before a
-stamped release's appcast is signed, the command records the SBOM's
-SHA-256 in `in-flight.json` and uploads the kept file. It then reads the
-release back, and the asset's GitHub digest must be that SHA-256, with the
-other assets unchanged, or the release stops unpublished. Every later read
-of the release, up to the completion record, binds the asset to that
-digest, so the published SBOM names the SHA-256 of the installer beside
-it. A rerun that finds the SBOM on the release uploads nothing; if its
-bytes differ, the release stops and the asset is never replaced. A rerun
-whose checkpoint records another SBOM digest stops before any upload. An
-interrupted upload's empty asset is cleared only when the checkpoint
-records this SBOM's digest. A published release without its SBOM stops
-unchanged and is not promoted.
+stamped release's appcast is signed, the command checks that the SBOM is
+not on the release, records its SHA-256 in `in-flight.json` and uploads
+the kept file. It then reads the release back, and the asset's GitHub
+digest must be that SHA-256, with the other assets unchanged, or the
+release stops unpublished. The appcast is signed and uploaded only while
+the release holds exactly the assets that check verified, the SBOM
+included. Every later read of the release, up to the completion record,
+binds the asset to that digest, so the published SBOM names the SHA-256
+of the installer beside it. Just before `promote`, the published release
+must still have every verified asset, by ID and digest, for either kind of
+installer, or nothing is promoted. A rerun that finds the SBOM on the
+release uploads nothing; if its bytes differ, the release stops and the
+asset is never replaced. A rerun whose checkpoint records another SBOM
+digest stops before any upload. An interrupted upload's empty asset is
+cleared only when the checkpoint records this SBOM's digest; a run that
+refuses to clear it records nothing, so a rerun refuses too. A published
+release without its SBOM stops unchanged and is not promoted.
+`scripts/mac_draft_assets.py verify`, which a rerun of
+`scripts/stage_mac_installer.sh` and the notarizing workflow call, accepts
+the SBOM and the appcast only on a finalized draft, and requires each to
+keep its asset ID and digest across its reads.
 
 The SBOM lists only what the installer ships or builds from. It lists the
 gems Bundler installs in the linux/arm64 API image: from the locked gems in

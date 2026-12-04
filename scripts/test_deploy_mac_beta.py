@@ -58,7 +58,7 @@ class MacBetaReleaseTest(unittest.TestCase):
                  receipt=None, record=None, channel=None, state=None, say=None, fails=None,
                  drop_feed_after=None, replace_receipt_after=None, channel_after=None, withdraw_after=None,
                  remove_dmg=False, existing_sbom=None, changed_after_rehearsal=False,
-                 sbom_on_release=None, sbom_upload=None, sbom_checkpoint=None):
+                 sbom_on_release=None, sbom_upload=None, sbom_checkpoint=None, drop_sbom_after=None):
         """Run deploy() on fixtures. `receipt` and `record` are a public receipt and a
         completion record left by an earlier run; `channel` is what the release channel's
         status command prints; `state` reuses a release state folder across runs.
@@ -69,7 +69,9 @@ class MacBetaReleaseTest(unittest.TestCase):
         right one there once the release has its appcast or is published, True always,
         False never, "different" other bytes and "starter" an interrupted upload.
         `sbom_upload` makes the SBOM upload fail ("starter") or land other bytes ("corrupt").
-        `sbom_checkpoint` is the SBOM digest an earlier run checkpointed."""
+        `sbom_checkpoint` is the SBOM digest an earlier run checkpointed. `drop_sbom_after`
+        names the step after which the SBOM leaves the release; "publish_sbom" is the return
+        of that function."""
         events = []
         channel = copy.deepcopy(channel) if channel else dict(active=None, pending=None, builds={})
         channel.setdefault("tags", {key: TAG for key in channel["builds"]})
@@ -221,6 +223,8 @@ class MacBetaReleaseTest(unittest.TestCase):
             else:
                 self.fail(args)
             events.append(event)
+            if event == drop_sbom_after:
+                assets[:] = [item for item in assets if item["name"] != SBOM]
             if event == drop_feed_after:
                 assets[:] = [item for item in assets if item["name"] != APPCAST]
             if event == replace_receipt_after:
@@ -241,9 +245,15 @@ class MacBetaReleaseTest(unittest.TestCase):
             initial["assets"] = []
         if unfinished_cleanup:
             initial["assets"] = [*initial["assets"], dict(name="Leverage-signed-candidate.dmg")]
+        def publish_sbom(*args):
+            verified = release["publish_sbom"](*args)
+            if drop_sbom_after == "publish_sbom":
+                assets[:] = [item for item in assets if item["name"] != SBOM]
+            return verified
+
         with (contextlib.nullcontext(state) if state else tempfile.TemporaryDirectory()) as tmp, \
                 patch.dict(deploy.__globals__, dict(
-                run=run, output=output, require_main=Mock(), verify_entry_points=lambda _: events.append("buttons"), STATE=Path(tmp),
+                run=run, output=output, publish_sbom=publish_sbom, require_main=Mock(), verify_entry_points=lambda _: events.append("buttons"), STATE=Path(tmp),
                 subprocess=Mock(check_output=check_output, run=Mock(return_value=subprocess.CompletedProcess(
                     [], 1 if missing_release else 0, json.dumps(initial), "release not found" if missing_release else ""))))):
             if receipt:
@@ -359,6 +369,38 @@ class MacBetaReleaseTest(unittest.TestCase):
         self.assertEqual(["No local checkpoint for the interrupted SBOM upload."], said)
         self.assertNotIn("clear-sbom-starter", events)
         self.assertNotIn("publish", events)
+
+    # Review of #273, finding 1: the published asset set is required just before promotion.
+    def test_an_sbom_gone_after_publication_is_never_promoted(self):
+        for stamped in (False, True):
+            with self.subTest(stamped=stamped):
+                said = []
+                events = self.exercise(stamped=stamped, drop_sbom_after="publish", fails=True, say=said)
+                self.assertIn("publish", events)
+                self.assertNotIn("promote", events)
+                if not stamped:  # a stamped release's appcast check finds it earlier
+                    self.assertEqual(["The published release differs from the verified assets; not promoted."], said)
+
+    # Review of #273, finding 2: a refusal never records the intent that would allow a deletion.
+    def test_a_refused_starter_stays_refused_on_every_rerun(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for _ in range(2):
+                said = []
+                events = self.exercise(sbom_on_release="starter", state=tmp, say=said)
+                self.assertEqual(["No local checkpoint for the interrupted SBOM upload."], said)
+                self.assertNotIn("clear-sbom-starter", events)
+                self.assertNotIn("upload-sbom", events)
+                self.assertNotIn("sbom_sha256", self.checkpoint)
+
+    # Review of #273, finding 3: the appcast is signed only beside the verified SBOM.
+    def test_an_sbom_gone_before_the_appcast_stage_signs_and_uploads_nothing(self):
+        for options in (dict(), dict(sbom_on_release=True)):
+            with self.subTest(**options):
+                said = []
+                events = self.exercise(stamped=True, drop_sbom_after="publish_sbom", fails=True, say=said, **options)
+                self.assertEqual(["The finalized draft changed before the appcast stage."], said)
+                for step in ("sign-feed", "upload-feed", "verify-feed", "publish", "promote"):
+                    self.assertNotIn(step, events)
 
     def test_an_sbom_upload_that_lands_other_bytes_stops_before_publication(self):
         said = []
