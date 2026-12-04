@@ -306,7 +306,7 @@ struct HostedApps: Sendable {
             return false
         }
         // The image is made in the task's turn, so a removal's clean-up
-        // never runs while the image is retained.
+        // never runs while the image is being built and retained.
         try? await withHeartbeat(request, .build) { await tasks.begin(taskID) }
         let built = await buildInTurn(request, actionID: actionID, taskID: taskID, recorded: recorded, tool: tool)
         await tasks.end(taskID)

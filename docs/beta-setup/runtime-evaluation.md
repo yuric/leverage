@@ -501,7 +501,8 @@ beta.6 review responses returned the task folder as the top-level work
 reference. For this run the reviewer compared the files at that path
 with the frozen copy before passing the review. The helper built from
 the frozen copy. Its worker ran in a two-CPU, 2 GiB Linux guest without
-host mounts. The BuildKit service and its children had IP access denied.
+host mounts. The BuildKit systemd unit denied IP access to the service and its
+children. The static definition contained no RUN step to exercise egress.
 The helper supplied the generated Dockerfile, requested Linux ARM64 and
 retained the manifest under its SHA-256 digest:
 
@@ -556,7 +557,14 @@ read before forwarding the deploy request. Its evidence files retained
 the tuple check, digest, sizes and outcome. They contained no passwords
 or bearer tokens. Both grants have expired and the observer has exited.
 The operator corrected only the observer between attempts. The helper
-called the upstream crane executable directly both times.
+called the upstream crane executable directly both times. Its code-signing
+identifier was `com.leverage.rehearsal.helper` with the hardened runtime
+and timestamp. The private launch specified a loopback workspace API,
+the observer's loopback hosting URL and a separate support directory.
+The disposable owner registered the helper through the workspace API.
+Its hosted session was delivered through the helper's stdin. The final
+observer source SHA-256 was
+`1a3215433655e6509671d85e0717e4e4c1cf72aae8ada60c1f640d70747550c4`.
 
 A separate local API rehearsal exercised the frozen review reference on
 the corrected server. A real Claude reviewer read a synthetic single-page
@@ -572,9 +580,11 @@ as the briefing itself. HTTP tests cover the frozen snapshot, a waived
 snapshot and an ordinary task. The beta.6 workspace used in the live run
 predates that correction.
 
-The public beta still uses Docker. The installed-app migration,
-background services, web-app task build and qualification on a clean
-8 GB M1 remain open. [Private build procedure](../../scripts/runtime-prototype/builder/README.md#build-a-task-snapshot-with-the-helper).
+The public beta still uses Docker. Public qualification covers the packaged worker and pusher, static and
+web tasks through the public helper, retained-image recovery, hosting
+refusals, installed migration and recovery, background services and
+matched resource measurements. It requires clean signed builds on macOS
+14.x and 26.5.1 without Docker, including a physical 8 GB M1. [Private build procedure](../../scripts/runtime-prototype/builder/README.md#build-a-task-snapshot-with-the-helper).
 
 ## Private offline web-app build, December 4, 2026
 

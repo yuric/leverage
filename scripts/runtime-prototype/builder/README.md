@@ -59,6 +59,12 @@ A customer-ready builder must still handle real snapshots of both stacks,
 resource limits, interrupted builds, artifact retention and cleanup,
 approved registry credentials, and the clean supported Mac qualification.
 
+Public qualification covers the packaged worker and pusher, static and
+web tasks through the public helper, retained-image recovery, hosting
+refusals, installed migration and recovery, background services and
+matched resource measurements. It requires clean signed builds on macOS
+14.x and 26.5.1 without Docker, including a physical 8 GB M1.
+
 ## Rehearse owner approval on a development Mac
 
 After the builder has exited, the local hosting fixture exercises the
@@ -179,3 +185,29 @@ recovery cases pass through the helper and workspace API.
 
 The [runtime decision](../../../docs/adr/0032-evaluate-an-app-managed-linux-runtime.md)
 records the fresh-approval requirement.
+
+Before enabling this backend in a public release, verify these cases:
+
+- After a crash, clean abandoned `crane-config-*`, `docker-config-*`,
+  `build-*` and `workers-*` directories before polling. Check that an
+  active helper retains its data and that registry credentials are gone.
+- Missing packaged tools or an unavailable worker need their own causes
+  and recovery messages. Exercise redacted build and push diagnostics
+  with output beyond the 1 MiB capture limit.
+- Measure disk use for retained layouts and private push copies. Bound
+  the space they consume and prune superseded, unreferenced images.
+  Preserve approved images and pending cleanups across a backend change.
+- Verify offline base pins, network policy for Dockerfile RUN steps,
+  worker cache cleanup, removal of task content and concurrent memory
+  use on the minimum Mac. Check Unix socket length wherever sockets
+  are used to reach a worker.
+- Restrict production pushes to the hosting service's HTTPS registry.
+  Check configured proxy behavior and the digest under that connection.
+- Verify upstream artifacts, sign the tools, include their LICENSE and
+  NOTICE files, and fail a public build containing the private rehearsal
+  flag.
+- Before the next beta with frozen review references, run a static and
+  a web review from a helper-created snapshot through the shipped runner
+  and a real provider. Verify the reviewer can read it and that every
+  reviewer-facing reference points to that snapshot. Exercise any
+  build or test needing writes in a separate scratch copy.

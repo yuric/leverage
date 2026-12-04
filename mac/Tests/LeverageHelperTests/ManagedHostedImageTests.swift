@@ -126,6 +126,81 @@ struct ManagedImageStorageTests {
         let tools = fixture.rig.toolDir
         let support = fixture.rig.support.appendingPathComponent("quote \" and comma,")
         let hosted = support.appendingPathComponent("hosted")
+        let (digest, _) = try writeLayout(to: tools)
+        let snapshot = tools.appendingPathComponent("snapshot")
+        try write("submitted work", to: snapshot.appendingPathComponent("page"))
+        try installBuildKit(in: hosted, tools: tools, snapshot: snapshot, dockerfile: "FROM scratch",
+                            dockerignore: ".env", digest: digest)
+        try write("#!/bin/sh\nexit 1\n", to: tools.appendingPathComponent("crane"), executable: true)
+        let tool = ManagedImageTool(tools: tools, supportFolder: support, timings: .standard)
+        #expect(await tool.unavailable() == nil)
+        for _ in 0..<2 {
+            #expect(try await tool.build(snapshot: snapshot, dockerfile: "FROM scratch", dockerignore: ".env",
+                                         taskID: fixture.task, scratch: hosted.appendingPathComponent("build")) == digest)
+        }
+        #expect(await tool.listImages(taskID: fixture.task) == [DockerTool.localTag(taskID: fixture.task, digest: digest)])
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: hosted.path)) == ["images", "buildkit.sock"])
+    }
+
+    @Test("The private helper deploys its recorded managed image and hands the signed receipt back")
+    func managedDeployDispatch() async throws {
+        let fixture = try HostedRig()
+        let tools = fixture.rig.toolDir
+        var settings = fixture.rig.settings
+        settings.managedImageToolsFolder = tools
+        let hosted = HostedApps(api: fixture.rig.api, hosting: fixture.service.client(),
+                                settings: settings, timings: fastHosted, log: quietLog)
+        #expect(await hosted.perform(fixture.request(.snapshotWork)))
+        let snapshot = try #require(fixture.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self))
+        let context = URL(fileURLWithPath: snapshot.snapshotPath)
+        let manifest = try AppManifest.read(snapshot: context)
+        let (digest, _) = try writeLayout(to: tools)
+        try installBuildKit(in: hosted.hostedFolder, tools: tools, snapshot: context, dockerfile: AppManifest.dockerfile(for: manifest),
+                            dockerignore: AppManifest.dockerignore(for: manifest), digest: digest)
+        try write(#"""
+            #!/usr/bin/python3
+            import json, pathlib, sys
+            pushed = pathlib.Path(__file__).parent.parent / "state" / "docker-pushed.json"
+            if sys.argv[1] == "push":
+                layout, target = pathlib.Path(sys.argv[2]), sys.argv[3]
+                descriptor, = json.loads((layout / "index.json").read_text())["manifests"]
+                pushed.write_text(json.dumps({target: descriptor["digest"]}))
+            elif sys.argv[1] == "digest":
+                print(json.loads(pushed.read_text())[sys.argv[2]])
+            else:
+                sys.exit(1)
+            """#, to: tools.appendingPathComponent("crane"), executable: true)
+        #expect(await hosted.perform(fixture.request(.buildImage, snapshotHash: snapshot.snapshotHash)))
+        let built = try #require(fixture.body(.recordImageDigest, as: RecordImageDigestRequest.self))
+        #expect(built.imageDigest == digest && built.snapshotHash == snapshot.snapshotHash)
+        #expect(fixture.service.requests.isEmpty)
+        let pushed = fixture.rig.tools.state.appendingPathComponent("docker-pushed.json")
+        #expect(!FileManager.default.fileExists(atPath: pushed.path))
+
+        let request = fixture.request(.deployApp, digest: built.imageDigest)
+        try #require(await hosted.perform(request))
+        let start = try #require(fixture.body(.startDeploy, as: StartDeployRequest.self))
+        let deploy = try #require(fixture.service.requests.first { $0.path == "/v1/deploys" })
+        #expect(deploy.body?["image_digest"] == .string(digest))
+        #expect(deploy.body?["grant_id"] == .string(start.grantID) && start.helperRequestID == request.id)
+        let app = try #require(fixture.service.app(task: fixture.task))
+        let tag = String(start.grantID.dropFirst("grant_".count)) + "-" + digest.prefix(12)
+        let expected = "\(StandInHostingService.registry)/apps/\(app.appID):\(tag)"
+        let pushes = try Data(contentsOf: pushed)
+        #expect(try JSONDecoder().decode([String: String].self, from: pushes) == [expected: "sha256:" + digest])
+        let receipt = try #require(fixture.body(.recordDeployReceipt, as: RecordDeployReceiptRequest.self)?.receipt)
+        #expect(receipt.grantID == start.grantID && receipt.imageDigest == digest)
+        #expect(receipt.taskID == fixture.task.contractString && receipt.actionID == fixture.action.contractString)
+        #expect(receipt.workspaceID == fixture.workspace.contractString && receipt.address == app.address)
+        #if canImport(CryptoKit)
+        try expectValidHostingReceipt(receipt)
+        #endif
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: hosted.hostedFolder.path)) == ["images", "buildkit.sock"])
+        #expect(fixture.dockerCalls().isEmpty)
+    }
+
+    private func installBuildKit(in hosted: URL, tools: URL, snapshot: URL, dockerfile: String,
+                                 dockerignore: String, digest: String) throws {
         try FileManager.default.createDirectory(at: hosted, withIntermediateDirectories: true)
         let socket = Process()
         socket.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -135,23 +210,23 @@ struct ManagedImageStorageTests {
         socket.waitUntilExit()
         try #require(socket.terminationStatus == 0)
 
-        let (digest, _) = try writeLayout(to: tools)
-        let snapshot = tools.appendingPathComponent("snapshot")
-        try write("submitted work", to: snapshot.appendingPathComponent("page"))
+        let expected = ["snapshot": snapshot.path, "dockerfile": dockerfile, "dockerignore": dockerignore]
+        try JSONEncoder().encode(expected).write(to: tools.appendingPathComponent("expected-build.json"))
         try write(#"""
             #!/usr/bin/python3
             import csv, json, pathlib, shutil, sys
             here = pathlib.Path(__file__).parent
+            expected = json.loads((here / "expected-build.json").read_text())
             args = sys.argv[1:]
             if args[-2:] == ["debug", "workers"]:
                 sys.exit(0)
             def option(key):
                 return args[args.index(key) + 1]
             assert option("--opt") == "platform=linux/arm64"
-            assert "context=" + str(here / "snapshot") in args
+            assert "context=" + expected["snapshot"] in args
             definitions = pathlib.Path(next(a[11:] for a in args if a.startswith("dockerfile=")))
-            assert (definitions / "Dockerfile").read_text() == "FROM scratch"
-            assert (definitions / "Dockerfile.dockerignore").read_text() == ".env"
+            assert (definitions / "Dockerfile").read_text() == expected["dockerfile"]
+            assert (definitions / "Dockerfile.dockerignore").read_text() == expected["dockerignore"]
             kind, archive, target = next(csv.reader([option("--output")]))
             assert (kind, archive) == ("type=oci", "tar=false") and target.startswith("dest=")
             digest = "\#(digest)"
@@ -163,15 +238,6 @@ struct ManagedImageStorageTests {
                     shutil.copyfile(path, dest)
             pathlib.Path(option("--metadata-file")).write_text(json.dumps({"containerimage.digest": "sha256:" + digest}))
             """#, to: tools.appendingPathComponent("buildctl"), executable: true)
-        try write("#!/bin/sh\nexit 1\n", to: tools.appendingPathComponent("crane"), executable: true)
-        let tool = ManagedImageTool(tools: tools, supportFolder: support, timings: .standard)
-        #expect(await tool.unavailable() == nil)
-        for _ in 0..<2 {
-            #expect(try await tool.build(snapshot: snapshot, dockerfile: "FROM scratch", dockerignore: ".env",
-                                         taskID: fixture.task, scratch: hosted.appendingPathComponent("build")) == digest)
-        }
-        #expect(await tool.listImages(taskID: fixture.task) == [DockerTool.localTag(taskID: fixture.task, digest: digest)])
-        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: hosted.path)) == ["images", "buildkit.sock"])
     }
 
     @Test("Only a single, local Linux ARM64 image can be retained",
