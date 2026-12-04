@@ -508,17 +508,15 @@ final class AddCredentialModel {
                 if isToken {
                     // A token's Add, once sent, is answered even if the
                     // pop-up closes, so that its slot is known. Nothing is
-                    // sent for a session that ended meanwhile: the session
-                    // is checked right before each of the transport's
-                    // attempts, the first included.
+                    // sent for a session that ended meanwhile: the session's
+                    // client starts each of its attempts only while the
+                    // session's gate is open (`SessionGate`).
                     let api = self.api
                     let isCurrent = sessionIsCurrent
                     do {
                         let outcome = try await Task { @MainActor in
-                            try await HTTPTransport.$mayStillSend.withValue({ await isCurrent() }) {
-                                guard isCurrent() else { throw HTTPTransport.SendNotAllowed() }
-                                return try await api.addCredential(request, key: key)
-                            }
+                            guard isCurrent() else { throw HTTPTransport.SendNotAllowed() }
+                            return try await api.addCredential(request, key: key)
                         }.value
                         guard let answered = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
                         result = answered

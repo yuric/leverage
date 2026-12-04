@@ -284,6 +284,33 @@ final class HostedSignInTests {
         await app.prepareToQuit()
     }
 
+    // Finding 5 of the sixth review of #301: the Keychain cannot be read
+    // for a moment, so the workspace stays locked; it is asked again.
+    @Test("a Keychain that cannot be read at launch keeps the workspace locked and is asked again: the workspace opens once it answers")
+    func unreadableKeychainIsAskedAgain() async throws {
+        accountStore.token.value = "stored-account"
+        accountStore.failure.value = CocoaError(.fileReadUnknown)
+        let verified = StubURLProtocol.Answer(status: 200, json: #"{"user":\#(user)}"#)
+        let grant = grantReply
+        let tick = Duration.milliseconds(45)
+        let (app, _) = model([], interval: tick, accountRespond: { request, _ in
+            switch request.url?.path {
+            case "/session": verified
+            case "/workspace_grants": grant
+            default: .init(status: 500, json: "{}")
+            }
+        })
+        await app.launch()
+        #expect(app.phase == .signIn)
+        try await Task.sleep(for: tick * 3)
+        #expect(app.phase == .signIn, "locked while it cannot be read")
+        #expect(accountRequests.isEmpty)
+        accountStore.failure.value = nil
+        #expect(await ShellFixtures.eventually { app.phase == .ready })
+        #expect(accountStore.token.value == "stored-account")
+        await app.prepareToQuit()
+    }
+
     @Test("an in-flight recovery failure cannot replace a busy registration")
     func lateRecoveryLeavesRegistrationAlone() async throws {
         accountStore.token.value = "stored-account"
