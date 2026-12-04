@@ -1006,6 +1006,51 @@ final class HostedSessionInvariantsTests {
         #expect(other.offline && other.lease.accountID == accountB)
     }
 
+    // Finding 3 of the eighth review of #301: account B's lease and
+    // hosted session are stored while account A's deletion is on its way.
+    // The confirmation is of A: nothing of B is marked, queued or cleared.
+    @Test("a confirmed deletion of one account leaves another account's stored lease as it was: only the deleted account's device sessions are signed out")
+    func deletionLeavesAnotherAccountsLease() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA, bearerB: accountB]
+        let mac = access(markers: markers.url)
+        let opened = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        let gate = SessionGate()
+        mac.opened(opened.lease, gate: gate)
+        let hold = DispatchSemaphore(value: 0)
+        service.hold.value = hold
+        service.deletes.value = true
+        let deletion = Task { try await mac.deleteAccount(password: "made-up-password") }
+        try #require(await arrived("POST /account_deletion"))
+
+        // B's lease and hosted session are restored into the Keychain.
+        let otherToken = "made-up-local-session-of-b"
+        try accountStore.save(bearerB)
+        try storeLease(of: accountB, boundTo: bearerB, token: otherToken)
+        let before = localStore.token.value
+
+        hold.signal()
+        try await deletion.value
+        service.hold.value = nil
+        #expect(!gate.isOpen, "A's opening ended")
+        #expect(localStore.token.value == before, "B's lease is not marked")
+        #expect(accountStore.token.value == bearerB)
+        var revoked: [String] = []
+        try await mac.finishRevocation { revoked.append($0) }
+        #expect(revoked == [opened.lease.localToken], "only A's device session")
+        #expect(localStore.token.value == before)
+        #expect(mac.revocation(for: bearerB) == .absent)
+
+        // A new process, offline: B's offline time is still there.
+        service.unreachable.value = true
+        let restored = try #require(try await access(markers: markers.url).restore(at: url, revoking: { _ in
+            Issue.record("signed out a device session at restart")
+        }))
+        #expect(restored.offline && restored.lease.accountID == accountB && restored.lease.localToken == otherToken)
+    }
+
     // The own pass of the fifth round: every reply against "a reply of an
     // earlier state changes nothing". A check of the hosted account finds
     // another account's session, but is answered after a revocation began

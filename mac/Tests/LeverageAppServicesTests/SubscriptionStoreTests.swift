@@ -630,6 +630,72 @@ struct SubscriptionStoreTests {
         #expect(try store.keep(SubscriptionSnapshot(.paymentDue(due("in_made_up_3"))), account: Self.other).news == .known)
     }
 
+    // Finding 1 of the eighth review of #301: a failed payment kept
+    // before the service named its invoice goes to the history, and the
+    // service then names it as invoice A. The history's entry is A's from
+    // then on, so invoice B, of the same plan, amount and dates, matches
+    // neither it nor the note written on A.
+    @Test("a history entry matched to a payment the service names by its invoice is that invoice's alone: another invoice with the same amounts and dates is announced and gets none of its notes")
+    func historyEntryIsBoundToItsInvoice() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let store = SubscriptionStore(folder: folder.url)
+        func due(_ invoice: String?) -> SubscriptionPaymentDue {
+            SubscriptionPaymentDue(
+                plan: .plus, amountCents: 2000, currency: "usd", declinedOn: Self.day, payBy: Self.later, invoiceID: invoice)
+        }
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(due(nil))), account: Self.owner).news == .new)
+        try store.save(Self.states[1], account: Self.owner)
+        // The same decline, now named.
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(due("in_made_up_a"))), account: Self.owner).news == .known)
+        try store.save(Self.noted(due("in_made_up_a"), "made-up note on A"), account: Self.owner)
+
+        let other = try SubscriptionStore(folder: folder.url).keep(SubscriptionSnapshot(.paymentDue(due("in_made_up_b"))), account: Self.owner)
+        #expect(other.news == .new, "B was never announced")
+        #expect(other.snapshot.localNotes.isEmpty, "A's note is not B's")
+        try store.save(Self.states[1], account: Self.owner)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(due("in_made_up_b"))), account: Self.owner).snapshot.localNotes.isEmpty)
+        let again = try store.keep(SubscriptionSnapshot(.paymentDue(due("in_made_up_a"))), account: Self.owner)
+        #expect(again.news == .known && again.snapshot.localNotes.map(\.text) == ["made-up note on A"])
+    }
+
+    // Finding 2 of the eighth review of #301: the entry decodes, but its
+    // status says there is no failed payment while it holds one, with
+    // the owner's note.
+    @Test("an entry whose status disagrees with the failed payment and notes it holds is not believed: it is copied aside and carried as written",
+          arguments: ["none", "active"])
+    func inconsistentEntryIsNotReadable(status: String) throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let live = folder.path(SubscriptionStore.fileName)
+        let entry = #"{"local_notes":[\#(Self.writtenNote("only copy"))],"payment_due":\#(Self.writtenPayment),"#
+            + #""plan":"plus","renews_on":"2027-02-15T00:00:00Z","status":"\#(status)"}"#
+        let before = Self.file(entry)
+        try before.write(to: live)
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(store.kept(account: Self.owner) == nil, "unknown")
+
+        #expect(try store.save(Self.states[1], account: Self.owner).localNotes.isEmpty)
+        #expect(try Data(contentsOf: folder.path(SubscriptionStore.unreadableEntryName)) == before, "every byte of it")
+        #expect(String(decoding: try Data(contentsOf: live), as: UTF8.self).contains("only copy"))
+        #expect(try store.save(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).localNotes.map(\.text) == ["only copy"])
+        #expect(SubscriptionStore(folder: folder.url).load(account: Self.owner).localNotes.map(\.text) == ["only copy"])
+    }
+
+    // Finding 4 of the eighth review of #301.
+    @Test("a question that cannot be read goes with the failed payment it was kept beside: after another state, that payment is still announced once")
+    func unreadableQuestionGoesWithItsPayment() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let id = Self.owner.uuidString.lowercased()
+        let held = #"{"payment_due":\#(Self.writtenPayment),"status":"payment_due"}"#
+        try Data(#"{"accounts":{"\#(id)":\#(held)},"undecided":{"\#(id)":{"plan":7}},"version":3}"#.utf8)
+            .write(to: folder.path(SubscriptionStore.fileName))
+        let store = SubscriptionStore(folder: folder.url)
+        let payment = try #require(store.kept(account: Self.owner)?.paymentDue)
+        #expect(try store.keep(Self.states[1], account: Self.owner).news == .known)
+        #expect(try SubscriptionStore(folder: folder.url).keep(SubscriptionSnapshot(.paymentDue(payment)), account: Self.owner).news == .new)
+        #expect(try store.keep(Self.states[1], account: Self.owner).news == .known)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(payment)), account: Self.owner).news == .known, "once")
+    }
+
     // Finding 4 of the seventh review of #301: the question goes where
     // its payment goes.
     @Test("a failed payment whose announcement is undecided keeps its question while another state is kept over it, and is announced once when it comes back",
