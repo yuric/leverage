@@ -193,7 +193,7 @@ class WebAppPlacesTest < Minitest::Test
     world = @w
     original_scan = kv.method(:scan)
     granted = nil
-    kv.define_singleton_method(:scan) do |table|
+    kv.define_singleton_method(:scan) do |table, **options|
       snapshot = original_scan.call(table)
       granted ||= world.grant.first if table == :records
       snapshot
@@ -387,23 +387,27 @@ class WebAppPlacesTest < Minitest::Test
   end
 
   # Two initializations at once (the provisioning's invoke and the hourly
-  # run): the one that finds the count initialized by the other stops
-  # without failing, and the app is counted once.
+  # run): one holds the initialization, the other is refused as busy
+  # without writing a mark, and the app is counted once.
   def test_two_initializations_at_once_count_each_app_once
     legacy_live_app!
     kv = @w.kv
     store = @w.store
     world = @w
     original = kv.method(:write_all)
-    other = false
+    other = nil
     kv.define_singleton_method(:write_all) do |writes, **options|
-      unless other
-        other = true
-        store.reconcile_web_places(world.time)
+      if other.nil?
+        other = begin
+          store.reconcile_web_places(world.time)
+        rescue Hosting::Busy => e
+          e
+        end
       end
       original.call(writes, **options)
     end
     Hosting::Jobs.new(@w.deps).figures
+    assert_kind_of Hosting::Busy, other, "the second initialization waits for the first"
     assert_equal [1, true], counter.values_at("places", "initialized")
   end
 
@@ -506,6 +510,173 @@ class WebAppPlacesTest < Minitest::Test
     initialize_after_the_first_refusal!
     assert_equal 201, @w.grant.first
     assert_equal [1, true], [promised, @w.store.app(app_id)["web_place"]]
+  end
+
+  # --- Review of #268, third round ------------------------------------------
+
+  # Finding 2: initialization A counts a removing app; its removal ends
+  # (keeping its mark while the count is not initialized); a second
+  # initialization B begins and stops before its own final write; then A
+  # publishes. B may not have changed the app's mark meanwhile, so the
+  # count and the marks agree, and the next mend gives the place back.
+  def test_a_second_initialization_never_changes_a_mark_the_first_has_counted
+    legacy_live_app!
+    remove!
+    kv = @w.kv
+    store = @w.store
+    world = @w
+    original_put = kv.method(:put)
+    original_update = kv.method(:update)
+    state = { interleaved: false, in_b: false }
+    finishing = lambda do |key, fields|
+      key.to_h["pk"] == "WEB_APP_PLACES" && fields.to_h["initialized"] == true
+    end
+    interleave = lambda do
+      state[:interleaved] = true
+      world.run_teardown_worker
+      state[:in_b] = true
+      begin
+        store.reconcile_web_places(world.time)
+      rescue StandardError
+        nil
+      ensure
+        state[:in_b] = false
+      end
+    end
+    kv.define_singleton_method(:put) do |table, item, **options|
+      if finishing.call(item, item)
+        raise "made-up stall of the second initialization" if state[:in_b]
+        interleave.call unless state[:interleaved]
+      end
+      original_put.call(table, item, **options)
+    end
+    kv.define_singleton_method(:update) do |table, key, **options|
+      if finishing.call(key, options[:set])
+        raise "made-up stall of the second initialization" if state[:in_b]
+        interleave.call unless state[:interleaved]
+      end
+      original_update.call(table, key, **options)
+    end
+    store.reconcile_web_places(@w.time)
+    assert state[:interleaved]
+    assert_equal "removed", @w.store.app(app_id)["state"]
+    store.reconcile_web_places(@w.time)
+    assert_equal [0, false], [promised, @w.store.app(app_id)["web_place"]], "the removed app's place comes back"
+    assert_equal 201, @w.grant(task: OTHER_TASK).first
+  end
+
+  # Finding 2, the backstop: a count that differs from its marks (however
+  # it came to) is found by the hourly recount, logged for the alarm and
+  # repaired.
+  def test_the_hourly_recount_repairs_a_count_that_differs_from_the_marks
+    @w.deploy!
+    @w.kv.update(:records, Hosting::Store::WEB_APP_PLACES, add: { "places" => 3 })
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal 1, promised
+    line = @w.lines.find { |entry| entry["event"] == "web_places_count_mismatch" }
+    assert_equal [4, 1], line.values_at("counted", "recounted")
+  end
+
+  # Finding 3: a rollback to a build that ignored the count makes and
+  # deploys a web app with no mark and no place counted; the upgrade
+  # again must not trust the count that build left. Admission stays
+  # closed until a recount under the new build has finished.
+  def test_an_upgrade_after_a_build_that_ignored_the_count_recounts_before_admitting
+    @w.deploy!
+    @w.store.update_app(app_id, remove: ["web_place"])
+    @w.kv.update(:records, Hosting::Store::WEB_APP_PLACES, add: { "places" => -1 })
+    # The upgrade: every function starts again with the new release.
+    @w.deps.store = Hosting::Store.new(@w.kv, edge: @w.edge, log: ->(line) { @w.lines << line }, clock: -> { @w.time },
+                                              build: "made-up-build-2")
+    @w.instance_variable_set(:@control, nil)
+    assert_equal [503, "unavailable"], refusal(@w.grant(task: OTHER_TASK)), "admission is closed after the upgrade"
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, true, "made-up-build-2"], counter.values_at("places", "initialized", "build")
+    assert_equal [403, "web_app_places_full"], refusal(@w.grant(task: OTHER_TASK))
+  end
+
+  # Finding 3: the hourly figures, which the provisioning step invokes,
+  # fail while a repair of a mark was skipped because it met another
+  # transaction, so the operator's check cannot pass.
+  def test_figures_fail_while_a_repair_of_a_mark_was_skipped_as_busy
+    @w.deploy!
+    @w.store.update_app(app_id, remove: ["web_place"])
+    @w.kv.update(:records, Hosting::Store::WEB_APP_PLACES, add: { "places" => -1 })
+    kv = @w.kv
+    original = kv.method(:write_all)
+    busy = true
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      raise Hosting::Busy if busy && writes.any? { |write| write[:key].to_h["sk"] == "APP" }
+      original.call(writes, **options)
+    end
+    assert_raises(RuntimeError) { Hosting::Jobs.new(@w.deps).figures }
+    busy = false
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, true], [promised, @w.store.app(app_id)["web_place"]]
+  end
+
+  # Finding 5: a retry refused while the count was not initialized reads
+  # its app as released; another retry of the same app then takes the
+  # sole place once the count is initialized, before the first reads the
+  # count. The refusal is classified from one read of both, so the first
+  # never answers full for a place its own app holds.
+  def test_a_refused_claim_is_classified_from_one_read_of_the_app_and_the_count
+    failed_first_grant!
+    @w.time += Hosting::Store::ABANDONED_AFTER + 1
+    Hosting::Jobs.new(@w.deps).figures
+    stale = @w.store.app(app_id)
+    assert_equal false, stale["web_place"]
+    @w.kv.update(:records, Hosting::Store::WEB_APP_PLACES, set: { "initialized" => false })
+    kv = @w.kv
+    store = @w.store
+    world = @w
+    refused = false
+    interleaved = false
+    interleave = lambda do
+      next if !refused || interleaved
+      interleaved = true
+      kv.update(:records, Hosting::Store::WEB_APP_PLACES, set: { "initialized" => true })
+      store.take_web_place(stale, 1)
+    end
+    original_write_all = kv.method(:write_all)
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      original_write_all.call(writes, **options)
+    rescue Hosting::ConditionFailed
+      refused = true if writes.any? { |write| write[:key] == Hosting::Store::WEB_APP_PLACES }
+      raise
+    end
+    original_get = kv.method(:get)
+    kv.define_singleton_method(:get) do |table, key|
+      interleave.call if key == Hosting::Store::WEB_APP_PLACES
+      original_get.call(table, key)
+    end
+    if kv.respond_to?(:get_all)
+      original_get_all = kv.method(:get_all)
+      kv.define_singleton_method(:get_all) do |reads|
+        interleave.call
+        original_get_all.call(reads)
+      end
+    end
+    outcome = store.take_web_place(stale, 1)
+    assert interleaved
+    assert_includes %i[taken uncounted], outcome, "never full for a place its own app holds"
+    assert_equal [1, true], [promised, @w.store.app(app_id)["web_place"]]
+  end
+
+  # Finding 6: an abandoned reservation that already gave its place back
+  # is not counted again while its removal runs.
+  def test_removing_an_abandoned_reservation_takes_no_place_again
+    failed_first_grant!
+    @w.time += Hosting::Store::ABANDONED_AFTER + 1
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [0, false], [promised, @w.store.app(app_id)["web_place"]]
+    remove!
+    assert_equal "removing", @w.store.app(app_id)["state"]
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [0, false], [promised, @w.store.app(app_id)["web_place"]]
+    assert_equal 201, @w.grant(task: OTHER_TASK).first
+    @w.run_teardown_worker
+    assert_equal ["removed", 1], [@w.store.app(app_id)["state"], promised]
   end
 
   # The first write that moves the count and is refused runs the

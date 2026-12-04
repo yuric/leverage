@@ -138,7 +138,11 @@ module Hosting
                            edge: ENV["EDGE_STORE_ARN"] && AwsAdapters::Edge.new(
                              client: ::Aws::CloudFrontKeyValueStore::Client.new(region: REGION), arn: ENV["EDGE_STORE_ARN"]
                            ),
-                           log: ->(line) { $stdout.puts(JSON.generate(line)) }),
+                           log: ->(line) { $stdout.puts(JSON.generate(line)) },
+                           # The release (the package's key, service.yaml):
+                           # admission and the recount of the web app
+                           # places follow it (Store#initialize_web_places).
+                           build: ENV["SERVICE_BUILD"]),
           accounts: ENV["ACCOUNTS_URL"] && AccountsClient.new(
             base_url: ENV["ACCOUNTS_URL"],
             identity: AwsAdapters::StsIdentity.new(credentials_provider: ::Aws::CredentialProviderChain.new.resolve)

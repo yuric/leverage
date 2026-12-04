@@ -78,8 +78,13 @@ module Fakes
       @tables[table].values.select { |item| item[attr] == value }.map { |item| Fakes.copy(item) }
     end
 
-    def scan(table)
+    def scan(table, consistent: false)
       @tables[table].values.map { |item| Fakes.copy(item) }
+    end
+
+    # Several items as of one moment, as the adapter's TransactGetItems.
+    def get_all(reads)
+      reads.map { |table, key| Fakes.copy(@tables[table][key_of(table, key)]) }
     end
 
     # The items of the index's key whose attributes equal the given ones;
@@ -309,6 +314,10 @@ module Fakes
     def delete_version(name, version)
       @journal << [:delete_version, name, version]
       @functions.dig(name, :versions)&.delete(version)
+    end
+
+    def function_exists?(name)
+      @functions.key?(name)
     end
 
     def delete_function(name)

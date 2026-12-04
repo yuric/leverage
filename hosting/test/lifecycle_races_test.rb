@@ -58,7 +58,7 @@ class LifecycleRacesTest < Minitest::Test
     world = @w
     original_scan = kv.method(:scan)
     paused = false
-    kv.define_singleton_method(:scan) do |table|
+    kv.define_singleton_method(:scan) do |table, **options|
       snapshot = original_scan.call(table)
       if table == :names && !paused
         paused = true

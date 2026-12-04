@@ -336,6 +336,16 @@ Resources:
       FilterPattern: '{ $.event = "web_places_reconcile_failed" }'
       MetricTransformations:
         - {MetricNamespace: Leverage/Hosting, MetricName: WebPlacesReconcileFailures, MetricValue: '1', Unit: Count}
+  # The hourly recount found the web app places' count apart from the
+  # marks, and set it to the recount.
+  WebPlacesCountMismatchMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-figures
+      FilterName: leverage-hosting-web-places-count-mismatch
+      FilterPattern: '{ $.event = "web_places_count_mismatch" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: WebPlacesCountMismatch, MetricValue: '1', Unit: Count}
   # A deploy that had switched was found to serve a version running
   # another image, or one Lambda no longer has: the earlier version was put back, the route withdrawn,
   # or the repair left pending, and the deploy failed function_failed. A
@@ -523,6 +533,21 @@ Resources:
       AlarmDescription: The initialization or the hourly mend of the web app places' count failed; web_places_reconcile_failed names the error, and admission stays closed until the count is initialized (README, Web app places).
       Namespace: Leverage/Hosting
       MetricName: WebPlacesReconcileFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  WebPlacesCountMismatch:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: WebPlacesCountMismatchMetric
+    Properties:
+      AlarmName: leverage-hosting-web-places-count-mismatch
+      AlarmDescription: The hourly recount found the web app places' count apart from the marks it counts and set it to the recount; web_places_count_mismatch names both numbers. A write moved one without the other (README, Web app places).
+      Namespace: Leverage/Hosting
+      MetricName: WebPlacesCountMismatch
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1

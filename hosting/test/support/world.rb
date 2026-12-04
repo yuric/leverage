@@ -24,6 +24,8 @@ class World
   TOKEN_KEY = OpenSSL::PKey::EC.generate("prime256v1")
   TOKEN_KEY_ID = "test-1".freeze
   SESSION_LABEL = /\Amade-up-/
+  # The release the service runs as (SERVICE_BUILD).
+  BUILD = "made-up-build-1".freeze
 
   attr_reader :deps, :journal, :kv, :store, :accounts, :registry, :functions, :database, :signer, :sites, :logs,
               :metrics, :lines, :edge
@@ -35,10 +37,10 @@ class World
     @lines = []
     @kv = Fakes::KV.new
     @edge = Fakes::Edge.new(@journal)
-    @store = Hosting::Store.new(@kv, edge: @edge, log: ->(line) { @lines << line }, clock: -> { @time })
+    @store = Hosting::Store.new(@kv, edge: @edge, log: ->(line) { @lines << line }, clock: -> { @time }, build: BUILD)
     # The web app places' count, as the service's provisioning makes it
     # (infra/hosted-apps/README.md).
-    @kv.put(:records, Hosting::Store::WEB_APP_PLACES.merge("places" => 0, "initialized" => true))
+    @kv.put(:records, Hosting::Store::WEB_APP_PLACES.merge("places" => 0, "initialized" => true, "build" => BUILD))
     @accounts = Fakes::Accounts.new
     @accounts.sessions[TOKEN] = { "account_id" => ACCOUNT, "verified" => true, "locked" => false }
     @accounts.sessions[OTHER_TOKEN] = { "account_id" => OTHER_ACCOUNT, "verified" => true, "locked" => false }

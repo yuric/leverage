@@ -156,8 +156,19 @@ module Hosting
         end
       end
 
-      def scan(table)
-        @client.scan(table_name: @tables.fetch(table)).each_page.flat_map { |page| page.items.map { |item| normalize(item) } }
+      # consistent: a strongly consistent scan, every item as of its read.
+      def scan(table, consistent: false)
+        params = { table_name: @tables.fetch(table) }
+        params[:consistent_read] = true if consistent
+        @client.scan(params).each_page.flat_map { |page| page.items.map { |item| normalize(item) } }
+      end
+
+      # Several items ([table, key] each) as of one moment, in one
+      # TransactGetItems; nil for each item that is not there. DynamoDB
+      # authorizes it as GetItem on each item.
+      def get_all(reads)
+        items = reads.map { |table, key| { get: { table_name: @tables.fetch(table), key: key } } }
+        @client.transact_get_items(transact_items: items).responses.map { |response| normalize(response.item) }
       end
 
       # --- Expressions -----------------------------------------------------

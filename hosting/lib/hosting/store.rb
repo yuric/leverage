@@ -17,23 +17,39 @@ module Hosting
     # On a reserved app whose route was withdrawn after an earlier deploy
     # had gone live (withdraw_route!).
     LIVE_BEFORE = "live_before".freeze
+    # On a reserved app whose route was withdrawn from a deploy: that
+    # deploy's ID, until a restore or the next switch (restore!, switch!).
+    WITHDRAWN_BY = "withdrawn_deploy_id".freeze
     # On a web app, the grant whose deploy made its database, and the one
-    # whose deploy made its function, each recorded before it was made
-    # (claim_resource), so a Waive of another grant never takes them
+    # whose deploy made its function, each recorded once it was made
+    # (confirm_resource), so a Waive of another grant never takes them
     # with the whole app (Remover#remove_deploy, Remover#start).
     RESOURCE_GRANTS = { database: "database_grant_id", function: "function_grant_id" }.freeze
+    # The making of each in progress, recorded before its first operation
+    # (begin_resource): "<grant_id>/<attempt>".
+    RESOURCE_ATTEMPTS = { database: "database_attempt", function: "function_attempt" }.freeze
+    # A Waive's drop of the database its grant made (begin_database_drop).
+    DATABASE_DROPPING = "database_dropping".freeze
+    DATABASE_DROPPING_UNTIL = "database_dropping_until".freeze
 
     # edge: the key value store CloudFront's viewer function reads
     # (EdgeSites), or nil where a function never writes a name entry.
     # clock: the time a deploy is judged stale by (DEPLOY_STALE_SECONDS).
-    def initialize(kv, edge: nil, log: ->(_line) {}, clock: -> { Time.now.utc })
+    # build: the release this code runs as (SERVICE_BUILD, the package's
+    # key, new for each release): the web app places' count admits only
+    # while the build that last recounted it is this one
+    # (initialize_web_places), so a release that ignored the count, run
+    # in between, is caught up with before any admission. nil in a
+    # function that admits nothing and recounts nothing.
+    def initialize(kv, edge: nil, log: ->(_line) {}, clock: -> { Time.now.utc }, build: nil)
       @kv = kv
       @edge = edge
       @log = log
       @clock = clock
+      @build = build
     end
 
-    attr_reader :kv, :edge
+    attr_reader :kv, :edge, :build
 
     # --- Accounts ----------------------------------------------------------
 
@@ -155,7 +171,7 @@ module Hosting
         { put: :records, item: app.merge(app_key(app["app_id"]), "gsi1pk" => "ACCOUNT##{account_id}",
                                                                  "gsi1sk" => "APP##{app["app_id"]}") }
       ]
-      writes << counter_write(1, below: web_places) if web
+      writes << counter_write(1, below: web_places, admit: true) if web
       CLAIM_TRIES.times do
         @kv.write_all(writes)
         return :created
@@ -177,12 +193,18 @@ module Hosting
     CLAIM_TRIES = 3
 
     # What the count shows after a claim of it was refused: :uncounted
-    # while it is not initialized, :web_places_full with no place left,
-    # :room otherwise.
-    def web_places_room(places)
-      count = @kv.get(:records, WEB_APP_PLACES)
-      return :uncounted unless count && count["initialized"] == true
+    # while it is not initialized under this build (counted?),
+    # :web_places_full with no place left, :room otherwise. count: the
+    # count item as already read, if it was.
+    def web_places_room(places, count = @kv.get(:records, WEB_APP_PLACES))
+      return :uncounted unless counted?(count)
       count.fetch("places", 0) < places ? :room : :web_places_full
+    end
+
+    # Whether the count item is initialized, by this build when the store
+    # knows its build.
+    def counted?(count)
+      !count.nil? && count["initialized"] == true && (@build.nil? || count["build"] == @build)
     end
 
     # The web app places promised: one for each web app made and not yet
@@ -194,17 +216,22 @@ module Hosting
     # Whether the count has been initialized (initialize_web_places): until
     # then every move of it is refused, and admission fails closed.
     def web_places_initialized?
-      @kv.get(:records, WEB_APP_PLACES).to_h["initialized"] == true
+      counted?(@kv.get(:records, WEB_APP_PLACES))
     end
 
     # A move of the count, only while it is initialized: an ADD on an
     # absent item would make one that counts only this move, and one on an
     # item still being initialized would be lost when the initialization
-    # writes the count it made from the marks.
-    def counter_write(change, below: nil)
+    # writes the count it made from the marks. admit: a new place, taken
+    # only while this build recounted the count (initialize_web_places).
+    # Every move also counts itself ("moves"), so the hourly recount knows
+    # whether the count moved while it read the marks
+    # (recount_web_places).
+    def counter_write(change, below: nil, admit: false)
       condition = { equals: { "initialized" => true } }
+      condition[:equals]["build"] = @build if admit && @build
       condition[:below] = { "places" => below } if below
-      { update: :records, key: WEB_APP_PLACES, add: { "places" => change }, condition: condition }
+      { update: :records, key: WEB_APP_PLACES, add: { "places" => change, "moves" => 1 }, condition: condition }
     end
 
     # The end of an app's removal (Remover#run): the app becomes removed,
@@ -242,9 +269,13 @@ module Hosting
     # removal ends, whatever its route (an app whose route was withdrawn,
     # Store#withdraw_route!, keeps its function and database, and its
     # place), except a reserved one whose first grant never completed (no
-    # grant, made ABANDONED_AFTER ago).
+    # grant, made ABANDONED_AFTER ago). Such a reservation, once it has
+    # given its place back (marked false), keeps that through its
+    # removal: it never had a grant nor went live, so its removal ends
+    # with nothing a place was kept for.
     def holds_web_place?(app, now)
       return false if app["state"] == "removed"
+      return false if app["state"] == "removing" && app["web_place"] == false && !committed_web_place?(app)
       !(app["state"] == "reserved" && app["latest_grant_id"].nil? && Time.iso8601(app["created_at"]) < now - ABANDONED_AFTER)
     end
 
@@ -255,12 +286,13 @@ module Hosting
     end
 
     # The hourly figures' pass over the web app places (Jobs#figures):
-    # the count is initialized first when it is not (initialize_web_places),
-    # and then each web app's mark is made to say whether it holds a place
-    # (holds_web_place?), with the count moved by the same transaction,
-    # each only while the app is still as read. So a build that kept no
-    # count (an upgrade or a rollback) is caught up with, and an app made,
-    # granted or removed meanwhile keeps what its own write gave it:
+    # the count is initialized first when it is not, or when another build
+    # last recounted it (initialize_web_places), and then each web app's
+    # mark is made to say whether it holds a place (holds_web_place?),
+    # with the count moved by the same transaction, each only while the
+    # app is still as read. So a build that kept no count (an upgrade or a
+    # rollback) is caught up with, and an app made, granted or removed
+    # meanwhile keeps what its own write gave it:
     #
     # - a web app that holds a place and is not marked as holding it (no
     #   mark, or false: a build without the count granted or deployed it
@@ -270,16 +302,32 @@ module Hosting
     #   build without the count made) is marked false, with the count
     #   left as it is: it never raised it.
     #
+    # An app whose write is refused or meets another transaction is read
+    # again and tried again, CLAIM_TRIES times; one still not mended then
+    # is counted as skipped, and the figures invocation fails (Jobs). Last,
+    # the count is compared with a full recount of the marks
+    # (recount_web_places).
+    #
     # Returns the counts of places taken and given back, of marks recorded
-    # with no move, and whether this pass initialized the count. Raises
-    # when the count could not be initialized.
+    # with no move, of apps skipped, and whether this pass initialized the
+    # count. Raises when the count could not be initialized.
     def reconcile_web_places(now)
       initialized = initialize_web_places(now)
-      taken = released = recorded = 0
+      counts = { "taken" => 0, "released" => 0, "recorded" => 0, "skipped" => 0 }
       web_apps.each do |app|
+        outcome = mend_web_place(app, now)
+        counts[outcome] += 1 if outcome
+      end
+      counts.merge("recounted" => recount_web_places ? 1 : 0, "initialized" => initialized)
+    end
+
+    # One app's mend: "taken", "released", "recorded", nil with nothing to
+    # do, or "skipped".
+    def mend_web_place(app, now)
+      CLAIM_TRIES.times do
         mark = app["web_place"]
         holds = holds_web_place?(app, now)
-        next if mark == holds
+        return nil if mark == holds
         change = if holds then 1
                  elsif mark == true then -1
                  else 0
@@ -288,20 +336,20 @@ module Hosting
         writes << counter_write(change) unless change.zero?
         begin
           @kv.write_all(writes)
-          case change
-          when 1 then taken += 1
-          when -1 then released += 1
-          else recorded += 1
-          end
+          return { 1 => "taken", -1 => "released", 0 => "recorded" }.fetch(change)
         rescue ConditionFailed, Busy
-          nil
+          app = self.app(app["app_id"])
+          return nil unless app
         end
       end
-      { "taken" => taken, "released" => released, "recorded" => recorded, "initialized" => initialized }
+      @log.call({ "event" => "web_place_mend_skipped", "app_id" => app["app_id"] })
+      "skipped"
     end
 
+    # A strongly consistent scan: the initialization and the recount must
+    # not miss an app written just before them.
     def web_apps
-      all_apps.select { |app| app["stack"] == "web_app" }
+      @kv.scan(:records, consistent: true).select { |item| item["sk"] == "APP" && item["stack"] == "web_app" }
     end
 
     # The write of an app's mark, only while the app is as read. Each
@@ -314,53 +362,104 @@ module Hosting
                                "web_place" => app["web_place"] } } }
     end
 
-    # Initializes the count when it is not, and returns whether this call
-    # did. Until the count is initialized every move of it is refused
-    # (counter_write), so no new web app is admitted, no place is taken
-    # back and a removal keeps its mark: only this pass writes marks. It
-    # makes the count item (not initialized), marks each web app as holding
-    # a place or not (holds_web_place?), each in a transaction that also
-    # checks the count is still not initialized, and then writes the count
-    # of the apps it marked as holding one together with the initialized
-    # mark, only while the item is still not initialized. A removal that
-    # ends meanwhile keeps its mark and is counted; the next mend gives its
-    # place back.
+    # How long one initialization holds the count (the figures function's
+    # 600-second timeout and a minute for the clocks): a holder that
+    # stopped has certainly ended once it has passed.
+    INITIALIZE_LEASE = 660
+
+    # Initializes the count when it is not initialized under this build,
+    # and returns whether this call did. Until it is, no move of the count
+    # admits a new place (counter_write), and while it is not initialized
+    # at all every move is refused: no new web app is admitted, no place
+    # is taken back and a removal keeps its mark.
+    #
+    # One initialization at a time: it takes the count item's lease
+    # (initializer, until INITIALIZE_LEASE from now), in the same write
+    # that closes a count another build recounted, and every mark it
+    # writes, and its last write, hold only while it still holds that
+    # lease. So no other pass changes a mark this one has counted; one
+    # that finds the lease held raises Busy, and one whose lease another
+    # took over after it passed has every write refused. It reads every
+    # web app (strongly consistent), marks each as holding a place or not
+    # (holds_web_place?), and then writes the number marked as holding one
+    # with the initialized mark and this build, and gives the lease up. A
+    # removal that ends meanwhile keeps its mark and is counted; the next
+    # mend gives its place back.
     #
     # A pass stopped by a conflict or a failure raises, and admission stays
-    # closed; the next pass begins again, and rewrites only the marks that
-    # are not yet right. A pass that finds the count initialized by
-    # another does nothing more.
+    # closed; the next pass, once the lease has passed, begins again and
+    # rewrites only the marks that are not yet right. A pass that finds the
+    # count initialized by another does nothing more.
     def initialize_web_places(now)
-      return false if web_places_initialized?
-      begin
-        @kv.put(:records, WEB_APP_PLACES.merge("places" => 0, "initialized" => false), condition: { absent: true })
-      rescue ConditionFailed
-        nil
+      count = @kv.get(:records, WEB_APP_PLACES)
+      return false if counted?(count)
+      token = SecureRandom.uuid
+      unless count
+        begin
+          @kv.put(:records, WEB_APP_PLACES.merge("places" => 0, "initialized" => false), condition: { absent: true })
+        rescue ConditionFailed
+          nil
+        end
+        count = @kv.get(:records, WEB_APP_PLACES)
       end
-      uninitialized = { check: :records, key: WEB_APP_PLACES, condition: { exists: true, not_in: { "initialized" => [true] } } }
-      places = web_apps.count do |app|
-        mark_initially(app, now, uninitialized)
-      end
-      @kv.put(:records, WEB_APP_PLACES.merge("places" => places, "initialized" => true),
-              condition: { exists: true, not_in: { "initialized" => [true] } })
+      return false unless take_initialization(count, token, now)
+      initialize_under_lease(token, now)
       true
     rescue ConditionFailed
-      # Another pass initialized the count first.
+      # Another pass took the lease over, or initialized the count first.
       raise unless web_places_initialized?
       false
     end
 
+    # The marks and the count, under the lease token holds. A pass that
+    # fails gives the lease up, so the next one need not wait for it to
+    # pass; one that stops without that (a timeout) holds it until then.
+    def initialize_under_lease(token, now)
+      leased = { check: :records, key: WEB_APP_PLACES, condition: { equals: { "initializer" => token } } }
+      places = web_apps.count do |app|
+        mark_initially(app, now, leased)
+      end
+      @kv.update(:records, WEB_APP_PLACES, set: { "places" => places, "initialized" => true, "build" => @build }.compact,
+                                           add: { "moves" => 1 }, remove: %w[initializer initializer_until],
+                                           condition: { equals: { "initializer" => token } })
+    rescue StandardError
+      begin
+        @kv.update(:records, WEB_APP_PLACES, remove: %w[initializer initializer_until], condition: { equals: { "initializer" => token } })
+      rescue StandardError
+        nil
+      end
+      raise
+    end
+
+    # The lease of the initialization, as initialize_web_places describes
+    # it; a count another build recounted is closed in the same write.
+    # Returns false when the count is initialized under this build by
+    # then; raises Busy while another initialization holds the lease.
+    def take_initialization(count, token, now)
+      lease = { "initialized" => false, "initializer" => token, "initializer_until" => now.to_i + INITIALIZE_LEASE }
+      condition = if count["initialized"] == true
+                    { equals: { "initialized" => true, "build" => count["build"] } }
+                  else
+                    { exists: true, not_in: { "initialized" => [true] }, below: { "initializer_until" => now.to_i } }
+                  end
+      @kv.update(:records, WEB_APP_PLACES, set: lease, condition: condition)
+      true
+    rescue ConditionFailed
+      return false if web_places_initialized?
+      raise Busy, "another initialization holds the web app places' count"
+    end
+
     # One app's mark during the initialization; returns whether it holds a
     # place. An app changed since it was read is read again, a few times.
-    def mark_initially(app, now, uninitialized)
+    def mark_initially(app, now, leased)
       CLAIM_TRIES.times do
         holds = holds_web_place?(app, now)
         return holds if app["web_place"] == holds
         begin
-          @kv.write_all([mark_write(app, holds), uninitialized])
+          @kv.write_all([mark_write(app, holds), leased])
           return holds
         rescue ConditionFailed => e
-          # Another pass initialized the count: this one stops
+          # The lease was taken over: this pass stops
           # (initialize_web_places).
           raise if e.failed.include?(1)
           app = self.app(app["app_id"])
@@ -370,16 +469,42 @@ module Hosting
       raise Busy, "a web app kept changing while the count was initialized"
     end
 
+    # The hourly recount: the number of web apps marked as holding a place
+    # (strongly consistent) against the count, read before and after the
+    # marks. Every change of a mark to or from holding a place moves the
+    # count in the same transaction ("moves"), so when the count is the
+    # same before and after, the marks read are what it counts, and a
+    # difference is real: it is logged (web_places_count_mismatch, which
+    # an alarm reads) and the count is set to the recount, only while it
+    # has still not moved. Returns the two numbers when they differed, nil
+    # otherwise; a count that moved meanwhile is compared at the next pass.
+    def recount_web_places
+      before = @kv.get(:records, WEB_APP_PLACES)
+      return nil unless counted?(before)
+      marked = web_apps.count { |app| app["web_place"] == true }
+      fields = %w[places moves initialized build]
+      return nil unless @kv.get(:records, WEB_APP_PLACES).to_h.slice(*fields) == before.slice(*fields)
+      return nil if marked == before.fetch("places", 0)
+      @log.call({ "event" => "web_places_count_mismatch", "counted" => before.fetch("places", 0), "recounted" => marked })
+      @kv.update(:records, WEB_APP_PLACES, set: { "places" => marked }, add: { "moves" => 1 },
+                                           condition: { equals: { "places" => before["places"], "moves" => before["moves"],
+                                                                  "initialized" => true, "build" => before["build"] } })
+      { "counted" => before.fetch("places", 0), "recounted" => marked }
+    rescue ConditionFailed
+      nil
+    end
+
     # A web app whose mark says it holds no place takes one, for a later
     # grant of its task, under the places, as a new app does; one whose
     # place is already committed (committed_web_place?: a grant or a live
     # route a build that kept no count gave it) is counted beyond them.
     # Only while the app is not being removed and still has the mark read.
     # Returns :taken; :full when the count, read after a refusal, has no
-    # place left; :uncounted while the count is not initialized; or
-    # :changed when the app is being removed. A refusal whose read finds
-    # the app holding its place (a retry of the same grant took it first)
-    # is :taken too; one whose read shows room, or an app changed
+    # place left; :uncounted while the count is not initialized under this
+    # build; or :changed when the app is being removed. A refusal is
+    # classified from one transactional read of the app and the count: one
+    # that finds the app holding its place (a retry of the same grant took
+    # it first) is :taken too; one that shows room, or an app changed
     # otherwise, is tried again, CLAIM_TRIES times in all, and then raises
     # Busy.
     def take_web_place(app, places)
@@ -390,14 +515,14 @@ module Hosting
           @kv.write_all([
                           { update: :records, key: app_key(app["app_id"]), set: { "web_place" => true },
                             condition: { equals: { "web_place" => app["web_place"] }, not_in: { "state" => %w[removing removed] } } },
-                          counter_write(1, below: bounded ? places : nil)
+                          counter_write(1, below: bounded ? places : nil, admit: true)
                         ])
           return :taken
         rescue ConditionFailed
-          now = self.app(app["app_id"])
+          now, count = @kv.get_all([[:records, app_key(app["app_id"])], [:records, WEB_APP_PLACES]])
           return :changed if now.nil? || %w[removing removed].include?(now["state"])
           return :taken if now["web_place"] == true
-          room = web_places_room(places)
+          room = web_places_room(places, count)
           return :uncounted if room == :uncounted
           return :full if room == :web_places_full && !committed_web_place?(now)
           app = now
@@ -407,23 +532,81 @@ module Hosting
     end
 
     # Records on the app that a deploy of grant_id is about to make its
-    # database or function (RESOURCE_GRANTS), before it is made, only
-    # while none is recorded and the app is not being removed: the first
-    # grant to make one keeps it, and a later deploy that only reuses it
-    # records nothing. A failure to make it afterwards leaves the record,
-    # which keeps a Waive of another grant from taking the whole app.
-    def claim_resource(app_id, resource, grant_id)
-      attribute = RESOURCE_GRANTS.fetch(resource)
-      update_app(app_id, set: { attribute => grant_id },
-                         condition: { exists: true, equals: { attribute => nil }, not_in: { "state" => %w[removing removed] } })
-    rescue ConditionFailed
-      nil
+    # database or function (RESOURCE_ATTEMPTS), before the first operation,
+    # as "<grant_id>/<attempt>", only while the app has neither an owner
+    # of it (RESOURCE_GRANTS) nor another attempt, and is not being
+    # removed; a database also only while no Waive is dropping the one its
+    # grant made (DATABASE_DROPPING_UNTIL). Its owner is recorded only
+    # once it was made (confirm_resource). An attempt left behind (its
+    # deploy failed or stopped) is reconciled by the next deploy that
+    # needs the resource (adopt_resource, clear_attempt). ConditionFailed
+    # otherwise.
+    def begin_resource(app_id, resource, token)
+      condition = { exists: true, equals: { RESOURCE_GRANTS.fetch(resource) => nil, RESOURCE_ATTEMPTS.fetch(resource) => nil },
+                    not_in: { "state" => %w[removing removed] } }
+      condition[:below] = { DATABASE_DROPPING_UNTIL => @clock.call.to_i } if resource == :database
+      update_app(app_id, set: { RESOURCE_ATTEMPTS.fetch(resource) => token }, condition: condition)
+    end
+
+    # The attempt token made the resource: its grant owns it now. Only
+    # while the attempt is still token's (another deploy may have
+    # reconciled it meanwhile, and then owns it). ConditionFailed
+    # otherwise.
+    def confirm_resource(app_id, resource, token)
+      take_resource(app_id, resource, token, Store.attempt_grant(token))
+    end
+
+    # An attempt left behind whose resource is there: grant_id, the grant
+    # of the deploy that found it, adopts it and owns it. ConditionFailed
+    # when the attempt changed meanwhile.
+    def adopt_resource(app_id, resource, attempt, grant_id)
+      take_resource(app_id, resource, attempt, grant_id)
+    end
+
+    # An attempt left behind whose resource is not there goes, only while
+    # it is still the attempt read. ConditionFailed otherwise.
+    def clear_attempt(app_id, resource, attempt)
+      update_app(app_id, remove: [RESOURCE_ATTEMPTS.fetch(resource)], condition: { equals: { RESOURCE_ATTEMPTS.fetch(resource) => attempt } })
+    end
+
+    def take_resource(app_id, resource, attempt, grant_id)
+      update_app(app_id, set: { RESOURCE_GRANTS.fetch(resource) => grant_id }, remove: [RESOURCE_ATTEMPTS.fetch(resource)],
+                         condition: { equals: { RESOURCE_ATTEMPTS.fetch(resource) => attempt, RESOURCE_GRANTS.fetch(resource) => nil } })
+    end
+
+    # The grant of an attempt token.
+    def self.attempt_grant(token)
+      token.to_s.split("/", 2).first
     end
 
     # Whether the app holds a database or function another grant's deploy
-    # made (claim_resource).
+    # made, or may be making (an attempt not yet reconciled): its
+    # ownership is not this grant's alone.
     def resources_of_other_grants?(app, grant_id)
-      RESOURCE_GRANTS.values.any? { |attribute| app[attribute] && app[attribute] != grant_id }
+      RESOURCE_GRANTS.values.any? { |attribute| app[attribute] && app[attribute] != grant_id } ||
+        RESOURCE_ATTEMPTS.values.any? { |attribute| app[attribute] && Store.attempt_grant(app[attribute]) != grant_id }
+    end
+
+    # A Waive's removal drops the database its own grant made when nothing
+    # it keeps uses it (Remover#drop_waived_database!). First the app
+    # records the drop, only while the grant still owns the database, it
+    # is the app's newest grant, no other attempt is recorded and the app
+    # is still live on live_deploy_id: the owner goes, and no deploy
+    # begins making the database until DATABASE_DROPPING_UNTIL has passed
+    # or the drop has ended (end_database_drop). ConditionFailed
+    # otherwise.
+    def begin_database_drop(app_id, grant_id, live_deploy_id, seconds)
+      update_app(app_id, set: { DATABASE_DROPPING => grant_id, DATABASE_DROPPING_UNTIL => @clock.call.to_i + seconds },
+                         remove: [RESOURCE_GRANTS[:database]],
+                         condition: { equals: { RESOURCE_GRANTS[:database] => grant_id, "latest_grant_id" => grant_id,
+                                                RESOURCE_ATTEMPTS[:database] => nil, "state" => "live",
+                                                "live_deploy_id" => live_deploy_id } })
+    end
+
+    def end_database_drop(app_id, grant_id)
+      update_app(app_id, remove: [DATABASE_DROPPING, DATABASE_DROPPING_UNTIL], condition: { equals: { DATABASE_DROPPING => grant_id } })
+    rescue ConditionFailed
+      nil
     end
 
     def update_app(app_id, set: {}, remove: [], condition: nil)
@@ -482,7 +665,7 @@ module Hosting
       @kv.write_all([
                      { update: :names, key: { "name" => app_name }, set: route,
                        condition: { equals: { "app_id" => app_id }, not_in: { "state" => %w[removed] } } },
-                     { update: :records, key: app_key(app_id), set: app_set,
+                     { update: :records, key: app_key(app_id), set: app_set, remove: [WITHDRAWN_BY],
                        condition: { exists: true, equals: { "latest_grant_id" => deploy["grant_id"], "live_deploy_id" => live_deploy_id },
                                     not_in: { "state" => %w[removing removed] } } },
                      { update: :records, key: deploy_key(deploy["deploy_id"]), set: replaced.merge("switched" => true),
@@ -536,7 +719,12 @@ module Hosting
     # were kept names neither: the manifest is then previous's grant's,
     # the one that deploy ran, and the deploy time, which nothing else
     # recorded, is left absent, unknown (hosting-api.md, The app object).
-    def restore!(app, deploy, previous)
+    #
+    # withdrawn: the deploy's repair withdrew its route first
+    # (Deployer#repair_wrong_image!), so the version goes back only while
+    # the app is still reserved, with no live deploy, from that withdrawal
+    # (WITHDRAWN_BY): a deploy that switched since is never undone.
+    def restore!(app, deploy, previous, withdrawn: false)
       app_id = app["app_id"]
       static = !deploy["previous_site_prefix"].nil?
       route = { "state" => "live", "kind" => static ? "static" : "function",
@@ -545,13 +733,19 @@ module Hosting
       live = { "live_version" => deploy["previous_version"], "live_site_prefix" => deploy["previous_site_prefix"],
                "live_digest" => deploy["previous_digest"], "deployed_at" => deploy["previous_deployed_at"],
                "manifest" => manifest }
+      from = if withdrawn
+               { "state" => "reserved", WITHDRAWN_BY => deploy["deploy_id"], "live_deploy_id" => nil }
+             else
+               { "state" => "live", "live_deploy_id" => deploy["deploy_id"] }
+             end
       old = name(app["name"])
       @kv.write_all([
                      { update: :names, key: { "name" => app["name"] }, set: route,
-                       condition: { equals: { "app_id" => app_id, "state" => "live" } } },
-                     { update: :records, key: app_key(app_id), set: live.compact.merge("live_deploy_id" => previous.fetch("deploy_id")),
-                       remove: live.select { |_, value| value.nil? }.keys,
-                       condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } } },
+                       condition: { equals: { "app_id" => app_id, "state" => from["state"] } } },
+                     { update: :records, key: app_key(app_id),
+                       set: live.compact.merge("state" => "live", "live_deploy_id" => previous.fetch("deploy_id")),
+                       remove: live.select { |_, value| value.nil? }.keys + [WITHDRAWN_BY],
+                       condition: { equals: from } },
                      { check: :records, key: deploy_key(deploy["deploy_id"]), condition: { not_in: { "previous_retired" => [true] } } },
                      { check: :records, key: deploy_key(previous["deploy_id"]),
                        condition: { exists: true, not_in: { "wrong_image" => [true] } } },
@@ -586,21 +780,29 @@ module Hosting
     # was live before already, the app keeps LIVE_BEFORE: the function and
     # database are not this deploy's alone, and a Waive stays scoped to
     # its deploy (HA-11).
-    def withdraw_route!(app, deploy)
+    #
+    # The app records the withdrawn deploy (WITHDRAWN_BY), so that its
+    # repair may put the version before it back afterwards (restore! with
+    # withdrawn). mark: fields of the deploy written in the same
+    # transaction (Deployer#record_and_withdraw!, which records the
+    # mismatch with the withdrawal).
+    def withdraw_route!(app, deploy, mark: nil)
       old = name(app["name"])
       replaced = deploy.values_at("previous_deploy_id", "previous_version", "previous_site_prefix").any?
-      set = { "state" => "reserved" }
+      set = { "state" => "reserved", WITHDRAWN_BY => deploy["deploy_id"] }
       set[LIVE_BEFORE] = true if replaced || app[LIVE_BEFORE]
-      @kv.write_all([
-                     { update: :names, key: { "name" => app["name"] }, set: { "state" => "reserved" },
-                       condition: { equals: { "app_id" => app["app_id"], "state" => "live" } } },
-                     # Removed, not set to null: a null attribute still
-                     # exists, and the next switch asks for no live deploy
-                     # with attribute_not_exists (AwsAdapters::Dynamo).
-                     { update: :records, key: app_key(app["app_id"]), set: set,
-                       remove: %w[live_version live_site_prefix live_digest live_deploy_id deployed_at],
-                       condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } } }
-                   ])
+      writes = [
+        { update: :names, key: { "name" => app["name"] }, set: { "state" => "reserved" },
+          condition: { equals: { "app_id" => app["app_id"], "state" => "live" } } },
+        # Removed, not set to null: a null attribute still exists, and the
+        # next switch asks for no live deploy with attribute_not_exists
+        # (AwsAdapters::Dynamo).
+        { update: :records, key: app_key(app["app_id"]), set: set,
+          remove: %w[live_version live_site_prefix live_digest live_deploy_id deployed_at],
+          condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } } }
+      ]
+      writes << { update: :records, key: deploy_key(deploy["deploy_id"]), set: mark, condition: { exists: true } } if mark
+      @kv.write_all(writes)
       sync_written(app["name"], old)
     end
 

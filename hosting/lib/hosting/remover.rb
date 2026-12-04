@@ -51,7 +51,9 @@ module Hosting
         condition = { not_in: { "state" => %w[removed removing] } }
         if as_read
           condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"] }
-          Store::RESOURCE_GRANTS.each_value { |attribute| condition[:equals][attribute] = as_read[attribute] }
+          (Store::RESOURCE_GRANTS.values + Store::RESOURCE_ATTEMPTS.values).each do |attribute|
+            condition[:equals][attribute] = as_read[attribute]
+          end
         end
         app = @store.update_app(app["app_id"], set: { "state" => "removing", "removal_started_at" => Time3339.format(@deps.now) },
                                                condition: condition)
@@ -286,11 +288,42 @@ module Hosting
             raise RemovalUnfinished, "the edge may still serve #{prefix}"
           end
           delete_image!(app, grant)
+          drop_waived_database!(@store.app(app["app_id"]), grant, deploy)
         end
       else
         delete_image!(app, grant)
       end
       @store.update_grant(grant_id, set: { "removal" => "done" })
+    end
+
+    # The longest a drop of a waived grant's database may hold off a new
+    # one (Store#begin_database_drop): the teardown worker's timeout and a
+    # minute for the clocks.
+    DATABASE_DROP_SECONDS = 960
+
+    # A Waive scoped to its deploy takes the database and login its own
+    # grant made (Store::RESOURCE_GRANTS), when nothing it keeps uses
+    # them: the app is live on another deploy whose manifest has no
+    # database, and the waived grant is still the app's newest, so no
+    # other deploy may begin to use it. The drop is recorded first, in a
+    # write that holds only while all of that is still so (and keeps any
+    # deploy from making the database beside the drop); a run that stopped
+    # after it drops again on the next try.
+    def drop_waived_database!(app, grant, deploy)
+      return unless app && app["stack"] == "web_app"
+      grant_id = grant["grant_id"]
+      unless app[Store::DATABASE_DROPPING] == grant_id
+        return unless app[Store::RESOURCE_GRANTS[:database]] == grant_id && app["state"] == "live" &&
+                      app["live_deploy_id"] != deploy["deploy_id"] && !app.dig("manifest", "database")
+        begin
+          @store.begin_database_drop(app["app_id"], grant_id, app["live_deploy_id"], DATABASE_DROP_SECONDS)
+        rescue ConditionFailed
+          return
+        end
+      end
+      AppDatabase.new(@deps.database, log: @deps.log).drop!(app["app_id"])
+      @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app["app_id"] })
+      @store.end_database_drop(app["app_id"], grant_id)
     end
 
     # Waits until no site unpacker of the deploy may be writing
