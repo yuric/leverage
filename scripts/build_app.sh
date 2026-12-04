@@ -12,12 +12,16 @@
 #    Contents/Resources the icon and the compose file scripts/app_compose.py
 #    makes from compose.yaml; Info.plist from mac/Packaging/Info.plist with
 #    the marketing version, the API image tag and, for clean complete
-#    mainline history, the first-parent source revision.
+#    mainline history, the first-parent source revision. A source build's
+#    tag is its own (scripts/source_revision.py --image-tag):
+#    source-r<revision>-<commit> on clean mainline, source-<commit> for
+#    another clean commit, and a random suffix for a dirty tree, so two
+#    source builds never share an image.
 # 4. Signs the bundle and checks the signature and the Info.plist. The
 #    default is an ad hoc signature for development on this Mac.
 #
 # <version> is Leverage::VERSION in api/config/application.rb.
-# API_IMAGE_TAG can name an isolated image for a development build. Options:
+# API_IMAGE_TAG, when set, names the image of a source build instead. Options:
 #   --no-image            skip step 1 (the tag is still written to Info.plist)
 #   --bundle-image        build both the app and its API image from a clean Git checkout
 #   --output-dir DIR      write Leverage.app in DIR (default: dist)
@@ -92,7 +96,12 @@ case "$version" in
   ''|*[!A-Za-z0-9._-]*|*$'\n'*)
     echo "build_app: no single Leverage::VERSION in api/config/application.rb" >&2; exit 1 ;;
 esac
-tag=${tag:-${API_IMAGE_TAG:-$version}}
+if [ -z "$tag" ] && [ -n "${API_IMAGE_TAG:-}" ]; then
+  tag=$API_IMAGE_TAG
+elif [ -z "$tag" ]; then
+  tag=$(python3 -I "$root/scripts/source_revision.py" --image-tag "$root" "$commit") \
+    || { echo "build_app: could not name the source build's API image" >&2; exit 1; }
+fi
 case "$tag" in
   [-.]*|*[!A-Za-z0-9._-]*) echo "build_app: invalid API_IMAGE_TAG" >&2; exit 2 ;;
 esac

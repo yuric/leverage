@@ -3082,6 +3082,25 @@ skeleton's pull request description, as rule AR-004 asks.
     is checked with `gh attestation verify`, stating in the release notes
     that it covers notarization and stapling, not the build.
 
+<!-- markdownlint-disable-next-line MD029 -->
+54. **Should a source build refuse a schema it does not know?** A public
+    build runs `Leverage::Backup.prepare_public_upgrade!` before its API
+    starts and refuses a database holding a migration it does not have
+    ([When the new build opens](DEPLOY.md#when-the-new-build-opens)). A
+    source build runs no such check, so an earlier source build starts
+    its API on a database a later build migrated. No requirement in the
+    PRD covers either build, and the app's only text for the refusal says
+    to install a compatible release from Finder, with the release help
+    link, which does not fit a build made from source. *Chosen meanwhile:*
+    each source build tags its API image with its own source
+    ([Building the app](DEPLOY.md#building-the-app)), so a later build no
+    longer replaces the image an earlier one names, and a source build
+    still checks no schema. Two options:
+    - **Leave source builds unchecked** (chosen, smallest to reverse).
+    - **Apply the public check to source builds too**, with a requirement
+      and owner-facing text for a source build, such as "Build Leverage
+      again from a newer checkout".
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged

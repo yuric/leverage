@@ -142,6 +142,14 @@ which own the app records and offer the account service an admin API
 2. The users page lists accounts, and the search finds an account by name
    and by email (AD-4). With hosted apps, each account's apps open under
    its row and on their own page (AD-6, AD-7).
+   (Proven: `accounts/test/integration/admin_accounts_test.rb` "users page
+   searches prefixes, counts all accounts and pages newest first";
+   `accounts/test/integration/admin_users_apps_test.rb` "Apps on a row points at
+   the account's apps, which load on their own" and "the row's apps are the
+   profile's apps, without the page around them";
+   `accounts/test/integration/admin_apps_test.rb` "the profile lists the
+   account's apps from the admin API" and "an app's page shows its owner and
+   figures".)
 3. An admin changes each profile field, uploads an image and returns to the
    default, and a password or email change signs the account out on the web
    and on the Mac (AD-8 to AD-10).
