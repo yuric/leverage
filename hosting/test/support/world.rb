@@ -158,20 +158,13 @@ class World
     router.call(request(method, path, body, token: nil, headers: all, cookies: cookies))
   end
 
-  # Runs the queued asynchronous invokes of the teardown worker.
-  def run_teardown_worker
+  # Runs the queued asynchronous invokes of the teardown worker, as its
+  # handler does (handlers.rb, teardown_worker). deps: the teardown
+  # function's own, for a test that gives it a configuration of its own.
+  def run_teardown_worker(deps: @deps)
     while (job = @functions.async.find { |name, _| name == "leverage-hosting-teardown" })
       @functions.async.delete(job)
-      payload = job[1]
-      if payload["remove_app"]
-        Hosting::Remover.new(@deps).run(payload["remove_app"])
-      elsif payload["remove_deploy"]
-        Hosting::Remover.new(@deps).run_deploy_removal(payload["remove_deploy"])
-      elsif payload["clean_up"]
-        Hosting::Deployer.new(@deps).run(payload["clean_up"])
-      else
-        Hosting::Teardown.new(@deps).run(payload["teardown_account"])
-      end
+      Hosting::TeardownWorker.run(deps, job[1])
     end
   end
 end
