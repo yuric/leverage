@@ -55,6 +55,9 @@ class ApprovalTest < ActiveSupport::TestCase
     deploys = HelperRequest.where(workspace_id: @ws, kind: "deploy_app")
     assert_equal 0, deploys.count
     assert_equal ["requested", approved], action.reload.values_at(:state, :image_digest)
+    premature = perform("start_action","helper",helper,{"id"=>action.id,"helper_request_id"=>job.id,"grant_id"=>SecureRandom.uuid})
+    assert_equal "invalid_state", premature.refusal.code
+    assert_equal "requested", action.reload.state
     item = InboxItem.find_by!(workspace_id: @ws, kind: "approval", state: "open")
     pick = Leverage::InboxSolutions.options(item).find { |option| option[:choice] == "approve" }
     assert_equal({"image_digest"=>approved}, pick[:shown_values])

@@ -236,8 +236,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   volume before target writes. Public packaging, installed-beta cutover
   and a live-app push under production scoped credentials are among the
   open gates in ADR 0032. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
-  returned a verified static-site archive to the Mac. Two local approval
-  runs pushed the approved digest after the builder had stopped.
+  returned a verified static-site archive to the Mac. The repository approval fixture
+  pushed both retained masked-build artifacts (44.80 s and 47.89 s)
+  after the builder had stopped.
   The owner’s read of #177 and
   [#181](https://github.com/yuric/leverage/pull/181) is pending.
 

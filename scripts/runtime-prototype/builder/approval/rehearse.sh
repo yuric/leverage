@@ -41,10 +41,16 @@ port=$(docker port "$scope-registry" 5000/tcp | sed -n 's/^127.0.0.1://p')
 endpoint="127.0.0.1:$port"
 printf '%s' "$endpoint" > "$state/ipc/registry"
 mkdir "$state/anon"
-for _ in {1..50}; do test "$(curl -s -o /dev/null -w '%{http_code}' "http://$endpoint/v2/")" = 401 && break; sleep 0.2; done
+for _ in {1..50}; do
+  status=$(curl -s -o /dev/null -w '%{http_code}' "http://$endpoint/v2/" || true)
+  [[ "$status" == 401 ]] && break
+  sleep 0.2
+done
+test "$status" = 401
+test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://$endpoint/v2/apps/preapproval/blobs/uploads/")" = 401
 if env -i PATH=/usr/bin:/bin HOME="$state/anon" DOCKER_CONFIG="$state/anon" "$state/bin/crane" push --insecure "$state/approved" "$endpoint/apps/preapproval:before" >"$state/anonymous.log" 2>&1; then exit 1; fi
-grep -Eiq '401|UNAUTHORIZED' "$state/anonymous.log"
-echo "Credential-free Mac push denied before approval."
+grep -iq 'UNAUTHORIZED' "$state/anonymous.log"
+echo "Anonymous registry upload refused with HTTP 401."
 cp "$here/workspace_test.rb" "$state/api/test/engine/approval_test.rb"
 # All code, the database, Image Distribution, credentials and the workspace are disposable.
 # The guest has no cloud credentials; the hosting World uses only local adapters.

@@ -368,7 +368,7 @@ background service operation after quit.
 | Bundled MCP: `LEVERAGE_MCP_COMMAND` | The product passes the absolute host `LeverageMCP` executable path into the API; it contains no Docker command. Pass it through replacement configuration and verify the join instructions launch that executable and reach loopback. |
 | Owner/operator runbook: [Deployment](../DEPLOY.md) | Replace Compose status/logs and stop, manual backup, staged restore, catalog maintenance and replay/diagnostics with supported runtime controls. Exercise each replacement on the disposable release. |
 | Release/rehearsal scripts: `build_app.sh`, `check_release_bundle_access.sh`, `caio_release_check.py`, and the Mac release wrappers | Build work may still use Docker on CI. Rehearse the signed artifact with a Docker-free Mac and update its support checks for the new bundle, sole workspace and cleanup. |
-| Development/CI scripts: `e2e_*`, `smoke_app.sh`, `restore_drill.sh`, `speed_run.sh`, `eval_rule.sh`, `real_*`, `made_up_provider_check.py`, and `check_*`/`test_*` fixtures | Retain developer Compose when useful and label it development-only. Audit direct and indirect Docker calls in `mac/`, `scripts/` and the deployment runbook at prototype review. Exercise release-entry smoke, restore, MCP and diagnostics with Docker absent, without treating fixture commands as owner prerequisites. |
+| Development/CI scripts: `e2e_*`, `smoke_app.sh`, `restore_drill.sh`, `speed_run.sh`, `eval_rule.sh`, `real_*`, `made_up_provider_check.py`, `check_*`/`test_*` fixtures, the builder README’s API image build, `builder/approval/rehearse.sh` and the optional offline-preparation tools container | Retain developer Compose when useful and label it development-only. Audit direct and indirect Docker calls in `mac/`, `scripts/` and the deployment runbook at prototype review. Exercise release-entry smoke, restore, MCP and diagnostics with Docker absent, without treating fixture commands as owner prerequisites. |
 
 ## Separate signed static-site builder (December 3, 2026)
 
@@ -409,19 +409,34 @@ same signed package against a fresh disk in 47.89 s and passed all 23
 assertions for
 `sha256:c5637de0bed3b0848e186c3b8fd577a7f18b137f703c232b2c0ff1d0ac8cfefa`.
 
-After each VM exited, a separate native Crane process used a grant from
-the local hosting controller. The registry first refused the anonymous
-push. The pusher refused a substituted layout, uploaded the approved
-layout, compared the registry digest and removed its temporary
-credentials. The hosting controller refused the absent image, the
-alternate digest and another account, queued the approved digest, and
-returned the same deploy on replay. Both local runs passed 23 assertions
-and the workspace log audit. The fixture's registry had basic
-authentication. A separate five-minute, signed, single-repository grant
-on a fresh local registry denied anonymous and other-repository writes
-with 401. It stored the independently built approved digest with 201
-and returned exactly those manifest bytes with 200. No deployed
-registry grant was issued.
+The 167.63 s, 160.79 s and 47.89 s runs used independent private
+approval wrappers outside the checkout. The 44.80 s run used the
+repository approval fixture. The same two masked artifacts (44.80 s and
+47.89 s) were then exercised with the repository fixture. The signed
+packaging inputs, guest scripts and Swift AppManifest are identical
+between e2bd4dd0 and 8f9efaaa. The intervening builder changes affected
+the README, host verifier and artifact staging. The measured 44.80 s
+includes 30 s after the guest reported export and began shutdown. The
+private guest journal does not establish how that time was divided.
+Each cold run expanded approximately 3.5 GiB into its own writable disk.
+
+With the host and fixture checks revised after independent review, the
+Mac verified each retained archive, rejected the wrong layout before an
+upload, pushed under the matching workspace approval and confirmed the
+registry digest. The loopback registry required credentials for a new
+upload (HTTP 401). The workspace refused a helper start before approval.
+The hosting controller refused the absent image, an uploaded alternate and
+another account. The approved digest queued and replay returned the
+same deploy. The trace supplies a synthetic snapshot hash. Binding the
+real helper snapshot to the build remains open. The local registry-wide
+basic credential can push other digests. The pusher checks locally and
+hosting independently checks the deploy digest.
+
+A separate five-minute signed local grant test used an issuer and
+registry configuration outside the checkout. Anonymous and
+other-repository uploads returned 401, the scoped write returned 201
+and GET returned the exact approved manifest bytes. Production grant
+issuance remains untested.
 
 This was a development Mac with Docker installed. It hosted the
 disposable control-plane fixtures separately. The signed direct-VZ build

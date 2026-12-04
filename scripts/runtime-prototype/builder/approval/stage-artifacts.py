@@ -26,6 +26,7 @@ for digest in [approved, manifest["config"]["digest"], *(layer["digest"] for lay
 # The service must reject the different digest even though the registry has it.
 other = state / "other"
 shutil.copytree(layout, other)
+(other / manifest_name).unlink()
 manifest["annotations"] = {"org.opencontainers.image.description": "Synthetic negative control"}
 different = json.dumps(manifest, separators=(",", ":")).encode()
 other_hash = hashlib.sha256(different).hexdigest()

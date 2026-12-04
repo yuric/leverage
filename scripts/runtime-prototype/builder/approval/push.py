@@ -3,23 +3,36 @@
 import base64
 import json
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 
+checker = runpy.run_path(str(Path(__file__).resolve().parents[1] / "verify-artifact.py"))
+
+
 def push(layout, digest, target, crane, grant, state):
-    descriptor, = json.loads((layout / "index.json").read_bytes())["manifests"]
-    if descriptor["digest"] != digest:
+    files = {}
+    for path in layout.rglob("*"):
+        if path.is_file():
+            with path.open("rb") as source:
+                files[str(path.relative_to(layout))] = checker["checked_bytes"](source)
+    if checker["verify_graph"](files) != digest:
         return False
     with tempfile.TemporaryDirectory(dir=state) as folder:
+        verified = Path(folder) / "verified"
+        for name, data in files.items():
+            path = verified / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         credentials = grant["credentials"]
         login = (credentials["username"] + ":" + credentials["password"]).encode()
         auth = {"auth": base64.b64encode(login).decode()}
         (Path(folder) / "config.json").write_text(json.dumps({"auths": {grant["registry"]: auth}}))
         env = {"PATH": "/usr/bin:/bin", "HOME": folder, "DOCKER_CONFIG": folder}
-        subprocess.run([crane, "push", "--insecure", layout, target], check=True, env=env,
+        subprocess.run([crane, "push", "--insecure", verified, target], check=True, env=env,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         actual = subprocess.check_output([crane, "digest", "--insecure", target], text=True, env=env).strip()
         if actual != digest:

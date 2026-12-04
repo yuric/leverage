@@ -40,6 +40,8 @@ scripts/runtime-prototype/builder/package.sh \
 umask 077
 run=$(mktemp -d)
 app='/new/private-output/Leverage Private Builder.app'
+req="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$LEVERAGE_SIGNING_TEAM\""
+codesign --verify --strict --deep -R="$req" "$app"
 env -i PATH=/usr/bin:/bin "$app/Contents/MacOS/NativeBuilder" "$run/guest"
 python3 -I scripts/runtime-prototype/builder/verify-artifact.py "$run/guest/artifact.tar"
 ```
@@ -47,7 +49,8 @@ python3 -I scripts/runtime-prototype/builder/verify-artifact.py "$run/guest/arti
 The guest checks the three input filenames and the made-up marker in the
 excluded file. The Mac verifier requires one Linux ARM64 manifest with
 one layer, hashes its config and layer, checks the two allowed files and
-searches the full uncompressed layer for the forbidden marker. It prints
+checks the uncompressed layer digest and searches the layout and the
+full uncompressed layer for the forbidden marker. Extra blobs fail. It prints
 the verified manifest digest. Keep the archive for a separate approval
 and pusher rehearsal. After the VM has exited, the private disk can be
 removed with `rm "$run/guest/builder.raw"`.
@@ -73,7 +76,8 @@ scripts/runtime-prototype/builder/approval/rehearse.sh \
   leverage-runtime-approval:local
 ```
 
-The fixture checks an unauthorized push, the owner's matching approval,
+The fixture checks an anonymous upload returns 401, a premature helper
+start is refused, the owner's matching approval,
 the issued local grant, the actual registry digest and deployment replay.
 It asks the service to deploy both an absent image and a second manifest
 that really exists. The registry's disposable basic credential covers
