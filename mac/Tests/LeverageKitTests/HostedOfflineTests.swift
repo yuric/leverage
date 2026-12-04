@@ -102,10 +102,10 @@ struct HostedOfflineTests {
         let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed, markers: markers.url)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: markers.url.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path) }
-        // The device API cannot be reached either: the lease is kept, not reopened.
-        await #expect(throws: (any Error).self) {
-            _ = try await service.restore(at: url, revoking: { _ in throw URLError(.cannotConnectToHost) })
-        }
+        // The device API answers, and is asked nothing: the lease is kept, not reopened.
+        var asked: [String] = []
+        #expect(try await service.restore(at: url, revoking: { asked.append($0) }) == nil)
+        #expect(asked.isEmpty)
         #expect(service.offlineReleaseDeadline() == nil)
         #expect(try localStore.load() != nil)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path)
@@ -173,6 +173,7 @@ struct HostedOfflineTests {
         localStore.token.value = #"{"accountID":"\#(subject.uuidString)","localToken":"\#(token)","#
             + #""validatedAt":\#(reference),"expiresAt":\#(reference + 604_800),"lastSeen":\#(reference + 7200)}"#
         try accountStore.save("made-up-account-session")
+        accountStore.written.value = start
         let wall = Locked(start.addingTimeInterval(wallMovedBack ? -3600 : 3600))
         let service = access("offline-\(UUID()).test", now: wall, elapsed: Locked(0))
         let restored = try #require(try await service.restore(at: url, revoking: { _ in }))

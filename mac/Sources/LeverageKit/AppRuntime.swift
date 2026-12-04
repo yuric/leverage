@@ -78,6 +78,16 @@ public protocol SessionStoring: AnyObject, Sendable {
     func clear() throws
 }
 
+/// A session store that can say when its item was last written: the
+/// Keychain's own date on the item, not one the item's bytes carry.
+/// `HostedAccountAccess` asks it before it binds a lease an earlier build
+/// stored to the hosted session stored beside it.
+public protocol SessionWriteDating: SessionStoring {
+    /// When the stored session was last written; nil when there is none or
+    /// the store cannot say.
+    func writtenAt() throws -> Date?
+}
+
 /// The one server call the app services make: `issue_helper_token`.
 public protocol HelperTokenIssuing: Sendable {
     /// Sends `issue_helper_token` with `name` and `idempotencyKey`. Returns

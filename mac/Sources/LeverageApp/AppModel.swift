@@ -283,6 +283,9 @@ final class AppModel {
                     enterReady(url: url, token: access.lease.localToken)
                 } else {
                     beginHostedSignIn(hosted, url: url)
+                    // A hosted session signed out here before is still in
+                    // the Keychain and not yet revoked: say so again.
+                    if hosted.hostedSignOutUnsettled { signIn?.showSignOutNotRecorded() }
                 }
             } catch {
                 if let failure = error as? TransportError, failure.code == .unauthenticated {
@@ -594,15 +597,17 @@ final class AppModel {
     /// session on the server when it can be reached, and here either way.
     /// With a hosted account, the sign-out has two halves, each settled on
     /// its own: the lease (recorded on this Mac, or acknowledged by the
-    /// device API) and the hosted session (forgotten or recorded on this
-    /// Mac, or revoked by the account service). When either is unsettled,
-    /// the Sign in screen says so: this process reopens nothing until the
-    /// next sign-in, but the next launch may not know of the sign-out.
+    /// device API) and the hosted session (forgotten by the Keychain, or
+    /// revoked by the account service; its file in the record alone does
+    /// not settle it, since a build before the record reads the Keychain
+    /// only). When either is unsettled, the Sign in screen says so: this
+    /// process reopens nothing until the next sign-in, but the next launch,
+    /// or an earlier build, may not know of the sign-out. The record is
+    /// written before the Keychain is read (`HostedAccountAccess.signOut`).
     func signOut() async {
         guard canSignOut else { return }
         if let account = runtime.hostedAccount, let url = apiURL {
             hostedRecovery?.cancel()
-            let bearer = Result { try account.sessions.load() }
             let recorded = account.signOut()
             if let generation = activeSessionGeneration {
                 sessionEnded(generation: generation)
@@ -611,14 +616,9 @@ final class AppModel {
             }
             let form = signIn
             async let local: Void? = try? account.finishRevocation { try await self.revokeLocal($0, at: url) }
-            let revoked: Bool
-            switch bearer {
-            case .success(nil): revoked = true
-            case .success(let token?): revoked = (try? await account.client.revoke(token)) != nil
-            case .failure: revoked = false
-            }
+            let hostedSettled = await account.finishHostedSignOut()
             let acknowledged = await local != nil
-            if !(recorded.lease || acknowledged) || !(recorded.session || revoked) {
+            if !(recorded.lease || acknowledged) || !hostedSettled {
                 log.warning("the sign-out could not be recorded on this Mac, nor acknowledged by the services")
                 if signIn === form { form?.showSignOutNotRecorded() }
             }

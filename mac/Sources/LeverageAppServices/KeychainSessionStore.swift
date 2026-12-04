@@ -15,7 +15,7 @@ import Security
 /// `save` changes an item in place and adds one only when there is none, so
 /// a read at the same time finds the earlier session or the new one, never
 /// none.
-public final class KeychainSessionStore: SessionStoring, @unchecked Sendable {
+public final class KeychainSessionStore: SessionWriteDating, @unchecked Sendable {
     public let service: String
     public let account: String
     /// When true, the item's access list names the app alone: no other
@@ -35,6 +35,9 @@ public final class KeychainSessionStore: SessionStoring, @unchecked Sendable {
     /// given the new access list) is never seen missing.
     private static let lock = NSRecursiveLock()
     private var accessChecked = false
+    /// The item's date before this store wrote it anew for its access list
+    /// (`restrictToApp`), which is not a new session.
+    private var writtenBeforeAccessChange: Date?
 
     public convenience init(service: String = "leverage", account: String = "owner-session", appOnly: Bool = false) {
         #if canImport(Security)
@@ -77,6 +80,7 @@ public final class KeychainSessionStore: SessionStoring, @unchecked Sendable {
     public func save(_ token: String) throws {
         let data = Data(token.utf8)
         try Self.lock.withLock {
+            defer { writtenBeforeAccessChange = nil }
             // Changed in place: a read meanwhile finds the earlier session.
             let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
             if update == errSecSuccess {
@@ -97,6 +101,30 @@ public final class KeychainSessionStore: SessionStoring, @unchecked Sendable {
                 throw SessionStoreError.keychain(status: status)
             }
         }
+    }
+
+    /// The Keychain's modification date of the item: when the session was
+    /// last saved. Writing an earlier version's item anew for its access
+    /// list moves that date; for the rest of this process the date from
+    /// before is answered.
+    public func writtenAt() throws -> Date? {
+        try Self.lock.withLock {
+            if let writtenBeforeAccessChange { return writtenBeforeAccessChange }
+            return try modificationDate()
+        }
+    }
+
+    private func modificationDate() throws -> Date? {
+        var search = query
+        search[kSecReturnAttributes as String] = true
+        search[kSecMatchLimit as String] = kSecMatchLimitOne
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(search as CFDictionary, &found)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let attributes = found as? [String: Any] else {
+            throw SessionStoreError.keychain(status: status)
+        }
+        return attributes[kSecAttrModificationDate as String] as? Date
     }
 
     private func readData() throws -> Data? {
@@ -146,11 +174,13 @@ public final class KeychainSessionStore: SessionStoring, @unchecked Sendable {
             accessChecked = true
             return
         }
+        let written = try? modificationDate()
         let removed = SecItemDelete(query as CFDictionary)
         guard removed == errSecSuccess || removed == errSecItemNotFound else {
             throw SessionStoreError.keychain(status: removed)
         }
         try add(value)
+        writtenBeforeAccessChange = written
     }
 
     private func itemReference() throws -> SecKeychainItem? {
@@ -240,6 +270,7 @@ public final class KeychainSessionStore: SessionStoring, @unchecked Sendable {
     }
 
     public func load() throws -> String? { nil }
+    public func writtenAt() throws -> Date? { nil }
     public func save(_ token: String) throws { throw SessionStoreError.keychain(status: -1) }
     public func clear() throws {}
     #endif

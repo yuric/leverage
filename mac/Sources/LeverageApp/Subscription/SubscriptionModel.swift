@@ -47,10 +47,13 @@ final class SubscriptionModel {
     /// false, so the next answer is saved again even when it changes
     /// nothing, and the next launch knows the subscription.
     @ObservationIgnored private var persisted: Bool
-    /// The day of a failed payment shown but not yet announced because the
-    /// store could not keep it, so could not say whether it held it before:
-    /// whether it is new is decided when the store next keeps it.
-    @ObservationIgnored private var undecided: Date?
+    /// A failed payment shown whose announcement is not settled. `isNew` is
+    /// nil while nothing could say whether it is new: the store could not
+    /// keep it, or could not read the account's history (`PaymentNews`).
+    /// The first save that can say decides it, a note's included; `isNew`
+    /// true is one decided new and not yet announced, which the next answer
+    /// announces.
+    @ObservationIgnored private var undecided: (payment: SubscriptionPaymentDue, isNew: Bool?)?
     /// How many answers of the service this model has taken, so the page
     /// reads the receipts again after each, also one that changed nothing.
     private(set) var answers = 0
@@ -105,6 +108,12 @@ final class SubscriptionModel {
         snapshot = kept ?? .none
         known = kept != nil
         persisted = kept != nil
+        // A failed payment kept while its history could not be read is
+        // still to be decided, by this model's saves.
+        if let payment = account.flatMap({ store.undecidedPayment(account: $0) }), case .paymentDue(let due) = snapshot.state,
+           payment.isSamePayment(as: due) {
+            undecided = (payment, nil)
+        }
     }
 
     /// Whether an answer may still be shown, kept, or open a page: the
@@ -113,18 +122,30 @@ final class SubscriptionModel {
 
     /// Keeps `snapshot` for this model's account, and answers what was
     /// kept: with the notes already kept on the same failed payment, and
-    /// whether that payment was kept before. Nothing is kept without an
-    /// account. Records whether the store took it.
+    /// what the account's history says of that payment. Nothing is kept
+    /// without an account. Records whether the store took it, and settles
+    /// an undecided announcement of that payment when the store can say:
+    /// every save goes through here, so none loses the answer.
     private func keep(_ snapshot: SubscriptionSnapshot) throws -> SubscriptionKept {
-        guard let account else { return SubscriptionKept(snapshot: snapshot, heldPayment: false) }
-        do {
-            let kept = try store.keep(snapshot, account: account)
-            persisted = true
-            return kept
-        } catch {
-            persisted = false
-            throw error
+        var kept = SubscriptionKept(snapshot: snapshot, news: .new)
+        if let account {
+            do {
+                kept = try store.keep(snapshot, account: account)
+                persisted = true
+            } catch {
+                persisted = false
+                throw error
+            }
         }
+        if let waiting = undecided, waiting.isNew == nil, case .paymentDue(let due) = snapshot.state,
+           waiting.payment.isSamePayment(as: due) {
+            switch kept.news {
+            case .new: undecided = (waiting.payment, true)
+            case .known: undecided = nil
+            case .unknown: break
+            }
+        }
+        return kept
     }
 
     /// The plan the owner has now, if any.
@@ -305,9 +326,12 @@ final class SubscriptionModel {
     /// as after a save that failed. Keeping it gives back the owner's notes
     /// already kept on the same failed payment, also ones this model could
     /// not read when it was made. A failed payment is announced once: when
-    /// it is new to this model and the store did not already hold it; while
-    /// the store cannot keep it, so cannot say, it is not announced. An
-    /// answer that arrives after the session ended is dropped.
+    /// it is new to this model and the account's history, as the store
+    /// reads it, does not hold it. While the store cannot keep it, or
+    /// cannot read that history, nothing can say, and it is not announced:
+    /// it stays undecided, the store is asked again with every answer, and
+    /// the first save that can say decides it, a note's included. An answer
+    /// that arrives after the session ended is dropped.
     func adopt(_ answer: SubscriptionSnapshot) async {
         guard isCurrent else { return }
         answers += 1
@@ -320,41 +344,42 @@ final class SubscriptionModel {
         if case .paymentDue(let due) = read, !Self.newFailure(due, after: previous) {
             updated.localNotes = previousSnapshot.localNotes
         }
-        // Whether the store held the payment: nil when it was not asked, or
-        // could not answer because the save failed.
-        var heldPayment: Bool?
-        if updated != previousSnapshot || !persisted {
-            do {
-                let kept = try keep(updated)
-                updated = kept.snapshot
-                heldPayment = kept.heldPayment
-            } catch {
-                log.warning("the subscription could not be kept on this Mac: \(error.localizedDescription)")
-            }
-        }
-        snapshot = updated
         guard case .paymentDue(let due) = read else {
             undecided = nil
+            if updated != previousSnapshot || !persisted { updated = kept(updated) }
+            snapshot = updated
             return
         }
-        let candidate = Self.newFailure(due, after: previous) || undecided == due.declinedOn
+        // Another payment than the one waiting: that question is over.
+        if let waiting = undecided, !waiting.payment.isSamePayment(as: due) { undecided = nil }
+        if Self.newFailure(due, after: previous), undecided == nil { undecided = (due, nil) }
+        // The store is asked while anything it holds may differ, and while
+        // it has yet to say whether this payment is new (`keep` settles it).
+        let asks = undecided.map { $0.isNew == nil } ?? false
+        if updated != previousSnapshot || !persisted || asks { updated = kept(updated) }
+        snapshot = updated
+        guard let decided = undecided, decided.isNew == true else { return }
         undecided = nil
-        guard candidate else { return }
-        guard let heldPayment else {
-            // Unknown whether the store held it: announced, or not, once it can say.
-            undecided = due.declinedOn
-            return
-        }
-        if !heldPayment, let row = needsYouRow {
+        if let row = needsYouRow {
             await notifier.post(OwnerNotification(itemID: row.id, title: row.heading, body: row.body))
         }
     }
 
-    /// Whether `due` is a failure the Mac did not know of: another day, or
-    /// none before.
+    /// `updated` as the store kept it, or as it is when the save failed.
+    private func kept(_ updated: SubscriptionSnapshot) -> SubscriptionSnapshot {
+        do {
+            return try keep(updated).snapshot
+        } catch {
+            log.warning("the subscription could not be kept on this Mac: \(error.localizedDescription)")
+            return updated
+        }
+    }
+
+    /// Whether `due` is a failed payment the Mac did not know of: another
+    /// one (`SubscriptionPaymentDue.isSamePayment`), or none before.
     private static func newFailure(_ due: SubscriptionPaymentDue, after previous: SubscriptionState) -> Bool {
         guard case .paymentDue(let known) = previous else { return true }
-        return known.declinedOn != due.declinedOn
+        return !known.isSamePayment(as: due)
     }
 
     /// How often the subscription and the plans are read while the app runs (FR-197).

@@ -224,9 +224,10 @@ struct SubscriptionStoreTests {
         #expect(store.kept(account: Self.owner)?.localNotes == [Self.authoredNote])
         #expect(!FileManager.default.fileExists(atPath: folder.path(SubscriptionStore.fileName).path), "a read writes nothing")
 
-        // The next save writes version 3 in its own file and leaves version 2 to its builds.
+        // The next save writes version 3 in its own file. The version 2
+        // file's own bytes are kept, moved aside.
         try store.save(Self.states[1], account: Self.other)
-        #expect(try Data(contentsOf: folder.path(Self.versionTwoFile)) == original)
+        #expect(try Data(contentsOf: folder.path(SubscriptionStore.versionTwoOriginalName)) == original)
         let text = String(decoding: try Data(contentsOf: folder.path(SubscriptionStore.fileName)), as: UTF8.self)
         #expect(text.contains(#""version":3"#))
         #expect(!text.contains(Self.importedNote.id.uuidString.lowercased()))
@@ -339,8 +340,215 @@ struct SubscriptionStoreTests {
         // The service confirms the payment the note was written on.
         let kept = try again.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner)
         #expect(kept.snapshot.localNotes == [Self.authoredNote], "the account's own note, and only it")
-        #expect(kept.heldPayment, "never announced as new")
+        #expect(kept.news == .known, "never announced as new")
         #expect(SubscriptionStore(folder: folder.url).kept(account: Self.owner)?.localNotes == [Self.authoredNote])
+    }
+
+    // MARK: the version 2 path, for an earlier build run again
+
+    /// What a build of #296 shows `account`: its entry in
+    /// `subscription-accounts.json`, as written. The builds of #275 and
+    /// #292 also read a set-aside file for the account a marker there names.
+    static func versionTwoBuildRead(_ account: UUID, in folder: TemporaryFolder) -> (entry: String?, markers: Bool) {
+        guard let data = FileManager.default.contents(atPath: folder.path(versionTwoFile).path),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["version"] as? Int == 2, let accounts = object["accounts"] as? [String: Any] else { return (nil, false) }
+        let entry = accounts[account.uuidString.lowercased()].flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+        return (entry.map { String(decoding: $0, as: UTF8.self) },
+                object["legacy_claims"] != nil || object["legacy_owners"] != nil)
+    }
+
+    // Finding 4 of the second review of #301: the version 2 file stayed at
+    // its path with the note taken from the released file, where an earlier
+    // build run again shows it. Now the path holds nothing until version 2
+    // is checked, and then only what this build shows.
+    @Test("the version 2 path holds only what was checked and is shown: an earlier build run again never reads a withheld note there")
+    func versionTwoPathHoldsOnlyCheckedData() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        try Self.releasedFile.write(to: folder.path(SubscriptionStore.setAsideName))
+        var entry = SubscriptionSnapshot(.paymentDue(Self.ownersDue))
+        entry.localNotes = [Self.importedNote, Self.authoredNote]
+        let original = try Self.versionTwo(
+            entry, markers: #""legacy_claims":{"subscription-v1.json":"\#(Self.owner.uuidString.lowercased())"},"#)
+        try original.write(to: folder.path(Self.versionTwoFile))
+
+        // At once, before any read or save, as the released file is.
+        _ = SubscriptionStore(folder: folder.url)
+        #expect(Self.versionTwoBuildRead(Self.owner, in: folder).entry == nil)
+        #expect(try Data(contentsOf: folder.path(SubscriptionStore.versionTwoOriginalName)) == original)
+
+        // Taken in by the first save, of any account: the path then holds
+        // the owner's entry as this build shows it, and no marker.
+        try SubscriptionStore(folder: folder.url).save(Self.states[1], account: Self.other)
+        let read = Self.versionTwoBuildRead(Self.owner, in: folder)
+        let shown = try #require(read.entry)
+        #expect(shown.contains(Self.authoredNote.id.uuidString.lowercased()))
+        #expect(!shown.contains(Self.importedNote.id.uuidString.lowercased()))
+        #expect(!read.markers)
+        #expect(try Data(contentsOf: folder.path(SubscriptionStore.versionTwoOriginalName)) == original)
+        #expect(SubscriptionStore(folder: folder.url).kept(account: Self.owner)?.localNotes == [Self.authoredNote])
+    }
+
+    @Test("a version 2 entry that is withheld, and one whose provenance cannot be checked, are not at the version 2 path either")
+    func versionTwoPathLeavesOutTheWithheld() throws {
+        // The entry is the released file's snapshot with a note added.
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        try Self.releasedFile.write(to: folder.path(SubscriptionStore.setAsideName))
+        var entry = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Self.releasedFile)
+        entry.localNotes.append(Self.authoredNote)
+        try Self.versionTwo(entry, markers: #""legacy_owners":{"subscription-v1.json":"\#(Self.owner.uuidString.lowercased())"},"#)
+            .write(to: folder.path(Self.versionTwoFile))
+        try SubscriptionStore(folder: folder.url).save(Self.states[1], account: Self.other)
+        #expect(Self.versionTwoBuildRead(Self.owner, in: folder) == (nil, false))
+        #expect(FileManager.default.fileExists(atPath: folder.path(Self.versionTwoFile).path), "written, without it")
+
+        // A set-aside file that cannot be decoded: nothing is checked, so
+        // nothing is at the path, whatever is saved meanwhile.
+        let unknown = try TemporaryFolder(prefix: "leverage-subscription")
+        try Self.releasedFile.prefix(40).write(to: unknown.path(SubscriptionStore.setAsideName))
+        try Self.versionTwo(entry).write(to: unknown.path(Self.versionTwoFile))
+        try SubscriptionStore(folder: unknown.url).save(Self.states[1], account: Self.other)
+        #expect(!FileManager.default.fileExists(atPath: unknown.path(Self.versionTwoFile).path))
+        #expect(SubscriptionStore(folder: unknown.url).kept(account: Self.owner) == nil)
+    }
+
+    @Test("a version 2 file that cannot be moved aside is not read: nothing of it is shown or taken in until it can be")
+    func versionTwoNotMovedIsNotRead() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        var entry = SubscriptionSnapshot(.paymentDue(Self.ownersDue))
+        entry.localNotes = [Self.authoredNote]
+        try Self.versionTwo(entry).write(to: folder.path(Self.versionTwoFile))
+        // The name it is moved to is taken by a folder.
+        try FileManager.default.createDirectory(at: folder.path(SubscriptionStore.versionTwoOriginalName), withIntermediateDirectories: false)
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(store.kept(account: Self.owner) == nil)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.ownersDue)), account: Self.owner).news == .unknown)
+        try FileManager.default.removeItem(at: folder.path(SubscriptionStore.versionTwoOriginalName))
+        let kept = try SubscriptionStore(folder: folder.url).keep(SubscriptionSnapshot(.paymentDue(Self.ownersDue)), account: Self.owner)
+        #expect(kept.news == .known && kept.snapshot.localNotes == [Self.authoredNote])
+    }
+
+    // MARK: one failed payment, by everything the service says of it
+
+    // Finding 6 of the second review of #301: the released file's payment
+    // (Plus, $20) and the owner's (Pro, $100) were declined at the same
+    // moment. A note withheld on the first is not given to the second.
+    @Test("a withheld note is given back only to that very payment, not to another declined at the same moment")
+    func sameMomentIsNotTheSamePayment() throws {
+        #expect(Self.due.declinedOn == Self.ownersDue.declinedOn && !Self.due.isSamePayment(as: Self.ownersDue))
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        try Self.releasedFile.write(to: folder.path(SubscriptionStore.setAsideName))
+        var entry = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Self.releasedFile)
+        entry.localNotes.append(Self.authoredNote)
+        try Self.versionTwo(entry).write(to: folder.path(Self.versionTwoFile))
+        let store = SubscriptionStore(folder: folder.url)
+
+        let another = try store.keep(SubscriptionSnapshot(.paymentDue(Self.ownersDue)), account: Self.owner)
+        #expect(another.snapshot.localNotes.isEmpty, "the note stays withheld")
+        #expect(another.news == .new, "and that payment is announced")
+        let confirmed = try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner)
+        #expect(confirmed.snapshot.localNotes == [Self.authoredNote])
+        #expect(confirmed.news == .known)
+    }
+
+    @Test("notes kept on a failed payment are not given to another declined at the same moment, and it is new")
+    func notesStayWithTheirPayment() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let store = SubscriptionStore(folder: folder.url)
+        var noted = SubscriptionSnapshot(.paymentDue(Self.due))
+        noted.localNotes = [Self.authoredNote]
+        try store.save(noted, account: Self.owner)
+        let another = try store.keep(SubscriptionSnapshot(.paymentDue(Self.ownersDue)), account: Self.owner)
+        #expect(another.snapshot.localNotes.isEmpty && another.news == .new)
+    }
+
+    // MARK: a history that cannot be read
+
+    /// A folder whose version 2 file, moved aside, holds `entry` for `owner`.
+    private static func withVersionTwo(_ entry: SubscriptionSnapshot) throws -> (TemporaryFolder, URL) {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        try versionTwo(entry).write(to: folder.path(versionTwoFile))
+        _ = SubscriptionStore(folder: folder.url)
+        return (folder, folder.path(SubscriptionStore.versionTwoOriginalName))
+    }
+
+    // Finding 8 of the second review of #301: version 2 cannot be read and
+    // version 3 can be written. The earlier build announced this payment,
+    // or did not: nothing says which, so the answer is neither.
+    @Test("a failed payment kept while version 2 cannot be read is undecided, across restarts, until the first save that can read it",
+          arguments: [true, false])
+    func unreadableHistoryIsUndecided(announcedBefore: Bool) throws {
+        let before = SubscriptionSnapshot(announcedBefore ? .paymentDue(Self.ownersDue) : .active(plan: .pro, renewsOn: Self.later))
+        let (folder, original) = try Self.withVersionTwo(before)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: original.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: original.path) }
+        let due = SubscriptionSnapshot(.paymentDue(Self.ownersDue))
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(try store.keep(due, account: Self.owner).news == .unknown)
+        #expect(store.undecidedPayment(account: Self.owner) == Self.ownersDue)
+        #expect(store.undecidedPayment(account: Self.other) == nil)
+        // Kept here now, and still not known: the question is kept with it.
+        let restarted = SubscriptionStore(folder: folder.url)
+        #expect(restarted.kept(account: Self.owner) == due)
+        #expect(restarted.undecidedPayment(account: Self.owner) == Self.ownersDue)
+        #expect(try restarted.keep(due, account: Self.owner).news == .unknown)
+
+        // Readable again. The save that decides it is a note's.
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: original.path)
+        var noted = due
+        noted.localNotes = [Self.authoredNote]
+        let decided = SubscriptionStore(folder: folder.url)
+        #expect(try decided.keep(noted, account: Self.owner).news == (announcedBefore ? .known : .new))
+        #expect(decided.undecidedPayment(account: Self.owner) == nil)
+        #expect(try decided.keep(noted, account: Self.owner).news == .known, "decided once")
+        #expect(SubscriptionStore(folder: folder.url).undecidedPayment(account: Self.owner) == nil)
+    }
+
+    @Test("an undecided payment is still decided from version 2 after another account's save took version 2 in")
+    func undecidedOutlivesTheTakingIn() throws {
+        let (folder, original) = try Self.withVersionTwo(SubscriptionSnapshot(.paymentDue(Self.ownersDue)))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: original.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: original.path) }
+        let due = SubscriptionSnapshot(.paymentDue(Self.ownersDue))
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(try store.keep(due, account: Self.owner).news == .unknown)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: original.path)
+        try store.save(Self.states[1], account: Self.other)
+        #expect(store.undecidedPayment(account: Self.owner) == Self.ownersDue, "another account's save decides nothing of it")
+        #expect(try store.keep(due, account: Self.owner).news == .known, "the earlier build held it")
+        #expect(store.undecidedPayment(account: Self.owner) == nil)
+    }
+
+    @Test("an undecided payment whose version 2 file is gone is never announced, and one that is paid meanwhile is forgotten")
+    func undecidedWithoutHistoryIsClosed() throws {
+        let (folder, original) = try Self.withVersionTwo(SubscriptionSnapshot(.paymentDue(Self.ownersDue)))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: original.path)
+        let due = SubscriptionSnapshot(.paymentDue(Self.ownersDue))
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(try store.keep(due, account: Self.owner).news == .unknown)
+        try FileManager.default.removeItem(at: original)
+        #expect(try store.keep(due, account: Self.owner).news == .known)
+        #expect(store.undecidedPayment(account: Self.owner) == nil)
+
+        let (paid, unreadable) = try Self.withVersionTwo(SubscriptionSnapshot(.paymentDue(Self.ownersDue)))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadable.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: unreadable.path) }
+        let other = SubscriptionStore(folder: paid.url)
+        #expect(try other.keep(due, account: Self.owner).news == .unknown)
+        #expect(try other.keep(Self.states[1], account: Self.owner).news == .known)
+        #expect(other.undecidedPayment(account: Self.owner) == nil)
+    }
+
+    @Test("a version 2 file whose set-aside files cannot be checked still says what the account held: its payment is known, another is new")
+    func uncheckedVersionTwoStillAnswers() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        try Self.releasedFile.prefix(40).write(to: folder.path(SubscriptionStore.setAsideName))
+        try Self.versionTwo(SubscriptionSnapshot(.paymentDue(Self.ownersDue))).write(to: folder.path(Self.versionTwoFile))
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.ownersDue)), account: Self.owner).news == .known)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).news == .new)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.other).news == .new)
+        #expect(store.undecidedPayment(account: Self.owner) == nil)
     }
 
     // Finding 9 on #301.
@@ -357,6 +565,10 @@ struct SubscriptionStoreTests {
         let upgraded = SubscriptionStore(folder: folder.url)
         #expect(upgraded.kept(account: Self.owner) == noted, "the version 3 notes are read again")
         #expect(upgraded.kept(account: Self.other) == Self.states[1])
+        // Version 2 was taken in before: that build's later file is left
+        // at its path, and is not taken in (a known limit, docs/DEPLOY.md).
+        #expect(Self.versionTwoBuildRead(Self.other, in: folder).entry != nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path(SubscriptionStore.versionTwoOriginalName).path))
         #expect(!(try FileManager.default.contentsOfDirectory(atPath: folder.url.path)
             .contains { $0.hasPrefix("subscription-accounts-unreadable") }))
     }
@@ -384,10 +596,10 @@ struct SubscriptionStoreTests {
     func keepReportsHeldPayment() throws {
         let folder = try TemporaryFolder(prefix: "leverage-subscription")
         let store = SubscriptionStore(folder: folder.url)
-        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).heldPayment == false)
-        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).heldPayment)
-        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.other).heldPayment == false)
-        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).heldPayment == false)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).news == .new)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).news == .known)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.other).news == .new)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).news == .new)
     }
 
     @Test("saving a failed payment keeps the notes already kept on it for that account, read under the same lock")

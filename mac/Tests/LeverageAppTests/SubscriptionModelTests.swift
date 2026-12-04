@@ -471,6 +471,116 @@ struct SubscriptionModelTests {
         #expect(notifier.posted.value.count == 1, "announced once")
     }
 
+    // Finding 8 of the second review of #301: the save of a new failed
+    // payment fails, then the owner's note on it is saved. That save is the
+    // first to establish the payment's history, and its answer is not lost:
+    // the next read, which changes nothing and saves nothing, announces it.
+    @Test("a new failed payment whose save failed is decided by the note saved on it, and announced once by the next read (FR-018)")
+    func noteSaveDecidesTheAnnouncement() async throws {
+        let service = FakeSubscriptionService()
+        service.answer(.paymentDue(Self.declined))
+        let notifier = FakeNotifier()
+        let store = FakeSubscriptionStore()
+        store.failure.value = CocoaError(.fileWriteNoPermission)
+        let (model, _) = makeModel(service: service, store: store, notifier: notifier)
+        #expect(await model.refresh())
+        #expect(notifier.posted.value.isEmpty)
+        store.failure.value = nil
+        try model.saveNote(for: Self.declined, previousCount: 0, text: "made-up note")
+        let saves = store.saves.value.count
+        #expect(await model.refresh())
+        #expect(store.saves.value.count == saves, "the read changed nothing and saved nothing")
+        #expect(notifier.posted.value.count == 1, "the note's save said it was new")
+        #expect(await model.refresh())
+        #expect(notifier.posted.value.count == 1, "announced once")
+        #expect(model.snapshot.localNotes.count == 1)
+    }
+
+    @Test("a failed payment the store already held is not announced after a failed save and a note saved on it (FR-018)")
+    func noteSaveOnAHeldPaymentAnnouncesNothing() async throws {
+        let service = FakeSubscriptionService()
+        service.answer(.paymentDue(Self.declined))
+        let notifier = FakeNotifier()
+        let store = FakeSubscriptionStore(stored: .paymentDue(Self.declined))
+        store.failKeptReads.value = 1
+        store.failure.value = CocoaError(.fileWriteNoPermission)
+        let (model, _) = makeModel(service: service, store: store, notifier: notifier)
+        #expect(await model.refresh())
+        store.failure.value = nil
+        try model.saveNote(for: Self.declined, previousCount: 0, text: "made-up note")
+        #expect(await model.refresh())
+        #expect(notifier.posted.value.isEmpty)
+    }
+
+    // The store kept the payment but could not read the account's history
+    // (an earlier build's file): neither known nor new, also after a
+    // restart, until a save can read it.
+    @Test("a failed payment whose history cannot be read is not announced, across launches, until a save can read it; then once, or never if it was held (FR-018)",
+          arguments: [false, true])
+    func unreadableHistoryIsDecidedLater(heldBefore: Bool) async throws {
+        let service = FakeSubscriptionService()
+        service.answer(.paymentDue(Self.declined))
+        let notifier = FakeNotifier()
+        let store = FakeSubscriptionStore()
+        store.historyUnreadable.value = true
+        store.historyHoldsIt.value = heldBefore
+        let (model, _) = makeModel(service: service, store: store, notifier: notifier)
+        #expect(await model.refresh())
+        #expect(await model.refresh())
+        #expect(notifier.posted.value.isEmpty, "unknown: not announced")
+        #expect(store.undecided.value == Self.declined)
+
+        // The next launch shows the kept payment, and still asks.
+        let (relaunched, _) = makeModel(service: service, store: store, notifier: notifier)
+        #expect(relaunched.paymentDue == Self.declined)
+        #expect(await relaunched.refresh())
+        #expect(notifier.posted.value.isEmpty)
+        store.historyUnreadable.value = false
+        #expect(await relaunched.refresh())
+        #expect(notifier.posted.value.count == (heldBefore ? 0 : 1))
+        #expect(store.undecided.value == nil)
+        let saves = store.saves.value.count
+        #expect(await relaunched.refresh())
+        #expect(notifier.posted.value.count == (heldBefore ? 0 : 1), "decided once")
+        #expect(store.saves.value.count == saves, "and the store is no longer asked")
+        let (third, _) = makeModel(service: service, store: store, notifier: notifier)
+        #expect(await third.refresh())
+        #expect(notifier.posted.value.count == (heldBefore ? 0 : 1))
+    }
+
+    @Test("an undecided failed payment that is paid, or replaced by another, is no longer waited for")
+    func undecidedPaymentThatEnds() async {
+        let service = FakeSubscriptionService()
+        service.answer(.paymentDue(Self.declined))
+        let notifier = FakeNotifier()
+        let store = FakeSubscriptionStore()
+        store.historyUnreadable.value = true
+        let (model, _) = makeModel(service: service, store: store, notifier: notifier)
+        #expect(await model.refresh())
+        service.answer(.active(plan: .plus, renewsOn: Self.day("2027-02-15")))
+        #expect(await model.refresh())
+        store.historyUnreadable.value = false
+        #expect(await model.refresh())
+        #expect(notifier.posted.value.isEmpty && store.undecided.value == nil)
+    }
+
+    // Finding 6 of the second review of #301.
+    @Test("another failed payment declined at the same moment is another payment: announced, and without the first one's notes")
+    func sameMomentAnotherPayment() async throws {
+        let service = FakeSubscriptionService()
+        service.answer(.paymentDue(Self.declined))
+        let notifier = FakeNotifier()
+        let (model, _) = makeModel(service: service, notifier: notifier)
+        #expect(await model.refresh())
+        try model.saveNote(for: Self.declined, previousCount: 0, text: "made-up note")
+        let another = SubscriptionPaymentDue(
+            plan: .pro, amountCents: 10_000, declinedOn: Self.declined.declinedOn, payBy: Self.declined.payBy)
+        service.answer(.paymentDue(another))
+        #expect(await model.refresh())
+        #expect(model.paymentDue == another && model.snapshot.localNotes.isEmpty)
+        #expect(notifier.posted.value.count == 2)
+    }
+
     // MARK: the row and the menu (FR-001, FR-002)
 
     @Test("the second line: the plan, No subscription, or Card declined as a problem")

@@ -198,6 +198,14 @@ public struct SubscriptionPaymentDue: Codable, Equatable, Sendable {
         case payBy = "pay_by"
         case periodEndsOn = "period_ends_on"
     }
+
+    /// Whether `other` is this same failed payment: the one question every
+    /// part asks before it gives a payment the owner's notes on it or holds
+    /// back its announcement. The subscription service names no invoice,
+    /// so a failed payment is known by everything the service says of it:
+    /// plan, amount, currency and its three dates. Two payments declined
+    /// at the same moment that differ in any of these are two payments.
+    public func isSamePayment(as other: SubscriptionPaymentDue) -> Bool { self == other }
 }
 
 /// What Stripe will charge at an active subscription's next renewal
@@ -407,12 +415,12 @@ public struct SubscriptionSnapshot: Equatable, Sendable {
     public static let none = SubscriptionSnapshot(.none)
 
     /// This snapshot with the owner's notes (FR-140) that `kept` holds on
-    /// the same failed payment, declined the same day, and this one lacks:
-    /// `kept`'s notes first, then this one's others, each once, by note id.
-    /// Any other snapshot is answered as it is.
+    /// the same failed payment (`SubscriptionPaymentDue.isSamePayment`) and
+    /// this one lacks: `kept`'s notes first, then this one's others, each
+    /// once, by note id. Any other snapshot is answered as it is.
     public func withNotes(keptIn kept: SubscriptionSnapshot?) -> SubscriptionSnapshot {
         guard let kept, case .paymentDue(let due) = state, case .paymentDue(let earlier) = kept.state,
-              earlier.declinedOn == due.declinedOn, !kept.localNotes.isEmpty else { return self }
+              earlier.isSamePayment(as: due), !kept.localNotes.isEmpty else { return self }
         let keptIDs = Set(kept.localNotes.map(\.id))
         var merged = self
         merged.localNotes = kept.localNotes + localNotes.filter { !keptIDs.contains($0.id) }
@@ -492,34 +500,62 @@ public protocol SubscriptionStoring: AnyObject, Sendable {
     /// answers what it kept: `snapshot` with the notes already kept for
     /// `account` on the same failed payment, read and written as one step
     /// (`SubscriptionSnapshot.withNotes(keptIn:)`), so that no note is lost
-    /// when the caller could not read them; and whether what was kept for
-    /// `account` before was already that failed payment, read in the same
-    /// step, so that a failed payment is announced once (FR-018).
+    /// when the caller could not read them; and what the account's history
+    /// says of that failed payment, read in the same step, so that a failed
+    /// payment is announced once (FR-018).
     func keep(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionKept
+    /// The failed payment kept for `account` while its history could not be
+    /// read, so that whether it is new is still undecided; nil when there
+    /// is none. A later `keep` of that payment, a note's included, decides
+    /// it once the history can be read.
+    func undecidedPayment(account: UUID) -> SubscriptionPaymentDue?
 }
 
-/// What `SubscriptionStoring.keep` kept, and whether the account already
-/// held the same failed payment (declined the same day) before it.
+/// What an account's history says of the failed payment being kept.
+public enum PaymentNews: Equatable, Sendable {
+    /// The account already held this failed payment, or the snapshot holds
+    /// none: there is nothing to announce.
+    case known
+    /// The history was read and does not hold it: it is announced, once.
+    case new
+    /// The history cannot be read now, so it is not announced: the store
+    /// keeps the question (`undecidedPayment`), and a later `keep` that can
+    /// read the history answers `known` or, once, `new`.
+    case unknown
+}
+
+/// What `SubscriptionStoring.keep` kept, and what the account's history
+/// says of its failed payment.
 public struct SubscriptionKept: Equatable, Sendable {
     public let snapshot: SubscriptionSnapshot
-    public let heldPayment: Bool
+    public let news: PaymentNews
 
-    public init(snapshot: SubscriptionSnapshot, heldPayment: Bool) {
+    public init(snapshot: SubscriptionSnapshot, news: PaymentNews) {
         self.snapshot = snapshot
-        self.heldPayment = heldPayment
+        self.news = news
     }
 
-    /// `snapshot` kept over `previous`, what was kept for the same account.
+    /// `snapshot` kept over `previous`, what was kept for the same account
+    /// and is all of its history.
     public static func keeping(_ snapshot: SubscriptionSnapshot, over previous: SubscriptionSnapshot?) -> SubscriptionKept {
-        var held = false
-        if case .paymentDue(let due) = snapshot.state, case .paymentDue(let earlier)? = previous?.state {
-            held = earlier.declinedOn == due.declinedOn
-        }
-        return SubscriptionKept(snapshot: snapshot.withNotes(keptIn: previous), heldPayment: held)
+        SubscriptionKept(snapshot: snapshot.withNotes(keptIn: previous), news: snapshot.holdsPayment(of: previous) ? .known : .new)
+    }
+}
+
+extension SubscriptionSnapshot {
+    /// Whether this snapshot has no failed payment, or the one `previous`
+    /// holds (`SubscriptionPaymentDue.isSamePayment`).
+    public func holdsPayment(of previous: SubscriptionSnapshot?) -> Bool {
+        guard case .paymentDue(let due) = state else { return true }
+        guard case .paymentDue(let earlier)? = previous?.state else { return false }
+        return earlier.isSamePayment(as: due)
     }
 }
 
 extension SubscriptionStoring {
+    /// A store whose history can always be read leaves nothing undecided.
+    public func undecidedPayment(account: UUID) -> SubscriptionPaymentDue? { nil }
+
     /// `keep`, answering only what was kept.
     @discardableResult
     public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot {

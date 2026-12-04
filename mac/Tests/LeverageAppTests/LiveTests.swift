@@ -387,6 +387,6 @@ private final class DiskSnapshotStore: SubscriptionStoring, @unchecked Sendable 
     }
     func keep(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionKept {
         try Self.encode(snapshot).write(to: file, options: .atomic)
-        return SubscriptionKept(snapshot: snapshot, heldPayment: false)
+        return SubscriptionKept(snapshot: snapshot, news: .new)
     }
 }

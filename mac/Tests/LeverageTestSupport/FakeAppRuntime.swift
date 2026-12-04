@@ -129,8 +129,13 @@ public final class FakeHelper: HelperSupervising, @unchecked Sendable {
 }
 
 /// `SessionStoring` in memory, for tests.
-public final class FakeSessionStore: SessionStoring, @unchecked Sendable {
+public final class FakeSessionStore: SessionWriteDating, @unchecked Sendable {
     public let token = Locked<String?>(nil)
+    /// When the Keychain would say the item was last written; a test sets
+    /// it, as nothing here keeps time. Nil is a store that cannot say.
+    public let written = Locked<Date?>(nil)
+    /// Runs before every call, with its name: `load`, `save` or `clear`.
+    public let onAccess = Locked<(@Sendable (String) -> Void)?>(nil)
     /// When set, every call throws it.
     public let failure = Locked<(any Error)?>(nil)
     /// How many of the next reads throw, as a Keychain that fails a moment does.
@@ -142,7 +147,13 @@ public final class FakeSessionStore: SessionStoring, @unchecked Sendable {
 
     public init() {}
 
+    public func writtenAt() throws -> Date? {
+        if let error = failure.value { throw error }
+        return token.value == nil ? nil : written.value
+    }
+
     public func load() throws -> String? {
+        onAccess.value?("load")
         if let error = failure.value { throw error }
         let fails = failLoads.update { count -> Bool in
             guard count > 0 else { return false }
@@ -154,11 +165,13 @@ public final class FakeSessionStore: SessionStoring, @unchecked Sendable {
     }
 
     public func save(_ token: String) throws {
+        onAccess.value?("save")
         if let error = failure.value ?? saveFailure.value { throw error }
         self.token.value = token
     }
 
     public func clear() throws {
+        onAccess.value?("clear")
         if let error = failure.value ?? clearFailure.value { throw error }
         token.value = nil
     }

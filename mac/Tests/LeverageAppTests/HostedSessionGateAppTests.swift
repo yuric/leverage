@@ -199,6 +199,39 @@ final class HostedSessionGateAppTests {
         #expect(model.signIn?.failure == .signOutNotRecorded)
     }
 
+    // Finding 2 of the second review of #301: the hosted session's file is
+    // written, the device API acknowledged the lease, but the Keychain kept
+    // the hosted session and the account service could not revoke it. A
+    // build before the record reads the Keychain alone, so the Sign in
+    // screen keeps saying so, at the next launch too, until one of the two
+    // holds.
+    @Test("a hosted session the Keychain kept is said on the Sign in screen though its file is recorded, and again at the next launch, until the account service revokes it")
+    func survivingHostedSessionIsShownWhateverTheRecordHolds() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        let (model, _) = try await signedIn(markers: markers.url)
+        accountStore.clearFailure.value = CocoaError(.fileWriteUnknown)
+        defer { accountStore.clearFailure.value = nil }
+        accountUnreachable.value = true
+        await model.signOut()
+        #expect(local.signOuts() == [ShellFixtures.madeUpSessionToken], "the device API acknowledged the lease")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path)
+                == [RevocationRecord.sessionName(bearer)], "the hosted session's file is recorded")
+        #expect(accountStore.token.value == bearer, "the Keychain kept the hosted session")
+        #expect(model.signIn?.failure == .signOutNotRecorded)
+
+        let (again, _) = app(markers: markers.url)
+        await again.launch()
+        #expect(again.phase == .signIn, "this build never opens the workspace with it")
+        #expect(again.signIn?.failure == .signOutNotRecorded)
+
+        accountUnreachable.value = false
+        let (settled, _) = app(markers: markers.url)
+        await settled.launch()
+        #expect(settled.phase == .signIn)
+        #expect(settled.signIn?.failure == nil, "the account service revoked it")
+        #expect(StubURLProtocol.requests(host: host, scope: scope).last?.method == "DELETE")
+    }
+
     // Finding 4 on #301: Confirm takes the session's billing client, with
     // its bearer, when it starts; its request starts later, off the main
     // actor, and Sign out can land in between.
