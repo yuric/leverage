@@ -622,6 +622,11 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   the hourly figures do: connection limit 0, then the login's sessions
   ended, then read-only and the revoke, best effort. One app's failure is
   logged and the others are still closed.
+  The same pass drops what a stopped making or drop of an app database
+  left on the cluster (`making_app_…`, `dropping_app_…`), for up to five
+  apps the service may work on, each under its database lease
+  (`database_leftovers_dropped`); a failure logs `database_close_failed`
+  too.
 - The timeouts are set on each login only (`ALTER ROLE … SET`), never on
   its database, which the login owns.
 - The receipt key policy also requires `ECDSA_SHA_256` for signing.
@@ -1132,51 +1137,97 @@ customer app, run on the disposable verification deployment
   (`aws rds-data execute-statement`, database `postgres`) as the
   administrator, `leverage_admin`, in this order: a first deploy, a second
   deploy of the same app, the size read and a teardown. `<login>` is
-  `app_` and the app ID, and `<verifier>` a SCRAM-SHA-256 verifier of a
-  made-up password. As first written this item failed on Aurora
-  PostgreSQL 17 at `CREATE DATABASE`, `DROP DATABASE` and the second
-  `ALTER ROLE` (the spike); these are the statements after the fix, and
-  `hosting/test/app_database_test.rb` checks that the code runs exactly
-  them. Pass: every statement succeeds. Record which settings the login
-  can override in its own session.
+  `app_` and the app ID, `<verifier>` a SCRAM-SHA-256 verifier of a
+  made-up password, and `<token>` the app's database lease token, 1 for
+  the first deploy and one more for each operation after it. As first
+  written this item failed on Aurora PostgreSQL 17 at `CREATE DATABASE`,
+  `DROP DATABASE` and the second `ALTER ROLE` (the spike). The statements
+  below also carry the fence of
+  [ADR 0035](../../docs/adr/0035-one-fenced-lease-per-app-database.md),
+  which no Aurora run has tried yet: a line `FENCED <statement>` is sent
+  as this one PL/pgSQL block, a plain `SELECT` in it written `PERFORM`:
+
+  ```text
+  DO $fence$ BEGIN INSERT INTO leverage_database_fences AS f VALUES ('<login>', <token>) ON CONFLICT (login) DO UPDATE SET token = EXCLUDED.token WHERE f.token <= EXCLUDED.token; IF NOT FOUND THEN RAISE EXCEPTION 'leverage_fenced'; END IF; <statement>; END $fence$
+  ```
+
+  The first deploy makes the database sealed as `making_<login>_1`, its
+  token's name, owned by the administrator, and publishes it in one
+  fenced block that renames it and makes `<login>` its owner. No Aurora
+  run has tried `CREATE DATABASE` without an owner, the rename and
+  `OWNER TO` in one block, or `ALTER DATABASE … ALLOW_CONNECTIONS` as
+  the owner's member. `hosting/test/app_database_test.rb`
+  checks that the code runs exactly them. Pass: every statement
+  succeeds, `making_<login>_1` is owned by `leverage_admin` until the
+  publishing block and `<login>` owns the database after it, and before
+  the `ALLOW_CONNECTIONS true` line a connection as
+  `<login>` to `making_<login>_1` and then to `<login>` is refused. Also
+  run `SELECT rolname, rolconnlimit FROM pg_roles WHERE rolname LIKE
+  'app\_%'`, which the size cap reads: Pass: it returns the login with
+  5, and `SELECT usename, count(*) FROM pg_stat_activity WHERE usename
+  LIKE 'app\_%' GROUP BY usename`, which it reads too: Pass: it returns
+  the login while a session of it is connected. Then
+  send one fenced statement again with a `<token>` one lower than the
+  last: Pass: it fails with `leverage_fenced` and changes nothing. Record
+  which settings the login can override in its own session.
 
   ```sql
   -- first deploy
+  CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
+  FENCED NULL
+  SELECT datname FROM pg_database WHERE starts_with(datname, 'making_<login>_')
   SELECT 1 FROM pg_roles WHERE rolname = '<login>'
-  CREATE ROLE <login> WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<verifier>'
-  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
   SELECT 1 FROM pg_database WHERE datname = '<login>'
-  CREATE DATABASE <login> OWNER <login>
-  REVOKE ALL ON DATABASE <login> FROM PUBLIC
-  REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
-  REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
-  ALTER ROLE <login> SET idle_session_timeout = '60s'
-  ALTER ROLE <login> SET statement_timeout = '25s'
-  ALTER ROLE <login> SET temp_file_limit = '256MB'
-  GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
-  ALTER DATABASE <login> RESET default_transaction_read_only
-  ALTER ROLE <login> CONNECTION LIMIT 5
+  FENCED CREATE ROLE <login> WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<verifier>'
+  FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  CREATE DATABASE making_<login>_1 ALLOW_CONNECTIONS false
+  FENCED REVOKE ALL ON DATABASE making_<login>_1 FROM PUBLIC
+  FENCED ALTER DATABASE making_<login>_1 RENAME TO <login>; ALTER DATABASE <login> OWNER TO <login>
+  FENCED REVOKE ALL ON DATABASE <login> FROM PUBLIC
+  FENCED REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
+  FENCED REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
+  FENCED ALTER ROLE <login> SET idle_session_timeout = '60s'
+  FENCED ALTER ROLE <login> SET statement_timeout = '25s'
+  FENCED ALTER ROLE <login> SET temp_file_limit = '256MB'
+  FENCED ALTER DATABASE <login> ALLOW_CONNECTIONS true
+  FENCED GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
+  FENCED ALTER DATABASE <login> RESET default_transaction_read_only
+  FENCED ALTER ROLE <login> CONNECTION LIMIT 5
   -- second deploy: the login and its database exist
+  CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
+  FENCED NULL
+  SELECT datname FROM pg_database WHERE starts_with(datname, 'making_<login>_')
   SELECT 1 FROM pg_roles WHERE rolname = '<login>'
-  ALTER ROLE <login> WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '<verifier>'
-  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
   SELECT 1 FROM pg_database WHERE datname = '<login>'
-  REVOKE ALL ON DATABASE <login> FROM PUBLIC
-  REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
-  REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
-  ALTER ROLE <login> SET idle_session_timeout = '60s'
-  ALTER ROLE <login> SET statement_timeout = '25s'
-  ALTER ROLE <login> SET temp_file_limit = '256MB'
-  GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
-  ALTER DATABASE <login> RESET default_transaction_read_only
-  ALTER ROLE <login> CONNECTION LIMIT 5
+  SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname = '<login>'
+  FENCED ALTER ROLE <login> WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '<verifier>'
+  FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  FENCED REVOKE ALL ON DATABASE <login> FROM PUBLIC
+  FENCED REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
+  FENCED REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
+  FENCED ALTER ROLE <login> SET idle_session_timeout = '60s'
+  FENCED ALTER ROLE <login> SET statement_timeout = '25s'
+  FENCED ALTER ROLE <login> SET temp_file_limit = '256MB'
+  FENCED ALTER DATABASE <login> ALLOW_CONNECTIONS true
+  FENCED GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
+  FENCED ALTER DATABASE <login> RESET default_transaction_read_only
+  FENCED ALTER ROLE <login> CONNECTION LIMIT 5
   -- the size read (hourly figures)
   SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname LIKE 'app\_%'
   -- teardown
+  CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
+  FENCED NULL
+  SELECT 1 FROM pg_database WHERE datname = 'dropping_<login>'
+  SELECT datname FROM pg_database WHERE starts_with(datname, 'making_<login>_')
+  SELECT 1 FROM pg_database WHERE datname = '<login>'
   SELECT 1 FROM pg_roles WHERE rolname = '<login>'
-  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
-  DROP DATABASE IF EXISTS <login> WITH (FORCE)
-  DROP ROLE IF EXISTS <login>
+  FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  FENCED ALTER ROLE <login> CONNECTION LIMIT 0
+  FENCED ALTER DATABASE <login> ALLOW_CONNECTIONS false
+  FENCED PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '<login>'
+  FENCED ALTER DATABASE <login> RENAME TO dropping_<login>
+  DROP DATABASE IF EXISTS dropping_<login> WITH (FORCE)
+  FENCED DROP ROLE IF EXISTS <login>
   ```
 
 - [ ] 5. From an app: HTTPS out, a public DNS lookup, an AWS API call, a
@@ -1378,10 +1429,67 @@ deploy, the verification deployment included.
 - The writer's `max_connections` with a 2 ACU maximum and a 0 minimum
   ([The shared cluster's connections](#the-shared-clusters-connections)).
 
+## The first release and rollback
+
+The hosting service's first deployment is the release that put every app
+database operation under one fenced lease
+([ADR 0035](../../docs/adr/0035-one-fenced-lease-per-app-database.md))
+or a later one, and the service is never rolled back to an artifact from
+before it. An earlier artifact makes and drops app databases with no
+lease and no fence, and the code keeps no rule for records it wrote. The
+hosting service has never run on AWS, so no such record exists.
+
+The code enforces what it can: every app record carries the store's
+format (`format`, 1), and an app record of any other format is refused
+wherever it is read and by the database lease's own condition
+(`Hosting::UnsupportedFormat`), so nothing is made, changed or dropped
+for it. The scheduled jobs leave out every row of such an app
+(`app_format_unsupported`), and the recount of web app places refuses
+it and closes the count, so the figures function fails and no new web
+app is admitted until the record is dealt with and a figures run has
+recounted. The data stack creates the records table empty; the first
+service deployment is made on that table.
+
+Only format 1 exists, and those checks are best effort for a newer
+one: other paths do not check the format (a deploy's settlement or a
+grant's removal written just after a record changed format, and the
+hourly mend of the edge's entries, which may publish a static site of
+such an app again). So rolling back across a future change of the
+record format is an operator procedure, not something the code
+guarantees. Before such a rollback:
+
+1. Stop the scheduled jobs: set the EventBridge Scheduler schedules
+   `leverage-hosting-warm`, `leverage-hosting-figures` and
+   `leverage-hosting-database-guard` to `DISABLED`
+   (`aws scheduler update-schedule` with `--state DISABLED` and the
+   schedule's other settings as `aws scheduler get-schedule` shows
+   them).
+2. Close the control and admin APIs: set the reserved concurrency of
+   `leverage-hosting-control` and `leverage-hosting-admin` to 0
+   (`aws lambda put-function-concurrency --function-name <name>
+   --reserved-concurrent-executions 0`), so every call is refused.
+   Wait 15 minutes, the longest a deploy or teardown worker already
+   started may run.
+3. Roll back. Deal with every record of the newer format, then enable
+   the three schedules again, set the control function's reserved
+   concurrency back to `ControlConcurrency`, and remove the admin
+   function's (`aws lambda delete-function-concurrency`). A stack
+   update does not put back what was changed by hand.
+
+The router goes on serving live apps throughout.
+
 ## Rollback and teardown
 
-- Roll back the service by updating it with the previous `ArtifactKey`.
-  A failed service stack update rolls back on its own.
+- Roll back the service by updating it with the previous `ArtifactKey`,
+  never one from before ADR 0035
+  ([The first release and rollback](#the-first-release-and-rollback)).
+  A failed service stack update rolls back on its own. Either way the
+  control function gets a new revision, and that alone closes admission
+  of new web apps until the running revision has recounted the count,
+  whether or not any request came in between: invoke the figures
+  function and check the count as in step 11 of
+  [Provisioning order](#provisioning-order), with the `build` it shows
+  the control function's revision.
 - Stateful resources are retained when their stack is deleted: the
   tables, the bucket, the router's log group, the secrets, the cluster and
   its writer, and the receipt keys and their aliases. The cluster also has

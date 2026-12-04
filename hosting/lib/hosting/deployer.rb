@@ -96,7 +96,7 @@ module Hosting
     #                             | files and image it replaced   |                               |
     #   removing, or account      | nothing more, and no delete   | Remover#run: the route, then  | the route, then all
     #     tearing down and the    | or drop: stopped by fence!,   | all the app holds, then       | the app holds, then
-    #     app not yet removed     | the database step's question  | "removed"; if the removal     | "removed"
+    #     app not yet removed     | the database lease's checks   | "removed"; if the removal     | "removed"
     #                             | and the conditional writes    | ended meanwhile, as below     |
     #   removed                   | nothing more, as above        | Remover#clear: what the app   | nothing: it has ended
     #                             |                               | still holds; its route went   |
@@ -355,40 +355,57 @@ module Hosting
       raise DeployFailure, "image_not_found" unless @deps.registry.image(app_id, digest)
     end
 
-    # A removal or teardown that begins during this step must not find the
-    # login and database made again after its drop (HA-24): AppDatabase
-    # asks whether the app is still wanted and makes nothing more if not.
-    # It drops nothing itself: the app may be live, with its route not yet
-    # retired, so what this step made, and the app's own database, go by
-    # the removal's steps at the end of the run, the route first
-    # (finish_removal!).
+    # Under the app's database lease (DatabaseLease; ADR 0035), held from
+    # before the first look until after the last statement: the fences
+    # (fence!) are asked again before every statement, so a newer grant, a
+    # Waive of this one, a lock, a removal or a teardown stops the step at
+    # its next statement, and a worker that lost the lease while it paused
+    # runs nothing more. The password is chosen only under the lease: the
+    # one every version that may serve holds (current_password), or new
+    # when none uses the database. Whichever of the login and the database
+    # is not there, this deploy's grant is recorded as its maker before the
+    # first statement that makes it; a deploy that finds one there records
+    # nothing for it, whoever made it. Whether the database is closed at
+    # the size cap follows its size as the cluster holds it now, and is
+    # recorded after the statements. Nothing here drops the app's
+    # database: a removal that began meanwhile drops what is there under
+    # its own lease (finish_removal!).
     def step_database
-      @password = current_password || [@deps.random.bytes(32)].pack("m0").tr("+/", "-_").delete("=")
       database = AppDatabase.new(@deps.database, log: @deps.log)
-      own_resource!(:database, -> { database.present?(app_id) }) do
-        database.ensure!(app_id, @password, full: @app["database_full"] == true, wanted: -> { !being_removed? })
+      sends_until = Time.iso8601(@deploy.fetch(WORKER_UNTIL))
+      DatabaseLease.hold(@deps, app_id, "deploy #{@deploy["deploy_id"]}", valid: -> { fence! }, sends_until: sends_until) do |lease|
+        lease.clear_dropping if lease.app[Store::WAIVE_DROPPING]
+        @password = current_password(lease.app) || [@deps.random.bytes(32)].pack("m0").tr("+/", "-_").delete("=")
+        full = database.ensure!(app_id, @password, lease: lease, making: ->(resource) { lease.record_maker(resource, @deploy["grant_id"]) })
+        lease.record_full(full) unless lease.app["database_full"] == full
       end
-    rescue AppDatabase::Removed
+    rescue DeployFailure
+      raise
+    rescue DatabaseLease::Held
+      raise DeployFailure.new("database_failed", "another operation holds the app's database; deploy again")
+    rescue DatabaseLease::Lost, AppDatabase::Fenced
       fence!
-      raise DeployFailure, "app_removed"
+      raise DeployFailure.new("database_failed", "another operation took over the app's database; deploy again")
+    rescue StandardError
+      # A statement that failed while a removal, lock or newer grant took
+      # over fails the deploy for that.
+      fence!
+      raise
     end
 
-    # Makes the app's database or function (the block), recording who
-    # makes it (Store#begin_resource) before the first operation and the
-    # grant as its owner once it was made (Store#confirm_resource), unless
-    # the app has a confirmed owner of it already (Store.owner): a deploy
-    # that only reuses it records nothing. A claim another deploy left
-    # behind (an attempt, or a grant the base release recorded before it
-    # made anything, Store.claim) is reconciled first, only while this
-    # deploy's grant is still the app's newest and the claim's own worker
-    # has ended: when the resource is there (exists), this deploy's grant
-    # adopts it; otherwise the claim goes. So a Waive of a grant whose
-    # attempt failed never takes what a later grant made, a superseded
-    # deploy never takes what a newer one is making, and a Waive of the
-    # grant that owns it takes it (Remover). A deploy that cannot record
-    # its own attempt or an owner, or whose confirmation is refused,
-    # fails: it never makes or uses the resource with its ownership
-    # unresolved.
+    # Makes the app's function (the block), recording who makes it
+    # (Store#begin_resource) before the first operation and the grant as
+    # its owner once it was made (Store#confirm_resource), unless the app
+    # has a confirmed owner of it already (Store.owner): a deploy that only
+    # reuses it records nothing. A claim another deploy left behind (an
+    # attempt, or a grant an earlier release recorded before it made
+    # anything, Store.claim) is reconciled first, only while this deploy's
+    # grant is still the app's newest and the claim's own worker has ended:
+    # when the function is there (exists), this deploy's grant adopts it;
+    # otherwise the claim goes. A deploy that cannot record its own attempt
+    # or an owner, or whose confirmation is refused, fails. The function
+    # holds no data: whose it is decides only whether a Waive takes the
+    # whole app (Remover#remove_deploy), never a drop.
     def own_resource!(resource, exists)
       return yield if @app && Store.owner(@app, resource)
       grant_id = @deploy["grant_id"]
@@ -419,7 +436,6 @@ module Hosting
           next
         end
       end
-      reserved_by_drop!(resource)
       unowned!(resource, "another deploy is making the app's #{resource}") unless mine || owned
       result = yield
       confirm!(resource, token) if mine
@@ -432,28 +448,12 @@ module Hosting
       raise DeployFailure.new(STEP_FAILURES.fetch(resource.to_s), "#{message}; deploy again")
     end
 
-    # A deploy whose record of its making could not be written because a
-    # Waive is dropping the database its grant made (Store#begin_database_drop)
-    # does not make one beside that drop.
-    def reserved_by_drop!(resource)
-      return unless resource == :database
-      app = @store.app(app_id)
-      return unless app && app[Store::DATABASE_DROPPING] && app[Store::DATABASE_DROPPING_UNTIL].to_i > @deps.now.to_i
-      raise DeployFailure.new("database_failed", "a Waive is removing the app's database; deploy again")
-    end
-
     # A refusal means another deploy reconciled the attempt meanwhile:
     # what this one made is not its own, and it goes no further.
     def confirm!(resource, token)
       @store.confirm_resource(app_id, resource, token)
     rescue ConditionFailed
       unowned!(resource, "another deploy took over the making of the app's #{resource}")
-    end
-
-    # The account's teardown or the app's removal has begun.
-    def being_removed?
-      %w[tearing_down torn_down].include?(@store.account(@deploy["account_id"])["state"]) ||
-        %w[removing removed].include?(@store.app(app_id)["state"])
     end
 
     def step_function
@@ -505,11 +505,18 @@ module Hosting
                                      "live_site_prefix" => static ? target : nil, "live_digest" => digest,
                                      "live_deploy_id" => @deploy["deploy_id"], "deployed_at" => Time3339.format(@deps.now),
                                      "manifest" => @manifest
-                                   }, replaced: replaced(@app), live_deploy_id: @app["live_deploy_id"])
+                                   }.merge(Store.live_record(@app, @deploy["grant_id"])), replaced: replaced(@app), live_deploy_id: @app["live_deploy_id"])
           return
         rescue ConditionFailed
           read = @app["live_deploy_id"]
           fence! # reads the app again
+          # A Waive of an earlier grant is dropping the database or login
+          # that grant made, on an app that has never been live
+          # (Store::WAIVE_DROPPING): its mark was written first, so this
+          # switch is the one that gives way.
+          if @app[Store::WAIVE_DROPPING]
+            raise DeployFailure.new("internal", "a Waive was removing what an earlier deploy made; deploy again")
+          end
           raise DeployFailure, "app_removed" if @app["live_deploy_id"] == read
         end
       end
@@ -622,10 +629,16 @@ module Hosting
       "#{@app["name"]}.#{@config.apps_domain}"
     end
 
-    # The function's own configuration holds the login's password; reusing it
-    # keeps the live version connecting while the new one starts.
-    def current_password
-      url = @deps.functions.environment(function_name)&.fetch("DATABASE_URL", nil)
+    # The password every version that may serve holds (DatabaseUse): the
+    # live one, one a Waive or a repair would put back, one a pending
+    # repair has yet to put back, and this deploy's own version when an
+    # earlier delivery of its worker published it, read from the versions
+    # themselves. Never the function's unqualified configuration, which a
+    # deploy without a database that failed its health check may have left
+    # with no DATABASE_URL. nil when none uses the database: only then is
+    # the login given a new one.
+    def current_password(app)
+      url = DatabaseUse.urls(@deps, app, own: @deploy["version"]).first
       url && URI.parse(url).password
     end
 
@@ -936,7 +949,6 @@ module Hosting
     VERSION_MISSING = "the published version is no longer there".freeze
 
     def record_version
-      @password ||= current_password if @manifest["database"]
       raise DeployFailure, "database_failed" if @manifest["database"] && @password.nil?
       owner = SecureRandom.uuid
       begin

@@ -4,6 +4,10 @@ require_relative "test_helper"
 # or delete what, as the tables above Deployer#run say.
 class DeployRemovalTest < Minitest::Test
   DELETES = %i[delete_function delete_repository delete_prefix delete_version delete_image edge_delete].freeze
+  # A statement that takes the database or login away: a drop, or the
+  # rename before one (AppDatabase#drop!). The rename that publishes a
+  # database a deploy made (AppDatabase#ensure!) takes nothing away.
+  DROPPING = /\A(DROP |ALTER DATABASE \w+ RENAME TO dropping_)/
   STATIC = { "stack" => "static_site" }.freeze
   UNPACKER = "leverage-hosting-site-unpack".freeze
 
@@ -756,7 +760,7 @@ class DeployRemovalTest < Minitest::Test
         begun = false
         execute = @w.database.method(:execute)
         @w.database.define_singleton_method(:execute) do |sql|
-          if !begun && sql.start_with?(moment)
+          if !begun && Fakes::Database.inner(sql).start_with?(moment)
             begun = true
             begin_removal.call(world, app_id)
           end
@@ -773,10 +777,10 @@ class DeployRemovalTest < Minitest::Test
         refute_empty routes, label
         assert_equal ["removed"], routes.uniq, "#{label}: the route was retired before every delete and drop"
         retired = @w.journal.index { |entry| entry.first == :edge_delete } || 0
-        first_drop = @w.journal.index { |entry| entry.first == :sql && entry[1].start_with?("DROP") }
+        first_drop = @w.journal.index { |entry| entry.first == :sql && entry[1].match?(DROPPING) }
         assert_operator retired, :<=, first_drop, label
         assert_equal gone("removed", "removed"), holdings(app_id, name), label
-        assert_empty @w.journal.select { |entry| entry.first == :sql && entry[1].start_with?("CREATE") }, label
+        assert_empty @w.journal.select { |entry| entry.first == :sql && entry[1].start_with?("CREATE ROLE", "CREATE DATABASE") }, label
       end
     end
   end
@@ -867,7 +871,7 @@ class DeployRemovalTest < Minitest::Test
   end
 
   def deletes
-    @w.journal.select { |entry| DELETES.include?(entry.first) || (entry.first == :sql && entry[1].start_with?("DROP")) }
+    @w.journal.select { |entry| DELETES.include?(entry.first) || (entry.first == :sql && entry[1].match?(DROPPING)) }
   end
 
   # The route's state at each delete of something the app holds.
@@ -884,7 +888,7 @@ class DeployRemovalTest < Minitest::Test
     end
     execute = @w.database.method(:execute)
     @w.database.define_singleton_method(:execute) do |sql|
-      note.call if sql.start_with?("DROP")
+      note.call if Fakes::Database.inner(sql).match?(DROPPING)
       execute.call(sql)
     end
     seen

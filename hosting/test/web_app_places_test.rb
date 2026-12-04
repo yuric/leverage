@@ -718,6 +718,29 @@ class WebAppPlacesTest < Minitest::Test
     assert_equal [403, "web_app_places_full"], refusal(@w.grant(task: THIRD_TASK))
   end
 
+  # Finding 7 of the reviews of #299, between two builds that follow the
+  # control function's revision (every build since ADR 0035, the first
+  # the service may be deployed as): the stack update is itself what
+  # closes admission. The upgrade serves no request and recounts nothing
+  # before it is rolled back; the rollback gives the control function a
+  # new revision again, so the earlier artifact admits nothing until its
+  # own figures have recounted, with no request needed to close the
+  # count.
+  def test_a_rollback_with_no_request_in_between_recounts_before_admitting
+    @w.deps.config.web_app_places = 2
+    control = follow_the_control_functions_revision("rev-a-1")
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal 201, @w.grant.first
+    control[:revision] = "rev-b-1" # the upgrade: no request, no figures
+    control[:revision] = "rev-a-2" # the rollback
+    refute @w.store.web_places_initialized?, "closed by the update alone"
+    assert_equal [503, "unavailable"], refusal(@w.grant(task: OTHER_TASK))
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, true, "rev-a-2"], counter.values_at("places", "initialized", "build")
+    assert_equal 201, @w.grant(task: OTHER_TASK).first
+    assert_equal [403, "web_app_places_full"], refusal(@w.grant(task: THIRD_TASK))
+  end
+
   # Finding 7: once the count is initialized, a recount whose scan fails
   # still makes the figures invocation fail, so the provisioning step's
   # check and the Errors alarm see it.
