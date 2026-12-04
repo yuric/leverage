@@ -369,7 +369,7 @@ public final class HostedAccountAccess {
     public func signOut() -> SignOutRecord {
         var marked = record.write(sessionInUse.map(RevocationRecord.sessionName(digest:)) ?? RevocationRecord.unknownSessionName)
         let leaseRecorded = beginRevocation()
-        if case .success(let token?) = Result(catching: { try sessions.load() }) {
+        if case .success(let token?) = storedHostedSession() {
             signedOutBearer = token
             if HostedWorkspaceLease.digest(token) != sessionInUse {
                 marked = record.write(RevocationRecord.sessionName(token)) || marked
@@ -382,14 +382,23 @@ public final class HostedAccountAccess {
         return SignOutRecord(lease: leaseRecorded, session: forgotten)
     }
 
-    /// Clears the stored hosted session; answers whether none is stored.
+    /// The stored hosted session as the Keychain answered: a read that
+    /// failed is a failure, never "none stored".
+    private func storedHostedSession() -> Result<String?, any Error> {
+        Result { try sessions.load() }
+    }
+
+    /// Whether a read of the Keychain succeeded and found no hosted session.
+    private static func holdsNone(_ read: Result<String?, any Error>) -> Bool {
+        if case .success(.none) = read { return true }
+        return false
+    }
+
+    /// Clears the stored hosted session; answers whether none is stored,
+    /// which only a read that succeeded and found none says.
     private func forgetHostedSession() -> Bool {
-        do {
-            try sessions.clear()
-            return try sessions.load() == nil
-        } catch {
-            return (try? sessions.load()) == .some(nil)
-        }
+        try? sessions.clear()
+        return Self.holdsNone(storedHostedSession())
     }
 
     /// Finishes the hosted half of a sign-out: forgets the hosted session
@@ -401,11 +410,11 @@ public final class HostedAccountAccess {
     /// and the next launch tries again (`restore`).
     @discardableResult
     public func finishHostedSignOut() async -> Bool {
-        let stored = try? sessions.load()
-        var forgotten = stored == .some(nil)
+        let stored = storedHostedSession()
+        var forgotten = Self.holdsNone(stored)
         var bearers: [String] = []
         if let signedOutBearer { bearers.append(signedOutBearer) }
-        if let kept = stored ?? nil, signedOut(kept) {
+        if case .success(let kept?) = stored, signedOut(kept) {
             forgotten = forgetHostedSession()
             if !bearers.contains(kept) { bearers.append(kept) }
         }

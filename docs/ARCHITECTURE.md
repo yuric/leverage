@@ -1034,14 +1034,13 @@ and `USER` for Claude.
   the notes already kept on it for that account),
   `subscription-accounts-v2-original.json` (the version 2
   `subscription-accounts.json` of the builds before, moved aside
-  unchanged at the public app's start and read from there; it is taken in
-  once every set-aside file can be listed, read and decoded, and until
-  then nothing of it is shown; an entry that is a set-aside snapshot is
-  not shown, and the notes its account wrote on it are kept apart until
-  the service answers that same payment, the same in plan, amount,
-  currency and dates), `subscription-accounts.json` (written once, when
-  version 2 is taken in, with the entries shown and nothing else, for an
-  earlier build run again; never read), `subscription-v1.json` (an
+  unchanged at the public app's start and read from there; nothing in it
+  says which entry its account wrote, so nothing of it is shown; it is
+  taken in once it and every set-aside file can be listed, read and
+  decoded, each entry kept apart without the notes of a set-aside file,
+  and the notes left are given to its account when the service answers
+  that same payment for it; nothing is written to
+  `subscription-accounts.json` again), `subscription-v1.json` (an
   earlier build's `subscription.json`, set aside unchanged at the public
   app's start and never deleted; it names no account, so nothing of it is
   shown to any account, and the subscription service supplies the state
@@ -1141,7 +1140,8 @@ file to its accounts, and follows them:
   for each signed-in session and binds the session's clients to it: the
   owner's (`OwnerAPI.sending(while:)`), the subscription service's and
   the hosting service's (`sending(while:)` on each). Sign out and a
-  session ended by the API close it. Each starts its URL task through
+  session ended by the API close it, Sign out before it asks the
+  Keychain anything. Each starts its URL task through
   `GatedSend`, inside the gate's lock, so no request starts once the gate
   is closed, whichever bearer it read before. The device sign-out, the
   hosted session's validation, exchange and revocation, and the helper's
@@ -1150,16 +1150,23 @@ file to its accounts, and follows them:
 - **The subscription file never shows or promotes data of unknown
   provenance.** `SubscriptionStore` keeps version 3 per hosted account
   and moves the files of earlier builds aside at once, so that such a
-  build run again reads none of what this one withholds. One function
-  says whether two failed payments are the same,
+  build run again reads none of what this one withholds. Nothing of
+  version 2 is shown: its file does not say which entry its account
+  wrote, so each entry is kept apart, and its notes go to its account
+  only with the service's answer of that same payment. One function says
+  whether two failed payments are the same,
   `SubscriptionPaymentDue.isSamePayment`: the service names no invoice,
-  so it is everything the service says of the payment. Notes follow that
-  payment alone, and a failed payment is announced once: `keep` answers
-  what the account's history holds of it (`PaymentNews`), from version
-  3, the account's entry in version 2 and the set-aside files. While one
-  of those cannot be read the answer is unknown, the question is kept in
-  the file, and the first save that can read them answers it, a note's
-  included; `SubscriptionModel` announces only an answer of new.
+  so it is the plan, the amount and the currency (US dollars where an
+  earlier build kept none), with dates that are equal or that the
+  service's move of one invoice's first failure explains. Notes follow
+  that payment alone, and a failed payment is announced once: `keep`
+  answers what the account's history holds of it (`PaymentNews`), from
+  version 3, the account's entry in version 2 and the set-aside files.
+  While one of those cannot be read, a version 2 file that is not whole
+  included, the answer is unknown, the question is kept in the file with
+  the source it waits for, and the first save that can read it answers
+  it, a note's included; `SubscriptionModel` announces only an answer of
+  new, in the flow of the save that gave it.
 
 Earlier-password proofs run under the workspace lock. Retry timestamps
 use the PostgreSQL clock. The persisted account rows track individual

@@ -14,7 +14,8 @@
   hosting calls included, while the device sign-out after a locked
   workspace is still sent.
 - Notes on a failed payment that came from an earlier build are no longer
-  shown, notes the owner wrote are kept and stay with the payment they
-  were written on, a subscription state the Mac could not save is saved
-  again, a failed payment is announced once, also after an update, and
-  an earlier build run again no longer hides notes written by this one.
+  shown, notes the owner wrote are kept and come back with the payment
+  they were written on once the subscription service reports it, a
+  subscription state the Mac could not save is saved again, a failed
+  payment is announced once, also after an update, and an earlier build
+  run again no longer hides notes written by this one.

@@ -51,9 +51,11 @@ final class SubscriptionModel {
     /// nil while nothing could say whether it is new: the store could not
     /// keep it, or could not read the account's history (`PaymentNews`).
     /// The first save that can say decides it, a note's included; `isNew`
-    /// true is one decided new and not yet announced, which the next answer
-    /// announces.
+    /// true is one decided new, which the flow that saved announces at
+    /// once (`takeAnnouncement`).
     @ObservationIgnored private var undecided: (payment: SubscriptionPaymentDue, isNew: Bool?)?
+    /// The announcement a note's save started, for a test to wait for.
+    @ObservationIgnored private(set) var announcement: Task<Void, Never>?
     /// How many answers of the service this model has taken, so the page
     /// reads the receipts again after each, also one that changed nothing.
     private(set) var answers = 0
@@ -208,6 +210,19 @@ final class SubscriptionModel {
         var updated = snapshot
         updated.localNotes.append(InboxNote(id: UUID(), inboxItemID: Self.itemID, text: text, createdAt: clock.now()))
         snapshot = try keep(updated).snapshot
+        // A note's save can be the one that says the payment is new: it is
+        // announced here, not left for a read that a quit may come before.
+        if let notification = takeAnnouncement() {
+            announcement = Task { [notifier] in await notifier.post(notification) }
+        }
+    }
+
+    /// The announcement of a failed payment a save just decided is new,
+    /// taken once: nil while it is undecided, known or already taken.
+    private func takeAnnouncement() -> OwnerNotification? {
+        guard let decided = undecided, decided.isNew == true else { return nil }
+        undecided = nil
+        return needsYouRow.map { OwnerNotification(itemID: $0.id, title: $0.heading, body: $0.body) }
     }
     var needsYouRows: [NeedsYouRow] { needsYouRow.map { [$0] } ?? [] }
 
@@ -358,11 +373,7 @@ final class SubscriptionModel {
         let asks = undecided.map { $0.isNew == nil } ?? false
         if updated != previousSnapshot || !persisted || asks { updated = kept(updated) }
         snapshot = updated
-        guard let decided = undecided, decided.isNew == true else { return }
-        undecided = nil
-        if let row = needsYouRow {
-            await notifier.post(OwnerNotification(itemID: row.id, title: row.heading, body: row.body))
-        }
+        if let notification = takeAnnouncement() { await notifier.post(notification) }
     }
 
     /// `updated` as the store kept it, or as it is when the save failed.

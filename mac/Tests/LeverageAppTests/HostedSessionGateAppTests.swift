@@ -272,6 +272,39 @@ final class HostedSessionGateAppTests {
         #expect(billingPosts() == 0)
     }
 
+    // Finding 3 of the third review of #301: Confirm has its client and
+    // bearer, and Sign out is waiting on the Keychain. The gate is closed
+    // before the Keychain is asked anything, so the request does not start.
+    @Test("a billing call started while Sign out waits on the Keychain sends nothing")
+    func billingStartedWhileSignOutWaitsOnTheKeychain() async throws {
+        let (model, _) = try await signedIn()
+        let screens = try #require(model.screens)
+        let confirm = screens.subscriptionService.bound()
+        let once = Locked(false)
+        let outcome = Locked<String?>(nil)
+        accountStore.onAccess.value = { _ in
+            guard !once.update({ (seen: inout Bool) -> Bool in defer { seen = true }; return seen }) else { return }
+            // The Keychain call stalls here, on Sign out's thread, while
+            // the request is started and finishes on another.
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                do {
+                    _ = try await confirm.cancelSubscription()
+                    outcome.value = "sent"
+                } catch {
+                    outcome.value = String(describing: type(of: error))
+                }
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + 10)
+        }
+        await model.signOut()
+        accountStore.onAccess.value = nil
+        #expect(once.value, "Sign out reached the Keychain")
+        #expect(outcome.value == "CancellationError")
+        #expect(billingPosts() == 0)
+    }
+
     // Finding 1 on #296, in the app: the local API is healthy and would
     // take the lease.
     @Test("a hosted session of another account than the lease's opens nothing while the account service is out of reach")

@@ -607,6 +607,9 @@ final class AppModel {
     func signOut() async {
         guard canSignOut else { return }
         if let account = runtime.hostedAccount, let url = apiURL {
+            // The gate closes first: the Keychain work below can wait, and
+            // no request of this session may start while it does.
+            sessionGate?.close()
             hostedRecovery?.cancel()
             let recorded = account.signOut()
             if let generation = activeSessionGeneration {

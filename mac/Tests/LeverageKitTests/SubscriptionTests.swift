@@ -204,4 +204,33 @@ struct SubscriptionTests {
         }
         #expect(read.periodEndsOn == nil)
     }
+
+    // Finding 5 of the third review of #301.
+    @Test("one failed payment stays the same payment when its currency is named later or its first failure is moved earlier; another plan, amount or invoice does not")
+    func samePayment() {
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let window: TimeInterval = 14 * 86_400
+        let kept = SubscriptionPaymentDue(plan: .plus, amountCents: 2000, declinedOn: day, payBy: day.addingTimeInterval(window))
+        // v0.1.0-beta.6 kept no currency; the service names US dollars now.
+        let named = SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, currency: "usd", declinedOn: day, payBy: day.addingTimeInterval(window),
+            periodEndsOn: day.addingTimeInterval(30 * 86_400))
+        #expect(kept.isSamePayment(as: named) && named.isSamePayment(as: kept))
+        // An earlier attempt delivered late: first failure and deadline both move.
+        let earlier = day.addingTimeInterval(-3 * 86_400)
+        let revised = SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, currency: "usd", declinedOn: earlier, payBy: earlier.addingTimeInterval(window))
+        #expect(kept.isSamePayment(as: revised) && revised.isSamePayment(as: kept))
+
+        // Declined at the same moment: $20 of Plus and $100 of Pro.
+        let pro = SubscriptionPaymentDue(plan: .pro, amountCents: 10_000, declinedOn: day, payBy: day.addingTimeInterval(window))
+        #expect(!kept.isSamePayment(as: pro))
+        let euros = SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, currency: "eur", declinedOn: day, payBy: day.addingTimeInterval(window))
+        #expect(!kept.isSamePayment(as: euros))
+        // The next invoice, declined once this one's time to pay is over.
+        let next = day.addingTimeInterval(window)
+        let following = SubscriptionPaymentDue(plan: .plus, amountCents: 2000, declinedOn: next, payBy: next.addingTimeInterval(window))
+        #expect(!kept.isSamePayment(as: following) && !following.isSamePayment(as: kept))
+    }
 }

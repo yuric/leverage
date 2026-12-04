@@ -475,7 +475,7 @@ struct SubscriptionModelTests {
     // payment fails, then the owner's note on it is saved. That save is the
     // first to establish the payment's history, and its answer is not lost:
     // the next read, which changes nothing and saves nothing, announces it.
-    @Test("a new failed payment whose save failed is decided by the note saved on it, and announced once by the next read (FR-018)")
+    @Test("a new failed payment whose save failed is decided by the note saved on it, and announced by that save, once (FR-018)")
     func noteSaveDecidesTheAnnouncement() async throws {
         let service = FakeSubscriptionService()
         service.answer(.paymentDue(Self.declined))
@@ -487,13 +487,19 @@ struct SubscriptionModelTests {
         #expect(notifier.posted.value.isEmpty)
         store.failure.value = nil
         try model.saveNote(for: Self.declined, previousCount: 0, text: "made-up note")
-        let saves = store.saves.value.count
+        // Finding 6 of the third review of #301: with no read after it, so
+        // that a quit before the next read loses nothing.
+        await model.announcement?.value
+        #expect(notifier.posted.value.count == 1, "the note's save said it was new, and announced it")
         #expect(await model.refresh())
-        #expect(store.saves.value.count == saves, "the read changed nothing and saved nothing")
-        #expect(notifier.posted.value.count == 1, "the note's save said it was new")
         #expect(await model.refresh())
         #expect(notifier.posted.value.count == 1, "announced once")
         #expect(model.snapshot.localNotes.count == 1)
+
+        // A new model over the same store, as after a restart: known.
+        let (again, _) = makeModel(service: service, store: store, notifier: notifier)
+        #expect(await again.refresh())
+        #expect(notifier.posted.value.count == 1)
     }
 
     @Test("a failed payment the store already held is not announced after a failed save and a note saved on it (FR-018)")

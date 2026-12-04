@@ -202,10 +202,28 @@ public struct SubscriptionPaymentDue: Codable, Equatable, Sendable {
     /// Whether `other` is this same failed payment: the one question every
     /// part asks before it gives a payment the owner's notes on it or holds
     /// back its announcement. The subscription service names no invoice,
-    /// so a failed payment is known by everything the service says of it:
-    /// plan, amount, currency and its three dates. Two payments declined
-    /// at the same moment that differ in any of these are two payments.
-    public func isSamePayment(as other: SubscriptionPaymentDue) -> Bool { self == other }
+    /// so a failed payment is known by what the service says of it and
+    /// does not revise: its plan, its amount and its currency, where a
+    /// payment kept before the service named the currency is in US
+    /// dollars. Two payments declined at the same moment that differ in
+    /// any of these are two payments.
+    ///
+    /// The service can move one invoice's first failure earlier, and its
+    /// deadline with it, when an earlier attempt is delivered late. So two
+    /// answers that agree in the rest are the same payment when their
+    /// dates are equal, or when each allows the same time to pay and each
+    /// was declined before the other's deadline. The period's end is not
+    /// compared: it is the subscription's, not the invoice's.
+    public func isSamePayment(as other: SubscriptionPaymentDue) -> Bool {
+        guard plan == other.plan, amountCents == other.amountCents,
+              (currency ?? Self.unnamedCurrency) == (other.currency ?? Self.unnamedCurrency) else { return false }
+        if declinedOn == other.declinedOn, payBy == other.payBy { return true }
+        return payBy.timeIntervalSince(declinedOn) == other.payBy.timeIntervalSince(other.declinedOn)
+            && declinedOn < other.payBy && other.declinedOn < payBy
+    }
+
+    /// The currency of a payment whose service did not name one.
+    private static let unnamedCurrency = "usd"
 }
 
 /// What Stripe will charge at an active subscription's next renewal

@@ -40,41 +40,38 @@ public enum SubscriptionStoreError: Error, Equatable, Sendable {
 ///
 /// The builds between kept version 2 in `subscription-accounts.json`, and
 /// some of them gave a set-aside file's snapshot and notes to an account
-/// (the `legacy_claims` and `legacy_owners` they recorded). What that file
-/// holds is of unknown provenance until it is checked, so a new store
-/// moves it aside at once too, unchanged, to
+/// (the `legacy_claims` and `legacy_owners` they recorded, which a later
+/// one of them dropped again). Nothing in that file says which entry its
+/// account wrote, so a new store moves it aside at once too, unchanged, to
 /// `subscription-accounts-v2-original.json`, a name no earlier build
-/// reads: an earlier build run again does not show what this build
-/// withholds. Version 2 is read from there and taken in once, by the first
-/// save after every set-aside file can be listed, read and decoded; until
-/// then nothing of it is shown or written here (`VersionTwo`). Taken in,
-/// an entry's notes of a set-aside file, by their id, are left out; an
-/// entry that is a set-aside snapshot is not shown, and the notes its
-/// account wrote on it are kept apart (`withheld`) until the service
-/// answers that same failed payment for that account, when they are given
-/// back. The entries shown are then written, alone, to
-/// `subscription-accounts.json`, for an earlier build run again. This
-/// build never reads that path: what an earlier build writes there after
-/// version 2 was taken in is not taken in (docs/DEPLOY.md).
+/// reads, and shows nothing of it: the subscription service supplies each
+/// account's state again. Version 2 is read from there and taken in once,
+/// by the first save after the file and every set-aside file can be
+/// listed, read and decoded (`VersionTwo`). Taken in, every entry is kept
+/// apart (`withheld`), without the notes that are a set-aside file's by
+/// their id, and the notes left are given to its account only when the
+/// service answers that same failed payment for that account. This build
+/// writes nothing to `subscription-accounts.json` and never reads that
+/// path: what an earlier build writes there after version 2 was moved
+/// aside is not taken in (docs/DEPLOY.md).
 ///
 /// A failed payment is announced once (FR-018), so `keep` says what the
 /// account's history holds of it (`PaymentNews`): this file, the account's
 /// entry in version 2, and the set-aside files, in which an earlier build
 /// kept the payment it announced. A set-aside file names no account, so
-/// nothing of it is shown, but a payment it holds, the same in everything
-/// the service says of it, was announced on this Mac and is not announced
-/// again. While version 2 or a set-aside file cannot be read, a failed
-/// payment not kept here is neither known nor new: it is kept with its
-/// question (`undecided`), and the first save for that account that can
-/// read them, a note's included, answers it.
+/// nothing of it is shown, but a payment it holds was announced on this
+/// Mac and is not announced again. While version 2 or a set-aside file
+/// cannot be read, a failed payment not kept here is neither known nor
+/// new: it is kept with its question and what the question waits for
+/// (`undecided`), and the first save for that account that can read them,
+/// a note's included, answers it.
 public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
     public static let fileName = "subscription-accounts-v3.json"
     /// The file of the builds that kept one snapshot for no account.
     public static let legacyFileName = "subscription.json"
     /// Where that file is moved, unchanged.
     public static let setAsideName = "subscription-v1.json"
-    /// The version 2 file of the builds before: moved aside, and written
-    /// once with the entries taken in and shown.
+    /// The version 2 file of the builds before: moved aside, never written.
     public static let versionTwoName = "subscription-accounts.json"
     /// Where the version 2 file is moved, unchanged, and read from.
     public static let versionTwoOriginalName = "subscription-accounts-v2-original.json"
@@ -144,8 +141,9 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
             /// decoded, or the file could not be moved aside. Nothing of
             /// it is shown or taken in.
             case unknown
-            /// What may be shown, and what is kept apart for its account's notes.
-            case checked(shown: [String: SubscriptionSnapshot], withheld: [String: SubscriptionSnapshot])
+            /// Its entries, without the notes of a set-aside file: kept
+            /// apart, each for its account.
+            case checked(withheld: [String: SubscriptionSnapshot])
         }
 
         /// What it holds of one account, whatever its provenance: the
@@ -185,8 +183,11 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
         } catch {
             return VersionTwo(provenance: .unknown)
         }
-        // A file that is not version 2 holds no account's history.
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        // A file that is not JSON, a truncated one say, cannot be read: it
+        // is asked again once it is repaired. JSON that is not version 2
+        // holds no account's history.
+        guard let parsed = try? JSONSerialization.jsonObject(with: data) else { return VersionTwo(provenance: .unknown) }
+        guard let object = parsed as? [String: Any],
               object["version"] as? Int == 2, let accounts = object["accounts"] as? [String: Any]
         else { return VersionTwo(provenance: .nothing, entries: [:]) }
         let entries = accounts.compactMapValues(Self.snapshot)
@@ -207,35 +208,28 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
     }
 
     /// The entries of a version 2 file checked against every set-aside
-    /// file. An entry is left out when a marker names its account for a
-    /// set-aside file that is gone: what it took cannot be told from its
-    /// own. One that, without its notes, is a set-aside snapshot is not
-    /// shown, and its notes that are not a set-aside file's are kept apart.
-    /// Of any other entry, the notes of a set-aside file are left out. An
-    /// entry this build cannot read is not taken in.
+    /// file. Nothing in the file says which entry its account wrote and
+    /// which an earlier build gave it from a set-aside file, so none is
+    /// shown: each is kept apart, without the notes that are a set-aside
+    /// file's by their id. An entry is left out when a marker names its
+    /// account for a set-aside file that is gone, and one this build
+    /// cannot read is not taken in.
     private func checked(
         _ entries: [String: SubscriptionSnapshot], archived: [SubscriptionSnapshot], gone: Set<String>
     ) -> VersionTwo.Provenance {
         let archivedNotes = Set(archived.flatMap(\.localNotes).map(\.id))
-        let archivedBare = archived.map(Self.withoutNotes)
         let gone = Set(gone.map { $0.lowercased() })
-        var shown: [String: SubscriptionSnapshot] = [:]
         var withheld: [String: SubscriptionSnapshot] = [:]
         for (key, entry) in entries where !gone.contains(key.lowercased()) {
             var own = entry
             own.localNotes = entry.localNotes.filter { !archivedNotes.contains($0.id) }
-            if archivedBare.contains(Self.withoutNotes(entry)) {
-                if !own.localNotes.isEmpty { withheld[key] = own }
-            } else {
-                shown[key] = own
-            }
+            withheld[key] = own
         }
-        return .checked(shown: shown, withheld: withheld)
+        return .checked(withheld: withheld)
     }
 
     /// `contents` with version 2 taken in, when it was not and its
-    /// provenance is known. An entry of an account that has a snapshot
-    /// here already gives it only its notes, as a withheld one does.
+    /// provenance is known: every entry kept apart for its account.
     private static func takingIn(_ versionTwo: VersionTwo, to contents: Contents) -> Contents {
         guard !contents.tookVersionTwo else { return contents }
         var taken = contents
@@ -244,22 +238,16 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
             return contents
         case .nothing:
             break
-        case .checked(let shown, let withheld):
-            for (key, entry) in shown {
-                if taken.accounts[key] == nil, let object = object(entry) {
-                    taken.accounts[key] = object
-                } else if !entry.localNotes.isEmpty {
-                    withhold(entry, for: key, in: &taken)
-                }
-            }
+        case .checked(let withheld):
             for (key, entry) in withheld { withhold(entry, for: key, in: &taken) }
         }
         taken.tookVersionTwo = true
         return taken
     }
 
-    /// Keeps `entry`'s notes apart for `key`, or gives them to the
-    /// account's snapshot at once when it is the same failed payment.
+    /// Keeps `entry` apart for `key`, or gives its notes at once to the
+    /// account's snapshot here, which the service answered, when it is the
+    /// same failed payment.
     private static func withhold(_ entry: SubscriptionSnapshot, for key: String, in contents: inout Contents) {
         if let current = snapshot(contents.accounts[key]) {
             let merged = current.withNotes(keptIn: entry)
@@ -270,12 +258,6 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
         }
         guard let object = object(entry) else { return }
         contents.withheld[key, default: []].append(object)
-    }
-
-    private static func withoutNotes(_ snapshot: SubscriptionSnapshot) -> SubscriptionSnapshot {
-        var bare = snapshot
-        bare.localNotes = []
-        return bare
     }
 
     /// Writes `contents` beside the file and moves it in, so a failed write
@@ -342,19 +324,6 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
         try? FileManager.default.moveItem(at: source, to: original)
     }
 
-    /// Writes the entries taken in and shown to the version 2 path, for an
-    /// earlier build run again: nothing withheld, no notes of a set-aside
-    /// file, and none of the markers that had such a build read one. Only
-    /// when the original was moved aside and nothing is at the path; a
-    /// write that fails leaves none, which that build reads as unknown.
-    private func writeVersionTwo(shown: [String: SubscriptionSnapshot]) {
-        let path = folder.appendingPathComponent(Self.versionTwoName)
-        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.versionTwoOriginalName).path),
-              !FileManager.default.fileExists(atPath: path.path) else { return }
-        let accounts = shown.compactMapValues(Self.object)
-        try? Self.write(["version": 2, "accounts": accounts], to: path)
-    }
-
     /// The names of the earlier build's files set aside in the folder;
     /// throws when the folder cannot be listed.
     private func setAsideFiles() throws -> [String] {
@@ -398,8 +367,7 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
             setAsideLegacyFile()
             guard let contents = try? readContents(), !contents.unreadable else { return nil }
             setAsideVersionTwo(unless: contents.tookVersionTwo)
-            guard !contents.tookVersionTwo else { return Self.snapshot(contents.accounts[Self.key(account)]) }
-            return Self.snapshot(Self.takingIn(readVersionTwo(), to: contents).accounts[Self.key(account)])
+            return Self.snapshot(contents.accounts[Self.key(account)])
         }
     }
 
@@ -436,51 +404,81 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
                     continue
                 }
                 held = held || snapshot.holdsPayment(of: entry)
+                // With no notes left to give, it has said all it holds:
+                // the payment is kept here from now on.
+                if entry.localNotes.isEmpty, case .paymentDue = snapshot.state, snapshot.holdsPayment(of: entry) { continue }
                 let merged = keeping.withNotes(keptIn: entry)
                 if merged == keeping { stillWithheld.append(object) } else { keeping = merged }
             }
             contents.withheld[key] = stillWithheld.isEmpty ? nil : stillWithheld
-            let news = news(
-                of: snapshot, heldHere: held, question: question,
+            let (news, waiting) = news(
+                of: snapshot, heldHere: held, question: question, waited: Self.waiting(read.undecided[key]),
                 // With version 2 taken in before this save, this file holds all of it.
                 earlier: read.tookVersionTwo && question == nil ? VersionTwo.History.none : versionTwo?.history(of: key) ?? .none)
             contents.undecided[key] = nil
-            if news == .unknown, case .paymentDue(let due) = snapshot.state { contents.undecided[key] = Self.object(due) }
+            if news == .unknown, case .paymentDue(let due) = snapshot.state {
+                contents.undecided[key] = Self.object(due, waitingFor: waiting)
+            }
             guard let object = Self.object(keeping) else { throw SubscriptionStoreError.writeFailed(path: file.path) }
             contents.accounts[key] = object
-            if !read.tookVersionTwo, contents.tookVersionTwo, case .checked(let shown, _)? = versionTwo?.provenance {
-                writeVersionTwo(shown: shown)
-            }
             try write(contents)
             return SubscriptionKept(snapshot: keeping, news: news)
         }
     }
 
-    /// What the account's history says of the failed payment in `snapshot`.
-    /// `heldHere` is whether this file already holds it, `question` the
-    /// payment this file keeps as undecided, and `earlier` what version 2
-    /// holds of the account.
+    /// A source of an account's history before this file, which a question
+    /// can wait for while it cannot be read.
+    private enum HistorySource: String, CaseIterable {
+        case versionTwo = "version_2"
+        case setAside = "set_aside"
+    }
+
+    private static let waitingKey = "waiting_for"
+
+    /// What the question kept as `entry` waits for; both sources when it
+    /// does not say, as a question kept before it did.
+    private static func waiting(_ entry: Any?) -> Set<HistorySource> {
+        guard let names = (entry as? [String: Any])?[waitingKey] as? [String] else { return Set(HistorySource.allCases) }
+        return Set(names.compactMap(HistorySource.init(rawValue:)))
+    }
+
+    private static func object(_ payment: SubscriptionPaymentDue, waitingFor sources: Set<HistorySource>) -> Any? {
+        guard var entry = object(payment) as? [String: Any] else { return nil }
+        entry[waitingKey] = sources.map(\.rawValue).sorted()
+        return entry
+    }
+
+    /// What the account's history says of the failed payment in `snapshot`,
+    /// and, when it cannot say, which sources it waits for. `heldHere` is
+    /// whether this file already holds it, `question` the payment this file
+    /// keeps as undecided, `waited` what that question waited for, and
+    /// `earlier` what version 2 holds of the account.
     ///
     /// A payment this file holds with no question is known. Otherwise the
     /// account's entry in version 2 and the set-aside files answer: one of
     /// them holds the payment (known), or none does (new); while either
     /// cannot be read and neither holds it, the answer is unknown, and the
-    /// question is kept. A question whose version 2 file is gone can no
-    /// longer be answered, and is closed as known, so that nothing is
-    /// announced that an earlier build may have announced.
+    /// question is kept with the source it waits for. A question that
+    /// waited for version 2, whose file is gone, can no longer be answered
+    /// by it, and is closed as known, so that nothing is announced that an
+    /// earlier build may have announced. One that waited for the set-aside
+    /// files alone is answered by them, as there never was a version 2.
     private func news(
-        of snapshot: SubscriptionSnapshot, heldHere: Bool, question: SubscriptionPaymentDue?, earlier: VersionTwo.History
-    ) -> PaymentNews {
-        guard case .paymentDue(let due) = snapshot.state else { return .known }
+        of snapshot: SubscriptionSnapshot, heldHere: Bool, question: SubscriptionPaymentDue?, waited: Set<HistorySource>,
+        earlier: VersionTwo.History
+    ) -> (PaymentNews, Set<HistorySource>) {
+        guard case .paymentDue(let due) = snapshot.state else { return (.known, []) }
         let asked = question.map(due.isSamePayment) == true
-        if heldHere, !asked { return .known }
-        if case .entry(let entry) = earlier, snapshot.holdsPayment(of: entry) { return .known }
+        if heldHere, !asked { return (.known, []) }
+        if case .entry(let entry) = earlier, snapshot.holdsPayment(of: entry) { return (.known, []) }
         let setAside = setAsideSnapshots()
-        if setAside?.contains(where: snapshot.holdsPayment) == true { return .known }
-        if case .unreadable = earlier { return .unknown }
-        if setAside == nil { return .unknown }
-        if case .missing = earlier, asked { return .known }
-        return .new
+        if setAside?.contains(where: snapshot.holdsPayment) == true { return (.known, []) }
+        var waiting: Set<HistorySource> = []
+        if case .unreadable = earlier { waiting.insert(.versionTwo) }
+        if setAside == nil { waiting.insert(.setAside) }
+        if !waiting.isEmpty { return (.unknown, waiting) }
+        if case .missing = earlier, asked, waited.contains(.versionTwo) { return (.known, []) }
+        return (.new, [])
     }
 
     /// The snapshots of the earlier build's files, set aside or not yet

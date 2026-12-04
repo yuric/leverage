@@ -418,8 +418,8 @@ final class HostedSessionInvariantsTests {
         service.users.value = [bearerA: accountA]
         let first = access(markers: markers.url)
         accountStore.failure.value = CocoaError(.fileWriteUnknown)
-        #expect(first.signOut() == .init(lease: true, session: true),
-                "the bearer could not be read, so any hosted session is signed out")
+        #expect(first.signOut() == .init(lease: true, session: false),
+                "the bearer could not be read: any hosted session is signed out in the record, and none is known forgotten")
         accountStore.failure.value = nil
         // The device API acknowledged the lease; the bearer survived.
         try await first.finishRevocation { _ in }
@@ -632,6 +632,36 @@ final class HostedSessionInvariantsTests {
         #expect(try await third.restore(at: url, revoking: { _ in }) == nil)
         #expect(!third.hostedSignOutUnsettled)
         #expect(service.requests.value == ["DELETE /session"])
+        #expect(exchanges.value.isEmpty)
+    }
+
+    // Finding 2 of the third review of #301: the Keychain can neither
+    // delete the hosted session nor be read, and the account service
+    // cannot be reached. A read that failed says nothing of what is stored.
+    @Test("a Keychain that cannot be read at Sign out settles nothing: only a read that finds no hosted session, or the account service, does")
+    func unreadableKeychainSettlesNothing() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA]
+        let first = access(markers: markers.url)
+        _ = try #require(try await first.restore(at: url, revoking: { _ in }))
+        service.unreachable.value = true
+        accountStore.failure.value = CocoaError(.fileReadUnknown)
+        #expect(first.signOut() == .init(lease: true, session: false))
+        #expect(first.hostedSignOutUnsettled)
+        try await first.finishRevocation { _ in }
+        #expect(await first.finishHostedSignOut() == false)
+        #expect(first.hostedSignOutUnsettled, "the hosted session is still in the Keychain")
+        #expect(accountStore.token.value == bearerA)
+
+        // The Keychain answers again at the next launch: the hosted
+        // session is forgotten there, which settles it.
+        accountStore.failure.value = nil
+        exchanges.value = []
+        let second = access(markers: markers.url)
+        #expect(try await second.restore(at: url, revoking: { _ in }) == nil)
+        #expect(!second.hostedSignOutUnsettled && accountStore.token.value == nil)
         #expect(exchanges.value.isEmpty)
     }
 
