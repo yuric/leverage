@@ -3086,6 +3086,33 @@ skeleton's pull request description, as rule AR-004 asks.
     README](../infra/hosted-apps/README.md#web-app-places)).
 
 <!-- markdownlint-disable-next-line MD029 -->
+55. **Build provenance for the Mac release.** Each beta release now
+    carries its disk image's SBOM as an asset
+    ([Deployment](DEPLOY.md#packaging-a-mac-release)), but no signed
+    provenance. The app is built and Developer ID signed on the release Mac
+    by `scripts/build_mac_release.sh --local-candidate`; the
+    `stage-mac-installer.yml` job only notarizes and staples it. What the
+    release calls attested today is CAIO's unsigned rehearsal receipt of
+    the build ID, commit and digest, kept on the release Mac. `gh` can only
+    download and verify GitHub artifact attestations, not create them, and
+    each option below needs something AR-004 asks to declare:
+    - **A GitHub attestation from the notarizing job** with
+      `actions/attest-build-provenance`, `id-token: write` and
+      `attestations: write`. It would attest the stapled disk image, but
+      name the workflow as its builder, not the release Mac.
+    - **A provenance statement signed on the release Mac** with a new key
+      kept beside the signing identity, and its public key published. It
+      would name the real builder, at the cost of one more key to guard.
+    - **Leave it** while the Developer ID signature, notarization and the
+      SBOM bound to the disk image's digest are what is published.
+
+    *Chosen meanwhile:* the last; nothing was added. Reusing the Sparkle
+    update key was ruled out, as it would give that key a second purpose.
+    *Recommendation:* the first, as it needs no new key and the attestation
+    is checked with `gh attestation verify`, stating in the release notes
+    that it covers notarization and stapling, not the build.
+
+<!-- markdownlint-disable-next-line MD029 -->
 54. **Should a source build refuse a schema it does not know?** A public
     build runs `Leverage::Backup.prepare_public_upgrade!` before its API
     starts and refuses a database holding a migration it does not have
