@@ -15,6 +15,8 @@ files beside it, in `state/`:
                               {"build": "fail"}          `buildx build` fails
                               {"login": "fail"}          `login` fails
                               {"push": "fail"}           `push` fails
+                              {"image_rm": "fail"}       `image rm` fails
+                                                         and removes nothing
                               {"wait": {"buildx": 1.5}}  each command named
                                                          waits that many
                                                          seconds before it
@@ -279,6 +281,8 @@ def main(argv):
                 print(tag)
         return 0
     if argv[:2] == ["image", "rm"] and len(argv) > 2:
+        if scenario.get("image_rm") == "fail":
+            return fail("Error response from daemon: conflict: unable to remove repository reference")
         images = load("docker-images.json", {})
         missing = [reference for reference in argv[2:] if reference not in images]
         for reference in argv[2:]:

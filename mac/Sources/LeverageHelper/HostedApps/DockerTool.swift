@@ -93,6 +93,10 @@ struct DockerTool: Sendable {
         return rows.contains { $0.count == 2 && $0[0] == "driver-type" && $0[1] == containerdSnapshotter }
     }
 
+    /// The tag every build of the task loads its image under before it is
+    /// tagged with its digest.
+    static func buildingTag(taskID: UUID) -> String { "leverage-app-\(taskID.contractString):building" }
+
     /// The local tag of a task's image with this digest, which the deploy
     /// pushes.
     static func localTag(taskID: UUID, digest: String) -> String {
@@ -125,7 +129,7 @@ struct DockerTool: Sendable {
         } catch {
             throw .buildFailed
         }
-        let building = "leverage-app-\(taskID.contractString):building"
+        let building = Self.buildingTag(taskID: taskID)
         let result = try await run([
             "buildx", "build", "--platform", "linux/arm64", "--provenance=false", "--sbom=false",
             "--load", "--file", dockerfileURL.path, "--tag", building, "--metadata-file", metadata.path,

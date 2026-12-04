@@ -188,24 +188,29 @@ struct WorkSnapshot: Sendable {
     }
 
     /// The names in the task's snapshot folder: each snapshot's hash, and
-    /// any half-made copy.
-    func names(taskID: UUID) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: folder(taskID: taskID).path)) ?? []).sorted()
+    /// any half-made copy. Empty when the task has no folder; nil when the
+    /// folder is there, or may be, and could not be read, so that a caller
+    /// never takes "not read" for "nothing there".
+    func names(taskID: UUID) -> [String]? {
+        let path = folder(taskID: taskID).path
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return errno == ENOENT ? [] : nil }
+        return (try? FileManager.default.contentsOfDirectory(atPath: path))?.sorted()
     }
 
     /// Removes the named entries of the task's snapshot folder and no
-    /// other, then the folder itself once it is empty; true when none of
-    /// them is left. A snapshot or copy made after the names were listed
-    /// stays.
-    func remove(names: [String], taskID: UUID) -> Bool {
+    /// other, then the folder itself once it is empty. Answers the names
+    /// still there, read from the folder afterwards: all of them when it
+    /// cannot be read, since none is then known to be gone. A snapshot or
+    /// copy made after the names were listed stays.
+    func remove(names: [String], taskID: UUID) -> [String] {
         let taskFolder = folder(taskID: taskID)
         for name in names where !name.isEmpty && !name.contains("/") && name != "." && name != ".." {
             Self.remove(taskFolder.appendingPathComponent(name, isDirectory: true))
         }
-        if let rest = try? FileManager.default.contentsOfDirectory(atPath: taskFolder.path), rest.isEmpty {
-            try? FileManager.default.removeItem(at: taskFolder)
-        }
-        return !names.contains { FileManager.default.fileExists(atPath: taskFolder.appendingPathComponent($0).path) }
+        guard let rest = self.names(taskID: taskID) else { return names }
+        if rest.isEmpty { try? FileManager.default.removeItem(at: taskFolder) }
+        return names.filter(rest.contains)
     }
 
     /// Removes the task's snapshots but the one with `hash`, the one the

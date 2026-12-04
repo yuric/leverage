@@ -1,0 +1,218 @@
+import Foundation
+import LeverageKit
+
+/// What a removal leaves on the Mac (FR-180, FR-187). Once a task's app is
+/// gone nothing of it is deployed again (the hosting service keeps a
+/// removed app's binding to its task), so its snapshots and local images go
+/// too. A clean-up that cannot finish, Docker stopped or a folder that
+/// cannot be read among the causes, is noted on disk and done again at the
+/// helper's next hosted request.
+///
+/// A pending clean-up takes only what the task held when its app went.
+/// Its note lists that, drops each name once it is deleted, and names what
+/// a later deploy of the task made or took over since (`kept`), so a
+/// resubmission of the same work, whose snapshot has the same hash and
+/// whose image the same tag, keeps both. Every step runs in the task's
+/// turn (`HostedTasks`), and a retry reads its note again in that turn: a
+/// clean-up another request finished meanwhile is not begun again.
+extension HostedApps {
+    /// `<support folder>/hosted/clean-up`: a file per task whose clean-up
+    /// is not done yet, kept until it is.
+    var cleanUpFolder: URL { hostedFolder.appendingPathComponent("clean-up", isDirectory: true) }
+
+    func cleanUpNote(_ taskID: UUID) -> URL { cleanUpFolder.appendingPathComponent(taskID.contractString) }
+
+    /// What one pending clean-up still has to remove: the names in the
+    /// task's snapshot folder and the local image tags, as they were when
+    /// the task's app went, less those already deleted. `snapshots` is nil
+    /// until the folder could be read, `images` until Docker could list
+    /// them; either is then listed at the first chance, less
+    /// `keptSnapshots` and `keptImages`: what a later deploy of the task
+    /// made since, which is never removed.
+    struct CleanUpList: Codable, Equatable, Sendable {
+        var snapshots: [String]?
+        var images: [String]?
+        var keptSnapshots: [String]?
+        var keptImages: [String]?
+
+        var isDone: Bool { snapshots == [] && images == [] }
+    }
+
+    /// The lists a clean-up could not write to disk, by task.
+    final class CleanUpLists: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lists: [UUID: CleanUpList] = [:]
+        func get(_ task: UUID) -> CleanUpList? { lock.withLock { lists[task] } }
+        func set(_ task: UUID, _ list: CleanUpList?) { lock.withLock { lists[task] = list } }
+
+        /// Names made for a later deploy while the task's note could not
+        /// be read, until a clean-up that can read it takes them over.
+        private var sparedNames: [UUID: Set<String>] = [:]
+        func spare(_ task: UUID, _ names: [String]) {
+            lock.withLock { sparedNames[task, default: []].formUnion(names) }
+        }
+
+        func takeSpared(_ task: UUID) -> Set<String> { lock.withLock { sparedNames.removeValue(forKey: task) ?? [] } }
+    }
+
+    /// What is known of a task's pending clean-up.
+    enum PendingCleanUp: Equatable {
+        /// None: never begun, or finished.
+        case none
+        case list(CleanUpList)
+        /// A note is there, or may be, and could not be read.
+        case unreadable
+    }
+
+    /// The task's pending clean-up: the list this helper kept when the
+    /// note could not be written, else the note's. A note that is empty or
+    /// does not parse is one an earlier helper left, which listed nothing:
+    /// it is treated as a clean-up with nothing listed yet, so what the
+    /// task holds is listed and removed, as that helper did.
+    func pendingCleanUp(_ taskID: UUID) -> PendingCleanUp {
+        if let kept = cleanUpLists.get(taskID) { return .list(kept) }
+        let data: Data
+        do {
+            data = try Data(contentsOf: cleanUpNote(taskID))
+        } catch {
+            return Self.isNoSuchFile(error) ? .none : .unreadable
+        }
+        return .list((try? JSONDecoder().decode(CleanUpList.self, from: data)) ?? CleanUpList())
+    }
+
+    static func isNoSuchFile(_ error: any Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain {
+            return error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError
+        }
+        return error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT)
+    }
+
+    /// Notes the list on disk, in one move, or keeps it in this helper when
+    /// that fails. (A note that could be written once and then not again
+    /// stays as it was on disk; this helper goes by its own copy.)
+    private func noteCleanUp(_ taskID: UUID, _ list: CleanUpList) {
+        try? FileManager.default.createDirectory(
+            at: cleanUpFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let noted = (try? JSONEncoder().encode(list)).flatMap {
+            try? $0.write(to: cleanUpNote(taskID), options: .atomic)
+        } != nil
+        cleanUpLists.set(taskID, noted ? nil : list)
+        if !noted {
+            log.warning(
+                "the clean-up of task \(taskID.contractString) could not be noted on disk; this helper keeps it")
+        }
+    }
+
+    /// Begins the clean-up of a task whose app a removal just found gone,
+    /// in the task's turn: everything the task holds now was that app's,
+    /// whatever an earlier pending clean-up had listed or spared.
+    func cleanUp(taskID: UUID) async {
+        _ = cleanUpLists.takeSpared(taskID)
+        await runCleanUp(taskID, CleanUpList())
+    }
+
+    /// Does a pending clean-up again, in the task's turn. The note is read
+    /// here, not when the retry was planned: one finished since, by
+    /// another request, is not begun again, so nothing recorded after it
+    /// is taken for the removed app's. A note that cannot be read is left
+    /// for the next request.
+    func retryCleanUp(taskID: UUID) async {
+        switch pendingCleanUp(taskID) {
+        case .none:
+            await tasks.cleanUpDone(taskID)
+        case .unreadable:
+            log.warning("the clean-up note of task \(taskID.contractString) could not be read; it is tried again later")
+        case .list(let list):
+            await runCleanUp(taskID, list)
+        }
+    }
+
+    private func runCleanUp(_ taskID: UUID, _ pending: CleanUpList) async {
+        var list = pending
+        await tasks.cleanUpPending(taskID)
+        let spared = cleanUpLists.takeSpared(taskID).sorted()
+        if !spared.isEmpty {
+            // Spared while the note could not be read: the list has them
+            // from here on.
+            list.snapshots?.removeAll(where: spared.contains)
+            list.images?.removeAll(where: spared.contains)
+            list.keptSnapshots = Self.adding(spared, to: list.keptSnapshots)
+            list.keptImages = Self.adding(spared, to: list.keptImages)
+        }
+        if list.snapshots == nil, let names = snapshots.names(taskID: taskID) {
+            list.snapshots = names.filter { !(list.keptSnapshots ?? []).contains($0) }
+        }
+        // The images are listed once, the first time Docker answers.
+        if list.images == nil, let tags = await docker.listImages(taskID: taskID) {
+            list.images = tags.filter { !(list.keptImages ?? []).contains($0) }
+        }
+        // Noted before anything is deleted, so a helper that stops here
+        // knows what was the removed app's.
+        noteCleanUp(taskID, list)
+        if let owned = list.snapshots {
+            list.snapshots = snapshots.remove(names: owned, taskID: taskID)
+        }
+        if let owned = list.images, !owned.isEmpty, let present = await docker.listImages(taskID: taskID) {
+            let left = present.filter(owned.contains)
+            list.images = await docker.removeImages(tags: left) ? [] : left
+        }
+        guard list.isDone else {
+            // What is deleted is no longer listed: a snapshot or image of
+            // the same name made later is not this clean-up's.
+            noteCleanUp(taskID, list)
+            log.warning("the clean-up of task \(taskID.contractString) is not done; it is tried again later")
+            return
+        }
+        let note = cleanUpNote(taskID)
+        try? FileManager.default.removeItem(at: note)
+        if FileManager.default.fileExists(atPath: note.path) {
+            // The note could not be removed: it says nothing is left.
+            noteCleanUp(taskID, list)
+        }
+        cleanUpLists.set(taskID, nil)
+        await tasks.cleanUpDone(taskID)
+    }
+
+    /// Takes snapshots and image tags a hosted request of the task just
+    /// made, or found and took over, out of the task's pending clean-up,
+    /// for good, in the task's turn. Without one pending this does nothing.
+    func spare(taskID: UUID, snapshots: [String] = [], images: [String] = []) {
+        switch pendingCleanUp(taskID) {
+        case .none:
+            return
+        case .unreadable:
+            // The note cannot be changed now: this helper remembers.
+            cleanUpLists.spare(taskID, snapshots + images)
+        case .list(var list):
+            list.snapshots?.removeAll(where: snapshots.contains)
+            list.images?.removeAll(where: images.contains)
+            list.keptSnapshots = Self.adding(snapshots, to: list.keptSnapshots)
+            list.keptImages = Self.adding(images, to: list.keptImages)
+            noteCleanUp(taskID, list)
+        }
+    }
+
+    private static func adding(_ names: [String], to kept: [String]?) -> [String] {
+        let kept = kept ?? []
+        return kept + names.filter { !kept.contains($0) }
+    }
+
+    /// Whether a clean-up is left to do, on disk or in this helper.
+    func hasLeftovers() async -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: cleanUpFolder.path)) ?? []
+        let kept = await tasks.pendingCleanUps()
+        return names.contains { UUID(uuidString: $0) != nil } || !kept.isEmpty
+    }
+
+    /// Does again every clean-up left pending, each in its task's turn.
+    func cleanUpLeftovers() async {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: cleanUpFolder.path)) ?? []
+        let left = Set(names.compactMap(UUID.init(uuidString:))).union(await tasks.pendingCleanUps())
+        for taskID in left.sorted(by: { $0.uuidString < $1.uuidString }) {
+            await tasks.begin(taskID)
+            await retryCleanUp(taskID: taskID)
+            await tasks.end(taskID)
+        }
+    }
+}
