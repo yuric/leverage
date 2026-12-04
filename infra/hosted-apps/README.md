@@ -654,7 +654,7 @@ metric filters into the `Leverage/Hosting` namespace and alarms on them:
 | `leverage-hosting-site-unpack-failures` | `"event": "site_unpack_failed"`, with the deploy and a `reason` of `throttled` or `no_answer`: a static deploy failed as `function_failed` because the site unpacker was throttled or its answer never came | `/aws/lambda/leverage-hosting-deploy` |
 | `leverage-hosting-web-app-places-full` | `"event": "web_app_places_full"`, with the `places`: a new web app was refused because every promised place is taken ([Web app places](#web-app-places)) | `/aws/lambda/leverage-hosting-control` |
 | `leverage-hosting-web-places-reconcile-failures` | `"event": "web_places_reconcile_failed"`: the initialization or the hourly mend of the web app places' count failed; while the count is not initialized the figures invocation fails too | `/aws/lambda/leverage-hosting-figures` |
-| `leverage-hosting-deploy-wrong-image` | `"event": "deploy_wrong_image"`, with the deploy, the app and an `outcome` of `restored`, `withdrawn`, `changed` or `pending`: a switched deploy was found serving a version that runs another image, and again on every try of a repair still pending ([hosting-api.md](../../docs/hosted-apps/hosting-api.md#the-deploy-object)) | `/aws/lambda/leverage-hosting-deploy`, `/aws/lambda/leverage-hosting-teardown` |
+| `leverage-hosting-deploy-wrong-image` | `"event": "deploy_wrong_image"`, with the deploy, the app and an `outcome` of `restored`, `withdrawn`, `changed` or `pending`: a switched deploy was found serving a version that runs another image or that Lambda no longer has, or a version that was to go back runs another image, and again on every try of a repair still pending ([hosting-api.md](../../docs/hosted-apps/hosting-api.md#the-deploy-object)) | `/aws/lambda/leverage-hosting-deploy`, `/aws/lambda/leverage-hosting-teardown` |
 
 The other lines the hosting service logs raise no alarm, each for a
 reason. `test_templates.py` fails when a new event name is logged that
@@ -736,7 +736,9 @@ Two counts of places differ, and the runbook below keeps them apart:
 
 A web app holds a place from its making until its removal ends and its
 function and database are gone, whatever its route: one whose route was
-withdrawn because it ran another image keeps its place. The one
+withdrawn because it ran another image keeps its place, and so does one
+whose Waive kept a database or function another grant's deploy made.
+The one
 exception is a reserved web app whose first grant never completed (its
 repository or credentials failed, and nothing asked again): one hour
 after it was made, while it still has no grant, it holds none.

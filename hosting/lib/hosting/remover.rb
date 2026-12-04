@@ -33,7 +33,11 @@ module Hosting
     # as_read: the app as read when a Waive chose to remove the whole app
     # (remove_deploy); the mark is written only while the app's state and
     # live deploy are still those, and Changed is raised otherwise, so a
-    # deploy that went live meanwhile is never taken with it.
+    # deploy that went live meanwhile is never taken with it. The grants
+    # that made the app's database and function must be those read too
+    # (Store::RESOURCE_GRANTS: each is written once, before what it names
+    # is made), so a database another grant's deploy began making after
+    # the read is never dropped with it.
     def start(app, as_read: nil)
       return app if app["state"] == "removed"
       if app["state"] == "removing"
@@ -45,7 +49,10 @@ module Hosting
         @deps.log.call({ "event" => "removal_restarted", "app_id" => app["app_id"] })
       else
         condition = { not_in: { "state" => %w[removed removing] } }
-        condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"] } if as_read
+        if as_read
+          condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"] }
+          Store::RESOURCE_GRANTS.each_value { |attribute| condition[:equals][attribute] = as_read[attribute] }
+        end
         app = @store.update_app(app["app_id"], set: { "state" => "removing", "removal_started_at" => Time3339.format(@deps.now) },
                                                condition: condition)
       end
@@ -189,14 +196,21 @@ module Hosting
     # function and database are not the waived deploy's alone, so only
     # what that deploy made goes; a deploy live on such an app with
     # nothing to put back has its route withdrawn (run_deploy_removal).
+    #
+    # Nor does an app whose database or function another grant's deploy
+    # made (Store#claim_resource): a Waive takes only what its own grant
+    # made, so one of a grant that made nothing takes nothing of the
+    # app's. The whole app's mark is written only while those records are
+    # still as read (start).
     def remove_deploy(app, grant)
       live_before = app[Store::LIVE_BEFORE] == true
-      return { scope: "app" } unless app["state"] == "live" || live_before
+      kept = live_before || @store.resources_of_other_grants?(app, grant["grant_id"])
+      return { scope: "app" } unless app["state"] == "live" || kept
       deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
       if deploy && deploy["deploy_id"] == app["live_deploy_id"]
         replaced = deploy.values_at("previous_version", "previous_digest", "previous_site_prefix").any?
         first = deploy["previous_deploy_id"].nil? && !replaced
-        return { scope: "app" } if first && !live_before
+        return { scope: "app" } if first && !kept
         if !first && (deploy["previous_deploy_id"].nil? || deploy["previous_retired"])
           @deps.log.call({ "event" => "deploy_restore_unknown", "deploy_id" => deploy["deploy_id"] })
           return { scope: "deploy", done: true, app: app }
@@ -345,6 +359,9 @@ module Hosting
       rescue ConditionFailed
         nil
       end
+      # A version found running another image on its way back goes now
+      # that no route names it.
+      Deployer.retire_wrong_previous(@deps, deploy)
       @store.app(app["app_id"])
     end
 
@@ -412,6 +429,28 @@ module Hosting
 
     def apps_left(account_id)
       @store.apps_for_account(account_id).count { |app| app["state"] != "removed" }
+    end
+  end
+
+  # The teardown worker's events (handlers.rb, teardown_worker): a
+  # removal of an app or of one deploy, an account's teardown, and a
+  # deploy the hourly sweep hands over (Jobs#sweep).
+  module TeardownWorker
+    module_function
+
+    def run(deps, event)
+      if event["remove_app"]
+        Remover.new(deps).run(event["remove_app"])
+      elsif event["remove_deploy"]
+        Remover.new(deps).run_deploy_removal(event["remove_deploy"])
+      elsif event["clean_up"]
+        # A deploy the hourly sweep found with its cleanup unfinished, its
+        # switched version unchecked or a repair pending: never its steps
+        # or its receipt (Deployer#repair).
+        Deployer.new(deps).repair(event["clean_up"])
+      else
+        Teardown.new(deps).run(event.fetch("teardown_account"))
+      end
     end
   end
 end

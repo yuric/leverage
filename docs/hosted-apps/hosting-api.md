@@ -187,6 +187,10 @@ The Mac calls answer with this object wherever they say `app`.
   and can undo both with `SET` or as the owner. The Live app card says
   "The app's database is full".
 - `live_image_digest` and `deployed_at` are null until a deploy goes live.
+  `deployed_at` is also null for a `live` app whose version was put back
+  from a deploy record written before the replaced version's deploy time
+  was kept (The deploy object): that time is unknown, and the admin page
+  shows it as "Unknown", not "Not deployed".
 
 ### Request a push grant
 
@@ -454,9 +458,24 @@ reports to the server at least every 30 seconds.
   live. An app a later deploy switched meanwhile is left as it is. Once
   the route no longer names the rejected version, the version is
   deleted, and a router that still holds the old route reads it again at
-  once. A repair that fails stays pending; the deploy's later deliveries
-  and the hourly sweep try it again until the route is safe. Either way
-  the deploy fails `function_failed`. The helper reports that as
+  once. A version that was to go back but runs another image is recorded
+  the same way on its own deploy, `succeeded` or not, and deleted once no
+  route names it, so a router that still holds a route to it from before
+  the switch reads the route again at once too. A switched version that
+  Lambda no longer has is handled as one that runs another image, with
+  the message "the published version is no longer there", so the address
+  never stays at a version that answers 502. A repair that fails stays
+  pending; the deploy's later deliveries and the hourly sweep try it
+  again until the route is safe. The sweep also asks for the check of a
+  switched deploy with no receipt whose version was never read, 15
+  minutes after it started: for up to 7 days, and for as long as it
+  still owns the app's live route. The sweep's teardown worker only
+  checks the version and repairs the route; it never runs a step, claims
+  the deploy or signs a receipt, which stays with the deploy worker.
+  Either way the deploy fails `function_failed`.
+  An older deploy record that names the replaced version but neither its
+  deploy time nor its manifest puts back the manifest of that version's
+  grant, and leaves `deployed_at` null, as unknown. The helper reports that as
   `hosting_unreachable`, so the task's Live app card shows the deploy as
   failed, with Try again and Waive, not the version that answers. So no
   receipt names an image the app does not run, and no version that runs
@@ -650,7 +669,13 @@ Request:
   its place is released. An app whose route was withdrawn because a
   version ran another image (The deploy object) is `reserved` too, but
   when an earlier deploy had gone live, only the waived deploy's own goes,
-  and the function and database stay. When an earlier version is live, it is only the
+  and the function and database stay. The app records which grant's
+  deploy made its database and which made its function, before each is
+  made; when either was made by another grant's deploy, only the waived
+  deploy's own goes too, so a Waive of a grant that made nothing (its
+  push failed) takes nothing of the app's, and the app keeps its place.
+  The whole app's removal begins only while those records are still as
+  read. When an earlier version is live, it is only the
   version that deploy published, and its image if no live version uses
   it; the live version, its route and its database stay. When that
   deploy failed after its `switch` and so is what is live, and the app was
@@ -664,8 +689,9 @@ Request:
   This holds also for a deploy that `succeeded` whose receipt the Mac
   refused: the version it replaced is kept until the next deploy's
   cleanup. The route and the app's live version go back in one write.
-  When it is what is live and the app was not live before it, the whole
-  app goes, only while the app is still as read: when a newer deploy
+  When it is what is live, the app was not live before it and no other
+  grant's deploy made its database or function, the whole app goes,
+  only while the app is still as read: when a newer deploy
   went live meanwhile, the choice is made again and only the waived
   deploy's own goes. When it is what is live and the version before it cannot be
   put back (a later cleanup deleted it, or the deploy's record does not
