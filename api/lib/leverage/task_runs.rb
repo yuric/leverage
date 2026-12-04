@@ -31,6 +31,7 @@ module Leverage
     # sure the seat has a run on the task; a limit or a sign-out met by a
     # builder's run on a task ends that run.
     def on_event(ctx, event)
+      return unless recording?
       return interrupted(ctx, event) if INTERRUPTIONS.key?(event.type)
       return unless event.task_id
 
@@ -53,6 +54,7 @@ module Leverage
     # (its params name task_id) begins a run there, on the start's
     # credential, keyed by the run's new start time.
     def on_start(ctx, seat, start)
+      return unless recording?
       task_id = start.params.is_a?(Hash) && start.params["task_id"]
       return unless task_id
 
@@ -158,6 +160,8 @@ module Leverage
     # what it recorded is no longer stored. The stored answers of earlier
     # Record transcript calls lose the thread id too.
     def delete_content(ctx, task)
+      return unless recording?
+
       runs = TaskRun.where(workspace_id: task.workspace_id, task_id: task.id)
       emptied = TaskRunEntry.where(task_run_id: runs.select(:id)).distinct.pluck(:task_run_id)
       TaskRunEntry.where(task_run_id: runs.select(:id)).delete_all
@@ -174,6 +178,8 @@ module Leverage
     #
     # audience - :seat or :owner, which transcript path each run carries.
     def for_task(task, audience)
+      return [] unless recording?
+
       runs = TaskRun.where(workspace_id: task.workspace_id, task_id: task.id).order(:position).to_a
       counts = TaskRunEntry.where(task_run_id: runs.map(&:id)).group(:task_run_id).count
       last = runs.last&.position
@@ -183,6 +189,8 @@ module Leverage
     # A builder's Previous runs (FR-201): every run of the task but the
     # seat's current one, oldest first.
     def previous_for(task, seat, audience)
+      return [] unless recording?
+
       key = current_key(task, seat)
       current = key && under_key(TaskRun.where(workspace_id: task.workspace_id, task_id: task.id), seat, key)
       for_task(task, audience).reject { |run| run.fetch("id") == current&.id }
@@ -222,6 +230,12 @@ module Leverage
     end
 
     # --- helpers ----------------------------------------------------------
+
+    # Whether the run tables exist. Runs are an addition nothing else in the
+    # engine depends on: at a schema before their migration, as the restore
+    # drill runs today's code on (DEPLOY.md), no run is recorded or listed
+    # and the loop goes on. Active Record caches the answer per process.
+    def recording? = TaskRun.table_exists?
 
     def key_for(seat, lease_event_id)
       return "run:#{seat.run_started_at.utc.iso8601(6)}" if seat.credential_id && seat.run_started_at

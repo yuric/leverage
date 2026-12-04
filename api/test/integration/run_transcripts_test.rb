@@ -154,6 +154,28 @@ class RunTranscriptsTest < ActionDispatch::IntegrationTest
     assert_equal listed.pluck("id"), task_page(task).fetch("runs").pluck("id")
   end
 
+  test "at a schema with no run tables yet a claim and a start still work and record no run" do
+    # The restore drill runs today's code on the schema before the newest
+    # migration (DEPLOY.md, Restore drill): runs are an addition nothing else
+    # depends on, so their absence must not stop the loop.
+    original = TaskRun.method(:table_exists?)
+    TaskRun.define_singleton_method(:table_exists?) { false }
+    begin
+      login = add_account("Main login", "claude")
+      other = add_account("Other provider", "codex")
+      seat, token = connect_builder(login)
+      task = claim_task(token, login, "Before the run tables")
+      report("report_limit", login, seat, task)
+      token = start_run(other)
+      assert_equal [], briefing(token, task).fetch("previous_runs")
+      assert_equal [], task_page(task).fetch("runs")
+    ensure
+      TaskRun.singleton_class.send(:remove_method, :table_exists?)
+    end
+    assert_equal original.call, TaskRun.table_exists?
+    assert_equal 0, TaskRun.where(task_id: task).count
+  end
+
   test "a retried claim and a retried start add no second run" do
     login = add_account("Main login", "claude")
     other = add_account("Other provider", "codex")
