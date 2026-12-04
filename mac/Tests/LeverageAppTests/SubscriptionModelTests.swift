@@ -434,6 +434,43 @@ struct SubscriptionModelTests {
         #expect(notifier.posted.value.isEmpty, "the store already held this payment: it was announced before")
     }
 
+    // Finding 10 on #301: the startup read and the save both fail for a
+    // payment the store already held, and was announced for, before.
+    @Test("a failed payment whose save fails is not announced until the store can say whether it is new (FR-018)")
+    func unsavedPaymentNotAnnounced() async {
+        let service = FakeSubscriptionService()
+        service.answer(.paymentDue(Self.declined))
+        let notifier = FakeNotifier()
+        let store = FakeSubscriptionStore(stored: .paymentDue(Self.declined))
+        store.failKeptReads.value = 1
+        store.failure.value = CocoaError(.fileWriteNoPermission)
+        let (model, _) = makeModel(service: service, store: store, notifier: notifier)
+        #expect(await model.refresh())
+        #expect(model.paymentDue == Self.declined, "shown")
+        #expect(notifier.posted.value.isEmpty, "whether it is new is unknown: not announced")
+        // The store recovers: it already held the payment, so it is never announced.
+        store.failure.value = nil
+        #expect(await model.refresh())
+        #expect(notifier.posted.value.isEmpty)
+    }
+
+    @Test("a new failed payment whose save failed is announced once, when the store keeps it and did not hold it (FR-018)")
+    func newPaymentAnnouncedWhenKept() async {
+        let service = FakeSubscriptionService()
+        service.answer(.paymentDue(Self.declined))
+        let notifier = FakeNotifier()
+        let store = FakeSubscriptionStore()
+        store.failure.value = CocoaError(.fileWriteNoPermission)
+        let (model, _) = makeModel(service: service, store: store, notifier: notifier)
+        #expect(await model.refresh())
+        #expect(notifier.posted.value.isEmpty)
+        store.failure.value = nil
+        #expect(await model.refresh())
+        #expect(notifier.posted.value.count == 1, "the store kept it and did not hold it: new")
+        #expect(await model.refresh())
+        #expect(notifier.posted.value.count == 1, "announced once")
+    }
+
     // MARK: the row and the menu (FR-001, FR-002)
 
     @Test("the second line: the plan, No subscription, or Card declined as a problem")
