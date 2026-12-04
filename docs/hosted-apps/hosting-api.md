@@ -412,18 +412,31 @@ reports to the server at least every 30 seconds.
   before signing, also for a deploy tried again after its switch: a
   digest other than the deploy's fails it `function_failed`, "the
   published version runs another image", and no receipt is signed. At
-  the function step nothing has switched yet. At `receipt` the deploy has
-  switched, so before it fails, while the app is still live on it, the
-  version it replaced is put back as a Waive puts it back, once that
-  version's own image is read and is its approved digest: the app stays
-  `live` on it, and the Live app card shows the earlier deploy. With no
-  such version (a first deploy, one already deleted, or one that runs
-  another image too) the route is withdrawn instead: the app goes back to
-  `reserved` with no live image, its address answers 404 "No app here",
-  and the owner's next deploy, or Remove app, goes on from there. An app
-  a later deploy switched meanwhile is left as it is. So no receipt names
-  an image the app does not run, and no version that runs another image
-  goes on serving (HA-7). The binding
+  the function step nothing has switched yet. A switched deploy that has
+  no receipt and still owns the app's route is read again on every run of
+  its worker, before anything else, so a newer grant or a Waive that stops
+  its receipt does not skip the check. When it runs another image, the
+  deploy records that, whatever the app serves by then, and repairs the
+  route while the app is still live on it. The version it replaced is put
+  back as a Waive puts it back, only when that version's deploy is known,
+  was never found running another image, was not waived, and its version
+  is still there and runs its approved digest. The app stays `live` on it,
+  its address serves that version again, and the app object's
+  `live_image_digest` and `deployed_at` are that deploy's. Otherwise the
+  route is withdrawn: the app goes back to `reserved` with no live image,
+  its address answers 404 "No app here", and the owner's next deploy, or
+  Remove app, goes on from there. A Waive of a deploy of such an app
+  still takes only what that deploy made when an earlier deploy had gone
+  live. An app a later deploy switched meanwhile is left as it is. Once
+  the route no longer names the rejected version, the version is
+  deleted, and a router that still holds the old route reads it again at
+  once. A repair that fails stays pending; the deploy's later deliveries
+  and the hourly sweep try it again until the route is safe. Either way
+  the deploy fails `function_failed`. The helper reports that as
+  `hosting_unreachable`, so the task's Live app card shows the deploy as
+  failed, with Try again and Waive, not the version that answers. So no
+  receipt names an image the app does not run, and no version that runs
+  another image goes on serving (HA-7). The binding
   is tested against stubbed and in-memory Lambda, not on AWS.
 
 - `receipt` is null until `state` is `succeeded`, and then
@@ -609,14 +622,21 @@ Request:
   login, images and files, in that order, and its place is released. The
   name is kept, retired.
 - With a `grant_id`, only what that grant's deploy made goes. When the app
-  is `reserved` (no deploy ever went live), that is the whole app, and its
-  place is released. When an earlier version is live, it is only the
+  is `reserved` and no deploy ever went live, that is the whole app, and
+  its place is released. An app whose route was withdrawn because a
+  version ran another image (The deploy object) is `reserved` too, but
+  when an earlier deploy had gone live, only the waived deploy's own goes,
+  and the function and database stay. When an earlier version is live, it is only the
   version that deploy published, and its image if no live version uses
   it; the live version, its route and its database stay. When that
   deploy failed after its `switch` and so is what is live, and the app was
   live before it, the route and the app go back to the version that was
-  live before, only while no later deploy has switched, and then the
-  failed version goes as above; the earlier version and its database stay.
+  live before, only while no later deploy has switched, that version's
+  deploy was never found running another image and was not waived, and
+  its version still runs its approved digest, and then the failed version
+  goes as above; the earlier version and its database stay. When that
+  version may not go back, the route is withdrawn instead, as in The
+  deploy object, and the failed version goes all the same.
   This holds also for a deploy that `succeeded` whose receipt the Mac
   refused: the version it replaced is kept until the next deploy's
   cleanup. The route and the app's live version go back in one write.
@@ -659,8 +679,8 @@ Response `202 Accepted` while the removal runs, `200 OK` once it is done:
 ```
 
 `removal.state` is `running` or `done`; `scope` is `app` or `deploy`. For
-scope `deploy` the app object shows the app as it is left, `live` or
-`removed`.
+scope `deploy` the app object shows the app as it is left, `live`,
+`reserved` (its route withdrawn) or `removed`.
 
 Refusals, besides the session's: `404 not_found` when the task has no app;
 `404 grant_not_found` when the task has an app but `grant_id` names no

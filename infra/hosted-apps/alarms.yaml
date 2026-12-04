@@ -316,13 +316,23 @@ Resources:
       MetricTransformations:
         - {MetricNamespace: Leverage/Hosting, MetricName: SiteUnpackFailures, MetricValue: '1', Unit: Count}
   # A deploy that had switched was found to serve a version running
-  # another image: the earlier version was put back or the route
-  # withdrawn, and the deploy failed function_failed.
+  # another image: the earlier version was put back, the route withdrawn,
+  # or the repair left pending, and the deploy failed function_failed. A
+  # pending repair is tried again by a teardown worker the hourly sweep
+  # starts, which logs the line again there; both count into one metric.
   DeployWrongImageMetric:
     Type: AWS::Logs::MetricFilter
     Properties:
       LogGroupName: /aws/lambda/leverage-hosting-deploy
       FilterName: leverage-hosting-deploy-wrong-image
+      FilterPattern: '{ $.event = "deploy_wrong_image" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: DeployWrongImage, MetricValue: '1', Unit: Count}
+  TeardownWrongImageMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-teardown
+      FilterName: leverage-hosting-teardown-wrong-image
       FilterPattern: '{ $.event = "deploy_wrong_image" }'
       MetricTransformations:
         - {MetricNamespace: Leverage/Hosting, MetricName: DeployWrongImage, MetricValue: '1', Unit: Count}
@@ -471,10 +481,10 @@ Resources:
       AlarmActions: [!Ref Topic]
   DeployWrongImage:
     Type: AWS::CloudWatch::Alarm
-    DependsOn: DeployWrongImageMetric
+    DependsOn: [DeployWrongImageMetric, TeardownWrongImageMetric]
     Properties:
       AlarmName: leverage-hosting-deploy-wrong-image
-      AlarmDescription: A switched deploy was found serving a version that runs another image; deploy_wrong_image names the deploy and whether the earlier version was put back or the route withdrawn.
+      AlarmDescription: A switched deploy was found serving a version that runs another image; deploy_wrong_image names the deploy and whether the earlier version was put back, the route withdrawn, or the repair is still pending.
       Namespace: Leverage/Hosting
       MetricName: DeployWrongImage
       Statistic: Sum

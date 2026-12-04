@@ -123,6 +123,9 @@ module Hosting
       @deploy = @store.deploy(deploy_id) or return nil
       @grant = @store.grant(@deploy["grant_id"])
       bound = bound?
+      # Before any fence: a switched version that still serves is checked,
+      # and repaired, whether or not its grant may still sign a receipt.
+      guard_live_image! if bound
       if FINISHED.include?(@deploy["state"])
         # a retry of a finished deploy
       elsif bound
@@ -570,47 +573,159 @@ module Hosting
       @deps.functions.reserve_concurrency(function_name, RESERVED_CONCURRENCY)
     end
 
+    # A version already found running another image (guard_live_image!)
+    # may be deleted by now, and is not read again.
     def check_version_image!
-      ran = @deps.functions.image_digest(function_name, @deploy["version"])
-      return if ran == digest
-      stop_serving_wrong_image! if @deploy["switched"]
+      unless @deploy[WRONG_IMAGE]
+        return if @deps.functions.image_digest(function_name, @deploy["version"]) == digest
+        stop_serving_wrong_image! if @deploy["switched"]
+      end
       raise DeployFailure.new("function_failed", IMAGE_MISMATCH)
     end
 
-    # A deploy that switched onto a version running another image must not
-    # leave it serving (HA-7). While the app is still live on this deploy,
-    # the version it replaced goes back, as a Waive puts it back
-    # (Store#restore!), once its own image is read and is its approved
-    # digest; with none, or one retired or wrong, the route is withdrawn
-    # (Store#withdraw_route!). An app a later deploy switched is that
-    # deploy's, and nothing is changed.
-    def stop_serving_wrong_image!
-      app = @store.app(app_id)
-      return unless app["state"] == "live" && app["live_deploy_id"] == @deploy["deploy_id"]
-      outcome = "withdrawn"
-      begin
-        if previous_verified?
-          @store.restore!(app, @deploy)
-          outcome = "restored"
-        else
-          @store.withdraw_route!(app, @deploy)
-        end
-      rescue ConditionFailed
-        # A retired previous version, or the app changed meanwhile.
-        begin
-          @store.withdraw_route!(@store.app(app_id), @deploy)
-        rescue ConditionFailed
-          outcome = "changed"
-        end
+    # Recorded on a deploy whose version was found running another image,
+    # whatever the app serves by then, so no restore ever puts it back
+    # (Deployer.restorable_previous, Store#restore!). REPAIR is "pending"
+    # until the route no longer names its version; every later delivery of
+    # the deploy, and the hourly sweep through a teardown worker
+    # (Jobs#sweep), tries the repair again until then.
+    WRONG_IMAGE = "wrong_image".freeze
+    REPAIR = "repair".freeze
+    # Set once a switched deploy's version was read and runs its own
+    # image, so the hourly sweep stops asking for the check.
+    IMAGE_CHECKED = "image_checked".freeze
+
+    # A switched web deploy with no receipt that still owns the live route
+    # is checked on every run, before any fence: a newer grant or a Waive
+    # that stops its receipt must not leave a wrong image serving. One
+    # found wrong before has its repair tried again while it is pending.
+    # A failure here is logged and left to the next delivery or the sweep;
+    # the receipt step checks again in any case.
+    def guard_live_image!
+      return unless @deploy["switched"] && @deploy["version"] && @deploy["state"] != "succeeded"
+      if @deploy[WRONG_IMAGE]
+        # Each try is logged for the alarm, so one still pending alarms again.
+        log_wrong_image(repair_wrong_image!) if @deploy[REPAIR] == "pending"
+        return
       end
+      app = @store.app(app_id)
+      return unless app && app["state"] == "live" && app["live_deploy_id"] == @deploy["deploy_id"]
+      if @deps.functions.image_digest(function_name, @deploy["version"]) == digest
+        @deploy = @store.update_deploy(@deploy["deploy_id"], set: { IMAGE_CHECKED => true }) unless @deploy[IMAGE_CHECKED]
+      else
+        stop_serving_wrong_image!
+        # Failed for what it is, before a fence could fail it as superseded.
+        fail_deploy("function_failed", IMAGE_MISMATCH)
+      end
+    rescue StandardError => e
+      @deps.log.call({ "event" => "deploy_image_check_failed", "deploy_id" => @deploy["deploy_id"], "error" => e.class.name })
+    end
+
+    # A deploy that switched onto a version running another image must not
+    # leave it serving (HA-7). The mismatch is recorded first, with the
+    # repair pending, and the alarm's line is logged whatever the repair
+    # then does (deploy_wrong_image, with its outcome).
+    def stop_serving_wrong_image!
+      outcome = "pending"
+      begin
+        @deploy = @store.update_deploy(@deploy["deploy_id"], set: { WRONG_IMAGE => true, REPAIR => "pending" })
+        outcome = repair_wrong_image!
+      ensure
+        log_wrong_image(outcome)
+      end
+    end
+
+    def log_wrong_image(outcome)
       @deps.log.call({ "event" => "deploy_wrong_image", "deploy_id" => @deploy["deploy_id"], "app_id" => app_id,
                        "outcome" => outcome })
     end
 
-    def previous_verified?
-      previous = @deploy["previous_version"]
-      return false if previous.nil? || @deploy["previous_retired"] || @deploy["previous_digest"].nil?
-      @deps.functions.image_digest(function_name, previous) == @deploy["previous_digest"]
+    # While the app is still live on this deploy, the version it replaced
+    # goes back, as a Waive puts it back (Store#restore!), when
+    # Deployer.restorable_previous allows it; otherwise the route is
+    # withdrawn (Store#withdraw_route!). An app a later deploy switched, or
+    # one being removed, is not this deploy's to change ("changed"). Once
+    # neither the app nor its route names this version, the version is
+    # deleted, so a router that still holds the old route finds it gone
+    # and reads the route again (Router#call), and the repair is no longer
+    # pending. Returns the outcome; "pending" when the repair failed, which
+    # is logged and tried again later.
+    def repair_wrong_image!
+      app = @store.app(app_id)
+      outcome = "changed"
+      outcome = restore_or_withdraw!(app) if app["state"] == "live" && app["live_deploy_id"] == @deploy["deploy_id"]
+      app = @store.app(app_id)
+      raise Busy, "the app is still live on the version" if app["state"] == "live" && app["live_deploy_id"] == @deploy["deploy_id"]
+      delete_rejected_version!(app)
+      @deploy = @store.update_deploy(@deploy["deploy_id"], remove: [REPAIR])
+      outcome
+    rescue StandardError => e
+      @deps.log.call({ "event" => "deploy_repair_failed", "deploy_id" => @deploy["deploy_id"], "error" => e.class.name })
+      "pending"
+    end
+
+    def restore_or_withdraw!(app)
+      previous = self.class.restorable_previous(@deps, @deploy)
+      if previous
+        begin
+          @store.restore!(app, @deploy, previous)
+          return "restored"
+        rescue ConditionFailed
+          # What was to go back changed meanwhile (retired, waived, found
+          # wrong), or the app did: read again and withdraw.
+          app = @store.app(app_id)
+        end
+      end
+      @store.withdraw_route!(app, @deploy)
+      "withdrawn"
+    rescue ConditionFailed
+      "changed"
+    end
+
+    # Only once neither the app's record nor its route names the version.
+    def delete_rejected_version!(app)
+      version = @deploy["version"]
+      route = @store.name(app["name"])
+      return if app["live_version"] == version || (route && route["state"] == "live" && route["target"] == version)
+      @deps.functions.delete_version(function_name, version)
+    end
+
+    # The deploy whose version this deploy replaced, when that version may
+    # go back (this repair, or a Waive's, Remover#run_deploy_removal): its
+    # deploy is known (for a record written before previous_deploy_id was
+    # kept, the one deploy of the app that published the version), it was
+    # not deleted (previous_retired), it was never found running another
+    # image, its grant is there and not revoked (a Waive of it), and a web
+    # app's version is still there and runs its approved digest. nil
+    # otherwise. Store#restore! checks the records again in its
+    # transaction.
+    def self.restorable_previous(deps, deploy)
+      store = deps.store
+      version = deploy["previous_version"]
+      return nil if deploy["previous_retired"] || (version.nil? && deploy["previous_site_prefix"].nil?)
+      previous_id = deploy["previous_deploy_id"] || legacy_previous_id(store, deploy)
+      previous = previous_id && store.deploy(previous_id)
+      return nil unless previous && previous["app_id"] == deploy["app_id"] && !previous[WRONG_IMAGE]
+      grant = store.grant(previous["grant_id"])
+      return nil if grant.nil? || grant["revoked"]
+      if version
+        approved = deploy["previous_digest"]
+        return nil unless approved && previous.values_at("image_digest", "version") == [approved, version]
+        return nil unless deps.functions.image_digest(function_name(deploy["app_id"]), version) == approved
+      end
+      previous
+    rescue VersionNotFound
+      nil
+    end
+
+    # The one deploy of the app that published the version, or nil when
+    # none or several did.
+    def self.legacy_previous_id(store, deploy)
+      return nil unless deploy["previous_version"]
+      found = store.all_deploys.select do |item|
+        item["app_id"] == deploy["app_id"] && item["version"] == deploy["previous_version"] && item["deploy_id"] != deploy["deploy_id"]
+      end
+      found.one? ? found.first["deploy_id"] : nil
     end
 
     PUBLISH_CONFLICT = "another deploy changed the function before its version was published".freeze
