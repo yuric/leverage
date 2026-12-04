@@ -56,6 +56,11 @@ class Subscription < ApplicationRecord
     summary = payment_method_summary
     shown = if payment_due?
       due = { plan: plan, amount_cents: failed_amount_cents, declined_on: time(first_failed_at), pay_by: time(payment_due_by) }
+      # The failed invoice's Stripe id, as receipts name a paid one: the
+      # same through every failure of that invoice, however its first
+      # failure is revised, so the app can tell one failed payment from
+      # another without comparing amounts and dates.
+      due[:invoice_id] = failed_invoice_id if failed_invoice_id
       # The amount is in this currency's minor unit, as Stripe reports it:
       # yen have none, so 1500 is ¥1,500.
       due[:currency] = failed_currency if failed_currency

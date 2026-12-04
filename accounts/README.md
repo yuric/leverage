@@ -355,9 +355,13 @@ dates in ISO 8601 UTC whole seconds:
   and is left out when Stripe cannot answer;
 - `{"status": "cancelled", "plan": "plus", "ends_on": "…"}`, when the
   subscription is set to end;
-- `{"status": "payment_due", "payment_due": {"plan", "amount_cents",
-  "currency", "declined_on", "pay_by", "period_ends_on"}}`, where
-  `amount_cents` is the failed invoice's amount in the minor unit of its
+- `{"status": "payment_due", "payment_due": {"plan", "invoice_id",
+  "amount_cents", "currency", "declined_on", "pay_by", "period_ends_on"}}`,
+  where `invoice_id` is the failed invoice's Stripe id, as `receipts` names
+  a paid one: it stays the same through every failure of that invoice,
+  also when an earlier first failure revises `declined_on`, and another
+  failed invoice has its own, so the app tells two failed payments apart by
+  it; `amount_cents` is the failed invoice's amount in the minor unit of its
   `currency`, as Stripe reports it, `currency` is the failed invoice's
   (left out for a payment recorded without one), `declined_on` is the
   first failed attempt, `pay_by` is 14 days later, and `period_ends_on` is
