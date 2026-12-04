@@ -94,7 +94,7 @@ class HostedAppsTest < ActiveSupport::TestCase
     pass_current_review
   end
 
-  def pass_current_review(snapshot_hash: HASH)
+  def submit_current_round
     briefing = Leverage::Briefing.hash_for(@task.reload, seat: @builder)
     assert apply("acknowledge_briefing", @builder, { "id" => @task.id, "briefing_hash" => briefing }).completed?
     Criterion.where(task_id: @task.id, kind: "build", removed_at: nil).pluck(:id).each do |id|
@@ -102,6 +102,10 @@ class HostedAppsTest < ActiveSupport::TestCase
       assert apply("pass_criterion", @builder, { "id" => @task.id, "cid" => id, "evidence" => evidence }).completed?
     end
     assert submit.completed?
+  end
+
+  def pass_current_review(snapshot_hash: HASH)
+    submit_current_round
     # A waived deploy asks for no snapshot.
     if (asked = request("snapshot_work"))
       snapshot = { "id" => @task.id, "helper_request_id" => asked.id, "snapshot_hash" => snapshot_hash, "snapshot_path" => "/tmp/t2" }
@@ -128,6 +132,10 @@ class HostedAppsTest < ActiveSupport::TestCase
     item = InboxItem.find_by!(hold_id: held("deploy_failed").id, state: "open")
     assert_equal %w[return_for_rework other], item.choices
     assert_equal "invalid_state", refused(apply("retry_deploy", @owner, { "id" => @action.id }))
+    assert_equal false, card[:remove_offered]
+    assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id }))
+    assert_equal "invalid_state", refused(apply("waive_action", @owner, { "id" => @action.id }))
+    assert_nil request(H::REMOVE_APP), "a stale client cannot remove the running app from image recovery"
     criteria = Criterion.where(task_id: @task.id, kind: "build", removed_at: nil).pluck(:id)
     choice = Leverage::InboxSolutions.options(item).find { |option| option.fetch(:choice) == "return_for_rework" }
     assert choice
@@ -167,6 +175,46 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_nil request(H::REMOVE_APP)
   end
 
+  # The hosting service may still be serving the first grant, whose
+  # receipt never reached the workspace. Only the second grant can be
+  # removed, even after its action re-enters a new round.
+  %w[cancel snapshot_failed build_unavailable stopped].each do |ending|
+    test "image recovery #{ending} limits teardown to the interrupted grant" do
+      removal_offered_for_an_unrecorded_app
+      assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
+      second = Leverage::Transitions::MarkRead.helper_request(request(H::DEPLOY_APP))
+      assert_equal "picked_up", second.state
+      assert apply("report_request_progress", @helper, { "id" => second.id, "step" => "upload" }).completed?
+      assert apply("start_action", @helper, { "id" => @action.id, "grant_id" => "second-grant", "helper_request_id" => second.id }).completed?
+      assert apply("report_deploy_failed", @helper, { "id" => @action.id, "helper_request_id" => second.id,
+        "cause" => "approved_image_unavailable" }).completed?
+      assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => [] }).completed?
+      assert_nil request(H::REMOVE_APP)
+      if ending == "cancel"
+        assert apply("cancel", @owner, { "id" => @task.id }).completed?
+      else
+        assert apply("claim", @builder).completed? if @task.reload.state == "ready"
+        if ending == "snapshot_failed"
+          submit_current_round
+          assert apply("report_snapshot_failed", @helper, { "id" => @task.id,
+            "helper_request_id" => request(H::SNAPSHOT).id, "cause" => "copy_failed" }).completed?
+        else
+          pass_current_review
+          image = { "id" => @action.id, "helper_request_id" => request(H::BUILD).id }
+          if ending == "build_unavailable"
+            assert apply("report_build_unavailable", @helper, image.merge("cause" => "docker_not_running")).completed?
+          else
+            assert apply("record_image_digest", @helper, image.merge("image_digest" => "f" * 64, "snapshot_hash" => HASH)).completed?
+            assert apply("stop_action", @owner, { "id" => @action.id, "binding" => stop_binding }).completed?
+          end
+        end
+        assert apply("waive_action", @owner, { "id" => @action.id }).completed?
+      end
+      assert_equal [ [ "deploy", "second-grant" ] ],
+        H.unfinished(@task, H::REMOVE_APP, action: @action).map { |r| r.params.values_at("scope", "grant_id") }
+    end
+  end
+
   test "a missing approved image before Start offers rework without a grant" do
     at(:approved)
     asked = request(H::DEPLOY_APP)
@@ -202,10 +250,13 @@ class HostedAppsTest < ActiveSupport::TestCase
       "cause" => "approved_image_unavailable" }).completed?
     hold = Hold.create!(workspace_id: @workspace_id, task_id: @task.id, project_id: @task.project_id, reason: "action_unconfirmed",
       action_id: other.id, opened_at: Time.current, opened_by_kind: "app")
+    item = InboxItem.find_by!(hold_id: held("deploy_failed").id)
+    assert_not_includes Leverage::InboxSolutions.options(item).pluck(:choice), "return_for_rework"
     params = { "id" => @task.id, "criterion_ids" => [] }
     assert_equal "invalid_state", refused(apply("return_for_rework", @owner, params))
     assert_nil hold.reload.closed_at
     assert apply("mark_action_done", @owner, { "id" => other.id }).completed?
+    assert_includes Leverage::InboxSolutions.options(item).pluck(:choice), "return_for_rework"
     running = Action.create!(workspace_id: @workspace_id, task_id: @task.id, position: 3, kind: "publish",
       state: "started", description: "Publish the notice.")
     assert apply("return_for_rework", @owner, params).completed?
@@ -213,6 +264,21 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal "done", other.reload.state
     assert_equal "contracted", @action.reload.state
     assert_nil request(H::REMOVE_APP)
+
+    assert apply("claim", @builder).completed? if @task.state == "ready"
+    pass_current_review(snapshot_hash: "b" * 64)
+    build = request(H::BUILD)
+    assert apply("record_image_digest", @helper, { "id" => @action.id, "helper_request_id" => build.id,
+      "image_digest" => "f" * 64, "snapshot_hash" => build.params.fetch("snapshot_hash") }).completed?
+    assert approve_deploy.completed?
+    assert_equal "started", running.reload.state
+    briefing = Leverage::Briefing.hash_for(@task.reload, seat: @builder)
+    assert apply("acknowledge_briefing", @builder, { "id" => @task.id, "briefing_hash" => briefing }).completed?
+    assert apply("report_action_done", @builder, { "id" => @task.id, "aid" => running.id }).completed?
+    assert_equal "done", running.reload.state
+    assert_nil @task.reload.holder_seat_id
+    assert_equal "done", other.reload.state
+    assert request(H::DEPLOY_APP)
   end
 
   # --- the snapshot ---------------------------------------------------------

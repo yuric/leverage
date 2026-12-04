@@ -425,8 +425,6 @@ enum NeedsYouWords {
                 return NeedsYouButton(action: .startAgent, label: AgentsCopy.start.text)
             case .openAgents where kind == .agentRestartFailed || kind == .noImageTool:
                 return button(.openAgents, .openAgents)
-            case .returnForRework where kind == .deployFailed && item.revision != nil:
-                return button(.returnForRework, .returnForRework)
             // On a failed teardown, Try again asks for it again (FR-180, FR-187).
             case .tryAgain where isHosted(kind) || kind == .appChangeFailed:
                 return button(.tryAgain, .tryAgain)

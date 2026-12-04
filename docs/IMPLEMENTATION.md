@@ -223,7 +223,9 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 The owner approved fresh review and approval on the same task after the
 Mac loses an approved deploy image. The workspace and Mac recovery flow is
-on `codex/live-app-image-recovery` (FR-180).
+on `codex/live-app-image-recovery` (FR-180). The owner confirmed that approval
+stays on the Mac. Hosting continues to bind a scoped grant to the digest
+submitted by the approved helper flow.
 
 - Subscription management covers customer renewal, per-user billing activity,
   revocation and the admin Settings cards. See the

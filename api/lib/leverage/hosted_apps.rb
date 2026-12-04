@@ -359,7 +359,8 @@ module Leverage
     # deploy, its grant) until a removal since its last start is recorded.
     def unrecorded_app?(action)
       return false unless deploy?(action) && action.state == "started" && action.grant_id.present? && !live_app?(action)
-      return false unless Actions.holds_for(action, "deploy_failed").any?
+      hold = Actions.holds_for(action, "deploy_failed").first
+      return false unless hold && !replacing_image?(hold)
 
       last = starts(action).last
       removed = Event.where(workspace_id: action.workspace_id, subject_id: action.id, type: "app.removed").maximum(:seq)
@@ -560,8 +561,10 @@ module Leverage
     # the whole app, which has never been live. Return for rework keeps the
     # action, and with it that place, for its next approval.
     def teardown_of(task, action)
-      return unless deploy?(action)
-      return { scope: "deploy", grant_id: action.grant_id } if action.state == "started"
+      return if !deploy?(action) || ENDED.include?(action.state)
+      # Start action records this grant. It still owns the teardown after
+      # rework has returned the action to contracted (FR-180).
+      return { scope: "deploy", grant_id: action.grant_id } if action.grant_id.present?
 
       { scope: "app" } if reserved_place?(task, action)
     end

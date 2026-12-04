@@ -6,7 +6,7 @@ module Leverage
       # carry the old round, then the task advances one round (DB-15).
       class ReturnForRework < Entry
         # The holds the rework answers: those of the actions it returns, and
-        # the hosted apps holds of a deploy that never started (FR-173,
+        # the hosted app holds of a deploy being returned (FR-173,
         # FR-175, FR-180; the re-review, N1).
         ACTION_HOLDS = (%w[action_stopped owner_approval action_unconfirmed] + HostedApps::HOLD_REASONS).freeze
 
@@ -24,7 +24,7 @@ module Leverage
         end
 
         def refusals(ctx)
-          if @replacement_id && Holds.open_holds(@task).any? { |hold| hold.reason == "action_unconfirmed" }
+          if @replacement_id && HostedApps.open_hold(@task, "action_unconfirmed")
             return [ Refusal.new(code: "invalid_state", reason: "Resolve the unconfirmed outward action in Needs you, then return this task for rework.") ]
           end
 

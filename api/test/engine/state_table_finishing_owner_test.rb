@@ -42,7 +42,7 @@ class StateTableFinishingOwnerTest < ActiveSupport::TestCase
     held = @guard.include?("builder_holds_task")
     state = action_state
     # Deploy a live app (FR-170): In review it is still contracted.
-    deploy = @guard.include?("deploy_action")
+    deploy = @guard.include?("deploy_action") || @guard.include?("approved_image_unavailable")
     kind = deploy ? "deploy" : "publish"
     state = "contracted" if deploy && @row.from == "in_review"
     @task = if finishing
@@ -55,6 +55,9 @@ class StateTableFinishingOwnerTest < ActiveSupport::TestCase
     @action = Action.where(task_id: @task.id).order(:position).first
     @action ||= Action.create!(workspace_id: @task.workspace_id, task_id: @task.id, position: 1,
       kind: kind, description: "Made-up action.", state: state)
+    if @guard.include?("approved_image_unavailable")
+      scenario.hold(@task, reason: "deploy_failed", facts: { action_id: @action.id, cause: "approved_image_unavailable" })
+    end
     if @guard.include?("held_snapshot_failed")
       scenario.hold(@task, reason: "snapshot_failed", facts: { action_id: @action.id, cause: "copy_failed" })
     end
@@ -78,7 +81,7 @@ class StateTableFinishingOwnerTest < ActiveSupport::TestCase
   def action_state
     return "requested" if @guard.include?("held_owner_approval")
     return "done" if @guard.include?("approved_action_done")
-    return "started" if @guard.include?("action_started")
+    return "started" if @guard.include?("rework_blocked")
     return "approved" if %w[mark_action_done offer_task_again overturn_approval].include?(@row.command)
 
     "stopped"
@@ -100,7 +103,7 @@ class StateTableFinishingOwnerTest < ActiveSupport::TestCase
     {
       [ ACTIONS, :last_open? ] => ->(action) { @guard.include?("last_open_action") && action == @action },
       [ ACTIONS, :approvals_complete? ] => ->(task) { @guard.include?("approvals_complete") && task == @task },
-      [ ACTIONS, :any_started? ] => ->(task) { @guard.include?("action_started") && task == @task },
+      [ ACTIONS, :any_started? ] => ->(task) { @guard.include?("rework_blocked") && task == @task },
       # at is required: every command asks on its own clock (ctx.at), never
       # on the API process's.
       [ FINISHING, :builder_free? ] => ->(task, lease:, at:) {
@@ -111,7 +114,10 @@ class StateTableFinishingOwnerTest < ActiveSupport::TestCase
       [ FINISHING, :builder_holds_task? ] => ->(task) { @guard.include?("builder_holds_task") && task == @task },
       [ ACTIONS, :waive ] => ->(ctx, action) { waive(ctx, action) },
       [ ACTIONS, :mark_done ] => ->(ctx, action) { write_action(ctx, action, "action.marked_done", "done") },
-      [ ACTIONS, :withdraw_open ] => ->(ctx, task) { withdraw_open(ctx, task) },
+      [ ACTIONS, :withdraw_open ] => ->(ctx, task, replacement_id: nil) {
+        assert_nil replacement_id, "ordinary rework cannot withdraw a started action"
+        withdraw_open(ctx, task)
+      },
       [ ACTIONS, :stop ] => ->(ctx, action, by:) { stop(ctx, action, by: by) },
       [ ACTIONS, :record_overturn ] => ->(ctx, action) { write_action(ctx, action, "action.overturn_recorded", "done") },
       [ FINISHING, :settle ] => ->(ctx, task, by:) { settle(ctx, task, by: by) },

@@ -73,7 +73,7 @@ struct HostedAppsNeedsYouTests {
         #expect(row.buttons.map(\.label) == ["Try again", "Waive"])
     }
 
-    @Test("A missing approved image offers same-task rework through the numbered solution")
+    @Test("Rework from a versioned Needs you row binds the open item")
     func missingApprovedImage() async throws {
         let page = LiveAppFixtures.missingApprovedImage()
         let item = page.inboxItems[0]
@@ -85,8 +85,12 @@ struct HostedAppsNeedsYouTests {
         let row = try #require(model.rows.first)
         #expect(row.body.contains("approved build is missing or damaged"))
         #expect(!row.body.contains("Try again"))
-        #expect(row.buttons.map(\.action) == [.returnForRework])
+        #expect(row.buttons.isEmpty)
         #expect(row.solutions.map(\.choice) == [.returnForRework, .other])
+        // Versioned rows display numbered solutions. An old-style button
+        // command cannot bypass the item and revision shown to the owner.
+        await model.perform(.returnForRework, on: row.id)
+        #expect(owner.calls.allSatisfy { $0.operation != .returnForRework })
         await model.pick(number: 1, on: row)
         #expect(model.solutionCriteria.map(\.id) == [LiveAppFixtures.criterionID])
         model.selectedSolutionCriteria = [LiveAppFixtures.criterionID]

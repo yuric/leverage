@@ -29,6 +29,9 @@ module Leverage
         def refusals(_ctx)
           return [ state_refusal(@task.state, in_review_guards) ].compact if @task.state == "in_review"
 
+          if HostedApps.deploy?(@action) && HostedApps.replacing_image?(HostedApps.open_hold(@task, "deploy_failed"))
+            return [ state_refusal(@task.state, [ "approved_image_unavailable" ]) ].compact
+          end
           guards = if Actions.owner_approval_holds(@action).any?
             [ "held_owner_approval" ]
           elsif waivable?
@@ -36,7 +39,7 @@ module Leverage
           else
             []
           end
-          [ state_refusal(@task.state, guards) ].compact
+          [ state_refusal(@task.state, guards + [ "approved_image_available" ]) ].compact
         end
 
         def perform(ctx)

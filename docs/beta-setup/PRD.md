@@ -57,6 +57,12 @@ Docker CLI and Docker Engine absent. Verify that pushing before approval is refu
 manifest digest matches the digest the owner approved, and a different
 digest is refused on the disposable rehearsal target. Include this result in the runtime decision.
 
+The Mac workspace records the owner's approval. Before approval it issues
+no deploy request, and the helper must not request upload access. After
+approval the helper requests a scoped grant for the approved digest.
+Hosting binds the grant and the deploy to that digest. Verify both the
+absence of an early upload request and the final registry digest.
+
 If the Mac loses the approved image, Leverage keeps any live version
 serving. The owner can return the same task for rework, including after
 deployment has started. The replacement files go through a new snapshot,
