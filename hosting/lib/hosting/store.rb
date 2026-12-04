@@ -14,6 +14,8 @@ module Hosting
     STOP = { "pk" => "STOP", "sk" => "STOP" }.freeze
     # The count of web app places promised (create_app).
     WEB_APP_PLACES = { "pk" => "WEB_APP_PLACES", "sk" => "WEB_APP_PLACES" }.freeze
+    # The last date the hourly figures folded whole (figures_folded_through).
+    FIGURES_FOLDED = { "pk" => "FIGURES", "sk" => "FOLDED" }.freeze
     # The app's attribute that says the app has been live: written true
     # by every switch, in the switch's own transaction (switch!), and
     # never removed, whatever happens to the deploy that switched (a
@@ -817,24 +819,28 @@ module Hosting
     # or the last one's time has passed, on a record of this format, and
     # adds one to the fence, in one conditional write. Returns the app,
     # whose DATABASE_FENCE is the holder's token. ConditionFailed
-    # otherwise.
-    def take_database_lease(app_id, holder, seconds)
+    # otherwise. timeout: seconds the write may take (a holder with a
+    # deadline, DatabaseLease); also for the renewal and the release.
+    def take_database_lease(app_id, holder, seconds, timeout: nil)
       now = @clock.call.to_i
       @kv.update(:records, app_key(app_id), set: { DATABASE_LEASE => holder, DATABASE_LEASE_UNTIL => now + seconds },
                                             add: { DATABASE_FENCE => 1 },
                                             condition: { exists: true, equals: { "format" => FORMAT },
-                                                         below: { DATABASE_LEASE_UNTIL => now } })
+                                                         below: { DATABASE_LEASE_UNTIL => now } },
+                                            timeout: timeout)
     end
 
     # The lease's time starts again, only while it is still holder's with
     # token: no one has taken it since, even if its time passed. Returns
     # the app.
-    def renew_database_lease(app_id, holder, token, seconds)
-      update_app(app_id, set: { DATABASE_LEASE_UNTIL => @clock.call.to_i + seconds }, condition: lease_held(holder, token))
+    def renew_database_lease(app_id, holder, token, seconds, timeout: nil)
+      update_app(app_id, set: { DATABASE_LEASE_UNTIL => @clock.call.to_i + seconds }, condition: lease_held(holder, token),
+                         timeout: timeout)
     end
 
-    def release_database_lease(app_id, holder)
-      update_app(app_id, remove: [DATABASE_LEASE, DATABASE_LEASE_UNTIL], condition: { equals: { DATABASE_LEASE => holder } })
+    def release_database_lease(app_id, holder, timeout: nil)
+      update_app(app_id, remove: [DATABASE_LEASE, DATABASE_LEASE_UNTIL], condition: { equals: { DATABASE_LEASE => holder } },
+                         timeout: timeout)
     rescue ConditionFailed
       nil
     end
@@ -958,8 +964,9 @@ module Hosting
       { exists: true, equals: { DATABASE_LEASE => holder, DATABASE_FENCE => token } }
     end
 
-    def update_app(app_id, set: {}, remove: [], condition: nil)
-      @kv.update(:records, { "pk" => "APP##{app_id}", "sk" => "APP" }, set: set, remove: remove, condition: condition)
+    def update_app(app_id, set: {}, remove: [], condition: nil, timeout: nil)
+      @kv.update(:records, { "pk" => "APP##{app_id}", "sk" => "APP" }, set: set, remove: remove, condition: condition,
+                                                                       timeout: timeout)
     end
 
     # Writes the app only while its condition holds and its account is not
@@ -1329,23 +1336,35 @@ module Hosting
 
     # One deploy per grant: the grant takes the deploy's ID only if it has
     # none, and the deploy is written in the same transaction, so a grant
-    # never names a deploy that is not there. Returns the deploy the grant
-    # is bound to, or nil when a Waive revoked the grant before it had
-    # one: a revoked grant takes no deploy (Remover#remove_deploy revokes
-    # a grant with none only while it still has none). Grants carry no
-    # expiry: a Waive names the grant, however long after its issuance
+    # never names a deploy that is not there. The same transaction checks
+    # that the app is neither being removed nor removed and that the grant
+    # is still its latest, so a Waive that took the whole app, or a newer
+    # grant, between the start's checks and this write leaves the grant
+    # unbound. Returns the deploy the grant is bound to; otherwise
+    # :app_removed when removal won, and nil when a Waive revoked the grant
+    # before it had one (a revoked grant takes no deploy:
+    # Remover#remove_deploy revokes a grant with none only while it still
+    # has none) or another grant replaced it. Grants carry no expiry: a
+    # Waive names the grant, however long after its issuance
     # (hosting-api.md, Remove app).
     def bind_deploy(grant_id, deploy)
+      app_id = deploy["app_id"]
       @kv.write_all([
                       { update: :records, key: grant_key(grant_id), set: { "deploy_id" => deploy["deploy_id"] },
                         condition: { exists: true, equals: { "deploy_id" => nil, "revoked" => nil } } },
                       { put: :records, item: deploy.merge(deploy_key(deploy["deploy_id"])),
-                        condition: { absent: true } }
+                        condition: { absent: true } },
+                      { check: :records, key: app_key(app_id),
+                        condition: WORKED_ON.merge(equals: WORKED_ON[:equals].merge("latest_grant_id" => grant_id)) }
                     ])
       deploy
     rescue ConditionFailed
-      bound = grant(grant_id)["deploy_id"]
-      bound && deploy(bound)
+      grant_now, app = @kv.get_all([[:records, grant_key(grant_id)], [:records, app_key(app_id)]])
+      bound = grant_now && grant_now["deploy_id"]
+      return deploy(bound) if bound
+      return :app_removed if app.nil? || %w[removing removed].include?(app["state"])
+
+      nil
     end
 
     # A deploy that is queued or running, and whose step started more than
@@ -1515,6 +1534,16 @@ module Hosting
       true
     rescue ConditionFailed
       false
+    end
+
+    # The last UTC date every app's views were folded from a whole read of
+    # (Jobs#figures), nil before the first such fold.
+    def figures_folded_through
+      @kv.get(:records, FIGURES_FOLDED)&.fetch("through", nil)
+    end
+
+    def record_figures_folded(through)
+      @kv.put(:records, FIGURES_FOLDED.merge("through" => through))
     end
 
     # consistent: a strongly consistent read of the base table, which

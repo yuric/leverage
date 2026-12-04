@@ -53,9 +53,11 @@ An input's domain is a finite value of 0 or more, and these limits:
 - an app in use visited at least once on each day it is used, the first
   visit a cold start, as Done when 7's scripted visits are, and no more
   cold starts than requests;
-- at least one `ListKeys` a reconcile, one to three daily rows put a run
-  for an app in use (48 hours grouped by UTC date touch at most three
-  dates), and every DynamoDB item at least its 100 bytes of overhead;
+- at least one `ListKeys` a reconcile, one or two daily rows put a run
+  for an app in use (a steady run reads from midnight of yesterday, two
+  UTC dates), router lines kept at least the 14 days a fold after missed
+  runs reads back, and every DynamoDB item at least its 100 bytes of
+  overhead;
 - the 7-day measurement, which prices only the case it measured (10 apps
   in use 12 hours a day), at least one app's hours with the pause after,
   at most a day, and no fewer hours a month than `idle_awake_hours`; an
@@ -142,12 +144,13 @@ adapters in `aws/`, is priced or has a stated reason:
 | --- | --- |
 | Guard, each minute: `GetMetricStatistics` for the cluster's state | CloudWatch API requests |
 | Guard, awake: Data API statements, four passes 14 seconds apart | Data API requests and the guard's awake seconds |
-| Figures, hourly: two Logs Insights queries (`StartQuery`, `GetQueryResults`) | Logs Insights by data scanned; the Price List has no per-call charge for them |
+| Figures, hourly: two Logs Insights queries (`StartQuery`, `GetQueryResults`), the days from midnight of yesterday and the last seven days | Logs Insights by data scanned; the Price List has no per-call charge for them. A fold after missed or failed runs reads from midnight of the oldest date no fold read whole, at most 13<!-- fig:figures_reach_days --> dates before today: that run's day query scans at most 14 days of router lines once, $0.0003<!-- fig:figures_recovery --> at 10 apps in use, not priced in the month |
+| Figures, hourly: a read and a write of the record of the last date folded whole | DynamoDB, one read unit and one write unit a run |
 | Figures, hourly: `GetMetricStatistics`, and a Data API size read while awake | CloudWatch API requests; Data API requests |
 | Figures, hourly: a scan of the records table | DynamoDB reads of every record's bytes, half a unit for each 4 KB |
 | Warm, weekly: a scan of the records table | The same reads, once a week |
 | Figures, hourly: a query of every daily row of each app, before it keeps seven days | DynamoDB reads of all the app's rows, half a unit for each 4 KB, at least half a unit |
-| Figures, hourly: a put of each app's row for each UTC date with views in the last 48 hours, one to three (the oldest only when the 48 hours begin at its midnight), in a transaction with a check of the app item | DynamoDB transactional writes, apps in use only, twice a standard write's units for the row and for the check by the app item's size; the figures table has no index. Pricing the check as a write is an assumption: AWS says each item of a transaction is read or written twice |
+| Figures, hourly: a put of each app's row for each UTC date with views since midnight of yesterday, one or two in steady runs, in a transaction with a check of the app item | DynamoDB transactional writes, apps in use only, twice a standard write's units for the row and for the check by the app item's size; the figures table has no index. Pricing the check as a write is an assumption: AWS says each item of a transaction is read or written twice |
 | Figures, hourly: an update of each app item | DynamoDB writes, a unit for each KB, to the records table and its index |
 | Figures, hourly: ECR `DescribeImages` of each live image | Not charged: the ECR Price List has no request product |
 | Figures, hourly: a scan of the name table | DynamoDB reads, half a unit for each 4 KB |

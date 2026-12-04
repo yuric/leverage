@@ -51,7 +51,7 @@ module Fakes
       nil
     end
 
-    def update(table, key, set: {}, add: {}, remove: [], condition: nil, returning: :new)
+    def update(table, key, set: {}, add: {}, remove: [], condition: nil, returning: :new, timeout: nil)
       current = @tables[table][key_of(table, key)]
       check!(current, condition)
       item = Fakes.copy(current || key)

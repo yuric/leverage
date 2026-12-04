@@ -109,7 +109,7 @@ module Hosting
       # now is, with no visitor figures, or not at all (HA-20).
       current = @store.apps_for_account(account_id).filter_map { |app| @store.app(app["app_id"]) }
       apps = current.reject { |app| app["state"] == "removed" && !flagged?(app) }.map do |app|
-        figures = app["figures"] || {}
+        figures = shown_figures(app)
         {
           "app_id" => app["app_id"], "name" => app["name"], "address" => @deps.config.address(app["name"]),
           "state" => app["state"], "shared" => app["shared"] == true, "admin_private" => admin_private?(app, held),
@@ -179,6 +179,12 @@ module Hosting
       :failed
     end
 
+    # A removed app shows no visitor figures (HA-20), whatever its record
+    # holds: a removal by an earlier release left its summary in place.
+    def shown_figures(app)
+      app["state"] == "removed" ? {} : app["figures"] || {}
+    end
+
     def awake?(figures)
       last = figures["last_visit_at"]
       !last.nil? && @deps.now - Time.iso8601(last) < AWAKE_SECONDS
@@ -186,7 +192,7 @@ module Hosting
 
     def read_app(app_id)
       app = app!(app_id, flagged_removed: true)
-      figures = app["figures"] || {}
+      figures = shown_figures(app)
       # A removed app's days went with it (HA-20); an eventually
       # consistent read may still return some, so none is read.
       days = app["state"] == "removed" ? {} : @store.days(app_id).to_h { |item| [item["day"], item] }

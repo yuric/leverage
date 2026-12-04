@@ -1159,6 +1159,56 @@ class LifecycleTest < Minitest::Test
     refute(@w.functions.async.any? { |name, _| name == "leverage-hosting-deploy" })
   end
 
+  # A first deploy's start paused after its image check, while the
+  # Waive of its grant takes the whole app (no version answers), binds
+  # nothing: the binding checks the app's state and latest grant in the
+  # same transaction, and the start is answered app_removed.
+  def test_a_first_deploys_start_binds_nothing_once_its_waive_took_the_whole_app
+    status, grant = @w.grant
+    assert_equal 201, status
+    registry = @w.registry
+    registry.push(grant["app"]["app_id"], World::DIGEST, files: { "index.html" => "<h1>hi</h1>" })
+    image = registry.method(:image)
+    test = self
+    waived = nil
+    registry.define_singleton_method(:image) do |*args|
+      waived ||= test.waive(grant["grant_id"])
+      image.call(*args)
+    end
+    @w.functions.async.clear
+    status, body = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
+    registry.define_singleton_method(:image, image)
+    assert_equal [202, "app"], [waived.first, waived.last.dig("removal", "scope")]
+    assert_includes %w[removing removed], @w.store.app(grant["app"]["app_id"])["state"]
+    assert_equal [409, "app_removed"], [status, body.dig("error", "code")]
+    assert_nil @w.store.grant(grant["grant_id"])["deploy_id"]
+    refute(@w.functions.async.any? { |name, _| name == "leverage-hosting-deploy" })
+  end
+
+  # A start whose grant another grant replaced between its checks and its
+  # binding binds nothing and is answered grant_superseded.
+  def test_a_start_whose_grant_was_replaced_before_its_binding_binds_nothing
+    @w.deploy!
+    status, grant = @w.grant(digest: World::OTHER_DIGEST)
+    assert_equal 201, status
+    registry = @w.registry
+    registry.push(grant["app"]["app_id"], World::OTHER_DIGEST, files: { "index.html" => "<h1>hi</h1>" })
+    image = registry.method(:image)
+    w = @w
+    replaced = nil
+    registry.define_singleton_method(:image) do |*args|
+      replaced ||= w.grant(digest: World::THIRD_DIGEST)
+      image.call(*args)
+    end
+    @w.functions.async.clear
+    status, body = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::OTHER_DIGEST })
+    registry.define_singleton_method(:image, image)
+    assert_equal 201, replaced.first
+    assert_equal [409, "grant_superseded"], [status, body.dig("error", "code")]
+    assert_nil @w.store.grant(grant["grant_id"])["deploy_id"]
+    refute(@w.functions.async.any? { |name, _| name == "leverage-hosting-deploy" })
+  end
+
   # A Waive whose revocation is refused every time, the app changing
   # under each choice, decides again a bounded number of times and is
   # then answered 503 with nothing revoked.
