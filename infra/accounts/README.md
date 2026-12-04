@@ -228,7 +228,11 @@ and never put a live key in a test.
    `refund.created`, `refund.updated`, `refund.failed`, `invoice.voided`,
    `credit_note.created`, `credit_note.updated`, `credit_note.voided`,
    `charge.dispute.created`, `charge.dispute.updated` and
-   `charge.dispute.closed`. Reveal the endpoint signing secret.
+   `charge.dispute.closed`. Create the endpoint at API version
+   `2026-11-18.endive`, the version the service pins in
+   `accounts/config/initializers/stripe.rb`; Stripe shapes each event for the
+   endpoint's version, and the parsers in `accounts/app/models/billing/` read
+   that shape. Reveal the endpoint signing secret.
 4. Store each value in Secrets Manager from a file that only you can read,
    never on the command line, and remove the files afterwards. Record both
    ARNs from the output.
