@@ -1437,7 +1437,10 @@ database operation under one fenced lease
 or a later one, and the service is never rolled back to an artifact from
 before it. An earlier artifact makes and drops app databases with no
 lease and no fence, and the code keeps no rule for records it wrote. The
-hosting service has never run on AWS, so no such record exists.
+service stack, the alarms stack and the DNS exist, and the first
+deployment was made from the ADR 0035 release, so no such record exists:
+no app record has ever been written. The verification deployment (step
+12) and spike items 1 to 7 have no recorded pass.
 
 The code enforces what it can: every app record carries the store's
 format (`format`, 1), and an app record of any other format is refused

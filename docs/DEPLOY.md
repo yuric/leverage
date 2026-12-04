@@ -130,9 +130,13 @@ control host alias yet), is `HostedEndpoints.publicHostingOrigin`
 (`mac/Sources/LeverageKit/HostedEndpoints.swift`), so a public build
 reaches it. Nothing yet puts the receipt keys in a build: the API reads
 them only from `LEVERAGE_HOSTING_KEYS`, which the app's generated `.env`
-does not set. With it empty, its default, the server accepts no deploy
-receipt, refuses to add Deploy a live app to a task (FR-170), and logs a
-warning naming the variable when it starts, so no deploy can succeed yet.
+does not set, by decision until the verification deployment has a
+recorded pass. With it empty, its default, the server accepts no deploy
+receipt and logs a warning naming the variable when it starts. With the
+origin compiled in and no keys, the API still refuses to add Deploy a
+live app to a task (FR-170): `HostedApps.check_actions!` raises
+`NO_RECEIPT_KEY` when `DeployReceipts.usable_key?` is false. So nothing
+changes for a user of the next beta.
 
 The hosting service's first deployment is the release of
 [ADR 0035](adr/0035-one-fenced-lease-per-app-database.md) or a later

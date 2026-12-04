@@ -220,8 +220,9 @@ Decided in the design review on 1 December 2026, for HA-16.
    and teardown after a real outage, stay open.)
 10. Each guard of HA-25 refuses an attempt to break it.
 
-None of the ten has been shown on AWS with the hosting service: the
-service has never run there. Item 2 relies on the edge's cache behaviour
+None of the ten has been shown on AWS with the hosting service: it is
+deployed, but no verification deployment or app has run on it, and
+nothing has a recorded pass. Item 2 relies on the edge's cache behaviour
 and propagation (checklist item 15) and on the signed-out visit and the
 second account's attempt, which only a deployed service can show; item 6
 on the same edge (item 15); item 3 on a measured wake after 24 hours and
