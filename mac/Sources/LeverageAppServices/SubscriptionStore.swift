@@ -261,7 +261,6 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
     }
 }
 
-
 /// `SubscriptionPlansStoring` on one small JSON file beside
 /// `subscription-accounts.json`, mode 0600: the plan list the subscription
 /// service last answered with, its features and No subscription's settings

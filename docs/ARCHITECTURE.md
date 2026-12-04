@@ -1028,17 +1028,17 @@ and `USER` for Claude.
   once across restarts), `subscription-accounts.json` (mode 0600: the
   subscription's state and payment method summary as the Mac last learned
   them, outside the event log, FR-016, FR-023, kept per hosted account id
-  and shown only to that signed-in account; saving a failed payment
-  keeps the notes already kept on it for that account),
-  `subscription-v1.json` (an earlier build's `subscription.json`, set
-  aside unchanged and never deleted; it names no account, so nothing of
-  it, its notes on a failed payment included, is shown to any account,
-  and the subscription service supplies the state again),
-  `revoked-leases/` (one empty file per local lease whose sign-out has
-  begun, named by the SHA-256 of its token, so it holds no secret; a
-  lease with one, or whose marker cannot be looked for, is never reopened
-  offline, and the file goes when the device API acknowledges the
-  sign-out or a new sign-in replaces the lease) and `app.lock`. A
+  and shown only to that signed-in account, format version 3; saving a
+  failed payment keeps the notes already kept on it for that account),
+  `subscription-accounts-v2.json` (the version 2 file of the builds
+  before, copied aside unchanged at the first version 3 save; what a
+  version 2 file may have taken from a set-aside file, notes included,
+  is not shown), `subscription-v1.json` (an earlier build's
+  `subscription.json`, set aside unchanged at the public app's start and
+  never deleted; it names no account, so nothing of it is shown to any
+  account, and the subscription service supplies the state again),
+  `revoked-leases/` (the record of revocations, see
+  [Hosted workspace access](#hosted-workspace-access)) and `app.lock`. A
   provider's own sign-in lives in
   that folder or, for a provider with one sign-in for the Mac, where the
   tool keeps it. The bundled helper keeps API tokens in the Keychain as
@@ -1080,13 +1080,38 @@ expiry. Both sides initialize legacy budgets when they first read the
 earlier lease. The [offline access requirement](PRD.md#hosted-workspace-access)
 defines how those budgets are spent and renewed.
 
-A hosted session whose account is not the one the lease was granted to
-opens nothing: `HostedAccountAccess.restore` answers `wrongOwner`, with no
-offline fallback, clears and revokes that hosted session, and leaves the
-lease to its own account. A sign-out is recorded both by a marker in
-`revoked-leases/` and by the Keychain's mark on the lease; when neither
-can be written, `beginRevocation` and the app's Sign out report it, and
-the process reopens no lease offline until a new sign-in replaces it.
+Three invariants keep a sign-out and an account's workspace to
+themselves, each enforced in one place:
+
+- **The lease names its hosted session.** The lease keeps the SHA-256 of
+  the hosted session it was validated with (`hostedSession`), so a
+  hosted session of another account is told from the Mac's own data,
+  with no network. `HostedAccountAccess.usableLease` is the one check
+  before an offline reopen and before a renewal. A lease an earlier build
+  stored names none and reopens offline only after one online validation
+  binds it. Online, a hosted session of another account answers
+  `wrongOwner`, with no offline fallback, and is cleared and revoked.
+- **One record of revocations.** `revoked-leases/` (`RevocationRecord`)
+  holds one empty file per local lease whose sign-out has begun, named by
+  the SHA-256 of its token, `pending` when no lease could be named, and
+  `session-<SHA-256>` for a hosted session signed out here, so it holds
+  no secret. A sign-out is recorded exactly when one of its files is
+  written. `HostedAccountAccess.revocation(for:)` answers absent, present
+  or unreadable, and unreadable counts as present: every restore, offline
+  or online, asks it first and renews nothing while it is not absent.
+  The Keychain's mark on the lease is still written for earlier builds
+  but is not a record. When nothing could be written, the process
+  reopens no lease until a new sign-in, and the Sign in screen says the
+  sign-out was not saved unless the device API acknowledged it. Files go
+  when the device API acknowledges the sign-out or a new sign-in
+  replaces the lease.
+- **One gate for the session's sends.** `AppModel` opens a `SessionGate`
+  for each signed-in session and binds the owner's client to it
+  (`OwnerAPI.sending(while:)`). Sign out and a session ended by the API
+  close it. `HTTPTransport` starts each attempt's URL task inside the
+  gate's lock, so no attempt starts once the gate is closed. The device
+  sign-out and the recovery requests are built on a client of their own,
+  without the gate.
 
 Earlier-password proofs run under the workspace lock. Retry timestamps
 use the PostgreSQL clock. The persisted account rows track individual

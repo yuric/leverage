@@ -135,6 +135,8 @@ public final class FakeSessionStore: SessionStoring, @unchecked Sendable {
     public let failure = Locked<(any Error)?>(nil)
     /// How many of the next reads throw, as a Keychain that fails a moment does.
     public let failLoads = Locked(0)
+    /// When set, `save` alone throws it, as a Keychain whose writes fail.
+    public let saveFailure = Locked<(any Error)?>(nil)
 
     public init() {}
 
@@ -150,7 +152,7 @@ public final class FakeSessionStore: SessionStoring, @unchecked Sendable {
     }
 
     public func save(_ token: String) throws {
-        if let error = failure.value { throw error }
+        if let error = failure.value ?? saveFailure.value { throw error }
         self.token.value = token
     }
 

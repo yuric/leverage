@@ -185,10 +185,13 @@ final class HostedSessionInvariantsTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: markers.url.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path) }
         wall.value = start.addingTimeInterval(604_800)
-        localStore.failure.value = CocoaError(.fileWriteUnknown)
-        #expect(throws: (any Error).self) { _ = try mac.checkpoint(restored.lease) }
+        // The expiry is observed in memory; its Keychain write fails.
+        localStore.saveFailure.value = CocoaError(.fileWriteUnknown)
+        #expect(throws: CocoaError.self) { _ = try mac.checkpoint(restored.lease) }
+        // The next Keychain read fails, and the record cannot be written.
+        localStore.failLoads.value = 1
         #expect(mac.beginRevocation() == false)
-        localStore.failure.value = nil
+        localStore.saveFailure.value = nil
         #expect(mac.revocation(for: bearerA) == .present, "this process still takes it as pending")
         #expect(throws: HostedSessionError.onlineRequired) { _ = try mac.checkpoint(restored.lease) }
     }
