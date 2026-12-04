@@ -3206,8 +3206,14 @@ skeleton's pull request description, as rule AR-004 asks.
     Cancel or Remove app can name the place, and a deploy added back is a
     new action that the hosting service refuses `binding_mismatch`.
     Editing a deploy's description or place keeps the action
-    ([#286](https://github.com/yuric/leverage/pull/286)). Removing it does
-    not. *Chosen meanwhile:* no change. The recommended fix would keep the
+    ([#286](https://github.com/yuric/leverage/pull/286)). Removing it did
+    not. *Shipped meanwhile:* the refusal below. Edit contract and Complete
+    contract are refused `invalid_state`, with a `reason` that says to keep
+    the deploy or cancel the task, when the new contract has no deploy
+    while the task's deploy may hold a place or has a teardown still out.
+    It needs no new event and no change to the PRD's command table, and
+    Cancel still takes the place down. The owner still chooses the final
+    semantics from the options below. The recommended fix would keep the
     old row as revoked and queue the existing `remove_app` teardown, as
     Cancel does. It needs things the contract lacks:
     - `action.revoked` and the queued teardown among Edit contract's
@@ -3219,10 +3225,10 @@ skeleton's pull request description, as rule AR-004 asks.
       app_removed`.
 
     Three options:
-    - **Leave it** (chosen). The place stays reserved and counts against
+    - **Leave it**. The place stays reserved and counts against
       the account's live apps limit until an admin removes the app.
     - **Refuse the edit** `invalid_state` while the deploy may hold a
-      place. Proposed PRD sentence: "Edit contract cannot remove Deploy a
+      place (shipped meanwhile). Proposed PRD sentence: "Edit contract cannot remove Deploy a
       live app once the helper has asked for its push grant; Waive or
       Cancel takes its app down."
     - **Tear the place down at the edit**, as the recommended fix above
@@ -3248,6 +3254,28 @@ skeleton's pull request description, as rule AR-004 asks.
     answers. No new copy; the account row still says "No subscription"
     until then. Proposed PRD sentence, not added: "A public build that
     has not yet read the subscription limits nothing until it has."
+
+<!-- markdownlint-disable-next-line MD029 -->
+59. **Let it through once on a check that stopped Deploy a live app.**
+    The PRD's Outward actions section says of a stopped action: "When a
+    failed rule check stopped the action, the item also offers to
+    override that check once, which is the owner approving the action."
+    FR-176 says only the owner approves Deploy a live app, and that
+    approving binds the image digest shown.
+    [#298](https://github.com/yuric/leverage/pull/298) reads FR-176 as
+    taking precedence for a deploy. *Chosen meanwhile:* Let it through
+    once clears only the gate. The deploy is requested again
+    (`action.requested`, by `override_check`) and holds the task with
+    `owner_approval`, so the owner still approves it with the digest
+    shown. The owner may confirm this, or restore the one-step override,
+    which would then need to show and bind the digest itself.
+
+    Also noticed in that change, not fixed: the 120-second timer
+    (`hosted_request_timeout`) runs a `remove_app` request only while its
+    task is in Finishing, Done or Cancelled. A teardown queued while a
+    waived deploy's task is in Backlog, Ready, Working or In review is
+    never timed out there, so no Live app change failed item with Try
+    again opens if the helper falls silent.
 
 ## Waiting for the owner
 

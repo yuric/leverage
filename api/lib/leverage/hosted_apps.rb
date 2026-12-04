@@ -75,6 +75,26 @@ module Leverage
     NO_RECEIPT_KEY = "Deploy a live app can't be added: this server has no hosting service receipt key " \
                      "(LEVERAGE_HOSTING_KEYS), so it could not record the app or take it down.".freeze
 
+    # Until the owner decides what removing a deploy from its contract does
+    # to an app it may have reserved (docs/IMPLEMENTATION.md, question 57),
+    # Edit contract and Complete contract are refused when the new
+    # contract has no Deploy a live app while the task's deploy may hold a
+    # place on the hosting service or has a teardown still out: that
+    # action is the only one the place is bound to (hosting-api.md, push
+    # grants), so dropping it would leave nothing that could take it down.
+    DEPLOY_STILL_BOUND = "Deploy a live app can't be removed from this contract now: the hosting service may still hold " \
+                         "a place for its app, or is taking the app down. Keep it in the contract, or cancel the task " \
+                         "to take the app down.".freeze
+
+    def drop_refusal(task, inputs)
+      return if Array(inputs).any? { |input| input.is_a?(Hash) && input["kind"] == DEPLOY }
+
+      action = Actions.for_task(task).find_by(kind: DEPLOY)
+      return unless action && (reserved_place?(task, action) || teardown_pending?(task, action))
+
+      Transitions::Refusal.new(code: "invalid_state", reason: DEPLOY_STILL_BOUND)
+    end
+
     def helper_running?(workspace_id, at)
       Helper.where(workspace_id: workspace_id, last_reported_at: (at - HELPER_WITHIN)..at).exists?
     end
@@ -330,6 +350,16 @@ module Leverage
     # down what it created: removal, read before the action ends.
     def tear_down(ctx, task, action, removal = teardown_of(task, action))
       queue_removal(ctx, task, action, **removal) if removal
+    end
+
+    # Cancel resolves the task's Needs you items, the Live app change
+    # failed item of a waived deploy's failed teardown among them, which
+    # alone offers Try again (gate 10). So Cancel asks for that teardown
+    # again first; if it fails again, its new item offers Try again on the
+    # cancelled task (FR-180, FR-187).
+    def tear_down_again(ctx, task)
+      action = Actions.for_task(task).find_by(kind: DEPLOY, state: "waived")
+      queue_removal(ctx, task, action, **teardown_scope(action)) if action && failed_teardown?(action)
     end
 
     # The removal a deploy that ends now needs, or nil. A started one: only

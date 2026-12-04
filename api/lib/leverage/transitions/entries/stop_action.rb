@@ -52,8 +52,10 @@ module Leverage
           named = !@helper || @request.present?
           guards << (named ? "hosted_request_named" : "hosted_request_not_named") if %w[deploy_not_approved deploy_not_started].include?(started)
           allowed = Actions.allows?(@action, command)
-          # The owner stops a deploy from its Approval item only.
-          allowed &&= Actions.owner_approval_holds(@action).any? unless @helper
+          # The owner stops a deploy from its Approval item only, naming the
+          # item and the digest shown (SolutionBinding), so a Stop shown
+          # for an earlier image never stops the next one.
+          allowed &&= Actions.owner_approval_holds(@action).any? && ctx.request.params["binding"].present? unless @helper
           [ state_refusal(@task.state, guards), ("invalid_state" unless allowed) ].compact
         end
       end

@@ -478,7 +478,8 @@ class HostedAppsContractTest < Minitest::Test
 
   # Gate 10: Try again on a teardown after Waive or Cancel that failed runs
   # Remove app, which takes the same teardown again in every state such a
-  # deploy's task can be in.
+  # deploy's task can be in: a deploy waived in review is kept through Edit
+  # contract, so its task can be in any state from Backlog on.
   def test_a_failed_teardown_is_tried_again_through_remove_app
     item = Leverage::Contract.needs_you.fetch("items").find { |entry| entry["item"] == "app_change_failed" }
     assert_equal [
@@ -487,7 +488,7 @@ class HostedAppsContractTest < Minitest::Test
       [ "other", "add_task_comment", nil, [ "text" ] ]
     ], item.fetch("choices").map { |choice| choice.values_at("choice", "operation_id", "when", "values") }
     accepted = rows_of("remove_app").select { |row| row["guard"].include?("teardown_failed") && row["refusal"].nil? }
-    assert_equal %w[cancelled done finishing], accepted.map { |row| row["from"] }.sort
+    assert_equal %w[backlog cancelled done finishing in_review ready working], accepted.map { |row| row["from"] }.sort
     refused = rows_of("set_app_share").select { |row| row["guard"].include?("teardown_failed") }
     assert(refused.all? { |row| row["refusal"] == "invalid_state" })
   end
