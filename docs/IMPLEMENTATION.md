@@ -231,9 +231,12 @@ rule of a token provider, and every opencode reply file, is `invented`
 - [Beta setup on Mac](beta-setup/PRD.md). The [HTML checklist](beta-setup/index.html)
   tracks the seven tasks. The five Mac fixes shipped in
   [beta.6](https://github.com/yuric/leverage/releases/tag/v0.1.0-beta.6).
+  On December 3 at 14:18 Arizona time, beta.4 showed “Update Leverage
+  to v0.1.0-beta.6” above the account menu.
   The header and main Sign up buttons opened hosted registration on both
   production domains after the
   [homepage publish](https://github.com/yuric/leverage/actions/runs/47362219169).
+  Signup monitoring remains a prerequisite for invitations.
 - **Docker-free Mac runtime** is a separate milestone from beta onboarding.
   The [beta setup brief](beta-setup/PRD.md#verification-and-delivery-order)
   records the owner's decision that developers and CI may use Docker to
@@ -270,7 +273,7 @@ rule of a token provider, and every opencode reply file, is `invented`
   checks the same task and its history across separate guest and app
   processes. Each launch authenticates separately and revokes its own
   hosted session on ordinary Quit. The retained test disk is disposable.
-  The private workspace, builder and reopen rehearsals merged in
+  The private workspace, builder and reopen PRs merged in
   [#254](https://github.com/yuric/leverage/pull/254),
   [#259](https://github.com/yuric/leverage/pull/259) and
   [#281](https://github.com/yuric/leverage/pull/281).
