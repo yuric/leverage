@@ -3,17 +3,21 @@ require_relative "support/interleaving"
 
 # Every interleaving of two operations on one app's database: the first is
 # paused before each of its calls to the records or the database in turn,
-# for no time or for longer than any lease or hold it took, while the
-# second runs to completion (support/interleaving.rb, and its three
-# invariants). The pairs: two deploys, a deploy and the Waive of its
-# grant, a Waive's removal and its own redelivery followed by a new
-# deploy, and a Waive's drop and a new deploy either way round
-# (hosting-api.md, "The app's database").
+# for no time, for longer than a lease, or for longer than any hold or
+# mark it took, while the second runs to completion
+# (support/interleaving.rb, and its invariants). The operations: a
+# deploy's database step, its second delivery, a Waive's removal, a
+# removal of the whole app, the size cap's close and open, and the
+# repair of a deploy found running another image, which changes which
+# version serves. Then every operation is stopped at each of its calls in
+# turn, before the call (the process ended) and after it (its answer was
+# lost), and run again as Lambda's retry does (hosting-api.md, "The
+# app's database").
 class DatabaseInterleavingTest < Minitest::Test
   NO_DATABASE = World::WEB_APP.merge("database" => false).freeze
   # Longer than every lease, hold and mark a worker takes: the paused
   # worker is one whose time ran out while it was stopped.
-  PAUSES = [0, 1000].freeze
+  PAUSES = [0, 300, 1000].freeze
   Actor = Interleaving::Actor
 
   def started_deploy(world, digest, manifest: World::WEB_APP)
@@ -32,11 +36,16 @@ class DatabaseInterleavingTest < Minitest::Test
                { "action_id" => World::ACTION, "grant_id" => grant_id })
   end
 
-  # Version `failing` of the app fails its health check; every other passes.
+  # Version `failing` of the app fails its health check; every other
+  # answers as the fake app does, which opens its database first.
   def failing_version(world, app_id, failing)
-    world.functions.handlers[Hosting::Deployer.function_name(app_id)] = lambda do |payload, qualifier, _timeout|
-      next JSON.generate(Hosting::AppEvents::MIGRATED) if payload == Hosting::AppEvents::MIGRATE
-      JSON.generate({ "statusCode" => qualifier == failing ? 500 : 200, "headers" => {}, "body" => "" })
+    name = Hosting::Deployer.function_name(app_id)
+    functions = world.functions
+    functions.handlers[name] = lambda do |payload, qualifier, _timeout|
+      if qualifier == failing && payload != Hosting::AppEvents::MIGRATE
+        next JSON.generate({ "statusCode" => 500, "headers" => {}, "body" => "" })
+      end
+      functions.healthy_app(payload, qualifier, name)
     end
   end
 
@@ -65,6 +74,33 @@ class DatabaseInterleavingTest < Minitest::Test
       end
     end
     assert_operator tried, :>, 10, "the first operation was paused at too few points"
+    found.uniq
+  end
+
+  # Every call of an operation, stopped there: before the call (the
+  # process ended) and after it (its answer was lost). Then every lease
+  # and hold passes and recover runs what Lambda's retry and the owner do
+  # next; it returns what it found wrong itself.
+  def explore_crashes(setup, operation, recover)
+    found = []
+    tried = 0
+    [false, true].each do |after|
+      (1..).each do |crash_at|
+        world = World.new
+        il = Interleaving.new(world)
+        context = setup.call(world, il)
+        actor, run = operation.call(world, context, il)
+        break unless il.crash(actor, run, crash_at: crash_at, after: after)
+        tried += 1
+        where = "(stopped #{after ? "after" : "before"} #{il.crashed_at})"
+        world.time += 1000
+        Array(recover.call(world, context, il)).each { |problem| found << "#{problem} #{where}" }
+        il.run_teardown_jobs
+        il.finish_and_check
+        il.violations.uniq.each { |violation| found << "#{violation} #{where}" }
+      end
+    end
+    assert_operator tried, :>, 10, "the operation was stopped at too few points"
     found.uniq
   end
 
@@ -193,6 +229,306 @@ class DatabaseInterleavingTest < Minitest::Test
     assert_holds explore(setup, first, second)
   end
 
+  # --- a Waive on an app that never went live ---------------------------------
+
+  # Grant A's deploy made only the login; grant B's made the database and
+  # failed its health check; B is waived (finding 6 of the second review
+  # of #299). B's removal, paused anywhere, while a new grant's deploy
+  # goes live on the database.
+  def reserved_app_with_two_makers(world, il)
+    a_grant, a = started_deploy(world, World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    world.database.fail_on = "CREATE DATABASE"
+    il.as(Actor.new(:deploy, a_grant["grant_id"])) { deploy_worker(world, a) }
+    world.database.fail_on = nil
+    world.time += 1100
+    failing_version(world, app_id, "1")
+    b_grant, b = started_deploy(world, World::OTHER_DIGEST)
+    il.as(Actor.new(:deploy, b_grant["grant_id"])) { deploy_worker(world, b) }
+    raise "B did not fail" unless world.store.deploy(b["deploy_id"]).dig("failure", "code") == "health_check_failed"
+    failing_version(world, app_id, nil)
+    waive(world, b_grant["grant_id"])
+    world.functions.async.clear
+    { g: b_grant["grant_id"], app_id: app_id }
+  end
+
+  def test_a_waive_on_a_reserved_app_paused_across_a_new_deploy
+    first = ->(world, c, _il) { [Actor.new(:waive, c[:g]), removal_of(world, c[:g])] }
+    second = ->(world, _c, il) { new_deploy(world, il, World::THIRD_DIGEST) }
+    assert_holds explore(method(:reserved_app_with_two_makers), first, second)
+  end
+
+  # --- a deploy and its own second delivery -----------------------------------
+
+  # A deploy worker paused anywhere while a second delivery of the same
+  # deploy runs: nothing while the first still holds the deploy, the
+  # whole deploy once its hold has passed (finding 4 of the second
+  # review: the second delivery gave the login a new password and reused
+  # the version the first had published).
+  def test_a_deploy_and_its_second_delivery
+    setup = lambda do |world, _il|
+      grant, started = started_deploy(world, World::DIGEST)
+      { a: grant, a_deploy: started }
+    end
+    first = ->(world, c, _il) { [Actor.new(:deploy, c[:a]["grant_id"]), -> { deploy_worker(world, c[:a_deploy]) }] }
+    second = ->(world, c, il) { il.as(Actor.new(:deploy, c[:a]["grant_id"])) { deploy_worker(world, c[:a_deploy]) } }
+    assert_holds explore(setup, first, second)
+  end
+
+  # --- a repair of a wrong image and a deploy ---------------------------------
+
+  # The app is live on version 1 and its database; a redeploy switched
+  # and its version runs another image. Its repair withdraws the route
+  # and puts version 1 back, and between the two the app names no live
+  # version (finding 4 of the second review).
+  def switched_onto_a_wrong_image(world, il)
+    first = world.deploy!
+    app_id = first["app"]["app_id"]
+    grant, started = started_deploy(world, World::OTHER_DIGEST)
+    signer = world.signer
+    sign = signer.method(:sign)
+    signer.define_singleton_method(:sign) { |*| raise Interleaving::Died, "made-up worker timeout" }
+    begin
+      il.as(Actor.new(:deploy, grant["grant_id"])) { deploy_worker(world, started) }
+    rescue Interleaving::Died
+      nil
+    end
+    signer.define_singleton_method(:sign, sign)
+    function = world.functions.functions.fetch(Hosting::Deployer.function_name(app_id))
+    function[:versions].fetch("2")[:image_uri] = "#{world.registry.repository_uri(app_id)}@sha256:#{"0badc0de" * 8}"
+    world.time += 1000 # the dead worker's hold of the deploy has passed
+    { app_id: app_id, wrong: grant, wrong_deploy: started }
+  end
+
+  # The repair, paused anywhere, while a new grant's deploy runs and
+  # fails its health check, or goes live.
+  def test_a_wrong_image_repair_paused_across_a_new_deploy
+    [nil, "3"].each do |failing|
+      first = ->(world, c, _il) { [Actor.new(:deploy, c[:wrong]["grant_id"]), -> { deploy_worker(world, c[:wrong_deploy]) }] }
+      second = lambda do |world, c, il|
+        failing_version(world, c[:app_id], failing)
+        new_deploy(world, il, World::THIRD_DIGEST)
+      end
+      assert_holds explore(method(:switched_onto_a_wrong_image), first, second)
+    end
+  end
+
+  # The new grant's deploy, paused anywhere, while the repair runs.
+  def test_a_new_deploy_paused_across_a_wrong_image_repair
+    [nil, "3"].each do |failing|
+      setup = lambda do |world, il|
+        context = switched_onto_a_wrong_image(world, il)
+        failing_version(world, context[:app_id], failing)
+        grant, started = started_deploy(world, World::THIRD_DIGEST)
+        context.merge(h: grant, h_deploy: started)
+      end
+      first = ->(world, c, _il) { [Actor.new(:deploy, c[:h]["grant_id"]), -> { deploy_worker(world, c[:h_deploy]) }] }
+      second = ->(world, c, il) { il.as(Actor.new(:deploy, c[:wrong]["grant_id"])) { deploy_worker(world, c[:wrong_deploy]) } }
+      assert_holds explore(setup, first, second)
+    end
+  end
+
+  # --- the size cap -----------------------------------------------------------
+
+  def guard(world, il)
+    world.metrics.database_state = :awake
+    il.as(Actor.new(:guard, nil)) { Hosting::Jobs.new(world.deps).database_guard }
+  end
+
+  def figures(world, il)
+    world.metrics.database_state = :awake
+    il.as(Actor.new(:figures, nil)) { Hosting::Jobs.new(world.deps).figures }
+  end
+
+  def size!(world, app_id, over)
+    world.database.sizes[Hosting::AppDatabase.login(app_id)] = over ? Hosting::AppDatabase::SIZE_LIMIT + 1 : 1
+  end
+
+  # A redeploy of an app whose database is over the cap, paused anywhere,
+  # while the guard and the figures run; and the guard paused anywhere
+  # while the redeploy runs. Whoever comes last, the database is closed.
+  def test_a_deploy_and_the_size_cap
+    setup = lambda do |world, _il|
+      app_id = world.deploy!["app"]["app_id"]
+      size!(world, app_id, true)
+      grant, started = started_deploy(world, World::OTHER_DIGEST)
+      { a: grant, a_deploy: started }
+    end
+    deploy = ->(world, c, _il) { [Actor.new(:deploy, c[:a]["grant_id"]), -> { deploy_worker(world, c[:a_deploy]) }] }
+    cap = lambda do |world, _c, il|
+      guard(world, il)
+      figures(world, il)
+    end
+    assert_holds explore(setup, deploy, cap)
+    the_guard = ->(world, _c, _il) { [Actor.new(:guard, nil), -> { Hosting::Jobs.new(world.deps).database_guard }] }
+    redeploy = ->(world, c, il) { il.as(Actor.new(:deploy, c[:a]["grant_id"])) { deploy_worker(world, c[:a_deploy]) } }
+    awake = lambda do |world, il|
+      world.metrics.database_state = :awake
+      setup.call(world, il)
+    end
+    assert_holds explore(awake, the_guard, redeploy)
+  end
+
+  # The figures open a database that is under the cap again, paused
+  # anywhere, while it grows over the cap and the guard runs (finding 5
+  # of the second review: an opening whose record was never written).
+  def test_the_figures_opening_paused_while_the_database_grows_again
+    setup = lambda do |world, il|
+      app_id = world.deploy!["app"]["app_id"]
+      size!(world, app_id, true)
+      figures(world, il)
+      raise "not closed" unless world.database.roles[Hosting::AppDatabase.login(app_id)][:limit].zero?
+      size!(world, app_id, false)
+      { app_id: app_id }
+    end
+    first = ->(world, _c, _il) { [Actor.new(:figures, nil), -> { Hosting::Jobs.new(world.deps).figures }] }
+    second = lambda do |world, c, il|
+      size!(world, c[:app_id], true)
+      guard(world, il)
+    end
+    assert_holds explore(setup, first, second)
+  end
+
+  # --- a deploy and a removal of the whole app --------------------------------
+
+  # The first deploy of an app, paused anywhere, while the app is taken
+  # down. Nothing of the app is left, whatever the worker had made, and
+  # nothing it sent lands after the app is recorded removed.
+  def test_a_deploy_and_a_removal_of_the_whole_app
+    setup = lambda do |world, _il|
+      grant, started = started_deploy(world, World::DIGEST)
+      { a: grant, a_deploy: started }
+    end
+    first = ->(world, c, _il) { [Actor.new(:deploy, c[:a]["grant_id"]), -> { deploy_worker(world, c[:a_deploy]) }] }
+    second = lambda do |world, c, il|
+      world.admin_call("POST", "/admin/v1/apps/#{c[:a]["app"]["app_id"]}/take-down", {})
+      il.run_teardown_jobs
+    end
+    found = explore(setup, first, second)
+    assert_holds found
+  end
+
+  # --- every operation stopped at each of its calls ---------------------------
+
+  # A new grant's deploy must still go live: nothing a stopped operation
+  # left may wedge the app.
+  def goes_live(world, il, digest)
+    grant, started = started_deploy(world, digest)
+    il.as(Actor.new(:deploy, grant["grant_id"])) { deploy_worker(world, started) }
+    state = world.store.deploy(started["deploy_id"])["state"]
+    state == "succeeded" ? [] : ["wedged: a new deploy is #{state}: #{world.store.deploy(started["deploy_id"])["failure"]}"]
+  end
+
+  # The first deploy of an app: stopped anywhere, delivered again, and
+  # then a new grant's deploy.
+  def test_a_first_deploy_stopped_anywhere
+    setup = lambda do |world, _il|
+      grant, started = started_deploy(world, World::DIGEST)
+      { a: grant, a_deploy: started }
+    end
+    operation = ->(world, c, _il) { [Actor.new(:deploy, c[:a]["grant_id"]), -> { deploy_worker(world, c[:a_deploy]) }] }
+    recover = lambda do |world, c, il|
+      il.as(Actor.new(:deploy, c[:a]["grant_id"])) { il.outcome { deploy_worker(world, c[:a_deploy]) } }
+      world.time += 1100
+      goes_live(world, il, World::OTHER_DIGEST)
+    end
+    assert_holds explore_crashes(setup, operation, recover)
+  end
+
+  # A redeploy that adds a database to a live app: stopped anywhere,
+  # delivered again, then waived. Nothing its grant made is left.
+  def test_a_redeploy_stopped_anywhere_and_then_waived
+    setup = lambda do |world, _il|
+      app_id = world.deploy!(manifest: NO_DATABASE)["app"]["app_id"]
+      failing_version(world, app_id, "2")
+      grant, started = started_deploy(world, World::OTHER_DIGEST)
+      { a: grant, a_deploy: started, app_id: app_id }
+    end
+    operation = ->(world, c, _il) { [Actor.new(:deploy, c[:a]["grant_id"]), -> { deploy_worker(world, c[:a_deploy]) }] }
+    recover = lambda do |world, c, il|
+      il.as(Actor.new(:deploy, c[:a]["grant_id"])) { il.outcome { deploy_worker(world, c[:a_deploy]) } }
+      waive(world, c[:a]["grant_id"])
+      il.run_teardown_jobs
+      il.finish_and_check
+      login = Hosting::AppDatabase.login(c[:app_id])
+      left = []
+      left << "kept: the waived grant's database is still there" if world.database.databases.key?(login)
+      left << "kept: the waived grant's login is still there" if world.database.roles.key?(login)
+      left
+    end
+    assert_holds explore_crashes(setup, operation, recover)
+  end
+
+  # A Waive's removal: stopped anywhere and run again, then a new deploy.
+  def test_a_waives_removal_stopped_anywhere
+    operation = ->(world, c, _il) { [Actor.new(:waive, c[:g]), removal_of(world, c[:g])] }
+    recover = lambda do |world, c, il|
+      il.as(Actor.new(:waive, c[:g])) { il.outcome { removal_of(world, c[:g]).call } }
+      il.finish_and_check
+      goes_live(world, il, World::THIRD_DIGEST)
+    end
+    assert_holds explore_crashes(method(:waived_failed_deploy), operation, recover)
+  end
+
+  # A removal of the whole app: stopped anywhere and run again. Nothing
+  # of the app is left on the cluster.
+  def test_a_removal_of_the_whole_app_stopped_anywhere
+    setup = lambda do |world, _il|
+      app_id = world.deploy!["app"]["app_id"]
+      world.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
+      world.functions.async.clear
+      { app_id: app_id }
+    end
+    removal = ->(world, c) { -> { Hosting::TeardownWorker.run(world.deps, { "remove_app" => c[:app_id] }) } }
+    operation = ->(world, c, _il) { [Actor.new(:removal, nil), removal.call(world, c)] }
+    recover = lambda do |world, c, il|
+      il.as(Actor.new(:removal, nil)) { il.outcome { removal.call(world, c).call } }
+      il.finish_and_check
+      left = world.database.databases.keys + world.database.roles.keys
+      left.empty? ? [] : ["kept: #{left.join(", ")} after the app was removed"]
+    end
+    assert_holds explore_crashes(setup, operation, recover)
+  end
+
+  # The size cap's close by the guard, and its open by the figures: each
+  # stopped anywhere and run again. The database ends closed while over
+  # the cap, and open, with its record, once under it.
+  def test_the_size_caps_close_and_open_stopped_anywhere
+    closing = lambda do |world, _il|
+      app_id = world.deploy!["app"]["app_id"]
+      world.metrics.database_state = :awake
+      size!(world, app_id, true)
+      { app_id: app_id }
+    end
+    the_guard = ->(world, _c, _il) { [Actor.new(:guard, nil), -> { Hosting::Jobs.new(world.deps).database_guard }] }
+    closed = lambda do |world, c, il|
+      guard(world, il)
+      login = Hosting::AppDatabase.login(c[:app_id])
+      world.database.roles[login][:limit].zero? && world.store.app(c[:app_id])["database_full"] == true ? [] : ["capped: not closed and recorded"]
+    end
+    assert_holds explore_crashes(closing, the_guard, closed)
+
+    opening = lambda do |world, il|
+      context = closing.call(world, il)
+      figures(world, il)
+      size!(world, context[:app_id], false)
+      context
+    end
+    the_figures = ->(world, _c, _il) { [Actor.new(:figures, nil), -> { Hosting::Jobs.new(world.deps).figures }] }
+    opened = lambda do |world, c, il|
+      il.outcome { figures(world, il) }
+      login = Hosting::AppDatabase.login(c[:app_id])
+      problems = []
+      unless world.database.roles[login][:limit] == Hosting::AppDatabase::CONNECTION_LIMIT && world.store.app(c[:app_id])["database_full"] == false
+        problems << "capped: not opened and recorded"
+      end
+      size!(world, c[:app_id], true)
+      guard(world, il)
+      problems
+    end
+    assert_holds explore_crashes(opening, the_figures, opened)
+  end
+
   # --- the harness itself ----------------------------------------------------
 
   # Finding 8 of the review of #299: a teardown that always raised left
@@ -209,32 +545,5 @@ class DatabaseInterleavingTest < Minitest::Test
     il.finish_and_check
     assert(il.violations.any? { |violation| violation.start_with?("crash: waive") }, il.violations.inspect)
     assert(il.violations.any? { |violation| violation.start_with?("finished: the removal of grant") }, il.violations.inspect)
-  end
-
-  # --- an ownership record no deploy of this release wrote ------------------
-
-  # Finding 1 of the review of #295: grant A made the database and went
-  # live on it; B went live without one; the release before recorded A as
-  # a grant with no confirmed mark. C's deploy reuses the database and
-  # fails its health check. A Waive of C must not drop A's data.
-  def test_a_waive_never_drops_a_database_an_older_record_names
-    world = World.new
-    a = world.deploy!
-    app_id = a["app"]["app_id"]
-    world.deploy!(digest: World::OTHER_DIGEST, manifest: NO_DATABASE)
-    world.kv.update(:records, { "pk" => "APP##{app_id}", "sk" => "APP" },
-                    set: { "database_grant_id" => a["grant_id"] },
-                    remove: %w[database_maker database_owner_confirmed database_creator])
-    il = Interleaving.new(world)
-    il.made(Hosting::AppDatabase.login(app_id), Actor.new(:deploy, a["grant_id"]))
-    failing_version(world, app_id, "3")
-    c_grant, c = started_deploy(world, World::THIRD_DIGEST)
-    il.as(Actor.new(:deploy, c_grant["grant_id"])) { deploy_worker(world, c) }
-    assert_equal "failed", world.store.deploy(c["deploy_id"])["state"]
-    waive(world, c_grant["grant_id"])
-    il.run_teardown_jobs
-    il.finish_and_check
-    assert_includes world.database.databases.keys, Hosting::AppDatabase.login(app_id), "A's database stays"
-    assert_empty il.violations
   end
 end

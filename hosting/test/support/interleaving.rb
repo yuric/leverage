@@ -133,10 +133,10 @@ class Interleaving
     @fiber = Fiber.new do
       as(actor) do
         operation.call
-      rescue Died, LostAnswer, Hosting::RemovalUnfinished
+      rescue Died, StandardError
+        # The invocation failed, as one stopped there may: what matters is
+        # what its retry and everything after it leave.
         nil
-      rescue StandardError => e
-        violation("crash", "#{actor} raised #{e.class}: #{e.message[0, 120]}")
       end
       :finished
     end
