@@ -462,10 +462,36 @@ The run ended after registry verification. The disposable repository
 retains the image. No public application or database was deployed.
 Docker hosted the isolated workspace fixture on this development Mac.
 The signed builder and Mac pusher ran independently of Docker. The
-shipping helper, an installed Mac without Docker, a direct web-app build
-and a production deployment receipt remain separate release checks.
+shipping helper, an installed Mac without Docker and a production
+deployment receipt remain separate release checks.
 The workspace approval check did not test whether the hosting service
 independently rejects a request for a grant before approval.
+
+## Private offline web-app build, December 4, 2026
+
+A second signed private builder used the same read-only ARM64 Ubuntu
+base and BuildKit version as the static-site builder. Release preparation
+selected the ARM64 Node and Lambda Web Adapter manifests from the pinned
+public base images and stored their layers on the guest's read-only media.
+The guest booted with only loopback and read both bases locally. It used
+the generated web-app Dockerfile and its ignore file with a dependency-free
+Node fixture. The native snapshotter exceeded the seven-minute diagnostic
+limit. The overlayfs run completed its checks in 49 seconds.
+
+The guest started the exported filesystem with the image's environment,
+entrypoint and command. The app responded to its HTTP health check.
+The Mac received 81,562,112 bytes, checked every compressed layer and
+uncompressed layer digest, inspected the app files and confirmed that the
+excluded fixture file was absent. The verified manifest was:
+
+```text
+sha256:1c77fed93969b8d8ae99e8af51153cf81b3952fc476368687a72ab4efcb7931e
+```
+
+This was a private development build on the same Mac. The production
+push above used the static-site image. Web-app deployment, database
+migration at the hosting service, external npm dependencies and the
+customer Mac package remain outside this result.
 
 ## Next measurements
 

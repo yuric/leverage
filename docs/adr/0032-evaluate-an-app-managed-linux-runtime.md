@@ -104,7 +104,8 @@ local workspace refused a premature helper start. The fixture created
 its registry password before approval. Whether hosting will issue a
 grant before approval remains untested. The [December 4 scoped push](../beta-setup/runtime-evaluation.md#production-scoped-static-site-push-december-4-2026)
 subsequently verified production grant issuance and the static-site ECR
-manifest. A direct VZ web-app build remains open. [Developer observations](../beta-setup/runtime-evaluation.md)
+manifest. A [separate private web-app build](../beta-setup/runtime-evaluation.md#private-offline-web-app-build-december-4-2026)
+also returned a verified image after its isolated health check. [Developer observations](../beta-setup/runtime-evaluation.md)
 
 The private diagnostic has a two-launch rehearsal for a retained disk and
 EFI store. It compares the fixture task and its event history before any

@@ -251,7 +251,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   task written through the target API. Rollback reopened the original
   volume before target writes. Public packaging and installed-beta cutover
   remain open. A [production-scoped static-site push](beta-setup/runtime-evaluation.md#production-scoped-static-site-push-december-4-2026)
-  verified the exact approved manifest in ECR. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
+  verified the exact approved manifest in ECR. A separate offline web-app
+  build passed its health and artifact checks. The owner’s read of
+  [#317](https://github.com/yuric/leverage/pull/317) is pending. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
   returned a verified static-site archive to the Mac. The repository approval fixture
   pushed both retained masked-build artifacts (44.80 s and 47.89 s)
   after the builder had stopped.
