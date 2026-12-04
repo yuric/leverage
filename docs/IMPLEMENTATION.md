@@ -2926,9 +2926,10 @@ skeleton's pull request description, as rule AR-004 asks.
       Claude API token complete the step, although no agent on either may
       review the other's work.
 45. **A failed mention reply ends its attempt at once? (FR-128).** Asked
-    "build the fix so a failed reply ends at once?"; not yet answered.
-    [Pull request #203](https://github.com/yuric/leverage/pull/203) builds
-    it and is held unmerged until the owner answers. In it, when the run
+    "build the fix so a failed reply ends at once?" Answered 2026-12-04:
+    yes, as built. [Pull request #203](https://github.com/yuric/leverage/pull/203)
+    built it, and the proposed FR-128 sentence below is now in the PRD. In
+    it, when the run
     for an open attempt fails, returns nothing the runner can post, cannot
     be prepared from its material, or its reply or task request is refused
     or not taken, the seat calls the new `POST /v1/mentions/{id}/fail`
@@ -2970,10 +2971,10 @@ skeleton's pull request description, as rule AR-004 asks.
     Ask again started a new attempt is refused, never used for the new
     one. A request that names no attempt, from an older client or an
     agent that does not send it, is still checked against whichever
-    attempt is open, so that window stays open for them. For the owner
-    to accept: FR-128 says the seat fails the attempt when its task
-    request was refused, but the runner and the join instructions post
-    the reply without the task. The proposed sentence: "A task request
+    attempt is open, so that window stays open for them. The owner
+    accepted a sentence for FR-128, because FR-128 said the seat fails the
+    attempt when its task request was refused, but the runner and the join
+    instructions post the reply without the task: "A task request
     the API refuses, such as `add_task_limit`, does not end the attempt:
     the seat still posts its reply, without the task. A task request
     rejected as invalid or not taken ends it as failed." Released builds: beta.3 to
@@ -2988,10 +2989,11 @@ skeleton's pull request description, as rule AR-004 asks.
     apart. Shipping it is one-way: once a database has this migration, an
     earlier beta does not open it, and going back means restoring the
     saved before-upgrade backup and losing what came after.
-    *Alternative:* keep the 10-minute timeout as the only end.
+    *Alternative (not chosen):* keep the 10-minute timeout as the only end.
 
 <!-- markdownlint-disable-next-line MD029 -->
-46. **Hosted apps snapshot caps and clean-up.** *Chosen meanwhile:* a
+46. **Hosted apps snapshot caps and clean-up.** Answered 2026-12-04:
+    keep as built. A
     snapshot holds at most 100,000 entries and 1 GiB of files, the image
     caps the hosting service already applies, and one past them is
     reported as a failed copy, with no new cause or wording. The helper
@@ -3003,7 +3005,8 @@ skeleton's pull request description, as rule AR-004 asks.
     request, stay until the owner deletes them. Docker's build cache is
     not pruned, as it is the owner's for every project. *Alternative:* a
     cause of its own for a folder that is too large, and a clean-up when
-    the action ends, which needs the server to tell the helper.
+    the action ends, which needs the server to tell the helper (not
+    chosen).
 
 <!-- markdownlint-disable-next-line MD029 -->
 47. **What a restore does to the bearer tokens in the dump.** A dump holds
@@ -3011,7 +3014,8 @@ skeleton's pull request description, as rule AR-004 asks.
     cannot know which were ended after it: a restore brought back the token
     of an agent removed since (tracker O20) and a source build's owner
     session signed out since, and the app then started every agent that
-    had been running (O23). Chosen, as the reversible answer: `bin/restore`
+    had been running (O23). Answered 2026-12-04: keep as built, so
+    `bin/restore`
     ends them all in the restored database. Every owner session is deleted,
     as Sign out deletes one, so the owner signs in again; every agent's
     token is cleared, no agent is wanted running and no restart the dump
@@ -3020,15 +3024,15 @@ skeleton's pull request description, as rule AR-004 asks.
     Start; the helper's token is replaced,
     and the app issues it a new one at its start. No event is written and
     the log replays as before ([Restoring](DEPLOY.md#restoring)). The
-    alternative is to keep what the dump holds and have the maintainer end
-    the revoked ones by hand, as DEPLOY.md said before; no narrower rule is
+    alternative, not chosen, was to keep what the dump holds and have the
+    maintainer end the revoked ones by hand, as DEPLOY.md said before; no
+    narrower rule is
     safe, because nothing in the dump tells which tokens were revoked later.
 
 <!-- markdownlint-disable-next-line MD029 -->
 49. **How long a Hosted apps deploy may take, and how soon a stopped one
-    ends.** The PRD sets no limit. Chosen in
-    [#224](https://github.com/yuric/leverage/pull/224), the smallest
-    reversible option: no deploy step up to the switch begins 15 minutes
+    ends.** The PRD sets no limit. Answered 2026-12-04: keep as built in
+    [#224](https://github.com/yuric/leverage/pull/224): no deploy step up to the switch begins 15 minutes
     after the deploy started, the helper follows a deploy or a removal for
     17 minutes, and a deploy whose step began 16 minutes ago is failed on
     its owner's read. When nobody calls, the hourly figures run is the
@@ -3040,8 +3044,8 @@ skeleton's pull request description, as rule AR-004 asks.
     a redeploy replaced, with its image and files, until the next
     redeploy, so a Waive after the Mac refused a receipt can put it back;
     a Waive that cannot put an earlier version back leaves the app live.
-    The owner can choose other limits, or a schedule of its own for the
-    sweep.
+    Other limits, or a schedule of its own for the sweep, were not
+    chosen.
 
 <!-- markdownlint-disable-next-line MD029 -->
 50. **What the Subscription page says in a build with no subscription
@@ -3299,7 +3303,7 @@ run is also listed here until the owner has read it.
 | Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). The Terms and Privacy pages name CRMountains LLC and `info@ageoflever.com`; the owner approved the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) text on 2026-12-03 (UTC), effective 2 December 2026. Confirm the address is monitored. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
-| [A failed mention reply ends at once (#203)](https://github.com/yuric/leverage/pull/203) | Held unmerged for [question 45](#questions-for-the-owner): whether the seat may end a failed reply attempt at once. Merging it is one-way for any database that then writes a `failed` ending. |
+| [A failed mention reply ends at once (#203)](https://github.com/yuric/leverage/pull/203) | Merged; [question 45](#questions-for-the-owner) was answered yes on 2026-12-04. Merging it is one-way for any database that then writes a `failed` ending. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
