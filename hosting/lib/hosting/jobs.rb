@@ -205,7 +205,9 @@ module Hosting
     # (Store#reconcile_web_places). Returns whether the count is
     # initialized afterwards with every mark mended: a mend skipped
     # because its app kept meeting another transaction fails the
-    # invocation too, so the provisioning step's check cannot pass while
+    # invocation too, and so does a pass that raised (a failed scan, an
+    # initialization or a repair that did not finish), whatever the count
+    # already said, so the provisioning step's check cannot pass while
     # one is left.
     def reconcile_web_places
       changes = @store.reconcile_web_places(@deps.now)
@@ -216,11 +218,7 @@ module Hosting
       false
     rescue StandardError => e
       @deps.log.call({ "event" => "web_places_reconcile_failed", "error" => e.class.name })
-      begin
-        @store.web_places_initialized?
-      rescue StandardError
-        false
-      end
+      false
     end
 
     # The edge's copy of the name table, mended hourly (EdgeSites).

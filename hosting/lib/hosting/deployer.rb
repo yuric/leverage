@@ -376,28 +376,42 @@ module Hosting
     # Makes the app's database or function (the block), recording who
     # makes it (Store#begin_resource) before the first operation and the
     # grant as its owner once it was made (Store#confirm_resource), unless
-    # the app as last read has an owner of it already: a deploy that only
-    # reuses it records nothing. An attempt another deploy left behind is
-    # reconciled first: when the resource is there (exists), this deploy's
-    # grant adopts it; otherwise the attempt goes. So a Waive of a grant
-    # whose attempt failed never takes what a later grant made, and one of
-    # the grant that owns it takes it (Remover).
+    # the app has a confirmed owner of it already (Store.owner): a deploy
+    # that only reuses it records nothing. A claim another deploy left
+    # behind (an attempt, or a grant the base release recorded before it
+    # made anything, Store.claim) is reconciled first, only while this
+    # deploy's grant is still the app's newest and the claim's own worker
+    # has ended: when the resource is there (exists), this deploy's grant
+    # adopts it; otherwise the claim goes. So a Waive of a grant whose
+    # attempt failed never takes what a later grant made, a superseded
+    # deploy never takes what a newer one is making, and a Waive of the
+    # grant that owns it takes it (Remover). A deploy that cannot record
+    # its own attempt or an owner, or whose confirmation is refused,
+    # fails: it never makes or uses the resource with its ownership
+    # unresolved.
     def own_resource!(resource, exists)
-      return yield if @app && @app[Store::RESOURCE_GRANTS.fetch(resource)]
-      token = "#{@deploy["grant_id"]}/#{@deps.random.bytes(8).unpack1("H*")}"
+      return yield if @app && Store.owner(@app, resource)
+      grant_id = @deploy["grant_id"]
+      token = "#{grant_id}/#{@deps.random.bytes(8).unpack1("H*")}"
       mine = false
+      owned = false
       RESOURCE_TRIES.times do
         app = @store.app(app_id)
-        break if app.nil? || app[Store::RESOURCE_GRANTS.fetch(resource)]
-        attempt = app[Store::RESOURCE_ATTEMPTS.fetch(resource)]
+        break if app.nil?
+        if Store.owner(app, resource)
+          owned = true
+          break
+        end
+        claim, legacy = Store.claim(app, resource)
         begin
-          if attempt.nil?
-            @store.begin_resource(app_id, resource, token)
+          if claim.nil?
+            @store.begin_resource(app_id, resource, token, grant_id)
             mine = true
           elsif exists.call
-            @store.adopt_resource(app_id, resource, attempt, @deploy["grant_id"])
+            @store.adopt_resource(app_id, resource, claim, grant_id, legacy: legacy)
+            owned = true
           else
-            @store.clear_attempt(app_id, resource, attempt)
+            @store.clear_claim(app_id, resource, claim, grant_id, legacy: legacy)
             next
           end
           break
@@ -406,12 +420,17 @@ module Hosting
         end
       end
       reserved_by_drop!(resource)
+      unowned!(resource, "another deploy is making the app's #{resource}") unless mine || owned
       result = yield
       confirm!(resource, token) if mine
       result
     end
 
     RESOURCE_TRIES = 4
+
+    def unowned!(resource, message)
+      raise DeployFailure.new(STEP_FAILURES.fetch(resource.to_s), "#{message}; deploy again")
+    end
 
     # A deploy whose record of its making could not be written because a
     # Waive is dropping the database its grant made (Store#begin_database_drop)
@@ -423,11 +442,12 @@ module Hosting
       raise DeployFailure.new("database_failed", "a Waive is removing the app's database; deploy again")
     end
 
-    # Another deploy that reconciled the attempt meanwhile owns it.
+    # A refusal means another deploy reconciled the attempt meanwhile:
+    # what this one made is not its own, and it goes no further.
     def confirm!(resource, token)
       @store.confirm_resource(app_id, resource, token)
     rescue ConditionFailed
-      nil
+      unowned!(resource, "another deploy took over the making of the app's #{resource}")
     end
 
     # The account's teardown or the app's removal has begun.
@@ -754,21 +774,44 @@ module Hosting
     # route from the version, in one transaction, only while the app is
     # still live on this deploy (Store#withdraw_route! with mark): from
     # that write on, the wrong image no longer serves, whatever the restore
-    # that follows meets. When the app moved on, or the transaction failed,
-    # the mismatch is recorded alone, and the repair withdraws.
+    # that follows meets. A transaction that is refused or meets another
+    # is read again and tried again while the app is still live on this
+    # deploy, WITHDRAW_TRIES times in all. When the app moved on, or every
+    # try failed, the mismatch is recorded alone, with the repair pending:
+    # the repair withdraws (with as many tries), and failing that, the
+    # next delivery or the hourly sweep does (Jobs#image_check_due?).
     def record_and_withdraw!
       mark = { WRONG_IMAGE => true, REPAIR => "pending" }
-      app = @store.app(app_id)
-      if app && app["state"] == "live" && app["live_deploy_id"] == @deploy["deploy_id"]
+      WITHDRAW_TRIES.times do
+        app = @store.app(app_id)
+        break unless app && live_on_this_deploy?(app)
         begin
           @store.withdraw_route!(app, @deploy, mark: mark)
           @deploy = @deploy.merge(mark)
           return
         rescue ConditionFailed, Busy
-          nil
+          next
         end
       end
       @deploy = @store.update_deploy(@deploy["deploy_id"], set: mark)
+    end
+
+    WITHDRAW_TRIES = 3
+
+    # The route withdrawn from this deploy's version while the app is
+    # still live on it, WITHDRAW_TRIES times at most. Returns the app as
+    # last read.
+    def withdraw_while_live!(app)
+      WITHDRAW_TRIES.times do
+        return app unless live_on_this_deploy?(app)
+        begin
+          @store.withdraw_route!(app, @deploy)
+        rescue ConditionFailed, Busy
+          nil
+        end
+        app = @store.app(app_id)
+      end
+      app
     end
 
     def log_wrong_image(outcome)
@@ -777,8 +820,9 @@ module Hosting
     end
 
     # The route is made safe first: while the app is still live on this
-    # deploy, it is withdrawn (Store#withdraw_route!; record_and_withdraw!
-    # has usually done it already). Once neither the app nor its route
+    # deploy, it is withdrawn, tried again on a conflict as
+    # record_and_withdraw! does (withdraw_while_live!; that has usually
+    # done it already). Once neither the app nor its route
     # names this version, the version is deleted, so a router that still
     # holds the old route finds it gone and reads the route again
     # (Router#call). Then, while the app is still reserved from that
@@ -786,20 +830,14 @@ module Hosting
     # (Store#restore! with withdrawn), when Deployer.restorable_previous
     # allows it. An app a later deploy switched, or one being removed, is
     # not this deploy's to change ("changed"). Returns the outcome;
-    # "pending" when the repair failed (a withdrawal or a restore that met
-    # another transaction), which is logged and tried again by the next
-    # delivery or the hourly sweep. A pending restore leaves the route
-    # withdrawn, never on this version.
+    # "pending" when the repair failed (a withdrawal that kept meeting
+    # other transactions, a deletion of the version that failed, or a
+    # restore that met another transaction): the deploy keeps its repair
+    # pending, and the next delivery or the hourly sweep tries it again
+    # (Jobs#image_check_due?). A pending restore or deletion leaves the
+    # route withdrawn, never on this version.
     def repair_wrong_image!
-      app = @store.app(app_id)
-      if live_on_this_deploy?(app)
-        begin
-          @store.withdraw_route!(app, @deploy)
-        rescue ConditionFailed
-          nil
-        end
-        app = @store.app(app_id)
-      end
+      app = withdraw_while_live!(@store.app(app_id))
       raise Busy, "the app is still live on the version" if live_on_this_deploy?(app)
       delete_rejected_version!(app)
       outcome = restore_after_withdrawal!(app)

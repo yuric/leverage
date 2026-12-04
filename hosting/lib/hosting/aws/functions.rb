@@ -20,6 +20,12 @@ module Hosting
         nil
       end
 
+      # The function's revision (RevisionId), which Lambda moves on with
+      # every change of its code or configuration (Generation).
+      def revision(name)
+        @client.get_function_configuration(function_name: name).revision_id
+      end
+
       # Creates the function or updates its code and configuration, always
       # with the whole VpcConfig (the organization policy refuses a change
       # without it, HA-25), waits until it is updated, and publishes a

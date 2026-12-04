@@ -6,7 +6,7 @@ require_relative "../handlers"
 class HandlersTest < Minitest::Test
   ENVIRONMENT = { "CLUSTER_ARN" => "arn:aws:rds:us-east-1:123456789012:cluster:made-up",
                   "CLUSTER_SECRET_ARN" => "arn:aws:secretsmanager:us-east-1:123456789012:secret:made-up",
-                  "APPS_ACCOUNT_ID" => "123456789012" }.freeze
+                  "APPS_ACCOUNT_ID" => "123456789012", "CONTROL_FUNCTION_NAME" => "leverage-hosting-control" }.freeze
 
   def setup
     @saved = ENVIRONMENT.keys.to_h { |name| [name, ENV.fetch(name, nil)] }
@@ -51,5 +51,16 @@ class HandlersTest < Minitest::Test
     refute_same client, database.client_for_timeout.call(2, 7)
     first = database.instance_variable_get(:@client)
     assert_equal [60, 3], [first.config.http_read_timeout, first.config.retry_limit]
+  end
+
+  # Review of #291, finding 6: admission and the recount of the web app
+  # places follow the control function's revision, which every update of
+  # the stack moves on (a rollback, and a deploy of an earlier artifact,
+  # included), read through the functions' adapter each time.
+  def test_the_web_app_places_follow_the_control_functions_revision
+    store = Hosting::Handlers.deps.store
+    assert_kind_of Hosting::Generation, store.build
+    assert_equal "leverage-hosting-control", store.build.function_name
+    assert_same Hosting::Handlers.deps.functions, store.build.functions
   end
 end
