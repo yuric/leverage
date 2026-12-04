@@ -208,10 +208,8 @@ final class UnfinishedTokenAdds {
             if now() - add.tokenSentBy >= LocalHelperMessage.pastedTokenLifetime {
                 settled = await readRecord(add, api: api)
             } else if isCurrent() {
-                // Bound to the session for each of the transport's attempts.
-                settled = await HTTPTransport.$mayStillSend.withValue({ await isCurrent() }) {
-                    await sendAgain(add, api: api)
-                }
+                // Each of the transport's attempts is bound to the session's gate.
+                settled = await sendAgain(add, api: api)
             } else {
                 // The session ended: nothing is sent, and the Add stays unsettled.
                 settled = .unknown

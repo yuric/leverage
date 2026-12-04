@@ -701,9 +701,10 @@ units that do not run on the owner's Mac.
   `AppLogFile` (the app's own `logs/app.log`). `ServerFiles` also makes
   the backups folder.
 - **Owns:** the server folder, the backups folder, the inbox cursor file,
-  the setup choice file, `subscription-accounts.json` with the set-aside
-  `subscription-v1.json`, `logs/app.log` and the owner's session in the
-  Keychain.
+  the setup choice file, `subscription-accounts-v3.json`, its copy
+  `subscription-accounts-v3-unreadable-entry.json`, the set-aside
+  `subscription-v1.json` and `subscription-accounts-v2-original.json`,
+  `logs/app.log` and the owner's session in the Keychain.
 - **Depends on:** LeverageKit and Foundation.
 - **Code:** `mac/Sources/LeverageAppServices/`; tests in
   `mac/Tests/LeverageAppServicesTests/`.
@@ -888,7 +889,7 @@ the first change that needs one chooses it and adds it here.
 | Errors | `ApplicationController` answers every error with the contract's transport error body, `{"error":{"code","message"}}`, with codes defined in the interface schema, including `423 workspace_locked` for a valid bearer that cannot currently access its hosted workspace. Errors raised before a controller runs go through `ApplicationController.exceptions_app`, and `BodySizeLimit` and `JsonBodiesOnly` (`api/lib/middleware/`) answer a body over 4 MiB and a body not sent as JSON `400 malformed` in the same shape. A 5xx answer hides the message, which is logged. A refusal from a command answers `409` with the outcome body. | `LeverageClientError` in LeverageKit for what the clients raise (a transport error with its code, a refusal, an unexpected status or body); a network failure passes through as the `URLError` that `URLSession` threw. The account host answers `{"error"}` instead, so its clients raise their own: `HostedSessionError` for sign-in and `SubscriptionServiceError` for the subscription service. |
 | Logging | `Rails.logger`; in production to standard output, tagged with the request ID. Each command adds one line, `leverage.command`, with the command, the caller, the key, the outcome, the refusal code, four timings (the lock wait, the event and step writes, the whole transition and the time in `Transitions::Gate`) and the rule a `blocked_by_rule` refusal names (`Leverage::CommandLog`); never a header, a body or a rule's reason. A logged parameter keeps its key, and its value only when the value is an id, a number or true or false: every other text, task text and a rule's words among it, is `[FILTERED]`, and so is anything shaped like a token. | `Log` in LeverageKit: one line per message to standard error, `<UTC time> <component> <level>: <message>`, after `Redaction` removes tokens (keeping their prefix), bearer values and email addresses. The app sends the helper's output to `<support folder>/logs/helper.log`, and the helper each run's to `logs/seat-<id>.log`; the app's server and helper supervisors also keep their lines in `logs/app.log`; each is replaced once it passes 5 MB. |
 | Configuration | Environment variables, set from `.env` through `compose.yaml` and read under `api/config/`; the backup's are `BACKUP_DIR`, `BACKUP_KEEP` and `BACKUP_EVERY_HOURS`, and the host folder is `LEVERAGE_BACKUP_DIR`. | The process environment, every name in `EnvironmentKeys` in LeverageKit (`LEVERAGE_API_URL` and the rest, among them the run's `LEVERAGE_CREDENTIAL_ID`, `LEVERAGE_CONTINUE_TASK_ID` and `LEVERAGE_CONTINUE_REVIEW_ID`, the app's `LEVERAGE_NOTIFICATIONS`, and `LEVERAGE_EVAL` and `LEVERAGE_EVAL_REAL`, read only by `LeverageRunner eval` and `scripts/eval_rule.sh`; [DEPLOY.md](DEPLOY.md) lists them). The helper also reads `LEVERAGE_TOKEN_STORE`, `LEVERAGE_PROVIDER_API_BASE` and `LEVERAGE_READ_TIMEOUT_SECONDS`; a development helper hands the loopback override it accepted to the runner, and a bundled program refuses one. The bundle's image tag is the `Info.plist` key `LeverageAPIImageTag`. |
-| Persistence | Active Record on PostgreSQL; the record of each backup is the `backup_runs` table. | `KeychainSessionStore` keeps the owner's session. API calls keep nothing on disk: `HTTPTransport.uncachedSession` has no URL cache and no cookies. The bundled helper uses `KeychainTokenVault` for one item per verified API token. Development and smoke helpers use the memory vault. External MCP client settings may contain a self-connected seat's token. The app keeps the appearance choice in macOS preferences through SwiftUI's `@AppStorage` (key `appAppearance`); nothing else is kept there. The subscription's state is a file in the support folder, `subscription-accounts.json`, kept by `SubscriptionStore` in LeverageAppServices, as the inbox cursor and the setup choice are kept by their stores. The runner keeps its marks of paid recommendation attempts under `solution-attempts` in the support folder (`SolutionsJob`), and each mention cost report, from the moment the run's usage is known until the API has answered it for good, in a file of its own under `mention-costs/<seat id>` (`LateMentionCosts`, FR-129; the helper gives the runner `LEVERAGE_SEAT_ID`): ids, key and usage, no secret. Export Workspace (FR-085) writes only through `WorkspaceExportWriter`, into a new folder the owner picks, readable by the owner alone. [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) |
+| Persistence | Active Record on PostgreSQL; the record of each backup is the `backup_runs` table. | `KeychainSessionStore` keeps the owner's session. API calls keep nothing on disk: `HTTPTransport.uncachedSession` has no URL cache and no cookies. The bundled helper uses `KeychainTokenVault` for one item per verified API token. Development and smoke helpers use the memory vault. External MCP client settings may contain a self-connected seat's token. The app keeps the appearance choice in macOS preferences through SwiftUI's `@AppStorage` (key `appAppearance`); nothing else is kept there. The subscription's state is a file in the support folder, `subscription-accounts-v3.json`, kept by `SubscriptionStore` in LeverageAppServices, as the inbox cursor and the setup choice are kept by their stores. The runner keeps its marks of paid recommendation attempts under `solution-attempts` in the support folder (`SolutionsJob`), and each mention cost report, from the moment the run's usage is known until the API has answered it for good, in a file of its own under `mention-costs/<seat id>` (`LateMentionCosts`, FR-129; the helper gives the runner `LEVERAGE_SEAT_ID`): ids, key and usage, no secret. Export Workspace (FR-085) writes only through `WorkspaceExportWriter`, into a new folder the owner picks, readable by the owner alone. [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md) |
 | Notifications | None. | `Notifying` in LeverageKit's `AppRuntime`; the real one is `UserNotifier` in LeverageAppServices, on the platform's `UserNotifications`, made only by `UserNotifier.make(bundleURL:environment:)` and only for a `.app` bundle with `LEVERAGE_NOTIFICATIONS` not `off`; everywhere else, tests included, the form that posts nothing. `InboxWatcher` in LeverageApp is its caller for the server's items, and `SubscriptionModel` for the Subscription item the app opens itself. |
 | Backups | `Leverage::Backup` (`api/lib/leverage/backup.rb`), run by `api/bin/backup` in the `backup` service and by `api/bin/restore` ([ADR 0010](adr/0010-daily-backup-and-restore.md)). | None: the app only makes the folder (`ServerFiles`). |
 | How a run ends for a reason | `report_limit` and `report_signed_out` (`report_job_limit` and `report_job_signed_out` for a job's run) through the transition function; `Leverage::Handoff` decides what follows. | The harness translation's detection in LeverageRunner for a tool run, LeverageKit's `HTTPOutcomes` for a failed provider request, and `SignInStatus` in LeverageKit, asked by the runner's `Interruption`; exit code 5 with one `RunEndReport` line on standard output; the helper's `InterruptionReporter` sends the report ([ADR 0008](adr/0008-how-a-run-moves-to-another-account.md)). |
@@ -1025,20 +1026,23 @@ and `USER` for Claude.
   (`app.log`, `helper.log` and one `seat-<id>.log` per run), `backups/` (the daily
   dumps, folder 0700), `inbox-cursor` (mode 0600: one number, the `seq` of
   the last Needs you item the app announced, so that each is announced
-  once across restarts), `subscription-accounts.json` (mode 0600: the
+  once across restarts), `subscription-accounts-v3.json` (mode 0600: the
   subscription's state and payment method summary as the Mac last learned
   them, outside the event log, FR-016, FR-023, kept per hosted account id
-  and shown only to that signed-in account; saving a failed payment
-  keeps the notes already kept on it for that account),
-  `subscription-v1.json` (an earlier build's `subscription.json`, set
-  aside unchanged and never deleted; it names no account, so nothing of
-  it, its notes on a failed payment included, is shown to any account,
-  and the subscription service supplies the state again),
-  `revoked-leases/` (one empty file per local lease whose sign-out has
-  begun, named by the SHA-256 of its token, so it holds no secret; a
-  lease with one, or whose marker cannot be looked for, is never reopened
-  offline, and the file goes when the device API acknowledges the
-  sign-out or a new sign-in replaces the lease) and `app.lock`. A
+  and shown only to that signed-in account; saving a failed payment keeps
+  the notes already kept on it for that account),
+  `subscription-accounts-v2-original.json` (the version 2
+  `subscription-accounts.json` that source builds between the releases
+  wrote and no released build did, moved aside unchanged at the public
+  app's start; nothing of it is read, shown or taken in, and nothing is
+  written to `subscription-accounts.json` again), `subscription-v1.json` (an
+  earlier build's `subscription.json`, set aside unchanged at the public
+  app's start and never deleted; it names no account, so nothing of it is
+  shown to any account, and the subscription service supplies the state
+  again; a failed payment it holds was announced by that build, and is
+  not announced again),
+  `revoked-leases/` (the record of revocations, see
+  [Hosted workspace access](#hosted-workspace-access)) and `app.lock`. A
   provider's own sign-in lives in
   that folder or, for a provider with one sign-in for the Mac, where the
   tool keeps it. The bundled helper keeps API tokens in the Keychain as
@@ -1080,13 +1084,152 @@ expiry. Both sides initialize legacy budgets when they first read the
 earlier lease. The [offline access requirement](PRD.md#hosted-workspace-access)
 defines how those budgets are spent and renewed.
 
-A hosted session whose account is not the one the lease was granted to
-opens nothing: `HostedAccountAccess.restore` answers `wrongOwner`, with no
-offline fallback, clears and revokes that hosted session, and leaves the
-lease to its own account. A sign-out is recorded both by a marker in
-`revoked-leases/` and by the Keychain's mark on the lease; when neither
-can be written, `beginRevocation` and the app's Sign out report it, and
-the process reopens no lease offline until a new sign-in replaces it.
+Three invariants keep a sign-out and an account's workspace to
+themselves, each enforced in one place. A fourth keeps the subscription
+file to its accounts, and follows them:
+
+- **The lease names its hosted session.** The lease keeps the SHA-256 of
+  the hosted session it was validated with (`hostedSession`), so a
+  hosted session of another account is told from the Mac's own data,
+  with no network. `HostedAccountAccess.usableLease` is the one check
+  before an offline reopen and before a renewal. A lease an earlier build
+  stored names none, and nothing that build stored links the two: the
+  hosted session is a random string, and the lease names only its
+  account. Such a lease is kept and never used offline; the first online
+  validation says whose the session is and binds the lease it grants, so
+  an upgrade needs the internet once (FR-053's residual case). Online, a hosted
+  session of another account answers `wrongOwner`, with no offline
+  fallback, and is cleared and revoked.
+- **One record of revocations.** `revoked-leases/` (`RevocationRecord`)
+  holds one empty file per local lease whose revocation has begun, named
+  by the SHA-256 of its token, `pending` when no lease could be named,
+  and `session-<SHA-256>` (or `session-unknown`) for a hosted session
+  signed out here, so it holds no secret. A hosted account the account
+  service confirmed as deleted has `account-<SHA-256 of its id>`, which
+  names every lease of that account, whichever sign-in granted it, and
+  no other account's; it is never removed. Only these names are the
+  record; any other file there is ignored. A revocation is recorded
+  exactly when one of its files is written, and whatever begins one
+  writes the record first, from what the process holds in memory, before
+  it asks the Keychain anything: an expiry as soon as it is observed, a
+  sign-out before the hosted session is read. Sign out writes
+  `session-unknown` before it reads the Keychain, since the hosted
+  session stored may be another than the one the workspace was opened
+  with, and removes it once the stored one is named or there is none.
+  Each Sign out asks the account service to revoke the hosted session it
+  read itself, and only that answer settles it: a hosted session an
+  earlier Sign out of the same process read is revoked again when it can
+  be, and its answer, however late, settles nothing of the next. A process that ends while
+  the Keychain is still answering leaves the revocation recorded.
+  `HostedAccountAccess.revocation(for:)` answers absent, present or
+  unreadable: every restore, offline or online, asks it first and opens
+  and renews nothing while it is not absent. A record that cannot be read
+  blocks and revokes nothing; the listing is read again by the next
+  restore, so the offline time left is there once it can be read. A
+  cleanup revokes the stored lease only when a file that was read, or the
+  Keychain's mark, names it, and removes only the files of what the
+  device API acknowledged; `pending` only when its own listing read it
+  and no revocation began meanwhile. A new grant empties the record except the files of
+  revocations still waiting and of deleted accounts, and a grant
+  answered for a deleted account is refused and its device session
+  revoked. The Keychain's mark on the lease is still
+  written for earlier builds but is not a record. Sign out settles two
+  halves apart: the lease (recorded, or acknowledged by the device API)
+  and the hosted session (forgotten by the Keychain, or revoked by the
+  account service). The hosted session's file keeps this build from
+  using a hosted session the Keychain kept, but does not settle that
+  half, since a build before the record reads the Keychain alone: while
+  it is unsettled the Sign in screen says the sign-out was not saved, at
+  later launches too, and each launch forgets and revokes it again.
+  While either half is unsettled the process reopens nothing until a new
+  sign-in.
+- **One gate for the session's sends.** `AppModel` opens a `SessionGate`
+  for each signed-in session and binds the session's clients to it: the
+  owner's (`OwnerAPI.sending(while:)`), the subscription service's and
+  the hosting service's (`sending(while:)` on each). Each starts its URL
+  task through `GatedSend`, inside the gate's lock, so no request starts
+  once the gate is closed, whichever bearer it read before. Every way
+  the session ends closes the gate first, before the record, the
+  Keychain or the network is asked anything: `AppModel.signOut` and
+  `AppModel.endHostedSession` (a 401 of the device API or of the
+  subscription service, a locked workspace, a failed check of the hosted
+  account) close it themselves, and `HostedAccountAccess` runs the
+  app's closing of it at its one entry, `ending()`, which a revocation
+  begun for any reason, a sign-out, an expiry seen, a hosted session of
+  another account and a deleted account all pass first. A reply ends or
+  clears only the state it was asked in: `HostedAccountAccess` checks
+  its generation after a validation or an exchange, the opening
+  (`OpenHostedSession.Opening`) after an account deletion's refusal, and the count
+  of sign-outs after a revocation of a hosted session, and `AppModel`
+  checks the session's generation in every handler. Account deletion's
+  request starts under the gate. A deletion's refusal (its 401) is of
+  the hosted session it was sent with, so it ends only its own opening.
+  A deletion's confirmation is of the account: `revokeDeleted` takes
+  the account id the opening captured and, record first, revokes every
+  lease, hosted session and device session of that account that is
+  open, in use or stored, also ones of a sign-in made while the
+  deletion was on its way, and nothing of another account; `AppModel`
+  ends a session opened since for the same account. The device
+  sign-out, the hosted session's validation, exchange and revocation,
+  and the helper's calls with the hosted session it was given at start
+  are not bound to the gate; the helper is stopped when the session has
+  ended.
+- **The open workspace's hosted session is the only one sent for it.**
+  `HostedAccountAccess.openSession` (`OpenHostedSession`) hands out the
+  stored hosted session only while the workspace is open and only when
+  its SHA-256 is the one the open lease names; otherwise it throws, and
+  nothing is sent. The subscription service's client, the hosting
+  service's client, the helper's hand-off at its start and account
+  deletion take the hosted session from it and never from the Keychain
+  store, so a hosted session stored since the workspace opened, of
+  whichever account, is not combined with what the open screens hold.
+  `HostedAccountAccess` alone reads the store itself, to restore, where
+  the account service says whose the session is before anything is
+  renewed or opened, and to sign out, where it revokes and forgets what
+  is stored.
+- **The subscription file never shows or promotes data of unknown
+  provenance.** `SubscriptionStore` keeps version 3 per hosted account
+  and moves the files of earlier builds aside at once, unchanged. The
+  version 2 file, which no released build wrote, is never read. The
+  released builds' `subscription.json` names no account, so nothing of
+  it is shown. One function says
+  whether two failed payments are the same,
+  `SubscriptionPaymentDue.isSamePayment`. The service names the invoice
+  (`invoice_id`), and when both payments carry one the ids alone
+  answer. A payment kept before the service named it carries none: then
+  it is the plan, the amount and the currency (US dollars where an
+  earlier build kept none), with dates that are equal or that the
+  service's move of one invoice's first failure explains. Notes follow
+  that payment alone, and a failed payment is announced once: `keep`
+  answers what the history holds of it (`PaymentNews`), from the
+  account's entry in version 3 and the released builds' set-aside
+  files. While one of those files cannot be listed, read or decoded, the
+  answer is unknown, never new: the question is kept in the file, and
+  the first save that can read them answers it, a note's included;
+  `SubscriptionModel` announces only an answer of new, in the flow of
+  the save that gave it. It reads the snapshot and its question in one
+  read of the store (`held`), and shows the service's answers in the
+  order they were asked for: a read answered after a later request's
+  answer was shown is dropped, and a plan change or a cancel, which
+  takes its place when it is sent, is followed by a new read when it
+  overlapped any other request, one still unanswered when it was sent
+  or one sent before its answer came. No write drops a note
+  (`SubscriptionKept.keeping(_:over:earlier:)`, which the store calls
+  for every save): notes stay with their failed payment in the
+  snapshot, or move with it to the account's `earlier` list and come
+  back when that payment is kept again, and a payment that list holds
+  is not announced again; a payment whose announcement was undecided
+  takes its question to the list and brings it back. No write replaces
+  what it could not read: the store reads the file as a tree of JSON
+  values, and one function (`Contents.take`) decodes each part of the
+  account being saved whole (its snapshot, its `earlier` list, each
+  payment of it, its `undecided` payment) or keeps it as the value it
+  was written as. A part that is there and cannot be decoded is never
+  taken for a missing one: the whole file is first copied aside
+  unchanged, the part moves as written to the account's list under
+  `unreadable`, which every later write carries, and its readable notes
+  go to the next failed payment kept for the account. A key of the file
+  the build does not know is written back.
 
 Earlier-password proofs run under the workspace lock. Retry timestamps
 use the PostgreSQL clock. The persisted account rows track individual
@@ -1097,8 +1240,9 @@ account ID tracks the wait shared by overflow accounts.
 
 `HostedSubscriptionClient` in LeverageKit is the app's client of the
 subscription service at the account host ([ADR 0023](adr/0023-the-subscription-service.md)).
-It reads the native session's bearer from the same Keychain store as
-`HostedAccountAccess` for each call and follows no redirect. It reads the
+It takes the native session's bearer for each call from
+`HostedAccountAccess.openSession`, which hands it out only for the open
+workspace's lease, and follows no redirect. It reads the
 subscription and its receipts, opens and expires Checkout, changes the plan,
 cancels the subscription and opens Stripe's customer portal; the app opens
 the pages it answers with, receipts' included, in the default browser and

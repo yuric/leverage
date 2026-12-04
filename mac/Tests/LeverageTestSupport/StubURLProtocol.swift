@@ -15,6 +15,16 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         public var headers: [String: String]
         /// When set, the request fails with this error instead of answering.
         public var failure: URLError.Code?
+        /// When set, the answer is delivered once this is signalled, as a
+        /// reply that arrives late; other requests are answered meanwhile.
+        public var held: DispatchSemaphore?
+
+        /// This answer, delivered once `signal` is signalled.
+        public func held(until signal: DispatchSemaphore) -> Answer {
+            var answer = self
+            answer.held = signal
+            return answer
+        }
 
         public init(status: Int, body: Data, headers: [String: String] = [:]) {
             self.status = status
@@ -150,6 +160,21 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
 
     override public func startLoading() {
         let answer = Self.answer(to: request)
+        guard let held = answer?.held else { return deliver(answer) }
+        // Off the loading thread, so that it answers the next request.
+        // FoundationNetworking's URLProtocol is not Sendable to the compiler.
+        let loading = Loading(stub: self)
+        DispatchQueue.global().async {
+            _ = held.wait(timeout: .now() + 30)
+            loading.stub.deliver(answer)
+        }
+    }
+
+    private struct Loading: @unchecked Sendable {
+        let stub: StubURLProtocol
+    }
+
+    private func deliver(_ answer: Answer?) {
         guard let answer, let url = request.url else {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return

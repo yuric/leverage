@@ -56,17 +56,9 @@ public struct HTTPTransport: Sendable {
         return configuration
     }
 
-    /// Whether a command may still be sent, asked right before each of its
-    /// attempts, the first included, so that a caller can bind the command
-    /// to something that can end while it waits between attempts, such as
-    /// the owner's session. Set for a call with `$mayStillSend.withValue`;
-    /// nil, the default, sends every attempt. Refused before the first
-    /// attempt, the command throws `SendNotAllowed` and sent nothing;
-    /// refused later, it throws the failure of the attempt before, as when
-    /// its attempts run out.
-    @TaskLocal public static var mayStillSend: (@Sendable () async -> Bool)?
-
-    /// A command `mayStillSend` refused before its first attempt: nothing was sent.
+    /// A request the transport's `SessionGate` refused to start: that
+    /// attempt sent nothing. A command refused after an earlier attempt
+    /// throws that attempt's failure instead, as when its attempts run out.
     public struct SendNotAllowed: Error, Equatable, Sendable {
         public init() {}
     }
@@ -76,32 +68,45 @@ public struct HTTPTransport: Sendable {
     public let retry: RetryPolicy
     let session: URLSession
     private let workspaceLockRetry: RetryPolicy
+    /// The session this transport sends for, when it is bound to one: every
+    /// attempt of every request starts only while it is open.
+    public let gate: SessionGate?
 
     public init(
         baseURL: URL, token: String? = nil, session: URLSession = HTTPTransport.uncachedSession,
-        retry: RetryPolicy = .standard, workspaceLockRetry: RetryPolicy = .none
+        retry: RetryPolicy = .standard, workspaceLockRetry: RetryPolicy = .none, gate: SessionGate? = nil
     ) {
         self.baseURL = baseURL
         self.token = token
         self.session = session
         self.retry = retry
         self.workspaceLockRetry = workspaceLockRetry
+        self.gate = gate
     }
 
     /// The same transport with another bearer token, as after sign-in.
     public func withToken(_ token: String?) -> HTTPTransport {
         HTTPTransport(baseURL: baseURL, token: token, session: session, retry: retry,
-                      workspaceLockRetry: workspaceLockRetry)
+                      workspaceLockRetry: workspaceLockRetry, gate: gate)
+    }
+
+    /// The same transport bound to `gate`: once it is closed, no attempt
+    /// of any request starts, retries included (`SendNotAllowed`).
+    public func sending(while gate: SessionGate) -> HTTPTransport {
+        HTTPTransport(baseURL: baseURL, token: token, session: session, retry: retry,
+                      workspaceLockRetry: workspaceLockRetry, gate: gate)
     }
 
     /// A caller that retains its key between user requests can retry on the
     /// next request instead of blocking tool discovery or the first read.
     public func retryingTransientRequests(_ policy: RetryPolicy) -> HTTPTransport {
-        HTTPTransport(baseURL: baseURL, token: token, session: session, retry: policy, workspaceLockRetry: workspaceLockRetry)
+        HTTPTransport(baseURL: baseURL, token: token, session: session, retry: policy,
+                      workspaceLockRetry: workspaceLockRetry, gate: gate)
     }
 
     func retryingWorkspaceLocks(_ policy: RetryPolicy) -> HTTPTransport {
-        HTTPTransport(baseURL: baseURL, token: token, session: session, retry: retry, workspaceLockRetry: policy)
+        HTTPTransport(baseURL: baseURL, token: token, session: session, retry: retry,
+                      workspaceLockRetry: policy, gate: gate)
     }
 
     /// A `GET`. 200 decodes into `Answer`; 409 throws its `Refusal` as
@@ -149,9 +154,6 @@ public struct HTTPTransport: Sendable {
         // The failure of the attempt before, thrown if the next is refused.
         var previous: (any Error)?
         while true {
-            if let mayStillSend = Self.mayStillSend, await !mayStillSend() {
-                throw previous ?? SendNotAllowed()
-            }
             do {
                 answer = try await send(request)
                 if answer.0 != 423 || lockAttempt >= workspaceLockRetry.attempts ||
@@ -161,6 +163,9 @@ public struct HTTPTransport: Sendable {
                 previous = failure(status: answer.0, data: answer.1)
                 lockAttempt += 1
                 try await Task.sleep(for: workspaceLockRetry.pause)
+            } catch let refused as SendNotAllowed {
+                // The session ended: a later attempt answers as the one before.
+                throw previous ?? refused
             } catch let error as URLError where Self.isTransient(error) && attempt < retry.attempts {
                 try Task.checkCancellation()
                 previous = error
@@ -255,48 +260,17 @@ public struct HTTPTransport: Sendable {
         }
     }
 
+    /// Sends one attempt. With a gate, the attempt starts only while it is
+    /// open, checked in the same step that starts it (`GatedSend`).
     private func send(_ request: URLRequest) async throws -> (Int, Data) {
-        let running = RunningTask()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let task = session.dataTask(with: request) { data, response, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else if let http = response as? HTTPURLResponse {
-                        continuation.resume(returning: (http.statusCode, data ?? Data()))
-                    } else {
-                        continuation.resume(throwing: LeverageClientError.notHTTP)
-                    }
-                }
-                running.start(task)
-            }
-        } onCancel: {
-            running.cancel()
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await GatedSend.data(for: request, on: session, while: gate)
+        } catch is GatedSend.Refused {
+            throw SendNotAllowed()
         }
-    }
-}
-
-/// The data task of one send, so that cancelling the awaiting task cancels
-/// it, also when the cancel comes before the task started.
-private final class RunningTask: @unchecked Sendable {
-    private let lock = NSLock()
-    private var task: URLSessionDataTask?
-    private var cancelled = false
-
-    func start(_ task: URLSessionDataTask) {
-        let cancelNow = lock.withLock { () -> Bool in
-            self.task = task
-            return cancelled
-        }
-        task.resume()
-        if cancelNow { task.cancel() }
-    }
-
-    func cancel() {
-        let task = lock.withLock { () -> URLSessionDataTask? in
-            cancelled = true
-            return self.task
-        }
-        task?.cancel()
+        guard let http = response as? HTTPURLResponse else { throw LeverageClientError.notHTTP }
+        return (http.statusCode, data)
     }
 }

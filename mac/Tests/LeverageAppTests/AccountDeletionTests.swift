@@ -19,14 +19,14 @@ final class AccountDeletionTests {
     private let owner = FakeOwnerAPI()
 
     /// A signed-in app whose account service answers the launch check, then `deletion`.
-    private func signedIn(deletion: StubURLProtocol.Answer) async -> AppModel {
+    private func signedIn(deletion: StubURLProtocol.Answer, then later: [StubURLProtocol.Answer] = []) async -> AppModel {
         scope = UUID()
         accountStore.token.value = "synthetic-account"
         let session = StubURLProtocol.session(host: host, scope: scope, answers: [
             .init(status: 200, json: #"{"user":\#(user)}"#),
             .init(status: 201, json: #"{"grant":"\#(Self.grant)"}"#),
             deletion,
-        ])
+        ] + later)
         _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
             let key = request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""
             let outcome = ShellFixtures.sessionAnswer(key: key, command: .signIn, expiresAt: Date().addingTimeInterval(604_800))
@@ -113,6 +113,36 @@ final class AccountDeletionTests {
         #expect(accountStore.token.value == "synthetic-account")
         #expect(localStore.token.value == lease)
         #expect(!owner.calls.contains { $0.operation == .signOutOwner })
+    }
+
+    // Finding 1 of the seventh review of #301, in the app: the owner signs
+    // out while the deletion is on its way and signs in to the same
+    // account again; the confirmation ends that second session too.
+    @Test("a deletion confirmed after the owner signed in to the same account again ends that session too")
+    func confirmedAfterSigningInAgain() async throws {
+        let hold = DispatchSemaphore(value: 0)
+        let app = await signedIn(deletion: StubURLProtocol.Answer(status: 204, json: "").held(until: hold), then: [
+            .init(status: 204, json: ""),
+            .init(status: 201, json: #"{"token":"synthetic-account-again","user":\#(user)}"#),
+            .init(status: 201, json: #"{"grant":"\#(Self.grant)"}"#),
+        ])
+        let deletion = Task { try await app.deleteHostedAccount(password: ShellFixtures.madeUpPassword) }
+        #expect(await ShellFixtures.eventually { self.accountRequests.contains { $0.url?.path == "/account_deletion" } })
+
+        await app.signOut()
+        let form = try #require(app.signIn)
+        form.email = ShellFixtures.madeUpEmail
+        form.password = ShellFixtures.madeUpPassword
+        await form.submit()
+        #expect(app.phase == .ready)
+        #expect(accountStore.token.value == "synthetic-account-again")
+
+        hold.signal()
+        try await deletion.value
+        #expect(app.phase == .signIn, "the second session is the deleted account's")
+        #expect(app.signIn?.failure == .accountDeleted)
+        #expect(accountStore.token.value == nil)
+        #expect(await ShellFixtures.eventually { self.localStore.token.value == nil })
     }
 
     @Test("an ended sign-in locks the workspace as a refused check does, without saying the account is deleted")

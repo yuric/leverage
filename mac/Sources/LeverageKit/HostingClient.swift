@@ -312,6 +312,14 @@ public protocol HostingAPI: Sendable {
     func readApp(workspaceID: UUID, taskID: UUID) async throws -> HostedApp
     func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool) async throws -> HostedApp
     func removeApp(workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?) async throws -> HostedRemoval
+    /// This API with every request it starts bound to `gate`, one
+    /// signed-in session's (`SessionGate`).
+    func sending(while gate: SessionGate) -> any HostingAPI
+}
+
+extension HostingAPI {
+    /// An API that sends nothing of a session's has nothing to gate.
+    public func sending(while gate: SessionGate) -> any HostingAPI { self }
 }
 
 /// A hosting token minted from one session, until it expires. Only a
@@ -360,6 +368,13 @@ public struct HostingClient: HostingAPI {
     private let session: @Sendable () -> String?
     private let urlSession: URLSession
     private let tokens = HostingTokenCache()
+    private var gate: SessionGate?
+
+    public func sending(while gate: SessionGate) -> any HostingAPI {
+        var bound = self
+        bound.gate = gate
+        return bound
+    }
 
     public init(
         baseURL: URL, session: @escaping @Sendable () -> String?,
@@ -487,21 +502,23 @@ public struct HostingClient: HostingAPI {
         }
     }
 
-    // dataTask under a continuation, as HTTPTransport, so it builds on
-    // Linux's FoundationNetworking too. A redirect is never followed, so
-    // a bearer stays on the host it was meant for.
+    // Started through `GatedSend`, as HTTPTransport, so it builds on
+    // Linux's FoundationNetworking too and, bound to a session's gate,
+    // never starts once that session is over. A redirect is never
+    // followed, so a bearer stays on the host it was meant for.
     private func perform(_ request: URLRequest) async throws -> (Data, Int) {
-        try await withCheckedThrowingContinuation { continuation in
-            let task = urlSession.dataTask(with: request) { data, response, error in
-                guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
-                    continuation.resume(throwing: HostingError.unreachable)
-                    return
-                }
-                continuation.resume(returning: (data ?? Data(), status))
-            }
-            task.delegate = NoAccountRedirects.shared
-            task.resume()
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await GatedSend.data(
+                for: request, on: urlSession, delegate: NoAccountRedirects.shared, while: gate)
+        } catch is GatedSend.Refused {
+            throw CancellationError()
+        } catch {
+            throw HostingError.unreachable
         }
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw HostingError.unreachable }
+        return (data, status)
     }
 
     // MARK: - The hosting token

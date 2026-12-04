@@ -181,23 +181,27 @@ enum Live {
         // session to the helper it launches on its standard input (FR-188).
         let hostedSessions = KeychainSessionStore(
             service: "com.ageoflever.accounts", account: accountKey, appOnly: true)
-        helperConfiguration.hostedSession = { try? hostedSessions.load() }
-        let hostedAccount: HostedAccountAccess? = HostedAccountAccess(
+        let hostedAccess = HostedAccountAccess(
             sessions: hostedSessions,
             leases: KeychainSessionStore(service: "com.ageoflever.workspaces", account: accountKey),
             // A sign-out is also recorded here, outside the Keychain, so a
             // failed Keychain write cannot reopen the lease offline.
             revocationMarkers: support.appendingPathComponent("revoked-leases"))
+        let hostedAccount: HostedAccountAccess? = hostedAccess
+        // Whatever sends with the hosted session takes it from here: the
+        // stored one, only while it is the open workspace's.
+        let openSession = hostedAccess.openSession
+        helperConfiguration.hostedSession = { try? openSession.load() }
         let sessions: any SessionStoring = MemorySessionStore()
         // The subscription service, with the hosted session's bearer (ADR 0023).
-        let subscriptionService: any SubscriptionServiceClient = HostedSubscriptionClient(sessions: hostedSessions)
+        let subscriptionService: any SubscriptionServiceClient = HostedSubscriptionClient(sessions: openSession)
         // Its state is kept in the support folder (FR-023).
         let subscriptionStore: any SubscriptionStoring = SubscriptionStore(folder: support)
         let subscriptionPlansStore: any SubscriptionPlansStoring = SubscriptionPlansStore(folder: support)
         // The hosting service's control API, with the same hosted session,
         // read for each call (FR-181, FR-188), at the compiled-in control host.
         let hosting: (any HostingAPI)? = HostedEndpoints.hostingURL(environment: environment)
-            .map { url in HostingClient(baseURL: url, session: { try? hostedSessions.load() }) }
+            .map { url in HostingClient(baseURL: url, session: { try? openSession.load() }) }
         #else
         let releaseGate: ReleaseGate? = nil
         let hostedAccount: HostedAccountAccess? = nil
