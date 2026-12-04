@@ -13,7 +13,7 @@ const availability = execFileSync('python3', ['-I', '-c',
   'import runpy, sys; sys.stdout.buffer.write(runpy.run_path(sys.argv[1])["EMPTY"])',
   path.join(__dirname, 'mac_release_channel.py')]);
 
-async function preview(browser, host, state, width, height, scripts = true) {
+async function preview(browser, host, state, width, height, scripts = true, fontSize) {
   const context = await browser.newContext({viewport: {width, height}, javaScriptEnabled: scripts});
   let intakeSucceeds = false;
   await context.route('**/*', async route => {
@@ -38,8 +38,15 @@ async function preview(browser, host, state, width, height, scripts = true) {
   });
   try {
     const page = await context.newPage();
+    if (fontSize) {
+      const session = await context.newCDPSession(page);
+      await session.send('Page.setFontSizes', {fontSizes: {standard: fontSize}});
+    }
     await page.goto('https://' + host);
     await page.waitForLoadState('networkidle');
+    if (fontSize) {
+      assert.equal(await page.locator('html').evaluate(el => parseFloat(getComputedStyle(el).fontSize)), fontSize);
+    }
     const links = page.getByRole('link', {name: 'Sign up', exact: true});
     assert.equal(await links.count(), 2);
     for (const link of await links.all()) {
@@ -49,20 +56,45 @@ async function preview(browser, host, state, width, height, scripts = true) {
     }
     const downloads = page.locator('[data-beta-download]:visible');
     assert.equal(await downloads.count(), state === 'approved' && scripts ? 2 : 0);
+    const header = page.locator('.site-header');
+    const expectedFocus = state === 'approved' && scripts ? 3 : 2;
     const reached = new Set();
-    for (let i = 0; i < 25 && reached.size < 2; i++) {
+    for (let i = 0; i < 25 && reached.size < expectedFocus; i++) {
       await page.keyboard.press('Tab');
       const index = await links.evaluateAll(nodes => nodes.indexOf(document.activeElement));
-      if (index >= 0) reached.add(index);
+      const headerDownload = await header.locator('[data-beta-download]').evaluate(el => el === document.activeElement);
+      if (index >= 0 || headerDownload) {
+        const focus = await page.locator(':focus').evaluate(el => ({
+          visible: el.matches(':focus-visible'),
+          outline: getComputedStyle(el).outlineStyle,
+          width: parseFloat(getComputedStyle(el).outlineWidth),
+        }));
+        assert.ok(focus.visible && focus.outline !== 'none' && focus.width > 0, 'keyboard focus is visible');
+        reached.add(headerDownload ? 'download' : index);
+      }
     }
-    assert.equal(reached.size, 2);
-    const header = page.locator('.site-header');
+    assert.equal(reached.size, expectedFocus);
     const sticky = await header.evaluate(el => getComputedStyle(el).position === 'sticky');
-    assert.equal(sticky, height > 480);
+    assert.ok(sticky, 'the header stays sticky at increased zoom and in landscape');
     if (scripts) {
       await page.locator('a[href="#handoffs"]').first().click();
-      await page.waitForFunction(() => Math.abs(document.querySelector('#handoffs').getBoundingClientRect().top -
-        parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) - 28) < 3);
+      await page.waitForFunction(() => {
+        const handoffs = document.querySelector('#handoffs');
+        const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop);
+        const margin = parseFloat(getComputedStyle(handoffs).scrollMarginTop);
+        return Math.abs(handoffs.getBoundingClientRect().top - padding - margin) < 3;
+      });
+      const target = await page.locator('#handoffs').boundingBox();
+      const pinned = await header.boundingBox();
+      assert.ok(target.y >= pinned.y + pinned.height, 'the anchor clears the rendered sticky header');
+    }
+    await page.locator('#handoffs').scrollIntoViewIfNeeded();
+    const bounds = await header.boundingBox();
+    assert.ok(Math.abs(bounds.y) < 1 && bounds.height < height / 2, 'the sticky header leaves the content visible');
+    for (const link of await header.getByRole('link').all()) {
+      const box = await link.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width + 1);
+      assert.ok(box.y >= 0 && box.y + box.height <= bounds.height + 1);
     }
     if (state === 'offline' && scripts) {
       const form = page.locator('[data-beta-request]');
@@ -83,9 +115,10 @@ async function preview(browser, host, state, width, height, scripts = true) {
     for (const name of ['help', 'privacy', 'terms']) {
       await page.goto('https://' + host + '/' + name + '.html');
       const box = await page.locator('.site-header').boundingBox();
-      assert.ok(box.height <= 75, name + ' header ' + box.height);
+      const maximumHeight = 4.5 * (fontSize || 16) + 3;
+      assert.ok(box.height <= maximumHeight, name + ' header ' + box.height);
     }
-    console.log(host, state, width, height, scripts ? 'script' : 'no script', 'passed');
+    console.log(host, state, width, height, fontSize || 16, scripts ? 'script' : 'no script', 'passed');
   } finally { await context.close(); }
 }
 
@@ -98,6 +131,7 @@ async function preview(browser, host, state, width, height, scripts = true) {
           await preview(browser, host, state, width, height);
         }
       }
+      await preview(browser, host, 'approved', 640, 360, true, 20);
       await preview(browser, host, 'offline', 620, 900);
       await preview(browser, host, 'offline', 375, 812, false);
     }
