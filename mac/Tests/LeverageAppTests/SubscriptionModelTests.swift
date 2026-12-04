@@ -400,6 +400,40 @@ struct SubscriptionModelTests {
         #expect(model.paymentDue == Self.declined)
     }
 
+    @Test("an answer that could not be kept is kept on the next read that answers the same, so the next launch knows it")
+    func failedSaveRetriedOnSameAnswer() async {
+        let service = FakeSubscriptionService()
+        service.answer(.none)
+        let store = FakeSubscriptionStore()
+        store.heard.value = false
+        store.failure.value = CocoaError(.fileWriteNoPermission)
+        let (model, _) = makeModel(service: service, store: store)
+        #expect(!model.known)
+        #expect(await model.refresh())
+        #expect(model.known, "known in this run")
+        #expect(!store.heard.value, "but not kept")
+        // The storage recovers; the service answers the very same.
+        store.failure.value = nil
+        #expect(await model.refresh())
+        #expect(store.saves.value.count == 2, "the unchanged answer is kept this time")
+        let (relaunched, _) = makeModel(service: service, store: store)
+        #expect(relaunched.known, "the next launch knows No subscription without the service")
+    }
+
+    @Test("a failed payment already kept with no notes is not announced again when the startup read failed (FR-018)")
+    func keptPaymentWithoutNotesNotAnnouncedAgain() async {
+        let service = FakeSubscriptionService()
+        service.answer(.paymentDue(Self.declined))
+        let notifier = FakeNotifier()
+        let store = FakeSubscriptionStore(stored: .paymentDue(Self.declined))
+        store.failKeptReads.value = 1
+        let (model, _) = makeModel(service: service, store: store, notifier: notifier)
+        #expect(!model.known)
+        #expect(await model.refresh())
+        #expect(model.paymentDue == Self.declined)
+        #expect(notifier.posted.value.isEmpty, "the store already held this payment: it was announced before")
+    }
+
     // MARK: the row and the menu (FR-001, FR-002)
 
     @Test("the second line: the plan, No subscription, or Card declined as a problem")

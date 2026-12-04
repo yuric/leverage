@@ -88,7 +88,7 @@ struct SubscriptionStoreTests {
         let text = String(decoding: try #require(FileManager.default.contents(atPath: path)), as: UTF8.self)
         #expect(text.contains(#""status":"payment_due""#))
         #expect(text.contains(#""plan":"pro""#))
-        #expect(text.contains(#""version":2"#))
+        #expect(text.contains(#""version":3"#))
     }
 
     @Test("a state that cannot be written throws and keeps the one that was there")
@@ -178,6 +178,114 @@ struct SubscriptionStoreTests {
         let second = folder.path(SubscriptionStore.setAsideName.replacingOccurrences(of: ".json", with: "-2.json"))
         #expect(try Data(contentsOf: second) == Self.releasedActive)
         #expect(again.kept(account: Self.other) == nil)
+    }
+
+    @Test("a new store sets the released file aside at once, before any read or save, so a rollback never reads it")
+    func setAsideAtStartup() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        try Self.releasedFile.write(to: folder.path(SubscriptionStore.legacyFileName))
+        _ = SubscriptionStore(folder: folder.url)
+        #expect(!FileManager.default.fileExists(atPath: folder.path(SubscriptionStore.legacyFileName).path))
+        #expect(try Data(contentsOf: folder.path(SubscriptionStore.setAsideName)) == Self.releasedFile)
+        #expect(Self.releasedRead(folder) == .none)
+    }
+
+    // MARK: files of the builds that gave the released file's notes to an account
+
+    static let importedNote = InboxNote(
+        id: UUID(uuidString: "7C0E6B0A-2B4D-4F55-9E7A-2D3C4B5A6F70")!, inboxItemID: UUID(uuidString: "5B5C61B0-0000-4000-8000-000000000018")!,
+        text: "made-up note", createdAt: Date(timeIntervalSince1970: 1_800_000_000))
+    static let authoredNote = InboxNote(
+        id: UUID(uuidString: "11111111-2222-4333-8444-555555555555")!, inboxItemID: UUID(uuidString: "5B5C61B0-0000-4000-8000-000000000018")!,
+        text: "made-up note of this account", createdAt: Date(timeIntervalSince1970: 1_800_100_000))
+
+    /// A version 2 file, as #275, #292 and #296 wrote it, holding `snapshot` for `owner`.
+    static func versionTwo(_ snapshot: SubscriptionSnapshot, markers: String = "") throws -> Data {
+        let entry = String(decoding: try JSONEncoder.subscription.encode(snapshot), as: UTF8.self)
+        return Data(#"{\#(markers)"accounts":{"\#(owner.uuidString.lowercased())":\#(entry)},"version":2}"#.utf8)
+    }
+
+    /// The failed payment the service reports for the owner, which is not
+    /// the released file's: another amount.
+    static let ownersDue = SubscriptionPaymentDue(plan: .pro, amountCents: 10_000, declinedOn: day, payBy: later)
+
+    @Test("a version 2 file hides the notes taken from the released file, and keeps the account's own")
+    func importedNotesHidden() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        try Self.releasedFile.write(to: folder.path(SubscriptionStore.setAsideName))
+        var entry = SubscriptionSnapshot(.paymentDue(Self.ownersDue))
+        entry.localNotes = [Self.importedNote, Self.authoredNote]
+        let original = try Self.versionTwo(entry)
+        try original.write(to: folder.path(SubscriptionStore.fileName))
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(store.kept(account: Self.owner)?.localNotes == [Self.authoredNote])
+        #expect(try Data(contentsOf: folder.path(SubscriptionStore.fileName)) == original, "a read writes nothing")
+
+        // The next save sets the version 2 file aside unchanged and writes version 3.
+        try store.save(Self.states[1], account: Self.other)
+        #expect(try Data(contentsOf: folder.path("subscription-accounts-v2.json")) == original)
+        let text = String(decoding: try Data(contentsOf: folder.path(SubscriptionStore.fileName)), as: UTF8.self)
+        #expect(text.contains(#""version":3"#))
+        #expect(!text.contains(Self.importedNote.id.uuidString.lowercased()))
+        let again = SubscriptionStore(folder: folder.url)
+        #expect(again.kept(account: Self.owner)?.localNotes == [Self.authoredNote])
+        #expect(again.kept(account: Self.other) == Self.states[1])
+    }
+
+    @Test("a version 2 entry that is the released file's snapshot, with a note added, is not shown")
+    func importedSnapshotHidden() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        try Self.releasedFile.write(to: folder.path(SubscriptionStore.setAsideName))
+        var entry = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Self.releasedFile)
+        entry.localNotes.append(Self.authoredNote)
+        try Self.versionTwo(entry, markers: #""legacy_owners":{"subscription-v1.json":"\#(Self.owner.uuidString.lowercased())"},"#)
+            .write(to: folder.path(SubscriptionStore.fileName))
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(store.kept(account: Self.owner) == nil, "unknown until the service answers")
+        try store.save(Self.states[1], account: Self.other)
+        let text = String(decoding: try Data(contentsOf: folder.path(SubscriptionStore.fileName)), as: UTF8.self)
+        #expect(!text.contains("legacy_owners"))
+        #expect(SubscriptionStore(folder: folder.url).kept(account: Self.owner) == nil)
+    }
+
+    @Test("a version 2 entry of an account a marker names for a set-aside file that is gone is not shown")
+    func markerWithoutArchiveHidden() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        var entry = SubscriptionSnapshot(.paymentDue(Self.ownersDue))
+        entry.localNotes = [Self.authoredNote]
+        try Self.versionTwo(entry, markers: #""legacy_claims":{"subscription-v1.json":"\#(Self.owner.uuidString.lowercased())"},"#)
+            .write(to: folder.path(SubscriptionStore.fileName))
+        #expect(SubscriptionStore(folder: folder.url).kept(account: Self.owner) == nil)
+    }
+
+    @Test("a set-aside file that cannot be read hides every version 2 entry")
+    func unreadableArchiveHidesAll() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let archive = folder.path(SubscriptionStore.setAsideName)
+        try Self.releasedFile.write(to: archive)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: archive.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path) }
+        try Self.versionTwo(Self.states[1]).write(to: folder.path(SubscriptionStore.fileName))
+        #expect(SubscriptionStore(folder: folder.url).kept(account: Self.owner) == nil)
+    }
+
+    @Test("a version 2 file with no set-aside file reads as it was written")
+    func versionTwoWithoutArchive() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        var entry = SubscriptionSnapshot(.paymentDue(Self.ownersDue))
+        entry.localNotes = [Self.authoredNote]
+        try Self.versionTwo(entry).write(to: folder.path(SubscriptionStore.fileName))
+        #expect(SubscriptionStore(folder: folder.url).kept(account: Self.owner) == entry)
+    }
+
+    @Test("saving reports whether the account already held that failed payment")
+    func keepReportsHeldPayment() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).heldPayment == false)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).heldPayment)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.other).heldPayment == false)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).heldPayment == false)
     }
 
     @Test("saving a failed payment keeps the notes already kept on it for that account, read under the same lock")

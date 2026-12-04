@@ -81,19 +81,18 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
 
     /// Keeps `snapshot` with the notes kept on the same failed payment, as
     /// the store on disk does.
-    @discardableResult
-    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot {
+    public func keep(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionKept {
         saves.update { $0.append(snapshot) }
         savedAccounts.update { $0.append(account) }
         if let error = failure.value { throw error }
-        let merged = snapshot.withNotes(keptIn: stored(for: account))
+        let kept = SubscriptionKept.keeping(snapshot, over: stored(for: account))
         if account == Self.account {
-            stored.value = merged
+            stored.value = kept.snapshot
             heard.value = true
         } else {
-            others.update { $0[account] = merged }
+            others.update { $0[account] = kept.snapshot }
         }
-        return merged
+        return kept
     }
 }
 

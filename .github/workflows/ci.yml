@@ -43,6 +43,10 @@ jobs:
         run: python3 -I scripts/test_ci_code_changed.py
       - name: Compare the pull request with its base
         id: changed
+        # bash runs with pipefail, so a failing script fails this step; the
+        # code jobs still run, because they test !cancelled() and only skip
+        # on code == 'false'.
+        shell: bash
         run: python3 -I scripts/ci_code_changed.py --base 'HEAD^1' | tee -a "$GITHUB_OUTPUT"
 
   marketing:
@@ -330,17 +334,17 @@ jobs:
           plutil -lint dist/Leverage.app/Contents/Info.plist
           codesign --verify --strict dist/Leverage.app
 
-  e2e:
-    name: End-to-end run with stand-in tools
-    # The slowest job (about 33 minutes) and the one that failed least on
-    # pull requests, so it runs on main and on workflow_dispatch only.
-    if: github.event_name != 'pull_request'
-    # The whole loop: the API in its containers, with the helper, runner and
-    # MCP server built for Linux by the runner's Swift (the package's `e2e`
-    # lane, its default on Linux). No provider is called: the tests use the
-    # stand-in tools of mac/Tests/StandIns.
+  # The fast Linux tier, on every pull request that changes code and on
+  # main: the Linux build of the end-to-end lane, the kit and runner lane
+  # tests, and the self-tests of the scripts that only the slow Linux jobs
+  # (end-to-end, made-up provider) used to cover. The end-to-end scripts
+  # themselves stay in the e2e job, which builds what it needs on its own.
+  linux-lanes:
+    name: Linux lanes and script self-tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -349,7 +353,6 @@ jobs:
         run: |
           swift --version
           docker --version
-          docker compose version
       - name: Make the configuration
         run: python3 -I scripts/make_env.py
       - name: Build the helper, runner, MCP server and end-to-end tests
@@ -385,8 +388,6 @@ jobs:
         run: |
           python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel \
             --scratch-path "$RUNNER_TEMP/leverage-runner"
-      - name: Self-test of the stand-in tools
-        run: python3 -I mac/Tests/StandIns/test_provider_tool.py
       - name: Self-test of the secret scan
         run: python3 -I scripts/test_secret_scan.py
       - name: Self-test of the .env generator, and the example it reads
@@ -410,6 +411,35 @@ jobs:
       # folder of its own, to run the runner's driver against them.
       - name: Self-test of the developer check with a real tool
         run: python3 -I scripts/test_real_provider_run.py
+      - name: Self-test of the speed report
+        run: python3 -I scripts/test_speed_report.py
+      - name: Self-test of the made-up provider check
+        run: python3 -I scripts/test_made_up_provider_check.py
+
+  e2e:
+    name: End-to-end run with stand-in tools
+    # The slowest job (about 33 minutes) and the one that failed least on
+    # pull requests, so it runs on main and on workflow_dispatch only.
+    if: github.event_name != 'pull_request'
+    # The whole loop: the API in its containers, with the helper, runner and
+    # MCP server built for Linux by the runner's Swift (the package's `e2e`
+    # lane, its default on Linux). No provider is called: the tests use the
+    # stand-in tools of mac/Tests/StandIns.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Show the toolchain
+        run: |
+          swift --version
+          docker --version
+          docker compose version
+      - name: Make the configuration
+        run: python3 -I scripts/make_env.py
+      - name: Self-test of the stand-in tools
+        run: python3 -I mac/Tests/StandIns/test_provider_tool.py
       - name: The end-to-end run
         run: scripts/e2e_core_loop.sh
       # The Handoff milestone's acceptance run: nine interrupted runs and a
@@ -451,8 +481,6 @@ jobs:
       # seeded log (milestone 3 plan §5.3).
       - name: The restore drill
         run: scripts/restore_drill.sh
-      - name: Self-test of the speed report
-        run: python3 -I scripts/test_speed_report.py
       - name: Speed smoke run
         run: scripts/speed_run.sh --smoke
 
@@ -477,8 +505,6 @@ jobs:
         run: |
           swift --version
           docker --version
-      - name: Self-test of the made-up provider check
-        run: python3 -I scripts/test_made_up_provider_check.py
       - name: Make the configuration
         run: python3 -I scripts/make_env.py
       - name: Build the API image

@@ -492,12 +492,40 @@ public protocol SubscriptionStoring: AnyObject, Sendable {
     /// answers what it kept: `snapshot` with the notes already kept for
     /// `account` on the same failed payment, read and written as one step
     /// (`SubscriptionSnapshot.withNotes(keptIn:)`), so that no note is lost
-    /// when the caller could not read them.
-    @discardableResult
-    func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot
+    /// when the caller could not read them; and whether what was kept for
+    /// `account` before was already that failed payment, read in the same
+    /// step, so that a failed payment is announced once (FR-018).
+    func keep(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionKept
+}
+
+/// What `SubscriptionStoring.keep` kept, and whether the account already
+/// held the same failed payment (declined the same day) before it.
+public struct SubscriptionKept: Equatable, Sendable {
+    public let snapshot: SubscriptionSnapshot
+    public let heldPayment: Bool
+
+    public init(snapshot: SubscriptionSnapshot, heldPayment: Bool) {
+        self.snapshot = snapshot
+        self.heldPayment = heldPayment
+    }
+
+    /// `snapshot` kept over `previous`, what was kept for the same account.
+    public static func keeping(_ snapshot: SubscriptionSnapshot, over previous: SubscriptionSnapshot?) -> SubscriptionKept {
+        var held = false
+        if case .paymentDue(let due) = snapshot.state, case .paymentDue(let earlier)? = previous?.state {
+            held = earlier.declinedOn == due.declinedOn
+        }
+        return SubscriptionKept(snapshot: snapshot.withNotes(keptIn: previous), heldPayment: held)
+    }
 }
 
 extension SubscriptionStoring {
+    /// `keep`, answering only what was kept.
+    @discardableResult
+    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot {
+        try keep(snapshot, account: account).snapshot
+    }
+
     /// The snapshot kept for `account`; `.none` when it is unknown.
     public func load(account: UUID) -> SubscriptionSnapshot { kept(account: account) ?? .none }
 }
@@ -675,12 +703,11 @@ public final class InMemorySubscriptionStore: SubscriptionStoring, @unchecked Se
     public init() {}
 
     public func kept(account: UUID) -> SubscriptionSnapshot? { lock.withLock { stored[account] } }
-    @discardableResult
-    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot {
+    public func keep(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionKept {
         lock.withLock {
-            let merged = snapshot.withNotes(keptIn: stored[account])
-            stored[account] = merged
-            return merged
+            let kept = SubscriptionKept.keeping(snapshot, over: stored[account])
+            stored[account] = kept.snapshot
+            return kept
         }
     }
 }
