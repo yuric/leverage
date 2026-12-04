@@ -360,8 +360,8 @@ dates in ISO 8601 UTC whole seconds:
   where `invoice_id` is the failed invoice's Stripe id, as `receipts` names
   a paid one: it stays the same through every failure of that invoice,
   also when an earlier first failure revises `declined_on`, and another
-  failed invoice has its own, so the app tells two failed payments apart by
-  it; `amount_cents` is the failed invoice's amount in the minor unit of its
+  failed invoice has its own, so that a client can tell two failed
+  payments apart by it; `amount_cents` is the failed invoice's amount in the minor unit of its
   `currency`, as Stripe reports it, `currency` is the failed invoice's
   (left out for a payment recorded without one), `declined_on` is the
   first failed attempt, `pay_by` is 14 days later, and `period_ends_on` is

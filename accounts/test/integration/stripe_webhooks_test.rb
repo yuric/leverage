@@ -148,9 +148,11 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     assert_nil row.payment_due_by
   end
 
-  # The Mac tells one failed payment from another by the invoice it names,
-  # not by its amount or dates: an earlier first failure revises the dates
-  # of the same invoice, and another invoice is another payment.
+  # The state names the failed invoice, so a client can tell one failed
+  # payment from another without comparing amounts and dates: an earlier
+  # first failure revises the dates of the same invoice, another invoice
+  # is another payment, and settling an invoice that is no longer the
+  # failed one leaves the payment due as it is.
   test "a failed payment names its invoice through an earlier first failure, and another invoice names its own" do
     subscription_event("customer.subscription.created")
     subscription_event(status: "past_due")
@@ -163,6 +165,9 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     stub_stripe(:get, "/invoices/in_test_2", invoice_object("in_test_2"))
     deliver event_payload("invoice.payment_failed", { id: "in_test_2", object: "invoice" }, created: Time.utc(2027, 2, 15, 9))
     assert_response :ok
+    assert_equal ["in_test_2", "2027-02-15T09:00:00Z"], state.fetch("payment_due").values_at("invoice_id", "declined_on")
+
+    invoice_event("invoice.paid", created: Time.utc(2027, 2, 15, 10), status: "paid")
     assert_equal ["in_test_2", "2027-02-15T09:00:00Z"], state.fetch("payment_due").values_at("invoice_id", "declined_on")
 
     stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
