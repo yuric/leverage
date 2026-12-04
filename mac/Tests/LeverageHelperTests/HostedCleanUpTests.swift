@@ -313,6 +313,21 @@ struct HostedUnreadableCleanUpTests {
         #expect(hosted.hosted.keptNames(hosted.task) == [], "no file is no names")
     }
 
+    @Test("an image tag that differs in case from a kept tag is removed and the clean-up finishes")
+    func caseSensitiveImageTags() async throws {
+        let hosted = try HostedRig()
+        let lower = DockerTool.buildingTag(taskID: hosted.task)
+        let upper = lower.replacingOccurrences(of: ":building", with: ":BUILDING")
+        let tags = [lower: "image-a", upper: "image-b"]
+        try JSONEncoder().encode(tags).write(to: hosted.rig.tools.state.appendingPathComponent("docker-images.json"))
+        try FileManager.default.createDirectory(at: hosted.hosted.cleanUpFolder, withIntermediateDirectories: true)
+        let note = HostedApps.CleanUpList(snapshots: [], images: nil, keptImages: [lower])
+        try JSONEncoder().encode(note).write(to: hosted.cleanUpMarker)
+        await hosted.hosted.retryCleanUp(taskID: hosted.task)
+        #expect(hosted.localImages() == [lower])
+        #expect(hosted.hosted.pendingCleanUp(hosted.task) == .none)
+    }
+
     @Test("a note that lists a name both to remove and as kept deletes nothing: the kept snapshot and image stay")
     func conflictingNote() async throws {
         let hosted = try HostedRig()
@@ -618,6 +633,28 @@ struct HostedSnapshotLinkTests {
         let again = try snapshots.take(work: work, taskID: task)
         #expect(again.hash == taken.hash && !again.fresh)
         #expect(try WorkSnapshot.hash(again.path) == taken.hash)
+    }
+
+    @Test("unchanged work repairs a damaged cached snapshot while preserving the old directory")
+    func damagedSnapshotRecovered() throws {
+        let folder = try TemporaryFolder(prefix: "damaged-snapshot")
+        let work = folder.url.appendingPathComponent("work")
+        try write("original", to: work.appendingPathComponent("index.html"))
+        let task = UUID()
+        let snapshots = WorkSnapshot(supportFolder: folder.url)
+        let first = try snapshots.take(work: work, taskID: task)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: first.path.path)
+        try write("damaged", to: first.path.appendingPathComponent("unexpected.txt"))
+        let damagedHash = try WorkSnapshot.hash(first.path)
+        #expect(damagedHash != first.hash)
+        let repaired = try snapshots.take(work: work, taskID: task)
+        #expect(repaired.hash == first.hash && repaired.path == first.path)
+        #expect(!repaired.fresh, "a refused submission must leave the earlier recorded path usable")
+        #expect(try WorkSnapshot.hash(repaired.path) == first.hash)
+        let others = try #require(snapshots.names(taskID: task)).filter { $0 != first.hash }
+        #expect(others.count == 1)
+        let displaced = snapshots.folder(taskID: task).appendingPathComponent(try #require(others.first))
+        #expect(try WorkSnapshot.hash(displaced) == damagedHash)
     }
 
     @Test("a snapshot folder replaced by a link while it is removed is not followed")

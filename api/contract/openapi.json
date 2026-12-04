@@ -30398,6 +30398,11 @@
             "type": "boolean",
             "description": "Whether the card offers Make private, which sends Set app share with shared false whatever shared says: Set app share would accept it now, no change is pending, and either share_unconfirmed is true or the task is cancelled and its app is not recorded as shared (so a cancelled task's app can always be made private, though its toggle is not offered). The card leaves it out beside a toggle that already asks for Share off (FR-187)."
           },
+          "remove_retry_item_id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "The failed teardown item the card's Remove app retries. It prefers the current grant when more than one has failed. Null for an ordinary removal."
+          },
           "remove_offered": {
             "type": "boolean",
             "description": "Whether the card offers Remove app: Remove app would be accepted now (a live app, an app a deploy whose receipt failed created, or a teardown after Waive or Cancel that failed), and no change is pending (FR-181, FR-187). The card adds no rule of its own."
@@ -30417,7 +30422,8 @@
           "awaiting_change_acknowledgment",
           "share_offered",
           "make_private_offered",
-          "remove_offered"
+          "remove_offered",
+          "remove_retry_item_id"
         ],
         "examples": [
           {
@@ -30434,7 +30440,8 @@
             "awaiting_change_acknowledgment": false,
             "share_offered": false,
             "make_private_offered": false,
-            "remove_offered": false
+            "remove_offered": false,
+            "remove_retry_item_id": null
           }
         ]
       },

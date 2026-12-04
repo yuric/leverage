@@ -317,6 +317,8 @@ public struct LiveApp: Codable, Equatable, Sendable {
     /// Whether the card offers Remove app, from the checks Remove app makes
     /// (FR-181). An older server, which sends none, reads as false.
     public let removeOffered: Bool
+    /// The failed teardown the server selected for Remove app.
+    public let removeRetryItemID: UUID?
     /// The seq of the last event about the deploy, its own and its holds'.
     /// Each card command sends it back as `live_app_revision`, so the server
     /// refuses a click on a card that has since changed (FR-176, FR-187).
@@ -334,7 +336,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
         actionID: UUID, workspaceID: UUID, step: Step, helperStep: HostedRequestProgress.Step? = nil,
         cause: String? = nil, address: String? = nil, shared: Bool = false, shareUnconfirmed: Bool = false,
         pending: Pending? = nil, awaitingChangeAcknowledgment: Bool = false, shareOffered: Bool = false, makePrivateOffered: Bool = false,
-        removeOffered: Bool = false, revision: Int? = nil
+        removeOffered: Bool = false, removeRetryItemID: UUID? = nil, revision: Int? = nil
     ) {
         self.shareUnconfirmed = shareUnconfirmed
         self.makePrivateOffered = makePrivateOffered
@@ -350,6 +352,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
         self.awaitingChangeAcknowledgment = awaitingChangeAcknowledgment
         self.shareOffered = shareOffered
         self.removeOffered = removeOffered
+        self.removeRetryItemID = removeRetryItemID
     }
 
     enum CodingKeys: String, CodingKey {
@@ -359,6 +362,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
         case shareUnconfirmed = "share_unconfirmed"
         case makePrivateOffered = "make_private_offered"
         case removeOffered = "remove_offered"
+        case removeRetryItemID = "remove_retry_item_id"
         case actionID = "action_id"
         case workspaceID = "workspace_id"
         case helperStep = "helper_step"
@@ -377,6 +381,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
         pending = (try container.decodeIfPresent(String.self, forKey: .pending)).flatMap(Pending.init(rawValue:))
         awaitingChangeAcknowledgment = try container.decodeIfPresent(Bool.self, forKey: .awaitingChangeAcknowledgment) ?? false
         shareOffered = try container.decodeIfPresent(Bool.self, forKey: .shareOffered) ?? false
+        removeRetryItemID = try container.decodeIfPresent(UUID.self, forKey: .removeRetryItemID)
         removeOffered = try container.decodeIfPresent(Bool.self, forKey: .removeOffered) ?? false
         shareUnconfirmed = try container.decodeIfPresent(Bool.self, forKey: .shareUnconfirmed) ?? false
         makePrivateOffered = try container.decodeIfPresent(Bool.self, forKey: .makePrivateOffered) ?? false
@@ -397,6 +402,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
         try container.encode(awaitingChangeAcknowledgment, forKey: .awaitingChangeAcknowledgment)
         try container.encode(shareOffered, forKey: .shareOffered)
         try container.encode(removeOffered, forKey: .removeOffered)
+        try container.encode(removeRetryItemID, forKey: .removeRetryItemID)
         try container.encode(shareUnconfirmed, forKey: .shareUnconfirmed)
         try container.encode(makePrivateOffered, forKey: .makePrivateOffered)
     }

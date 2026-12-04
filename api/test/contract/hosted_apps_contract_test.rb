@@ -443,6 +443,8 @@ class HostedAppsContractTest < Minitest::Test
     assert_equal %w[app.share_set app.removed], result.select { |entry| entry["when"] == "app_change_done" }.map { |entry| entry["event"] }
     item = Leverage::Contract.needs_you.fetch("items").find { |entry| entry["item"] == "app_change_failed" }
     assert_equal [ nil, %w[share_on share_off remove] ], [ item["hold_reason"], item.dig("facts", "properties", "change", "enum") ]
+    old_facts = { "action_id" => "a7a5a234-5985-4ee6-94ea-2027ef587e1a", "change" => "remove" }
+    assert JSONSchemer.schema(item.fetch("facts")).valid?(old_facts), "owner reads retain pre-upgrade facts"
     # FR-178: what a deploy whose receipt failed created can be removed.
     unrecorded = rows_of("remove_app").find { |row| row["from"] == "finishing" && row["guard"] == %w[deploy_action app_unrecorded] }
     assert_equal [ nil, "finishing" ], unrecorded.values_at("refusal", "to")
@@ -508,7 +510,7 @@ class HostedAppsContractTest < Minitest::Test
     page = schemas.fetch("TaskPage")
     assert_includes page.fetch("required"), "live_app"
     card = schemas.fetch("LiveApp")
-    assert_equal %w[action_id address awaiting_change_acknowledgment cause helper_step make_private_offered pending remove_offered revision share_offered
+    assert_equal %w[action_id address awaiting_change_acknowledgment cause helper_step make_private_offered pending remove_offered remove_retry_item_id revision share_offered
                     share_unconfirmed shared step workspace_id],
       card.fetch("required").sort, "the card offers what the server would accept (gate 11), from the revision it names"
     # Every card command can send back the revision its button was drawn

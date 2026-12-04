@@ -34,8 +34,7 @@ module Leverage
           guards = HostedApps.app_guards(@action)
           @guard = guards.last
           if @guard == "teardown_failed"
-            scopes = HostedApps.failed_teardown_scopes(@action, item_id: ctx.request.params.dig("binding", "item_id"))
-            @teardown = scopes.find { |candidate| candidate[:grant_id] == @action.grant_id } || scopes.first
+            @teardown = HostedApps.teardown_retry(@action, item_id: ctx.request.params.dig("binding", "item_id"))&.last
             return [ Refusal.new(code: "invalid_state", reason: "The failed removal's request is unavailable.") ] unless @teardown
           end
           [ state_refusal(@task.state, guards) || HostedApps.change_refusal(ctx, @task, @action) ].compact

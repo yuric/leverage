@@ -71,7 +71,10 @@ extension HostedApps {
         /// deleted on its strength, the kept artifact least of all.
         var conflicts: Bool {
             let kept = (keptSnapshots ?? []) + (keptImages ?? [])
-            return ((snapshots ?? []) + (images ?? [])).contains(where: Self.matchesAny(kept))
+            // Snapshot names may alias on a case-insensitive volume.
+            // Docker tags identify distinct images by their exact spelling.
+            return (snapshots ?? []).contains(where: Self.matchesAny(kept))
+                || !(Set(images ?? []).isDisjoint(with: kept))
         }
 
         static func matchesAny(_ names: [String]) -> (String) -> Bool {

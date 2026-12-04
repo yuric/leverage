@@ -245,8 +245,21 @@ struct WorkSnapshot: Sendable {
         }
         guard isInPlace(held, taskID: taskID) else { throw .copyFailed }
         if let present = held.folder.child(hash) {
-            guard try Self.hash(present) == hash else { throw .copyFailed }
-            hashed = present
+            if (try? Self.hash(present)) == hash {
+                hashed = present
+            } else {
+                // Repair the recorded path atomically. Set aside the
+                // damaged directory until the server records the repair
+                // and keepOnly retires the obsolete copies.
+                let displaced = ".damaged-\(UUID().uuidString.lowercased())"
+                guard held.exchange(stagingName, with: hash),
+                      held.folder.child(stagingName)?.isSame(as: present) == true,
+                      held.rename(stagingName, to: displaced),
+                      held.folder.child(displaced)?.isSame(as: present) == true else { throw .copyFailed }
+                hashed = staged
+            }
+            // A prior submission may already refer to this path. Keep
+            // the repaired copy there even if this submission is refused.
             fresh = false
         } else {
             guard held.rename(stagingName, to: hash) else { throw .copyFailed }
@@ -344,7 +357,22 @@ struct WorkSnapshot: Sendable {
 
         func rename(_ name: String, to other: String) -> Bool {
             guard WorkSnapshot.isEntryName(name), WorkSnapshot.isEntryName(other) else { return false }
-            return renameat(folder.descriptor, name, folder.descriptor, other) == 0
+            #if canImport(Darwin)
+            return renameatx_np(folder.descriptor, name, folder.descriptor, other, UInt32(RENAME_EXCL)) == 0
+            #else
+            return Darwinish.renameat2?(folder.descriptor, name, folder.descriptor, other, 1 /* RENAME_NOREPLACE */) == 0
+            #endif
+        }
+
+        /// Swaps two entries without deleting either, including if a
+        /// name changes hands during publication.
+        func exchange(_ name: String, with other: String) -> Bool {
+            guard WorkSnapshot.isEntryName(name), WorkSnapshot.isEntryName(other) else { return false }
+            #if canImport(Darwin)
+            return renameatx_np(folder.descriptor, name, folder.descriptor, other, UInt32(RENAME_SWAP)) == 0
+            #else
+            return Darwinish.renameat2?(folder.descriptor, name, folder.descriptor, other, 2 /* RENAME_EXCHANGE */) == 0
+            #endif
         }
 
         /// Removes the task's folder itself from the root when it is empty.
@@ -710,6 +738,12 @@ struct WorkSnapshot: Sendable {
 /// The C library's `open`, `read` and `write`, named apart from the methods
 /// above that share their names.
 private enum Darwinish {
+    #if canImport(Glibc)
+    // Swift's Glibc overlay omits the GNU renameat2 declaration.
+    typealias RenameAt2 = @convention(c) (Int32, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, UInt32) -> Int32
+    static let renameat2: RenameAt2? = dlsym(nil, "renameat2").map { unsafeBitCast($0, to: RenameAt2.self) }
+    #endif
+
     static func open(_ path: String, _ flags: Int32, _ mode: mode_t = 0) -> Int32 {
         #if canImport(Darwin)
         Darwin.open(path, flags, mode)

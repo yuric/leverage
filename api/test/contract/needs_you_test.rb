@@ -154,7 +154,9 @@ class NeedsYouTest < Minitest::Test
       assert JSONSchemer.valid_schema?(facts.merge("$schema" => "https://json-schema.org/draft/2020-12/schema")), entry["item"]
       assert_equal "object", facts["type"], entry["item"]
       assert_equal false, facts["additionalProperties"], entry["item"]
-      assert_equal facts["properties"].keys.sort, facts["required"].sort, entry["item"]
+      optional = entry["item"] == "app_change_failed" ? [ "request_id" ] : []
+      assert_equal optional, (facts["properties"].keys - facts["required"]).sort, entry["item"]
+      assert_empty facts["required"] - facts["properties"].keys, entry["item"]
       facts["properties"].each do |name, schema|
         next unless Array(schema["type"]).include?("string")
 

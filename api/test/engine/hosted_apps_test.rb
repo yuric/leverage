@@ -562,7 +562,7 @@ class HostedAppsTest < ActiveSupport::TestCase
     at(:submitted)
     assert_equal({ action_id: @action.id, workspace_id: @workspace_id, step: "snapshot", helper_step: nil, cause: nil, address: nil,
                    shared: false, share_unconfirmed: false, pending: nil, awaiting_change_acknowledgment: false, share_offered: false, make_private_offered: false,
-                   remove_offered: false }, card.except(:revision))
+                   remove_offered: false, remove_retry_item_id: nil }, card.except(:revision))
     assert apply("report_request_progress", @helper, { "id" => request("snapshot_work").id, "step" => "snapshot" }).completed?
     assert_equal "snapshot", card[:helper_step]
   end
@@ -1958,14 +1958,20 @@ class HostedAppsTest < ActiveSupport::TestCase
   # The removal of an earlier grant answers only the items of that grant:
   # the failed teardown of the deploy the card shows keeps its item, and
   # with it Try again, in whichever order the two results arrive.
-  def two_grants_being_removed
+  def two_grants_being_removed(waive: false)
     removal_offered_for_an_unrecorded_app
     assert apply("remove_app", @owner, { "id" => @action.id }).completed?
     older = request("remove_app")
     assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
     asked = request("deploy_app")
     assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "grant_id" => "grant-t2" }).completed?
-    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    if waive
+      Action.create!(workspace_id: @workspace_id, task_id: @task.id, position: 2, kind: "publish", description: "Publish", state: "approved")
+      assert apply("waive_action", @owner, { "id" => @action.id }).completed?
+      assert_equal "finishing", @task.reload.state
+    else
+      assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    end
     newer = HelperRequest.where(workspace_id: @workspace_id, kind: "remove_app").where.not(id: older.id).sole
     assert_equal [ %w[deploy grant-t1], %w[deploy grant-t2] ], [ older, newer ].map { |r| r.params.values_at("scope", "grant_id") }
     [ older, newer ]
@@ -2009,14 +2015,15 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert finish(newer, "failed").completed?
     assert finish(older, "failed").completed?
     assert_equal [ newer.id, older.id ], change_items.order(:opened_at, :id).map { |item| item.facts["request_id"] }
+    assert_equal change_items.find_by!("facts->>'request_id' = ?", newer.id).id, card[:remove_retry_item_id]
     assert apply("remove_app", @owner, { "id" => @action.id }).completed?
     again = request("remove_app")
     assert_equal "grant-t2", again.params["grant_id"]
     assert finish(again, "failed").completed?
     assert_equal [ older.id, again.id ].sort, change_items.map { |item| item.facts["request_id"] }.sort, "its own grant's item only"
     assert apply("remove_app", @owner, { "id" => @action.id }).completed?
-    assert finish(request("remove_app")).completed?
-    assert_empty change_items, "the app removed answers every item"
+    finish_removal(false)
+    assert_empty change_items, "no app on the hosting service answers every item"
   end
 
   test "bound teardown retries queue each selected grant and settle only resources removed" do
@@ -2037,6 +2044,112 @@ class HostedAppsTest < ActiveSupport::TestCase
         assert_empty change_items
       end
     end
+  end
+
+  def retry_bound(item)
+    binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "try_again", "shown_values" => {} }
+    assert apply("remove_app", @owner, { "id" => @action.id, "binding" => binding }).completed?
+    request("remove_app")
+  end
+
+  test "Cancel retries an earlier failed grant alongside the started deploy it revokes" do
+    removal_offered_for_an_unrecorded_app
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    assert finish(request("remove_app"), "failed").completed?
+    assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
+    assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => request("deploy_app").id, "grant_id" => "grant-t2" }).completed?
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    assert_equal %w[grant-t1 grant-t2], H.unfinished(@task, H::REMOVE_APP, action: @action).map { |r| r.params["grant_id"] }.sort
+    assert_empty change_items
+  end
+
+  test "Cancel covers each failed teardown even while a bound retry is unfinished" do
+    older, newer = two_grants_being_removed(waive: true)
+    assert finish(older, "failed").completed?
+    assert finish(newer, "failed").completed?
+    again = retry_bound(change_items.find_by!("facts->>'request_id' = ?", older.id))
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    queued = H.unfinished(@task, H::REMOVE_APP, action: @action).to_a
+    assert_equal %w[grant-t1 grant-t2], queued.map { |r| r.params["grant_id"] }.sort
+    assert_includes queued.map(&:id), again.id
+    assert_empty change_items
+    assert left_reserved(again).completed?
+    assert finish((queued - [ again ]).sole, "failed").completed?
+    assert_try_again_for((queued - [ again ]).sole)
+  end
+
+  test "an older helper's scoped success answers its grant and preserves the sibling's teardown" do
+    older, newer = two_grants_being_removed
+    assert finish(older, "failed").completed?
+    assert finish(newer, "failed").completed?
+    again = retry_bound(change_items.find_by!("facts->>'request_id' = ?", newer.id))
+    before = last_seq
+    result = { "outcome" => "finished", "checks" => [], "app_found" => true }
+    assert apply("report_request_result", @helper, { "id" => again.id, "result" => result }).completed?
+    assert_includes events_since(before).map(&:type), "app.removed"
+    assert_equal [ older.id ], change_items.map { |item| item.facts["request_id"] }
+  end
+
+  test "a selected pre-upgrade removal item closes when its scoped retry succeeds" do
+    older, newer = two_grants_being_removed
+    assert finish(newer, "failed").completed?
+    legacy = change_items.sole
+    legacy.update!(facts: legacy.facts.except("request_id"))
+    assert finish(older, "failed").completed?
+    again = retry_bound(legacy.reload)
+    assert_equal "grant-t2", again.params["grant_id"]
+    assert left_reserved(again).completed?
+    assert_equal "resolved", legacy.reload.state
+    assert_equal [ older.id ], change_items.map { |item| item.facts["request_id"] }
+  end
+
+  test "a late success for a grant in a Cancel batch settles that grant's timeout" do
+    older, newer = two_grants_being_removed(waive: true)
+    assert finish(older, "failed").completed?
+    assert finish(newer, "failed").completed?
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    batch = H.unfinished(@task, H::REMOVE_APP, action: @action).to_a
+    assert_equal 1, batch.map(&:requested_at).uniq.size
+    current = batch.find { |r| r.params["grant_id"] == "grant-t2" }
+    first = (batch - [ current ]).sole
+    assert finish(first, "failed").completed?
+    taken = Leverage::Transitions::MarkRead.helper_request(current)
+    assert apply("report_request_progress", @helper, { "id" => taken.id, "step" => "remove" }).completed?
+    silent(taken)
+    assert_equal [ current.id ], timer.result.fetch("timed_out_request_ids")
+    assert left_reserved(current).completed?
+    assert_equal [ first.id ], change_items.map { |item| item.facts["request_id"] }
+  end
+
+  test "a late scoped success from an older helper settles its own timeout after a newer request" do
+    older, newer = two_grants_being_removed
+    taken = Leverage::Transitions::MarkRead.helper_request(older)
+    assert apply("report_request_progress", @helper, { "id" => taken.id, "step" => "remove" }).completed?
+    silent(taken)
+    assert_equal [ older.id ], timer.result.fetch("timed_out_request_ids")
+    assert finish(newer, "failed").completed?
+    before = last_seq
+    result = { "outcome" => "finished", "checks" => [], "app_found" => true }
+    assert apply("report_request_result", @helper, { "id" => older.id, "result" => result }).completed?
+    assert_equal [ newer.id ], change_items.map { |item| item.facts["request_id"] }
+    refute_includes events_since(before).map(&:type), "app.removed"
+  end
+
+  test "a late failure in a Cancel batch leaves a confirmed whole-app removal settled" do
+    older, newer = two_grants_being_removed(waive: true)
+    assert finish(older, "failed").completed?
+    assert finish(newer, "failed").completed?
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    batch = H.unfinished(@task, H::REMOVE_APP, action: @action).to_a
+    taken = Leverage::Transitions::MarkRead.helper_request(batch.first)
+    assert apply("report_request_progress", @helper, { "id" => taken.id, "step" => "remove" }).completed?
+    silent(taken)
+    assert_equal [ taken.id ], timer.result.fetch("timed_out_request_ids")
+    result = { "outcome" => "finished", "checks" => [], "app_found" => false }
+    assert apply("report_request_result", @helper, { "id" => batch.last.id, "result" => result }).completed?
+    assert_empty change_items
+    assert finish(taken, "failed").completed?
+    assert_empty change_items
   end
 
   test "a late result can clear the final acknowledgment without an event" do

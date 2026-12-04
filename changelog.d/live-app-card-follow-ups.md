@@ -11,7 +11,9 @@
 - Removing a deploy the hosting service no longer has a grant for
   finishes when its app is already removed, instead of failing on every
   try.
+- Remove app retries the selected deploy when several teardowns failed.
+  Cancel keeps each outstanding teardown until the helper settles it.
 - The helper checks that the snapshot it reports is the folder whose
-  bytes it hashed.
+  bytes it hashed. Retrying unchanged work repairs a damaged cached copy.
 - A clean-up note that lists a snapshot or image both to remove and to
-  keep deletes nothing.
+  keep deletes nothing. Docker tags that differ in case can be cleaned up separately.

@@ -2242,19 +2242,26 @@ deploy". Each contract file is widened in place.
 - **A Live app change failed item names its request (FR-180, FR-187).**
   `[shape]` The item's facts carry `request_id`, the helper request that
   failed, and a removal's item is bound through it to the grant that
-  removal takes down (`HostedApps.removal_grant`). The word on one
+  removal takes down (`HostedApps.failed_removal_scope`). The word on one
   grant's removal, done or failed, never resolves or replaces the item
   of another grant's failed removal (`HostedApps.replaced_by?`): the
   failed teardown of the deploy a Cancel ended keeps its item, and with
   it Try again, while an earlier grant's removal reports. A failed Share
   likewise leaves a grant-specific removal item open. A bound Try again
-  uses the scope and grant of its item’s request. A removal that leaves
-  another app version live or reserved settles only its own grant. A
-  removal that leaves nothing resolves every item of the action. Chosen over a
-  `grant_id` fact, because facts hold references and fixed words only,
-  and a grant is the hosting service's text. An item opened before
-  this has no `request_id` and is replaced and resolved as before,
-  except that an earlier grant's removal no longer resolves it.
+  uses the scope and grant of its item’s request. The card's
+  `remove_retry_item_id` selects the current grant's failure when several
+  are open. A scoped removal settles its grant. It settles every item
+  when the helper confirms that no app exists or the app was removed.
+  Earlier helpers can report `app_found: true` without the resulting
+  state. Their scoped success still records the historical `app.removed`
+  event and leaves the other grants' teardown items open.
+  The stored facts of an earlier item lack `request_id`. Its teardown
+  uses the action's grant for both the retry and settlement.
+  Cancel queues each outstanding teardown before closing its items,
+  counting a pending removal for the same scope and grant. Distinct
+  grant removals queued by the same Cancel can each report a late result.
+  A late success after a newer change settles its own timeout. A late
+  failure after a sibling has confirmed the app gone opens nothing.
 - **A Share a new helper token fails is a failed change (FR-187).**
   `[shape]` `issue_helper_token` fails every unfinished request. For a
   `set_share` request it now goes through `HostedApps.record_change`, so
