@@ -895,10 +895,12 @@ The first two checks are read only, need `AWS_PROFILE` and
   groups' rules, the DNS Firewall's association, rules and fail-closed
   setting, the cluster's capacity (at most 2 ACU), Data API, roles and
   extensions, a monthly budget equal to the alarms stack's
-  `MonthlyBudget` parameter whose one notification is at all of it spent,
-  the owner's 19 spend alerts and no other, the router's and the
+  `MonthlyBudget` parameter whose one notification is at all of it spent
+  (a percentage; Budgets leaves the default `ThresholdType` out of its
+  answer), the owner's 19 spend alerts and no other, the router's and the
   control API's reserved concurrency, the control role's lack of database
-  and app rights, the site unpacker role's actions, the receipt keys'
+  and app rights and its one managed policy, `leverage-hosting-edge-writes`
+  (roles.yaml's `EdgeWrites`), the site unpacker role's actions, the receipt keys'
   spec, state, signing deny, `leverage:key-id` tag and alias, and the app
   execution role.
 - `check-receipt-signatures.sh` is the monthly receipt check of

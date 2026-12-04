@@ -123,7 +123,11 @@ HEALTHY = {
     "iam list-role-policies leverage-hosting": ["records"],
     "iam get-role-policy leverage-hosting records": {"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Action": ["dynamodb:GetItem"], "Resource": ["arn:aws:dynamodb:us-east-1:111111111111:table/x"]}]},
-    "iam list-attached-role-policies leverage-hosting": [],
+    # roles.yaml attaches its one managed policy, EdgeWrites, to the
+    # control role.
+    "iam list-attached-role-policies leverage-hosting": [
+        {"PolicyName": "leverage-hosting-edge-writes",
+         "PolicyArn": f"arn:aws:iam::{ACCOUNT}:policy/leverage-hosting-edge-writes"}],
     "iam list-role-policies leverage-hosting-site-unpack": ["unpack"],
     "iam get-role-policy leverage-hosting-site-unpack unpack": {"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Action": ["ecr:BatchGetImage", "s3:PutObject"], "Resource": "*"}]},
@@ -217,6 +221,38 @@ class CheckGuardrailsTest(unittest.TestCase):
              "ThresholdType": "PERCENTAGE"}]})
         self.assertEqual(1, result.returncode)
         self.assertIn("FAIL  the stop budget publishes once", result.stderr)
+
+    # Budgets leaves ThresholdType out of its answer when it is the default,
+    # PERCENTAGE, as the live account answered; ABSOLUTE_VALUE still fails.
+    def test_a_stop_budget_without_a_threshold_type_is_a_percentage(self):
+        key = "budgets describe-notifications-for-budget leverage-hosting-monthly"
+        result = self.run_script({key: [{"NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN",
+                                         "Threshold": 100.0, "NotificationState": "OK"}]})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("ok    the stop budget publishes once, at all of MonthlyBudget spent", result.stdout)
+        result = self.run_script({key: [{"NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN",
+                                         "Threshold": 100.0, "ThresholdType": "ABSOLUTE_VALUE"}]})
+        self.assertEqual(1, result.returncode)
+        self.assertIn("FAIL  the stop budget publishes once", result.stderr)
+
+    # The control role holds the edge writes policy roles.yaml attaches to
+    # it, and no other managed policy: none, another, or one more fails.
+    def test_the_control_role_holds_only_the_edge_writes_policy(self):
+        result = self.run_script({})
+        self.assertIn("ok    control role: only the managed policy leverage-hosting-edge-writes", result.stdout)
+        key = "iam list-attached-role-policies leverage-hosting"
+        edge = HEALTHY[key][0]
+        admin = {"PolicyName": "AdministratorAccess", "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"}
+        for attached in ([], [admin], [edge, admin]):
+            result = self.run_script({key: attached})
+            self.assertEqual(1, result.returncode, attached)
+            self.assertIn("FAIL  control role: only the managed policy leverage-hosting-edge-writes", result.stderr)
+
+    def test_the_edge_writes_policy_is_attached_to_the_control_role(self):
+        roles = (HERE / "roles.yaml").read_text()
+        self.assertIn("      ManagedPolicyName: leverage-hosting-edge-writes\n", roles)
+        self.assertIn("      Roles: [!Ref HostingRole, !Ref JobsRole, !Ref DeployRole]\n", roles)
+        self.assertIn("  HostingRole:\n    Type: AWS::IAM::Role\n    Properties:\n      RoleName: leverage-hosting\n", roles)
 
     def test_the_template_default_is_the_owners_bar(self):
         lines = (HERE / "alarms.yaml").read_text().splitlines()

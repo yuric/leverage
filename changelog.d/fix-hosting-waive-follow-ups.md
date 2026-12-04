@@ -12,3 +12,8 @@
   of an app that was removed, also when the removal ends while they run.
 - Hosted apps: the minute guard asks the time after it renews an app's
   lease, and gives each drop of a leftover database only the time left.
+- Hosted apps: the operator's guardrail check accepts a stop budget
+  notification whose threshold type Budgets leaves out as the default
+  percentage, and expects the control role to hold exactly the edge
+  writes managed policy its template attaches, so it no longer fails a
+  correct deployment.

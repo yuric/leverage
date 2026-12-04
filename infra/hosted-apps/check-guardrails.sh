@@ -97,10 +97,11 @@ check "the monthly cost budget is the alarms stack's MonthlyBudget, $monthly_bud
        and .BudgetLimit.Unit == \"USD\" and (.BudgetLimit.Amount | tonumber) == $monthly_budget)" \
   "$("${aws_cmd[@]}" budgets describe-budgets --account-id "$APPS_ACCOUNT_ID" --query 'Budgets')"
 # "Stop new apps only" (HA-13): the stop budget publishes to the stop topic
-# once, at all of MonthlyBudget spent.
+# once, at all of MonthlyBudget spent. Budgets leaves ThresholdType out of
+# its answer when it is the default, PERCENTAGE.
 check 'the stop budget publishes once, at all of MonthlyBudget spent' \
   'length == 1 and (.[0] | .NotificationType == "ACTUAL" and .ComparisonOperator == "GREATER_THAN"
-     and .ThresholdType == "PERCENTAGE" and .Threshold == 100)' \
+     and (.ThresholdType // "PERCENTAGE") == "PERCENTAGE" and .Threshold == 100)' \
   "$("${aws_cmd[@]}" budgets describe-notifications-for-budget --account-id "$APPS_ACCOUNT_ID" \
      --budget-name leverage-hosting-monthly --query Notifications)"
 # The owner's alerts (HA-21): $100, then every $40 through $780, then $800,
@@ -139,7 +140,9 @@ check 'control role: no Data API, no database secret, no invoke on app functions
   "$allowed | all(.[]; (.a | any(startswith(\"rds-data:\") or . == \"*\") | not)
      and (.r | any(test(\"db-admin|function:app-\")) | not))" \
   "$(role_documents leverage-hosting)"
-check 'control role: no managed policies' 'length == 0' \
+# roles.yaml attaches one managed policy to it, the edge writes (EdgeWrites).
+check 'control role: only the managed policy leverage-hosting-edge-writes' \
+  '[.[].PolicyName] == ["leverage-hosting-edge-writes"]' \
   "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name leverage-hosting --query AttachedPolicies)"
 check 'site unpacker role: only ECR reads and site writes' \
   "$allowed | all(.[]; .a | all(. == \"ecr:BatchGetImage\" or . == \"ecr:GetDownloadUrlForLayer\" or . == \"s3:PutObject\"
