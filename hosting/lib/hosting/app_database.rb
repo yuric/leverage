@@ -16,7 +16,28 @@ module Hosting
   # read-only and revoking the login's write privileges are best effort,
   # because the login owns the database and may override both with SET or
   # as its owner; a failure of either is logged, not raised. The database
-  # stays closed until the figures or the guard see it under the cap again.
+  # stays closed until the figures see it under the cap again. Whether it
+  # is closed is read from the cluster (the login's connection limit,
+  # limit), never taken from a record alone.
+  #
+  # Making, hardening and dropping run under the app's database lease
+  # (DatabaseLease; ADR 0035). Every statement that changes the login or
+  # the database is fenced: it runs in one transaction with a raise of the
+  # login's row in FENCES to the holder's token, and only while that row is
+  # not already higher, so a holder that paused and lost the lease runs
+  # nothing more, whatever it does next. Two statements cannot run in a
+  # transaction and so cannot be fenced: CREATE DATABASE and DROP
+  # DATABASE. Neither ever names the app's database. CREATE DATABASE makes
+  # a sealed database (no connection allowed) that the administrator
+  # owns, under a name of the holder's own attempt (unpublished). One
+  # fenced transaction publishes it: it takes the app's name and the
+  # login becomes its owner, both or neither. So a stale CREATE makes
+  # only a database the login has no right over, that no one can reach
+  # and no one can publish; the next holder drops it, and so does the
+  # minute guard, whether or not a deploy ever comes (leftover_apps,
+  # Jobs#reap_database_leftovers). DROP DATABASE names only a database a
+  # fenced statement renamed for dropping (condemned), or an unpublished
+  # one.
   class AppDatabase
     CONNECTION_LIMIT = 5
     SIZE_LIMIT = 1024**3
@@ -32,6 +53,16 @@ module Hosting
     ALTER_OPTIONS = "LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS".freeze
     # What the login may do in its own database, revoked while it is full.
     WRITE_PRIVILEGES = "CONNECT, CREATE, TEMPORARY".freeze
+    # The fence of each login, in the administrator's own database
+    # (postgres): the highest lease token whose statement has run. Plain
+    # SQL and PL/pgSQL, no extension.
+    FENCES = "leverage_database_fences".freeze
+    FENCE_TABLE = "CREATE TABLE IF NOT EXISTS #{FENCES} (login name PRIMARY KEY, token bigint NOT NULL)".freeze
+    # Raised by a fenced statement whose token is below the login's fence.
+    FENCED = "leverage_fenced".freeze
+
+    # A fenced statement found a newer holder's token: nothing ran.
+    class Fenced < StandardError; end
 
     def initialize(data_api, log: ->(_line) {})
       @sql = data_api
@@ -43,84 +74,213 @@ module Hosting
       "app_#{app_id}"
     end
 
-    # The app is being removed: ensure! made nothing more, and what there
-    # is of its login and database is the caller's to remove.
-    class Removed < StandardError; end
+    # The name a database is renamed to, under the fence, before it is
+    # dropped. Never an app's own name, and outside the size read's
+    # pattern.
+    def self.condemned(app_id)
+      "#{CONDEMNED}#{login(app_id)}"
+    end
 
-    # wanted answers whether the app may still have a database: false once
-    # a removal or teardown has begun (HA-24). Each removal marks the app
-    # before it drops, and drops only once, so a deploy that waited inside
-    # this script (for a resuming cluster, or between two statements) could
-    # otherwise make the login and database again after the drop. So the
-    # script asks before each CREATE, and asks again once it has ended,
-    # whether it succeeded or not: if the app is no longer wanted then, it
-    # raises Removed. It drops nothing: the database may be a live app's,
-    # whose route the removal has not retired yet, and a drop here would
-    # leave the app answering without it. The caller removes what is left
-    # by the removal's own steps, the route first (Deployer#finish_removal!),
-    # after its last write, so whichever comes first, the removal's drop or
-    # this last question, nothing is left behind.
-    def ensure!(app_id, password, full: false, wanted: -> { true })
+    CONDEMNED = "dropping_".freeze
+
+    # The name a holder makes the database under, sealed, before a fenced
+    # rename publishes it (ensure!): its own token's. Never an app's own
+    # name, and outside the size read's pattern.
+    def self.unpublished(app_id, token)
+      raise ArgumentError, "bad token" unless token.is_a?(Integer) && token.positive?
+      "#{UNPUBLISHED}#{login(app_id)}_#{token}"
+    end
+
+    UNPUBLISHED = "making_".freeze
+
+    # A database no one may connect to, the administrator's own until it
+    # is published (ensure!).
+    def self.create_sealed(name)
+      "CREATE DATABASE #{name} ALLOW_CONNECTIONS false"
+    end
+
+    # The statement, fenced: in one transaction, the login's fence is
+    # raised to token, and the statement runs, only while the fence was at
+    # most token; otherwise it raises FENCED and nothing changes. A plain
+    # SELECT is written as PERFORM, as PL/pgSQL needs.
+    def self.fenced(login, token, statement)
+      raise ArgumentError, "bad token" unless token.is_a?(Integer) && token.positive?
+      raise ArgumentError, "bad statement" if statement.include?("$fence$")
+      "DO $fence$ BEGIN INSERT INTO #{FENCES} AS f VALUES ('#{login}', #{token}) ON CONFLICT (login) DO UPDATE SET " \
+        "token = EXCLUDED.token WHERE f.token <= EXCLUDED.token; IF NOT FOUND THEN RAISE EXCEPTION '#{FENCED}'; END IF; " \
+        "#{statement.sub(/\ASELECT /, "PERFORM ")}; END $fence$"
+    end
+
+    # Run first by every holder of the lease, before it reads or decides
+    # anything: from now on no statement of an earlier holder runs. A
+    # holder whose token a newer one already passed is Fenced.
+    def raise_fence!(app_id, token)
+      fence_table!
+      run(self.class.fenced(self.class.login(app_id), token, "NULL"))
+    rescue StandardError => e
+      raise Fenced, e.message if e.message.include?(FENCED)
+      raise
+    end
+
+    # The fence table, shared by every app and made by whichever holder
+    # comes first. Two holders of different apps' leases that make it at
+    # once can meet in PostgreSQL's catalog, and one fails though the
+    # table is then there: a failure with the table there is no failure.
+    def fence_table!
+      run(FENCE_TABLE)
+    rescue StandardError
+      raise unless exists?("pg_tables", "tablename", FENCES)
+    end
+
+    # The whole script under the lease: the login with this password, its
+    # database, and their hardening. making: called with :login or
+    # :database before the first statement that makes it, when it is not
+    # there (the lease records its holder's grant as that one's maker,
+    # DatabaseLease#record_maker).
+    #
+    # The database is made sealed under this holder's own name
+    # (unpublished), the administrator's, hardened, and published under
+    # the app's name as the login's in one fenced transaction; only then
+    # may anyone connect. Databases an earlier holder made and never
+    # published go first. Whether it is closed at the size cap follows
+    # its size as read now, whatever was recorded: a database just made is
+    # open. Returns whether it is closed.
+    def ensure!(app_id, password, lease:, making: ->(_resource) {})
       login = self.class.login(app_id)
       verifier = Scram.verifier(password)
       raise ArgumentError, "bad verifier" unless Scram::VERIFIER.match?(verifier)
-      limit = full ? 0 : CONNECTION_LIMIT
 
-      begin
-        if exists?("pg_roles", "rolname", login)
-          run("ALTER ROLE #{login} WITH #{ALTER_OPTIONS} PASSWORD '#{verifier}'")
-        else
-          raise Removed unless wanted.call
-          run("CREATE ROLE #{login} WITH #{ROLE_OPTIONS} CONNECTION LIMIT #{limit} PASSWORD '#{verifier}'")
-        end
-        administer!(login)
-        unless exists?("pg_database", "datname", login)
-          raise Removed unless wanted.call
-          run("CREATE DATABASE #{login} OWNER #{login}")
-        end
-        run("REVOKE ALL ON DATABASE #{login} FROM PUBLIC")
-        run("REVOKE CONNECT ON DATABASE postgres FROM PUBLIC")
-        run("REVOKE CONNECT ON DATABASE template1 FROM PUBLIC")
-        SETTINGS.each { |name, value| run("ALTER ROLE #{login} SET #{name} = '#{value}'") }
-        full ? close!(app_id) : open!(app_id)
-      ensure
-        raise Removed unless wanted.call
+      drop_unpublished!(app_id, lease: lease)
+      role = exists?("pg_roles", "rolname", login)
+      database = exists?("pg_database", "datname", login)
+      full = database && size(app_id).to_i > SIZE_LIMIT
+      if role
+        guarded(lease, login, "ALTER ROLE #{login} WITH #{ALTER_OPTIONS} PASSWORD '#{verifier}'")
+      else
+        making.call(:login)
+        guarded(lease, login, "CREATE ROLE #{login} WITH #{ROLE_OPTIONS} CONNECTION LIMIT #{full ? 0 : CONNECTION_LIMIT} " \
+                              "PASSWORD '#{verifier}'")
       end
+      guarded(lease, login, administer(login))
+      publish!(app_id, lease, making) unless database
+      guarded(lease, login, "REVOKE ALL ON DATABASE #{login} FROM PUBLIC")
+      guarded(lease, login, "REVOKE CONNECT ON DATABASE postgres FROM PUBLIC")
+      guarded(lease, login, "REVOKE CONNECT ON DATABASE template1 FROM PUBLIC")
+      SETTINGS.each { |name, value| guarded(lease, login, "ALTER ROLE #{login} SET #{name} = '#{value}'") }
+      guarded(lease, login, "ALTER DATABASE #{login} ALLOW_CONNECTIONS true")
+      full ? close!(app_id, lease: lease) : open!(app_id, lease: lease)
+      full
     end
 
-    # Whether any of the app's login or database is there: a making of
-    # them that stopped part way is one to adopt (Deployer#own_resource!).
-    def present?(app_id)
-      login = self.class.login(app_id)
-      exists?("pg_roles", "rolname", login) || exists?("pg_database", "datname", login)
+    # Under the lease: no new session of the login, the open ones ended,
+    # the database renamed for dropping (all fenced), then dropped under
+    # that name, then the login. What a stopped drop or an unpublished
+    # making left goes too (drop_leftovers!).
+    def drop!(app_id, lease:)
+      drop_database!(app_id, lease: lease)
+      drop_login!(app_id, lease: lease)
     end
 
-    def drop!(app_id)
+    # Under the lease: the database alone, as drop! takes it.
+    def drop_database!(app_id, lease:)
       login = self.class.login(app_id)
-      administer!(login) if exists?("pg_roles", "rolname", login)
-      run("DROP DATABASE IF EXISTS #{login} WITH (FORCE)")
-      run("DROP ROLE IF EXISTS #{login}")
+      condemned = drop_leftovers!(app_id, lease: lease)
+      return unless exists?("pg_database", "datname", login)
+      role = exists?("pg_roles", "rolname", login)
+      guarded(lease, login, administer(login)) if role
+      guarded(lease, login, "ALTER ROLE #{login} CONNECTION LIMIT 0") if role
+      guarded(lease, login, "ALTER DATABASE #{login} ALLOW_CONNECTIONS false")
+      guarded(lease, login, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '#{login}'")
+      guarded(lease, login, "ALTER DATABASE #{login} RENAME TO #{condemned}")
+      lease.check!
+      run("DROP DATABASE IF EXISTS #{condemned} WITH (FORCE)")
+    end
+
+    # Under the lease: the login alone, once it owns no database (a role
+    # that owns one cannot be dropped).
+    def drop_login!(app_id, lease:)
+      guarded(lease, self.class.login(app_id), "DROP ROLE IF EXISTS #{self.class.login(app_id)}")
+    end
+
+    # Under the lease: a database a stopped drop renamed for dropping, and
+    # every database a holder made and never published, go. Only a drop
+    # renames to the one name and only a making makes the others, so none
+    # is ever an app's database. Returns the condemned name.
+    def drop_leftovers!(app_id, lease:, go: nil)
+      condemned = self.class.condemned(app_id)
+      if exists?("pg_database", "datname", condemned)
+        return nil unless go.nil? || go.call
+        lease.check!
+        run("DROP DATABASE IF EXISTS #{condemned} WITH (FORCE)")
+      end
+      drop_unpublished!(app_id, lease: lease, go: go) ? condemned : nil
     end
 
     # Over the size cap (HA-12): no new connection, then every session of
     # the login ended. Both are required. Read-only and the revoke follow,
-    # best effort.
-    def close!(app_id)
+    # best effort. Always under the lease, fenced: a deploy's (ensure!),
+    # or the guard's and the figures' (Jobs#limit_under_lease).
+    def close!(app_id, lease:)
       login = self.class.login(app_id)
-      run("ALTER ROLE #{login} CONNECTION LIMIT 0")
-      run("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{login}'")
-      best_effort(app_id, "read_only") { run("ALTER DATABASE #{login} SET default_transaction_read_only = on") }
-      best_effort(app_id, "revoke") { run("REVOKE #{WRITE_PRIVILEGES} ON DATABASE #{login} FROM #{login}") }
+      guarded(lease, login, "ALTER ROLE #{login} CONNECTION LIMIT 0")
+      guarded(lease, login, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '#{login}'")
+      best_effort(app_id, "read_only") { guarded(lease, login, "ALTER DATABASE #{login} SET default_transaction_read_only = on") }
+      best_effort(app_id, "revoke") { guarded(lease, login, "REVOKE #{WRITE_PRIVILEGES} ON DATABASE #{login} FROM #{login}") }
     end
 
     # Under the cap again: the login may connect and write. The grant and
     # the reset are best effort; the connection limit comes last and is
     # required.
-    def open!(app_id)
+    def open!(app_id, lease:)
       login = self.class.login(app_id)
-      best_effort(app_id, "grant") { run("GRANT #{WRITE_PRIVILEGES} ON DATABASE #{login} TO #{login}") }
-      best_effort(app_id, "reset_read_only") { run("ALTER DATABASE #{login} RESET default_transaction_read_only") }
-      run("ALTER ROLE #{login} CONNECTION LIMIT #{CONNECTION_LIMIT}")
+      best_effort(app_id, "grant") { guarded(lease, login, "GRANT #{WRITE_PRIVILEGES} ON DATABASE #{login} TO #{login}") }
+      best_effort(app_id, "reset_read_only") { guarded(lease, login, "ALTER DATABASE #{login} RESET default_transaction_read_only") }
+      guarded(lease, login, "ALTER ROLE #{login} CONNECTION LIMIT #{CONNECTION_LIMIT}")
+    end
+
+    # The login's connection limit as the cluster holds it: 0 once the
+    # database was closed at the size cap (close!) or is being dropped,
+    # nil when the login is not there.
+    def limit(app_id)
+      run("SELECT rolconnlimit FROM pg_roles WHERE rolname = '#{self.class.login(app_id)}'").first&.first&.then { |value| Integer(value) }
+    end
+
+    # {app_id => connection limit} for every app login.
+    def limits
+      run("SELECT rolname, rolconnlimit FROM pg_roles WHERE rolname LIKE 'app\\_%'")
+        .to_h { |(name, value)| [name.delete_prefix("app_"), Integer(value)] }
+    end
+
+    # How many sessions the app's login holds now. A database closed at
+    # the size cap must have none: the connection limit stops new ones
+    # only (close!).
+    def sessions(app_id)
+      Integer(run("SELECT count(*) FROM pg_stat_activity WHERE usename = '#{self.class.login(app_id)}'").first&.first || 0)
+    end
+
+    # {app_id => sessions} for every app login that holds any.
+    def session_counts
+      run("SELECT usename, count(*) FROM pg_stat_activity WHERE usename LIKE 'app\\_%' GROUP BY usename")
+        .to_h { |(name, count)| [name.delete_prefix("app_"), Integer(count)] }
+    end
+
+    # The apps with a database a stopped drop renamed, or one a holder
+    # made and never published: what drop_leftovers! takes.
+    def leftover_apps
+      run("SELECT datname FROM pg_database WHERE datname LIKE 'making\\_app\\_%' OR datname LIKE 'dropping\\_app\\_%'")
+        .filter_map { |(name)| name[/\A(?:#{UNPUBLISHED}|#{CONDEMNED})app_([a-z0-9]+)(?:_\d+)?\z/, 1] }
+        .select { |app_id| Ids::APP_ID.match?(app_id) }.uniq
+    end
+
+    # Whether the app's database is there, under its own name.
+    def database?(app_id)
+      exists?("pg_database", "datname", self.class.login(app_id))
+    end
+
+    # The size of the app's database in bytes, nil when it is not there.
+    def size(app_id)
+      login = self.class.login(app_id)
+      run("SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname = '#{login}'").first&.last&.then { |bytes| Integer(bytes) }
     end
 
     # {app_id => bytes} for every app database.
@@ -138,17 +298,63 @@ module Hosting
 
     private
 
+    # Under the lease, when the app's database is not there: its maker
+    # recorded, and the mark of a CREATE DATABASE that may still land
+    # (DatabaseLease#making); then it is made sealed under this holder's
+    # own name, the administrator's, made private, and published in one
+    # fenced transaction that gives it the app's name and makes the login
+    # its owner. A holder that lost the lease meanwhile publishes nothing,
+    # and what it made is never the login's.
+    def publish!(app_id, lease, making)
+      login = self.class.login(app_id)
+      unpublished = self.class.unpublished(app_id, lease.token)
+      making.call(:database)
+      lease.making do
+        lease.check!
+        run(self.class.create_sealed(unpublished))
+      end
+      guarded(lease, login, "REVOKE ALL ON DATABASE #{unpublished} FROM PUBLIC")
+      guarded(lease, login, "ALTER DATABASE #{unpublished} RENAME TO #{login}; ALTER DATABASE #{login} OWNER TO #{login}")
+    end
+
+    # Under the lease: every database an earlier holder of the app's lease
+    # made and never published. Their CREATE was sent before this holder
+    # raised the fence, so none of them can be published any more.
+    def drop_unpublished!(app_id, lease:, go: nil)
+      prefix = "#{UNPUBLISHED}#{self.class.login(app_id)}_"
+      run("SELECT datname FROM pg_database WHERE starts_with(datname, '#{prefix}')").each do |(name)|
+        next unless name.match?(/\A#{prefix}\d+\z/) && name != self.class.unpublished(app_id, lease.token)
+        return false unless go.nil? || go.call
+        lease.check!
+        run("DROP DATABASE IF EXISTS #{name} WITH (FORCE)")
+      end
+      true
+    end
+
     # On PostgreSQL 16 and later a role that is not a superuser makes a
     # database owned by another role only if it may SET ROLE to it, and
     # drops one only if it inherits its owner's rights. The administrator
     # created the login, so it may grant itself both; repeating the grant
     # changes nothing (spike item 4).
-    def administer!(login)
-      run("GRANT #{login} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE")
+    def administer(login)
+      "GRANT #{login} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE"
+    end
+
+    # Under the lease: the lease renewed and checked, then the statement
+    # fenced with its token. Fenced or Lost when the lease is no longer
+    # this holder's.
+    def guarded(lease, login, statement)
+      lease.check!
+      run(self.class.fenced(login, lease.token, statement))
+    rescue StandardError => e
+      raise Fenced, e.message if e.message.include?(FENCED)
+      raise
     end
 
     def best_effort(app_id, step)
       yield
+    rescue Fenced, DatabaseLease::Lost
+      raise
     rescue StandardError => e
       @log.call({ "event" => "database_close_step_failed", "app_id" => app_id, "step" => step, "error" => e.class.name })
     end

@@ -14,28 +14,107 @@ module Hosting
     STOP = { "pk" => "STOP", "sk" => "STOP" }.freeze
     # The count of web app places promised (create_app).
     WEB_APP_PLACES = { "pk" => "WEB_APP_PLACES", "sk" => "WEB_APP_PLACES" }.freeze
-    # On a reserved app whose route was withdrawn after an earlier deploy
-    # had gone live (withdraw_route!).
+    # The app's attribute that says the app has been live: written true
+    # by every switch, in the switch's own transaction (switch!), and
+    # never removed, whatever happens to the deploy that switched (a
+    # later switch, a withdrawal of its route, a Waive, a revoked grant).
+    # From the first switch on, visitors may have used the app and its
+    # database may hold what they stored, so a Waive of any grant never
+    # drops the database or the login, whoever made them. They go only
+    # with the app: at its removal, or with the removal of the one
+    # deploy it has ever been live through (FIRST_LIVE_GRANT; ADR 0035,
+    # item 5). An app without it never served anyone.
     LIVE_BEFORE = "live_before".freeze
+
+    # Which grant's deploy the app has been live through, two records
+    # that are never removed either. The app's first switch writes its
+    # grant (FIRST_LIVE_GRANT); a later switch, which is another grant's
+    # (a grant has one deploy, and it switches once), writes LIVE_AGAIN.
+    # While only one grant's deploy has ever been live, the app and what
+    # it holds are that deploy's alone, so the removal of that grant's
+    # deploy may take the whole app (Remover#whole_app?); once a second
+    # has, no removal of one grant's deploy does.
+    FIRST_LIVE_GRANT = "first_live_grant_id".freeze
+    # How many removals of one grant's deploy have ended on the app
+    # (finish_deploy_removal).
+    REMOVALS_ENDED = "removals_ended".freeze
+    LIVE_AGAIN = "live_again".freeze
+
+    # What a switch of grant_id's deploy adds to the app, from the app
+    # as the deploy worker read it. Only the app's newest grant's deploy
+    # switches, and the worker read the app after its grant was issued,
+    # so no other switch came between that read and this one.
+    def self.live_record(app, grant_id)
+      return { LIVE_BEFORE => true, FIRST_LIVE_GRANT => grant_id } unless been_live?(app)
+      app[FIRST_LIVE_GRANT] == grant_id ? { LIVE_BEFORE => true } : { LIVE_BEFORE => true, LIVE_AGAIN => true }
+    end
+
+    # The one grant whose deploy the app has been live through, nil when
+    # it never was, when a second grant's has been too, or when the first
+    # was not recorded.
+    def self.only_live_grant(app)
+      app[LIVE_AGAIN] == true ? nil : app[FIRST_LIVE_GRANT]
+    end
+
+    # Whether the app has been live. An app that is live always carries
+    # the record; its state is read too, so that no reader takes a live
+    # app for one that never served.
+    def self.been_live?(app)
+      app[LIVE_BEFORE] == true || app["state"] == "live"
+    end
+
     # On a reserved app whose route was withdrawn from a deploy: that
     # deploy's ID, until a restore or the next switch (restore!, switch!).
     WITHDRAWN_BY = "withdrawn_deploy_id".freeze
-    # On a web app, the grant whose deploy made its database, and the one
-    # whose deploy made its function, each recorded once it was made
-    # (confirm_resource), so a Waive of another grant never takes them
-    # with the whole app (Remover#remove_deploy, Remover#start). Each is
-    # ownership only with its confirmed mark (RESOURCE_CONFIRMED,
-    # Store.owner): the base release recorded the grant before it made
-    # anything, so a record without the mark is a claim to reconcile
-    # (Store.claim).
-    RESOURCE_GRANTS = { database: "database_grant_id", function: "function_grant_id" }.freeze
-    RESOURCE_CONFIRMED = { database: "database_owner_confirmed", function: "function_owner_confirmed" }.freeze
-    # The making of each in progress, recorded before its first operation
-    # (begin_resource): "<grant_id>/<attempt>".
-    RESOURCE_ATTEMPTS = { database: "database_attempt", function: "function_attempt" }.freeze
-    # A Waive's drop of the database its grant made (begin_database_drop).
-    DATABASE_DROPPING = "database_dropping".freeze
-    DATABASE_DROPPING_UNTIL = "database_dropping_until".freeze
+    # On a web app, the grant whose deploy made its function, recorded
+    # once it was made (confirm_resource), so a Waive of another grant
+    # never takes it with the whole app (Remover#remove_deploy,
+    # Remover#start). It is ownership only with its confirmed mark
+    # (RESOURCE_CONFIRMED, Store.owner): a grant recorded without the mark
+    # is a claim to reconcile (Store.claim).
+    RESOURCE_GRANTS = { function: "function_grant_id" }.freeze
+    RESOURCE_CONFIRMED = { function: "function_owner_confirmed" }.freeze
+    # The making of the function in progress, recorded before its first
+    # operation (begin_resource): "<grant_id>/<attempt>".
+    RESOURCE_ATTEMPTS = { function: "function_attempt" }.freeze
+
+    # The app's database lease (DatabaseLease): its holder, the time until
+    # which it is held, and the fence, one more on every taking, which is
+    # the holder's token and is never removed.
+    DATABASE_LEASE = "database_lease".freeze
+    DATABASE_LEASE_UNTIL = "database_lease_until".freeze
+    DATABASE_FENCE = "database_fence".freeze
+    # The grant whose deploy worker, holding the lease, found the login
+    # (LOGIN_MAKER) or the database (DATABASE_MAKER) not there and made it
+    # (record_database_maker): each its own, since a deploy may make the
+    # login and stop before the database, and another make the database.
+    # The only grant a Waive may drop that one for
+    # (Remover#settle_database!).
+    LOGIN_MAKER = "database_login_maker".freeze
+    DATABASE_MAKER = "database_maker".freeze
+    MAKERS = { login: LOGIN_MAKER, database: DATABASE_MAKER }.freeze
+    # Set under the lease before a CREATE DATABASE is sent, the one making
+    # statement no fence can stop: the time, in seconds since the epoch,
+    # by which it has certainly run or been given up (DatabaseLease#making).
+    # Removed once the statement answered. No removal of the app, or of a
+    # deploy of it, is done before it has passed (Remover#landed!).
+    DATABASE_MAKING_UNTIL = "database_making_until".freeze
+
+    # A Waive's mark on an app that has never been live, while it drops
+    # the database or login its grant made: the Waive's grant, written
+    # under the lease only while the app has still never been live
+    # (mark_waive_dropping), and removed with the Waive's last write
+    # (finish_deploy_removal). No switch commits while it is there
+    # (switch!): the switch holds no lease, so the two are ordered by
+    # these two conditional writes, and whichever commits first wins.
+    WAIVE_DROPPING = "waive_dropping".freeze
+
+    # The format of an app record, written when the app is made. The
+    # first deployment of the hosting service is ADR 0035's code or later,
+    # and no earlier release may run on its tables: a record with no
+    # format, or another one, is refused (app, take_database_lease), since
+    # nothing in it says who made the app's login and database.
+    FORMAT = 1
 
     # edge: the key value store CloudFront's viewer function reads
     # (EdgeSites), or nil where a function never writes a name entry.
@@ -123,7 +202,13 @@ module Hosting
     # --- Apps --------------------------------------------------------------
 
     def app(app_id)
-      @kv.get(:records, app_key(app_id))
+      Store.supported!(@kv.get(:records, app_key(app_id)))
+    end
+
+    # The app record, when this release may work on it (FORMAT).
+    def self.supported!(app)
+      return app if app.nil? || app["format"] == FORMAT
+      raise UnsupportedFormat, "app #{app["app_id"]} has format #{app["format"].inspect}, not #{FORMAT}"
     end
 
     # Apps whose removal has not ended, for the hourly sweep.
@@ -136,9 +221,12 @@ module Hosting
       binding && app(binding["app_id"])
     end
 
+    # The account's apps. One of another format is refused, as when it
+    # is read alone (app): nothing is listed, counted or removed for the
+    # account over a record this release may not work on.
     def apps_for_account(account_id)
       @kv.query(:records, index: "by-account", key: { "gsi1pk" => "ACCOUNT##{account_id}" })
-         .select { |item| item["sk"] == "APP" }
+         .select { |item| item["sk"] == "APP" }.each { |app| Store.supported!(app) }
     end
 
     # The account's number of apps in the live state, counted on the
@@ -149,8 +237,36 @@ module Hosting
                           timeout: timeout)
     end
 
+    # Every row of the records table that belongs to an app this
+    # release may work on (FORMAT), and the IDs of the apps it may not:
+    # the one way a job reads rows in bulk (all_apps, all_deploys,
+    # running_deploy_removals, web_apps). The format is read before
+    # anything else of a record. An app of another format (a newer
+    # release made it, and the service was rolled back) is logged, and
+    # every row of it, its deploys and grants included, is left out, so
+    # no job invokes, settles, sweeps or writes to anything of it, and
+    # the jobs still do the others' work.
+    def workable_rows(consistent: false)
+      rows = @kv.scan(:records, consistent: consistent)
+      unsupported = rows.select { |item| item["sk"] == "APP" && item["format"] != FORMAT }.map { |app| app["app_id"] }
+      unsupported.each { |app_id| @log.call({ "event" => "app_format_unsupported", "app_id" => app_id }) }
+      return [rows, unsupported] if unsupported.empty?
+      [rows.reject { |item| unsupported.include?(item["app_id"]) || unsupported.include?(item["pk"].to_s.delete_prefix("APP#")) },
+       unsupported]
+    end
+
+    # Every app this release may work on, for the scheduled jobs.
     def all_apps
-      @kv.scan(:records).select { |item| item["sk"] == "APP" }
+      workable_rows.first.select { |item| item["sk"] == "APP" }
+    end
+
+    # A scheduled job's write of what it computed for an app (the hourly
+    # figures), only while the record is there in this release's format.
+    # Returns nil when it is not.
+    def update_app_figures(app_id, set)
+      update_app(app_id, set: set, condition: { exists: true, equals: { "format" => FORMAT } })
+    rescue ConditionFailed
+      nil
     end
 
     # A new app (HA-18, HA-26): its place under the limit, its name, its
@@ -175,6 +291,7 @@ module Hosting
       return :web_places_full if web && !web_places.positive?
 
       account_id = app["account_id"]
+      app = app.merge("format" => FORMAT)
       app = app.merge("web_place" => true) if web
       generation = self.generation if web
       writes = [
@@ -365,9 +482,29 @@ module Hosting
     end
 
     # A strongly consistent scan: the initialization and the recount must
-    # not miss an app written just before them.
+    # not miss an app written just before them. An app of another format
+    # is refused (UnsupportedFormat), whatever its stack says, which this
+    # release cannot read: whether it holds a place can be neither judged
+    # nor marked. The count is then closed (close_web_places), so no new
+    # web app is admitted on a count that leaves it out, until a pass
+    # counts every app again; the figures fail meanwhile.
     def web_apps
-      @kv.scan(:records, consistent: true).select { |item| item["sk"] == "APP" && item["stack"] == "web_app" }
+      rows, unsupported = workable_rows(consistent: true)
+      unless unsupported.empty?
+        close_web_places
+        raise UnsupportedFormat, "apps #{unsupported.join(", ")} are of another format; the web app places are not counted"
+      end
+      rows.select { |item| item["sk"] == "APP" && item["stack"] == "web_app" }
+    end
+
+    # Closes an initialized count: every move of it, and so every new web
+    # app, is refused until the next initialization (initialize_web_places)
+    # has counted every app.
+    def close_web_places
+      @kv.update(:records, WEB_APP_PLACES, set: { "initialized" => false }, add: { "moves" => 1 },
+                                           condition: { exists: true, equals: { "initialized" => true } })
+    rescue ConditionFailed
+      nil
     end
 
     # The write of an app's mark, only while the app is as read. Each
@@ -377,7 +514,7 @@ module Hosting
     def mark_write(app, holds)
       { update: :records, key: app_key(app["app_id"]), set: { "web_place" => holds },
         condition: { equals: { "state" => app["state"], "latest_grant_id" => app["latest_grant_id"],
-                               "web_place" => app["web_place"] } } }
+                               "web_place" => app["web_place"], "format" => FORMAT } } }
     end
 
     # How long one initialization holds the count (the figures function's
@@ -550,7 +687,7 @@ module Hosting
       raise Busy, "the web app places' count kept changing"
     end
 
-    # The grant that owns the app's database or function: one recorded
+    # The grant that owns the app's function: one recorded
     # with the confirmed mark (confirm_resource, adopt_resource), nil
     # otherwise. A grant recorded without the mark is a claim the base
     # release wrote before what it names was made (claim), never
@@ -560,11 +697,11 @@ module Hosting
       grant if grant && app[RESOURCE_CONFIRMED.fetch(resource)] == true
     end
 
-    # The making of the app's database or function that is still to be
+    # The making of the app's function that is still to be
     # reconciled, as [claim, legacy]: an attempt (RESOURCE_ATTEMPTS,
     # legacy false), or a grant recorded without the confirmed mark
-    # (legacy true; the base release recorded it before CREATE ROLE, so
-    # nothing it names need be there). nil when there is none. The
+    # (legacy true; a release before recorded it before what it names was
+    # made, so nothing need be there). nil when there is none. The
     # claim's grant is Store.attempt_grant(claim) either way.
     def self.claim(app, resource)
       attempt = app[RESOURCE_ATTEMPTS.fetch(resource)]
@@ -574,12 +711,10 @@ module Hosting
     end
 
     # Records on the app that a deploy of grant_id is about to make its
-    # database or function (RESOURCE_ATTEMPTS), before the first operation,
-    # as "<grant_id>/<attempt>", only while grant_id is the app's newest
+    # function (RESOURCE_ATTEMPTS), before the first operation, as
+    # "<grant_id>/<attempt>", only while grant_id is the app's newest
     # grant, the app has neither an owner of it (RESOURCE_GRANTS) nor a
-    # claim, and is not being removed; a database also only while no
-    # Waive is dropping the one its grant made (DATABASE_DROPPING_UNTIL).
-    # Its owner is recorded only once it was made (confirm_resource). A
+    # claim, and is not being removed. Its owner is recorded only once it was made (confirm_resource). A
     # claim left behind (its deploy failed or stopped) is reconciled by
     # the next deploy that needs the resource (adopt_resource,
     # clear_claim). ConditionFailed otherwise.
@@ -587,7 +722,6 @@ module Hosting
       condition = { exists: true, equals: { RESOURCE_GRANTS.fetch(resource) => nil, RESOURCE_ATTEMPTS.fetch(resource) => nil,
                                             "latest_grant_id" => grant_id },
                     not_in: { "state" => %w[removing removed] } }
-      condition[:below] = { DATABASE_DROPPING_UNTIL => @clock.call.to_i } if resource == :database
       update_app(app_id, set: { RESOURCE_ATTEMPTS.fetch(resource) => token }, condition: condition)
     end
 
@@ -650,75 +784,159 @@ module Hosting
                      condition: { below: { "worker_until" => Time3339.format(@clock.call) } } }
     end
 
-    # Whether the worker of the deploy of the claim's grant may still be
-    # running.
-    def claim_running?(claim)
-      deploy_id = grant(Store.attempt_grant(claim))&.fetch("deploy_id", nil)
-      until_time = deploy_id && deploy(deploy_id)&.fetch("worker_until", nil)
-      !until_time.nil? && until_time >= Time3339.format(@clock.call)
-    end
-
     # The grant of an attempt token, or of a legacy claim (the grant
     # itself).
     def self.attempt_grant(token)
       token.to_s.split("/", 2).first
     end
 
-    # Whether the app holds a database or function another grant owns, or
-    # another grant's claim not yet reconciled: its ownership is not this
-    # grant's alone.
-    def resources_of_other_grants?(app, grant_id)
-      RESOURCE_GRANTS.each_key.any? do |resource|
-        owner = Store.owner(app, resource)
+    # The other grants that own or claim the app's function, or made its
+    # login or database (LOGIN_MAKER, DATABASE_MAKER): while one of them
+    # is there, the app's resources are not grant_id's alone.
+    def other_grants_with_resources(app, grant_id)
+      function = RESOURCE_GRANTS.each_key.flat_map do |resource|
         claim, = Store.claim(app, resource)
-        (owner && owner != grant_id) || (claim && Store.attempt_grant(claim) != grant_id)
+        [Store.owner(app, resource), claim && Store.attempt_grant(claim)]
       end
+      (function + MAKERS.values.map { |attribute| app[attribute] }).compact.uniq - [grant_id]
     end
 
-    # A Waive's removal drops the database its own grant made when nothing
-    # it keeps uses it (Remover#drop_waived_database!). First the app
-    # records the drop, only while the grant owns the database (owner, the
-    # default) or its claim of it is the one read (claim, legacy: the
-    # grant's own attempt or legacy claim, which never got as far as
-    # confirming it), it is the app's newest grant, the app is still live
-    # on live_deploy_id and the grant's deploy has no worker left
-    # (claim_ended), in one transaction: the owner or claim goes, and no
-    # deploy begins making the database until DATABASE_DROPPING_UNTIL has
-    # passed or the drop has ended (end_database_drop). ConditionFailed
+    # --- The database lease (DatabaseLease) ----------------------------------
+
+    # Takes the app's database lease for holder, only once no lease is held
+    # or the last one's time has passed, on a record of this format, and
+    # adds one to the fence, in one conditional write. Returns the app,
+    # whose DATABASE_FENCE is the holder's token. ConditionFailed
     # otherwise.
-    def begin_database_drop(app_id, grant_id, live_deploy_id, seconds, claim: nil, legacy: false)
-      held = if claim.nil?
-               { RESOURCE_GRANTS[:database] => grant_id, RESOURCE_CONFIRMED[:database] => true, RESOURCE_ATTEMPTS[:database] => nil }
-             elsif legacy
-               { RESOURCE_GRANTS[:database] => claim, RESOURCE_CONFIRMED[:database] => nil, RESOURCE_ATTEMPTS[:database] => nil }
-             else
-               { RESOURCE_ATTEMPTS[:database] => claim, RESOURCE_GRANTS[:database] => nil }
-             end
-      writes = [{ update: :records, key: app_key(app_id),
-                  set: { DATABASE_DROPPING => grant_id, DATABASE_DROPPING_UNTIL => @clock.call.to_i + seconds },
-                  remove: [RESOURCE_GRANTS[:database], RESOURCE_CONFIRMED[:database], RESOURCE_ATTEMPTS[:database]],
-                  condition: { equals: held.merge("latest_grant_id" => grant_id, "state" => "live", "live_deploy_id" => live_deploy_id) } }]
-      writes << claim_ended(grant_id)
-      @kv.write_all(writes.compact)
+    def take_database_lease(app_id, holder, seconds)
+      now = @clock.call.to_i
+      @kv.update(:records, app_key(app_id), set: { DATABASE_LEASE => holder, DATABASE_LEASE_UNTIL => now + seconds },
+                                            add: { DATABASE_FENCE => 1 },
+                                            condition: { exists: true, equals: { "format" => FORMAT },
+                                                         below: { DATABASE_LEASE_UNTIL => now } })
     end
 
-    # A drop recorded before (a run that stopped after begin_database_drop)
-    # is taken again before any statement, only while it is still this
-    # grant's, no deploy has claimed or owns the database since, the grant
-    # is still the app's newest and the app is still live on
-    # live_deploy_id: the drop's time starts again. ConditionFailed
-    # otherwise, and the caller clears the mark and drops nothing.
-    def renew_database_drop(app_id, grant_id, live_deploy_id, seconds)
-      update_app(app_id, set: { DATABASE_DROPPING_UNTIL => @clock.call.to_i + seconds },
-                         condition: { equals: { DATABASE_DROPPING => grant_id, RESOURCE_GRANTS[:database] => nil,
-                                                RESOURCE_ATTEMPTS[:database] => nil, "latest_grant_id" => grant_id,
-                                                "state" => "live", "live_deploy_id" => live_deploy_id } })
+    # The lease's time starts again, only while it is still holder's with
+    # token: no one has taken it since, even if its time passed. Returns
+    # the app.
+    def renew_database_lease(app_id, holder, token, seconds)
+      update_app(app_id, set: { DATABASE_LEASE_UNTIL => @clock.call.to_i + seconds }, condition: lease_held(holder, token))
     end
 
-    def end_database_drop(app_id, grant_id)
-      update_app(app_id, remove: [DATABASE_DROPPING, DATABASE_DROPPING_UNTIL], condition: { equals: { DATABASE_DROPPING => grant_id } })
+    def release_database_lease(app_id, holder)
+      update_app(app_id, remove: [DATABASE_LEASE, DATABASE_LEASE_UNTIL], condition: { equals: { DATABASE_LEASE => holder } })
     rescue ConditionFailed
       nil
+    end
+
+    # grant_id makes the login or the database (resource, MAKERS):
+    # written by the holder that found it not there, before its first
+    # statement that makes it, over whatever was recorded, which named
+    # nothing that is there.
+    def record_database_maker(app_id, holder, token, resource, grant_id)
+      update_app(app_id, set: { MAKERS.fetch(resource) => grant_id }, condition: lease_held(holder, token))
+    end
+
+    # The login or the database grant_id made was dropped. With the
+    # database goes what was recorded of its size cap: the next one is
+    # made empty.
+    def clear_database_maker(app_id, holder, token, resource, grant_id)
+      condition = lease_held(holder, token)
+      condition[:equals][MAKERS.fetch(resource)] = grant_id
+      update_app(app_id, remove: [MAKERS.fetch(resource)], set: resource == :database ? { "database_full" => false } : {},
+                         condition: condition)
+    end
+
+    # The mark of a CREATE DATABASE that may still land
+    # (DATABASE_MAKING_UNTIL): set to until_time, or removed with nil,
+    # only while the lease is holder's with token.
+    def mark_database_making(app_id, holder, token, until_time)
+      update_app(app_id, set: until_time ? { DATABASE_MAKING_UNTIL => until_time } : {},
+                         remove: until_time ? [] : [DATABASE_MAKING_UNTIL], condition: lease_held(holder, token))
+    end
+
+    # Whether the app's database is closed at the size cap (HA-12), as
+    # last carried out in full: written only under the lease, after the
+    # statements that closed or opened it (Jobs#limit_under_lease,
+    # Deployer#step_database). Never proof of what the cluster holds:
+    # every decision reads the login's connection limit too.
+    def record_database_full(app_id, holder, token, full)
+      update_app(app_id, set: { "database_full" => full }, condition: lease_held(holder, token))
+    end
+
+    # The Waive of grant_id is about to drop the database or login its
+    # grant made: its mark (WAIVE_DROPPING), written only while holder
+    # holds the lease with token, the app has never been live and its
+    # newest grant is still the one the decision read. False, with nothing
+    # written, when the app went live or got a newer grant meanwhile: the
+    # Waive then drops nothing. ConditionFailed when the lease is lost.
+    def mark_waive_dropping(app_id, holder, token, grant_id, latest_grant_id)
+      condition = lease_held(holder, token)
+      condition[:equals].merge!(LIVE_BEFORE => nil, "latest_grant_id" => latest_grant_id)
+      update_app(app_id, set: { WAIVE_DROPPING => grant_id }, condition: condition)
+      true
+    rescue ConditionFailed
+      app = self.app(app_id)
+      raise unless app && app[DATABASE_LEASE] == holder && app[DATABASE_FENCE] == token
+      false
+    end
+
+    # A holder of the lease that is not that Waive removes a mark a Waive
+    # left when it stopped: no drop is under way while another holds the
+    # lease, and the Waive decides again when it runs again.
+    def clear_waive_dropping(app_id, holder, token)
+      update_app(app_id, remove: [WAIVE_DROPPING], condition: lease_held(holder, token))
+    end
+
+    # A Waive's removal is done: one transaction, so nothing is left to
+    # hand over. On a web app it is written only while holder still holds
+    # the app's database lease with token (the Waive saw, under the lease,
+    # that no worker of its grant can make anything more), and it removes
+    # the Waive's mark (WAIVE_DROPPING). as_read: the app as the caller
+    # read it; the write holds only while no other removal's last write
+    # came since (REMOVALS_ENDED, which each adds one to), so two
+    # removals that end together never both decide from the other
+    # unfinished. take: when this removal takes the whole app, the app is
+    # marked removing in the same transaction, only while it is
+    # otherwise as read too (removal_mark),
+    # which is the recorded obligation to remove the whole app; the
+    # caller then carries it out, and so does a redelivery or the hourly
+    # sweep. ConditionFailed, with nothing written, otherwise.
+    def finish_deploy_removal(grant_id, app_id, as_read:, holder: nil, token: nil, take: false, now: nil)
+      condition = holder ? lease_held(holder, token) : { exists: true, equals: {} }
+      ended = as_read[REMOVALS_ENDED]
+      condition[:equals][REMOVALS_ENDED] = ended
+      set = { REMOVALS_ENDED => ended.to_i + 1 }
+      if take
+        mark = removal_mark(as_read)
+        condition[:equals].merge!(mark[:equals])
+        condition[:not_in] = mark[:not_in]
+        set.merge!("state" => "removing", "removal_started_at" => now)
+      end
+      @kv.write_all([{ update: :records, key: grant_key(grant_id), set: { "removal" => "done" }, condition: { exists: true } },
+                     { update: :records, key: app_key(app_id), set: set, remove: holder ? [WAIVE_DROPPING] : [], condition: condition }])
+    end
+
+    # The condition of the mark that takes the whole of an app for the
+    # removal of one grant's deploy, from the app as the choice read it:
+    # only while what the app records of having been live (LIVE_BEFORE,
+    # FIRST_LIVE_GRANT, LIVE_AGAIN) is as read, so no switch came since,
+    # its state and newest grant are those, and so are the grants that
+    # own, claim or made its function, login and database. A deploy that
+    # went live, a grant issued or a login another grant's deploy began
+    # making after the read keeps the app.
+    def removal_mark(as_read)
+      equals = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"],
+                 "latest_grant_id" => as_read["latest_grant_id"] }
+      ([LIVE_BEFORE, FIRST_LIVE_GRANT, LIVE_AGAIN] + RESOURCE_GRANTS.values + RESOURCE_CONFIRMED.values +
+       RESOURCE_ATTEMPTS.values + MAKERS.values).each do |attribute|
+        equals[attribute] = as_read[attribute]
+      end
+      { equals: equals, not_in: { "state" => %w[removed removing] } }
+    end
+
+    def lease_held(holder, token)
+      { exists: true, equals: { DATABASE_LEASE => holder, DATABASE_FENCE => token } }
     end
 
     def update_app(app_id, set: {}, remove: [], condition: nil)
@@ -777,8 +995,10 @@ module Hosting
       @kv.write_all([
                      { update: :names, key: { "name" => app_name }, set: route,
                        condition: { equals: { "app_id" => app_id }, not_in: { "state" => %w[removed] } } },
-                     { update: :records, key: app_key(app_id), set: app_set, remove: [WITHDRAWN_BY],
-                       condition: { exists: true, equals: { "latest_grant_id" => deploy["grant_id"], "live_deploy_id" => live_deploy_id },
+                     { update: :records, key: app_key(app_id), set: app_set.merge(LIVE_BEFORE => true), remove: [WITHDRAWN_BY],
+                       condition: { exists: true,
+                                    equals: { "latest_grant_id" => deploy["grant_id"], "live_deploy_id" => live_deploy_id,
+                                              WAIVE_DROPPING => nil },
                                     not_in: { "state" => %w[removing removed] } } },
                      { update: :records, key: deploy_key(deploy["deploy_id"]), set: replaced.merge("switched" => true),
                        condition: { exists: true, equals: { "switched" => nil }, not_in: { "state" => %w[succeeded failed] } } },
@@ -886,12 +1106,9 @@ module Hosting
     # is never undone. The router then answers the name as no app (HA-7:
     # nothing but an approved digest runs). ConditionFailed otherwise.
     #
-    # A reserved app is otherwise one that never went live, and a Waive of
-    # such an app's deploy takes the whole app (Remover#remove_deploy). So
-    # when the withdrawn deploy replaced an earlier live one, or the app
-    # was live before already, the app keeps LIVE_BEFORE: the function and
-    # database are not this deploy's alone, and a Waive stays scoped to
-    # its deploy (HA-11).
+    # The app keeps LIVE_BEFORE, which the deploy's switch wrote: it has
+    # been live, so a Waive stays scoped to its deploy (HA-11;
+    # Remover#remove_deploy).
     #
     # The app records the withdrawn deploy (WITHDRAWN_BY), so that its
     # repair may put the version before it back afterwards (restore! with
@@ -900,9 +1117,7 @@ module Hosting
     # mismatch with the withdrawal).
     def withdraw_route!(app, deploy, mark: nil)
       old = name(app["name"])
-      replaced = deploy.values_at("previous_deploy_id", "previous_version", "previous_site_prefix").any?
       set = { "state" => "reserved", WITHDRAWN_BY => deploy["deploy_id"] }
-      set[LIVE_BEFORE] = true if replaced || app[LIVE_BEFORE]
       writes = [
         { update: :names, key: { "name" => app["name"] }, set: { "state" => "reserved" },
           condition: { equals: { "app_id" => app["app_id"], "state" => "live" } } },
@@ -993,7 +1208,7 @@ module Hosting
 
     # Grants whose Waive's removal is running, for the hourly sweep.
     def running_deploy_removals
-      @kv.scan(:records).select { |item| item["sk"] == "GRANT" && item["removal"] == "running" }
+      workable_rows.first.select { |item| item["sk"] == "GRANT" && item["removal"] == "running" }
     end
 
     # A newer grant supersedes every earlier one of the app, in one
@@ -1096,9 +1311,10 @@ module Hosting
       stale?(deploy) ? fail_stale(deploy) : deploy
     end
 
-    # Every deploy record, for the hourly sweep.
+    # Every deploy record of an app this release may work on, for the
+    # hourly sweep.
     def all_deploys
-      @kv.scan(:records).select { |item| item["sk"] == "DEPLOY" }
+      workable_rows.first.select { |item| item["sk"] == "DEPLOY" }
     end
 
     # condition: in the store's condition language; the deploy worker's

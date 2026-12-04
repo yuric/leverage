@@ -63,14 +63,91 @@ class LifecycleTest < Minitest::Test
     assert(@w.lines.any? { |line| line["event"] == "deploy_restored" })
   end
 
-  # A first deploy that went live and then failed has nothing earlier to
-  # keep: Waive takes the whole app, as before.
+  # A first deploy that went live and then failed. The app has been
+  # live only through that grant's deploy, and no other grant has a part
+  # in it, so the removal of that grant's deploy takes the whole app
+  # (ADR 0035, item 5).
   def test_waiving_a_first_deploy_that_failed_after_its_switch_removes_the_app
     @w.signer.define_singleton_method(:sign) { |*| raise "made-up KMS failure" }
     failed = @w.deploy!
-    status, body = @w.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove",
-                           { "action_id" => World::ACTION, "grant_id" => failed["grant_id"] })
+    app = @w.store.app(failed["app"]["app_id"])
+    assert_equal [true, failed["grant_id"], nil],
+                 app.values_at(Hosting::Store::LIVE_BEFORE, Hosting::Store::FIRST_LIVE_GRANT, Hosting::Store::LIVE_AGAIN)
+    status, body = waive(failed["grant_id"])
     assert_equal [202, "app"], [status, body["removal"]["scope"]]
+  end
+
+  # The sequence of the sixth review's finding 1. A first deploy
+  # succeeds: it switched, so the app has been live. The Mac refuses its
+  # receipt, and the owner's Remove app is sent with the deploy's grant.
+  # The removal takes the whole app: the function, the database and the
+  # login go, the name is retired and the place is released, and only
+  # then is the removal answered done.
+  def test_remove_app_after_a_first_deploys_refused_receipt_releases_the_place
+    deploy = @w.deploy!
+    assert_equal "succeeded", deploy["state"]
+    app_id = deploy["app"]["app_id"]
+    name = deploy["app"]["name"]
+    places = @w.store.web_app_places_taken
+    account_places = @w.store.account(World::ACCOUNT)["places"]
+    @w.database.rows["app_#{app_id}"] << "what the only live version stored"
+
+    status, body = waive(deploy["grant_id"])
+    assert_equal [202, "app", "running"], [status, body["removal"]["scope"], body["removal"]["state"]]
+    @w.run_teardown_worker
+    status, body = waive(deploy["grant_id"])
+    assert_equal [200, "app", "done", "removed"], [status, body["removal"]["scope"], body["removal"]["state"], body["app"]["state"]]
+    assert_equal "removed", @w.store.app(app_id)["state"]
+    refute @w.functions.function_exists?(Hosting::Deployer.function_name(app_id))
+    assert_empty @w.database.databases
+    assert_empty @w.database.roles
+    assert_equal "removed", @w.store.name(name)["state"], "the name is retired"
+    assert_equal places - 1, @w.store.web_app_places_taken
+    assert_equal account_places - 1, @w.store.account(World::ACCOUNT)["places"]
+    status, = @w.grant(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")
+    assert_equal 201, status, "the owner's next app is admitted"
+  end
+
+  # A Waive of the deploy that answers, whose restore and withdrawal are
+  # both refused while the app still answers with it: a refused write
+  # says only that something was not as read. The removal is not
+  # recorded done; its next run reads again and puts the earlier
+  # version back.
+  def test_a_waive_is_not_done_while_the_waived_deploy_still_answers
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    waive(second["grant_id"])
+    store = @w.store
+    originals = %i[restore! withdraw_route!].to_h { |name| [name, store.method(name)] }
+    originals.each_key { |name| store.define_singleton_method(name) { |*, **| raise Hosting::ConditionFailed, "made-up refusal" } }
+    assert_raises(Hosting::RemovalUnfinished) { @w.run_teardown_worker }
+    originals.each { |name, original| store.define_singleton_method(name, original) }
+    assert_equal "running", @w.store.grant(second["grant_id"])["removal"]
+    assert_equal ["live", second["deploy_id"]], @w.store.app(app_id).values_at("state", "live_deploy_id")
+    assert @w.functions.functions["app-#{app_id}"][:versions].key?("2"), "the version that answers is not deleted"
+
+    Hosting::TeardownWorker.run(@w.deps, { "remove_deploy" => second["grant_id"] })
+    assert_equal "done", @w.store.grant(second["grant_id"])["removal"]
+    assert_equal ["live", first["deploy_id"]], @w.store.app(app_id).values_at("state", "live_deploy_id")
+  end
+
+  # The same once a second grant's deploy has been live: the app is no
+  # longer one deploy's alone. The removal of the newer deploy puts the
+  # earlier version back, and that of the earlier one takes nothing of
+  # the app; neither is answered with the app removed.
+  def test_removing_one_deploy_of_an_app_two_deploys_were_live_on_keeps_the_app
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal true, @w.store.app(app_id)[Hosting::Store::LIVE_AGAIN]
+    [second, first].each do |deploy|
+      status, body = waive(deploy["grant_id"])
+      assert_equal "deploy", body["removal"]["scope"], status
+      @w.run_teardown_worker
+      refute_includes %w[removing removed], @w.store.app(app_id)["state"]
+    end
+    assert_includes @w.database.databases.keys, "app_#{app_id}"
   end
 
   # Deleting an earlier version or image cannot fail a deploy that is
@@ -1116,9 +1193,12 @@ class LifecycleTest < Minitest::Test
     end
   end
 
-  # A Waive of a first deploy that never went live chooses to remove the
-  # whole app; a newer deploy that goes live before the removal's mark
-  # makes it choose again, and only the waived deploy's own goes.
+  # A Waive of a first deploy that never went live, the app's only
+  # grant, chooses to remove the whole app; a newer grant issued, whose
+  # deploy goes live, before the removal's mark makes it choose again,
+  # and only the waived deploy's own goes. (A newer grant already there
+  # when the Waive chooses keeps the app at once: third review of #299,
+  # finding 1, database_invariants_test.rb.)
   def test_a_waive_of_a_first_deploy_never_takes_a_deploy_that_went_live_meanwhile
     _, grant = @w.grant
     app_id = grant["app"]["app_id"]
@@ -1127,15 +1207,19 @@ class LifecycleTest < Minitest::Test
     _, started = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST })
     Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
     assert_equal "reserved", @w.store.app(app_id)["state"]
-    later_grant, later = started_deploy(digest: World::OTHER_DIGEST)
+    @w.time += 1100
+    later_grant = later = nil
     store = @w.store
     world = @w
+    test = self
     original = store.method(:update_app)
     once = true
     store.define_singleton_method(:update_app) do |id, **options|
       if once && options.dig(:set, "state") == "removing"
         once = false
-        Hosting::Deployer.new(world.deps).run(later["deploy_id"]) # goes live between the choice and the mark
+        # Issued and live between the choice and the mark.
+        later_grant, later = test.started_deploy(digest: World::OTHER_DIGEST)
+        Hosting::Deployer.new(world.deps).run(later["deploy_id"])
       end
       original.call(id, **options)
     end

@@ -44,7 +44,9 @@ module Hosting
     # in several passes a minute: the schedule's finest rate is one minute,
     # and the login can turn its statement timeout off for its own session.
     # The first pass also closes any database over the size cap, so a full
-    # one is closed within a minute rather than at the next hourly figures.
+    # one is closed within a minute rather than at the next hourly figures,
+    # and drops what a stopped making or drop of a database left
+    # (reap_database_leftovers).
     def database_guard
       return 0 unless awake?
       started = @deps.now
@@ -55,8 +57,10 @@ module Hosting
           break if @deps.now - started + GUARD_PAUSE > GUARD_BUDGET
           @deps.sleeper.call(GUARD_PAUSE)
         end
-        close_full_databases(database) if pass.zero?
         ended += database.end_long_statements!
+        next unless pass.zero?
+        close_full_databases(database)
+        reap_database_leftovers(database, started)
       end
       ended
     end
@@ -69,7 +73,11 @@ module Hosting
       day_rows = @deps.logs.query(now - (FIGURE_DAYS * 86_400), now,
                                   "filter ispresent(app) | stats sum(view) as views, sum(woke) as wakeups, " \
                                   "sum(error) as errors by app, datefloor(@timestamp, 1d) as day")
+      apps = @store.all_apps
+      known = apps.to_set { |app| app["app_id"] }
       day_rows.each do |row|
+        # Only for an app this release may work on (Store#workable_rows).
+        next unless known.include?(row["app"])
         @store.put_day(row["app"], row["day"].to_s[0, 10], { "views" => row["views"].to_i, "wake_ups" => row["wakeups"].to_i,
                                                              "server_errors" => row["errors"].to_i })
       end
@@ -77,9 +85,12 @@ module Hosting
                                    "filter ispresent(app) | stats count_distinct(visitor) as visitors, " \
                                    "max(@timestamp) as last_visit by app")
       weekly = week_rows.to_h { |row| [row["app"], row] }
-      sizes = awake? ? AppDatabase.new(@deps.database, log: @deps.log).sizes : nil
+      cluster = awake? ? AppDatabase.new(@deps.database, log: @deps.log) : nil
+      sizes = cluster&.sizes
+      limits = cluster&.limits
+      sessions = cluster&.session_counts
 
-      @store.all_apps.each do |app|
+      apps.each do |app|
         next unless %w[live reserved].include?(app["state"])
         app_id = app["app_id"]
         since = (now.utc.to_date - 6).iso8601
@@ -99,9 +110,9 @@ module Hosting
         set["image_size_bytes"] = image[:size_bytes] if image
         if sizes&.key?(app_id)
           set["database_size_bytes"] = sizes[app_id]
-          set.merge!(database_limit(app, sizes[app_id]))
+          database_limit(app, sizes[app_id], limits[app_id], sessions.fetch(app_id, 0))
         end
-        @store.update_app(app_id, set: set)
+        @store.update_app_figures(app_id, set)
       end
       reconcile_edge
       counted = reconcile_web_places
@@ -232,32 +243,119 @@ module Hosting
     # Over 1 GB a login may not connect and its sessions end; making the
     # database read-only and revoking its writes are best effort, since the
     # login owns it and can undo both. Under it again, it may connect
-    # (HA-12).
-    def database_limit(app, bytes)
-      full = bytes > AppDatabase::SIZE_LIMIT
-      return {} if full == (app["database_full"] == true)
-      database = AppDatabase.new(@deps.database, log: @deps.log)
-      full ? database.close!(app["app_id"]) : database.open!(app["app_id"])
-      { "database_full" => full }
-    rescue StandardError => e
-      @deps.log.call({ "event" => "database_close_failed", "app_id" => app["app_id"], "error" => e.class.name })
-      {}
+    # (HA-12). The decision, the statements and the app's database_full
+    # are all under the app's database lease (limit_under_lease), so no
+    # deploy opens a database the cap closed meanwhile, nor records it
+    # open. limit: the login's connection limit as the cluster holds it.
+    def database_limit(app, bytes, limit, sessions)
+      return if limit.nil? || settled?(app, bytes > AppDatabase::SIZE_LIMIT, limit, sessions)
+      limit_under_lease(app["app_id"], AppDatabase.new(@deps.database, log: @deps.log), close_only: false)
+    end
+
+    # Whether the cap needs nothing done: the record says the database
+    # was closed, or opened, in full (database_full is written only after
+    # the statements), and the cluster still holds it so: the login's
+    # connection limit is 0 exactly while it is closed, and a closed
+    # database's login holds no session. A close or an open whose record
+    # was never written, or that stopped half way (the limit set and the
+    # sessions not ended, whatever the record already said), is therefore
+    # carried out again.
+    def settled?(app, full, limit, sessions)
+      (app["database_full"] == true) == full && limit.zero? == full && !(full && sessions.positive?)
     end
 
     # The guard's part of the cap: only closing. Opening again waits for the
     # hourly figures, which read every app.
     def close_full_databases(database)
-      database.sizes.each do |app_id, bytes|
-        next unless bytes > AppDatabase::SIZE_LIMIT && Ids::APP_ID.match?(app_id)
+      over = database.sizes.select { |app_id, bytes| bytes > AppDatabase::SIZE_LIMIT && Ids::APP_ID.match?(app_id) }
+      return if over.empty?
+      limits = database.limits
+      sessions = database.session_counts
+      over.each_key do |app_id|
         app = @store.app(app_id)
-        next unless app && app["database_full"] != true && !%w[removing removed].include?(app["state"])
-        begin
-          database.close!(app_id)
-          @store.update_app(app_id, set: { "database_full" => true })
-        rescue StandardError => e
-          @deps.log.call({ "event" => "database_close_failed", "app_id" => app_id, "error" => e.class.name })
-        end
+        next unless app && limits[app_id] && !%w[removing removed].include?(app["state"])
+        next if settled?(app, true, limits[app_id], sessions.fetch(app_id, 0))
+        limit_under_lease(app_id, database, close_only: true)
+      rescue UnsupportedFormat
+        next
       end
+    end
+
+    # Under the app's database lease, taken without waiting: the size, the
+    # login's connection limit and its sessions read again, compared with
+    # database_full as the lease read it (settled?), and the database
+    # closed (or, unless close_only, opened) with every statement fenced,
+    # then the flag recorded while the lease is still this holder's. A
+    # lease another holds (a deploy's database step, a removal) leaves it
+    # for the next minute or hour: that holder closes or opens by the size
+    # too, and the next pass sees the size again.
+    def limit_under_lease(app_id, database, close_only:)
+      DatabaseLease.hold(@deps, app_id, "size #{app_id}", patience: 0) do |lease|
+        app = lease.app
+        next if %w[removing removed].include?(app["state"])
+        bytes = database.size(app_id)
+        limit = database.limit(app_id)
+        next if bytes.nil? || limit.nil?
+        full = bytes > AppDatabase::SIZE_LIMIT
+        next if settled?(app, full, limit, full ? database.sessions(app_id) : 0) || (close_only && !full)
+        full ? database.close!(app_id, lease: lease) : database.open!(app_id, lease: lease)
+        lease.record_full(full) unless app["database_full"] == full
+      end
+    rescue DatabaseLease::Held
+      @deps.log.call({ "event" => "database_limit_deferred", "app_id" => app_id })
+    rescue StandardError => e
+      @deps.log.call({ "event" => "database_close_failed", "app_id" => app_id, "error" => e.class.name })
+    end
+
+    # At most this many apps' leftovers go in one invocation of the guard.
+    REAP_APPS = 5
+    # And at most this many are tried, so a pass of failures stays short.
+    REAP_TRIES = 15
+    # No clean-up begins later than this many seconds into the guard's
+    # run: one that then takes as long as a statement may (30 seconds)
+    # still ends inside the function's 55.
+    REAP_BUDGET = 10
+
+    # What a stopped making or drop of a database left on the cluster (a
+    # sealed database a dead worker's CREATE DATABASE made, or one renamed
+    # for a drop that never ran) goes, under each app's lease taken
+    # without waiting, whether or not a deploy or removal of that app ever
+    # comes. A holder at work keeps the lease, and its own unpublished
+    # database with it; one that lost the lease is fenced out once this
+    # one holds it, so what it made can no longer be published.
+    def reap_database_leftovers(database, started = @deps.now)
+      apps = database.leftover_apps
+      return if apps.empty?
+      reaped = 0
+      in_time = -> { @deps.now - started <= REAP_BUDGET }
+      # Each minute begins one app further on, and only a clean-up that
+      # was carried out counts toward the pass's few: apps whose drop
+      # keeps failing, whose lease is held, or that this release may not
+      # work on never keep the others waiting.
+      apps.rotate((@deps.now.to_i / 60) % apps.length).first(REAP_TRIES).each do |app_id|
+        break if reaped == REAP_APPS || !in_time.call
+        next unless workable?(app_id)
+        # The time is asked again before each drop: an app may have left
+        # several databases, and each drop may take as long as the first.
+        done = DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0) do |lease|
+          database.drop_leftovers!(app_id, lease: lease, go: in_time)
+        end
+        break unless done
+        reaped += 1
+        @deps.log.call({ "event" => "database_leftovers_dropped", "app_id" => app_id })
+      rescue DatabaseLease::Held
+        @deps.log.call({ "event" => "database_limit_deferred", "app_id" => app_id })
+      rescue StandardError => e
+        @deps.log.call({ "event" => "database_close_failed", "app_id" => app_id, "error" => e.class.name })
+      end
+    rescue StandardError => e
+      @deps.log.call({ "event" => "database_close_failed", "error" => e.class.name })
+    end
+
+    def workable?(app_id)
+      !@store.app(app_id).nil?
+    rescue UnsupportedFormat
+      false
     end
 
     def awake?

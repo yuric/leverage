@@ -503,8 +503,18 @@ def code_item_4():
     """The same statements as the hosting test pins them on the code."""
     text = (HERE.parent.parent / "hosting" / "test" / "app_database_test.rb").read_text()
     body = text.split("SPIKE_ITEM_4 = <<~SQL.lines.map(&:chomp)\n", 1)[1].split("\n  SQL\n", 1)[0]
-    # The heredoc reads a doubled backslash as one.
-    return [line.strip().replace("\\\\", "\\") for line in body.splitlines() if line.strip()]
+    # The heredoc reads a doubled backslash as one. A fenced statement is
+    # written FENCED and its inner statement, as the README lists it.
+    lines = [line.strip().replace("\\\\", "\\") for line in body.splitlines() if line.strip()]
+    return [re.sub(r"\A#\{FENCE\} (.*); END \$fence\$\Z", r"FENCED \1", line) for line in lines]
+
+
+def code_fence():
+    """The fence the hosting test pins on the code, with <statement> for
+    the inner statement."""
+    text = (HERE.parent.parent / "hosting" / "test" / "app_database_test.rb").read_text()
+    parts = re.search(r'FENCE = "(.*?)" \\\n\s+"(.*?)"\.freeze', text)
+    return parts.group(1) + parts.group(2) + " <statement>; END $fence$"
 
 
 class SpikeItem4Test(unittest.TestCase):
@@ -515,8 +525,16 @@ class SpikeItem4Test(unittest.TestCase):
     def test_the_readme_lists_the_statements_the_code_runs(self):
         code = code_item_4()
         self.assertGreater(len(code), 20)
-        self.assertIn("GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE", code)
+        self.assertIn("FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE", code)
         self.assertEqual(code, readme_item_4())
+
+    # FENCED in the list stands for the fence the code wraps it in, as the
+    # README gives it once (ADR 0035).
+    def test_the_readme_gives_the_fence_the_code_runs(self):
+        lines, start = readme_item(4)
+        _, following = readme_item(5)
+        item = "\n".join(lines[start:following])
+        self.assertIn(code_fence(), [line.strip() for line in item.splitlines()])
 
     # Ticking the item once it passes must not break the check.
     def test_the_item_is_found_ticked_or_not(self):
@@ -770,10 +788,30 @@ class FailureAlarmsTest(unittest.TestCase):
         "deploy_image_check_failed": "the check is made again by the receipt step, by every later delivery and, "
                                      "while the version was never read, by the hourly sweep; a version found "
                                      "running another image logs deploy_wrong_image, which is alarmed",
-        "waived_database_dropped": "not a failure: a Waive removed the database and login its own grant made, "
-                                   "which nothing kept uses (HA-11, remover.rb, drop_waived_database!)",
-        "waived_database_kept": "not a failure: a Waive's drop tried again found the database another deploy's "
-                                "or in use, and correctly dropped nothing (HA-11, remover.rb, take_database_drop!)",
+        "waived_database_dropped": "not a failure: on an app that has never been live, a Waive removed the "
+                                   "database or the login (resource) its own grant made (HA-11, ADR 0035 item 5, "
+                                   "remover.rb, settle_database!)",
+        "database_limit_deferred": "not a failure: the size cap's close or open found the app's database lease "
+                                   "held (a deploy or a removal); the guard tries again the next minute and the "
+                                   "figures the next hour, and the holder reads the flag under the lease (ADR "
+                                   "0035, jobs.rb, limit_under_lease)",
+        "waived_database_kept": "not a failure, deliberately not alarmed: under the database lease a Waive kept "
+                                "a database or login its grant made, because the app has been live (reason "
+                                "has_been_live, HA-12, also when a deploy switched before the Waive's mark), "
+                                "or a newer grant asks for a database (reason in_use); keeping data is the safe side, the "
+                                "app's removal drops it, and "
+                                "its size is in the hourly figures (ADR 0035, remover.rb, settle_database!)",
+        "database_leftovers_dropped": "not a failure: the minute guard dropped, under the app's database lease, a "
+                                      "sealed database a stopped making left or one a stopped drop had renamed (ADR "
+                                      "0035, jobs.rb, reap_database_leftovers); a failure of it logs "
+                                      "database_close_failed, which is alarmed",
+        "app_format_unsupported": "not a failure of the job: a scheduled job left out an app record of a format "
+                                  "this release does not work on (a rollback below the release that made it; "
+                                  "store.rb, workable_rows); the recount of web app places refuses such a record, "
+                                  "which logs web_places_reconcile_failed, which is alarmed",
+        "database_lease_unreleased": "not a failure: the release of an app's database lease failed after its "
+                                     "operation finished; the lease lapses on its own after DatabaseLease::SECONDS "
+                                     "(ADR 0035, database_lease.rb)",
         "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
                                   "may put back (HA-11, remover.rb, restore_previous!)",
     }
@@ -2010,6 +2048,24 @@ class SweepTest(unittest.TestCase):
         self.assertIn("RoleName: leverage-hosting-jobs", roles)
         self.assertIn(":function:leverage-hosting-teardown'", roles)
 
+    def test_the_teardown_worker_never_invokes_itself(self):
+        """The last Waive of an app that has never been live removes the
+        whole app in the teardown worker's own invocation
+        (hosting/lib/hosting/remover.rb, run_deploy_removal): the worker
+        has no name to invoke itself by and its role no right to, and the
+        code asks for neither."""
+        service = (HERE / "service.yaml").read_text()
+        teardown = "\n".join(resource_block(service, "Teardown"))
+        self.assertIn("FunctionName: leverage-hosting-teardown", teardown)
+        self.assertNotIn("TEARDOWN_FUNCTION_NAME", teardown)
+        roles = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "DeployRole"))
+        self.assertIn("role/leverage-hosting-deploy", teardown)
+        self.assertNotIn(":function:leverage-hosting-teardown", roles)
+        remover = (HERE.parent.parent / "hosting" / "lib" / "hosting" / "remover.rb").read_text()
+        removal = remover[remover.index("    def run_deploy_removal("):remover.index("    # Waits until no site unpacker")]
+        self.assertNotIn("invoke_async", removal)
+        self.assertNotIn("start(", removal.replace("start_deploy_removal(", ""))
+
 
 
 class MarksOutliveTheirFunctionsTest(unittest.TestCase):
@@ -2067,6 +2123,23 @@ class WebAppPlacesCapTest(unittest.TestCase):
         for name in ["LAMBDA_CONCURRENCY_QUOTA", "ROUTER_CONCURRENCY", "CONTROL_CONCURRENCY"]:
             self.assertIn(f'"{name}"', config)
 
+    # Second review of #299, findings 1 and 2: the service has never been
+    # deployed, so instead of rules for an earlier release's records the
+    # precondition is stated and the store refuses any other format
+    # (store.rb, FORMAT; hosting/test/database_invariants_test.rb).
+    def test_the_first_release_is_adr_0035_or_later_and_the_store_refuses_other_formats(self):
+        readme = (HERE / "README.md").read_text()
+        section = readme[readme.index("## The first release and rollback"):readme.index("## Rollback and teardown")]
+        section = " ".join(section.split())
+        self.assertIn("never rolled back to an artifact from before it", section)
+        self.assertIn("`Hosting::UnsupportedFormat`", section)
+        self.assertNotIn("## Upgrading across ADR 0035", readme)
+        store = (self.LIB / "store.rb").read_text()
+        self.assertRegex(store, r"\n    FORMAT = 1\n")
+        self.assertIn('equals: { "format" => FORMAT }', store)
+        for removed in ("LEGACY_DATABASE", "LEGACY_DROPPING_UNTIL", "database_dropping_until"):
+            self.assertNotIn(removed, store)
+
     # Review of #268, finding 3, and of #291, finding 6: the functions
     # that admit web apps and recount their places follow the deployment,
     # not the artifact: the control function's revision, which every
@@ -2080,9 +2153,17 @@ class WebAppPlacesCapTest(unittest.TestCase):
             with self.subTest(function=function):
                 environment = self.environment(function)
                 self.assertEqual("leverage-hosting-control", environment.get("CONTROL_FUNCTION_NAME"))
-                self.assertNotIn("SERVICE_BUILD", environment, "the artifact's key alone is no deployment")
+                # No artifact follows its own key (ADR 0035, item 9).
+                self.assertNotIn("SERVICE_BUILD", environment)
         handlers = (self.LIB.parent.parent / "handlers.rb").read_text()
         self.assertIn('ENV["CONTROL_FUNCTION_NAME"]', handlers)
+        self.assertNotIn('ENV["SERVICE_BUILD"]', handlers)
+        readme = (HERE / "README.md").read_text()
+        rollback = readme[readme.index("## Rollback and teardown"):]
+        rollback = " ".join(rollback[:rollback.index("\n- Stateful")].split())
+        self.assertIn("invoke the figures function", rollback)
+        self.assertIn("never one from before ADR 0035", rollback)
+        self.assertIn("whether or not any request came in between", rollback)
         self.assertIn("Generation.new", handlers)
         roles = (HERE / "roles.yaml").read_text()
         control = "function:leverage-hosting-control'"

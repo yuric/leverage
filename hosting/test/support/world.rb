@@ -27,7 +27,7 @@ class World
   # The deployment the service runs as (Store, build).
   BUILD = "made-up-build-1".freeze
 
-  attr_reader :deps, :journal, :kv, :store, :accounts, :registry, :functions, :database, :signer, :sites, :logs,
+  attr_reader :refused, :deps, :journal, :kv, :store, :accounts, :registry, :functions, :database, :signer, :sites, :logs,
               :metrics, :lines, :edge
   attr_accessor :time
 
@@ -47,6 +47,8 @@ class World
     @registry = Fakes::Registry.new(@journal)
     @functions = Fakes::Functions.new(@journal, -> { @time })
     @database = Fakes::Database.new(@journal)
+    @refused = []
+    @functions.connect = ->(url) { @database.opens?(url) || !@refused.push(url) }
     @signer = Fakes::Signer.new
     @sites = Fakes::Sites.new(@journal)
     @logs = Fakes::Logs.new
