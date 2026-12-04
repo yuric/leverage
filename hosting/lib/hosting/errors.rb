@@ -30,6 +30,11 @@ module Hosting
   # A transaction that met another on the same items: worth trying again.
   class Busy < StandardError; end
 
+  # An app record of a format this release does not work on
+  # (Store::FORMAT): none, as a release before ADR 0035 wrote it, or a
+  # newer one. Nothing is done with it.
+  class UnsupportedFormat < StandardError; end
+
   # A removal that cannot end yet: a site unpacker of the app may still be
   # writing (Remover#clear_site). The app stays removing, and the next run
   # of the removal goes on.
@@ -47,6 +52,16 @@ module Hosting
   # ResourceNotFoundException): deleted, or never made. The router reads
   # the route again (Router#call); a deploy never puts it back.
   class VersionNotFound < StandardError; end
+
+  # Lambda answered a function's or a version's configuration without
+  # its environment, with Environment.Error instead (it could not read
+  # it). Never taken for an environment without variables: whoever asked
+  # stops (DatabaseUse).
+  class EnvironmentUnreadable < StandardError; end
+
+  # The version that serves an app changed each time its versions'
+  # credentials were read (DatabaseUse): whoever asked stops.
+  class ConsumersChanged < StandardError; end
 
   # A deploy's switch that would have begun after the deploy's deadline
   # (Deployer::DEADLINE): nothing was written (Store#switch!).

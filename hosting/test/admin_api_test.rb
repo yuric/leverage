@@ -352,10 +352,18 @@ class AdminApiTest < Minitest::Test
       [[:delete_function, "app-#{app_id}"], [:delete_repository, app_id], [:delete_prefix, "sites/#{app_id}/"]].include?(entry) ||
         (entry.first == :sql && entry.last.include?("app_#{app_id}"))
     end
-    assert_equal [:delete_function, :sql, :sql, :sql, :sql, :delete_repository, :delete_prefix], steps.map(&:first)
-    assert_equal ["SELECT 1 FROM pg_roles WHERE rolname = 'app_#{app_id}'",
-                  "GRANT app_#{app_id} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE",
-                  "DROP DATABASE IF EXISTS app_#{app_id} WITH (FORCE)", "DROP ROLE IF EXISTS app_#{app_id}"], steps[1..4].map(&:last)
+    assert_equal [:delete_function] + ([:sql] * 11) + %i[delete_repository delete_prefix], steps.map(&:first)
+    login = "app_#{app_id}"
+    assert_equal ["SELECT 1 FROM pg_database WHERE datname = 'dropping_#{login}'",
+                  "SELECT datname FROM pg_database WHERE starts_with(datname, 'making_#{login}_')",
+                  "SELECT 1 FROM pg_database WHERE datname = '#{login}'",
+                  "SELECT 1 FROM pg_roles WHERE rolname = '#{login}'",
+                  "GRANT #{login} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE",
+                  "ALTER ROLE #{login} CONNECTION LIMIT 0",
+                  "ALTER DATABASE #{login} ALLOW_CONNECTIONS false",
+                  "PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '#{login}'",
+                  "ALTER DATABASE #{login} RENAME TO dropping_#{login}",
+                  "DROP DATABASE IF EXISTS dropping_#{login} WITH (FORCE)", "DROP ROLE IF EXISTS #{login}"], steps[1..11].map(&:last)
 
     status, body = @w.admin_call("POST", "/admin/v1/accounts/#{World::ACCOUNT}/teardown", {}, role: World::WORKER_ROLE)
     assert_equal [200, "torn_down", 0], [status, body["state"], body["apps_left"]]

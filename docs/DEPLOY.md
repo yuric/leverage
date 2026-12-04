@@ -130,6 +130,11 @@ and with `LEVERAGE_HOSTING_KEYS` empty, its default, the server accepts no
 deploy receipt, refuses to add Deploy a live app to a task (FR-170), and
 logs a warning naming the variable when it starts.
 
+The hosting service's first deployment is the release of
+[ADR 0035](adr/0035-one-fenced-lease-per-app-database.md) or a later
+one, and it is never rolled back below it
+([The first release and rollback](../infra/hosted-apps/README.md#the-first-release-and-rollback)).
+
 ## Packaging a Mac release
 
 Use a clean checkout and an Apple Silicon build Mac with Docker Desktop,
@@ -407,6 +412,25 @@ upgrading the live database. Preserve these files separately from the daily
 rotation. A downgrade facing an unrecognized migration stops. Open a
 compatible release or follow the restore procedure on a separate copy.
 
+Opening an earlier build on a Mac that has run a later one is not a
+supported path for the owner: updates go forward, and a withdrawal is an
+operator action. Known limits when it is done anyway:
+
+- An earlier build knows nothing of `revoked-leases/` or of the hosted
+  session a lease names. It reads the Keychain alone. A Leverage account
+  session that the Keychain kept at Sign out, and that the account
+  service has not revoked, opens the workspace in such a build when it is
+  online. The later build says so on the Sign in screen for as long as
+  that is the case, and tries the revocation again at every launch.
+- An earlier build writes its lease without the hosted session's name.
+  The later build needs the internet once more before it opens offline.
+- What an earlier build writes to `subscription.json` after the later
+  build moved that file aside is not shown by the later build: notes on
+  a failed payment written there stay in that file, set aside again. The
+  earlier build finds no file and shows none of the later build's notes.
+- An earlier build announces a failed payment by its own record, so it
+  can announce one the later build already announced.
+
 ### Opening an existing workspace with a public build
 
 Keep the existing support folder and database. After signing in to the
@@ -419,6 +443,14 @@ A VM reboot can resume a valid lease offline. If a forward clock step
 expires the lease early, correct the Mac's date and time and sign in
 online as the workspace owner. A verified grant reopens the workspace.
 You can sign in without signing out first.
+
+An offline lease kept by an earlier build names no Leverage account
+session, and nothing that build stored says which account the stored
+session is of. The first launch after the upgrade therefore needs the
+internet once: the account service says whose the session is, the lease
+is renewed for its own account and bound to that session, and offline
+access works as before from then on. Until that check the lease is kept
+and opens nothing offline.
 [FR-053](PRD.md#hosted-workspace-access)
 
 The device API uses Linux `CLOCK_BOOTTIME`, which advances during a
@@ -683,8 +715,8 @@ folder under your home folder, are not refused.
 | The daily backups | `<support folder>/backups/leverage-<UTC time>.dump`, folder mode 0700, each file 0600 |
 | The last Needs you item the app announced | `<support folder>/inbox-cursor`, one number, mode 0600 |
 | Where the owner stands with first-run setup | `<support folder>/setup-progress`, one word, mode 0600 |
-| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription-accounts.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016), with the owner's notes on a failed payment, kept per hosted account id and shown only to that signed-in account. An earlier build's `subscription.json` names no account: it is moved aside unchanged to `subscription-v1.json`, never deleted, and nothing of it, its notes included, is shown to any account; a build rolled back to finds no `subscription.json` and reads the service again |
-| Sign-outs not yet acknowledged by the device API | `<support folder>/revoked-leases/`, one empty file per lease, named by the SHA-256 of its local token; a lease with one, or whose marker cannot be looked for, is never reopened offline |
+| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription-accounts-v3.json`, mode 0600: the status, the plan and its dates, a failed payment's amount, dates and the subscription service's id of its invoice, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016), with the owner's notes on a failed payment, kept per hosted account id and shown only to that signed-in account. No write drops a note: when the state kept is no longer that failed payment, its notes move with it to the account's `earlier` list in the same file and come back if that payment is kept again. If any part of an account's is there and cannot be decoded when that account is saved (its state, its `earlier` list or one payment of it, a note, its undecided payment; a field this build cannot read or a value of another type), the whole file is first copied unchanged to `subscription-accounts-v3-unreadable-entry.json` (then `-2` and on), the part is kept as it was written under `unreadable` in the file, and the notes that can be read from it go to the next failed payment kept for that account. The copy holds the original bytes; nothing removes it. An earlier build's `subscription.json` names no account: the public app moves it aside unchanged to `subscription-v1.json` at its start, never deleted, and nothing of it, its notes included, is shown to any account. No released build wrote `subscription-accounts.json`, the version 2 file of source builds between the releases: it is moved aside unchanged at the app's start to `subscription-accounts-v2-original.json` and never read, so a source-build user no longer sees the notes written under it. This build writes nothing to `subscription-accounts.json`. While a set-aside `subscription-v1.json` is there and cannot be read, no failed payment is announced; a whole copy under the same name, or its removal, ends that. A build rolled back to keeps writing its own file and leaves the version 3 file in place; see the limits under [Release status and rollback](#release-status-and-rollback). A failed payment kept while the set-aside files cannot be read is kept as undecided, and announced, or not, by the first save that can read them |
+| Sign-outs not yet acknowledged by the device API | `<support folder>/revoked-leases/`, the record of revocations: one empty file per lease, named by the SHA-256 of its local token, `pending` when no lease could be named, `session-<SHA-256>` or `session-unknown` for a hosted session signed out on this Mac, and `account-<SHA-256 of the account id>` for a Leverage account whose deletion the account service confirmed. Any other file there is ignored. A lease's file, `pending` and `session-unknown` each block every lease and every Leverage account session: nothing is reopened or renewed while one is there. A `session-<SHA-256>` file blocks only the Leverage account session it names, which is never used again on this Mac, and the lease validated with it; another session of the account still signs in. An `account-<SHA-256>` file blocks every lease of that deleted account, whichever sign-in granted it, and no other account; it is never removed, and removing it by hand restores nothing, since the account service refuses the account. While the folder cannot be read, no lease is reopened or renewed. A folder that cannot be read revokes nothing: restore its permissions (mode 0700, the owner's) and open the app again, and the offline time left is still there |
 | The API | `http://127.0.0.1:<port>`, the first free port from 47130 to 47139, kept in `API_PORT` in the server folder's `.env` |
 | A Claude or Codex login's settings | `<support folder>/accounts/<credential id>/` |
 | Pending local credential cleanup | `<support folder>/pending-removals/<credential id>`, empty files |

@@ -9,7 +9,7 @@ enum SignInCopy: OwnerFacingCopy {
     case hostedTitle, hostedBody, signup, recover, hostedRejected, hostedCredentialsRejected
     case wrongOwner, rateLimited, accountsUnavailable
     case localPasswordTitle, localPasswordBody, localPasswordLabel, localPasswordTryAgain, useAnotherAccount, unlock
-    case localPasswordRateLimited, accountDeleted
+    case localPasswordRateLimited, accountDeleted, signOutNotRecorded
     case registrationBody, registrationPasswordHint, invalidRegistration, checkEmail, checkEmailBody
     case resend, verificationResent, privacy, terms
 
@@ -58,6 +58,8 @@ enum SignInCopy: OwnerFacingCopy {
         case .terms: "Terms"
         case .accountDeleted:
             "Your Leverage account is deleted. This Mac’s workspace stays here, locked to the deleted account."
+        case .signOutNotRecorded:
+            "This Mac couldn’t save your sign-out. If you quit Leverage now, this workspace may open again without signing in."
         case .wrongOwner: "This workspace belongs to another Leverage account. Sign in with that account."
         case .rateLimited: "Too many attempts. Wait a few minutes and try again."
         case .accountsUnavailable: "Leverage couldn’t check your account. Check your connection and try again."

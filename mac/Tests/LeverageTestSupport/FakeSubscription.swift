@@ -79,21 +79,49 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
         account == Self.account ? (heard.value ? stored.value : nil) : others.value[account]
     }
 
+    /// When true, the history before what is kept here cannot be read, as
+    /// an earlier build's file that cannot be: a failed payment not kept
+    /// here is neither known nor new.
+    public let historyUnreadable = Locked(false)
+    /// Whether that history, once read, holds the undecided payment.
+    public let historyHoldsIt = Locked(false)
+    /// The failed payment kept while the history could not be read.
+    public let undecided = Locked<SubscriptionPaymentDue?>(nil)
+    /// Each account's failed payments held before the one kept now.
+    public let earlier = Locked<[UUID: [SubscriptionEarlierPayment]]>([:])
+
+    public func undecidedPayment(account: UUID) -> SubscriptionPaymentDue? {
+        account == Self.account ? undecided.value : nil
+    }
+
     /// Keeps `snapshot` with the notes kept on the same failed payment, as
-    /// the store on disk does.
-    @discardableResult
-    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot {
+    /// the store on disk does, and decides its news as that store does.
+    public func keep(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionKept {
         saves.update { $0.append(snapshot) }
         savedAccounts.update { $0.append(account) }
         if let error = failure.value { throw error }
-        let merged = snapshot.withNotes(keptIn: stored(for: account))
+        let question = account == Self.account ? undecided.value : nil
+        var kept = earlier.update {
+            SubscriptionKept.keeping(snapshot, over: stored(for: account), earlier: &$0[account, default: []], question: question)
+        }
         if account == Self.account {
-            stored.value = merged
+            if case .paymentDue(let due) = snapshot.state {
+                if kept.news == .new || undecided.value == due || kept.undecided {
+                    let news: PaymentNews = historyUnreadable.value ? .unknown : (historyHoldsIt.value ? .known : .new)
+                    undecided.value = news == .unknown ? due : nil
+                    kept = SubscriptionKept(snapshot: kept.snapshot, news: news)
+                }
+            } else {
+                undecided.value = nil
+            }
+        }
+        if account == Self.account {
+            stored.value = kept.snapshot
             heard.value = true
         } else {
-            others.update { $0[account] = merged }
+            others.update { $0[account] = kept.snapshot }
         }
-        return merged
+        return kept
     }
 }
 

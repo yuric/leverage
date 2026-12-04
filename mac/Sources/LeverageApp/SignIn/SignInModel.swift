@@ -91,6 +91,11 @@ final class SignInModel {
         state = .failed(.accountDeleted)
     }
 
+    /// After a Sign out this Mac could not record, and the device API did not acknowledge.
+    func showSignOutNotRecorded() {
+        state = .failed(.signOutNotRecorded)
+    }
+
     func useAnotherAccount() {
         mode = .hosted
         localPassword = ""

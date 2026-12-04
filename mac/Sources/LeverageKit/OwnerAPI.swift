@@ -7,6 +7,10 @@ import Foundation
 /// Every command takes its `IdempotencyKey`: a new one per command, and the
 /// same one when the same command is sent again (Retry, MA-16).
 public protocol OwnerAPI: Sendable {
+    /// The same client, sending only while `gate` is open (`SessionGate`).
+    /// A client that sends nothing over HTTP answers itself.
+    func sending(while gate: SessionGate) -> any OwnerAPI
+
     // Setup and sign-in (public, then the owner's session).
 
     /// `get_setup_state`: whether an owner exists (no sign-in).
@@ -267,6 +271,8 @@ public protocol OwnerAPI: Sendable {
 }
 
 extension OwnerAPI {
+    public func sending(while gate: SessionGate) -> any OwnerAPI { self }
+
     public func installTool(provider: Provider, key: IdempotencyKey) async throws -> PlainOutcome {
         try await installTool(provider: provider, previousRequestID: nil, key: key)
     }

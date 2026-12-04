@@ -1204,15 +1204,17 @@ struct PlanFeaturesAppTests {
     func signOutDuringTransportRetrySendsNoMore() async throws {
         let host = "add-token-sign-out-\(UUID()).test"
         let current = Locked(true)
+        let gate = SessionGate()
         // The first send is lost; the owner signs out while the transport
-        // waits to send it again.
+        // waits to send it again, which closes the session's gate.
         let session = StubURLProtocol.session(host: host, scope: nil) { _, _ in
             current.value = false
+            gate.close()
             return .failure(.networkConnectionLost)
         }
         let client = OwnerClient(transport: HTTPTransport(
             baseURL: URL(string: "http://\(host):3000")!, token: "made-up-session",
-            session: session, retry: RetryPolicy(attempts: 3, pause: .milliseconds(50))))
+            session: session, retry: RetryPolicy(attempts: 3, pause: .milliseconds(50))).sending(while: gate))
         let tokens = Fixtures.owner(credentials: Fixtures.credentials())
         tokens.script { $0.addCredential = { request, key in try await client.addCredential(request, key: key) } }
         let add = AddCredentialModel(
