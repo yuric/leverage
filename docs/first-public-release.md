@@ -18,9 +18,9 @@ its own release gate.
 
 ### TODO before opening public signup
 
-A successful main build can publish the signup links. The hosted form,
-mail delivery and operator details are checked separately from the
-first-user invitation.
+On 2026-12-04 (UTC), the release owner decided, “Publish the buttons after
+review and CI; require monitoring before invitations.” The checked main
+deployment publishes the homepage signup links after review and CI pass.
 
 - [x] The hosted HTTPS signup form collects email and password at the
   registration route. The account-service suite exercises its throttle.
@@ -39,8 +39,13 @@ first-user invitation.
 Complete the public signup checks above, the [public-site acceptance checks](#acceptance-on-the-public-site)
 and the [additional release gates](#additional-release-gates) before the first invitation.
 
+- [ ] Confirm the operator receives alerts for signup throttles, delivery
+  failures, bounces and complaints.
+- [ ] Prove the independent-mailbox probe alerts the release owner after
+  five minutes without verification mail.
 - [ ] Complete the same-account website and Mac journeys before inviting a
-  user to open a board.
+  user to open a board. The release owner chose the existing test account
+  and asked to record which steps were tested separately.
 
 ## Outcome
 
