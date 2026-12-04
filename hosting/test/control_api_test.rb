@@ -184,10 +184,16 @@ class ControlApiTest < Minitest::Test
     assert_equal "queued", deploy["state"]
     assert_equal [["leverage-hosting-deploy", { "deploy_id" => deploy["deploy_id"] }, nil]], @w.functions.async
 
-    # One deploy per grant: a repeat returns it and starts nothing.
+    # One deploy per grant: a repeat returns it. While it is queued its
+    # worker is asked again (its first request may never have gone);
+    # once it has begun, a repeat starts nothing.
     status, again = start.call
     assert_equal [200, deploy["deploy_id"]], [status, again["deploy_id"]]
-    assert_equal 1, @w.functions.async.length
+    assert_equal 2, @w.functions.async.length
+    Hosting::Deployer.new(@w.deps).run(deploy["deploy_id"])
+    status, again = start.call
+    assert_equal [200, deploy["deploy_id"]], [status, again["deploy_id"]]
+    assert_equal 2, @w.functions.async.length
   end
 
   def test_a_newer_grant_supersedes_and_grants_expire

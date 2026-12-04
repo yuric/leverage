@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # The Rule checks milestone's acceptance run (milestone 4 plan §5.2, RT-9):
-# eight tests, each from the first sign-in, which writes the seven
+# eleven tests, each from the first sign-in, which writes the seven
 # shipped rules, to a task checked by the rules: the shipped rules from the
 # form to Done and on a vague task, a custom rule at "before work is
 # submitted" that refuses and passes and that waits for the owner on the
 # fourth try, the orchestrator offline and back, the provider rule at
-# review, a contract a planner drafts, and two General agents from the form
-# to Done. It is built like
+# review, a reviewer at a limit that never continues on the builder's
+# provider and one that continues on a third provider, a contract a
+# planner drafts, two General agents from the form to Done, and a builder
+# giving a task back. It is built like
 # scripts/e2e_handoff.sh: the real API, sweep and backup in containers, the
 # real helper and runner built once with LEVERAGE_ONLY=e2e, every provider's
 # tool a stand-in. It needs Docker and Swift and nothing else, and is the
@@ -64,6 +66,8 @@ tests=(
   "SubmitRuleEndToEndTests/testFourthTryWaitsForTheOwner"
   "OrchestratorOfflineEndToEndTests/testOfflineAndBack"
   "ProviderRuleEndToEndTests/testNoReviewerEligibleThenAnother"
+  "ProviderRuleEndToEndTests/testReviewerLimitNeverOnBuildersProvider"
+  "ProviderRuleEndToEndTests/testReviewerLimitContinuesOnThirdProvider"
   "DraftContractEndToEndTests/testDraftToReady"
   "GeneralAgentsEndToEndTests/testTwoGeneralAgentsFormToDone"
   "GiveBackEndToEndTests/testGiveBackWaitsForOwner"

@@ -861,12 +861,17 @@ class LifecycleTest < Minitest::Test
     name = first["app"]["name"]
     kv = @w.kv
     original = kv.method(:write_all)
-    kv.define_singleton_method(:write_all) do |writes|
-      raise "made-up DynamoDB failure" if writes.any? { |write| write.dig(:set, "switched") }
-      original.call(writes)
+    fired = 0
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      if writes.any? { |write| write.dig(:set, "switched") }
+        fired += 1
+        raise "made-up DynamoDB failure"
+      end
+      original.call(writes, **options)
     end
     failed = @w.deploy!(digest: World::OTHER_DIGEST)
     kv.define_singleton_method(:write_all, original)
+    assert_operator fired, :>=, 1, "the switch's transaction met the injected failure"
     assert_equal "failed", failed["state"]
     assert_equal "1", @w.store.name(name)["target"]
     assert_equal [first["deploy_id"], "1"], @w.store.app(app_id).values_at("live_deploy_id", "live_version")
