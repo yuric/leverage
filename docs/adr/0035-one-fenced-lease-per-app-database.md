@@ -136,15 +136,23 @@ the harness under Consequences.
    changes, and the app is otherwise as read. The switch's transaction
    holds only while neither mark is there. Whichever commits first
    wins: the deploy fails with a reason to deploy again (`internal`,
-   or `app_removed`), or the Waive keeps what it would have dropped and
-   takes only its own deploy. A deploy's `database` step, which holds
+   or `app_removed`), or the Waive's write is refused. A refused write
+   is never read as a fact about the app: the Waive reads the app again
+   and decides again, a few times, and then leaves its removal running.
+   So it keeps the database when a switch came first, drops it when
+   only a newer grant without a database arrived, and never records
+   its removal done with a database kept for nobody. A deploy's `database` step, which holds
    the lease, removes a mark a stopped Waive left; a deploy without a
    database fails that way until the Waive's removal has run again
    (Lambda's retry, then the hourly sweep).
 
    The removal's last write is one transaction: the grant's removal
    done, the Waive's mark removed and, for the last Waive, the app
-   marked `removing`. The teardown worker then removes the app in the
+   marked `removing`. It holds only while no other removal's last
+   write came since the app was read (`removals_ended`), also on a
+   static site, which has no lease: of two Waives that each read the
+   other unfinished, the second to write reads again and takes the
+   app. The teardown worker then removes the app in the
    same invocation; it never invokes itself (it has no name to do so by
    and no right to). When it stops first, a second delivery of the
    Waive's removal or the hourly sweep finds the app `removing` and
@@ -178,7 +186,9 @@ the harness under Consequences.
    function's unqualified configuration. A version whose environment
    Lambda could not read (`Environment.Error`) is not one without a
    `DATABASE_URL`: the deploy fails `database_failed` before it changes
-   the login. A Waive's drop does not read them (item 5).
+   the login. The versions are read again when the one that serves
+   changed while they were read. A Waive's drop does not read them
+   (item 5).
 9. The first deployment of the hosting service is this release or a
    later one, and no deployment is rolled back below it. The hosting
    service has never run on AWS, so there is no earlier release's

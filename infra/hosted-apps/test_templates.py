@@ -797,8 +797,8 @@ class FailureAlarmsTest(unittest.TestCase):
                                    "0035, jobs.rb, limit_under_lease)",
         "waived_database_kept": "not a failure, deliberately not alarmed: under the database lease a Waive kept "
                                 "a database or login its grant made, because the app has been live (reason "
-                                "has_been_live, HA-12), or a newer grant asks for a database or a deploy "
-                                "switched first (reason in_use); keeping data is the safe side, the "
+                                "has_been_live, HA-12, also when a deploy switched before the Waive's mark), "
+                                "or a newer grant asks for a database (reason in_use); keeping data is the safe side, the "
                                 "app's removal drops it, and "
                                 "its size is in the hourly figures (ADR 0035, remover.rb, settle_database!)",
         "database_leftovers_dropped": "not a failure: the minute guard dropped, under the app's database lease, a "

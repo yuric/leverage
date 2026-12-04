@@ -363,6 +363,11 @@ module Fakes
     attr_reader :statements, :sent, :roles, :databases, :sizes, :fences, :open_sessions, :rows
     attr_accessor :fail_on
 
+    # The tables made in the administrator's database.
+    def tables
+      @tables ||= Set.new
+    end
+
     def initialize(journal)
       @journal = journal
       @statements = []
@@ -457,6 +462,8 @@ module Fakes
       case sql
       when /\ASELECT 1 FROM pg_roles WHERE rolname = '(\w+)'\z/ then @roles.key?(Regexp.last_match(1)) ? [[1]] : []
       when /\ASELECT 1 FROM pg_database WHERE datname = '(\w+)'\z/ then @databases.key?(Regexp.last_match(1)) ? [[1]] : []
+      when /\ASELECT 1 FROM pg_tables WHERE tablename = '(\w+)'\z/ then tables.include?(Regexp.last_match(1)) ? [[1]] : []
+      when /\ACREATE TABLE IF NOT EXISTS (\w+) / then tables << Regexp.last_match(1) && []
       when /\ASELECT rolconnlimit FROM pg_roles WHERE rolname = '(\w+)'\z/
         role = @roles[Regexp.last_match(1)]
         role ? [[role.fetch(:limit, -1)]] : []

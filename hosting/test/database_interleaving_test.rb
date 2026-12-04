@@ -695,8 +695,8 @@ class DatabaseInterleavingTest < Minitest::Test
     world = World.new
     il = Interleaving.new(world)
     context = waived_failed_deploy(world, il)
-    # Every database operation fails at its first statement, every time.
-    world.database.fail_on = "CREATE TABLE IF NOT EXISTS #{Hosting::AppDatabase::FENCES}"
+    # Every removal fails at its first read of the cluster, every time.
+    world.database.fail_on = "SELECT 1 FROM pg_database WHERE datname = 'dropping_"
     il.as(Actor.new(:waive, context[:g])) { il.outcome { removal_of(world, context[:g]).call } }
     il.finish_and_check
     assert(il.violations.any? { |violation| violation.start_with?("crash: waive") }, il.violations.inspect)

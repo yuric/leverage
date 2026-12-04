@@ -17,7 +17,9 @@
   has been live through (a first deploy whose receipt was refused)
   takes the whole app and releases its place. The last Waive of an
   app takes it in one recorded step that a retry finishes, and is not
-  answered done before the app is gone (ADR 0035).
+  answered done before the app is gone, also for a static site. A
+  Waive whose write is refused reads the app again instead of taking
+  the refusal for a reason to keep a database (ADR 0035).
 - Hosted apps: a redeploy keeps the password of every version that
   serves or may be put back, also during a wrong-image repair and on a
   second delivery, and the size cap is decided from the database's size

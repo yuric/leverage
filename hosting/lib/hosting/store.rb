@@ -35,6 +35,9 @@ module Hosting
     # deploy may take the whole app (Remover#whole_app?); once a second
     # has, no removal of one grant's deploy does.
     FIRST_LIVE_GRANT = "first_live_grant_id".freeze
+    # How many removals of one grant's deploy have ended on the app
+    # (finish_deploy_removal).
+    REMOVALS_ENDED = "removals_ended".freeze
     LIVE_AGAIN = "live_again".freeze
 
     # What a switch of grant_id's deploy adds to the app, from the app
@@ -889,28 +892,29 @@ module Hosting
     # hand over. On a web app it is written only while holder still holds
     # the app's database lease with token (the Waive saw, under the lease,
     # that no worker of its grant can make anything more), and it removes
-    # the Waive's mark (WAIVE_DROPPING). take: the app as read, when this
-    # was the last grant with a part in an app that has never been live:
-    # the app is marked removing in the same transaction, only while it
-    # has still never been live and is otherwise as read (removal_mark),
+    # the Waive's mark (WAIVE_DROPPING). as_read: the app as the caller
+    # read it; the write holds only while no other removal's last write
+    # came since (REMOVALS_ENDED, which each adds one to), so two
+    # removals that end together never both decide from the other
+    # unfinished. take: when this removal takes the whole app, the app is
+    # marked removing in the same transaction, only while it is
+    # otherwise as read too (removal_mark),
     # which is the recorded obligation to remove the whole app; the
     # caller then carries it out, and so does a redelivery or the hourly
     # sweep. ConditionFailed, with nothing written, otherwise.
-    def finish_deploy_removal(grant_id, app_id, holder: nil, token: nil, take: nil, now: nil)
-      condition = holder ? lease_held(holder, token) : { exists: true }
-      set = {}
+    def finish_deploy_removal(grant_id, app_id, as_read:, holder: nil, token: nil, take: false, now: nil)
+      condition = holder ? lease_held(holder, token) : { exists: true, equals: {} }
+      ended = as_read[REMOVALS_ENDED]
+      condition[:equals][REMOVALS_ENDED] = ended
+      set = { REMOVALS_ENDED => ended.to_i + 1 }
       if take
-        mark = removal_mark(take)
-        condition[:equals] = condition.fetch(:equals, {}).merge(mark[:equals])
+        mark = removal_mark(as_read)
+        condition[:equals].merge!(mark[:equals])
         condition[:not_in] = mark[:not_in]
-        set = { "state" => "removing", "removal_started_at" => now }
+        set.merge!("state" => "removing", "removal_started_at" => now)
       end
-      app_write = if set.empty? && holder.nil?
-                    { check: :records, key: app_key(app_id), condition: condition }
-                  else
-                    { update: :records, key: app_key(app_id), set: set, remove: holder ? [WAIVE_DROPPING] : [], condition: condition }
-                  end
-      @kv.write_all([{ update: :records, key: grant_key(grant_id), set: { "removal" => "done" }, condition: { exists: true } }, app_write])
+      @kv.write_all([{ update: :records, key: grant_key(grant_id), set: { "removal" => "done" }, condition: { exists: true } },
+                     { update: :records, key: app_key(app_id), set: set, remove: holder ? [WAIVE_DROPPING] : [], condition: condition }])
     end
 
     # The condition of the mark that takes the whole of an app for the

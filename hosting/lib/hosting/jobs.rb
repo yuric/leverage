@@ -327,14 +327,20 @@ module Hosting
       apps = database.leftover_apps
       return if apps.empty?
       reaped = 0
+      in_time = -> { @deps.now - started <= REAP_BUDGET }
       # Each minute begins one app further on, and only a clean-up that
       # was carried out counts toward the pass's few: apps whose drop
       # keeps failing, whose lease is held, or that this release may not
       # work on never keep the others waiting.
       apps.rotate((@deps.now.to_i / 60) % apps.length).first(REAP_TRIES).each do |app_id|
-        break if reaped == REAP_APPS || @deps.now - started > REAP_BUDGET
+        break if reaped == REAP_APPS || !in_time.call
         next unless workable?(app_id)
-        DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0) { |lease| database.drop_leftovers!(app_id, lease: lease) }
+        # The time is asked again before each drop: an app may have left
+        # several databases, and each drop may take as long as the first.
+        done = DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0) do |lease|
+          database.drop_leftovers!(app_id, lease: lease, go: in_time)
+        end
+        break unless done
         reaped += 1
         @deps.log.call({ "event" => "database_leftovers_dropped", "app_id" => app_id })
       rescue DatabaseLease::Held

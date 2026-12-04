@@ -116,10 +116,16 @@ module Hosting
     end
 
     # A Waive's mark before it drops what its grant made
-    # (Store#mark_waive_dropping): false when the app went live or got a
-    # newer grant, and nothing may be dropped.
+    # (Store#mark_waive_dropping): false, with nothing written, when the
+    # app is no longer as the caller read it (it went live, or its
+    # newest grant is another). That says only that something changed:
+    # the caller reads the app again and decides again.
     def mark_dropping(grant_id, latest_grant_id)
-      written { @store.mark_waive_dropping(@app_id, @holder, @token, grant_id, latest_grant_id) }
+      marked = @store.mark_waive_dropping(@app_id, @holder, @token, grant_id, latest_grant_id)
+      @app = @store.app(@app_id)
+      marked
+    rescue ConditionFailed
+      raise Lost, "the database lease of #{@app_id} is no longer #{@holder}"
     end
 
     # Removes a mark a stopped Waive left (Store#clear_waive_dropping).

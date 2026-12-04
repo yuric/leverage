@@ -59,6 +59,10 @@ module Hosting
   # stops (DatabaseUse).
   class EnvironmentUnreadable < StandardError; end
 
+  # The version that serves an app changed each time its versions'
+  # credentials were read (DatabaseUse): whoever asked stops.
+  class ConsumersChanged < StandardError; end
+
   # A deploy's switch that would have begun after the deploy's deadline
   # (Deployer::DEADLINE): nothing was written (Store#switch!).
   class PastDeadline < StandardError; end

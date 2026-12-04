@@ -748,7 +748,8 @@ class DatabaseInvariantsTest < Minitest::Test
   # begins, so the Waive reads it as the app's newest and that part of
   # its mark's condition holds. The Waive is paused right before it
   # writes its mark; the deploy then goes live. Only the switch's record
-  # refuses the mark, and the Waive drops nothing.
+  # refuses the mark; the Waive reads the app again, finds it has been
+  # live, and drops nothing.
   def test_a_waive_drops_nothing_once_a_deploy_switched_before_its_mark
     app_id, waived = reserved_app_with_a_waived_database
     competing, started = started_deploy(World::THIRD_DIGEST, manifest: NO_DATABASE)
@@ -767,7 +768,199 @@ class DatabaseInvariantsTest < Minitest::Test
     assert_includes @w.database.databases.keys, login(app_id), "the database stays with the app that has been live"
     refute(@w.database.statements.drop(sent).any? { |statement| statement.match?(/(DROP|ALTER) DATABASE/) })
     assert_equal ["live", nil], @w.store.app(app_id).values_at("state", Hosting::Store::WAIVE_DROPPING)
-    assert(@w.lines.any? { |line| line["event"] == "waived_database_kept" && line["grant_id"] == waived && line["reason"] == "in_use" })
+    assert(@w.lines.any? { |line| line["event"] == "waived_database_kept" && line["grant_id"] == waived && line["reason"] == "has_been_live" })
+  end
+
+  # --- The seventh review ------------------------------------------------------
+
+  # An app that has never been live: grant A's deploy made the database
+  # and the login, its migration stored a row, and it failed its health
+  # check. Grant B, which asks for no database, is the app's newest, and
+  # A is waived (its removal not yet run).
+  def waived_maker_under_a_database_free_grant
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    failing_versions(app_id, ["1"])
+    assert_equal "health_check_failed", run_deploy(a["deploy_id"]).dig("failure", "code")
+    @w.database.rows[login(app_id)] << "what A's migration stored"
+    @w.time += 1100
+    @w.grant(digest: World::OTHER_DIGEST, manifest: NO_DATABASE)
+    assert_equal "deploy", waive(a_grant["grant_id"]).last.dig("removal", "scope")
+    @w.functions.async.clear
+    failing_versions(app_id, [])
+    [app_id, a_grant["grant_id"]]
+  end
+
+  # Finding 1. The Waive is paused right before its mark; another
+  # database-free grant is issued, so the mark is refused for the newest
+  # grant alone. That is no sign that anything uses the database: the
+  # Waive reads the app again, marks and drops. A later deploy with a
+  # database gets a new one and never reads the row the owner waived.
+  def test_a_mark_refused_for_a_newer_database_free_grant_is_tried_again
+    app_id, waived = waived_maker_under_a_database_free_grant
+    removal = removal_paused_before_its_mark(waived)
+    assert_equal 201, @w.grant(digest: World::THIRD_DIGEST, manifest: NO_DATABASE).first
+    assert_equal :finished, removal.resume
+    assert_equal "done", @w.store.grant(waived)["removal"]
+    refute_includes @w.database.databases.keys, login(app_id), "the waived database is not kept for nobody"
+    refute_includes @w.database.roles.keys, login(app_id)
+
+    @w.time += 1100
+    assert_equal "succeeded", @w.deploy!(digest: World::DIGEST)["state"]
+    assert live_version_connects?(app_id)
+    assert_empty @w.database.rows[login(app_id)], "the later deploy's database holds nothing of A's"
+  end
+
+  # The same when a grant arrives before every try: the removal is left
+  # running, with nothing dropped and nothing recorded kept, and its
+  # next run decides again.
+  def test_a_mark_refused_every_time_leaves_the_removal_running
+    app_id, waived = waived_maker_under_a_database_free_grant
+    kv = @w.kv
+    world = @w
+    update = kv.method(:update)
+    digests = [World::THIRD_DIGEST, World::DIGEST, World::OTHER_DIGEST].cycle
+    granting = false
+    kv.define_singleton_method(:update) do |table, key, **options|
+      if !granting && options[:set]&.key?(Hosting::Store::WAIVE_DROPPING)
+        granting = true
+        world.grant(digest: digests.next, manifest: NO_DATABASE)
+        granting = false
+      end
+      update.call(table, key, **options)
+    end
+    assert_raises(Hosting::RemovalUnfinished) { Hosting::TeardownWorker.run(@w.deps, { "remove_deploy" => waived }) }
+    kv.define_singleton_method(:update, update)
+    assert_equal "running", @w.store.grant(waived)["removal"]
+    assert_includes @w.database.databases.keys, login(app_id)
+    refute(@w.lines.any? { |line| line["event"] == "waived_database_kept" })
+
+    @w.time += 1100
+    Hosting::TeardownWorker.run(@w.deps, { "remove_deploy" => waived })
+    assert_equal "done", @w.store.grant(waived)["removal"]
+    refute_includes @w.database.databases.keys, login(app_id)
+  end
+
+  # Finding 2. The app is live on B, which uses no database, and A, which
+  # does, is the version a Waive of B would put back. While a deploy
+  # reads the versions that may serve, B is waived, A is put back and
+  # B's record no longer leads to A. The read finds the serving version
+  # changed and reads again: A's credential is among those kept.
+  def test_the_versions_that_may_serve_are_read_again_when_the_serving_one_changed
+    a = @w.deploy!
+    app_id = a["app"]["app_id"]
+    b = @w.deploy!(digest: World::OTHER_DIGEST, manifest: NO_DATABASE)
+    assert_equal "succeeded", b["state"]
+    stale = @w.store.app(app_id)
+    assert_equal b["deploy_id"], stale["live_deploy_id"]
+    kv = @w.kv
+    get = kv.method(:get)
+    key = { "pk" => "DEPLOY##{b["deploy_id"]}", "sk" => "DEPLOY" }
+    test = self
+    world = @w
+    kv.define_singleton_method(:get) do |table, asked, **options|
+      if asked == key
+        kv.define_singleton_method(:get, get)
+        test.waive(b["grant_id"])
+        world.run_teardown_worker
+        kv.update(:records, key, set: { "previous_retired" => true })
+      end
+      get.call(table, asked, **options)
+    end
+    urls = Hosting::DatabaseUse.urls(@w.deps, stale)
+    kv.define_singleton_method(:get, get)
+    assert_equal a["deploy_id"], @w.store.app(app_id)["live_deploy_id"], "A was put back meanwhile"
+    live = function(app_id).dig(:versions, "1", :environment, "DATABASE_URL")
+    assert_equal [live], urls, "the credential of the version that now serves is kept"
+  end
+
+  # Finding 3. A static site has no database lease. Grant A's deploy is
+  # the only one ever live; grant B is the newest. Both are waived, and
+  # each removal reads the other unfinished. The second last write is
+  # refused, since another removal ended meanwhile, and decides again:
+  # it takes the app, and the place is released.
+  def test_two_waives_of_a_static_site_that_end_together_still_take_the_app
+    static = { "stack" => "static_site" }
+    a = @w.deploy!(manifest: static)
+    app_id = a["app"]["app_id"]
+    _, b = @w.grant(digest: World::OTHER_DIGEST, manifest: static)
+    places = @w.store.account(World::ACCOUNT)["places"]
+    assert_equal "deploy", waive(a["grant_id"]).last.dig("removal", "scope")
+    assert_equal "deploy", waive(b["grant_id"]).last.dig("removal", "scope")
+    @w.functions.async.clear
+    kv = @w.kv
+    write_all = kv.method(:write_all)
+    deps = @w.deps
+    first = Fiber.new do
+      Hosting::TeardownWorker.run(deps, { "remove_deploy" => a["grant_id"] })
+      :finished
+    end
+    paused = false
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      if !paused && Fiber.current == first && writes.any? { |write| write[:set] && write[:set]["removal"] == "done" }
+        paused = true
+        Fiber.yield(:paused)
+      end
+      write_all.call(writes, **options)
+    end
+    assert_equal :paused, first.resume
+    Hosting::TeardownWorker.run(@w.deps, { "remove_deploy" => b["grant_id"] })
+    assert_equal ["done", "reserved"], [@w.store.grant(b["grant_id"])["removal"], @w.store.app(app_id)["state"]],
+                 "B read A unfinished and took its own only"
+    assert_equal :finished, first.resume
+    kv.define_singleton_method(:write_all, write_all)
+    assert_equal "done", @w.store.grant(a["grant_id"])["removal"]
+    assert_equal "removed", @w.store.app(app_id)["state"], "the refused write decided again and took the app"
+    assert_equal places - 1, @w.store.account(World::ACCOUNT)["places"]
+  end
+
+  # Finding 4. One app left two databases, and each drop takes 30
+  # seconds. The guard asks the time before each drop, not once an app:
+  # it drops one and leaves the other for the next minute.
+  def test_the_guard_asks_the_time_before_each_drop_of_one_app
+    id = "aaaaaaaaaaab"
+    @w.kv.put(:records, app_key(id).merge("app_id" => id, "state" => "reserved", "format" => Hosting::Store::FORMAT))
+    %w[998 999].each { |token| @w.database.execute("CREATE DATABASE making_app_#{id}_#{token} ALLOW_CONNECTIONS false") }
+    database = @w.database
+    world = @w
+    execute = database.method(:execute)
+    database.define_singleton_method(:execute) do |sql|
+      world.time += 30 if sql.include?("DROP DATABASE IF EXISTS making_")
+      execute.call(sql)
+    end
+    started = @w.time
+    Hosting::Jobs.new(@w.deps).database_guard
+    assert_equal 1, database.databases.keys.grep(/\Amaking_/).length, "the second drop was not begun"
+    assert_operator @w.time - started, :<, 55
+    refute(@w.lines.any? { |line| line["event"] == "database_leftovers_dropped" }, "an unfinished clean-up is not counted done")
+    database.define_singleton_method(:execute, execute)
+    @w.time += 60
+    Hosting::Jobs.new(@w.deps).database_guard
+    assert_empty database.databases.keys.grep(/\Amaking_/)
+  end
+
+  # Finding 5. Two first deploys on a fresh cluster make the shared
+  # fence table at once, and PostgreSQL fails one of them in its
+  # catalog though the table is then there. That deploy goes on.
+  def test_a_deploy_whose_making_of_the_fence_table_collided_goes_on
+    database = @w.database
+    execute = database.method(:execute)
+    collided = false
+    database.define_singleton_method(:execute) do |sql|
+      result = execute.call(sql)
+      if !collided && sql.start_with?("CREATE TABLE IF NOT EXISTS #{Hosting::AppDatabase::FENCES}")
+        collided = true
+        raise 'ERROR: duplicate key value violates unique constraint "pg_type_typname_nsp_index"'
+      end
+      result
+    end
+    assert_equal "succeeded", @w.deploy!["state"]
+    assert collided
+    database.define_singleton_method(:execute, execute)
+    # A failure with no table there is still a failure.
+    other = World.new
+    other.database.fail_on = "CREATE TABLE IF NOT EXISTS #{Hosting::AppDatabase::FENCES}"
+    assert_equal "database_failed", other.deploy!.dig("failure", "code")
   end
 
   # Sixth review, finding 3. An app that has never been live. Grant A's

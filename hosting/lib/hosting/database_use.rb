@@ -22,6 +22,13 @@ module Hosting
   module DatabaseUse
     module_function
 
+    READS = 3
+
+    # The fields of an app that say which version serves.
+    def serving(app)
+      app.values_at("live_deploy_id", "live_version", Store::WITHDRAWN_BY)
+    end
+
     # The versions that may serve, without the caller's own.
     def versions(store, app)
       found = [app["live_version"]]
@@ -42,12 +49,23 @@ module Hosting
     # may still switch to (a deploy worker's second delivery).
     # A version whose environment Lambda could not read raises
     # (EnvironmentUnreadable): the caller stops before it changes the
-    # login's password, since that version may hold the credential.
+    # login's password, since that version may hold the credential. So
+    # does an app whose serving version kept changing (ConsumersChanged).
     def urls(deps, app, own: nil)
       name = Deployer.function_name(app["app_id"])
-      (versions(deps.store, app) + [own]).compact.uniq.filter_map do |version|
-        deps.functions.environment(name, qualifier: version)&.fetch("DATABASE_URL", nil)
+      READS.times do
+        found = (versions(deps.store, app) + [own]).compact.uniq.filter_map do |version|
+          deps.functions.environment(name, qualifier: version)&.fetch("DATABASE_URL", nil)
+        end
+        # Which version serves may have changed while they were read (a
+        # Waive put an earlier one back, a repair withdrew the route):
+        # then what was read is of an app that no longer is, and it is
+        # read again.
+        now = deps.store.app(app["app_id"])
+        return found if now.nil? || serving(now) == serving(app)
+        app = now
       end
+      raise ConsumersChanged, "the version that serves #{app["app_id"]} kept changing"
     end
   end
 end

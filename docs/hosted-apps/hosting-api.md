@@ -707,8 +707,11 @@ Request:
   maker, only the waived deploy's own goes too, so a Waive of a grant that made nothing
   (its push failed, or its making failed) takes nothing of the app's,
   and the app keeps its place.
-  The whole app's removal begins only while those records are still as
-  read and the app has still never been live. When an earlier version is live, it is only the
+  The whole app's removal begins only while the app is still as that
+  choice read it: its state, its live deploy, its newest grant, those
+  records, and what it records of having been live (`live_before`,
+  `first_live_grant_id`, `live_again`), which every switch changes.
+  When an earlier version is live, it is only the
   version that deploy published, and its image if no live version uses
   it; the live version, its route and its database stay. When that
   deploy failed after its `switch` and so is what is live, and the app was
@@ -835,8 +838,10 @@ making or drop left.
   either name is dropped by every holder first, and by the minute
   guard, which lists them on the cluster, takes the lease of up to five
   apps a pass without waiting and logs `database_leftovers_dropped`.
-  The guard ends long statements first and begins no such clean-up
-  later than 10 seconds into its run.
+  The guard ends long statements first and begins no drop later than
+  10 seconds into its run, asking the time before each one. The fence
+  table is shared: a holder whose making of it fails goes on when the
+  table is there.
 - A holder writes, under the lease and before it sends `CREATE
   DATABASE`, until when the statement may land
   (`database_making_until`: the end of its deploy's hold of the worker
@@ -869,15 +874,22 @@ making or drop left.
   the app, only while the app has never been live and its newest grant
   is the one read; a switch holds only while that mark is absent. A
   deploy that meets the mark at its switch fails `internal` ("deploy
-  again"); a Waive whose mark is refused because a deploy switched
-  first keeps everything (reason `in_use`). The mark goes with the
+  again"). A refused mark says only that the app changed: the Waive
+  reads the app again and decides again, up to three times, so it
+  keeps everything when a deploy switched first (reason
+  `has_been_live`), drops when only a newer grant without a database
+  arrived, and otherwise stays `running` for its next run, never `done`
+  with a database kept for nobody. The mark goes with the
   removal's last write, or at the next deploy's `database` step.
 - The last Waive takes the whole app when the app is its alone (Remove
   app, above): no other grant is the app's newest or made or owns
   something of it, a grant whose own Waive is done apart. The choice
   is made when the Waive begins (the response's scope `app`) and again
   in the removal's last write, which records the grant's removal
-  `done` and the app `removing` in one transaction; the teardown
+  `done` and the app `removing` in one transaction, which holds only
+  while no other removal's last write came since the app was read
+  (`removals_ended`), on a static site too; a refused one reads and
+  decides again. The teardown
   worker then removes the app in the same invocation, and a second
   delivery or the hourly sweep finishes one that stopped. The database
   goes with the app.

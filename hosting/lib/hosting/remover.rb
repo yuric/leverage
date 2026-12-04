@@ -340,6 +340,13 @@ module Hosting
         wait_for_deploy_work(app["app_id"], deploy["deploy_id"])
         deploy = @store.deploy(deploy["deploy_id"])
         app = restore_previous!(app, deploy) if deploy["deploy_id"] == app["live_deploy_id"] && app["state"] == "live"
+        # Neither the restore nor the withdrawal was written, and the
+        # app still answers with the waived deploy: a refused write says
+        # only that something was not as read, so nothing is recorded
+        # done and the next run reads again.
+        if deploy["deploy_id"] == app["live_deploy_id"] && app["state"] == "live"
+          raise RemovalUnfinished, "the app still answers with the waived deploy #{deploy["deploy_id"]}"
+        end
         if deploy["deploy_id"] != app["live_deploy_id"]
           @deps.sleeper.call(Deployer.cleanup_pause) if deploy["switched"]
           app = @store.app(app["app_id"])
@@ -399,23 +406,31 @@ module Hosting
     end
 
     # Writes the removal done, with the whole app's mark when it is this
-    # grant's to take; whether the app was marked. An app that changed
-    # after it was read here (it went live, or got a newer grant) is not
-    # taken: the removal is then done with the deploy's own.
+    # grant's to take; whether the app was marked. Every such write holds
+    # only while no other removal's last write came since the app was
+    # read (Store::REMOVALS_ENDED), on a static site too, which has no
+    # lease: of two Waives that each read the other unfinished, the
+    # second to write is refused, reads the first done, and takes the
+    # app. A refused write is no finding about the app: it is read and
+    # decided again, a few times, and then left for the next run.
     def finish(grant_id, app_id, **lease)
-      app = @store.app(app_id)
-      take = app["state"] == "reserved" && whole_app?(app, grant_id)
-      if take
+      FINISH_TRIES.times do
+        app = @store.app(app_id)
+        take = app["state"] == "reserved" && whole_app?(app, grant_id)
         begin
-          @store.finish_deploy_removal(grant_id, app_id, **lease, take: app, now: Time3339.format(@deps.now))
-          return true
+          @store.finish_deploy_removal(grant_id, app_id, **lease, as_read: app, take: take, now: Time3339.format(@deps.now))
+          return take
         rescue ConditionFailed
-          nil
+          # The app is not as read: another removal's last write, a
+          # switch, a grant, or a lease that is no longer this run's.
+          # Whichever, the choice is made again from the app as it is.
+          next
         end
       end
-      @store.finish_deploy_removal(grant_id, app_id, **lease)
-      false
+      raise RemovalUnfinished, "the app of #{grant_id} changed while its removal ended"
     end
+
+    FINISH_TRIES = 3
 
     # Under the lease: what a stopped drop or an unpublished making left
     # goes in every case (sealed or condemned databases under names of
@@ -441,17 +456,27 @@ module Hosting
       app_id = app["app_id"]
       database = AppDatabase.new(@deps.database, log: @deps.log)
       database.drop_leftovers!(app_id, lease: lease)
-      # Its own grant's, and what a grant whose Waive is done made and
-      # that Waive had to keep for a newer grant since waived.
-      made = Store::MAKERS.select { |_, attribute| app[attribute] && (app[attribute] == grant_id || waived?(app[attribute])) }
+      made = makers_to_settle(app, grant_id)
       return if made.empty?
-      reason = if Store.been_live?(app) then "has_been_live"
-               elsif newer_grant_wants_database?(app, grant_id) || !lease.mark_dropping(grant_id, app["latest_grant_id"]) then "in_use"
-               end
-      if reason
-        @deps.log.call({ "event" => "waived_database_kept", "grant_id" => grant_id, "app_id" => app_id, "reason" => reason })
-        return
+      marked = false
+      MARK_TRIES.times do
+        # Read again before each try: a mark refused says only that the
+        # app changed after it was read, not what uses the database.
+        app = @store.app(app_id)
+        made = makers_to_settle(app, grant_id)
+        return if made.empty?
+        reason = if Store.been_live?(app) then "has_been_live"
+                 elsif newer_grant_wants_database?(app, grant_id) then "in_use"
+                 end
+        if reason
+          @deps.log.call({ "event" => "waived_database_kept", "grant_id" => grant_id, "app_id" => app_id, "reason" => reason })
+          return
+        end
+        break marked = true if lease.mark_dropping(grant_id, app["latest_grant_id"])
       end
+      # The app kept changing: nothing is dropped and nothing is kept for
+      # nobody. The removal stays running and decides again at its next run.
+      raise RemovalUnfinished, "the app of #{grant_id} changed while its Waive settled the database" unless marked
       if made.key?(:database)
         database.drop_database!(app_id, lease: lease)
         lease.clear_maker(:database, app[made[:database]])
@@ -461,6 +486,15 @@ module Hosting
       database.drop_login!(app_id, lease: lease)
       lease.clear_maker(:login, app[made[:login]])
       @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app_id, "resource" => "login" })
+    end
+
+    MARK_TRIES = 3
+
+    # The makers' records a Waive of grant_id settles: its own grant's,
+    # and those of a grant whose Waive is done, which that Waive had to
+    # keep for a newer grant since waived.
+    def makers_to_settle(app, grant_id)
+      Store::MAKERS.select { |_, attribute| app[attribute] && (app[attribute] == grant_id || waived?(app[attribute])) }
     end
 
     # Whether the app's newest grant is another one, not waived, whose

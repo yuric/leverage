@@ -108,6 +108,30 @@ class LifecycleTest < Minitest::Test
     assert_equal 201, status, "the owner's next app is admitted"
   end
 
+  # A Waive of the deploy that answers, whose restore and withdrawal are
+  # both refused while the app still answers with it: a refused write
+  # says only that something was not as read. The removal is not
+  # recorded done; its next run reads again and puts the earlier
+  # version back.
+  def test_a_waive_is_not_done_while_the_waived_deploy_still_answers
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    waive(second["grant_id"])
+    store = @w.store
+    originals = %i[restore! withdraw_route!].to_h { |name| [name, store.method(name)] }
+    originals.each_key { |name| store.define_singleton_method(name) { |*, **| raise Hosting::ConditionFailed, "made-up refusal" } }
+    assert_raises(Hosting::RemovalUnfinished) { @w.run_teardown_worker }
+    originals.each { |name, original| store.define_singleton_method(name, original) }
+    assert_equal "running", @w.store.grant(second["grant_id"])["removal"]
+    assert_equal ["live", second["deploy_id"]], @w.store.app(app_id).values_at("state", "live_deploy_id")
+    assert @w.functions.functions["app-#{app_id}"][:versions].key?("2"), "the version that answers is not deleted"
+
+    Hosting::TeardownWorker.run(@w.deps, { "remove_deploy" => second["grant_id"] })
+    assert_equal "done", @w.store.grant(second["grant_id"])["removal"]
+    assert_equal ["live", first["deploy_id"]], @w.store.app(app_id).values_at("state", "live_deploy_id")
+  end
+
   # The same once a second grant's deploy has been live: the app is no
   # longer one deploy's alone. The removal of the newer deploy puts the
   # earlier version back, and that of the earlier one takes nothing of

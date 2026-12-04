@@ -115,11 +115,21 @@ module Hosting
     # anything: from now on no statement of an earlier holder runs. A
     # holder whose token a newer one already passed is Fenced.
     def raise_fence!(app_id, token)
-      run(FENCE_TABLE)
+      fence_table!
       run(self.class.fenced(self.class.login(app_id), token, "NULL"))
     rescue StandardError => e
       raise Fenced, e.message if e.message.include?(FENCED)
       raise
+    end
+
+    # The fence table, shared by every app and made by whichever holder
+    # comes first. Two holders of different apps' leases that make it at
+    # once can meet in PostgreSQL's catalog, and one fails though the
+    # table is then there: a failure with the table there is no failure.
+    def fence_table!
+      run(FENCE_TABLE)
+    rescue StandardError
+      raise unless exists?("pg_tables", "tablename", FENCES)
     end
 
     # The whole script under the lease: the login with this password, its
@@ -196,14 +206,14 @@ module Hosting
     # every database a holder made and never published, go. Only a drop
     # renames to the one name and only a making makes the others, so none
     # is ever an app's database. Returns the condemned name.
-    def drop_leftovers!(app_id, lease:)
+    def drop_leftovers!(app_id, lease:, go: nil)
       condemned = self.class.condemned(app_id)
       if exists?("pg_database", "datname", condemned)
+        return nil unless go.nil? || go.call
         lease.check!
         run("DROP DATABASE IF EXISTS #{condemned} WITH (FORCE)")
       end
-      drop_unpublished!(app_id, lease: lease)
-      condemned
+      drop_unpublished!(app_id, lease: lease, go: go) ? condemned : nil
     end
 
     # Over the size cap (HA-12): no new connection, then every session of
@@ -310,13 +320,15 @@ module Hosting
     # Under the lease: every database an earlier holder of the app's lease
     # made and never published. Their CREATE was sent before this holder
     # raised the fence, so none of them can be published any more.
-    def drop_unpublished!(app_id, lease:)
+    def drop_unpublished!(app_id, lease:, go: nil)
       prefix = "#{UNPUBLISHED}#{self.class.login(app_id)}_"
       run("SELECT datname FROM pg_database WHERE starts_with(datname, '#{prefix}')").each do |(name)|
         next unless name.match?(/\A#{prefix}\d+\z/) && name != self.class.unpublished(app_id, lease.token)
+        return false unless go.nil? || go.call
         lease.check!
         run("DROP DATABASE IF EXISTS #{name} WITH (FORCE)")
       end
+      true
     end
 
     # On PostgreSQL 16 and later a role that is not a superuser makes a
