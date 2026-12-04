@@ -557,6 +557,22 @@ revocation and a clean guest exit. Dirty package source, a mismatched
 signed guest revision and launching without the private driver inputs
 were each refused.
 
+At checker 577d5693, the normal 111 s run and the checked-in
+`--quit-after-board` 120 s run found a non-minimized window and a
+visible AXButton for the task under the Ideas heading. The observed
+role chain was AXWindow, AXGroup, AXScrollArea, AXButton. Both runs
+confirmed revocation of their own hosted session and a clean guest
+exit. In Quit mode the driver reports its interrupted board observation
+as a failure at the preceding row-count checkpoint. The receipt records
+the requested Quit and both cleanup results. These checker and observer
+SHA-256s bind the two observations:
+
+| Checker input | SHA-256 |
+| --- | --- |
+| `check-app.sh` | `5e533c82a5bc7369ce0dfe61a1926435fbe331344a9fbe70b40c6ec8da48dfa3` |
+| `ObserveWindow.swift` | `ed19628a7e7d869b14d10cace023deb82b9ce5a93dbd97da5e484401314fc2c8` |
+| `run-observed-app.py` | `53ad74da0f5f9b4e489eace9b60beb5687d427e9f81f87e55bd8ebcc57a44d32` |
+
 The signed private debug app uses a compiled-in manifest and a one-time
 permit snapshot. The sign-in model uses memory-backed sessions, with no
 subscription or hosting client. The checker launched the executable
