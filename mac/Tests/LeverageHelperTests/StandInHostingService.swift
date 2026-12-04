@@ -45,6 +45,7 @@ final class StandInHostingService: @unchecked Sendable {
     private var grantRefusal: (Int, String)?
     private var deployFailure: (HostedDeploy.Step, String)?
     private var unavailableAnswers = 0
+    private var sharesDropped = false
     private var shareRefusal: (Int, String)?
     private var appReadRefusal: (Int, String)?
     private var grantsExpired = false
@@ -79,6 +80,18 @@ final class StandInHostingService: @unchecked Sendable {
     func clearFailure() { lock.withLock { deployFailure = nil } }
     func answerUnavailable(times: Int) { lock.withLock { unavailableAnswers = times } }
     func refuseShare(status: Int, code: String) { lock.withLock { shareRefusal = (status, code) } }
+    /// A Share is answered as made and the app stays as it was, as a
+    /// service that lost the write, or another writer after it, would leave it.
+    func dropShares(_ dropped: Bool = true) { lock.withLock { sharesDropped = dropped } }
+    /// The Share calls asked for so far, as the values asked.
+    var shareCalls: [Bool] {
+        requests.filter { $0.method == "PUT" && $0.path.hasSuffix("/share") }.compactMap {
+            if case .bool(let shared)? = $0.body?["shared"] { return shared }
+            return nil
+        }
+    }
+    /// How many removals were asked for so far.
+    var removalCalls: Int { requests.filter { $0.method == "DELETE" }.count }
     /// Every read of a task's app is answered with this refusal, as a
     /// router or gateway in front of the service could answer.
     func refuseAppReads(status: Int, code: String) { lock.withLock { appReadRefusal = (status, code) } }
@@ -383,7 +396,7 @@ final class StandInHostingService: @unchecked Sendable {
         let changed = HostedApp(
             appID: app.appID, name: app.name, address: app.address, state: app.state, shared: shared,
             databaseFull: app.databaseFull, liveImageDigest: app.liveImageDigest, deployedAt: app.deployedAt)
-        apps[task] = changed
+        if !sharesDropped { apps[task] = changed }
         return json(200, ["app": encoded(changed)])
     }
 

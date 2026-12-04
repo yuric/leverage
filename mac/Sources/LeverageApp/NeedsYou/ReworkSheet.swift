@@ -39,3 +39,23 @@ struct ReworkSheet: View {
             })
     }
 }
+
+/// The criteria selector of a Return for rework solution, as the numbered
+/// solution's sheet in Needs you shows it: the task's build criteria to
+/// reopen, prefilled with those the solution recommends (`ReworkSelection`).
+struct ReworkCriteriaToggles: View {
+    @Binding var selection: ReworkSelection
+
+    var body: some View {
+        Text(NeedsYouCopy.criteriaToReopen.text)
+        ForEach(selection.criteria, id: \.id) { criterion in
+            Toggle(criterion.text, isOn: Binding(
+                get: { selection.selected.contains(criterion.id) },
+                set: { selected in
+                    if selected { selection.selected.insert(criterion.id) }
+                    else { selection.selected.remove(criterion.id) }
+                }))
+                .accessibilityLabel(criterion.text)
+        }
+    }
+}

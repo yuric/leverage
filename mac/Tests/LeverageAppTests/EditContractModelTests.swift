@@ -222,7 +222,7 @@ struct EditContractModelTests {
 
     @Test("an edit refused sends nothing more and says so in plain words")
     func editRefused() async {
-        let refusal = Refusal(code: .invalidState, ruleID: nil, reason: "never shown")
+        let refusal = Refusal(code: .invalidState, ruleID: nil, reason: nil)
         let owner = owner(edit: { _, _, key in .refused(refusal, key: key.value, command: .editContract) })
         let saved = Locked(0)
         let model = make(owner, saved: saved)
@@ -232,6 +232,26 @@ struct EditContractModelTests {
         #expect(!model.savedWithoutSending)
         #expect(saved.value == 0)
         #expect(model.canSave)
+    }
+
+    private static let removeRefusal = "Deploy a live app can't be removed from this contract now: the hosting service may still hold a place for its app, or is taking the app down. Keep it in the contract, or cancel the task to take the app down."
+
+    @Test("an edit refused with a reason shows that reason as the failure line, and Complete contract refused the same way too")
+    func refusalReasonShown() async {
+        let refusal = Refusal(code: .invalidState, ruleID: nil, reason: Self.removeRefusal)
+        let editOwner = owner(edit: { _, _, key in .refused(refusal, key: key.value, command: .editContract) })
+        let editModel = make(editOwner)
+        await editModel.saveAndSend()
+        #expect(editModel.failureLine == Self.removeRefusal)
+        #expect(!editModel.savedWithoutSending)
+        #expect(editModel.canSave)
+
+        let completeOwner = owner(complete: { _, _, key in .refused(refusal, key: key.value, command: .completeContract) })
+        let completeModel = make(completeOwner)
+        await completeModel.saveAndSend()
+        #expect(completeOwner.calls.map(\.operation) == [.editContract, .completeContract])
+        #expect(completeModel.failureLine == Self.removeRefusal)
+        #expect(completeModel.savedWithoutSending)
     }
 
     // MARK: keys, busy, title

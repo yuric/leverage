@@ -138,6 +138,25 @@ live app to a task (FR-170): `HostedApps.check_actions!` raises
 `NO_RECEIPT_KEY` when `DeployReceipts.usable_key?` is false. So nothing
 changes for a user of the next beta.
 
+An API from the same build as the app is the supported pair. A newer
+API refuses an owner's command on Deploy a live app that names neither
+the Live app card it was chosen on nor a Needs you item (FR-181):
+`invalid_state`, with a `reason` that says to update the app, and nothing
+is queued. It also refuses an Approve or Stop that does not name the
+image shown (FR-176). No hosting service was deployed while the releases
+below were current, so none of them has had a live app. By release tag:
+
+- v0.1.0-beta.1 and v0.1.0-beta.2 have no Live app card, and their Needs
+  you sends Approve and Stop unbound, so they cannot approve or stop a
+  deploy on a newer API. Update the app.
+- v0.1.0-beta.3 to v0.1.0-beta.6 send every Live app card command
+  without the card it was chosen on. The API refuses each of them:
+  Approve deploy, Stop, Waive, Try again, Return for rework, Share and
+  Remove app. The card shows only the general line for `invalid_state`,
+  not the reason. The deploy's approval in Needs you offers Approve and
+  Stop as numbered choices, which these releases send bound to the item
+  and the digest the API lists, so those work. Update the app.
+
 The hosting service's first deployment is the release of
 [ADR 0035](adr/0035-one-fenced-lease-per-app-database.md) or a later
 one, and it is never rolled back below it

@@ -137,7 +137,10 @@ module Leverage
 
           Timers.apply_due(ctx)
           entry = entry_class.new(request.command)
-          if SolutionBinding.valid?(ctx)
+          card_changed = HostedApps.card_refusal(ctx)
+          if card_changed
+            outcome = Outcome.refused(card_changed)
+          elsif SolutionBinding.valid?(ctx)
             entry.load(ctx)
             refusal = Precedence.first(refusals(ctx, entry))
             entry.refused(ctx, refusal) if refusal

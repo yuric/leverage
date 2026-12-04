@@ -13,7 +13,8 @@ module Leverage
       # request fails (an unfinished token loses its row, while a login
       # can be retried), except for a current automatic start the new helper can
       # pick up and a remove_app request, which is queued again (FR-180,
-      # FR-187). Every seat still marked running is treated as stopped
+      # FR-187). A set_share request that fails so opens Live app change
+      # failed, as any failed change does. Every seat still marked running is treated as stopped
       # (SeatRuns.run_stopped: its token ends and a review it holds is
       # released, written as the app with this command's key), and
       # start_seat is queued for wanted seats outside error recovery.
@@ -38,6 +39,8 @@ module Leverage
           token = Tokens.issue(:helper)
           helper = issue(ctx, token)
           fail_unfinished_requests(ctx)
+          # The earlier helper's token has ended: it makes no more changes.
+          HostedApps.acknowledge_changes(ctx, FAILED_RESULT)
           SeatRuns.reconcile(ctx)
           @result = { "helper_id" => helper.id }
           @once = { "helper_token" => token }
@@ -61,6 +64,9 @@ module Leverage
             next requeue_removal(ctx, request) if request.kind == HostedApps::REMOVE_APP
 
             request.update!(state: "failed", finished_at: ctx.at, result: FAILED_RESULT, updated_at: ctx.at)
+            # FR-187: a Share the earlier helper did not finish is a
+            # change that failed, and says so in Needs you.
+            next HostedApps.record_change(ctx, request, finished: false) if request.kind == HostedApps::SET_SHARE
             next unless request.kind == "run_add_checks" && request.credential_id
 
             # Token inputs are lost on restart. Login setup remains recoverable.

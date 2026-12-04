@@ -20,10 +20,12 @@ module Leverage
       #                   schedule even if no process could report a stop.
       #   set_share,     Hosted apps (FR-187): finished writes app.share_set
       #   remove_app      or app.removed, failed opens App change failed
-      #                   (HostedApps.record_change). A finished result for
-      #                   a request hosted_request_timeout ended is accepted
-      #                   once, unless a newer change of the action was
-      #                   asked for (HostedApps.late_change_accepted?, M7).
+      #                   (HostedApps.record_change). A result for a
+      #                   request hosted_request_timeout ended is taken
+      #                   once, as the helper's word that it stopped; a
+      #                   finished one is also recorded, unless a newer
+      #                   change of the action was asked for
+      #                   (HostedApps.late_change?, M7).
       #   others          nothing but the request's own row (read_usage
       #                   included).
       #
@@ -63,7 +65,8 @@ module Leverage
 
         def refusals(_ctx)
           causes = [ state_refusal(nil) ]
-          causes << Refusal.new(code: "invalid_state") unless UNFINISHED.include?(@request.state) || removed_request? || late_change_done?
+          late = HostedApps.late_change?(@request)
+          causes << Refusal.new(code: "invalid_state") unless UNFINISHED.include?(@request.state) || removed_request? || late
           # The hosted calls answer these kinds (the re-review, N15).
           causes << Refusal.new(code: "invalid_state") if HostedApps::WORK_KINDS.include?(@request.kind)
           causes.compact
@@ -72,10 +75,13 @@ module Leverage
         def perform(ctx)
           @result = {}
           return if removed_request?
+          # A change the timer ended: the helper's word that it stopped,
+          # unless it is a done still to be recorded.
+          return HostedApps.acknowledge_change(ctx, @request, stored_result) if HostedApps.late_change?(@request) && !late_change_done?
 
           finished = @report["outcome"] == "finished" && (@request.kind != "run_add_checks" || all_passed?)
           @request.update!(state: finished ? "finished" : "failed", finished_at: ctx.at,
-            result: @report.merge("plan" => nil, "account_email" => nil), updated_at: ctx.at)
+            result: stored_result, updated_at: ctx.at)
           case @request.kind
           when "start_seat" then SeatRestarts.finish_launch(ctx, @request)
           when "run_add_checks" then add_checks(ctx)
@@ -90,6 +96,8 @@ module Leverage
         end
 
         private
+
+        def stored_result = @report.merge("plan" => nil, "account_email" => nil)
 
         # A change the hosting service made after the timer gave up on it.
         def late_change_done?

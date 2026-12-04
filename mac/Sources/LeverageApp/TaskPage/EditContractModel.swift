@@ -22,6 +22,8 @@ final class EditContractModel {
         case saving
         case saved
         case failed(ShellCopy)
+        /// The server refused with a reason the owner can act on.
+        case refused(String)
     }
 
     private(set) var state: State = .editing
@@ -108,9 +110,22 @@ final class EditContractModel {
         if case .failed(let copy) = state { copy } else { nil }
     }
 
+    /// The line that says why the last try did not work: the server's reason
+    /// when it refused with one, otherwise the plain sentence for the error.
+    var failureLine: String? {
+        switch state {
+        case .failed(let copy): copy.text
+        case .refused(let reason): reason
+        default: nil
+        }
+    }
+
     /// The edit was saved but the task was not sent to agents.
     var savedWithoutSending: Bool {
-        if case .failed = state { edited } else { false }
+        switch state {
+        case .failed, .refused: edited
+        default: false
+        }
     }
 
     /// Save: Edit contract alone.
@@ -149,6 +164,9 @@ final class EditContractModel {
             }
             state = .saved
             onSaved()
+        } catch LeverageClientError.refused(let refusal)
+            where refusal.code == .invalidState && !(refusal.reason ?? "").isEmpty {
+            state = .refused(refusal.reason ?? "")
         } catch {
             state = .failed(ShellCopy.sentence(for: error))
         }

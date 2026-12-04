@@ -3244,8 +3244,14 @@ skeleton's pull request description, as rule AR-004 asks.
     the deploy or cancel the task, when the new contract has no deploy
     while the task's deploy may hold a place or has a teardown still out.
     It needs no new event and no change to the PRD's command table, and
-    Cancel still takes the place down. The other two options below were
-    not chosen. The fix described here, not chosen, would keep the
+    Cancel still takes the place down. A waived deploy whose teardown is
+    done may still be dropped; since the hosting service then refuses any
+    other action of the task, an edit that adds a deploy after one whose
+    teardown found an app on the hosting service (the helper's
+    `app_found`) was dropped is refused too, with a `reason` that says
+    to add a new task (third review round, fourth for the evidence). The
+    other two options below were not chosen. The fix described here, not
+    chosen, would keep the
     old row as revoked and queue the existing `remove_app` teardown, as
     Cancel does. It needs things the contract lacks:
     - `action.revoked` and the queued teardown among Edit contract's
@@ -3300,17 +3306,43 @@ skeleton's pull request description, as rule AR-004 asks.
     taking precedence for a deploy. Answered 2026-12-04 (decided on the
     owner's behalf under his delegation of that date): keep as built, so
     Let it through once clears only the gate. The deploy is requested again
-    (`action.requested`, by `override_check`) and holds the task with
+    (`action.requested`, by `override_check`), the gates in force at that
+    request run, and once they clear the task holds with
     `owner_approval`, so the owner still approves it with the digest
     shown. Restoring the one-step override, which would then need to show
     and bind the digest itself, was not chosen.
 
-    Also noticed in that change, not fixed: the 120-second timer
-    (`hosted_request_timeout`) runs a `remove_app` request only while its
-    task is in Finishing, Done or Cancelled. A teardown queued while a
-    waived deploy's task is in Backlog, Ready, Working or In review is
-    never timed out there, so no Live app change failed item with Try
-    again opens if the helper falls silent.
+    The teardown timer gap noticed in that change is closed in the third
+    review round: `hosted_request_timeout` now times out a `remove_app`
+    request in every task state Remove app is accepted in.
+
+<!-- markdownlint-disable-next-line MD029 -->
+60. **What the card of a cancelled task's live app offers.** Cancel takes
+    down only what a started deploy created, so an app a receipt recorded
+    stays online, and a Share off or Remove app asked for before the
+    Cancel can fail after it. FR-187 says the card offers a failed change
+    again, but Set app share was accepted only in Finishing and Done and
+    Remove app of a live app not in Cancelled, so the app could stay
+    public with no control left. Chosen in
+    [#302](https://github.com/yuric/leverage/pull/302), the smallest
+    reversible option: on a cancelled task the card offers Share off, for
+    a shared app, and Remove app, and Share on is refused, so a cancelled
+    task's app is never made more public. FR-187 says so in one sentence.
+    Not chosen: offering Share on there too, or having Cancel take the
+    live app down. A Share on asked for before the Cancel that the helper
+    still makes is recorded as before.
+
+<!-- markdownlint-disable-next-line MD029 -->
+61. **Make private on the owner's Live app card.** A Share on whose
+    result is lost can leave an app public while the task page says
+    private. Chosen in [#302](https://github.com/yuric/leverage/pull/302):
+    while the last Share change has no confirmed result the card says so
+    and offers Make private, which runs Set app share with Share off,
+    also on a cancelled task. FR-187 says so. The label is the one the
+    admin page uses for its own action (FR-093), which also keeps the
+    owner from sharing; the owner's Make private does not. Not chosen:
+    another label, or reading the hosting service from the API to settle
+    the sharing.
 
 ## Waiting for the owner
 

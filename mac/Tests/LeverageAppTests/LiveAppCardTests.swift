@@ -338,7 +338,7 @@ struct LiveAppCardTests {
         let words = LiveAppButton.allCases.map { LiveAppWords.label($0, shared: false) }
         #expect(words == [
             "Approve deploy", "Stop", "Waive", "Try again", "Return for rework", "Open", "Copy", "Share", "Share",
-            "Remove app",
+            "Make private", "Remove app",
         ])
         #expect(LiveAppWords.label(.copyLink, shared: true) == "Copy link")
         for button in LiveAppButton.allCases {
@@ -385,30 +385,59 @@ struct LiveAppCardTests {
     func commands() async throws {
         let action = Fixtures.actionID.contractString
         let task = Fixtures.taskID.contractString
-        let cases: [(TaskPage, LiveAppButton, ContractOperation, String, JSONValue?)] = [
-            (Fixtures.snapshotFailed(.copyFailed), .tryAgain, .retrySnapshot, task, nil),
-            (Fixtures.snapshotFailed(.copyFailed), .waive, .waiveAction, action, nil),
-            (Fixtures.buildUnavailable(.dockerNotRunning), .tryAgain, .retryBuild, action, nil),
-            (Fixtures.deployFailed(.pushFailed), .tryAgain, .retryDeploy, action, nil),
-            (Fixtures.deploying(.upload), .waive, .waiveAction, action, nil),
-            (Fixtures.waitingForApproval, .approveDeploy, .approveAction, action, .object(["binding": .object([
+        let revision: JSONValue = .number(Double(Fixtures.revision))
+        let plain: JSONValue = .object(["live_app_revision": revision])
+        // A failed step with no open item to name: the plain call, with the card's revision.
+        func unnamed(_ step: LiveApp.Step, _ cause: String, _ hold: HoldReason, _ action: ActionState) -> TaskPage {
+            Fixtures.page(
+                Fixtures.liveApp(step, cause: cause), action: Fixtures.action(action), holds: [Fixtures.hold(hold)],
+                started: action == .started)
+        }
+        let cases: [(TaskPage, LiveAppButton, ContractOperation, String, ((TaskPage) -> JSONValue?)?)] = [
+            (Fixtures.snapshotFailed(.copyFailed), .tryAgain, .retrySnapshot, task,
+             { Self.itemBody($0, .snapshotFailed, "try_again") }),
+            (Fixtures.snapshotFailed(.copyFailed), .waive, .waiveAction, action,
+             { Self.itemBody($0, .snapshotFailed, "waive") }),
+            (Fixtures.buildUnavailable(.dockerNotRunning), .tryAgain, .retryBuild, action,
+             { Self.itemBody($0, .buildUnavailable, "try_again") }),
+            (Fixtures.buildUnavailable(.dockerNotRunning), .waive, .waiveAction, action,
+             { Self.itemBody($0, .buildUnavailable, "waive") }),
+            (Fixtures.deployFailed(.pushFailed), .tryAgain, .retryDeploy, action,
+             { Self.itemBody($0, .deployFailed, "try_again") }),
+            (Fixtures.deployFailed(.pushFailed), .waive, .waiveAction, action,
+             { Self.itemBody($0, .deployFailed, "waive") }),
+            // No open item to name while the deploy runs: the plain call.
+            (Fixtures.deploying(.upload), .waive, .waiveAction, action, { _ in plain }),
+            (unnamed(.failed, SnapshotFailureCause.copyFailed.rawValue, .snapshotFailed, .contracted), .tryAgain,
+             .retrySnapshot, task, { _ in plain }),
+            (unnamed(.failed, BuildUnavailableCause.dockerNotRunning.rawValue, .buildUnavailable, .awaitingBuild),
+             .tryAgain, .retryBuild, action, { _ in plain }),
+            (unnamed(.failed, DeployFailureCause.pushFailed.rawValue, .deployFailed, .started), .tryAgain,
+             .retryDeploy, action, { _ in plain }),
+            (Fixtures.waitingForApproval, .approveDeploy, .approveAction, action, { _ in .object(["binding": .object([
                 "item_id": .string(Fixtures.approvalItem.id.contractString), "revision": .number(2),
                 "choice": .string("approve"), "shown_values": .object(["image_digest": .string(Fixtures.digest)]),
-            ])])),
-            (Fixtures.waitingForApproval, .stop, .stopAction, action, .object(["binding": .object([
+            ]), "live_app_revision": revision]) }),
+            (Fixtures.waitingForApproval, .stop, .stopAction, action, { _ in .object(["binding": .object([
                 "item_id": .string(Fixtures.approvalItem.id.contractString), "revision": .number(2),
                 "choice": .string("stop"), "shown_values": .object(["image_digest": .string(Fixtures.digest)]),
-            ])])),
-            (Fixtures.stopped(.manifestInvalid), .returnForRework, .returnForRework, task,
-             .object(["criterion_ids": .array([])])),
+            ]), "live_app_revision": revision]) }),
+            (Fixtures.live(), .shareOn, .setAppShare, action,
+             { _ in .object(["shared": .bool(true), "live_app_revision": revision]) }),
+            (Fixtures.live(shared: true), .shareOff, .setAppShare, action,
+             { _ in .object(["shared": .bool(false), "live_app_revision": revision]) }),
+            // Return for rework opens its criteria selector first: see reworkOpensTheCriteriaSelector.
+            (Fixtures.stopped(.manifestInvalid), .waive, .waiveAction, action,
+             { Self.itemBody($0, .stoppedAction, "waive") }),
         ]
         for (page, button, operation, id, body) in cases {
             let (model, owner, _, _, _) = await loaded(page)
+            #expect(model.card?.buttons.contains(button) == true, "\(operation) is offered")
             await model.perform(button)
             let call = try #require(owner.calls.last, "\(button)")
             #expect(call.operation == operation, "\(button)")
             #expect(call.path == ["id": id], "\(button)")
-            if let body { #expect(call.body == body, "\(button)") }
+            if let body { #expect(call.body == body(page), "\(operation)") }
             #expect(model.failure == nil)
         }
     }
@@ -420,11 +449,70 @@ struct LiveAppCardTests {
         let on = try #require(owner.calls.last)
         #expect(on.operation == .setAppShare)
         #expect(on.path == ["id": Fixtures.actionID.contractString])
-        #expect(on.body == .object(["shared": .bool(true)]))
+        #expect(on.body == .object(["shared": .bool(true), "live_app_revision": .number(Double(Fixtures.revision))]))
 
         let (sharedModel, sharedOwner, _, _, _) = await loaded(Fixtures.live(shared: true))
         await sharedModel.perform(.shareOff)
-        #expect(sharedOwner.calls.last?.body == .object(["shared": .bool(false)]))
+        #expect(sharedOwner.calls.last?.body
+            == .object(["shared": .bool(false), "live_app_revision": .number(Double(Fixtures.revision))]))
+    }
+
+    @Test("a Share change with no confirmed result says so and offers Make private, which sends Share off (FR-187)")
+    func shareUnconfirmed() async throws {
+        let page = Fixtures.live(shareUnconfirmed: true, makePrivateOffered: true, state: .finishing)
+        let (model, owner, _, _, _) = await loaded(page)
+        #expect(model.card?.headline == LiveAppCopy.liveUnconfirmed.text)
+        #expect(model.card?.buttons == [.open, .copyLink, .shareOn, .makePrivate, .removeApp])
+        await model.perform(.makePrivate)
+        let call = try #require(owner.calls.last)
+        #expect(call.operation == .setAppShare)
+        #expect(call.body == .object(["shared": .bool(false), "live_app_revision": .number(Double(Fixtures.revision))]))
+        // The toggle already offers Share off: no second button for the same command.
+        let on = card(Fixtures.live(shared: true, shareUnconfirmed: true, makePrivateOffered: true))
+        #expect(on?.buttons == [.open, .copyLink, .shareOff, .removeApp])
+        #expect(on?.headline == LiveAppCopy.liveUnconfirmed.text)
+    }
+
+    @Test("a cancelled task's app offers Make private and never Share on (FR-187)")
+    func cancelledMakePrivate() async throws {
+        let page = Fixtures.live(
+            shareOffered: false, removeOffered: true, shareUnconfirmed: true, makePrivateOffered: true,
+            state: .cancelled)
+        let (model, owner, _, _, _) = await loaded(page)
+        #expect(model.card?.buttons == [.open, .copyLink, .makePrivate, .removeApp])
+        await model.perform(.shareOn)
+        #expect(owner.calls.isEmpty)
+        await model.perform(.makePrivate)
+        #expect(owner.calls.last?.operation == .setAppShare)
+    }
+
+    @Test("Make private is sent only when the server offers it")
+    func makePrivateNotOffered() async {
+        let (model, owner, _, _, _) = await loaded(Fixtures.live())
+        #expect(model.card?.buttons.contains(.makePrivate) == false)
+        await model.perform(.makePrivate)
+        #expect(owner.calls.isEmpty)
+    }
+
+    @Test("a hosting read that says the app is shared is what the card shows, whatever the task page says (FR-187)")
+    func hostingSaysShared() {
+        // The helper's result was lost: the page says private, hosting says shared.
+        let lost = Fixtures.live(shareUnconfirmed: true, makePrivateOffered: true)
+        let shown = card(lost, app: Fixtures.app(shared: true))
+        #expect(shown?.shared == true && shown?.details?.shared == true)
+        #expect(shown?.headline == LiveAppCopy.liveShared.text)
+        #expect(shown?.buttons == [.open, .copyLink, .shareOff, .removeApp])
+        // Cancelled: the server offers no toggle, and Make private stays.
+        let cancelled = Fixtures.live(
+            shareOffered: false, removeOffered: true, shareUnconfirmed: true, makePrivateOffered: true,
+            state: .cancelled)
+        let after = card(cancelled, app: Fixtures.app(shared: true))
+        #expect(after?.headline == LiveAppCopy.liveShared.text)
+        #expect(after?.buttons == [.open, .copyLink, .makePrivate, .removeApp])
+        // A read of an app that is not live says nothing about sharing.
+        #expect(card(Fixtures.live(), app: Fixtures.app(.removing, shared: true))?.shared == false)
+        // A hosting read that says private does not hide a Share on the page records.
+        #expect(card(Fixtures.live(shared: true), app: Fixtures.app(shared: false))?.shared == true)
     }
 
     @Test("Remove app asks first and sends nothing; once confirmed it sends Remove app")
@@ -441,6 +529,7 @@ struct LiveAppCardTests {
         let call = try #require(owner.calls.last)
         #expect(call.operation == .removeApp)
         #expect(call.path == ["id": Fixtures.actionID.contractString])
+        #expect(call.body == .object(["live_app_revision": .number(Double(Fixtures.revision))]))
         #expect(LiveAppCopy.removeQuestion.text == "Remove this app?")
         #expect(LiveAppCopy.removeExplanation.text
             == "The app, its database and its images are taken down. This can't be undone.")
@@ -527,28 +616,299 @@ struct LiveAppCardTests {
         await model.perform(.approveDeploy)
         let call = try #require(owner.calls.last)
         #expect(call.operation == .approveAction)
-        #expect(call.body == .object(["binding": .object([
-            "item_id": .string(Fixtures.approvalItem.id.contractString), "revision": .number(2),
-            "choice": .string("approve"), "shown_values": .object(["image_digest": .string(Fixtures.digest)]),
-        ])]))
+        #expect(call.body == Self.bindingBody(Fixtures.approvalItem, revision: 2, digest: Fixtures.digest, choice: "approve"))
+    }
 
-        // A read with no open approval item to name sends nothing and says why.
-        let unboundPage = Fixtures.page(
+    @Test("waiting for approval before its approval item opens says the rules are checking, with no Approve deploy or Stop")
+    func checksRunBeforeApproval() async throws {
+        // The deploy is requested while a rule's check still runs: no approval item yet.
+        let checking = Fixtures.page(
             Fixtures.liveApp(.waitingForApproval), action: Fixtures.action(.requested),
-            holds: [Fixtures.hold(.ownerApproval)], events: Fixtures.waitingForApproval.events)
-        let (unbound, unboundOwner, _, _, _) = await loaded(unboundPage)
-        #expect(unbound.card?.approval == nil)
-        await unbound.perform(.approveDeploy)
-        #expect(unboundOwner.calls.isEmpty)
-        #expect(unbound.failure != nil)
+            holds: [Fixtures.hold(.ownerApproval)], events: Array(Fixtures.waitingForApproval.events.dropFirst()))
+        let (model, owner, _, _, _) = await loaded(checking)
+        #expect(model.card?.approval == nil)
+        #expect(model.card?.buttons == [])
+        #expect(model.card?.headline == "Your rules are checking this deploy before it asks for your approval.")
+        await model.perform(.approveDeploy)
+        await model.perform(.stop)
+        #expect(owner.calls.isEmpty)
+        #expect(model.failure == nil)
+
+        // Once the approval item opens, Approve deploy and Stop are offered as before.
+        await model.update(page: Fixtures.waitingForApproval)
+        #expect(model.card?.buttons == [.approveDeploy, .stop])
+        #expect(model.card?.headline == "Built on this Mac. It goes online when you approve it.")
+    }
+
+    @Test("Remove app confirms only the item it was clicked on: a new item while it asks closes the question")
+    func removeConfirmationKeepsItsItem() async throws {
+        let first = Fixtures.waivedTeardownFailed
+        let (model, owner, _, _, _) = await loaded(first)
+        await model.perform(.removeApp)
+        #expect(model.isConfirmingRemove)
+        // Another read of the same item at the same revision keeps the question,
+        // and the confirmation sends the item it was clicked on.
+        await model.update(page: first)
+        #expect(model.isConfirmingRemove)
+        await model.confirmRemove()
+        #expect(owner.calls.last?.body == Self.itemBody(first, .appChangeFailed, "try_again"))
+
+        // Another client's retry failed meanwhile: a new item, Remove app still offered.
+        await model.perform(.removeApp)
+        let second = Fixtures.waivedTeardownFailed
+        #expect(second.inboxItems[0].id != first.inboxItems[0].id)
+        await model.update(page: second)
+        #expect(model.card?.buttons == [.removeApp])
+        #expect(!model.isConfirmingRemove)
+        await model.confirmRemove()
+        #expect(owner.calls.count == 1)
+
+        // The same item at its next revision closes the question too.
+        await model.perform(.removeApp)
+        var revised = second.inboxItems[0]
+        revised.revision = 2
+        await model.update(page: Fixtures.page(
+            second.liveApp, action: Fixtures.action(.waived), state: .done, items: [revised]))
+        #expect(!model.isConfirmingRemove)
+        await model.confirmRemove()
+        #expect(owner.calls.count == 1)
+    }
+
+    /// `page` with its `live_app` at `revision`, all else as it was.
+    private static func revised(_ page: TaskPage, to revision: Int) -> TaskPage {
+        guard let live = page.liveApp else { return page }
+        return Fixtures.page(
+            LiveApp(
+                actionID: live.actionID, workspaceID: live.workspaceID, step: live.step, helperStep: live.helperStep,
+                cause: live.cause, address: live.address, shared: live.shared,
+                shareUnconfirmed: live.shareUnconfirmed, pending: live.pending, shareOffered: live.shareOffered,
+                makePrivateOffered: live.makePrivateOffered, removeOffered: live.removeOffered, revision: revision),
+            action: page.actions.first, state: page.task.state, holds: page.holds, items: page.inboxItems,
+            events: Array(page.events.dropFirst()), started: page.anyActionStarted, criteria: page.criteria)
+    }
+
+    @Test("a Remove app confirmation for one deploy closes when its receipt arrives, though the action and item are the same (FR-187)")
+    func removeConfirmationFollowsTheRevision() async throws {
+        // The deploy's receipt failed its check: Remove app takes down that deploy, with no item to name.
+        let failed = Fixtures.deployFailed(.receiptInvalid)
+        let (model, owner, _, _, _) = await loaded(failed)
+        #expect(model.card?.buttons.contains(.removeApp) == true)
+        #expect(model.card?.bindings[.removeApp] == nil)
+        await model.perform(.removeApp)
+        #expect(model.isConfirmingRemove)
+        #expect(model.removal?.revision == Fixtures.revision)
+        // The same read again keeps the question.
+        await model.update(page: failed)
+        #expect(model.isConfirmingRemove)
+        // A valid receipt arrives: the app is live, Remove app offered for the same action, with no item.
+        await model.update(page: Self.revised(Fixtures.live(), to: Fixtures.revision + 1))
+        #expect(model.card?.actionID == Fixtures.actionID)
+        #expect(model.card?.buttons.contains(.removeApp) == true && model.card?.bindings[.removeApp] == nil)
+        #expect(!model.isConfirmingRemove)
+        await model.confirmRemove()
+        #expect(owner.calls.isEmpty)
+    }
+
+    @Test("the criteria selector closes when the card's revision moves on, though the item is the same")
+    func reworkSelectorFollowsTheRevision() async throws {
+        let stopped = Fixtures.stopped(.buildFailed)
+        let (model, owner, _, _, _) = await loaded(stopped)
+        await model.perform(.returnForRework)
+        #expect(model.rework?.revision == Fixtures.revision)
+        await model.update(page: stopped)
+        #expect(model.rework != nil)
+        await model.update(page: Self.revised(stopped, to: Fixtures.revision + 1))
+        #expect(model.rework == nil)
+        await model.confirmRework()
+        #expect(owner.calls.isEmpty)
+    }
+
+    @Test("a click sends the revision of the card it was made on, though a newer read arrived before it was sent")
+    func clickSendsItsCardsRevision() async throws {
+        let failed = Fixtures.deployFailed(.pushFailed)
+        let (model, owner, _, _, _) = await loaded(failed)
+        let shown = try #require(model.card)
+        await model.update(page: Self.revised(failed, to: Fixtures.revision + 3))
+        await model.perform(.tryAgain, on: shown)
+        #expect(owner.calls.last?.body == Self.itemBody(failed, .deployFailed, "try_again"))
+        #expect(owner.calls.last?.body?["live_app_revision"] == .number(Double(Fixtures.revision)))
+    }
+
+    @Test("Remove app sends the removal the owner confirmed, though the dialog already cleared it, with its revision")
+    func confirmSendsTheCapturedRemoval() async throws {
+        let (model, owner, _, _, _) = await loaded(Fixtures.live())
+        await model.perform(.removeApp)
+        let removal = try #require(model.removal)
+        // SwiftUI's dismissal clears the presented value before the button's action runs.
+        model.dismissRemove()
+        await model.confirmRemove(removal)
+        let call = try #require(owner.calls.last)
+        #expect(call.operation == .removeApp)
+        #expect(call.body == .object(["live_app_revision": .number(Double(Fixtures.revision))]))
+    }
+
+    @Test("Return for rework opens Needs you's criteria selector with the recommended criteria, and sends the owner's choice for the item clicked on")
+    func reworkOpensTheCriteriaSelector() async throws {
+        let recommended = Criterion(
+            id: UUID(uuidString: "d6d6d6d6-6666-4666-8666-d6d6d6d6d6d6")!, taskID: Fixtures.taskID, position: 2,
+            text: "It lists the to-dos", kind: .build, state: .open)
+        let review = Criterion(
+            id: UUID(uuidString: "d7d7d7d7-7777-4777-8777-d7d7d7d7d7d7")!, taskID: Fixtures.taskID, position: 3,
+            text: "A reviewer checked it", kind: .review, state: .open)
+        func stopped() -> TaskPage {
+            var item = Fixtures.held(.stoppedAction, choices: [.waive, .returnForRework, .cancel])
+            item.solutions = [
+                InboxSolution(choice: .waive, text: "Waive"),
+                InboxSolution(
+                    choice: .returnForRework, text: "Return for rework",
+                    shownValues: ["criterion_ids": .array([.string(recommended.id.contractString)])], recommended: true),
+                InboxSolution(choice: .cancel, text: "Cancel"),
+            ]
+            return Fixtures.page(
+                Fixtures.liveApp(.failed, cause: DeployStopCause.buildFailed.rawValue), action: Fixtures.action(.stopped),
+                holds: [Fixtures.hold(.actionStopped)], items: [item], events: [Fixtures.event(.actionStopped, seq: 9)],
+                criteria: [Fixtures.criterion, recommended, review])
+        }
+        let page = stopped()
+        let (model, owner, _, _, _) = await loaded(page)
+        let binding = try #require(model.card?.bindings[.returnForRework])
+        await model.perform(.returnForRework)
+        #expect(owner.calls.isEmpty)
+        let rework = try #require(model.rework)
+        #expect(rework.binding == binding)
+        // The selector Needs you opens for the same solution: build criteria, the recommended one chosen.
+        #expect(rework.selection == ReworkSelection(page: page, binding: binding))
+        #expect(rework.selection.criteria.map(\.id) == [Fixtures.criterionID, recommended.id])
+        #expect(rework.selection.selected == [recommended.id])
+
+        // The owner adds a criterion, then confirms.
+        model.rework?.selection.selected.insert(Fixtures.criterionID)
+        await model.confirmRework()
+        #expect(model.rework == nil)
+        let call = try #require(owner.calls.last)
+        #expect(call.operation == .returnForRework)
+        #expect(call.path == ["id": Fixtures.taskID.contractString])
+        let item = page.inboxItems[0]
+        #expect(call.body == .object([
+            "criterion_ids": .array([.string(Fixtures.criterionID.contractString), .string(recommended.id.contractString)]),
+            "live_app_revision": .number(Double(Fixtures.revision)),
+            "binding": .object([
+                "item_id": .string(item.id.contractString), "revision": .number(1), "choice": .string("return_for_rework"),
+                "shown_values": .object(["criterion_ids": .array([.string(recommended.id.contractString)])]),
+            ]),
+        ]))
+
+        // A new item while the selector is open closes it, and nothing more is sent.
+        await model.perform(.returnForRework)
+        #expect(model.rework != nil)
+        await model.update(page: stopped())
+        #expect(model.rework == nil)
+        await model.confirmRework()
+        #expect(owner.calls.count == 1)
+    }
+
+    @Test("a refusal's reason, such as a card that changed, is the card's failure line")
+    func refusalReasonShown() async throws {
+        let reason = "The Live app card changed after you chose this, so nothing was done. Look at the card again and choose."
+        let (model, owner, _, _, _) = await loaded(Fixtures.deployFailed(.pushFailed))
+        owner.script { $0.submitSolution = { _, _ in
+            throw LeverageClientError.refused(Refusal(code: .invalidState, ruleID: nil, reason: reason))
+        } }
+        await model.perform(.tryAgain)
+        #expect(model.failureLine == reason)
+        owner.script { $0.submitSolution = { _, _ in
+            throw LeverageClientError.refused(Refusal(code: .invalidState, ruleID: nil, reason: nil))
+        } }
+        await model.perform(.tryAgain)
+        #expect(model.failureLine == ShellCopy.refusalInvalidState.text, "no reason: the general line")
+    }
+
+    @Test("a command keeps its key only for the same body: a retry reuses it, the item's next revision gets a new one")
+    func keysFollowTheWholeCommand() async throws {
+        let failed = Fixtures.deployFailed(.pushFailed)
+        let (model, owner, _, _, _) = await loaded(failed)
+        owner.script { $0.submitSolution = { _, _ in throw URLError(.networkConnectionLost) } }
+        await model.perform(.tryAgain)
+        await model.perform(.tryAgain)
+        let kept = try #require(owner.calls.first?.key)
+        #expect(owner.calls.map(\.key) == [kept, kept])
+        var revised = failed.inboxItems[0]
+        revised.revision = 2
+        await model.update(page: Fixtures.page(
+            failed.liveApp, action: Fixtures.action(.started), holds: failed.holds, items: [revised],
+            events: Array(failed.events.dropFirst()), started: true))
+        await model.perform(.tryAgain)
+        let next = try #require(owner.calls.last?.key)
+        #expect(next != kept)
+
+        // Approve deploy and Stop the same way.
+        let (approving, approvingOwner, _, _, _) = await loaded(Fixtures.waitingForApproval)
+        approvingOwner.script { $0.submitSolution = { _, _ in throw URLError(.networkConnectionLost) } }
+        await approving.perform(.approveDeploy)
+        await approving.perform(.approveDeploy)
+        await approving.perform(.stop)
+        let approveKey = try #require(approvingOwner.calls.first?.key)
+        #expect(approvingOwner.calls[1].key == approveKey)
+        #expect(approvingOwner.calls[2].key != approveKey)
+        var nextApproval = Fixtures.approvalItem
+        nextApproval.revision = 3
+        let waiting = Fixtures.waitingForApproval
+        await approving.update(page: Fixtures.page(
+            waiting.liveApp, action: Fixtures.action(.requested), holds: waiting.holds, items: [nextApproval],
+            events: Array(waiting.events.dropFirst())))
+        await approving.perform(.approveDeploy)
+        let revisedKey = try #require(approvingOwner.calls.last?.key)
+        #expect(revisedKey != approveKey)
+    }
+
+    /// The body of a command that names the page's open `kind` item, at its revision, for `choice`.
+    static func itemBody(
+        _ page: TaskPage, _ kind: NeedsYouItem, _ choice: String, extra: [String: JSONValue] = [:]
+    ) -> JSONValue {
+        let item = page.inboxItems.first { $0.kind == kind }!
+        var body = extra
+        body["live_app_revision"] = page.liveApp?.revision.map { .number(Double($0)) }
+        body["binding"] = .object([
+            "item_id": .string(item.id.contractString), "revision": .number(Double(item.revision!)),
+            "choice": .string(choice), "shown_values": .object([:]),
+        ])
+        return .object(body)
+    }
+
+    @Test("a Waive clicked on the Build not possible card names that item, so the server refuses it once a retry has started")
+    func staleWaiveNamesItsItem() async throws {
+        let unavailable = Fixtures.buildUnavailable(.dockerNotRunning)
+        let (model, owner, _, _, _) = await loaded(unavailable)
+        let oldCard = try #require(model.card)
+        await model.update(page: Fixtures.building)
+        await model.perform(.waive, on: oldCard)
+        let call = try #require(owner.calls.last)
+        #expect(call.operation == .waiveAction)
+        #expect(call.path == ["id": Fixtures.actionID.contractString])
+        #expect(call.body == Self.itemBody(unavailable, .buildUnavailable, "waive"))
+    }
+
+    @Test("Remove app after a failed teardown names the app change failed item's Try again")
+    func removeAppNamesItsItem() async throws {
+        for page in [Fixtures.waivedTeardownFailed, Fixtures.cancelledTeardownFailed] {
+            let (model, owner, _, _, _) = await loaded(page)
+            await model.perform(.removeApp)
+            await model.confirmRemove()
+            let call = try #require(owner.calls.last)
+            #expect(call.operation == .removeApp)
+            #expect(call.path == ["id": Fixtures.actionID.contractString])
+            #expect(call.body == Self.itemBody(page, .appChangeFailed, "try_again"))
+        }
     }
 
     /// The binding a card waiting for approval sends for `choice`.
-    static func bindingBody(_ item: InboxItem, revision: Int, digest: String, choice: String) -> JSONValue {
+    static func bindingBody(
+        _ item: InboxItem, revision: Int, digest: String, choice: String, liveAppRevision: Int = Fixtures.revision
+    ) -> JSONValue {
         .object(["binding": .object([
             "item_id": .string(item.id.contractString), "revision": .number(Double(revision)),
             "choice": .string(choice), "shown_values": .object(["image_digest": .string(digest)]),
-        ])])
+        ]), "live_app_revision": .number(Double(liveAppRevision))])
     }
 
     @Test("a click on the card shown for one image sends that image, though the next image loaded before it was sent (FR-176)")
@@ -617,6 +977,68 @@ struct LiveAppCardTests {
         hosting?.answer.value = .failure(.refused(status: 404, code: "not_found"))
         await model.update(page: Fixtures.live())
         #expect(model.card?.details?.databaseFull == false)
+    }
+
+    @Test("a hosting read that said shared is not kept past a newer result of the deploy (FR-187)")
+    func staleSharedRead() async {
+        // The page says private, the hosting service shared: a lost result.
+        let lost = Fixtures.live(shareUnconfirmed: true, makePrivateOffered: true)
+        let (model, _, hosting, _, _) = await loaded(lost, app: .success(Fixtures.app(shared: true, databaseFull: true)))
+        #expect(model.card?.shared == true)
+        // Unreachable, the card unchanged: what was read is kept.
+        hosting?.answer.value = .failure(.unreachable)
+        await model.update(page: lost)
+        #expect(model.card?.shared == true)
+        // A Share off is confirmed since, a newer revision of the card: the
+        // earlier read no longer says the app is shared.
+        let confirmed = Self.revised(Fixtures.live(), to: Fixtures.revision + 1)
+        await model.update(page: confirmed)
+        #expect(model.card?.shared == false)
+        #expect(model.card?.buttons == [.open, .copyLink, .shareOn, .removeApp])
+        #expect(model.card?.details?.databaseFull == true, "the rest of the read is kept while the service cannot be reached")
+        // A read made at this revision counts again.
+        hosting?.answer.value = .success(Fixtures.app(shared: true))
+        await model.update(page: confirmed)
+        #expect(model.card?.shared == true)
+    }
+
+    @Test("an earlier hosting read that answers after a later one changes nothing, now or at the next read (FR-187)")
+    func overlappingReads() async throws {
+        let page = Fixtures.live(shareUnconfirmed: true, makePrivateOffered: true)
+        let (model, _, read, _, _) = await loaded(page, app: .success(Fixtures.app(shared: true)))
+        let hosting = try #require(read)
+        // A read that took "shared" and has not answered yet.
+        let (waiting, release) = AsyncStream<Void>.makeStream()
+        hosting.hold.value = { for await _ in waiting { break } }
+        let earlier = Task { await model.update(page: page) }
+        while hosting.reads.value.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        // A later read of the same page finds the app private.
+        hosting.hold.value = nil
+        hosting.answer.value = .success(Fixtures.app(shared: false))
+        await model.update(page: page)
+        #expect(model.card?.shared == false)
+        release.yield()
+        await earlier.value
+        #expect(model.card?.shared == false, "the earlier answer is not shown")
+        // Nor kept: with the service out of reach the later read still stands.
+        hosting.answer.value = .failure(.unreachable)
+        await model.update(page: page)
+        #expect(model.card?.shared == false)
+        // An earlier read that fails late does not drop what the later one read.
+        let (failing, fail) = AsyncStream<Void>.makeStream()
+        hosting.answer.value = .failure(.refused(status: 500, code: "internal"))
+        hosting.hold.value = { for await _ in failing { break } }
+        let refused = Task { await model.update(page: page) }
+        while hosting.reads.value.count < 5 { try await Task.sleep(for: .milliseconds(5)) }
+        hosting.hold.value = nil
+        hosting.answer.value = .success(Fixtures.app(shared: false, databaseFull: true))
+        await model.update(page: page)
+        fail.yield()
+        await refused.value
+        #expect(model.card?.details?.databaseFull == true)
+        hosting.answer.value = .failure(.unreachable)
+        await model.update(page: page)
+        #expect(model.card?.details?.databaseFull == true)
     }
 
     @Test("the task page builds the card from its read")
