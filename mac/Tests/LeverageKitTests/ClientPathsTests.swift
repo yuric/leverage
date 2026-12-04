@@ -130,6 +130,10 @@ struct ClientPathsTests {
             let cost = MentionCostRequest(attemptID: F.job, tokens: 12, spend: 0)
             _ = try await $0.agent.reportMentionCost(mentionID: F.request, cost, key: F.key("report_mention_cost"))
         },
+        "fail_mention": ClientCall(path: ["id": F.id(F.request)]) {
+            _ = try await $0.agent.failMention(mentionID: F.request, MentionFailRequest(attemptID: F.job),
+                                               key: F.key("fail_mention"))
+        },
         "get_access_response": ClientCall(path: ["id": F.id(F.task), "rid": F.id(F.request)]) {
             _ = try await $0.agent.getAccessResponse(taskID: F.task, requestID: F.request)
         },

@@ -52,6 +52,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "start_mention" => :start_mention,
     "reply_to_mention" => :reply_to_mention,
     "report_mention_cost" => :report_mention_cost,
+    "fail_mention" => :fail_mention,
     "delete_chat_message" => :delete_chat_message,
     "withdraw_mention" => :withdraw_mention,
     "ask_mention_again" => :ask_mention_again,
@@ -499,6 +500,11 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   def report_mention_cost
     path, attempt_id = started_mention
     Call.new(token: token(builder_seat), ids: path, body: { "attempt_id" => attempt_id, "tokens" => 7, "spend" => 0.25 })
+  end
+
+  def fail_mention
+    path, attempt_id = started_mention
+    Call.new(token: token(builder_seat), ids: path, body: { "attempt_id" => attempt_id })
   end
 
   def delete_chat_message = owner_call(ids: { "id" => posted_mention.fetch("message_id") })

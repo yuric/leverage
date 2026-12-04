@@ -38,7 +38,7 @@ module Leverage
           withdraw_work(ctx)
           HostedApps.withdraw(ctx, @task)
           deploy = HostedApps.open_deploy(@task)
-          HostedApps.tear_down_started(ctx, @task, deploy) if deploy
+          HostedApps.tear_down(ctx, @task, deploy) if deploy
           Leases.end_lease(ctx, @task)
           Review.where(workspace_id: @task.workspace_id, task_id: @task.id, verdict: nil).find_each do |review|
             Leases.end_lease(ctx, review)

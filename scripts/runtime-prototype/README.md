@@ -74,6 +74,40 @@ inspection. To reclaim that disk, set `LIMA_HOME` to its `lima` folder
 and run `limactl delete workspace`. Delete the remaining private rehearsal
 directory when finished with the dump.
 
+## Rehearse a completed task across two guest restarts
+
+On the development Mac with Swift installed, use the same six arguments
+as the initial rehearsal and add `--core-loop`. Build the API archive from
+the same checkout as the Swift client. An optional `LEVERAGE_E2E_SCRATCH`
+selects a private Swift build cache to reuse between rehearsals.
+
+```bash
+scripts/runtime-prototype/workspace-vz.sh --core-loop \
+  /path/to/ubuntu-24.04-minimal-cloudimg-arm64.img \
+  /path/to/postgres.tar "$postgres_sha256" \
+  /path/to/api.tar "$api_sha256" docker.io/library/leverage-api:workspace-probe
+```
+
+The launcher restricts its runtime path to Lima and the macOS system tools.
+Swift receives an isolated environment and private home. The existing
+core-loop test starts the real helper and runner with stand-ins, verifies
+two work files, one failed review and one passing review, and stops both
+seats. The contract includes two build criteria and an independent review
+criterion.
+
+The launcher checks the original owner's Done task, then forces the VM
+off before any graceful shutdown. It rechecks after that boot and after a
+second, graceful restart. The three JSON receipts must agree on the task
+ID and on a SHA-256 covering task details, criteria, reviews and ordered
+events. The workspace replay and audit must pass with the same event
+count each time. The initial backup can predate Done. The private run
+directory retains the test's synthetic credentials, logs and disk.
+Remove the directory after inspecting it and deleting its stopped guest
+as described above. The full Compose suite runs the secret scan separately.
+Docker Desktop can still be installed and running on the development Mac.
+Signed public-app launch on a supported Mac without Docker is a separate
+release gate.
+
 ## Rehearse a synthetic Docker cutover
 
 Use a local Docker engine with the containerd image store and the same

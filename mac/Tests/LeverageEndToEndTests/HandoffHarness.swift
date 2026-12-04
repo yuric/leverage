@@ -160,7 +160,7 @@ extension EventRecord {
 /// The saved work is intact, the recovery times are recorded as HE-17
 /// defines them, and every command's events share its key (plan §5.2).
 func checkHandoff(
-    _ world: HandoffWorld, task: UUID, builder: UUID, recoveries expected: [Recovery]
+    _ world: HandoffWorld, task: UUID, builder: UUID, recoveries expected: [Recovery], workFolder: URL? = nil
 ) async throws {
     let events = await world.follower.events(of: task)
     let page = try await world.owner.task(id: task)
@@ -177,6 +177,17 @@ func checkHandoff(
     #expect(!events.contains { $0.type == .criterionReopened })
     #expect(first.state == .passed)
     #expect(first.evidence.map(\.id) == evidence.map { $0.subjectID }.compactMap { $0 })
+    // Its content too: the note the stand-in builder wrote before the
+    // interruption, naming the file in the work folder, which still holds
+    // what the builder wrote.
+    let work = (workFolder ?? world.work).resolvingSymlinksInPath()
+    let saved = try #require(first.evidence.first, "criterion 1 keeps its evidence")
+    let prefix = "criterion-1.txt in "
+    #expect(saved.kind == .note && saved.value.hasPrefix(prefix), "the evidence is the builder's note: \(saved)")
+    let named = URL(fileURLWithPath: String(saved.value.dropFirst(prefix.count))).resolvingSymlinksInPath()
+    #expect(named.path == work.path, "the note names the work folder: \(saved.value)")
+    let file = try String(contentsOf: work.appendingPathComponent("criterion-1.txt"), encoding: .utf8)
+    #expect(file == "Criterion 1, done by the stand-in builder.\n")
     let claims = events.filter { $0.type == .taskClaimed }
     #expect(claims.count == 1 && claims.first?.actorID == builder, "one claim, by the builder")
     #expect(page.task.builderSeatID == builder)

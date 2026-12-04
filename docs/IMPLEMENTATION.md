@@ -229,7 +229,10 @@ rule of a token provider, and every opencode reply file, is `invented`
   records the owner's decision that developers and CI may use Docker to
   prepare release artifacts. [#177](https://github.com/yuric/leverage/pull/177)
   rehearses Task board persistence, sweep and backup with development
-  sign-in. A manual rehearsal restored its exported dump in a fresh guest
+  sign-in. The [completed-task rehearsal](beta-setup/runtime-evaluation.md#stand-in-task-completed-in-a-fresh-guest-december-3-2026)
+  drove a stand-in task to Done and verified its history after graceful
+  and forced guest restarts. A manual rehearsal restored the dump from
+  #177 in a fresh guest
   and audited the original 16 events. The [same-schema migration rehearsal](../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)
   restored a synthetic workspace with two saved tasks and verified a third
   task written through the target API. Rollback reopened the original
@@ -2922,6 +2925,123 @@ skeleton's pull request description, as rule AR-004 asks.
       rules](PRD.md#shipped-rules)): today a Claude login and a working
       Claude API token complete the step, although no agent on either may
       review the other's work.
+45. **A failed mention reply ends its attempt at once? (FR-128).** Asked
+    "build the fix so a failed reply ends at once?"; not yet answered.
+    [Pull request #203](https://github.com/yuric/leverage/pull/203) builds
+    it and is held unmerged until the owner answers. In it, when the run
+    for an open attempt fails, returns nothing the runner can post, cannot
+    be prepared from its material, or its reply or task request is refused
+    or not taken, the seat calls the new `POST /v1/mentions/{id}/fail`
+    (`fail_mention`). The attempt ends `failed` at once in
+    `mention.attempt_ended` version 2, and the mention waits for Ask again
+    as after a timeout, so nothing retries on its own. When the runner
+    cannot read the answer to its reply or task request, it reads the
+    server's record of that command by its key before it sends a failure.
+    The runner sends no call of an attempt after the attempt's deadline,
+    which ends whatever the server has not taken by then. It measures that
+    deadline on its monotonic clock from the attempt's start, so setting
+    the Mac's clock does not move it. An answer that is not about the call
+    itself, such as the API's `503` while its release permit has lapsed,
+    sends the call again under the same key until the deadline. A failure
+    whose answer cannot be read is settled by the server's record, and
+    sent again under its key if the server never took it. The start of
+    an attempt is sent again under its key for at most ten minutes from
+    its first send, so a start whose answers are lost never holds the
+    seat; the runner keeps that key and reads its record while it goes
+    on polling, so an attempt the last send opened is answered at once.
+    The attempt's deadline is read against the clocks taken before the
+    first send, and is never more than ten minutes from the answer. A run stopped by a limit or a sign-out is left to the helper's
+    report. A refused task request, such as `add_task_limit`, still posts
+    its reply, and the join instructions say so. Cost stays a separate
+    call, sent after the attempt's ending, and sent again later under its
+    key if the server has not taken it, each in turn so that one the
+    server keeps failing holds back no other. The report is written to a
+    file of its own as soon as the run's usage is known, before the reply
+    or failure is sent, in the seat's folder under the support folder
+    (ids, key and usage, no secret), and removed once the server has
+    answered it: the seat's next run sends what a runner that exited
+    left, for instance when the account stopped during a cost outage or
+    the seat's token was replaced. No run of another seat or workspace
+    reads it.
+    Decided in the pull request: a task request names its attempt
+    (`attempt_id` in `CreateTaskRequest`, DB-59), and the API takes it
+    only while that attempt is open, under the workspace lock, so a
+    request the runner gave up on at the deadline that the API runs after
+    Ask again started a new attempt is refused, never used for the new
+    one. A request that names no attempt, from an older client or an
+    agent that does not send it, is still checked against whichever
+    attempt is open, so that window stays open for them. For the owner
+    to accept: FR-128 says the seat fails the attempt when its task
+    request was refused, but the runner and the join instructions post
+    the reply without the task. The proposed sentence: "A task request
+    the API refuses, such as `add_task_limit`, does not end the attempt:
+    the seat still posts its reply, without the task. A task request
+    rejected as invalid or not taken ends it as failed." Released builds: beta.3 to
+    beta.6 read `ending` as replied, timed_out or interrupted only. If one
+    of them were given a `failed` ending, its whole owner chat read, or the
+    whole task page read holding that mention, would fail to decode, not
+    just one row. None of them can be given one: each public build runs
+    only the API image bundled with it, and before starting it refuses a
+    database that holds a migration it does not know, which this change's
+    migration is, showing that the workspace needs a newer release. Their
+    requests carry no client version, so the server could not tell them
+    apart. Shipping it is one-way: once a database has this migration, an
+    earlier beta does not open it, and going back means restoring the
+    saved before-upgrade backup and losing what came after.
+    *Alternative:* keep the 10-minute timeout as the only end.
+
+<!-- markdownlint-disable-next-line MD029 -->
+46. **Hosted apps snapshot caps and clean-up.** *Chosen meanwhile:* a
+    snapshot holds at most 100,000 entries and 1 GiB of files, the image
+    caps the hosting service already applies, and one past them is
+    reported as a failed copy, with no new cause or wording. The helper
+    removes a task's snapshots and local images only once a removal leaves
+    it with no app, keeping a note to try again when Docker is not
+    running, since the server's answer to a receipt does not tell a valid
+    one from one that failed its check, after which Retry deploy needs
+    both; a live app's, and those of a deploy waived before its deploy
+    request, stay until the owner deletes them. Docker's build cache is
+    not pruned, as it is the owner's for every project. *Alternative:* a
+    cause of its own for a folder that is too large, and a clean-up when
+    the action ends, which needs the server to tell the helper.
+
+<!-- markdownlint-disable-next-line MD029 -->
+47. **What a restore does to the bearer tokens in the dump.** A dump holds
+    every owner session, agent token and helper token as they were, and
+    cannot know which were ended after it: a restore brought back the token
+    of an agent removed since (tracker O20) and a source build's owner
+    session signed out since, and the app then started every agent that
+    had been running (O23). Chosen, as the reversible answer: `bin/restore`
+    ends them all in the restored database. Every owner session is deleted,
+    as Sign out deletes one, so the owner signs in again; every agent's
+    token is cleared, no agent is wanted running and no restart the dump
+    had queued is kept, so an agent that connects on its own is removed
+    and connected again, and an agent the app runs waits for the owner's
+    Start; the helper's token is replaced,
+    and the app issues it a new one at its start. No event is written and
+    the log replays as before ([Restoring](DEPLOY.md#restoring)). The
+    alternative is to keep what the dump holds and have the maintainer end
+    the revoked ones by hand, as DEPLOY.md said before; no narrower rule is
+    safe, because nothing in the dump tells which tokens were revoked later.
+
+<!-- markdownlint-disable-next-line MD029 -->
+49. **How long a Hosted apps deploy may take, and how soon a stopped one
+    ends.** The PRD sets no limit. Chosen in
+    [#224](https://github.com/yuric/leverage/pull/224), the smallest
+    reversible option: no deploy step up to the switch begins 15 minutes
+    after the deploy started, the helper follows a deploy or a removal for
+    17 minutes, and a deploy whose step began 16 minutes ago is failed on
+    its owner's read. When nobody calls, the hourly figures run is the
+    automatic recovery: it fails such a deploy, and starts again a removal
+    or a cleanup whose worker stopped, so these can take up to about an
+    hour and a quarter to end. A grant for a digest whose image is being
+    deleted is refused and retried until the deletion ends, or for at
+    most 16 minutes when its worker stopped. Each app keeps the version
+    a redeploy replaced, with its image and files, until the next
+    redeploy, so a Waive after the Mac refused a receipt can put it back;
+    a Waive that cannot put an earlier version back leaves the app live.
+    The owner can choose other limits, or a schedule of its own for the
+    sweep.
 
 <!-- markdownlint-disable-next-line MD029 -->
 50. **What the Subscription page says in a build with no subscription
@@ -2935,6 +3055,138 @@ skeleton's pull request description, as rule AR-004 asks.
     Two options:
     - **Keep the sentence** (chosen, smallest to reverse).
     - **Keep the failure message** for every build, as before this change.
+
+<!-- markdownlint-disable-next-line MD029 -->
+52. **How long a Hosted apps grant is kept, and when a deploy's switch
+    may still land.** The PRD sets neither. Chosen in the hosting lifecycle
+    follow-ups, the smallest reversible options: a grant keeps no expiry
+    from its issue, like the deploy record it may name, so a Waive finds it
+    however late, also one whose push failed; a Waive naming a grant the
+    app does not know is refused `404 grant_not_found`
+    ([hosting-api.md](hosted-apps/hosting-api.md#remove-app)). The Mac
+    helper treats it as any final refusal. A deploy's switch is not sent
+    after minute 15, but a switch sent in time whose answer was lost may
+    commit a little later and is read back, so minute 15 is a submission
+    deadline, not a hard cutoff. The owner can choose an expiry for grants
+    that started nothing, or a hard cutoff with a margin before minute 15.
+
+<!-- markdownlint-disable-next-line MD029 -->
+53. **Whether the hosting service refuses a new web app when the Lambda
+    quota's places are all promised (tracker D110, F9). Awaiting the
+    owner.** HA-18 is the per-account limit: the live apps limit of one
+    account, set on the admin page. It says nothing about the service's
+    capacity across accounts. Refusing an account that is below its own
+    limit, because other accounts hold the service's places, is new
+    behaviour that no accepted requirement covers, and it awaits the owner's
+    acceptance. The pull request that builds it (#268) is held until the
+    owner decides; it keeps the refusal because without it the service
+    promises Lambda capacity it does not have, and the hosting service is
+    not deployed. The proposed requirement: "The hosting service counts a
+    place for each web app from its first push grant until it is taken down,
+    or until its first grant is found never to have completed, against the
+    places the apps account's Lambda quota leaves, and refuses a push grant
+    for a new web app with `web_app_places_full` when none is left." The
+    alternative: no service-wide refusal. A new web app past capacity is
+    admitted, its deploy fails `function_failed` at its function step, as on
+    `main`, and the operator relies on the places alarms
+    (`leverage-hosting-app-places-near-cap` and
+    `leverage-hosting-app-places-full`) to raise the quota in time. Chosen
+    in that pull request, if the requirement is accepted, the smallest
+    reversible options: the refusal is `403`, like `app_limit_reached`, so
+    the Mac helper stops without retrying and the Live app card says the
+    hosting turned the upload down; the service stack's `ConcurrencyQuota`
+    has no default, and a service without it makes no web app; admission
+    stays closed until the count is initialized, which the service's
+    provisioning does before it takes traffic ([infra
+    README](../infra/hosted-apps/README.md#web-app-places)).
+
+<!-- markdownlint-disable-next-line MD029 -->
+55. **Build provenance for the Mac release.** Each beta release now
+    carries its disk image's SBOM as an asset
+    ([Deployment](DEPLOY.md#packaging-a-mac-release)), but no signed
+    provenance. The app is built and Developer ID signed on the release Mac
+    by `scripts/build_mac_release.sh --local-candidate`; the
+    `stage-mac-installer.yml` job only notarizes and staples it. What the
+    release calls attested today is CAIO's unsigned rehearsal receipt of
+    the build ID, commit and digest, kept on the release Mac. `gh` can only
+    download and verify GitHub artifact attestations, not create them, and
+    each option below needs something AR-004 asks to declare:
+    - **A GitHub attestation from the notarizing job** with
+      `actions/attest-build-provenance`, `id-token: write` and
+      `attestations: write`. It would attest the stapled disk image, but
+      name the workflow as its builder, not the release Mac.
+    - **A provenance statement signed on the release Mac** with a new key
+      kept beside the signing identity, and its public key published. It
+      would name the real builder, at the cost of one more key to guard.
+    - **Leave it** while the Developer ID signature, notarization and the
+      SBOM bound to the disk image's digest are what is published.
+
+    *Chosen meanwhile:* the last; nothing was added. Reusing the Sparkle
+    update key was ruled out, as it would give that key a second purpose.
+    *Recommendation:* the first, as it needs no new key and the attestation
+    is checked with `gh attestation verify`, stating in the release notes
+    that it covers notarization and stapling, not the build.
+
+<!-- markdownlint-disable-next-line MD029 -->
+54. **Should a source build refuse a schema it does not know?** A public
+    build runs `Leverage::Backup.prepare_public_upgrade!` before its API
+    starts and refuses a database holding a migration it does not have
+    ([When the new build opens](DEPLOY.md#when-the-new-build-opens)). A
+    source build runs no such check, so an earlier source build starts
+    its API on a database a later build migrated. The public-build
+    refusal is required by
+    [the first public release](first-public-release.md#updating-a-mac-that-already-has-leverage)
+    ("Refuse an incompatible newer schema"); nothing requires it of a
+    source build, and the app's only text for it says to install a
+    compatible release from Finder, with the release help link, which
+    does not fit a build made from source. The open decision is whether
+    source builds get the same check, and with what text. *Chosen
+    meanwhile:* each source build tags its API image anew
+    ([Building the app](DEPLOY.md#building-the-app)), so no later build
+    replaces the image an earlier one names, and a source build still
+    checks no schema. Two options:
+    - **Leave source builds unchecked** (chosen, smallest to reverse).
+    - **Apply the public check to source builds too**, with a requirement
+      and owner-facing text for a source build, such as "Build Leverage
+      again from a newer checkout".
+
+<!-- markdownlint-disable-next-line MD029 -->
+56. **What the Mac does when the subscription service refuses the hosted
+    session.** The PRD does not say. Before this change the Mac kept
+    showing the saved plan, as for a network failure, and stayed signed
+    in. Chosen on the owner's behalf, recommended and reversible: the
+    subscription service's own 401 (`{"error":"Sign in to Leverage
+    again."}`) is handled as the account service's own refusal of the
+    session already is (`HostedAccountAccess.restore` and
+    `deleteAccount`): the Keychain session is cleared, this Mac's offline
+    access is revoked whatever time it had left, and Sign in shows "Sign in
+    again to open this Mac's workspace." The device session is revoked
+    from the lease in memory when its Keychain record cannot be read, and
+    stays queued until the device API acknowledges it. The saved
+    subscription is hidden, not deleted: `subscription-accounts.json`
+    keeps each snapshot under the hosted account id it was read for, and
+    the Mac shows one only to that signed-in account, so it is hidden while
+    signed out, after any sign-out, and from every other account, and
+    comes back with the owner's payment notes when the same account signs
+    in. An earlier build's `subscription.json` is never written over: it is
+    moved aside unchanged to `subscription-v1.json`, nothing of it is
+    shown, and its notes on a failed payment go to the first account the
+    service reports that very payment due for (the whole payment record
+    must match, as it holds no invoice id). A build rolled back to finds no
+    `subscription.json` and reads the service again. Each billing action is
+    bound to the session it starts in and sends nothing once that session
+    ended; an answer that arrives after it ended is dropped; and a plan
+    check that finds the session refused, or a session that ends before
+    Start agents, Connect or Add token sends, stops the action. Any other
+    401, as from a proxy, and a Keychain that cannot be read, are not
+    sign-outs: like a network failure they keep the saved plan and the
+    session. The
+    alternative: keep the saved plan and the session on a 401, as for a
+    network failure, until the account service's own check refuses the
+    session. No new copy. Proposed PRD sentence, not added: "A refusal of
+    the hosted session by the subscription service ends the session on
+    this Mac as a refusal by the account service does; the saved
+    subscription is shown only to the hosted account it belongs to."
 
 ## Waiting for the owner
 
@@ -2958,6 +3210,8 @@ run is also listed here until the owner has read it.
 | Beta go-live ([#126](https://github.com/yuric/leverage/issues/126)) | Turn on Stripe live mode (the [billing runbook](../infra/accounts/README.md#billing)). The Terms and Privacy pages name CRMountains LLC and `info@ageoflever.com`; the owner approved the [Terms](../marketing-page/terms.html) and [Privacy](../marketing-page/privacy.html) text on 2026-12-03 (UTC), effective 2 December 2026. Confirm the address is monitored. Confirm or roll back the sixteen decisions Claude made while the owner was away, and Claude's change to the payment rehearsal ([Go-live decisions](#go-live-decisions-awaiting-the-owner)). |
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
+| [A failed mention reply ends at once (#203)](https://github.com/yuric/leverage/pull/203) | Held unmerged for [question 45](#questions-for-the-owner): whether the seat may end a failed reply attempt at once. Merging it is one-way for any database that then writes a `failed` ending. |
+| [ADR 0034](adr/0034-each-source-build-tags-its-own-api-image.md), Proposed | Claude proposed it in a delegated run as the successor to one sentence of ADR 0004, the version tag of a source build's API image. [#270](https://github.com/yuric/leverage/pull/270) changed the tag before the ADR was accepted. Accept it (and mark ADR 0004 superseded in part), or reject it and return source builds to the version tag. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |

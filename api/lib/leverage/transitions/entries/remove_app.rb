@@ -13,8 +13,9 @@ module Leverage
       # live app, and while no receipt names its app or after app.removed
       # (the re-review, N10). A deploy waived or cancelled after it started
       # whose teardown failed (teardown_failed, gate 10) gets that teardown
-      # again, scope deploy with its grant: Try again on its Live app change
-      # failed item; the item resolves when the helper reports it done.
+      # again, scope deploy with its grant, or scope app for one that never
+      # started: Try again on its Live app change failed item; the item
+      # resolves when the helper reports it done.
       #
       # Params: id (the action).
       class RemoveApp < Entry
@@ -31,8 +32,10 @@ module Leverage
         end
 
         def perform(ctx)
-          if %w[app_unrecorded teardown_failed].include?(@guard)
+          if @guard == "app_unrecorded"
             HostedApps.queue_removal(ctx, @task, @action, scope: "deploy", grant_id: @action.grant_id)
+          elsif @guard == "teardown_failed"
+            HostedApps.queue_removal(ctx, @task, @action, **HostedApps.teardown_scope(@action))
           else
             HostedApps.queue_removal(ctx, @task, @action, scope: "app")
           end

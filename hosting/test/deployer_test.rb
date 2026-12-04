@@ -40,7 +40,8 @@ class DeployerTest < Minitest::Test
       assert_equal "arn:aws:iam::123456789012:role/leverage-hosting-app", config[:role]
       assert_equal({ subnet_ids: %w[subnet-aaaa subnet-bbbb], security_group_ids: ["sg-apps"] }, config[:vpc_config])
       assert_equal [["arm64"], 512, 60], config.values_at(:architectures, :memory_size, :timeout)
-      assert_equal %i[architectures environment function_name image_uri memory_size role timeout vpc_config], config.keys.sort
+      assert_equal %i[architectures description environment function_name image_uri memory_size role timeout vpc_config], config.keys.sort
+      assert_match(/\Adeploy_[a-z2-7]{26}\z/, config[:description], "a version names its deploy")
     end
     assert_equal "123456789012.dkr.ecr.us-east-1.amazonaws.com/apps/#{publishes.first[:function_name].delete_prefix("app-")}@sha256:#{World::DIGEST}",
                  publishes.first[:image_uri]
@@ -91,21 +92,27 @@ class DeployerTest < Minitest::Test
     assert_equal password, URI.parse(@w.functions.environment("app-#{app_id}")["DATABASE_URL"]).password
   end
 
-  # A side-by-side version, then the route, then the old version before its
-  # image (ADR 0030, Pushing and images).
+  # A side-by-side version, then the route, then the version two back
+  # before its image (ADR 0030, Pushing and images); the version the
+  # update replaced stays, for a Waive.
   def test_an_update_switches_after_the_health_check_and_cleans_up_in_order
     first = @w.deploy!
     app_id = first["app"]["app_id"]
-    @w.journal.clear
     second = @w.deploy!(digest: World::OTHER_DIGEST)
     assert_equal "succeeded", second["state"]
     assert_equal "2", @w.store.name(first["app"]["name"])["target"]
+    refute_nil @w.registry.image(app_id, World::DIGEST), "the replaced version stays"
+    assert @w.functions.functions["app-#{app_id}"][:versions].key?("1")
+    @w.journal.clear
+    third = @w.deploy!(digest: World::THIRD_DIGEST)
+    assert_equal "succeeded", third["state"]
     delete_version = @w.journal.index([:delete_version, "app-#{app_id}", "1"])
     delete_image = @w.journal.index([:delete_image, app_id, World::DIGEST])
     assert delete_version && delete_image
     assert_operator delete_version, :<, delete_image
     assert_nil @w.registry.image(app_id, World::DIGEST)
     refute_nil @w.registry.image(app_id, World::OTHER_DIGEST)
+    assert @w.functions.functions["app-#{app_id}"][:versions].key?("2")
   end
 
   # HA-11: a failed update leaves the live version, its route and database.
@@ -374,7 +381,6 @@ class DeployerTest < Minitest::Test
       end
     end
     functions = ->(w) { w.functions }
-    going_live = ->(_name, set: {}, **) { set["state"] == "live" }
     moments = {
       "database: resume wait of the first statement" => [web, database.call(resume_on: /\ASELECT 1 FROM pg_roles/)],
       "database: resume wait of CREATE ROLE" => [web, database.call(resume_on: /\ACREATE ROLE/)],
@@ -384,11 +390,11 @@ class DeployerTest < Minitest::Test
       "function: while it is being made" => [web, before.call(functions, :publish)],
       "function: before its reserved concurrency" => [web, before.call(functions, :reserve_concurrency)],
       "migrate" => [web, before.call(functions, :invoke, only: ->(name, *, **) { name.start_with?("app-") })],
-      "switch: web app" => [web, before.call(->(w) { w.store }, :update_name, only: going_live)],
+      "switch: web app" => [web, before.call(->(w) { w.store }, :switch!)],
       # Once the unpacker has read the image (the removal deletes the
       # repository), as it writes the files.
       "mirror: the removal cannot end while the site unpacker is writing" => [static, before.call(->(w) { w.sites }, :put)],
-      "switch: static site" => [static, before.call(->(w) { w.store }, :update_name, only: going_live)],
+      "switch: static site" => [static, before.call(->(w) { w.store }, :switch!)],
       "receipt" => [web, before.call(->(w) { w.signer }, :sign)],
       "mirror: the removal cannot drop the login, which owns the new database" =>
         [web, database.call(after: /\ACREATE ROLE/, drop_role_fails: true)],
@@ -437,9 +443,8 @@ class DeployerTest < Minitest::Test
 
         assert ran, "#{label}: the teardown ran"
         assert_equal moment.start_with?("mirror"), !removal_failed.nil?, "#{label}: #{removal_failed.inspect}"
-        # The route's own conditional write names no reason: it is the app's.
-        # And a function deleted under the step that was configuring it fails that step.
-        code = kind == "take down" || moment.start_with?("switch") ? "app_removed" : "account_deleted"
+        # A function deleted under the step that was configuring it fails that step.
+        code = kind == "take down" ? "app_removed" : "account_deleted"
         code = "function_failed" if moment == "function: before its reserved concurrency"
         assert_equal ["failed", code, nil], [deploy["state"], deploy.dig("failure", "code"), deploy["receipt"]], label
         assert_empty @w.store.unpacks(app_id), label

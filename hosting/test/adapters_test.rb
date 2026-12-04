@@ -9,6 +9,30 @@ require_relative "../lib/hosting/aws/services"
 # The thin adapters, against the SDK's stubbed clients: no request leaves
 # the process.
 class AdaptersTest < Minitest::Test
+  # Review of #268, finding 3: the web app places' initialization and
+  # recount read the apps with a strongly consistent scan, so a write
+  # just before it is never missed.
+  def test_the_web_app_scan_is_strongly_consistent
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    Hosting::Store.new(kv).web_apps
+    assert_equal true, client.api_requests.find { |request| request[:operation_name] == :scan }[:params][:consistent_read]
+  end
+
+  # Review of #268, finding 5: a refused claim of a web app place reads
+  # the app and the count in one transaction.
+  def test_get_all_reads_its_items_in_one_transaction
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:transact_get_items, { responses: [{ item: { "pk" => "APP#a", "sk" => "APP", "web_place" => true } }, {}] })
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    items = kv.get_all([[:records, { "pk" => "APP#a", "sk" => "APP" }], [:records, { "pk" => "WEB_APP_PLACES", "sk" => "WEB_APP_PLACES" }]])
+    assert_equal [{ "pk" => "APP#a", "sk" => "APP", "web_place" => true }, nil], items
+    request = client.api_requests.sole
+    assert_equal :transact_get_items, request[:operation_name]
+    assert_equal [{ table_name: "r", key: { "pk" => { s: "APP#a" }, "sk" => { s: "APP" } } },
+                  { table_name: "r", key: { "pk" => { s: "WEB_APP_PLACES" }, "sk" => { s: "WEB_APP_PLACES" } } }],
+                 request[:params][:transact_items].map { |item| item[:get] }
+  end
   def test_conditions_become_condition_expressions
     expression = Hosting::AwsAdapters::Dynamo.update_expression(
       set: { "account_id" => World::ACCOUNT }, add: { "places" => 1 }, remove: [],
@@ -41,6 +65,18 @@ class AdaptersTest < Minitest::Test
   end
 
   # Share's write of the app and the check that its account is not held
+  # An update in a transaction can remove attributes, so a field the
+  # store asks for as absent is never left behind as a null.
+  def test_an_update_in_a_transaction_removes_attributes
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    kv.write_all([{ update: :records, key: { "pk" => "APP#a", "sk" => "APP" }, set: { "state" => "reserved" },
+                    remove: %w[live_deploy_id] }])
+    update = client.api_requests.last[:params][:transact_items].sole[:update]
+    assert_match(/\ASET #s0 = :s0 REMOVE #r0\z/, update[:update_expression])
+    assert_equal "live_deploy_id", update[:expression_attribute_names]["#r0"]
+  end
+
   # are one transaction; a failed check is ConditionFailed.
   def test_a_checked_update_is_one_transaction
     client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
@@ -71,6 +107,27 @@ class AdaptersTest < Minitest::Test
     assert_raises(Hosting::Busy) { kv.update_checked(:records, { "pk" => "a", "sk" => "b" }, checks: []) }
   end
 
+  # A transaction with a timeout (the switch, bounded by its deadline)
+  # goes on the timed client for that time; one without, on the client.
+  def test_a_transaction_with_a_timeout_uses_the_timed_client
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    timed = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    asked = []
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" },
+                                          timed_client: lambda { |seconds|
+                                            asked << seconds
+                                            timed
+                                          })
+    write = [{ check: :records, key: { "pk" => "a", "sk" => "b" }, condition: { exists: true } }]
+    kv.write_all(write, timeout: 2.5)
+    assert_equal [2.5], asked
+    assert_equal [:transact_write_items], timed.api_requests.map { |request| request[:operation_name] }
+    assert_empty client.api_requests
+    kv.write_all(write)
+    assert_equal [2.5], asked
+    assert_equal [:transact_write_items], client.api_requests.map { |request| request[:operation_name] }
+  end
+
   # The deploy worker's two fenced writes, as DynamoDB gets them (HA-24):
   # the receipt with the checks that the app is live on the deploy and the
   # account may deploy, and a site unpack's record with the check that the
@@ -78,11 +135,14 @@ class AdaptersTest < Minitest::Test
   def test_the_receipt_and_the_unpack_record_are_written_with_their_checks
     client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
     store = Hosting::Store.new(Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" }))
-    deploy = { "deploy_id" => "deploy_d", "app_id" => "appa", "account_id" => "acct" }
+    deploy = { "deploy_id" => "deploy_d", "app_id" => "appa", "account_id" => "acct", "grant_id" => "grant_g" }
     store.succeed_deploy(deploy, set: { "state" => "succeeded" })
     transaction = client.api_requests.find { |request| request[:operation_name] == :transact_write_items }[:params][:transact_items]
-    app, account, update = transaction
-    assert_equal 3, transaction.length
+    app, account, grant, update = transaction
+    assert_equal 4, transaction.length
+    assert_equal [{ "pk" => { s: "GRANT#grant_g" }, "sk" => { s: "GRANT" } }, "(attribute_not_exists(#c1) OR NOT #c1 IN (:c2))",
+                  { "#c1" => "revoked" }, { ":c2" => { bool: true } }],
+                 grant[:condition_check].values_at(:key, :condition_expression, :expression_attribute_names, :expression_attribute_values)
     assert_equal [{ "pk" => { s: "APP#appa" }, "sk" => { s: "APP" } }, "#c1 = :c2 AND #c3 = :c4",
                   { "#c1" => "state", "#c3" => "live_deploy_id" }, { ":c2" => { s: "live" }, ":c4" => { s: "deploy_d" } }],
                  app[:condition_check].values_at(:key, :condition_expression, :expression_attribute_names, :expression_attribute_values)
@@ -109,8 +169,11 @@ class AdaptersTest < Minitest::Test
     assert_equal "succeeded", store.fail_deploy("deploy_d", set: { "state" => "failed" })["state"]
     assert_equal [:get_item, true], [client.api_requests.last[:operation_name], client.api_requests.last[:params][:consistent_read]]
 
-    assert_equal "deploy_d#0a1b", store.begin_unpack("appa", "deploy_d", "2026-12-01T10:20:40.000Z", "0a1b")
-    app, record = client.api_requests.last[:params][:transact_items]
+    assert_equal "deploy_d#0a1b", store.begin_unpack("appa", "deploy_d", "grant_g", "2026-12-01T10:20:40.000Z", "0a1b")
+    app, deploy_check, grant_check, record = client.api_requests.last[:params][:transact_items]
+    # The deploy has not ended and its grant is not revoked (a Waive).
+    assert_equal [{ "pk" => { s: "DEPLOY#deploy_d" }, "sk" => { s: "DEPLOY" } }, { "pk" => { s: "GRANT#grant_g" }, "sk" => { s: "GRANT" } }],
+                 [deploy_check, grant_check].map { |check| check[:condition_check][:key] }
     assert_equal [{ "pk" => { s: "APP#appa" }, "sk" => { s: "APP" } },
                   "attribute_exists(#c1) AND (attribute_not_exists(#c2) OR NOT #c2 IN (:c3, :c4))",
                   { "#c1" => "pk", "#c2" => "state" }, { ":c3" => { s: "removing" }, ":c4" => { s: "removed" } }],
@@ -142,35 +205,139 @@ class AdaptersTest < Minitest::Test
                  [client.api_requests.last[:operation_name]] + client.api_requests.last[:params].values_at(:table_name, :key)
   end
 
+  APP_VPC = { subnet_ids: %w[subnet-aaaa subnet-bbbb], security_group_ids: ["sg-apps"] }.freeze
+
+  def app_function_config
+    { function_name: "app-aaaaaaaaaaaa", role: "arn:aws:iam::123456789012:role/leverage-hosting-app",
+      image_uri: "repo@sha256:#{"a" * 64}", architectures: ["arm64"], memory_size: 512, timeout: 60,
+      vpc_config: APP_VPC, environment: { "PORT" => "8080" }, description: "deploy_d" }
+  end
+
+  # A function that is there: its configuration before the update, then
+  # after it, holding the code the update returned (code_after) and the
+  # environment it set.
+  def lambda_client_updating(code_after: "code-new", environment_after: { "PORT" => "8080" })
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_function_configuration, [
+                            { environment: { variables: { "PORT" => "3000" } }, code_sha_256: "code-old", revision_id: "rev-1" },
+                            { environment: { variables: environment_after }, code_sha_256: code_after, revision_id: "rev-3" }
+                          ])
+    client.stub_responses(:get_function, { configuration: { state: "Active", last_update_status: "Successful" } })
+    client.stub_responses(:update_function_code, { code_sha_256: "code-new", revision_id: "rev-2" })
+    client
+  end
+
   # HA-25: every change of an app function carries the whole VpcConfig.
   def test_updating_a_function_sends_the_vpc_configuration_and_publishes_a_version
-    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
-    client.stub_responses(:get_function_configuration, { environment: { variables: { "A" => "1" } } })
-    client.stub_responses(:get_function, { configuration: { state: "Active", last_update_status: "Successful" } })
+    client = lambda_client_updating
     client.stub_responses(:publish_version, { version: "3" })
     functions = Hosting::AwsAdapters::Functions.new(client: client)
-    vpc = { subnet_ids: %w[subnet-aaaa subnet-bbbb], security_group_ids: ["sg-apps"] }
-    version = functions.publish(function_name: "app-aaaaaaaaaaaa", role: "arn:aws:iam::123456789012:role/leverage-hosting-app",
-                                image_uri: "repo@sha256:#{"a" * 64}", architectures: ["arm64"], memory_size: 512, timeout: 60,
-                                vpc_config: vpc, environment: { "PORT" => "8080" })
+    version = functions.publish(app_function_config)
     assert_equal "3", version
+    assert_equal "deploy_d", client.api_requests.find { |r| r[:operation_name] == :publish_version }[:params][:description]
     config = client.api_requests.find { |r| r[:operation_name] == :update_function_configuration }[:params]
-    assert_equal vpc, config[:vpc_config]
+    assert_equal APP_VPC, config[:vpc_config]
     assert_equal "arn:aws:iam::123456789012:role/leverage-hosting-app", config[:role]
     code = client.api_requests.find { |r| r[:operation_name] == :update_function_code }[:params]
     assert_equal "repo@sha256:#{"a" * 64}", code[:image_uri]
     refute client.api_requests.any? { |r| %i[create_function_url_config add_permission].include?(r[:operation_name]) }
   end
 
+  # The version is published only from this call's own code update and
+  # the revision read once it finished, so another deploy's update in
+  # between is refused by Lambda rather than published.
+  def test_a_version_is_bound_to_its_own_code_update_and_the_revision_read_after_it
+    client = lambda_client_updating
+    client.stub_responses(:publish_version, { version: "3" })
+    Hosting::AwsAdapters::Functions.new(client: client).publish(app_function_config)
+    published = client.api_requests.find { |r| r[:operation_name] == :publish_version }[:params]
+    assert_equal ["code-new", "rev-3"], published.values_at(:code_sha_256, :revision_id)
+    operations = client.api_requests.map { |r| r[:operation_name] }
+    assert_equal :get_function_configuration, operations[operations.index(:publish_version) - 1]
+  end
+
+  # A new function is bound to the code its creation returned.
+  def test_a_new_functions_version_is_bound_to_the_code_it_was_created_with
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_function_configuration, [
+                            "ResourceNotFoundException",
+                            { environment: { variables: { "PORT" => "8080" } }, code_sha_256: "code-new", revision_id: "rev-2" }
+                          ])
+    client.stub_responses(:get_function, [
+                            "ResourceNotFoundException", { configuration: { state: "Active", last_update_status: "Successful" } }
+                          ])
+    client.stub_responses(:create_function, { code_sha_256: "code-new", revision_id: "rev-1" })
+    client.stub_responses(:publish_version, { version: "1" })
+    assert_equal "1", Hosting::AwsAdapters::Functions.new(client: client).publish(app_function_config)
+    published = client.api_requests.find { |r| r[:operation_name] == :publish_version }[:params]
+    assert_equal ["code-new", "rev-2"], published.values_at(:code_sha_256, :revision_id)
+  end
+
+  # Code or an environment that is not this call's, once its update
+  # finished, is another deploy's: nothing is published.
+  def test_a_function_another_update_changed_is_never_published
+    [{ code_after: "code-other" }, { environment_after: { "PORT" => "3000" } }].each do |changed|
+      client = lambda_client_updating(**changed)
+      functions = Hosting::AwsAdapters::Functions.new(client: client)
+      assert_raises(Hosting::PublishConflict) { functions.publish(app_function_config) }
+      refute client.api_requests.any? { |r| r[:operation_name] == :publish_version }, changed.inspect
+    end
+  end
+
+  # A change after the read: Lambda refuses the publication.
+  def test_a_publication_lambda_refuses_for_its_revision_is_a_conflict
+    client = lambda_client_updating
+    client.stub_responses(:publish_version, "PreconditionFailedException")
+    functions = Hosting::AwsAdapters::Functions.new(client: client)
+    assert_raises(Hosting::PublishConflict) { functions.publish(app_function_config) }
+  end
+
+  # The digest a version runs is the one Lambda resolved its image to.
+  def test_a_versions_image_digest_is_its_resolved_image
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_function, { code: { image_uri: "repo:latest", resolved_image_uri: "repo@sha256:#{"b" * 64}" } })
+    assert_equal "b" * 64, Hosting::AwsAdapters::Functions.new(client: client).image_digest("app-aaaaaaaaaaaa", "3")
+    assert_equal({ function_name: "app-aaaaaaaaaaaa", qualifier: "3" }, client.api_requests.last[:params])
+  end
+
+  # A version Lambda does not have (deleted, or never made) is
+  # VersionNotFound, so a repair withdraws the route rather than fail.
+  def test_a_missing_versions_image_digest_is_version_not_found
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_function, "ResourceNotFoundException")
+    assert_raises(Hosting::VersionNotFound) { Hosting::AwsAdapters::Functions.new(client: client).image_digest("app-aaaaaaaaaaaa", "3") }
+  end
+
+  # A deploy's versions are found by their description, page by page; a
+  # function that is not there has none.
+  def test_a_deploys_versions_are_found_by_their_description
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:list_versions_by_function, [
+                            { versions: [{ version: "$LATEST", description: "" }, { version: "2", description: "deploy_a" }],
+                              next_marker: "m" },
+                            { versions: [{ version: "3", description: "deploy_b" }, { version: "4", description: "deploy_a" }] },
+                            "ResourceNotFoundException"
+                          ])
+    functions = Hosting::AwsAdapters::Functions.new(client: client)
+    assert_equal %w[2 4], functions.versions_described("app-aaaaaaaaaaaa", "deploy_a")
+    assert_equal [nil, "m"], client.api_requests.map { |r| r[:params][:marker] }
+    assert_equal [], functions.versions_described("app-aaaaaaaaaaaa", "deploy_a")
+  end
+
   # The router and the deployer stop waiting on a throttled invoke as on a
-  # timeout (HA-17); any other Lambda error still reaches the caller.
+  # timeout (HA-17). A version deleted since the route was read is
+  # VersionNotFound, which the router answers by reading the route again;
+  # any other Lambda error still reaches the caller.
   def test_a_throttled_invoke_is_an_invoke_timeout
     client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
     functions = Hosting::AwsAdapters::Functions.new(client: client)
     client.stub_responses(:invoke, "TooManyRequestsException")
-    assert_raises(Hosting::InvokeTimeout) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+    assert_raises(Hosting::InvokeThrottled) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+    assert_operator Hosting::InvokeThrottled, :<, Hosting::InvokeTimeout, "the router answers a throttle as a timeout"
     client.stub_responses(:invoke, "ResourceNotFoundException")
-    assert_raises(Aws::Lambda::Errors::ResourceNotFoundException) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+    assert_raises(Hosting::VersionNotFound) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+    client.stub_responses(:invoke, "ServiceException")
+    assert_raises(Aws::Lambda::Errors::ServiceException) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
   end
 
   # A paused cluster answers the Data API DatabaseResumingException while it
@@ -408,6 +575,26 @@ class AdaptersTest < Minitest::Test
     assert_equal %w[e1 e2], puts_sent
     assert_nil edge.delete("gone")
     assert_equal({ "a" => "sites/a/", "b" => "sites/b/" }, edge.list)
+  end
+
+  # Each attempt of a write asks its fence after reading the ETag; a write
+  # refused by the fence sends nothing. invalidate writes the fence key,
+  # which the list leaves out.
+  def test_the_edge_store_fences_every_attempt
+    arn = "arn:aws:cloudfront::123456789012:key-value-store/made-up"
+    client = Aws::CloudFrontKeyValueStore::Client.new(stub_responses: true, region: "us-east-1")
+    store = { kvs_arn: arn, item_count: 1, total_size_in_bytes: 9, created: Time.utc(2026, 12, 1) }
+    client.stub_responses(:describe_key_value_store, [store.merge(etag: "e1"), store.merge(etag: "e2"), store.merge(etag: "e3")])
+    client.stub_responses(:put_key, ["ConflictException", { etag: "e3", item_count: 1, total_size_in_bytes: 9 }])
+    client.stub_responses(:list_keys, [{ items: [{ key: "a", value: "sites/a/" }, { key: "_fence", value: "x" }] }])
+    edge = Hosting::AwsAdapters::Edge.new(client: client, arn: arn)
+    asked = [true, false]
+    assert_equal :fenced, edge.put("a", "sites/a/", fence: -> { asked.shift })
+    assert_empty asked, "the fence was asked again after the conflict"
+    assert_equal 1, client.api_requests.count { |r| r[:operation_name] == :put_key }, "nothing sent after the fence refused"
+    edge.invalidate
+    assert_equal "_fence", client.api_requests.select { |r| r[:operation_name] == :put_key }.last[:params][:key]
+    assert_equal({ "a" => "sites/a/" }, edge.list)
   end
 
   # Only a fresh datapoint says anything about the cluster; otherwise the

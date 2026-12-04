@@ -23,6 +23,11 @@ extension AgentClient {
         -> PlainOutcome {
         try await transport.command(.reportMentionCost, path: ["id": mentionID.contractString], body: request, key: key)
     }
+
+    public func failMention(mentionID: UUID, _ request: MentionFailRequest, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        try await transport.command(.failMention, path: ["id": mentionID.contractString], body: request, key: key)
+    }
 }
 
 extension OwnerClient {

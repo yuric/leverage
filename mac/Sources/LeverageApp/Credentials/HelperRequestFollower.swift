@@ -13,6 +13,20 @@ struct FollowTiming: Sendable {
     /// How long the app follows a request that checks a login or adds one:
     /// the helper itself waits up to 10 minutes for a sign-in (CL-19).
     let giveUpAfter: Duration
+    /// The instant the follow measures `giveUpAfter` against. Tests pass a
+    /// clock they move themselves.
+    let now: @Sendable () -> ContinuousClock.Instant
+
+    init(
+        waitSeconds: Int, idleDelay: Duration, retryDelay: Duration, giveUpAfter: Duration,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) {
+        self.waitSeconds = waitSeconds
+        self.idleDelay = idleDelay
+        self.retryDelay = retryDelay
+        self.giveUpAfter = giveUpAfter
+        self.now = now
+    }
 
     /// How long it follows a Start or a Stop, which are quick.
     var quickGiveUpAfter: Duration { min(giveUpAfter, .seconds(90)) }
@@ -34,9 +48,9 @@ struct HelperRequestFollower: Sendable {
     func follow(
         _ id: UUID, giveUpAfter: Duration, update: @MainActor (HelperRequest) -> Void = { _ in }
     ) async throws -> HelperRequest? {
-        let deadline = ContinuousClock.now + giveUpAfter
+        let deadline = timing.now() + giveUpAfter
         var changedAfter: Date?
-        while ContinuousClock.now < deadline {
+        while timing.now() < deadline {
             try Task.checkCancellation()
             do {
                 let status = try await api.helperRequest(id: id, wait: timing.waitSeconds, changedAfter: changedAfter)

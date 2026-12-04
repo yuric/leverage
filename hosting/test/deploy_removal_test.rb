@@ -207,7 +207,8 @@ class DeployRemovalTest < Minitest::Test
       write = @w.kv.method(:update_checked)
       attempts = 0
       @w.kv.define_singleton_method(:update_checked) do |table, key, **options|
-        if key["sk"] == "DEPLOY" && (attempts += 1) <= busy
+        # The receipt's write, not the publication's claim.
+        if key["sk"] == "DEPLOY" && !options.fetch(:set, {}).key?(Hosting::Deployer::PUBLISHING) && (attempts += 1) <= busy
           raise Hosting::Busy
         end
         write.call(table, key, **options)
@@ -470,9 +471,9 @@ class DeployRemovalTest < Minitest::Test
 
     %w[removing removed].each do |state|
       @w.store.update_app(app_id, set: { "state" => state })
-      assert_raises(Hosting::ConditionFailed, state) { begin_unpack.call(app_id, deploy_id, "2026-12-01T10:20:40.000Z", "0a") }
+      assert_raises(Hosting::ConditionFailed, state) { begin_unpack.call(app_id, deploy_id, nil, "2026-12-01T10:20:40.000Z", "0a") }
     end
-    assert_raises(Hosting::ConditionFailed) { begin_unpack.call("aaaaaaaaaaaa", deploy_id, "2026-12-01T10:20:40.000Z", "0a") }
+    assert_raises(Hosting::ConditionFailed) { begin_unpack.call("aaaaaaaaaaaa", deploy_id, nil, "2026-12-01T10:20:40.000Z", "0a") }
     assert_empty @w.kv.scan(:records).select { |item| item["sk"].start_with?("UNPACK#") }
   end
 
@@ -515,7 +516,7 @@ class DeployRemovalTest < Minitest::Test
     deploy = @w.deploy!(manifest: STATIC)
     app_id, name = deploy["app"].values_at("app_id", "name")
     began_at = @w.time
-    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", Hosting::Time3339.format(began_at + 1000), "0a")
+    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", nil, Hosting::Time3339.format(began_at + 1000), "0a")
     @w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
 
     error = assert_raises(Hosting::RemovalUnfinished) { @w.run_teardown_worker }
@@ -536,7 +537,7 @@ class DeployRemovalTest < Minitest::Test
     @w = World.new
     deploy = @w.deploy!(manifest: STATIC)
     app_id = deploy["app"]["app_id"]
-    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", Hosting::Time3339.format(@w.time), "0a")
+    @w.store.begin_unpack(app_id, "deploy_#{"d" * 26}", nil, Hosting::Time3339.format(@w.time), "0a")
     began_at = @w.time
     @w.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
     @w.run_teardown_worker
@@ -549,6 +550,9 @@ class DeployRemovalTest < Minitest::Test
   # unpacker of its own. The answer to one must not end the other's record:
   # the second run's unpacker, whose answer never comes, is still writing
   # when the first one answers, and a removal must go on waiting for it.
+  # A second delivery runs the steps only once the first one's hold has
+  # passed (Deployer::WORKER_UNTIL), so the hold is moved into the past
+  # here, as if the first worker were past its timeout.
   def test_two_unpackers_of_one_deploy_each_have_a_record
     deploy_id, app_id, name = static_deploy
     world = @w
@@ -560,6 +564,8 @@ class DeployRemovalTest < Minitest::Test
       runs += 1
       raise Hosting::InvokeTimeout, "connection lost" if runs == 2
       # The second delivery, whose unpacker starts and never answers.
+      world.kv.update(:records, { "pk" => "DEPLOY##{deploy_id}", "sk" => "DEPLOY" },
+                      set: { Hosting::Deployer::WORKER_UNTIL => "2026-01-01T00:00:00.000Z" })
       second = Hosting::Deployer.new(world.deps).run(deploy_id)
       during = world.store.unpacks(app_id).map { |unpack| unpack["until"] }
       JSON.generate(Hosting::SiteUnpacker.new(world.deps).run(payload))
@@ -571,9 +577,10 @@ class DeployRemovalTest < Minitest::Test
     assert_equal %w[failed function_failed], [second["state"], second.dig("failure", "code")]
     # While both may be writing: the first one's whole bound, and the second's, shortened when its answer was given up.
     assert_equal %w[2026-12-01T10:10:30.000Z 2026-12-01T10:20:40.000Z], during.sort
-    # The first run's unpacker answered, and its run went on to the end; its
-    # answer ended only its own record.
-    assert_equal "succeeded", first["state"]
+    # The first run's unpacker answered, but the second delivery had ended
+    # the deploy as failed meanwhile, so the first run does nothing more
+    # (a late worker does nothing); its answer ended only its own record.
+    assert_equal %w[failed function_failed], [first["state"], first.dig("failure", "code")]
     left = @w.store.unpacks(app_id)
     assert_equal [[deploy_id, "2026-12-01T10:10:30.000Z"]], left.map { |unpack| unpack.values_at("deploy_id", "until") }
 
@@ -602,6 +609,8 @@ class DeployRemovalTest < Minitest::Test
       armed = false
       write = @w.kv.method(:update_checked)
       @w.kv.define_singleton_method(:update_checked) do |table, key, **options|
+        # The receipt's write, not the publication's claim.
+        next write.call(table, key, **options) if options.fetch(:set, {}).key?(Hosting::Deployer::PUBLISHING)
         raise "made-up lost connection" if key["sk"] == "DEPLOY" && moment == :before
         result = write.call(table, key, **options)
         raise "made-up lost connection" if key["sk"] == "DEPLOY" && moment == :after

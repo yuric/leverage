@@ -15,6 +15,19 @@ files beside it, in `state/`:
                               {"build": "fail"}          `buildx build` fails
                               {"login": "fail"}          `login` fails
                               {"push": "fail"}           `push` fails
+                              {"wait": {"buildx": 1.5}}  each command named
+                                                         waits that many
+                                                         seconds before it
+                                                         runs, without
+                                                         holding the others
+                              {"loading": 1.5}           `buildx build` reads
+                                                         its context, then
+                                                         waits that many
+                                                         seconds, letting
+                                                         other commands run,
+                                                         before it loads the
+                                                         image, as BuildKit
+                                                         does
                               {"push_digest": "built"}   `push` reports the
                                                          digest the build
                                                          made; without it,
@@ -27,7 +40,10 @@ files beside it, in `state/`:
                             the length of its standard input (never the
                             bytes) and whether the configuration names a
                             credential store or helpers
-  state/docker-images.json  each tag the stand-in holds, with its digest
+  state/docker-images.json  each tag the stand-in holds, with its digest;
+                            `image ls --filter reference=<repository>`
+                            lists that repository's tags, one a line, and
+                            `image rm <tag>...` removes them
   state/docker-contexts.json  each built tag, with the context's files the
                             build kept, after the ignore file
   state/docker-pushed.json  each pushed reference, with its digest; a push
@@ -56,9 +72,12 @@ import hashlib
 import json
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
+# The run's lock file while it holds it (locked_main).
+LOCK = None
 NO_ENGINE = "Cannot connect to the Docker daemon. Is the docker daemon running?"
 CONTAINERD = [["driver-type", "io.containerd.snapshotter.v1"]]
 CLASSIC = [["Backing Filesystem", "extfs"], ["Supports d_type", "true"], ["Using metacopy", "false"]]
@@ -161,6 +180,10 @@ def build(rest, scenario):
         return fail("stand-in: missing --file, --tag, --metadata-file or context")
     files = kept_files(context, ignore_globs(dockerfile, context))
     digest = "sha256:" + context_digest(dockerfile, context, files)
+    if isinstance(scenario.get("loading"), (int, float)) and LOCK is not None:
+        fcntl.flock(LOCK, fcntl.LOCK_UN)
+        time.sleep(scenario["loading"])
+        fcntl.flock(LOCK, fcntl.LOCK_EX)
     images = load("docker-images.json", {})
     images[tag] = digest
     save("docker-images.json", images)
@@ -248,14 +271,33 @@ def main(argv):
         return 0
     if command == "push" and len(argv) == 2:
         return push(argv[1], scenario)
+    if argv[:2] == ["image", "ls"]:
+        wanted = option(argv, "--filter") or ""
+        repository = wanted[len("reference="):] if wanted.startswith("reference=") else None
+        for tag in sorted(load("docker-images.json", {})):
+            if repository is None or tag.rsplit(":", 1)[0] == repository:
+                print(tag)
+        return 0
+    if argv[:2] == ["image", "rm"] and len(argv) > 2:
+        images = load("docker-images.json", {})
+        missing = [reference for reference in argv[2:] if reference not in images]
+        for reference in argv[2:]:
+            images.pop(reference, None)
+        save("docker-images.json", images)
+        return fail("Error response from daemon: No such image: " + missing[0]) if missing else 0
     return fail("stand-in docker: unknown command " + " ".join(argv[:2]))
 
 
 def locked_main(argv):
     """Runs one command at a time, so that runs at once keep the state whole."""
     os.makedirs(STATE, exist_ok=True)
+    wait = load("docker.json", {}).get("wait", {})
+    if argv and isinstance(wait, dict) and isinstance(wait.get(argv[0]), (int, float)):
+        time.sleep(wait[argv[0]])
+    global LOCK
     with open(os.path.join(STATE, ".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        LOCK = lock
         return main(argv)
 
 
