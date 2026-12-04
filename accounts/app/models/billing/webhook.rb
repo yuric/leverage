@@ -15,15 +15,21 @@ module Billing
       type == "customer.subscription.deleted" || type.start_with?("refund.", "charge.dispute.", "credit_note.")
     end
 
-    # Returns :handled or :duplicate.
+    # Returns :handled or :duplicate. Only the event id's insert may answer
+    # :duplicate; a unique violation inside handling propagates and rolls
+    # the record back, so Stripe delivers the event again.
     def self.handle(event)
       ActiveRecord::Base.transaction(requires_new: true) do
-        StripeEvent.create!(id: event.id, event_type: event.type, livemode: event.livemode, created_at: Time.current)
+        begin
+          StripeEvent.transaction(requires_new: true) do
+            StripeEvent.create!(id: event.id, event_type: event.type, livemode: event.livemode, created_at: Time.current)
+          end
+        rescue ActiveRecord::RecordNotUnique
+          next :duplicate
+        end
         dispatch(event) if HANDLED.include?(event.type)
+        :handled
       end
-      :handled
-    rescue ActiveRecord::RecordNotUnique
-      :duplicate
     end
 
     def self.dispatch(event)

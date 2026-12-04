@@ -303,6 +303,20 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  test "a reviewed read whose snapshot stays stale serves the saved row instead of failing" do
+    subscribe(started_at: nil)
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
+    original = Billing::Sync.method(:subscription!)
+    begin
+      Billing::Sync.define_singleton_method(:subscription!) { |*, **| raise Billing::Sync::Stale, "made-up conflict" }
+      get "/subscription", headers: auth.merge("X-Leverage-Billing-Review" => "1")
+    ensure
+      Billing::Sync.define_singleton_method(:subscription!, original)
+    end
+    assert_response :success
+    assert_equal "active", response.parsed_body.fetch("subscription").fetch("status")
+  end
+
   test "a Checkout Stripe refuses answers 502 and leaves nothing open, once Stripe lists no session of it" do
     stub_stripe(:post, "/customers", customer_object)
     stub_stripe(:post, "/checkout/sessions", { error: { type: "invalid_request_error", message: "No such price" } }, status: 400)

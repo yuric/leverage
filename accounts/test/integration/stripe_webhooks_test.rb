@@ -73,6 +73,19 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     assert_equal "active", state.fetch("status")
   end
 
+  test "a unique violation while handling rolls the event back and answers an error Stripe retries" do
+    payload = event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription" }, id: "evt_test_conflict")
+    original = Billing::Sync.method(:subscription!)
+    begin
+      Billing::Sync.define_singleton_method(:subscription!) { |*, **| raise ActiveRecord::RecordNotUnique, "made-up conflict" }
+      deliver payload
+    ensure
+      Billing::Sync.define_singleton_method(:subscription!, original)
+    end
+    assert_response :service_unavailable
+    assert_equal 0, StripeEvent.count
+  end
+
   test "checkout completion records the attempt and the subscription" do
     CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1", expires_at: 1.day.from_now)
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1"))
