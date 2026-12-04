@@ -626,6 +626,231 @@
         "description": "An open Blocked tag refuses this command with unblock_first after the briefing check."
       }
     },
+    "/v1/tasks/{id}/runs": {
+      "get": {
+        "operationId": "get_task_runs",
+        "summary": "Lists the task's runs with their transcript paths.",
+        "description": "Every run of the task, oldest first, the holder's current run included. Only the seat that holds the task in Working or Finishing may read it; any other task, run or workspace is 404.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "holder",
+        "x-leverage-command": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          }
+        ],
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRunsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/v1/tasks/{id}/runs/{rid}/transcript": {
+      "get": {
+        "operationId": "get_task_run_transcript",
+        "summary": "Reads one run's transcript.",
+        "description": "The run and its entries. Reading it asks no provider and no former credential. Only the seat that holds the task in Working or Finishing may read it; any other task, run or workspace is 404.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "holder",
+        "x-leverage-command": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/PathRid"
+          }
+        ],
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRunTranscript"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/v1/tasks/{id}/runs/current/transcript": {
+      "post": {
+        "operationId": "record_transcript",
+        "summary": "Adds entries to the transcript of the caller's current run on the task.",
+        "description": "The holder's runner records the run as it proceeds: the prompts it sent, the agent's text, tool calls and tool results it read from the tool's output, and notes. The server finds the run; the caller never names one. Writes no event. A seat that connects on its own is refused forbidden: Leverage records the transcript only of a run whose tool its runner starts. A run stores at most 500 entries; entries past that are dropped and the run is marked truncated.",
+        "tags": [
+          "agent"
+        ],
+        "x-leverage-caller": "holder",
+        "x-leverage-command": [
+          "record_transcript"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordTranscriptRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "seatBearer": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordTranscriptCompleted"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Reserved for the standard command envelope. Record transcript has no gate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefusedOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/v1/owner/tasks/{id}/runs/{rid}/transcript": {
+      "get": {
+        "operationId": "get_owner_task_run_transcript",
+        "summary": "Reads one run's transcript for the task page.",
+        "description": "The run and its entries, for a task of the owner's workspace; any other task, run or workspace is 404.",
+        "tags": [
+          "owner"
+        ],
+        "x-leverage-caller": "owner",
+        "x-leverage-command": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/PathRid"
+          }
+        ],
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "responses": {
+          "423": {
+            "$ref": "#/components/responses/WorkspaceLocked"
+          },
+          "200": {
+            "description": "The answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRunTranscript"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/v1/tasks/{id}/comments": {
       "post": {
         "operationId": "add_comment",
@@ -15067,6 +15292,13 @@
         "additionalProperties": false,
         "description": "What a seat reads before it works. Question answers and comments are outside the briefing hash.",
         "properties": {
+          "previous_runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRun"
+            },
+            "description": "A builder's briefing: the task's earlier runs, oldest first, each with the path of its transcript. The transcripts are not in the briefing; reading one is optional. Outside the hash, like comments."
+          },
           "hash": {
             "type": "string",
             "minLength": 1
@@ -21907,6 +22139,13 @@
         "additionalProperties": false,
         "description": "Provisional (IF-18, milestone 2 plan MA-20, MA-29, IN-35): the task page read.",
         "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRun"
+            },
+            "description": "The task's runs, oldest first, each with its owner transcript path (PRD Run transcripts)."
+          },
           "task": {
             "$ref": "#/components/schemas/TaskSummary"
           },
@@ -26526,6 +26765,442 @@
         "examples": [
           {
             "comment_id": "00000000-0000-4000-8000-0000000000a1"
+          }
+        ]
+      },
+      "TaskRun": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One run of a seat on a task: the seat's work on one credential from its claim, fresh lease or start until its run ends (PRD Run transcripts). It is recorded by the server, never by a model, and is listed oldest first by position.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The run's place among the task's runs, from 1, oldest first."
+          },
+          "seat_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "credential_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The credential the run was on; null for a seat that connects on its own."
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The credential's provider, or the seat's for a seat that connects on its own."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model the run was started with; null for the tool's own default."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "interruption": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "limit",
+              "signed_out",
+              null
+            ],
+            "description": "Why the run ended, when a limit or a sign-out ended it."
+          },
+          "interruption_event_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The credential.limit_reached or credential.signed_out event that ended the run."
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "provider_thread_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200,
+            "description": "The provider tool's own session or thread id, as the runner read it from the tool's output. Metadata only: the transcript does not depend on it."
+          },
+          "transcript_state": {
+            "type": "string",
+            "enum": [
+              "recording",
+              "complete",
+              "truncated",
+              "unavailable"
+            ],
+            "description": "recording: the run may still add entries. complete: the runner finished it. truncated: some material was cut or not stored. unavailable: nothing was or can be recorded."
+          },
+          "unavailable_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "connects_on_its_own",
+              "not_recorded",
+              null
+            ],
+            "description": "Why an unavailable transcript has nothing: the seat connects on its own and Leverage does not see its tool, or the run ended with no entry."
+          },
+          "entry_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "transcript_path": {
+            "type": "string",
+            "description": "The path that reads this run's transcript for the caller: under /v1/tasks for a seat, under /v1/owner/tasks for the owner. It carries no credential."
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "position",
+          "seat_id",
+          "credential_id",
+          "provider",
+          "model",
+          "started_at",
+          "interruption",
+          "interruption_event_id",
+          "ended_at",
+          "provider_thread_id",
+          "transcript_state",
+          "unavailable_reason",
+          "entry_count",
+          "transcript_path"
+        ],
+        "examples": [
+          {
+            "id": "00000000-0000-4000-8000-0000000000c1",
+            "task_id": "00000000-0000-4000-8000-0000000000c2",
+            "position": 1,
+            "seat_id": "00000000-0000-4000-8000-0000000000c3",
+            "credential_id": "00000000-0000-4000-8000-0000000000c4",
+            "provider": "claude",
+            "model": null,
+            "started_at": "2026-01-01T00:00:00Z",
+            "interruption": "limit",
+            "interruption_event_id": "00000000-0000-4000-8000-0000000000c5",
+            "ended_at": "2026-01-01T00:10:00Z",
+            "provider_thread_id": "example",
+            "transcript_state": "complete",
+            "unavailable_reason": null,
+            "entry_count": 2,
+            "transcript_path": "/v1/tasks/00000000-0000-4000-8000-0000000000c2/runs/00000000-0000-4000-8000-0000000000c1/transcript"
+          }
+        ]
+      },
+      "TranscriptEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One entry of a run's transcript: a prompt the runner sent, the agent's text, a tool call, a tool result, or a note the runner wrote (an interruption, unreadable output).",
+        "properties": {
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 499
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "prompt",
+              "agent",
+              "tool_call",
+              "tool_result",
+              "note"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when the runner cut the text to fit."
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "position",
+          "kind",
+          "text",
+          "truncated",
+          "recorded_at"
+        ],
+        "examples": [
+          {
+            "position": 0,
+            "kind": "prompt",
+            "text": "You are doing criterion 1.",
+            "truncated": false,
+            "recorded_at": "2026-01-01T00:00:01Z"
+          }
+        ]
+      },
+      "TaskRunsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The task's runs, oldest first.",
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRun"
+            }
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "examples": [
+          {
+            "runs": [
+              {
+                "id": "00000000-0000-4000-8000-0000000000c1",
+                "task_id": "00000000-0000-4000-8000-0000000000c2",
+                "position": 1,
+                "seat_id": "00000000-0000-4000-8000-0000000000c3",
+                "credential_id": "00000000-0000-4000-8000-0000000000c4",
+                "provider": "claude",
+                "model": null,
+                "started_at": "2026-01-01T00:00:00Z",
+                "interruption": "limit",
+                "interruption_event_id": "00000000-0000-4000-8000-0000000000c5",
+                "ended_at": "2026-01-01T00:10:00Z",
+                "provider_thread_id": "example",
+                "transcript_state": "complete",
+                "unavailable_reason": null,
+                "entry_count": 2,
+                "transcript_path": "/v1/tasks/00000000-0000-4000-8000-0000000000c2/runs/00000000-0000-4000-8000-0000000000c1/transcript"
+              }
+            ]
+          }
+        ]
+      },
+      "TaskRunTranscript": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A run and its transcript entries in position order.",
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/TaskRun"
+          },
+          "entries": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/TranscriptEntry"
+            }
+          }
+        },
+        "required": [
+          "run",
+          "entries"
+        ],
+        "examples": [
+          {
+            "run": {
+              "id": "00000000-0000-4000-8000-0000000000c1",
+              "task_id": "00000000-0000-4000-8000-0000000000c2",
+              "position": 1,
+              "seat_id": "00000000-0000-4000-8000-0000000000c3",
+              "credential_id": "00000000-0000-4000-8000-0000000000c4",
+              "provider": "claude",
+              "model": null,
+              "started_at": "2026-01-01T00:00:00Z",
+              "interruption": "limit",
+              "interruption_event_id": "00000000-0000-4000-8000-0000000000c5",
+              "ended_at": "2026-01-01T00:10:00Z",
+              "provider_thread_id": "example",
+              "transcript_state": "complete",
+              "unavailable_reason": null,
+              "entry_count": 2,
+              "transcript_path": "/v1/tasks/00000000-0000-4000-8000-0000000000c2/runs/00000000-0000-4000-8000-0000000000c1/transcript"
+            },
+            "entries": [
+              {
+                "position": 0,
+                "kind": "prompt",
+                "text": "You are doing criterion 1.",
+                "truncated": false,
+                "recorded_at": "2026-01-01T00:00:01Z"
+              }
+            ]
+          }
+        ]
+      },
+      "RecordTranscriptRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "What the runner adds to its current run's transcript on the task. An entry whose position is already stored is ignored, so a retry adds nothing twice.",
+        "properties": {
+          "provider_thread_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "entries": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/TranscriptEntry"
+            }
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "recording",
+              "complete",
+              "truncated"
+            ],
+            "description": "complete when the runner has nothing more to add; truncated when it cut or dropped material. A truncated transcript stays truncated."
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "examples": [
+          {
+            "provider_thread_id": "example",
+            "entries": [
+              {
+                "position": 0,
+                "kind": "prompt",
+                "text": "You are doing criterion 1.",
+                "truncated": false,
+                "recorded_at": "2026-01-01T00:00:01Z"
+              }
+            ]
+          }
+        ]
+      },
+      "RecordTranscriptResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/TaskRun"
+          }
+        },
+        "required": [
+          "run"
+        ],
+        "examples": [
+          {
+            "run": {
+              "id": "00000000-0000-4000-8000-0000000000c1",
+              "task_id": "00000000-0000-4000-8000-0000000000c2",
+              "position": 1,
+              "seat_id": "00000000-0000-4000-8000-0000000000c3",
+              "credential_id": "00000000-0000-4000-8000-0000000000c4",
+              "provider": "claude",
+              "model": null,
+              "started_at": "2026-01-01T00:00:00Z",
+              "interruption": "limit",
+              "interruption_event_id": "00000000-0000-4000-8000-0000000000c5",
+              "ended_at": "2026-01-01T00:10:00Z",
+              "provider_thread_id": "example",
+              "transcript_state": "complete",
+              "unavailable_reason": null,
+              "entry_count": 2,
+              "transcript_path": "/v1/tasks/00000000-0000-4000-8000-0000000000c2/runs/00000000-0000-4000-8000-0000000000c1/transcript"
+            }
+          }
+        ]
+      },
+      "RecordTranscriptCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "200: the command completed; the result is the run as stored.",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "command": {
+            "$ref": "#/components/schemas/CommandName"
+          },
+          "outcome": {
+            "type": "string",
+            "const": "completed"
+          },
+          "result": {
+            "$ref": "#/components/schemas/RecordTranscriptResult"
+          },
+          "refusal": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "key",
+          "command",
+          "outcome",
+          "result",
+          "refusal"
+        ],
+        "examples": [
+          {
+            "key": "example",
+            "command": "record_transcript",
+            "outcome": "completed",
+            "result": {
+              "run": {
+                "id": "00000000-0000-4000-8000-0000000000c1",
+                "task_id": "00000000-0000-4000-8000-0000000000c2",
+                "position": 1,
+                "seat_id": "00000000-0000-4000-8000-0000000000c3",
+                "credential_id": "00000000-0000-4000-8000-0000000000c4",
+                "provider": "claude",
+                "model": null,
+                "started_at": "2026-01-01T00:00:00Z",
+                "interruption": "limit",
+                "interruption_event_id": "00000000-0000-4000-8000-0000000000c5",
+                "ended_at": "2026-01-01T00:10:00Z",
+                "provider_thread_id": "example",
+                "transcript_state": "complete",
+                "unavailable_reason": null,
+                "entry_count": 2,
+                "transcript_path": "/v1/tasks/00000000-0000-4000-8000-0000000000c2/runs/00000000-0000-4000-8000-0000000000c1/transcript"
+              }
+            },
+            "refusal": null
           }
         ]
       },
