@@ -473,11 +473,15 @@ module Leverage
     # stopped, kept as the request's result. When the card was waiting for
     # it, Live app change failed opens again in place of the timer's: the
     # card offers the change again from here, and those events are what
-    # an open card in an otherwise idle workspace reads it again for.
+    # an open card in an otherwise idle workspace reads it again for. Not
+    # when a newer change of the action was asked for since (Cancel asks
+    # for a waived deploy's failed teardown again without waiting): that
+    # one's own result says what the app is, and its item, if it failed,
+    # is the one that offers Try again.
     def acknowledge_change(ctx, request, result)
       waited_for = request.progress.any?
       request.update!(result: result, updated_at: ctx.at)
-      record_change(ctx, request, finished: false) if waited_for
+      record_change(ctx, request, finished: false) if waited_for && !newer_change?(request)
     end
 
     # The refusal of a Set app share or Remove app the state table
@@ -574,7 +578,11 @@ module Leverage
 
       change = change_of(request)
       open = change_items(action)
-      if finished
+      if finished && superseded_removal?(request, action)
+        # Nothing of the deploy the card shows was taken down: the failed
+        # tries of this removal are answered, and nothing else changes.
+        open.select { |item| item.facts["change"] == "remove" }.each { |item| resolve_change_item(ctx, task, item, nil) }
+      elsif finished
         event = if change == "remove"
           ctx.emit("app.removed", task: task, subject: action, payload: {}, **as_caller(ctx))
         else
@@ -588,6 +596,23 @@ module Leverage
           facts: { "action_id" => action.id, "change" => change }, opened_at: ctx.at, choices: change_choices(request, action))
         ctx.emit("inbox.opened", task: task, subject: item, payload: { kind: CHANGE_FAILED }, **as_caller(ctx))
       end
+    end
+
+    # A removal of one deploy (scope deploy) names the grant it takes
+    # down. When the action has started again since, under another grant,
+    # and the helper reports that the removal left the app there
+    # (app_left live or reserved, from the hosting service's answer), it
+    # took down the earlier deploy only: the app the card shows, the later
+    # grant's, is not removed, whichever of that grant's receipt and this
+    # result arrives first (FR-187). A result that does not say what was
+    # left (an earlier helper's) is read as before.
+    APP_LEFT = %w[live reserved].freeze
+
+    def superseded_removal?(request, action)
+      return false unless request.kind == REMOVE_APP && request.params["scope"] == "deploy"
+
+      grant = request.params["grant_id"]
+      grant.present? && action.grant_id.present? && grant != action.grant_id && APP_LEFT.include?(request.result&.fetch("app_left", nil))
     end
 
     # A teardown that a Waive or a Cancel queued (the action no longer

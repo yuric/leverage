@@ -91,10 +91,11 @@ struct HostedApps: Sendable {
 
     /// Does the request; nil for the three that answer themselves.
     func handle(_ request: HelperRequest) async -> HelperRequestResult? {
-        let (finished, appFound) = await performReporting(request)
+        let (finished, removal) = await performReporting(request)
         if Self.answersItself(request.kind) { return nil }
         return HelperRequestResult(
-            outcome: finished ? .finished : .failed, checks: [], toolVersion: nil, appFound: appFound)
+            outcome: finished ? .finished : .failed, checks: [], toolVersion: nil,
+            appFound: removal.flatMap(Self.appFound), appLeft: removal.flatMap(Self.appLeft))
     }
 
     /// Does the request; true when it reached its end (the snapshot, the
@@ -111,9 +112,20 @@ struct HostedApps: Sendable {
         return left != nil
     }
 
-    /// `perform`, with what a removal found (`appFound`; nil for any other
-    /// kind).
-    private func performReporting(_ request: HelperRequest) async -> (finished: Bool, appFound: Bool?) {
+    /// The state a finished removal left the task's app in, as the server
+    /// takes it (`app_left`): nil when it failed, when the hosting service
+    /// has no app of the task, and for a state a finished removal cannot
+    /// leave.
+    static func appLeft(_ outcome: RemovalOutcome) -> String? {
+        guard case .done(let left?) = outcome else { return nil }
+        switch left {
+        case .reserved, .live, .removed: return left.rawValue
+        case .removing: return nil
+        }
+    }
+
+    /// `perform`, with how a removal ended (nil for any other kind).
+    private func performReporting(_ request: HelperRequest) async -> (finished: Bool, removal: RemovalOutcome?) {
         // Clean-ups left from earlier requests come first, while this one
         // already reports its first step, so they never make it silent.
         if await hasLeftovers() {
@@ -126,7 +138,7 @@ struct HostedApps: Sendable {
         case .setShare: return (await setShare(request), nil)
         case .removeApp:
             let outcome = await removal(request)
-            return (outcome != .failed, Self.appFound(outcome))
+            return (outcome != .failed, outcome)
         default: return (false, nil)
         }
     }
@@ -636,14 +648,18 @@ struct HostedApps: Sendable {
     /// done. As for a Share, the last thing before each call is the
     /// server's word that the request is still being made (`stillWanted`):
     /// that report, which names the request, is also what tells the server
-    /// that this helper has taken the request up (FR-187). `404 not_found` for the whole app names no app of the task:
-    /// nothing is there to take down, which counts as done, as for the place
-    /// a push grant held for a deploy that never started (FR-180). For one
-    /// grant it may also name a grant the service no longer keeps, so the
-    /// app is read: none, or one removed, is done; one being removed is
-    /// looked at again; one reserved or live is never reported removed and
-    /// never taken whole in the grant's stead, and the grant is kept for the
-    /// next try. Only the documented `not_found` code counts as no app.
+    /// that this helper has taken the request up (FR-187).
+    ///
+    /// `404 not_found` names no app of the task: nothing is there to take
+    /// down, which counts as done, as for the place a push grant held for a
+    /// deploy that never started (FR-180). For one grant the hosting
+    /// service answers `404 grant_not_found` when the task's app is there
+    /// and the grant is none of its (hosting-api.md, Remove app), so the
+    /// app is read, as it is after a `not_found` for a grant: none, or one
+    /// removed, is done; one being removed is looked at again; one reserved
+    /// or live is never reported removed and never taken whole in the
+    /// grant's stead, and the grant is kept for the next try. Only those
+    /// two documented codes are read so.
     private func followRemoval(
         _ hosting: any HostingAPI, _ request: HelperRequest, workspaceID: UUID, taskID: UUID, actionID: UUID,
         grantID: String?
@@ -657,8 +673,8 @@ struct HostedApps: Sendable {
                         workspaceID: workspaceID, taskID: taskID, actionID: actionID, grantID: grantID)
                 }
                 if removal.removal.state == .done { return .done(removal.app.state) }
-            } catch HostingError.refused(404, "not_found") {
-                guard grantID != nil else {
+            } catch HostingError.refused(404, let code) where code == "not_found" || code == "grant_not_found" {
+                guard grantID != nil || code != "not_found" else {
                     log.info("the hosting service has no app of task \(taskID.contractString) to remove")
                     return .done(nil)
                 }

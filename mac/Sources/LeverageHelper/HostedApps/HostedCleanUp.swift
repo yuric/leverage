@@ -61,6 +61,17 @@ extension HostedApps {
         var isValid: Bool {
             (snapshots ?? []).allSatisfy(WorkSnapshot.isEntryName)
                 && [images, keptSnapshots, keptImages].allSatisfy { ($0 ?? []).allSatisfy(Self.isName) }
+                && !conflicts
+        }
+
+        /// Whether a name is listed both to remove and as kept. The helper
+        /// never writes such a list (a name it keeps is taken off what is
+        /// left to remove in the same write), so one that says both is
+        /// damaged, and which half is wrong cannot be told: nothing is
+        /// deleted on its strength, the kept artifact least of all.
+        var conflicts: Bool {
+            let kept = Set((keptSnapshots ?? []) + (keptImages ?? []))
+            return ((snapshots ?? []) + (images ?? [])).contains(where: kept.contains)
         }
 
         static func isName(_ name: String) -> Bool { !name.isEmpty && !name.utf8.contains(0) }

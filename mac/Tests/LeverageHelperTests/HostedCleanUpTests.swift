@@ -313,6 +313,38 @@ struct HostedUnreadableCleanUpTests {
         #expect(hosted.hosted.keptNames(hosted.task) == [], "no file is no names")
     }
 
+    @Test("a note that lists a name both to remove and as kept deletes nothing: the kept snapshot and image stay")
+    func conflictingNote() async throws {
+        let hosted = try HostedRig()
+        let (hash, digest) = try await hosted.snapshotAndBuild()
+        let tag = DockerTool.localTag(taskID: hosted.task, digest: digest)
+        try write("ours\n", to: hosted.snapshotsFolder.appendingPathComponent("older/file.txt"))
+        try FileManager.default.createDirectory(at: hosted.hosted.cleanUpFolder, withIntermediateDirectories: true)
+        let notes = [
+            HostedApps.CleanUpList(snapshots: [hash, "older"], images: [], keptSnapshots: [hash]),
+            HostedApps.CleanUpList(snapshots: ["older"], images: [tag], keptImages: [tag]),
+            HostedApps.CleanUpList(snapshots: ["older", hash], images: [], keptImages: [hash]),
+        ]
+        for note in notes {
+            #expect(note.conflicts && !note.isValid)
+            try JSONEncoder().encode(note).write(to: hosted.cleanUpMarker)
+            #expect(hosted.hosted.pendingCleanUp(hosted.task) == .unreadable)
+            await hosted.anotherRequest()
+            #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent(hash)), "the kept snapshot stays")
+            #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent("older")), "nothing else goes either")
+            #expect(hosted.localImages().contains(tag), "the kept image stays")
+            #expect(FileManager.default.fileExists(atPath: hosted.cleanUpMarker.path), "it stays pending")
+        }
+        // The same lists without the conflict are a clean-up that runs.
+        let sound = HostedApps.CleanUpList(snapshots: ["older"], images: [], keptSnapshots: [hash], keptImages: [tag])
+        #expect(!sound.conflicts && sound.isValid)
+        try JSONEncoder().encode(sound).write(to: hosted.cleanUpMarker)
+        await hosted.anotherRequest()
+        #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent(hash)))
+        #expect(!FileManager.default.fileExists(atPath: hosted.snapshotsFolder.appendingPathComponent("older").path))
+        #expect(hosted.localImages().contains(tag))
+    }
+
     @Test(
         "an empty or malformed clean-up note, or one that names no format or another, deletes nothing and stays",
         arguments: [
@@ -538,6 +570,47 @@ struct HostedSnapshotLinkTests {
         #expect(try WorkSnapshot.hash(secondAside.appendingPathComponent(first.hash)) == first.hash)
         #expect(try FileManager.default.contentsOfDirectory(atPath: secondAside.path) == [first.hash])
         #expect(try FileManager.default.contentsOfDirectory(atPath: secondOther.path).sorted() == ["keep", "top.txt"])
+    }
+
+    @Test(
+        "a copy replaced after it was hashed is not published as the snapshot",
+        arguments: ["folder", "link"])
+    func replacedAfterHash(with kind: String) throws {
+        let rig = try HelperRig(prefix: "hosted-links")
+        let task = UUID()
+        let other = try unrelated(rig)
+        let work = rig.support.appendingPathComponent("work-\(UUID().uuidString)", isDirectory: true)
+        try write("<p>hi</p>\n", to: work.appendingPathComponent("index.html"))
+        var snapshots = WorkSnapshot(supportFolder: rig.support)
+        let folder = snapshots.folder(taskID: task)
+        // Set aside in the same folder: a read-only folder can be renamed
+        // there, and not moved to another.
+        let aside = folder.appendingPathComponent("aside", isDirectory: true)
+        let swapped = Locked(false)
+        snapshots.afterHash = { staging in
+            let staged = folder.appendingPathComponent(staging)
+            swapped.value = (try? FileManager.default.moveItem(at: staged, to: aside)) != nil
+            if kind == "link" {
+                try? FileManager.default.createSymbolicLink(at: staged, withDestinationURL: other)
+            } else {
+                try? write("<p>other</p>\n", to: staged.appendingPathComponent("index.html"))
+            }
+        }
+        #expect(throws: WorkSnapshot.Failure.copyFailed) { try snapshots.take(work: work, taskID: task) }
+        #expect(swapped.value, "the copy was replaced")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["aside"], "nothing stands under the hash")
+        #expect(intact(other))
+        WorkSnapshot.remove(aside)
+        // The same with a snapshot of the same bytes already there: it is
+        // the one answered, and it stays.
+        snapshots.afterHash = nil
+        let taken = try snapshots.take(work: work, taskID: task)
+        snapshots.afterHash = { staging in
+            try? write("<p>other</p>\n", to: folder.appendingPathComponent(staging + "-more/index.html"))
+        }
+        let again = try snapshots.take(work: work, taskID: task)
+        #expect(again.hash == taken.hash && !again.fresh)
+        #expect(try WorkSnapshot.hash(again.path) == taken.hash)
     }
 
     @Test("a snapshot folder replaced by a link while it is removed is not followed")

@@ -1878,6 +1878,94 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal [ "deploy", "grant-t2" ], request("remove_app").params.values_at("scope", "grant_id")
   end
 
+  # Follow-up to #302, finding 1 (FR-187): the removal of one deploy
+  # (scope deploy, its grant) that leaves the app live took nothing of a
+  # later deploy's. Its result says what it left (app_left), and the
+  # request names the grant it took down.
+  def earlier_grant_removed_after_a_later_receipt(app_left)
+    removal_offered_for_an_unrecorded_app
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    removal = request("remove_app")
+    assert_equal [ "deploy", "grant-t1" ], removal.params.values_at("scope", "grant_id")
+    assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
+    asked = request("deploy_app")
+    assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "grant_id" => "grant-t2" }).completed?
+    with_hosting_key do
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t2") }).completed?
+    end
+    assert_equal "live", card[:step]
+    result = { "outcome" => "finished", "checks" => [], "app_found" => true }
+    result["app_left"] = app_left if app_left
+    before = last_seq
+    assert apply("report_request_result", @helper, { "id" => removal.id, "result" => result }).completed?
+    events_since(before).map(&:type)
+  end
+
+  test "an earlier grant's removal that left the app live, reported after a later grant's receipt, leaves the app manageable" do
+    assert_equal [], earlier_grant_removed_after_a_later_receipt("live")
+    assert_equal "finished", request("remove_app", state: "finished").state
+    assert_equal [ "live", true, true, nil ], card.values_at(:step, :share_offered, :remove_offered, :pending)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    assert finish(request("set_share")).completed?
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "an earlier grant's removal that left no app, or does not say what it left, is the app removed" do
+    assert_equal [ "app.removed" ], earlier_grant_removed_after_a_later_receipt("removed")
+    assert_equal [ "removed", false ], card.values_at(:step, :remove_offered)
+  end
+
+  test "an earlier helper's removal result, which does not say what it left, records the app removed as before" do
+    assert_equal [ "app.removed" ], earlier_grant_removed_after_a_later_receipt(nil)
+  end
+
+  test "the removal of the deploy the card shows records it removed whatever it left" do
+    removal_offered_for_an_unrecorded_app
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    before = last_seq
+    result = { "outcome" => "finished", "checks" => [], "app_found" => true, "app_left" => "live" }
+    assert apply("report_request_result", @helper, { "id" => request("remove_app").id, "result" => result }).completed?
+    assert_equal [ "app.removed" ], events_since(before).map(&:type)
+    assert_equal false, card[:remove_offered], "its grant is taken down: nothing of this deploy is left to remove"
+  end
+
+  # Finding 3: Cancel asks again for a waived deploy's failed teardown
+  # without waiting for the earlier request's word. When that word comes
+  # late, the newer teardown has settled the app.
+  def superseded_teardown
+    waived_in_review
+    first = Leverage::Transitions::MarkRead.helper_request(request("remove_app"))
+    assert apply("report_request_progress", @helper, { "id" => first.id, "step" => "remove" }).completed?
+    silent(first)
+    assert_equal [ first.id ], timer.result.fetch("timed_out_request_ids")
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    again = request("remove_app")
+    refute_equal first.id, again.id
+    assert finish(again).completed?
+    assert_empty change_items
+    first
+  end
+
+  test "the late word of a teardown a newer one settled is kept and opens nothing" do
+    first = superseded_teardown
+    before = last_seq
+    assert finish(first, "failed").completed?
+    assert_equal [ [], "failed" ], [ events_since(before).map(&:type), first.reload.result["outcome"] ]
+    assert_empty change_items, "no Try again for an app already removed"
+    assert_equal "invalid_state", refused(finish(first, "failed")), "taken once"
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a new helper token's word on a teardown a newer one settled opens nothing" do
+    first = superseded_teardown
+    assert apply("issue_helper_token", @owner, { "name" => "Made-up helper" }).completed?
+    assert_equal "failed", first.reload.result["outcome"]
+    assert_empty change_items
+  end
+
   test "a Needs you choice needs no card revision: it is bound to its open item, and refused once that item moved on" do
     at(:review_passed)
     build = request("build_image")

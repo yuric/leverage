@@ -373,6 +373,82 @@ struct RequestLoopTests {
         #expect(count == RequestLoop.reportAttempts)
     }
 
+    @Test(
+        "the result of a Share or a removal that could not be sent is kept, and sent again with its key once polling answers",
+        arguments: [HelperRequestKind.setShare, .removeApp])
+    func changeResultKept(kind: HelperRequestKind) async throws {
+        let rig = try HelperRig()
+        let change = helperRequest(kind, params: HelperRequestParams(taskID: UUID(), actionID: UUID()))
+        let queue = Queue([.success(change)])
+        let sends = Locked(0)
+        let back = Locked(0)
+        // The local API is out of reach for more sends than one result is
+        // tried, then answers again.
+        let lost = RequestLoop.reportAttempts + 5
+        rig.api.script {
+            $0.next = { _ in try await queue.next() }
+            $0.reportRequestResult = { _, _, key in
+                let number = sends.update { count -> Int in
+                    count += 1
+                    return count
+                }
+                if number <= lost { throw URLError(.cannotConnectToHost) }
+                return .completed(.object([:]), key: key.value, command: .reportRequestResult)
+            }
+        }
+        var timings = fastTimings
+        timings.pauseAfterError = .zero
+        let handled = Locked(0)
+        let loop = RequestLoop(
+            api: rig.api, timings: timings, log: quietLog, onUnaccepted: { _, _ in back.update { $0 += 1 } },
+            handle: { _ in
+                handled.update { $0 += 1 }
+                return HelperRequestResult(outcome: .finished, checks: [], toolVersion: nil)
+            })
+        let running = Task { await loop.run() }
+        #expect(await eventually { sends.value == lost + 1 })
+        try await Task.sleep(for: .milliseconds(300))
+        running.cancel()
+        _ = await running.value
+        #expect(sends.value == lost + 1, "once taken it is not sent again")
+        #expect(handled.value == 1, "the change itself is not made again")
+        #expect(back.value == 0, "it was never given up on")
+        let calls = rig.calls(.reportRequestResult)
+        #expect(Set(calls.compactMap(\.key)).count == 1, "every send carries the result's one key")
+        #expect(Set(calls.compactMap { $0.path["id"] }) == [change.id.contractString])
+    }
+
+    @Test("a kept result the server then refuses is handed back, and not sent again")
+    func keptResultRefused() async throws {
+        let rig = try HelperRig()
+        let change = helperRequest(.setShare, params: HelperRequestParams(taskID: UUID(), actionID: UUID()))
+        let queue = Queue([.success(change)])
+        let sends = Locked(0)
+        let back = Locked(0)
+        rig.api.script {
+            $0.next = { _ in try await queue.next() }
+            $0.reportRequestResult = { _, _, _ in
+                let number = sends.update { count -> Int in
+                    count += 1
+                    return count
+                }
+                if number <= RequestLoop.reportAttempts { throw URLError(.cannotConnectToHost) }
+                throw LeverageClientError.unexpectedStatus(409)
+            }
+        }
+        var timings = fastTimings
+        timings.pauseAfterError = .zero
+        let loop = RequestLoop(
+            api: rig.api, timings: timings, log: quietLog, onUnaccepted: { _, _ in back.update { $0 += 1 } },
+            handle: { _ in HelperRequestResult(outcome: .finished, checks: [], toolVersion: nil) })
+        let running = Task { await loop.run() }
+        #expect(await eventually { back.value == 1 })
+        try await Task.sleep(for: .milliseconds(200))
+        running.cancel()
+        _ = await running.value
+        #expect(sends.value == RequestLoop.reportAttempts + 1 && back.value == 1)
+    }
+
     @Test("the pause between sends of one result grows but is never more than 2 seconds (CL-31)")
     func resultPauseIsCapped() async throws {
         var timings = fastTimings

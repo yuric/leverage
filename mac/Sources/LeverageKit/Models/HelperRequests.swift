@@ -173,7 +173,11 @@ public struct HelperCheckResult: Codable, Equatable, Sendable {
 /// through `report_request_result`. `plan` and `accountEmail` go to the
 /// credential's row only (IN-25). `appFound`, for a finished remove_app
 /// only: whether the hosting service had an app of the task to take down
-/// (FR-180); sent only when known.
+/// (FR-180); sent only when known. `appLeft`, for a finished remove_app
+/// too: the state the hosting service reported the app in once the removal
+/// was done (`reserved`, `live` or `removed`), so the server can tell a
+/// removal that took down an earlier deploy only from one that took the
+/// app (FR-187); sent only when the service named an app.
 public struct HelperRequestResult: Codable, Equatable, Sendable {
     public let outcome: HelperRequestOutcome
     public let checks: [HelperCheckResult]
@@ -181,10 +185,11 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
     public let plan: String?
     public let accountEmail: String?
     public let appFound: Bool?
+    public let appLeft: String?
 
     public init(
         outcome: HelperRequestOutcome, checks: [HelperCheckResult], toolVersion: String?, plan: String? = nil,
-        accountEmail: String? = nil, appFound: Bool? = nil
+        accountEmail: String? = nil, appFound: Bool? = nil, appLeft: String? = nil
     ) {
         self.outcome = outcome
         self.checks = checks
@@ -192,6 +197,7 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
         self.plan = plan
         self.accountEmail = accountEmail
         self.appFound = appFound
+        self.appLeft = appLeft
     }
 
     enum CodingKeys: String, CodingKey {
@@ -199,6 +205,7 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
         case toolVersion = "tool_version"
         case accountEmail = "account_email"
         case appFound = "app_found"
+        case appLeft = "app_left"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -209,6 +216,7 @@ public struct HelperRequestResult: Codable, Equatable, Sendable {
         try container.encode(plan, forKey: .plan)
         try container.encode(accountEmail, forKey: .accountEmail)
         try container.encodeIfPresent(appFound, forKey: .appFound)
+        try container.encodeIfPresent(appLeft, forKey: .appLeft)
     }
 }
 

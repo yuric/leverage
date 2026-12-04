@@ -77,6 +77,10 @@ struct WorkSnapshot: Sendable {
     /// deleted in it: the tests change the folder's path here. Nil outside
     /// tests.
     var afterOpen: (@Sendable () -> Void)?
+    /// Called by `take` once its copy is hashed, before it is published,
+    /// with the copy's name in the task's folder: the tests replace the
+    /// entry here. Nil outside tests.
+    var afterHash: (@Sendable (String) -> Void)?
 
     var root: URL { supportFolder.appendingPathComponent("snapshots", isDirectory: true) }
 
@@ -222,17 +226,23 @@ struct WorkSnapshot: Sendable {
         guard let held = makeTaskFolder(taskID: taskID) else { throw .copyFailed }
         let stagingName = ".taking-\(UUID().uuidString.lowercased())"
         let hash: String
+        let staged: OpenFolder
         do {
-            let staged = try Self.copyTree(from: source, to: stagingName, in: held.folder, limits: limits)
+            staged = try Self.copyTree(from: source, to: stagingName, in: held.folder, limits: limits)
             try Self.makeReadOnly(staged)
             hash = try Self.hash(staged)
         } catch {
             held.remove(stagingName)
             throw error == .tooLarge ? .tooLarge : .copyFailed
         }
+        afterHash?(stagingName)
+        // The folder whose bytes were hashed, kept open: the copy just
+        // made, or the snapshot already there when it has the same hash.
+        let hashed: OpenFolder
         let fresh: Bool
         if let present = held.folder.child(hash), (try? Self.hash(present)) == hash {
             held.remove(stagingName)
+            hashed = present
             fresh = false
         } else {
             held.remove(hash)
@@ -240,12 +250,20 @@ struct WorkSnapshot: Sendable {
                 held.remove(stagingName)
                 throw .copyFailed
             }
+            hashed = staged
             fresh = true
         }
-        // The path answered names the folder the copy is in only while the
-        // task's folder is still where it was opened.
-        guard isInPlace(held, taskID: taskID) else {
+        // The path answered must lead to the very folder that was hashed.
+        // A rename goes by name, so an entry put in the copy's place after
+        // it was hashed would be published under its hash; and the task's
+        // folder must still be where it was opened. Each is compared as
+        // the same object (device and inode) with what is held open.
+        guard isInPlace(held, taskID: taskID), let published = held.folder.child(hash),
+              published.isSame(as: hashed) else {
+            // Nothing is known of what is there now: it is not ours to
+            // report, and what this take made is removed.
             if fresh { held.remove(hash) }
+            held.remove(stagingName)
             throw .copyFailed
         }
         return (hash, location(taskID: taskID, hash: hash), fresh)

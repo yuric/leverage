@@ -506,6 +506,19 @@ struct HostedReservedAppTests {
             .allSatisfy { $0.body?["grant_id"] == .string(grant) })
     }
 
+    @Test("a removal by a grant the hosting service does not know, of an app already removed, is done (grant_not_found)")
+    func forgottenGrantRemovedApp() async throws {
+        let (hosted, grant) = try await liveWithForgottenGrant()
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))?.outcome == .finished)
+        #expect(hosted.service.app(task: hosted.task)?.state == .removed)
+        // The teardown of that deploy tried again: the app is there, removed,
+        // and the grant is none of its.
+        let result = await hosted.hosted.handle(hosted.request(.removeApp, scope: .deploy, grantID: grant))
+        #expect(result?.outcome == .finished, "nothing is left to take down")
+        #expect(result?.appFound == true && result?.appLeft == "removed")
+        #expect(hosted.service.answers(status: 404, code: "grant_not_found") > 0, "the stand-in answers as the service does")
+    }
+
     @Test("a 404 to the read of the app is no app only with its documented not_found code")
     func readBack404() async throws {
         let (hosted, grant) = try await liveWithForgottenGrant()
@@ -532,6 +545,30 @@ struct HostedRemovalCleanUpTests {
         #expect(hosted.service.app(task: hosted.task)?.state == .live)
         #expect(WorkSnapshot.isFolder(WorkSnapshot(supportFolder: hosted.rig.support).folder(taskID: hosted.task)))
         #expect(!hosted.localImages().isEmpty)
+    }
+
+    @Test("a finished removal says what state it left the app in (FR-187)")
+    func removalSaysWhatItLeft() async throws {
+        // No app of the task: nothing is named.
+        let empty = try HostedRig()
+        let none = await empty.hosted.handle(empty.request(.removeApp, scope: .app))
+        #expect(none?.outcome == .finished && none?.appFound == false && none?.appLeft == nil)
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        hosted.service.failDeploys(at: .healthCheck, code: "health_check_failed")
+        #expect(!(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest))))
+        let failed = try #require(hosted.service.newestGrant(task: hosted.task))
+        // One deploy taken down, the earlier version still live.
+        let deploy = await hosted.hosted.handle(hosted.request(.removeApp, scope: .deploy, grantID: failed))
+        #expect(deploy?.outcome == .finished && deploy?.appFound == true && deploy?.appLeft == "live")
+        let whole = await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))
+        #expect(whole?.outcome == .finished && whole?.appFound == true && whole?.appLeft == "removed")
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(try #require(deploy))) as? [String: Any]
+        #expect(body?["app_left"] as? String == "live")
+        let failedBody = try JSONSerialization.jsonObject(with: JSONEncoder().encode(
+            HelperRequestResult(outcome: .failed, checks: [], toolVersion: nil))) as? [String: Any]
+        #expect(failedBody?.keys.contains("app_left") == false, "sent only when known")
     }
 
     @Test("a clean-up Docker could not do is done at the next hosted request")

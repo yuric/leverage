@@ -1994,8 +1994,17 @@ deploy". Each contract file is widened in place.
   action, whose own result decides what the app is, a late `finished`
   writes nothing. Any other late result of such a request, a `failed` one
   included, is kept on the request as the helper's word that it stopped,
-  once, and writes nothing; the owner tries the change again from the
-  card.
+  once. What it writes depends on whether the card was waiting for that
+  word. It was, when the helper had taken the request up
+  (`app_change_unacknowledged`, below) and no newer Share or Remove app
+  of the action has been asked for since: then the Live app change failed
+  item the timeout opened resolves and a new one opens in its place, so
+  an open card reads again and offers the change. It was not, when no
+  helper had taken the request up, or a newer change was asked for (Cancel
+  asks again for a waived deploy's failed teardown without waiting): then
+  nothing is written, and the newer change's own result and item stand.
+  A new helper token is the same word for every such request, with the
+  same two cases (`HostedApps.acknowledge_change`).
 - **Try again on a failed teardown (gate 10, FR-180, FR-187).** `[shape]`
   The `live_app` family gains `teardown_failed`: the deploy was waived or
   its task cancelled after Start action, an open Live app change failed
@@ -2214,6 +2223,19 @@ deploy". Each contract file is widened in place.
   events are what an open task page reads again for. A deploy's
   `reserved_place?` still goes by `picked_up_at`: there a pickup the
   helper never learned of only asks for a removal that finds nothing.
+- **A removal that took down an earlier deploy only (FR-187).** `[shape]`
+  A `remove_app` request of scope deploy names the grant it takes down.
+  The helper's result carries `app_left`, the state the hosting service
+  reported the app in once the removal was done (`reserved`, `live` or
+  `removed`; absent when it has no app of the task, and from an earlier
+  helper). When the action has started again under another grant since
+  and the app was left reserved or live, the removal took nothing of the
+  deploy the card shows: no `app.removed` is written, in whichever order
+  the later grant's receipt and this result arrive, and only the open
+  Live app change failed items for a removal resolve
+  (`HostedApps.superseded_removal?`). In every other case a finished
+  removal records `app.removed` as before, a result that does not say
+  what was left included.
 - **A Share a new helper token fails is a failed change (FR-187).**
   `[shape]` `issue_helper_token` fails every unfinished request. For a
   `set_share` request it now goes through `HostedApps.record_change`, so
