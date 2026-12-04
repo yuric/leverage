@@ -4,7 +4,12 @@ module Hosting
   # and warm invokes, Database and Figures; HA-12, HA-17, HA-20).
   class Jobs
     SALT_DAYS = 8
-    FIGURE_DAYS = 2
+    # The hourly figures read back at most this many UTC dates before
+    # today, each whole: the earliest line read is less than 14 days old,
+    # all of it inside the router log group's 14 days (data.yaml,
+    # RouterLog RetentionInDays). A date older than that which no fold
+    # read whole keeps the count last written for it.
+    FIGURE_REACH_DAYS = 13
     # The guard's passes in one invocation, the pause between them and the
     # seconds it may spend, within its function's 55-second timeout.
     GUARD_PASSES = 4
@@ -73,15 +78,10 @@ module Hosting
     def figures
       now = @deps.now
       unwritten = []
-      from = now - (FIGURE_DAYS * 86_400)
+      from = figures_from(now)
       day_rows = @deps.logs.query(from, now,
                                   "filter ispresent(app) | stats sum(view) as views, sum(woke) as wakeups, " \
                                   "sum(error) as errors by app, datefloor(@timestamp, 1d) as day")
-      # The window's oldest UTC date is only partly in it unless the
-      # window begins at its midnight: its count would be short, so it is
-      # not written. An earlier run, the day after it, read it whole.
-      start = from.utc
-      first_whole = (start.to_date + (start == Time.utc(start.year, start.month, start.day) ? 0 : 1)).iso8601
       apps = @store.all_apps
       # Only for an app this release may work on (Store#workable_rows) that
       # is live or reserved: a removal deletes the figures (HA-20), and
@@ -93,8 +93,6 @@ module Hosting
       day_rows.each do |row|
         next unless known.include?(row["app"])
         day = row["day"].to_s[0, 10]
-        next if day < first_whole
-
         counts = { "views" => row["views"].to_i, "wake_ups" => row["wakeups"].to_i, "server_errors" => row["errors"].to_i }
         put = unless_busy(row["app"], unwritten) { @store.put_day(row["app"], day, counts) }
         written[row["app"]][day] = counts.merge("day" => day) if put
@@ -102,6 +100,11 @@ module Hosting
       # An app one of whose days was not written keeps the summary it had:
       # one as of now would leave that day out.
       days_unwritten = unwritten.to_set
+      # Every app's days were written from a read that began at a midnight
+      # and covered each date before today whole: the next fold need read
+      # no further back than today. A fold with any day unwritten leaves
+      # the record as it was, so the next one reads those dates again.
+      @store.record_figures_folded((now.utc.to_date - 1).iso8601) if days_unwritten.empty?
       week_rows = @deps.logs.query(now - (7 * 86_400), now,
                                    "filter ispresent(app) | stats count_distinct(visitor) as visitors, " \
                                    "max(@timestamp) as last_visit by app")
@@ -149,6 +152,20 @@ module Hosting
       # too, after every other app and the sweep, so its alarm fires; the
       # next hour writes it again.
       raise "the figures of #{unwritten.uniq.join(", ")} kept meeting another write" unless unwritten.empty?
+    end
+
+    # Where the day query begins: midnight of the oldest UTC date no fold
+    # read whole (Store#figures_folded_through), and never later than
+    # midnight of yesterday, so a line the logs took in late is counted
+    # the next day; never earlier than FIGURE_REACH_DAYS before today. A
+    # window that begins at a midnight reads every date before today
+    # whole, so each count it writes is complete.
+    def figures_from(now)
+      today = now.utc.to_date
+      folded = @store.figures_folded_through
+      first = [folded ? Date.iso8601(folded) + 1 : today - FIGURE_REACH_DAYS, today - 1].min
+      first = [first, today - FIGURE_REACH_DAYS].max
+      Time.utc(first.year, first.month, first.day)
     end
 
     # A figures write that meets another transaction on the app (Busy) is
@@ -360,8 +377,10 @@ module Hosting
     # run: one that then takes as long as a statement may (30 seconds)
     # still ends inside the function's 55.
     REAP_BUDGET = 10
-    # And every drop has answered or been given up this many seconds into
-    # the run: each is given only what is left until then.
+    # And every drop, and the lease's release after it, has answered or
+    # been given up this many seconds into the run: each drop, the take
+    # and each renewal are given only what is left until then less the
+    # release's own seconds (DatabaseLease::RELEASE_SECONDS).
     REAP_END = REAP_BUDGET + 30
 
     # What a stopped making or drop of a database left on the cluster (a
@@ -372,12 +391,21 @@ module Hosting
     # database with it; one that lost the lease is fenced out once this
     # one holds it, so what it made can no longer be published.
     def reap_database_leftovers(database, started = @deps.now)
-      apps = database.leftover_apps
+      # The look for leftovers is given only what is left until no
+      # clean-up may begin, and none begins with too little left.
+      look = REAP_BUDGET - (@deps.now - started)
+      return unless AppDatabase.enough_time?(look)
+
+      apps = database.leftover_apps(timeout: look)
       return if apps.empty?
       reaped = 0
       in_time = -> { @deps.now - started <= REAP_BUDGET }
-      # What a drop may still be given: nothing once no clean-up may begin.
-      time_left = -> { in_time.call ? REAP_END - (@deps.now - started) : 0 }
+      # What a drop, the take or a renewal may still be given: nothing
+      # once no clean-up may begin, and never the release's own last
+      # seconds before REAP_END, which the release keeps.
+      work_end = REAP_END - DatabaseLease::RELEASE_SECONDS
+      time_left = -> { in_time.call ? work_end - (@deps.now - started) : 0 }
+      release_left = -> { REAP_END - (@deps.now - started) }
       # Each minute begins one app further on, and only a clean-up that
       # was carried out counts toward the pass's few: apps whose drop
       # keeps failing, whose lease is held, or that this release may not
@@ -388,7 +416,8 @@ module Hosting
         # The time is asked again before each drop, after the lease is
         # renewed: an app may have left several databases, each drop may
         # take as long as the first, and a renewal takes time too.
-        done = DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0, time_left: time_left) do |lease|
+        done = DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0, time_left: time_left,
+                                                                    release_left: release_left) do |lease|
           database.drop_leftovers!(app_id, lease: lease, time_left: time_left)
         end
         break unless done

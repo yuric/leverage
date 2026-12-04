@@ -1057,6 +1057,7 @@ class DatabaseInvariantsTest < Minitest::Test
   # Eighth review, finding 4. The guard renews an app's lease before each
   # drop of a leftover, and the renewal itself takes time. The time is
   # asked after it: a drop is given only what is left until REAP_END,
+  # less the seconds the release keeps,
   # and none is begun once no clean-up may begin.
   def test_the_guard_asks_the_time_after_renewing_the_lease_and_bounds_the_drop
     id = "aaaaaaaaaaab"
@@ -1068,10 +1069,10 @@ class DatabaseInvariantsTest < Minitest::Test
     renewals = 0
     # The holder's first renewal is the lease's own check (DatabaseLease.hold);
     # the second is the one before the drop.
-    store.define_singleton_method(:renew_database_lease) do |*args|
+    store.define_singleton_method(:renew_database_lease) do |*args, **options|
       renewals += 1
       world.time += slow if slow && renewals == 2
-      renew.call(*args)
+      renew.call(*args, **options)
     end
     # The fence's statements are given a timeout too; these are the drops'.
     drop_timeouts = -> { @w.database.timeouts.select { |sql, _| sql.start_with?("DROP DATABASE") } }
@@ -1080,7 +1081,7 @@ class DatabaseInvariantsTest < Minitest::Test
     slow = 8
     Hosting::Jobs.new(@w.deps).database_guard
     assert_empty @w.database.databases.keys.grep(/\Amaking_/)
-    assert_equal [["DROP DATABASE IF EXISTS making_app_#{id}_998 WITH (FORCE)", Hosting::Jobs::REAP_END - 8]],
+    assert_equal [["DROP DATABASE IF EXISTS making_app_#{id}_998 WITH (FORCE)", Hosting::Jobs::REAP_END - Hosting::DatabaseLease::RELEASE_SECONDS - 8]],
                  drop_timeouts.call, "the drop is given what is left after the renewal"
 
     @w.database.execute("CREATE DATABASE making_app_#{id}_999 ALLOW_CONNECTIONS false")
@@ -1117,9 +1118,9 @@ class DatabaseInvariantsTest < Minitest::Test
     store = @w.store
     renew = store.method(:renew_database_lease)
     late = 0
-    store.define_singleton_method(:renew_database_lease) do |*args|
+    store.define_singleton_method(:renew_database_lease) do |*args, **options|
       late += 1 if dropped
-      renew.call(*args)
+      renew.call(*args, **options)
     end
     Hosting::Jobs.new(@w.deps).database_guard
     assert_equal 1, database.databases.keys.grep(/\Amaking_/).length
@@ -1158,9 +1159,9 @@ class DatabaseInvariantsTest < Minitest::Test
     store = @w.store
     renew = store.method(:renew_database_lease)
     renewals = 0
-    store.define_singleton_method(:renew_database_lease) do |*args|
+    store.define_singleton_method(:renew_database_lease) do |*args, **options|
       renewals += 1
-      renew.call(*args)
+      renew.call(*args, **options)
     end
     Hosting::Jobs.new(@w.deps).database_guard
     database.define_singleton_method(:execute, execute)
@@ -1221,14 +1222,110 @@ class DatabaseInvariantsTest < Minitest::Test
       world.time = started + Hosting::Jobs::REAP_END - 1 if app_id == id
       app.call(app_id)
     end
-    store.define_singleton_method(:take_database_lease) do |*args|
+    store.define_singleton_method(:take_database_lease) do |*args, **options|
       taken += 1
-      take.call(*args)
+      take.call(*args, **options)
     end
     Hosting::Jobs.new(@w.deps).database_guard
     store.define_singleton_method(:app, app)
     store.define_singleton_method(:take_database_lease, take)
     assert_equal 0, taken
+  end
+
+  # The guard's look for leftovers is given only what is left until no
+  # clean-up may begin, and one that answers past that takes no lease.
+  def test_the_guard_bounds_its_look_for_leftovers_and_takes_no_lease_after_a_slow_one
+    id = "aaaaaaaaaaab"
+    @w.kv.put(:records, app_key(id).merge("app_id" => id, "state" => "reserved", "format" => Hosting::Store::FORMAT))
+    database = @w.database
+    database.execute("CREATE DATABASE making_app_#{id}_998 ALLOW_CONNECTIONS false")
+    world = @w
+    started = @w.time
+    execute = database.method(:execute)
+    looked = []
+    database.define_singleton_method(:execute) do |sql, **options|
+      if sql.include?("LIKE 'making")
+        looked << options[:timeout]
+        world.time = started + Hosting::Jobs::REAP_BUDGET + 1
+      end
+      execute.call(sql, **options)
+    end
+    store = @w.store
+    take = store.method(:take_database_lease)
+    taken = 0
+    store.define_singleton_method(:take_database_lease) do |*args, **options|
+      taken += 1
+      take.call(*args, **options)
+    end
+    Hosting::Jobs.new(@w.deps).database_guard
+    database.define_singleton_method(:execute, execute)
+    store.define_singleton_method(:take_database_lease, take)
+    assert_equal [Hosting::Jobs::REAP_BUDGET], looked
+    assert_equal 0, taken
+    assert_equal ["making_app_#{id}_998"], database.databases.keys.grep(/\Amaking_/)
+  end
+
+  # No look for leftovers begins once the guard's earlier work took
+  # it past the time any clean-up may begin.
+  def test_the_guard_begins_no_look_for_leftovers_past_its_cut_off
+    database = @w.database
+    world = @w
+    started = @w.time
+    execute = database.method(:execute)
+    looked = 0
+    database.define_singleton_method(:execute) do |sql, **options|
+      world.time = started + Hosting::Jobs::REAP_BUDGET - 1 if sql.include?("pg_stat_activity")
+      looked += 1 if sql.include?("LIKE 'making")
+      execute.call(sql, **options)
+    end
+    Hosting::Jobs.new(@w.deps).database_guard
+    database.define_singleton_method(:execute, execute)
+    assert_equal 0, looked
+  end
+
+  # Every lease write of the guard has a timeout. The drops end early
+  # enough to leave the release its own time, and a release that is slow
+  # is given up and logged, the run going on.
+  def test_the_guard_bounds_its_lease_writes_and_keeps_time_for_a_slow_release
+    id = "aaaaaaaaaaab"
+    @w.kv.put(:records, app_key(id).merge("app_id" => id, "state" => "reserved", "format" => Hosting::Store::FORMAT))
+    database = @w.database
+    database.execute("CREATE DATABASE dropping_app_#{id}")
+    world = @w
+    started = @w.time
+    reserve = Hosting::DatabaseLease::RELEASE_SECONDS
+    execute = database.method(:execute)
+    drops = []
+    database.define_singleton_method(:execute) do |sql, **options|
+      if sql.start_with?("DROP DATABASE IF EXISTS dropping_")
+        drops << options[:timeout]
+        world.time = started + Hosting::Jobs::REAP_END - reserve
+      end
+      execute.call(sql, **options)
+    end
+    store = @w.store
+    timeouts = Hash.new { |hash, name| hash[name] = [] }
+    originals = %i[take_database_lease renew_database_lease release_database_lease].to_h do |name|
+      original = store.method(name)
+      store.define_singleton_method(name) do |*args, **options|
+        timeouts[name] << options[:timeout]
+        raise Timeout::Error, "made-up slow release" if name == :release_database_lease
+
+        original.call(*args, **options)
+      end
+      [name, original]
+    end
+    Hosting::Jobs.new(@w.deps).database_guard
+    database.define_singleton_method(:execute, execute)
+    originals.each { |name, original| store.define_singleton_method(name, original) }
+    assert_equal [Hosting::Jobs::REAP_END - reserve], drops
+    assert_equal [Hosting::Jobs::REAP_END - reserve], timeouts[:take_database_lease]
+    refute_empty timeouts[:renew_database_lease]
+    assert(timeouts[:renew_database_lease].all? { |seconds| seconds && seconds <= Hosting::Jobs::REAP_END - reserve })
+    assert_equal [reserve], timeouts[:release_database_lease]
+    unreleased = @w.lines.find { |line| line["event"] == "database_lease_unreleased" }
+    assert_equal [id, "Timeout::Error"], unreleased&.values_at("app_id", "error")
+    refute database.databases.key?("dropping_app_#{id}")
   end
 
   # Finding 5. Two first deploys on a fresh cluster make the shared

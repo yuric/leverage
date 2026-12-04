@@ -301,8 +301,11 @@ module Hosting
                                     "image_digest" => digest, "state" => "queued", "step" => "image",
                                     "step_started_at" => now, "started_at" => now
                                   })
-      # A Waive revoked the grant after the checks above, before the binding.
-      raise Error.new(409, "grant_superseded", "the grant was waived") unless deploy
+      # A Waive took the whole app after the checks above, before the binding.
+      raise Error.new(409, "app_removed") if deploy == :app_removed
+      # A Waive revoked the grant, or a newer grant replaced it, after the
+      # checks above, before the binding.
+      raise Error.new(409, "grant_superseded") unless deploy
       # Another call bound the grant first: that deploy is the grant's one,
       # answered as a repeated start, whose worker is asked again while it
       # is queued (that call may have stopped before asking it).
