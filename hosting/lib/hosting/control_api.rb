@@ -127,8 +127,7 @@ module Hosting
         "grant_id" => Ids.grant_id(@deps.random), "account_id" => account_id, "app_id" => app["app_id"],
         "workspace_id" => workspace_id, "task_id" => task_id, "action_id" => action_id,
         "image_digest" => digest, "manifest" => manifest,
-        "issued_at" => Time3339.format(now), "expires_at" => Time3339.format(expires_at),
-        "ttl" => (now + (30 * 86_400)).to_i
+        "issued_at" => Time3339.format(now), "expires_at" => Time3339.format(expires_at)
       }
       @store.put_grant(grant)
       app = take_latest_grant!(app["app_id"], grant["grant_id"], digest, account_id)
@@ -224,9 +223,7 @@ module Hosting
       grant = @store.grant(grant_id)
       raise Error.new(404, "not_found") unless grant && grant["account_id"] == account_id
       raise Error.new(409, "digest_mismatch") unless grant["image_digest"] == digest
-      if grant["deploy_id"]
-        return Http.json(200, Views.deploy(@store.settle_deploy(@store.deploy(grant["deploy_id"])), @store, @deps.config))
-      end
+      return started_deploy(grant["deploy_id"]) if grant["deploy_id"]
 
       app = @store.app(grant["app_id"])
       raise Error.new(409, "app_removed") if %w[removing removed].include?(app["state"])
@@ -243,11 +240,24 @@ module Hosting
                                     "image_digest" => digest, "state" => "queued", "step" => "image",
                                     "step_started_at" => now, "started_at" => now
                                   })
-      # Another call bound the grant first: that deploy is the grant's one.
-      return Http.json(200, Views.deploy(deploy, @store, @deps.config)) unless deploy["deploy_id"] == deploy_id
+      # Another call bound the grant first: that deploy is the grant's one,
+      # answered as a repeated start, whose worker is asked again while it
+      # is queued (that call may have stopped before asking it).
+      return started_deploy(deploy["deploy_id"]) unless deploy["deploy_id"] == deploy_id
 
       @deps.functions.invoke_async(@deps.config.deploy_function_name, { "deploy_id" => deploy_id })
       Http.json(202, Views.deploy(deploy, @store, @deps.config))
+    end
+
+    # The grant already started a deploy. One still queued may be one
+    # whose start answered nothing after its binding was written (a lost
+    # answer, or a worker request that never went), so its worker is asked
+    # again; a second delivery of a deploy that already began stops at its
+    # first step that another delivery holds (Deployer).
+    def started_deploy(deploy_id)
+      deploy = @store.settle_deploy(@store.deploy(deploy_id))
+      @deps.functions.invoke_async(@deps.config.deploy_function_name, { "deploy_id" => deploy_id }) if deploy["state"] == "queued"
+      Http.json(200, Views.deploy(deploy, @store, @deps.config))
     end
 
     def read_deploy(request, deploy_id)
@@ -335,8 +345,10 @@ module Hosting
       remover = Remover.new(@deps)
       return removal_response(remover.start(app), "app") unless grant_id
 
+      # A grant is kept from its issue as long as its app's record, so one
+      # not found here is a grant of another app or one that never was.
       grant = @store.grant(grant_id)
-      raise Error.new(404, "not_found") unless grant && grant["app_id"] == app["app_id"]
+      raise Error.new(404, "grant_not_found") unless grant && grant["app_id"] == app["app_id"]
       WAIVE_TRIES.times do
         outcome = remover.remove_deploy(app, grant)
         return removal_response(outcome[:app], "deploy", outcome[:done]) if outcome[:scope] == "deploy"

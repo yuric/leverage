@@ -387,7 +387,7 @@ jobs:
           path: ${{ runner.temp }}/handoff-captures
           if-no-files-found: error
           retention-days: 3
-      # The Rule checks milestone's acceptance run: seven tests, each on a
+      # The Rule checks milestone's acceptance run: eleven tests, each on a
       # compose project of its own from the first sign-in, which writes the
       # shipped rules; an orchestrator, a planner, a builder and reviewers
       # the helper starts on the stand-ins. After each, the replay and the

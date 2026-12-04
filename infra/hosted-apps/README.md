@@ -124,14 +124,14 @@ fixed, so the roles stack can name them before they exist.
    the roles stack with both `KeyArn` outputs in `ReceiptKeyArns`.
 10. Build the hosting service's zip package (`handlers.rb` at its root,
     module `Hosting::Handlers`) for arm64, upload it to an artifact bucket
-    in the apps account under a key of its own, and compute the origin
-    header as in [Router key](#router-key).
+    in the apps account under a key of its own, and read the router key's
+    version and compute the origin header as in [Router key](#router-key).
 11. Deploy the service stack with `Publish=false`, `CurrentReceiptKey=1`,
     `NextReceiptKey=2`, the certificate ARN, the abuse address of HA-27,
     `HostingTokenKeys` (the account service's hosting token public key
     entry, from `bin/rails hosting_tokens:generate_key`, see
     [infra/accounts/README.md](../accounts/README.md#hosting-tokens))
-    `RouterKeySlot=a` and the origin header, from a parameters file in the
+    `RouterKeyVersion` and the origin header, from a parameters file in the
     folder [Router key](#router-key) makes; remove the folder afterwards.
     Test an app host through the distribution's
     `cloudfront.net` name with a `Host` header, then update with
@@ -197,21 +197,25 @@ fixed, so the roles stack can name them before they exist.
 
 ## Router key
 
-The data stack holds two key slots, the secrets `leverage-hosting/router`
-(slot `a`) and `leverage-hosting/router-b` (slot `b`), each one generated
-64-character value under the JSON key `key`. The service stack's
-`RouterKeySlot` (`a` by default) names the slot the router reads. The
-router derives two values from that key with HMAC-SHA256 and a fixed label
-each, lower-case hex: the gate cookie's key with the label `gate`, and the
-value of the `X-Leverage-Origin` header CloudFront adds with the label
-`origin`. The service stack's `OriginSecret` must always be the header of
-the key in `RouterKeySlot`'s slot.
+The data stack holds the secret `leverage-hosting/router`, one generated
+64-character value under the JSON key `key`. The router reads it at the
+version the service stack's `RouterKeyVersion` names, never at whatever
+version is current, so a key written to the secret changes nothing until
+a stack update names its version. The router derives two values from that
+key with HMAC-SHA256 and a fixed label each, lower-case hex: the gate
+cookie's key with the label `gate`, and the value of the
+`X-Leverage-Origin` header CloudFront adds with the label `origin`. The
+service stack's `OriginSecret` must always be the header of the key of
+`RouterKeyVersion`. While a change of key is under way,
+`PreviousRouterKeyVersion` names the version before it, and the router
+accepts that version's header too; it is empty otherwise.
 
 A key or a header is only ever written inside one fail-fast subshell that
 sets `umask 077` first and makes a new folder for its files, so a failed
 step stops before anything is written elsewhere. For the first service
-stack deploy, this writes slot `a`'s header to a new folder and prints the
-folder's path, without putting the key on a command line:
+stack deploy, this writes the current version's ID and its header to a
+new folder and prints the folder's path, without putting the key on a
+command line:
 
 ```sh
 (
@@ -220,106 +224,163 @@ folder's path, without putting the key on a command line:
   dir=$(mktemp -d)
   cd "$dir"
   aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager get-secret-value \
-    --secret-id leverage-hosting/router --query SecretString --output text |
+    --secret-id leverage-hosting/router --output json |
     python3 -I -c 'import sys, json, hmac, hashlib
-key = json.load(sys.stdin)["key"].encode()
+value = json.load(sys.stdin)
+key = json.loads(value["SecretString"])["key"].encode()
+open("router-key-version.txt", "x").write(value["VersionId"] + "\n")
 open("origin-secret.txt", "x").write(hmac.new(key, b"origin", hashlib.sha256).hexdigest() + "\n")'
+  version=$(tr -d '\n' <router-key-version.txt)
+  aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager update-secret-version-stage \
+    --secret-id leverage-hosting/router --version-stage "leverage-router-keep-$(printf %.12s "$version")" \
+    --move-to-version-id "$version"
   echo "$dir"
 )
 ```
 
 The folder can be read only by you. Put the service stack's parameters
-file in it, and remove the folder once the stack is deployed.
+file in it, with `RouterKeyVersion` and `OriginSecret` from the two files
+and `PreviousRouterKeyVersion` left empty, and remove the folder once the
+stack is deployed.
+
+Secrets Manager deletes old versions that carry no staging label as
+versions accumulate, and `AWSCURRENT` and `AWSPREVIOUS` move with every
+new version. So each version the stack may name carries a retention label
+of its own, `leverage-router-keep-` and the first 12 characters of its
+ID, put there above for the first version. The label is added before the
+stack names the version, and `change-router-key.sh` removes it only right
+after an update of its own has succeeded and a fresh read of the stack
+shows the version in neither `RouterKeyVersion` nor
+`PreviousRouterKeyVersion`. A run that stops, or whose change set is
+refused, removes nothing, so a stale run can never take the label off a
+version another operator's change put in use. A version abandoned by a
+failed update keeps its label; remove it by hand once the stack names it
+nowhere, if you want Secrets Manager to delete it.
 
 ### Changing the key
 
-The new key goes into the slot not in use, and one service stack update
-switches `RouterKeySlot` and `OriginSecret` together. The key in use is
-never written, so a matching pair of key and header exists at every step,
-and a failed update rolls both back to it. The router reads its key once
-per execution environment; switching the slot changes its secret's ARN,
-so Lambda starts every router environment afresh with the new key.
-
-Changes of key are serial: one operator at a time, from reading the slot
-through the checks after the update or the rollback. The script below
-refuses to start while the service stack has an update in progress, and
-reads `RouterKeySlot` from the stack again immediately before it writes
-the key, refusing if it changed. Neither check stops two operators who
-start at the same moment: a second change that writes the slot the first
-has just switched to leaves the router reading a key CloudFront has no
-header for. Nothing in the templates can lock this; agree on who changes
-the key before starting.
-
-A few minutes of 403s remain. During the update the router's new
-configuration and CloudFront's new header take effect at different
-moments, and CloudFront's takes minutes to reach every edge location.
-Shared static sites served from the bucket are not affected. A change with
-no 403 at all needs the router to accept the previous header for a short
-window, which it does not do. Every gate cookie stops working, so every
-visitor of a private app opens it again.
-
-Choose a quiet hour, then run, in one go:
+[`change-router-key.sh`](change-router-key.sh) changes the key with no
+403. Run it from the repository with the apps account's profile, at a
+quiet hour:
 
 ```sh
-(
-  set -eu
-  umask 077
-  dir=$(mktemp -d)
-  trap 'rm -rf "$dir"' EXIT
-  cd "$dir"
-  stack=leverage-hosting-service
-  cfn() { aws --profile "$AWS_PROFILE" --region us-east-1 "$@"; }
-  slot() {
-    cfn cloudformation describe-stacks --stack-name "$stack" --output text \
-      --query "Stacks[0].Parameters[?ParameterKey=='RouterKeySlot'].ParameterValue"
-  }
-  status=$(cfn cloudformation describe-stacks --stack-name "$stack" \
-    --query 'Stacks[0].StackStatus' --output text)
-  case "$status" in
-    *_COMPLETE) ;;
-    *) echo "the service stack is $status; stop" >&2; exit 1 ;;
-  esac
-  current=$(slot)
-  if [ "$current" = a ]; then next=b; secret=leverage-hosting/router-b
-  else next=a; secret=leverage-hosting/router; fi
-  cfn cloudformation describe-stacks --stack-name "$stack" --output json |
-    NEXT="$next" python3 -I -c 'import json, os, sys, secrets, hmac, hashlib
-key = secrets.token_hex(32)
-open("router-key.json", "x").write(json.dumps({"key": key}))
-change = {"RouterKeySlot": os.environ["NEXT"],
-          "OriginSecret": hmac.new(key.encode(), b"origin", hashlib.sha256).hexdigest()}
-params = [{"ParameterKey": p["ParameterKey"], "ParameterValue": change[p["ParameterKey"]]}
-          if p["ParameterKey"] in change else {"ParameterKey": p["ParameterKey"], "UsePreviousValue": True}
-          for p in json.load(sys.stdin)["Stacks"][0]["Parameters"]]
-open("parameters.json", "x").write(json.dumps(params))'
-  [ "$(slot)" = "$current" ] || { echo "RouterKeySlot changed meanwhile; stop" >&2; exit 1; }
-  cfn secretsmanager put-secret-value --secret-id "$secret" --secret-string file://router-key.json
-  cfn cloudformation update-stack --stack-name "$stack" --use-previous-template \
-    --parameters file://parameters.json
-  cfn cloudformation wait stack-update-complete --stack-name "$stack"
-  distribution=$(cfn cloudformation describe-stacks --stack-name "$stack" --output text \
-    --query "Stacks[0].Outputs[?OutputKey=='DistributionId'].OutputValue")
-  cfn cloudfront wait distribution-deployed --id "$distribution"
-  echo "now on slot $next"
-)
+AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh
 ```
 
+It works in a private folder of its own, removed when it ends, also
+after a failure, and puts neither the key nor the header on a command
+line. In order, it:
+
+1. writes a new key as a new version of `leverage-hosting/router`, with
+   its retention label, which the router does not read yet;
+2. updates the service stack: `RouterKeyVersion` becomes the new version,
+   `PreviousRouterKeyVersion` the version before it and `OriginSecret`
+   the new version's header. CloudFormation updates the router before
+   the distribution, which depends on it through the router's function
+   URL, and the new configuration starts every router environment afresh,
+   so every router accepts both headers before any edge location sends
+   the new one;
+3. waits until the distribution is deployed, when every edge location
+   sends the new header;
+4. updates the stack again with `PreviousRouterKeyVersion` empty, and
+   the previous header is refused from then on;
+5. removes the previous version's retention label, as above.
+
+It first adds the retention label to the versions the stack names, if
+they lack it. It uses the stack's own template: only `--migrate` passes
+one, and no environment variable changes that.
+
+It reads the stack in one call each time, and a failed read stops it
+before it writes anything: it never takes a read that failed for an empty
+`PreviousRouterKeyVersion`.
+
+Each update is a change set that the script executes only if the stack
+still names the versions it read, and CloudFormation itself refuses to
+execute a change set made before another update of the stack. So two
+operators need not agree who goes first: a second change stops the one
+that would overwrite it, and since the router reads only the versions
+the stack names, nothing written to the secret meanwhile changes what it
+uses. The stack always holds a matching pair of key and header. The
+script refuses to start while the service stack has an update in
+progress.
+
+Every gate cookie stops working at step 2, since the gate key is the
+current key's alone, so every visitor of a private app opens it again.
+Shared static sites served from the bucket are not affected.
+
 Then open a private app and a web app through their addresses and check
-that neither answers 403. The folder is removed when the subshell ends,
-also after a failure.
+that neither answers 403.
 
 Rollback:
 
-- If the update fails, CloudFormation rolls `RouterKeySlot` and
-  `OriginSecret` back together to the previous slot and its header, whose
-  key was not touched, and the script stops. Wait for
-  `UPDATE_ROLLBACK_COMPLETE`, then for the distribution
-  (`aws cloudfront wait distribution-deployed`), and check the apps again.
-- If the update completes but the apps answer 403 after the distribution
-  is deployed, update the stack back to the previous slot with that slot's
-  header, computed as for the first deploy from its secret, which is
-  unchanged.
-- Never write a key into the slot `RouterKeySlot` names.
+- If the update of step 2 fails, CloudFormation rolls back to the
+  previous version and its header, and the script stops. The new version
+  stays in the secret, unused. CloudFront may already have started to
+  send the new header, which the router stops accepting when it is
+  rolled back, so a rollback can cause 403s until the distribution is
+  deployed again (`aws cloudfront wait distribution-deployed`). Check
+  the apps then, and run the script again for a new key.
+- If the script stops after step 2, for any reason, the stack keeps
+  `PreviousRouterKeyVersion`, and the router still accepts both headers.
+  Run the script again: it sees the change that did not finish, waits
+  for the distribution and carries out step 4 only.
+- To go back to the previous key after a change completed, run the
+  script with that version's ID, which the change printed as the
+  version it moved from:
+
+  ```sh
+  AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh --to <previous version ID>
+  ```
+
+  It adds the earlier version's retention label again, then makes the
+  same two updates as a change: the earlier version current with the
+  later one as previous and the earlier version's header, a wait for the
+  distribution, the previous cleared. Both versions keep their labels
+  through the update and CloudFront's move; the later one's goes last.
+  It writes no new key, and stops before any update if Secrets Manager
+  no longer holds the earlier version.
+
+### Moving from key slots
+
+A service stack deployed with `RouterKeySlot` moves to `RouterKeyVersion`
+with the key the router uses now, whichever slot holds it:
+
+```sh
+AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh \
+  --migrate --artifact-key <key of the package built from this commit>
+```
+
+First build the hosting service's package from the same commit as the
+script and upload it to the artifact bucket under a new key, as in step
+10 of the first deploy. The earlier router reads its slot's secret at
+its current version and does not know `RouterKeyVersion`, so the move
+must also replace the router's code: `--migrate` refuses to run without
+`--artifact-key`, and never keeps the stack's earlier `ArtifactKey`.
+
+1. It reads `RouterKeySlot`. For slot `a`, the version is the current
+   version of `leverage-hosting/router`. For slot `b`, it copies the
+   current key of `leverage-hosting/router-b` into a new version of
+   `leverage-hosting/router` and makes it that secret's `AWSCURRENT`,
+   never putting the key on a command line. Either way, a router
+   environment that starts during the update finds the key CloudFront's
+   header is made from, whichever code and secret it has at that moment.
+2. It gives that version its retention label, then updates the service
+   stack with the `service.yaml` beside the script and the new
+   `ArtifactKey`, with `RouterKeyVersion` set to that version,
+   `RouterKeySlot` dropped and every other parameter, `OriginSecret`
+   among them, unchanged.
+3. Then update the roles stack, whose router role no longer reads
+   `leverage-hosting/router-b`, and the data stack, which no longer
+   exports it. The service stack must be moved first: while it still
+   reads slot `b`, either update would end the router's access to its
+   key. The secret `leverage-hosting/router-b` is kept by its retain
+   policy and can be deleted by hand afterwards.
+
+The move uses the change set check of a change of key. A stack that
+already has `RouterKeyVersion` is refused, and a change of key on a
+stack with `RouterKeySlot` stops and asks for `--migrate`. Use a checkout
+whose `service.yaml` is the one you mean to deploy, with no other new
+parameter.
 
 ## The DNS Firewall's names
 
@@ -472,12 +533,27 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   router answer must never be kept. Every function that writes a name
   entry updates the store (the control, jobs and deploy roles hold
   `leverage-hosting-edge-writes`), and the hourly figures reconcile
-  it. `infra/hosted-apps/test_viewer_function.mjs` runs the viewer
+  it. Every write names the store's ETag and is checked against the name
+  entry after reading it; a withdrawal (before it deletes the name), and
+  the deletion of a site's previous files, write the key `_fence` to
+  change the ETag, so a write
+  still in flight fails and is checked again
+  ([hosting-api.md](../../docs/hosted-apps/hosting-api.md)). No app's
+  name holds `_`, so the viewer function never looks `_fence` up.
+  `infra/hosted-apps/test_viewer_function.mjs` runs the viewer
   function's code with Node; CI runs it in the accounts job.
 - The edge store can keep a site that is no longer shared until the
   hourly reconcile in two cases: when both the store's delete and the
   name entry's withdrawal-pending mark fail, or when the read of the
-  entry after a successful publish fails.
+  entry after a successful publish fails. The hourly job fails, and its
+  alarm fires, when any name's mend fails.
+- A deploy's switch is not sent after minute 15 of the deploy. Its
+  connection, TLS and read waits are each bounded by the time left, not
+  their sum, and DynamoDB may still commit a transaction whose answer did
+  not come. The worker reads the deploy back and fails it only while it
+  is unswitched; when the switch committed, it mends the edge and goes on
+  to the receipt. So minute 15 is the submission deadline, not a cutoff
+  for going live.
 - The router's reserved concurrency (`RouterConcurrency`, 50) caps every
   app's visits together, not each app's: one busy app slows the others.
 - A WAFv2 web ACL, `leverage-hosting-apps`, is on the distribution, with a
@@ -549,6 +625,7 @@ metric filters into the `Leverage/Hosting` namespace and alarms on them:
 | `leverage-hosting-database-close-failures` | `"event": "database_close_failed"`, with the app | the figures' and the database guard's |
 | `leverage-hosting-edge-reconcile-failures` | `"event": "edge_reconcile_failed"`: the hourly repair of the edge failed, so a site no longer shared may still be served from the edge | `/aws/lambda/leverage-hosting-figures` |
 | `leverage-hosting-deploy-binding-mismatches` | `"event": "deploy_binding_mismatch"`: a deploy that did not match its grant, failed as `internal` | `/aws/lambda/leverage-hosting-deploy` |
+| `leverage-hosting-site-unpack-failures` | `"event": "site_unpack_failed"`, with the deploy and a `reason` of `throttled` or `no_answer`: a static deploy failed as `function_failed` because the site unpacker was throttled or its answer never came | `/aws/lambda/leverage-hosting-deploy` |
 
 The other lines the hosting service logs raise no alarm, each for a
 reason. `test_templates.py` fails when a new event name is logged that
@@ -568,18 +645,22 @@ neither list holds.
 - `database_close_step_failed`: a best-effort step of closing a full
   database, which HA-12 does not count on.
 - `budget_stop` and `edge_reconciled`: not failures.
+- `deploy_duplicate_worker`: not a failure; a second delivery of the
+  deploy worker found the first one holding the deploy and stopped.
+- `deploy_switch_found`: not a failure; a switch whose answer was lost
+  had committed, and the deploy went on to its receipt.
 
-One failure logs nothing at all: an invoke of the site unpacker that
-fails in transport, before Lambda receives it, becomes `function_failed`
-with no line and no Lambda metric, so no alarm can see it. Seeing it
-needs the deploy worker to log it, a change to the hosting service.
+An invoke of the site unpacker that fails in transport, before Lambda
+receives it, has no Lambda metric; the deploy worker's
+`site_unpack_failed` line with `reason` `no_answer` is what shows it.
 
 `leverage-hosting-control-5xx` counts the control URL's 5xx answers,
 503 `unavailable` among them, which no line names.
 `leverage-hosting-site-unpack-throttles` counts throttled invokes of the
-site unpacker: the deploy worker then fails the deploy as
-`function_failed` with no line, and the unpacker never runs, so its
-`Errors` stays quiet. Every hosting function
+site unpacker from Lambda's side: the unpacker never runs, so its
+`Errors` stays quiet, and the deploy worker fails the deploy as
+`function_failed` and logs `site_unpack_failed` with `reason`
+`throttled`. Every hosting function
 has an `Errors` alarm, `leverage-hosting-<function>-errors` for the
 admin, site unpacker, warm, figures, database guard and salt functions.
 `leverage-hosting-database-guard-silent` fires when the guard, which runs
@@ -687,8 +768,8 @@ Both find the receipt keys through the receipt key stacks' exports,
 `aws`, and `test_templates.py` checks the templates for what CloudFormation
 refuses at deploy and cfn-lint misses: a function a `Rules` section does
 not accept, and a `FirewallConfig` that sets the default. It also runs
-`attach-placement-guard.sh` against a stand-in `aws`. CI runs both in
-the hosting job.
+`attach-placement-guard.sh` and `change-router-key.sh` against stand-ins
+for `aws`. CI runs both in the hosting job.
 
 ## Budget stop
 
@@ -1098,6 +1179,11 @@ deploy, the verification deployment included.
 - How long a put or delete in the edge store takes to reach every edge
   location (checklist item 15); AWS documents seconds. Deferred to the
   first deploy.
+- That a write to the edge store naming a stale ETag always fails, which
+  the edge's fence rests on. Deferred to the first deploy.
+- How long after its answer was lost a DynamoDB transaction can still
+  commit, which bounds how late after minute 15 a switch can land.
+  Deferred to the first deploy.
 - That `aws-sdk-cloudfrontkeyvaluestore` signs with SigV4a from Lambda's
   Ruby runtime without `aws-crt`, as it does in the test image. Deferred
   to the first deploy.

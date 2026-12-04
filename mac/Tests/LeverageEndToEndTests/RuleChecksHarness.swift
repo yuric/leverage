@@ -30,6 +30,9 @@ struct RuleChecksScenario: Encodable {
     var checkFailWhenContains: String?
     /// The reason of every verdict is the first line of this file.
     var checkReasonFromFile: String?
+    /// What one account does at one of its work prompts (plan HD-11), as
+    /// the handoff tests use them.
+    var directives: [StandInScenario.Directive]?
 }
 
 /// One rule-check test's world: its folder, its copy of the stand-ins, the
@@ -60,6 +63,14 @@ struct RuleChecksWorld {
 
     /// The checker's reason the stand-ins give with the scenario above.
     var checkerReason: String { "The stand-in checker looked for \(markers[markers.count - 1])." }
+
+    /// The settings folder the helper makes for a login of a provider that
+    /// keeps its accounts in folders (`<support>/accounts/<id>`), known
+    /// before the login is added, so the scenario can name it.
+    func accountFolder(_ credential: UUID) -> URL {
+        folder.support.appendingPathComponent("accounts", isDirectory: true)
+            .appendingPathComponent(credential.contractString, isDirectory: true)
+    }
 
     /// Add credential as the app sends it: the catalog's default model for
     /// the provider, or none where it names none, and rank 1 (HE-5).
