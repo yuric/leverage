@@ -144,7 +144,9 @@ struct LiveAppCard: Equatable, Sendable {
             guard let item = page.inboxItems.last(where: {
                 $0.kind == kind && $0.state == .open && (!byAction || $0.actionID == action) && (itemID == nil || $0.id == itemID)
             }), let revision = item.revision, item.choices.contains(choice) else { return nil }
-            let shown = item.solutions?.first(where: { $0.choice == choice })?.shownValues ?? [:]
+            let solution = item.solutions?.first(where: { $0.choice == choice })
+            if kind == .deployFailed && choice == .returnForRework && solution == nil { return nil }
+            let shown = solution?.shownValues ?? [:]
             return SolutionBinding(itemID: item.id, revision: revision, choice: choice, shownValues: shown)
         }
         var found: [LiveAppButton: SolutionBinding?] = [:]

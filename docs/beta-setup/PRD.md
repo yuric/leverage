@@ -68,6 +68,9 @@ serving. The owner can return the same task for rework, including after
 deployment has started. The replacement files go through a new snapshot,
 review and build. The owner approves the new image digest before the
 helper requests a push grant. Earlier approvals cannot authorize it.
+Contract edits retain actions that already started or finished. If another
+outward action was still underway, the owner decides whether it finished,
+can be waived or should be offered again before the builder continues.
 
 ## 2. Create the Leverage account inside the public Mac app
 

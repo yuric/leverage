@@ -1112,6 +1112,8 @@ module Leverage
         @reviews = Set.new
         @requests = {}
         @approvals = Set.new
+        @approved_starts = {}
+        @confirmed_reports = Set.new
         @actions = Hash.new { |tasks, task_id| tasks[task_id] = {} }
         @checks = {}
         @action_checks = Hash.new { |gates, key| gates[key] = [] }
@@ -1142,8 +1144,13 @@ module Leverage
           @checks[event.subject_id][:overridden] = true if @checks.key?(event.subject_id)
         when "action.approved"
           approve(event, round, action)
+        when "inbox.resolved"
+          note_carried_action(event, round) if event.actor_kind == "owner" && event.payload["choice"] == "offer_again"
         when *ACTION_WORK
-          finding(event, "has no earlier action.approved for the action in the same round") unless @approvals.include?(action)
+          approved = @approvals.include?(action)
+          @approved_starts[event.subject_id] = event.round if approved && event.type == "action.started"
+          confirmed_report = event.type == "action.reported_done" && @confirmed_reports.include?(action)
+          finding(event, "has no earlier action.approved for the action in the same round") unless approved || confirmed_report
         when "task.done"
           open = @actions[event.task_id].reject { |_, row| ACTION_COMPLETE.include?(row.fetch("state")) }
           finding(event, "has unresolved action IDs #{open.keys.join(", ")}") if open.any?
@@ -1172,6 +1179,21 @@ module Leverage
             "with no earlier check that passed, did not apply, was withdrawn or was overridden")
         end
         @approvals << action
+      end
+
+      # An owner can authorize a replacement builder to finish an action
+      # started under approval in a previous round (FR-180). The item
+      # names one action; it authorizes a report and never a new Start.
+      def note_carried_action(event, round)
+        item = InboxItem.find_by(id: event.subject_id, workspace_id: @workspace_id, kind: "unconfirmed_action")
+        return unless item
+
+        action_id = Hold.where(id: item.hold_id, workspace_id: @workspace_id, task_id: event.task_id,
+          reason: "action_unconfirmed").pick(:action_id)
+        started = @approved_starts[action_id]
+        return unless started && started < event.round && @actions[event.task_id].dig(action_id, "state") == "started"
+
+        @confirmed_reports << [ *round, action_id ]
       end
 
       def cleared?(action, version)

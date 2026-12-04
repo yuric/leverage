@@ -112,12 +112,26 @@ module Leverage
 
     def lose_builder(ctx, task, cause:)
       actions = Actions.for_task(task).where(state: Actions::OPEN).where.not(kind: HostedApps::DEPLOY).to_a
-      first = actions.first
-      return if !first || Holds.open_holds(task).any? { |hold| hold.reason == "action_unconfirmed" }
+      return if actions.empty? || Holds.open_holds(task).any? { |hold| hold.reason == "action_unconfirmed" }
 
+      open_unconfirmed(ctx, task, actions, cause: cause)
+    end
+
+    # A review can return to Finishing with an outward action left
+    # started by an earlier builder during image recovery (FR-180).
+    # The new lease never authorizes repeating it. Each such action gets
+    # its own owner decision even when several were in flight.
+    def confirm_carried_actions(ctx, task, cause:)
+      Actions.for_task(task).where(state: "started").where.not(kind: HostedApps::DEPLOY).each do |action|
+        open_unconfirmed(ctx, task, [ action ], cause: cause, action_id: action.id)
+      end
+    end
+
+    def open_unconfirmed(ctx, task, actions, cause:, action_id: nil)
+      first = actions.first
       announced = Event.where(workspace_id: task.workspace_id, task_id: task.id, round: task.round,
         type: "action.started", subject_id: actions.map(&:id)).exists?
-      Holds.open(ctx, task: task, reason: "action_unconfirmed", cause_id: cause&.id,
+      Holds.open(ctx, task: task, reason: "action_unconfirmed", action_id: action_id, cause_id: cause&.id,
         facts: { action_ids: actions.map(&:id), approved_by_kind: first.approved_by_kind,
                  approved_by_id: first.approved_by_id, builder_announced_start: announced || actions.any? { |action| action.state == "started" } })
     end

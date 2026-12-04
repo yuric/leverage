@@ -584,6 +584,7 @@
     "receipt_invalid",
     "has_deploy_action",
     "has_other_outward_action",
+    "carried_action_started",
     "no_helper_running",
     "snapshot_requested",
     "no_snapshot_requested",

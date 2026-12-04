@@ -102,6 +102,10 @@ module Leverage
     def contract_refusal(task, inputs)
       deploy = Array(inputs).any? { |input| input.is_a?(Hash) && input["kind"] == DEPLOY }
       action = Actions.for_task(task).find_by(kind: DEPLOY)
+      if changes_started_action?(task, inputs)
+        return Transitions::Refusal.new(code: "invalid_state",
+          reason: "Keep the kind, description and position of actions already started or finished in this task.")
+      end
       if deploy
         return if action || !bound_before?(task)
 
@@ -110,6 +114,15 @@ module Leverage
       return unless action && (reserved_place?(task, action) || teardown_pending?(task, action))
 
       Transitions::Refusal.new(code: "invalid_state", reason: DEPLOY_STILL_BOUND)
+    end
+
+    # A replacement contract keeps actions whose outward effect may already
+    # have happened. Actions.create_for retains their rows by position.
+    def changes_started_action?(task, inputs)
+      Actions.for_task(task).where(state: %w[started done]).where.not(kind: DEPLOY).any? do |action|
+        input = Array(inputs)[action.position - 1]
+        !input.is_a?(Hash) || input["kind"] != action.kind || input["description"] != action.description
+      end
     end
 
     # Whether the hosting service is known to hold a binding of the task:

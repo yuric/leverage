@@ -59,7 +59,7 @@ module Leverage
           end
           finishing = @row.fetch("to") == "finishing"
           @task.update!(state: finishing ? "finishing" : "done", holder_seat_id: nil)
-          ctx.emit("review.passed", task: @task, subject: @review, payload: {})
+          passed = ctx.emit("review.passed", task: @task, subject: @review, payload: {})
           actions = finishing ? Actions.request_all(ctx, @task) : []
           builds = finishing ? Actions.build_all(ctx, @task) : []
           unless finishing
@@ -70,6 +70,7 @@ module Leverage
             tokens: @params.fetch("tokens", 0), spend: @params.fetch("spend", 0))
           actions.each { |action| request_action(ctx, action) }
           builds.each { |action| HostedApps.queue_build(ctx, @task, action) }
+          Finishing.confirm_carried_actions(ctx, @task, cause: passed) if finishing
           @result = nil
         end
 

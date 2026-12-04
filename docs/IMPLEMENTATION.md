@@ -225,7 +225,9 @@ The owner approved fresh review and approval on the same task after the
 Mac loses an approved deploy image. The workspace and Mac recovery flow is
 on `codex/live-app-image-recovery` (FR-180). The owner confirmed that approval
 stays on the Mac. Hosting continues to bind a scoped grant to the digest
-submitted by the approved helper flow.
+submitted by the approved helper flow. The replacement round preserves
+started and finished actions and asks the owner about each action still
+underway at the passing review.
 
 - Subscription management covers customer renewal, per-user billing activity,
   revocation and the admin Settings cards. See the

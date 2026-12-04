@@ -1962,7 +1962,12 @@ final adversarial review of the pull request (its items 3 to 6).
   accepted (`app_unrecorded`) queues `remove_app` with scope `deploy` and
   the deploy's grant. Cancel of a task whose deploy started queues the
   same teardown, as Waive does. Return for rework is refused once a deploy
-  has started, except for the approved-image recovery in FR-180. A
+  has started, except for the approved-image recovery in FR-180. That
+  recovery preserves the serving version. It excludes the deploy from
+  `app_unrecorded` and treats the interrupted round's grant as stale.
+  Each other action still started at the next passing review opens its own
+  Unconfirmed action item. The owner's Offer task again lets the next
+  builder report the earlier approved start complete. A
   receipt for an action that is not an open deploy (`deploy_not_open`:
   waived, revoked, done, or another kind) is refused `invalid_state` and
   opens no hold.
