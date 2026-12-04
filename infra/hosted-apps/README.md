@@ -1450,6 +1450,34 @@ app is admitted until the record is dealt with and a figures run has
 recounted. The data stack creates the records table empty; the first
 service deployment is made on that table.
 
+Only format 1 exists, and those checks are best effort for a newer
+one: other paths do not check the format (a deploy's settlement or a
+grant's removal written just after a record changed format, and the
+hourly mend of the edge's entries, which may publish a static site of
+such an app again). So rolling back across a future change of the
+record format is an operator procedure, not something the code
+guarantees. Before such a rollback:
+
+1. Stop the scheduled jobs: set the EventBridge Scheduler schedules
+   `leverage-hosting-warm`, `leverage-hosting-figures` and
+   `leverage-hosting-database-guard` to `DISABLED`
+   (`aws scheduler update-schedule` with `--state DISABLED` and the
+   schedule's other settings as `aws scheduler get-schedule` shows
+   them).
+2. Close the control and admin APIs: set the reserved concurrency of
+   `leverage-hosting-control` and `leverage-hosting-admin` to 0
+   (`aws lambda put-function-concurrency --function-name <name>
+   --reserved-concurrent-executions 0`), so every call is refused.
+   Wait 15 minutes, the longest a deploy or teardown worker already
+   started may run.
+3. Roll back. Deal with every record of the newer format, then enable
+   the three schedules again, set the control function's reserved
+   concurrency back to `ControlConcurrency`, and remove the admin
+   function's (`aws lambda delete-function-concurrency`). A stack
+   update does not put back what was changed by hand.
+
+The router goes on serving live apps throughout.
+
 ## Rollback and teardown
 
 - Roll back the service by updating it with the previous `ArtifactKey`,

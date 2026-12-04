@@ -25,6 +25,14 @@ module Hosting
     # with the removal of the app (ADR 0035, item 5). An app without it
     # never served anyone.
     LIVE_BEFORE = "live_before".freeze
+
+    # Whether the app has been live. An app that is live always carries
+    # the record; its state is read too, so that no reader takes a live
+    # app for one that never served.
+    def self.been_live?(app)
+      app[LIVE_BEFORE] == true || app["state"] == "live"
+    end
+
     # On a reserved app whose route was withdrawn from a deploy: that
     # deploy's ID, until a restore or the next switch (restore!, switch!).
     WITHDRAWN_BY = "withdrawn_deploy_id".freeze
@@ -1064,12 +1072,9 @@ module Hosting
     # is never undone. The router then answers the name as no app (HA-7:
     # nothing but an approved digest runs). ConditionFailed otherwise.
     #
-    # A reserved app is otherwise one that never went live, and a Waive of
-    # such an app's deploy takes the whole app (Remover#remove_deploy). So
-    # when the withdrawn deploy replaced an earlier live one, or the app
-    # was live before already, the app keeps LIVE_BEFORE: the function and
-    # database are not this deploy's alone, and a Waive stays scoped to
-    # its deploy (HA-11).
+    # The app keeps LIVE_BEFORE, which the deploy's switch wrote: it has
+    # been live, so a Waive stays scoped to its deploy (HA-11;
+    # Remover#remove_deploy).
     #
     # The app records the withdrawn deploy (WITHDRAWN_BY), so that its
     # repair may put the version before it back afterwards (restore! with
@@ -1078,7 +1083,6 @@ module Hosting
     # mismatch with the withdrawal).
     def withdraw_route!(app, deploy, mark: nil)
       old = name(app["name"])
-      replaced = deploy.values_at("previous_deploy_id", "previous_version", "previous_site_prefix").any?
       set = { "state" => "reserved", WITHDRAWN_BY => deploy["deploy_id"] }
       writes = [
         { update: :names, key: { "name" => app["name"] }, set: { "state" => "reserved" },

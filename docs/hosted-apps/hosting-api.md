@@ -676,12 +676,15 @@ Request:
 - With `grant_id` null, the whole app goes: route, function, database and
   login, images and files, in that order, and its place is released. The
   name is kept, retired.
-- With a `grant_id`, only what that grant's deploy made goes. When the app
-  is `reserved` and no deploy ever went live, that is the whole app, and
-  its place is released. An app whose route was withdrawn because a
-  version ran another image (The deploy object) is `reserved` too, but
-  when an earlier deploy had gone live, only the waived deploy's own goes,
-  and the function and database stay. The app records which grant's
+- With a `grant_id`, what goes depends on whether the app has been live
+  (any deploy of it ever switched;
+  [The app's database](#the-apps-database)). On an app that has been
+  live, only what the waived deploy published goes: the function, the
+  database and login, the name and the place stay until the app is
+  removed with `grant_id` null, also when the waived deploy was the
+  app's first and only one. On an app that has never been live, the
+  whole app goes, and its place is released, unless another grant has a
+  part in it, as follows. The app records which grant's
   deploy is making its function, before the first operation, and which
   grant owns it once it is made, with a mark that the ownership is
   confirmed. A grant recorded without that mark (the first release
@@ -699,7 +702,7 @@ Request:
   (its push failed, or its making failed) takes nothing of the app's,
   and the app keeps its place.
   The whole app's removal begins only while those records are still as
-  read. When an earlier version is live, it is only the
+  read and the app has still never been live. When an earlier version is live, it is only the
   version that deploy published, and its image if no live version uses
   it; the live version, its route and its database stay. When that
   deploy failed after its `switch` and so is what is live, and the app was
@@ -708,23 +711,20 @@ Request:
   deploy was never found running another image and was not waived, and
   its version still runs its approved digest, and then the failed version
   goes as above; the earlier version and its database stay. The
-  database and login the waived grant itself made go too, also when its
-  deploy failed after making them and before hardening them, when the
-  app is `live` on another deploy whose manifest has no database and the
-  waived grant is still the app's newest. The Waive decides that, and
-  drops them, under the app's database lease, and records its removal
-  `done` in the same write that checks the lease is still its own
+  database and login stay, whoever made them
   ([The app's database](#the-apps-database)). When that
   version may not go back, the route is withdrawn instead, as in The
   deploy object, and the failed version goes all the same.
   This holds also for a deploy that `succeeded` whose receipt the Mac
   refused: the version it replaced is kept until the next deploy's
   cleanup. The route and the app's live version go back in one write.
-  When it is what is live, the app was not live before it and no other
-  grant's deploy made its database or function, the whole app goes,
-  only while the app is still as read: when a newer deploy
-  went live meanwhile, the choice is made again and only the waived
-  deploy's own goes. When it is what is live and the version before it cannot be
+  When it is what is live and there is no version before it, the route
+  is withdrawn and the app is `reserved`, with its function and
+  database, until the app is removed. On an app that has never been
+  live, the whole app's removal begins only while the app is still as
+  read: when a deploy went live meanwhile, the choice is made again and
+  only the waived deploy's own goes. When it is what is live and the
+  version before it cannot be
   put back (a later cleanup deleted it, or the deploy's record does not
   name it), nothing goes and the answer is `200 done` with the app
   `live`. A Waive first revokes the grant and fails a deploy that has not
@@ -840,25 +840,37 @@ making or drop left.
   login (`database_login_maker`) and the one whose deploy made the
   database (`database_maker`), each before the first statement that
   makes it. A deploy that finds
-  either there uses it and records nothing for it. A Waive drops only
-  what its own grant made, and decides under the lease from what uses
-  it, whether the app is live, reserved or between a wrong-image
-  repair's two steps: the database and login are kept, with
-  `waived_database_kept` and reason `in_use`, while a version that
-  serves or may be put back holds a `DATABASE_URL`, or a newer grant
-  that asks for a database is not waived. Otherwise the grant's
-  database goes, and its login once no database is left. What a Waive
-  kept that way stays recorded as its grant's, and goes at the later
-  Waive that finds nothing using it. Once a deploy whose version uses
-  the database has gone live, the app records `database_adopted`, in
-  the switch's own transaction, and no Waive drops the database or the
-  login from then on, with reason `adopted`, also when a later deploy
-  without a database has left no version using them (HA-12). A Waive
-  of a deploy on an app that never went live takes the whole app only
-  when no other grant is the app's newest, made or owns something of
-  it, or had its deploy live until its route was withdrawn, a grant
-  whose own Waive is done apart; the choice is made again when the
-  Waive's removal ends. The database goes with the app.
+  either there uses it and records nothing for it.
+- Every switch records on the app that it has been live
+  (`live_before`), in the switch's own transaction, and nothing removes
+  it. On an app that has been live, a Waive of any grant takes only
+  what that grant's own deploy published (its version, its files, its
+  image when unused, and the route when its deploy answers). It never
+  drops the database or the login, whoever made them, and logs
+  `waived_database_kept` with reason `has_been_live` when its grant
+  made one; it never takes the whole app. The function, name, place,
+  database and login of such an app go only with the removal of the
+  app (HA-11, HA-12), so what a failed deploy made there and no
+  version uses stays until then.
+- On an app that has never been live, a Waive drops the database and
+  the login its own grant made, the login once no database is left,
+  unless a newer grant that is not waived asks for a database (reason
+  `in_use`). Before its first statement it writes `waive_dropping` on
+  the app, only while the app has never been live and its newest grant
+  is the one read; a switch holds only while that mark is absent. A
+  deploy that meets the mark at its switch fails `internal` ("deploy
+  again"); a Waive whose mark is refused because a deploy switched
+  first keeps everything (reason `in_use`). The mark goes with the
+  removal's last write, or at the next deploy's `database` step.
+- The last Waive of an app that has never been live takes the whole
+  app: when no other grant is the app's newest or made or owns
+  something of it, a grant whose own Waive is done apart. The choice
+  is made when the Waive begins (the response's scope `app`) and again
+  in the removal's last write, which records the grant's removal
+  `done` and the app `removing` in one transaction; the teardown
+  worker then removes the app in the same invocation, and a second
+  delivery or the hourly sweep finishes one that stopped. The database
+  goes with the app.
 - A deploy changes the login's password only when no version that
   serves or may be put back holds a `DATABASE_URL`: the live version,
   the earlier versions a Waive or a wrong-image repair would restore,
@@ -869,7 +881,7 @@ making or drop left.
   failed its health check leaves it without one. When Lambda answers a
   version's configuration with `Environment.Error` instead of its
   variables, the deploy fails `database_failed` with the login
-  unchanged, and a Waive stays `running`.
+  unchanged.
 - Whether the database is closed at the size cap is decided from the
   cluster under the lease: the size and the login's connection limit
   are read, the limit is changed when the two disagree, and

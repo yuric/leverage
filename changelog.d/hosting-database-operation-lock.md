@@ -8,12 +8,16 @@
   published as the app's only by one fenced rename and change of owner,
   so nothing a stopped worker makes is reachable; the minute guard
   drops what one leaves, and a Waive or removal is not done while a
-  database of its grant may still appear. A Waive drops only the login
-  or database its own grant's deploy is recorded as making, also on a
-  reserved app, and what it had to keep for another deploy goes at the
-  Waive that ends its last use. A Waive never takes the whole app while
-  a newer grant's deploy may use it, and never drops a database a
-  deploy went live on, which goes only with the app (ADR 0035).
+  database of its grant may still appear.
+- Hosted apps: once an app has been live, a Waive takes only what its
+  own deploy published. The app's database, login, function, name and
+  place go only when the app is removed, so a Waive can no longer drop
+  data a live version stored or take an app another deploy served.
+  What a failed deploy made on such an app stays until then. On an app
+  that has never been live, a Waive drops only the login or database
+  its own grant's deploy is recorded as making, and the last Waive
+  takes the whole app in one recorded step that a retry finishes
+  (ADR 0035).
 - Hosted apps: a redeploy keeps the password of every version that
   serves or may be put back, also during a wrong-image repair and on a
   second delivery, and the size cap is decided from the database's size
@@ -29,3 +33,8 @@
   or later and it is never rolled back below it; an app record of
   another format is refused, and the scheduled jobs leave every row
   of it alone and admit no new web app until they have recounted.
+  Rolling back across a later change of the record format is an
+  operator procedure in the infrastructure README.
+- Hosted apps: reading a deploy's status no longer fails a deploy of
+  an app this release may not work on, and the minute guard no longer
+  lets drops that keep failing hold back another app's clean-up.

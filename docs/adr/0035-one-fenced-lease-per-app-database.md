@@ -83,26 +83,56 @@ the harness under Consequences.
    one's maker), before the first statement that makes it. A deploy that
    finds one there records nothing for it. A deploy may make the login
    and stop before the database, and another make the database; each
-   keeps its own maker. A Waive drops only what its own grant made, or
-   what a grant whose own Waive is done made and that Waive had to
-   keep, and decides each under the lease from what uses it (item 8):
-   on an app that is live, reserved or between a repair's two steps
-   alike, it drops its grant's unused database and keeps the login of
-   a grant that is not waived. So what one Waive keeps for a consumer
-   goes at the Waive that ends its last consumer. Once a deploy whose
-   version uses the database has gone live, the database and its login
-   are the app's (`database_adopted`, written in the switch's own
-   transaction and never removed): no Waive of any grant drops them,
-   also when no version uses them any more, since they hold what the
-   app's users stored (HA-12). Only the removal of the whole app does.
-   A Waive takes the whole of an app that never went live only when no
-   other grant has a part in it: none that is the app's newest, that
-   made or owns something of it, or whose deploy was live until its
-   route was withdrawn, unless that grant's own Waive is done. The
-   choice is made when the Waive begins and again when its removal
-   ends, so two Waives begun together still take the app with the last
-   of them. The mark of that removal is written only while the app's
-   newest grant is still the one read.
+   keeps its own maker.
+
+   The app also records that it has been live (`live_before`): every
+   switch writes it, in the switch's own transaction, and nothing
+   removes it, whatever becomes of the deploy that switched (a later
+   switch, a withdrawal of its route, a Waive, a revoked grant). From
+   the first switch on, visitors may have used the app and its database
+   may hold what they stored (HA-12). So on an app that has been live,
+   a Waive of any grant takes only what that grant's own deploy
+   published: its version, its files, its image when no other deploy
+   uses it, and the route when its deploy is the one that answers (the
+   version before it is put back, or the route is withdrawn). It never
+   drops the database or the login and never takes the whole app,
+   whoever made them and whatever became of the other grants. The
+   function, the name, the place, the database and the login of such an
+   app go only with the removal of the app. The cost is accepted: a
+   login or database that a failed deploy made on an app that has been
+   live, and that no version uses, stays until the app is removed.
+
+   Only on an app that has never been live does a Waive remove more. It
+   drops the database and the login its own grant made, unless a newer
+   grant that is not waived asks for a database. And the last Waive
+   takes the whole app: when no other grant is the app's newest or made
+   or owns something of it, a grant whose own Waive is done apart. The
+   choice is made when the Waive begins and again in its removal's last
+   write, so two Waives begun together still take the app with the last
+   of them.
+
+   The switch does not hold the lease, so the two directions are
+   serialized by conditional writes on the app's record. A Waive that
+   will drop a database or login first writes its mark
+   (`waive_dropping`), under the lease and only while the app has
+   never been live and its newest grant is the one read; the mark that
+   takes the whole app (`removing`) is written only while the app has
+   never been live and is otherwise as read. The switch's transaction
+   holds only while neither mark is there. Whichever commits first
+   wins: the deploy fails with a reason to deploy again (`internal`,
+   or `app_removed`), or the Waive keeps what it would have dropped and
+   takes only its own deploy. A deploy's `database` step, which holds
+   the lease, removes a mark a stopped Waive left; a deploy without a
+   database fails that way until the Waive's removal has run again
+   (Lambda's retry, then the hourly sweep).
+
+   The removal's last write is one transaction: the grant's removal
+   done, the Waive's mark removed and, for the last Waive, the app
+   marked `removing`. The teardown worker then removes the app in the
+   same invocation; it never invokes itself (it has no name to do so by
+   and no right to). When it stops first, a second delivery of the
+   Waive's removal or the hourly sweep finds the app `removing` and
+   finishes.
 6. A Waive settles the database, and records its removal done, under
    the lease, after it has revoked the grant and failed the deploy, in a
    write that checks the lease is still its own. A worker of the waived
@@ -121,20 +151,17 @@ the harness under Consequences.
    says. The minute guard and the hourly
    figures take the lease without waiting and try again later when it
    is held.
-8. One set of consumers decides both the password and a Waive's drop:
-   the published versions that serve or may be put back. They are the
-   live version, the earlier versions a Waive or a wrong-image repair
-   would restore, the version a repair withdrew and has yet to put
-   back, and, for a deploy, the version its own earlier delivery
-   published. A deploy changes the login's password only when none of
-   them holds a `DATABASE_URL`, and otherwise reuses the password read
-   from one; never from the function's unqualified configuration. A
-   Waive keeps the database and login while one of them holds a
-   `DATABASE_URL` or a newer grant that asks for a database is not
-   waived. A version whose environment Lambda could not read
-   (`Environment.Error`) is not one without a `DATABASE_URL`: the
-   deploy fails `database_failed` before it changes the login, and the
-   Waive stays running.
+8. The login's password follows the published versions that serve or
+   may be put back. They are the live version, the earlier versions a
+   Waive or a wrong-image repair would restore, the version a repair
+   withdrew and has yet to put back, and, for a deploy, the version its
+   own earlier delivery published. A deploy changes the login's
+   password only when none of them holds a `DATABASE_URL`, and
+   otherwise reuses the password read from one; never from the
+   function's unqualified configuration. A version whose environment
+   Lambda could not read (`Environment.Error`) is not one without a
+   `DATABASE_URL`: the deploy fails `database_failed` before it changes
+   the login. A Waive's drop does not read them (item 5).
 9. The first deployment of the hosting service is this release or a
    later one, and no deployment is rolled back below it. The hosting
    service has never run on AWS, so there is no earlier release's
@@ -154,6 +181,16 @@ the harness under Consequences.
    rollback changes the revision, which closes admission until the
    running revision has recounted, with no request needed in between.
 
+   Only format 1 exists. What this release does with a record of a
+   newer format is best effort, not a guarantee: the checks above are
+   the ones built, and other paths do not check (a deploy's settlement
+   or a grant's removal written between a bulk read and a change of
+   format, the hourly mend of the edge's entries). Rolling back across
+   a future change of the record format is therefore an operator
+   procedure: before it, the operator stops the scheduled jobs and
+   closes the control and admin APIs, as the infrastructure README's
+   "The first release and rollback" says.
+
 The records and marks this replaces are removed from the code.
 
 ## Alternatives considered
@@ -166,6 +203,10 @@ The records and marks this replaces are removed from the code.
   kept finding.
 - More conditions on the existing records: four rounds showed the
   interleavings outgrow them.
+- Deciding a Waive's drop from who uses the database (the versions that
+  hold a `DATABASE_URL`, the grants whose deploys were live): two more
+  rounds found sequences that erased the evidence. One fact that is
+  never removed, that the app has been live, replaces it.
 
 ## Consequences
 
@@ -191,12 +232,15 @@ The records and marks this replaces are removed from the code.
   connection limit agrees with the size. The scenarios are a deploy
   with a deploy, a Waive (also on a reserved app and once a newer grant
   is issued), its own second delivery, a wrong-image repair, the size
-  cap and a removal of the whole app (a Waive's drop of a database a
-  live deploy used is a violation of its own); a newer deploy with the Waive of
-  the grant that made everything; a Waive with its redelivery; the
-  figures with a database that grows again; and each of a first deploy,
-  a redeploy then waived, a Waive, a removal and the cap stopped
-  anywhere.
+  cap and a removal of the whole app; a newer deploy with the Waive of
+  the grant that made everything; on an app that has never been live,
+  a Waive's drop with a deploy that switches, each paused across the
+  other; a Waive with its redelivery; the figures with a database that
+  grows again; and each of a first deploy, a redeploy then waived, a
+  Waive, a removal and the cap stopped anywhere. After any switch of an
+  app, a Waive that drops its database or login, or a mark that takes
+  the app without its removal having been asked for, is a violation of
+  its own.
 - Not yet proven on Aurora: that the `DO` block, `FOUND` after
   `INSERT … ON CONFLICT DO UPDATE … WHERE`, the fence table in
   `postgres`, `CREATE DATABASE … ALLOW_CONNECTIONS false` without an

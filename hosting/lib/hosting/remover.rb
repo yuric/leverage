@@ -234,7 +234,7 @@ module Hosting
     # version a later deploy's cleanup deleted, previous_retired) keeps
     # answering: nothing goes, and the answer is done.
     def remove_deploy(app, grant)
-      return { scope: "app" } unless app[Store::LIVE_BEFORE] == true || others_use?(app, grant["grant_id"])
+      return { scope: "app" } unless Store.been_live?(app) || others_use?(app, grant["grant_id"])
       deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
       if deploy && deploy["deploy_id"] == app["live_deploy_id"]
         replaced = deploy.values_at("previous_version", "previous_digest", "previous_site_prefix").any?
@@ -381,7 +381,7 @@ module Hosting
     # taken: the removal is then done with the deploy's own.
     def finish(grant_id, app_id, **lease)
       app = @store.app(app_id)
-      take = app["state"] == "reserved" && app[Store::LIVE_BEFORE] != true && !others_use?(app, grant_id)
+      take = app["state"] == "reserved" && !Store.been_live?(app) && !others_use?(app, grant_id)
       if take
         begin
           @store.finish_deploy_removal(grant_id, app_id, **lease, take: app, now: Time3339.format(@deps.now))
@@ -419,7 +419,7 @@ module Hosting
       database.drop_leftovers!(app_id, lease: lease)
       made = Store::MAKERS.keys.select { |resource| app[Store::MAKERS.fetch(resource)] == grant_id }
       return if made.empty?
-      reason = if app[Store::LIVE_BEFORE] == true then "has_been_live"
+      reason = if Store.been_live?(app) then "has_been_live"
                elsif newer_grant_wants_database?(app, grant_id) || !lease.mark_dropping(grant_id, app["latest_grant_id"]) then "in_use"
                end
       if reason

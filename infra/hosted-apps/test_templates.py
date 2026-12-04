@@ -788,16 +788,17 @@ class FailureAlarmsTest(unittest.TestCase):
         "deploy_image_check_failed": "the check is made again by the receipt step, by every later delivery and, "
                                      "while the version was never read, by the hourly sweep; a version found "
                                      "running another image logs deploy_wrong_image, which is alarmed",
-        "waived_database_dropped": "not a failure: a Waive removed the database or the login (resource) its own "
-                                   "grant made, which nothing kept uses (HA-11, remover.rb, settle_database!)",
+        "waived_database_dropped": "not a failure: on an app that has never been live, a Waive removed the "
+                                   "database or the login (resource) its own grant made (HA-11, ADR 0035 item 5, "
+                                   "remover.rb, settle_database!)",
         "database_limit_deferred": "not a failure: the size cap's close or open found the app's database lease "
                                    "held (a deploy or a removal); the guard tries again the next minute and the "
                                    "figures the next hour, and the holder reads the flag under the lease (ADR "
                                    "0035, jobs.rb, limit_under_lease)",
         "waived_database_kept": "not a failure, deliberately not alarmed: under the database lease a Waive kept "
-                                "a database or login its grant made that a version which serves or may be put "
-                                "back, or a newer grant, uses (reason in_use), or that a deploy went live on "
-                                "(reason adopted, HA-12); keeping data is the safe side, the "
+                                "a database or login its grant made, because the app has been live (reason "
+                                "has_been_live, HA-12), or a newer grant asks for a database or a deploy "
+                                "switched first (reason in_use); keeping data is the safe side, the "
                                 "app's removal drops it, and "
                                 "its size is in the hourly figures (ADR 0035, remover.rb, settle_database!)",
         "database_leftovers_dropped": "not a failure: the minute guard dropped, under the app's database lease, a "
@@ -2046,6 +2047,24 @@ class SweepTest(unittest.TestCase):
         roles = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "JobsRole") or [])
         self.assertIn("RoleName: leverage-hosting-jobs", roles)
         self.assertIn(":function:leverage-hosting-teardown'", roles)
+
+    def test_the_teardown_worker_never_invokes_itself(self):
+        """The last Waive of an app that has never been live removes the
+        whole app in the teardown worker's own invocation
+        (hosting/lib/hosting/remover.rb, run_deploy_removal): the worker
+        has no name to invoke itself by and its role no right to, and the
+        code asks for neither."""
+        service = (HERE / "service.yaml").read_text()
+        teardown = "\n".join(resource_block(service, "Teardown"))
+        self.assertIn("FunctionName: leverage-hosting-teardown", teardown)
+        self.assertNotIn("TEARDOWN_FUNCTION_NAME", teardown)
+        roles = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "DeployRole"))
+        self.assertIn("role/leverage-hosting-deploy", teardown)
+        self.assertNotIn(":function:leverage-hosting-teardown", roles)
+        remover = (HERE.parent.parent / "hosting" / "lib" / "hosting" / "remover.rb").read_text()
+        removal = remover[remover.index("    def run_deploy_removal("):remover.index("    # Waits until no site unpacker")]
+        self.assertNotIn("invoke_async", removal)
+        self.assertNotIn("start(", removal.replace("start_deploy_removal(", ""))
 
 
 
