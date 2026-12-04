@@ -236,7 +236,7 @@ rule of a token provider, and every opencode reply file, is `invented`
   The header and main Sign up buttons opened hosted registration on both
   production domains after the
   [homepage publish](https://github.com/yuric/leverage/actions/runs/47362219169).
-  Signup monitoring remains a prerequisite for invitations.
+  Monitoring remains a prerequisite for invitations.
 - **Docker-free Mac runtime** is a separate milestone from beta onboarding.
   The [beta setup brief](beta-setup/PRD.md#verification-and-delivery-order)
   records the owner's decision that developers and CI may use Docker to

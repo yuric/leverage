@@ -60,7 +60,7 @@ the files in the reviewed signup PR byte for byte.
 | 3 and 6 | [Install](https://github.com/yuric/leverage/pull/170#issuecomment-7375190755) and [Copy](https://github.com/yuric/leverage/pull/170#issuecomment-7375191383) at `ab256adb` | [#170](https://github.com/yuric/leverage/actions/runs/47082887234/job/144171345603) | `d0211fc8` |
 
 The [published beta.6](https://github.com/yuric/leverage/releases/tag/v0.1.0-beta.6)
-disk image had SHA-256
+build ID was `4043797e-f0a1-49aa-8996-4e72a3229076`. Its disk image had SHA-256
 `d1d2cfc8ab87bee101a09e680e159bc872ecdba33299789a31b5ea9ec0bcdf46`.
 The signed app, signed helper and instrumented source were exercised in
 separate runs on the M3 Ultra. Provider installers used private home
@@ -79,9 +79,11 @@ independent restore used the bundled API images, with config digests
 
 On December 3 the owner directed use of the existing account for the
 website rehearsal. The account was already verified before publication.
-Its account-page download matched the disk image above. The same
-disposable login opened the Mac app in a separate run. The receipt
-records the designated login and carries no keyed account-UUID match.
+Its account-page download matched the disk image above. In a separate run on December 3 on the M3 Ultra, the same disposable
+login signed into the signed beta.6 app identified above. The release
+operator keeps both observations in the build’s
+`homepage-account-journey.json` receipt. It identifies the designated
+login and carries no keyed account-UUID match.
 The hosted account page also offered Request beta access when its
 download flag was off. The homepage's unavailable-download layout ran
 in the local browser suite. Opus reviewed the [final homepage PR](https://github.com/yuric/leverage/pull/168#issuecomment-7400939641).
