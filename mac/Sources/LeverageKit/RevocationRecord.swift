@@ -18,8 +18,11 @@ public enum RevocationState: Equatable, Sendable {
 ///
 /// - A lease's file is named by the SHA-256 of its local token, the name
 ///   builds before this one also look for, and `pending` when the lease
-///   cannot be read. The lease files go when the device API acknowledges
-///   every revocation this Mac knows of, or a new sign-in replaces the lease.
+///   cannot be read. A lease's file goes when the device API acknowledges
+///   that lease's revocation, `pending` when the cleanup that read the
+///   stored lease again acknowledged it and no revocation began meanwhile,
+///   and the rest when a new grant replaces the lease, except the files of
+///   revocations still waiting.
 /// - A hosted session the owner signed out of here has a file
 ///   `session-<SHA-256 of its bearer>`, or `session-unknown` when the bearer
 ///   could not be read, so that a bearer the Keychain failed to forget is
@@ -41,7 +44,19 @@ final class RevocationRecord: @unchecked Sendable {
     }
 
     static func leaseName(_ localToken: String) -> String { SHA256Hasher.hex(Data(localToken.utf8)) }
-    static func sessionName(_ bearer: String) -> String { sessionPrefix + SHA256Hasher.hex(Data(bearer.utf8)) }
+    static func sessionName(_ bearer: String) -> String { sessionName(digest: SHA256Hasher.hex(Data(bearer.utf8))) }
+    /// The file of a hosted session named by its SHA-256, as a lease names it.
+    static func sessionName(digest: String) -> String { sessionPrefix + digest }
+
+    /// Whether `name` is one of the record's files: `pending`, a lease's
+    /// SHA-256, `session-unknown` or `session-` with a SHA-256. Any other
+    /// file in the folder, such as one the Finder leaves, is not part of
+    /// the record: it neither keeps a revocation pending nor is removed.
+    static func isDefined(_ name: String) -> Bool {
+        if name == pendingName || name == unknownSessionName { return true }
+        let digest = name.hasPrefix(sessionPrefix) ? name.dropFirst(sessionPrefix.count) : Substring(name)
+        return digest.utf8.count == 64 && digest.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
 
     /// Writes the file `name`; answers whether it is there.
     func write(_ name: String) -> Bool {
@@ -64,12 +79,12 @@ final class RevocationRecord: @unchecked Sendable {
         }
     }
 
-    /// The names of the files there; nil when the folder cannot be read for
-    /// any reason but its absence.
+    /// The names of the record's files there (`isDefined`); nil when the
+    /// folder cannot be read for any reason but its absence.
     func names() -> Set<String>? {
         guard let folder else { return lock.withLock { memory } }
         do {
-            return Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+            return Set(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter(Self.isDefined))
         } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
             return []
         } catch {

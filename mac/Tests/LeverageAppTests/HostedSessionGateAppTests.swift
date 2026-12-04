@@ -57,6 +57,11 @@ final class HostedSessionGateAppTests {
     }
 
     private let local = LocalAPI()
+    private let billing = "billing.hosted-session-gate.test"
+
+    private func billingPosts() -> Int {
+        StubURLProtocol.requests(host: billing).filter { $0.method == "POST" }.count
+    }
     private let users = Locked<[String: UUID]>([:])
     private let accountUnreachable = Locked(false)
 
@@ -85,6 +90,17 @@ final class HostedSessionGateAppTests {
             client: HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!),
             sessions: accountStore, leases: localStore, revocationMarkers: markers)
         let runtime = FakeAppRuntime(hostedAccount: account)
+        // The real subscription service client, over a stand-in account host.
+        let billing = billing
+        runtime.realSubscriptionService = HostedSubscriptionClient(
+            sessions: accountStore,
+            session: StubURLProtocol.session(host: billing, scope: scope) { request, _ in
+                let json = request.httpMethod == "POST"
+                    ? #"{"subscription":{"status":"cancelled","plan":"plus","ends_on":"2027-02-15T00:00:00Z"}}"#
+                    : #"{"subscription":{"status":"active","plan":"plus","renews_on":"2027-02-15T00:00:00Z"}}"#
+                return .init(status: 200, json: json, headers: ["Content-Type": "application/json"])
+            },
+            origin: URL(string: "https://\(billing)")!)
         let model = AppModel(runtime: runtime, makeOwnerAPI: { url, token in
             OwnerClient(baseURL: url, sessionToken: token, session: localSession)
         })
@@ -162,6 +178,65 @@ final class HostedSessionGateAppTests {
         await again.signOut()
         #expect(again.phase == .signIn)
         #expect(again.signIn?.failure == nil)
+    }
+
+    // Finding 2 on #301: the device API acknowledged the lease, but the
+    // hosted session survives: the Keychain kept it, its file cannot be
+    // written, and the account service could not revoke it.
+    @Test("a hosted session that survives Sign out is said on the Sign in screen, though the device API acknowledged the lease")
+    func survivingHostedSessionIsShown() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        let (model, _) = try await signedIn(markers: markers.url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: markers.url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path) }
+        accountStore.clearFailure.value = CocoaError(.fileWriteUnknown)
+        defer { accountStore.clearFailure.value = nil }
+        accountUnreachable.value = true
+        await model.signOut()
+        #expect(local.signOuts() == [ShellFixtures.madeUpSessionToken], "the device API acknowledged the lease")
+        #expect(accountStore.token.value == bearer, "the Keychain kept the hosted session")
+        #expect(model.phase == .signIn)
+        #expect(model.signIn?.failure == .signOutNotRecorded)
+    }
+
+    // Finding 4 on #301: Confirm takes the session's billing client, with
+    // its bearer, when it starts; its request starts later, off the main
+    // actor, and Sign out can land in between.
+    @Test("a billing call bound before Sign out and started after it sends nothing")
+    func billingBoundBeforeSignOutSendsNothing() async throws {
+        let (model, _) = try await signedIn()
+        let screens = try #require(model.screens)
+        let confirm = screens.subscriptionService.bound()
+        await model.signOut()
+        await #expect(throws: CancellationError.self) { _ = try await confirm.cancelSubscription() }
+        #expect(billingPosts() == 0)
+    }
+
+    @Test("Sign out landing right before Confirm's request starts stops it: the cancel is never sent")
+    func signOutRightBeforeConfirm() async throws {
+        let (model, _) = try await signedIn()
+        let screens = try #require(model.screens)
+        let gate = try #require(screens.gate)
+        let page = screens.subscriptionPage
+        page.askToCancel()
+        let once = Locked(false)
+        let billing = billing
+        gate.beforeStart = { [weak model] request in
+            guard request?.url?.host == billing, request?.httpMethod == "POST",
+                  !once.update({ (seen: inout Bool) -> Bool in defer { seen = true }; return seen }) else { return }
+            // On the request's own thread, before the gate's lock: the
+            // owner signs out and the request waits until Sign out closed it.
+            let closed = DispatchSemaphore(value: 0)
+            Task { @MainActor in
+                await model?.signOut()
+                closed.signal()
+            }
+            closed.wait()
+        }
+        await page.confirmCancel()
+        #expect(once.value, "the request reached its start")
+        #expect(model.phase == .signIn)
+        #expect(billingPosts() == 0)
     }
 
     // Finding 1 on #296, in the app: the local API is healthy and would

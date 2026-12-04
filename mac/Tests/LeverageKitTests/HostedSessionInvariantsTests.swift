@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import LeverageTestSupport
 import Testing
 
@@ -109,28 +112,71 @@ final class HostedSessionInvariantsTests {
         #expect(restored.offline && restored.lease.accountID == accountB)
     }
 
-    @Test("a lease an earlier build stored, with no hosted session named, reopens offline only after one online validation binds it")
-    func earlierLeaseBindsOnce() async throws {
-        try storeLease(of: accountB, boundTo: nil)
+    /// A lease as v0.1.0-beta.6 wrote it to the Keychain: JSONEncoder's
+    /// defaults (dates as seconds since 2001), its budget, and no
+    /// `hostedSession`, which that build did not have.
+    private func storeEarlierBuildLease(of account: UUID, spent: TimeInterval = 86_400) {
+        let validated = start.addingTimeInterval(-spent).timeIntervalSinceReferenceDate
+        let seen = start.timeIntervalSinceReferenceDate
+        localStore.token.value = #"{"accountID":"\#(account.uuidString)","localToken":"\#(localToken)","#
+            + #""validatedAt":\#(validated),"expiresAt":\#(validated + 604_800),"lastSeen":\#(seen),"#
+            + #""clock":{"boot":"\#(UUID().uuidString)","wall":\#(seen),"uptime":0},"remaining":\#(604_800 - spent)}"#
+    }
+
+    // Finding 6 on #301: FR-053 keeps an earlier build's lease with its
+    // remaining wall expiry. Every earlier build revoked and cleared the
+    // stored lease before a sign-in stored a hosted session, so the lease
+    // it left was granted to the hosted session stored with it.
+    @Test("a lease an earlier build stored is bound to the hosted session stored with it at the first launch, and reopens offline with its remaining time")
+    func earlierLeaseBoundAtFirstLaunch() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        storeEarlierBuildLease(of: accountB)
         try accountStore.save(bearerB)
         service.unreachable.value = true
-        await #expect(throws: HostedSessionError.onlineRequired) {
-            _ = try await access().restore(at: url, revoking: { _ in })
-        }
-        #expect(try storedLease()?.hostedSession == nil)
-
-        // Online, the account service says the session is B's: the lease is
-        // bound, and renewed.
-        service.unreachable.value = false
-        service.users.value = [bearerB: accountB]
-        let online = try #require(try await access().restore(at: url, revoking: { _ in }))
-        #expect(!online.offline)
-        #expect(exchanges.value == [localToken], "the stored lease was renewed")
+        let restored = try #require(try await access(markers: markers.url).restore(at: url, revoking: { _ in }))
+        #expect(restored.offline && restored.lease.accountID == accountB)
+        #expect(abs(restored.lease.offlineDeadline.timeIntervalSince(start) - (604_800 - 86_400)) < 0.001,
+                "the remaining time the earlier build kept")
         #expect(try storedLease()?.hostedSession == HostedWorkspaceLease.digest(bearerB))
+        #expect(exchanges.value.isEmpty)
 
+        // Bound now: a hosted session of another account no longer opens it.
+        try accountStore.save(bearerA)
+        await #expect(throws: HostedSessionError.onlineRequired) {
+            _ = try await access(markers: markers.url).restore(at: url, revoking: { _ in })
+        }
+    }
+
+    @Test("an earlier build's lease is not bound while the record holds a revocation or cannot be read", arguments: [false, true])
+    func earlierLeaseNotBoundUnderARevocation(unreadable: Bool) async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        storeEarlierBuildLease(of: accountB)
+        try accountStore.save(bearerB)
         service.unreachable.value = true
-        let offline = try #require(try await access().restore(at: url, revoking: { _ in }))
-        #expect(offline.offline && offline.lease.accountID == accountB)
+        try Data().write(to: markers.url.appendingPathComponent(RevocationRecord.sessionName(bearerA)))
+        if unreadable { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: markers.url.path) }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path) }
+        if !unreadable { try Data().write(to: markers.url.appendingPathComponent(RevocationRecord.pendingName)) }
+        _ = try? await access(markers: markers.url).restore(at: url, revoking: { _ in throw URLError(.cannotConnectToHost) })
+        #expect(try storedLease()?.hostedSession == nil, "left unbound")
+        #expect(exchanges.value.isEmpty)
+    }
+
+    // Finding 7 on #301.
+    @Test("a file the record does not define, such as the Finder's, is no revocation: the lease reopens offline and nothing is revoked")
+    func undefinedFileIsNotARevocation() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.unreachable.value = true
+        try Data("finder".utf8).write(to: markers.url.appendingPathComponent(".DS_Store"))
+        var revoked: [String] = []
+        let mac = access(markers: markers.url)
+        #expect(mac.revocation(for: bearerA) == .absent)
+        let restored = try #require(try await mac.restore(at: url, revoking: { revoked.append($0) }))
+        #expect(restored.offline)
+        #expect(revoked.isEmpty, "the device session was not signed out")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path) == [".DS_Store"])
     }
 
     // MARK: invariant B: one record of revocations
@@ -196,6 +242,76 @@ final class HostedSessionInvariantsTests {
         #expect(throws: HostedSessionError.onlineRequired) { _ = try mac.checkpoint(restored.lease) }
     }
 
+    private func offlineAccess(wall: Locked<Date>, markers: URL) -> HostedAccountAccess {
+        HostedAccountAccess(
+            client: HostedSessionClient(
+                session: StubURLProtocol.session(host: host, answers: [.failure(.timedOut)]),
+                accountEndpoint: URL(string: "https://\(host)/session")!),
+            sessions: accountStore, leases: localStore, now: { wall.value }, elapsed: { 0 },
+            revocationMarkers: markers)
+    }
+
+    // Finding 3 on #301: the app's lease watcher calls `checkpoint`; a
+    // forward clock step spends the allowance there, and the Keychain write
+    // of the expiry fails. The owner corrects the clock and restarts.
+    @Test("an expiry the lease watcher sees is recorded before its Keychain write, so a restart with the clock corrected reopens nothing")
+    func expiryRecordedBeforeTheKeychain() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        let wall = Locked(start)
+        let mac = offlineAccess(wall: wall, markers: markers.url)
+        let restored = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        #expect(restored.offline)
+
+        wall.value = start.addingTimeInterval(604_800)
+        localStore.saveFailure.value = CocoaError(.fileWriteUnknown)
+        #expect(throws: CocoaError.self) { _ = try mac.checkpoint(restored.lease) }
+        localStore.saveFailure.value = nil
+        #expect(try storedLease()?.pendingRevocation != true, "the Keychain kept no mark")
+
+        wall.value = start.addingTimeInterval(60)
+        var revoked: [String] = []
+        let next = offlineAccess(wall: wall, markers: markers.url)
+        let reopened = try? await next.restore(at: url, revoking: { revoked.append($0) })
+        #expect(reopened == nil, "the corrected clock does not give the allowance back")
+        #expect(revoked == [localToken], "the expired lease is revoked")
+    }
+
+    // Finding 5 on #301: a cleanup waits on the device API; meanwhile
+    // another cleanup finishes, a new lease is granted, and that lease's
+    // revocation begins with only the record able to hold it.
+    @Test("a cleanup that ends after a newer lease's revocation began removes only the files it acknowledged")
+    func olderCleanupKeepsNewerRevocation() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA]
+        let mac = access(markers: markers.url)
+        #expect(mac.beginRevocation())
+        let (release, finish) = AsyncStream<Void>.makeStream()
+        let waiting = Locked(false)
+        let older = Task {
+            try await mac.finishRevocation { _ in
+                waiting.value = true
+                for await _ in release {}
+            }
+        }
+        while !waiting.value { await Task.yield() }
+
+        let renewed = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        #expect(!renewed.offline && renewed.lease.localToken == "made-up-renewed-session")
+        localStore.saveFailure.value = CocoaError(.fileWriteUnknown)
+        #expect(mac.beginRevocation(), "recorded by the record alone")
+        localStore.saveFailure.value = nil
+
+        finish.finish()
+        try await older.value
+        #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path)
+                == [RevocationRecord.leaseName("made-up-renewed-session")])
+        #expect(mac.revocation(for: bearerA) == .present)
+    }
+
     @Test("a hosted session the owner signed out of here is never used again, even when the Keychain kept it")
     func signedOutSessionIsNotReused() async throws {
         let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
@@ -204,7 +320,8 @@ final class HostedSessionInvariantsTests {
         service.users.value = [bearerA: accountA]
         let first = access(markers: markers.url)
         accountStore.failure.value = CocoaError(.fileWriteUnknown)
-        #expect(first.signOut(), "the bearer could not be read, so any hosted session is signed out")
+        #expect(first.signOut() == .init(lease: true, session: true),
+                "the bearer could not be read, so any hosted session is signed out")
         accountStore.failure.value = nil
         // The device API acknowledged the lease; the bearer survived.
         try await first.finishRevocation { _ in }
@@ -225,10 +342,10 @@ final class HostedSessionInvariantsTests {
         let mac = access(markers: markers.url)
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: markers.url.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path) }
-        #expect(mac.signOut() == false)
+        #expect(mac.signOut() == .init(lease: false, session: true), "the Keychain forgot the hosted session")
         #expect(try storedLease()?.pendingRevocation == true, "still marked for builds before the record")
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path)
         try accountStore.save(bearerA)
-        #expect(access(markers: markers.url).signOut() == true)
+        #expect(access(markers: markers.url).signOut() == .init(lease: true, session: true))
     }
 }

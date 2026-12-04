@@ -132,7 +132,7 @@ struct HTTPTransportTests {
         let host = "gate-start-\(UUID()).test"
         let gate = SessionGate()
         let starts = Locked(0)
-        gate.beforeStart = {
+        gate.beforeStart = { _ in
             if starts.update({ count -> Int in
                 count += 1
                 return count

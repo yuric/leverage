@@ -635,6 +635,10 @@ public protocol SubscriptionServiceClient: Sendable {
     /// the failure to read it): every call it makes is of that session, also
     /// one sent after another sign-in.
     func bound() -> any SubscriptionServiceClient
+    /// This client with every request it starts bound to `gate`, one
+    /// signed-in session's (`SessionGate`): once the gate is closed, none
+    /// starts, whichever bearer it holds.
+    func sending(while gate: SessionGate) -> any SubscriptionServiceClient
 }
 
 extension SubscriptionServiceClient {
@@ -652,6 +656,9 @@ extension SubscriptionServiceClient {
 
     /// A client with no session of its own is bound already.
     public func bound() -> any SubscriptionServiceClient { self }
+
+    /// A client that sends nothing of a session's has nothing to gate.
+    public func sending(while gate: SessionGate) -> any SubscriptionServiceClient { self }
 }
 
 /// The client of a build with no hosted session, so no subscription

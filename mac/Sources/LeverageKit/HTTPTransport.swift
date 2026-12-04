@@ -261,65 +261,16 @@ public struct HTTPTransport: Sendable {
     }
 
     /// Sends one attempt. With a gate, the attempt starts only while it is
-    /// open, checked in the same step that starts it (`RunningTask.start`).
+    /// open, checked in the same step that starts it (`GatedSend`).
     private func send(_ request: URLRequest) async throws -> (Int, Data) {
-        let running = RunningTask()
-        let gate = gate
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let task = session.dataTask(with: request) { data, response, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else if let http = response as? HTTPURLResponse {
-                        continuation.resume(returning: (http.statusCode, data ?? Data()))
-                    } else {
-                        continuation.resume(throwing: LeverageClientError.notHTTP)
-                    }
-                }
-                guard running.start(task, while: gate) else {
-                    // Never started, so its handler never runs.
-                    continuation.resume(throwing: SendNotAllowed())
-                    return
-                }
-            }
-        } onCancel: {
-            running.cancel()
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await GatedSend.data(for: request, on: session, while: gate)
+        } catch is GatedSend.Refused {
+            throw SendNotAllowed()
         }
-    }
-}
-
-/// The data task of one send, so that cancelling the awaiting task cancels
-/// it, also when the cancel comes before the task started.
-private final class RunningTask: @unchecked Sendable {
-    private let lock = NSLock()
-    private var task: URLSessionDataTask?
-    private var cancelled = false
-
-    /// Starts `task`, under `gate`'s lock when there is one, so that the
-    /// gate cannot close between its check and the start. A task the gate
-    /// refuses is never started nor kept, so a cancel never touches it.
-    func start(_ task: URLSessionDataTask, while gate: SessionGate?) -> Bool {
-        gate?.beforeStart?()
-        let begin = {
-            let cancelNow = self.lock.withLock { () -> Bool in
-                self.task = task
-                return self.cancelled
-            }
-            task.resume()
-            if cancelNow { task.cancel() }
-        }
-        guard let gate else {
-            begin()
-            return true
-        }
-        return gate.whileOpen(begin)
-    }
-
-    func cancel() {
-        let task = lock.withLock { () -> URLSessionDataTask? in
-            cancelled = true
-            return self.task
-        }
-        task?.cancel()
+        guard let http = response as? HTTPURLResponse else { throw LeverageClientError.notHTTP }
+        return (http.statusCode, data)
     }
 }

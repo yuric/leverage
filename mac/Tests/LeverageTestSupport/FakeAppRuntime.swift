@@ -137,6 +137,8 @@ public final class FakeSessionStore: SessionStoring, @unchecked Sendable {
     public let failLoads = Locked(0)
     /// When set, `save` alone throws it, as a Keychain whose writes fail.
     public let saveFailure = Locked<(any Error)?>(nil)
+    /// When set, `clear` alone throws it, as a Keychain that keeps the item.
+    public let clearFailure = Locked<(any Error)?>(nil)
 
     public init() {}
 
@@ -157,7 +159,7 @@ public final class FakeSessionStore: SessionStoring, @unchecked Sendable {
     }
 
     public func clear() throws {
-        if let error = failure.value { throw error }
+        if let error = failure.value ?? clearFailure.value { throw error }
         token.value = nil
     }
 }

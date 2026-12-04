@@ -167,7 +167,12 @@ struct HostedOfflineTests {
 
     @Test("an old lease starts with its remaining wall time capped at seven days", arguments: [false, true])
     func legacyBudget(wallMovedBack: Bool) async throws {
-        try writeLease(lastSeen: start.addingTimeInterval(2 * 3600))
+        // The bytes a build before the budget wrote: no clock, no
+        // remaining time, and no hosted session named (FR-053).
+        let reference = start.timeIntervalSinceReferenceDate
+        localStore.token.value = #"{"accountID":"\#(subject.uuidString)","localToken":"\#(token)","#
+            + #""validatedAt":\#(reference),"expiresAt":\#(reference + 604_800),"lastSeen":\#(reference + 7200)}"#
+        try accountStore.save("made-up-account-session")
         let wall = Locked(start.addingTimeInterval(wallMovedBack ? -3600 : 3600))
         let service = access("offline-\(UUID()).test", now: wall, elapsed: Locked(0))
         let restored = try #require(try await service.restore(at: url, revoking: { _ in }))

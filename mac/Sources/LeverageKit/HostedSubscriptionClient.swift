@@ -8,29 +8,39 @@ import FoundationNetworking
 /// store. The bearer is read for each call, so signing out, which clears it,
 /// ends every billing call too; `bound()` reads it once, when an action
 /// starts, so the action's calls carry that session's bearer and never a
-/// later sign-in's. Only the account host receives it: requests
+/// later sign-in's. The app binds the client of a signed-in session to that
+/// session's gate (`sending(while:)`): a request starts only while the gate
+/// is open, so none starts after Sign out, even with a bearer read before
+/// it. Only the account host receives it: requests
 /// follow no redirect. Stripe's page URLs it answers with, receipts'
 /// included, are returned to the caller and never logged.
 public struct HostedSubscriptionClient: SubscriptionServiceClient {
     private let sessions: any SessionStoring
     private let session: URLSession
     private let origin: URL
+    private let gate: SessionGate?
 
     /// `sessions` is the hosted session's store, the one `HostedAccountAccess` keeps.
     public init(sessions: any SessionStoring) {
         self.init(sessions: sessions, session: HTTPTransport.uncachedSession, origin: HostedSessionClient.origin)
     }
 
-    init(sessions: any SessionStoring, session: URLSession, origin: URL) {
+    init(sessions: any SessionStoring, session: URLSession, origin: URL, gate: SessionGate? = nil) {
         self.sessions = sessions
         self.session = session
         self.origin = origin
+        self.gate = gate
     }
 
     /// This client with the bearer read now, or the read's failure, in place
     /// of the Keychain: every call it makes is of the session it was bound in.
     public func bound() -> any SubscriptionServiceClient {
-        HostedSubscriptionClient(sessions: BoundSession(Result { try sessions.load() }), session: session, origin: origin)
+        HostedSubscriptionClient(
+            sessions: BoundSession(Result { try sessions.load() }), session: session, origin: origin, gate: gate)
+    }
+
+    public func sending(while gate: SessionGate) -> any SubscriptionServiceClient {
+        HostedSubscriptionClient(sessions: sessions, session: session, origin: origin, gate: gate)
     }
 
     public func subscription() async throws -> SubscriptionSnapshot {
@@ -283,7 +293,11 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request, delegate: NoAccountRedirects.shared)
+            (data, response) = try await GatedSend.data(
+                for: request, on: session, delegate: NoAccountRedirects.shared, while: gate)
+        } catch is GatedSend.Refused {
+            // The session it was sent for is over: as if cancelled.
+            throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch is URLError {
