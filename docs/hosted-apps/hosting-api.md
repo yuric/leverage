@@ -408,10 +408,14 @@ reports to the server at least every 30 seconds.
   fails the deploy `function_failed` with the message "another deploy
   changed the function before its version was published", with no
   version made. The version's resolved image is then read back on every
-  run of the step, before anything calls it: a digest other than the
-  deploy's fails it `function_failed`, "the published version runs
-  another image". Either way nothing switches and no receipt is signed,
-  so a receipt never names an image the app does not run. The binding
+  run of the step, before anything calls it, and again at `receipt`
+  before signing, also for a deploy tried again after its switch: a
+  digest other than the deploy's fails it `function_failed`, "the
+  published version runs another image", and no receipt is signed. At
+  the function step nothing has switched yet; at `receipt` the app stays
+  live on that version without a receipt, as for any receipt that could
+  not be stored, and a Waive puts the earlier version back. So a receipt
+  never names an image the app does not run. The binding
   is tested against stubbed and in-memory Lambda, not on AWS.
 
 - `receipt` is null until `state` is `succeeded`, and then
