@@ -127,10 +127,17 @@ enum LiveAppFixtures {
         page(liveApp(.build), action: action(.awaitingBuild), events: [event(.actionBuildRequested, seq: 5, at: 0)])
     }
 
+    /// The deploy's open approval item, at revision 2.
+    static let approvalItem: InboxItem = {
+        var approval = LiveAppFixtures.item(.approval, cause: nil, choices: [.approve, .stop])
+        approval.revision = 2
+        return approval
+    }()
+
     static var waitingForApproval: TaskPage {
         page(
             liveApp(.waitingForApproval), action: action(.requested), holds: [hold(.ownerApproval)],
-            items: [item(.approval, cause: nil, choices: [.approve, .stop])],
+            items: [approvalItem],
             events: [
                 event(.actionBuildRequested, seq: 5),
                 event(.actionImageRecorded, seq: 6, at: 40, payload: [

@@ -361,6 +361,7 @@ struct LiveAppCardTests {
         }
         owner.script {
             $0.approveAction = ok
+            $0.submitSolution = { _, key in TaskScreenFixtures.plain(.approveAction, key: key) }
             $0.waiveAction = ok
             $0.stopAction = ok
             $0.retrySnapshot = ok
@@ -390,7 +391,10 @@ struct LiveAppCardTests {
             (Fixtures.buildUnavailable(.dockerNotRunning), .tryAgain, .retryBuild, action, nil),
             (Fixtures.deployFailed(.pushFailed), .tryAgain, .retryDeploy, action, nil),
             (Fixtures.deploying(.upload), .waive, .waiveAction, action, nil),
-            (Fixtures.waitingForApproval, .approveDeploy, .approveAction, action, nil),
+            (Fixtures.waitingForApproval, .approveDeploy, .approveAction, action, .object(["binding": .object([
+                "item_id": .string(Fixtures.approvalItem.id.contractString), "revision": .number(2),
+                "choice": .string("approve"), "shown_values": .object(["image_digest": .string(Fixtures.digest)]),
+            ])])),
             (Fixtures.waitingForApproval, .stop, .stopAction, action, nil),
             (Fixtures.stopped(.manifestInvalid), .returnForRework, .returnForRework, task,
              .object(["criterion_ids": .array([])])),
@@ -510,11 +514,36 @@ struct LiveAppCardTests {
         #expect(!model.isConfirmingRemove)
     }
 
+    @Test("Approve deploy names the approval item and the digest the card shows, never the action alone (FR-176)")
+    func approveNamesTheShownDigest() async throws {
+        let (model, owner, _, _, _) = await loaded(Fixtures.waitingForApproval)
+        #expect(model.card?.approval == SolutionBinding(
+            itemID: Fixtures.approvalItem.id, revision: 2, choice: .approve,
+            shownValues: ["image_digest": .string(Fixtures.digest)]))
+        await model.perform(.approveDeploy)
+        let call = try #require(owner.calls.last)
+        #expect(call.operation == .approveAction)
+        #expect(call.body == .object(["binding": .object([
+            "item_id": .string(Fixtures.approvalItem.id.contractString), "revision": .number(2),
+            "choice": .string("approve"), "shown_values": .object(["image_digest": .string(Fixtures.digest)]),
+        ])]))
+
+        // A read with no open approval item to name sends nothing and says why.
+        let unboundPage = Fixtures.page(
+            Fixtures.liveApp(.waitingForApproval), action: Fixtures.action(.requested),
+            holds: [Fixtures.hold(.ownerApproval)], events: Fixtures.waitingForApproval.events)
+        let (unbound, unboundOwner, _, _, _) = await loaded(unboundPage)
+        #expect(unbound.card?.approval == nil)
+        await unbound.perform(.approveDeploy)
+        #expect(unboundOwner.calls.isEmpty)
+        #expect(unbound.failure != nil)
+    }
+
     @Test("a refused command says why on the card and keeps the card as it was")
     func refused() async {
         let (model, owner, _, _, _) = await loaded(Fixtures.waitingForApproval)
         owner.script {
-            $0.approveAction = { _, _ in throw TransportError(code: .notFound, message: "made up") }
+            $0.submitSolution = { _, _ in throw TransportError(code: .notFound, message: "made up") }
         }
         await model.perform(.approveDeploy)
         #expect(model.failure == ShellCopy.transport(.notFound))

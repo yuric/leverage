@@ -18,8 +18,14 @@ module Leverage
             [ "approval_not_asked_of_caller" ]
           end
           codes = [ state_refusal(@task.state, guards) ]
-          # FR-176: only the owner approves Deploy a live app.
-          codes << "forbidden" if asked && HostedApps.deploy?(@action) && ctx.request.caller_kind != "owner"
+          # FR-176: only the owner approves Deploy a live app, and only the
+          # image shown: the approval names its open approval item and the
+          # digest (SolutionBinding, which refuses any other), since the
+          # action keeps its id through rework and Edit contract.
+          if asked && HostedApps.deploy?(@action)
+            codes << "forbidden" if ctx.request.caller_kind != "owner"
+            codes << "invalid_state" if ctx.request.caller_kind == "owner" && !ctx.request.params["binding"]
+          end
           codes.compact
         end
 

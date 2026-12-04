@@ -57,6 +57,50 @@ class HostedAppsTest < ActiveSupport::TestCase
 
   def submit = apply("submit", @builder, { "id" => @task.id, "handoff_note" => "Done.", "work_reference" => "~/work/pocket-to-do" })
 
+  # The binding the Live app card and Needs you send with the owner's
+  # approval of the deploy: the open approval item and the digest shown.
+  def approval_binding
+    item = InboxItem.find_by!(workspace_id: @workspace_id, kind: "approval", state: "open")
+    { "item_id" => item.id, "revision" => item.revision, "choice" => "approve", "shown_values" => { "image_digest" => @action.reload.image_digest } }
+  end
+
+  def approve_deploy = apply("approve_action", @owner, { "id" => @action.id, "binding" => approval_binding })
+
+  # From the Backlog after an edit to the owner's approval of a new image.
+  def reach_approval_again(digest)
+    pass_review_again
+    build = request("build_image")
+    image = { "id" => @action.id, "helper_request_id" => build.id, "image_digest" => digest, "snapshot_hash" => HASH }
+    outcome = apply("record_image_digest", @helper, image)
+    assert outcome.completed?, outcome.refusal&.code
+  end
+
+  # From the Backlog after an edit to a passing review of the next round.
+  def pass_review_again
+    actions = Action.where(task_id: @task.id).order(:position).map { |action| { "kind" => action.kind, "description" => action.description } }
+    assert with_hosting_key { apply("complete_contract", @owner, edit_params(actions)) }.completed?
+    assert apply("claim", @builder).completed?
+    briefing = Leverage::Briefing.hash_for(@task.reload, seat: @builder)
+    assert apply("acknowledge_briefing", @builder, { "id" => @task.id, "briefing_hash" => briefing }).completed?
+    Criterion.where(task_id: @task.id, kind: "build", removed_at: nil).pluck(:id).each do |id|
+      evidence = { "kind" => "link", "value" => "https://example.test/work/again" }
+      assert apply("pass_criterion", @builder, { "id" => @task.id, "cid" => id, "evidence" => evidence }).completed?
+    end
+    assert submit.completed?
+    # A waived deploy asks for no snapshot.
+    if (asked = request("snapshot_work"))
+      snapshot = { "id" => @task.id, "helper_request_id" => asked.id, "snapshot_hash" => HASH, "snapshot_path" => "/tmp/t2" }
+      assert apply("record_work_snapshot", @helper, snapshot).completed?
+    end
+    reviewer = Seat.find_by!(workspace_id: @workspace_id, role: "reviewer")
+    assert apply("claim_review", reviewer).completed?
+    review = Review.where(task_id: @task.id).order(:round).last
+    hash = Leverage::Briefing.hash_for(@task.reload, seat: reviewer, review: review)
+    assert apply("acknowledge_review_briefing", reviewer, { "id" => review.id, "briefing_hash" => hash }).completed?
+    verdict = { "id" => review.id, "verdict" => "passed", "failed_criteria" => [], "notes" => "Fine.", "tokens" => 1, "spend" => 0 }
+    assert apply("pass_review", reviewer, verdict).completed?
+  end
+
   # --- the snapshot ---------------------------------------------------------
 
   test "Submit with no helper running holds the task, and Retry snapshot asks again" do
@@ -254,6 +298,35 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal "invalid_state", refused(apply("approve_action", @owner, { "id" => @action.id, "binding" => binding }))
     binding["shown_values"] = approve[:shown_values]
     assert apply("approve_action", @owner, { "id" => @action.id, "binding" => binding }).completed?
+  end
+
+  test "the owner's deploy approval must name the digest shown: one with no binding is refused" do
+    at(:image)
+    assert_equal "invalid_state", refused(apply("approve_action", @owner, { "id" => @action.id }))
+    assert_equal "requested", @action.reload.state
+    assert apply("approve_action", @owner, { "id" => @action.id, "binding" => approval_binding }).completed?
+  end
+
+  test "an approval shown for an earlier image cannot approve the deploy after rework, an edit and a new image" do
+    at(:image)
+    stale = approval_binding
+    criteria = Criterion.where(task_id: @task.id, kind: "build").pluck(:id)
+    assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => criteria }).completed?
+    assert edit_deploy([ { "kind" => "deploy", "description" => "Deploy the to-do list as a live app." } ]).completed?
+    assert_equal @action.id, Action.find_by!(task_id: @task.id, kind: "deploy").id
+    new_digest = "1" * 64
+    reach_approval_again(new_digest)
+    assert_equal [ "requested", new_digest ], @action.reload.values_at(:state, :image_digest)
+
+    # The card shown for the first image sent the action id alone.
+    assert_equal "invalid_state", refused(apply("approve_action", @owner, { "id" => @action.id }))
+    assert_equal "invalid_state", refused(apply("approve_action", @owner, { "id" => @action.id, "binding" => stale }))
+    shown_old = approval_binding.merge("shown_values" => { "image_digest" => DIGEST })
+    assert_equal "invalid_state", refused(apply("approve_action", @owner, { "id" => @action.id, "binding" => shown_old }))
+    assert_equal "requested", @action.reload.state
+    assert apply("approve_action", @owner, { "id" => @action.id, "binding" => approval_binding }).completed?
+    assert_equal "approved", @action.reload.state
+    assert_empty Leverage::Replay.diff(@workspace_id)
   end
 
   # --- the receipt -----------------------------------------------------------
@@ -719,7 +792,7 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
   end
 
-  test "waiving a deploy in review, after rework and a failed snapshot, still asks for the removal of its reserved app" do
+  def waived_in_review
     picked_up_deploy
     criteria = Criterion.where(task_id: @task.id, kind: "build").pluck(:id)
     assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => criteria }).completed?
@@ -741,18 +814,46 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
   end
 
+  test "waiving a deploy in review, after rework and a failed snapshot, still asks for the removal of its reserved app" do
+    waived_in_review
+  end
+
+  # FR-187: the waived deploy keeps its row, its state and its teardown
+  # through an edit of its description or place, so a failed removal
+  # still offers Try again for the action the place is bound to.
+  test "an edit before a waived deploy's removal answers keeps the deploy, and a failed removal still offers Try again" do
+    waived_in_review
+    teardown = request("remove_app")
+    publish = { "kind" => "publish", "description" => "Post the release note." }
+    outcome = edit_deploy([ publish, { "kind" => "deploy", "description" => "Deploy the to-do list as a live app." } ])
+    assert outcome.completed?, outcome.refusal&.code
+    assert_equal [ [ "deploy", @action.id, "waived", 2 ] ],
+      Action.where(task_id: @task.id, kind: "deploy").pluck(:kind, :id, :state, :position)
+    assert_equal "queued", teardown.reload.state
+    assert finish(teardown, "failed").completed?
+    item = change_items.sole
+    assert_equal [ %w[try_again open_task other], @action.id ], [ item.choices, item.facts["action_id"] ]
+    pass_review_again
+    assert_equal [ "finishing", "open" ], [ @task.reload.state, item.reload.state ]
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?, "Try again once the task is in Finishing"
+    assert_equal [ "app", @action.id ], request("remove_app").params.values_at("scope", "action_id")
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
   # The hosting service binds the task's app to the action of its first
   # push grant and refuses any other action binding_mismatch
   # (hosting-api.md, push grants). So the task's Deploy a live app keeps
   # its identity through an edit of its description or its place in the
   # contract: the next grant, and any teardown, name the reserved place's
   # action.
-  def edit_deploy(actions)
+  def edit_params(actions)
     criteria = Criterion.where(task_id: @task.id, removed_at: nil).order(:position).map { |c| { "text" => c.text, "kind" => c.kind } }
-    contract = { "id" => @task.id, "title" => @task.title, "details" => @task.details, "criteria" => criteria,
-                 "actions" => actions, "minimum_strength_rank" => nil, "budget_cap" => nil, "work_reference" => @task.work_reference }
-    with_hosting_key { apply("edit_contract", @owner, contract) }
+    { "id" => @task.id, "title" => @task.title, "details" => @task.details, "criteria" => criteria,
+      "actions" => actions, "minimum_strength_rank" => nil, "budget_cap" => nil, "work_reference" => @task.work_reference }
   end
+
+  def edit_deploy(actions) = with_hosting_key { apply("edit_contract", @owner, edit_params(actions)) }
 
   def returned_with_a_reserved_place
     asked = picked_up_deploy

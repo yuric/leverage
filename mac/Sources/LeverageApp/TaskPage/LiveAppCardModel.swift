@@ -72,7 +72,14 @@ final class LiveAppCardModel {
         case .removeApp:
             isConfirmingRemove = true
         case .approveDeploy:
-            await run("approve-\(action)") { try await self.api.approveAction(actionID: action, key: $0) }
+            // The server approves only the image this card shows (FR-176).
+            guard let binding = card.approval else {
+                failure = ShellCopy.sentence(for: LeverageClientError.refused(
+                    Refusal(code: .invalidState, ruleID: nil, reason: nil)))
+                return
+            }
+            let command = InboxSolutionCommand(.approveAction, id: action, binding: binding)
+            await run("approve-\(action)-\(binding.itemID)") { try await self.api.submitSolution(command, key: $0) }
         case .stop:
             await run("stop-\(action)") { try await self.api.stopAction(actionID: action, key: $0) }
         case .waive:

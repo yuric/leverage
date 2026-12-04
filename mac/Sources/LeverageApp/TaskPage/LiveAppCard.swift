@@ -86,6 +86,10 @@ struct LiveAppCard: Equatable, Sendable {
     /// card adds no rule of its own to either (FR-181).
     let shareOffered: Bool
     let removeOffered: Bool
+    /// What Approve deploy names (FR-176): the open approval item and the
+    /// digest the card shows, so the server refuses it for any other image.
+    /// Nil when the read has no such item or digest.
+    var approval: SolutionBinding? = nil
 
     /// The card for `page`, or nil when the read has no `live_app`. The
     /// server folds the action, its holds' causes, the receipt and the
@@ -100,7 +104,20 @@ struct LiveAppCard: Equatable, Sendable {
         return LiveAppCard(
             taskID: page.task.id, actionID: live.actionID, state: state(of: live, in: page, app: app),
             offersReturnForRework: rework, shared: live.shared,
-            shareOffered: live.shareOffered, removeOffered: live.removeOffered)
+            shareOffered: live.shareOffered, removeOffered: live.removeOffered,
+            approval: live.step == .waitingForApproval ? approval(of: live.actionID, in: page) : nil)
+    }
+
+    /// The binding of the deploy's approval: its open approval item, at the
+    /// revision read, and the digest the card shows.
+    static func approval(of actionID: UUID, in page: TaskPage) -> SolutionBinding? {
+        guard let digest = digest(of: actionID, in: page),
+              let item = page.inboxItems.last(where: {
+                  $0.kind == .approval && $0.state == .open && $0.actionID == actionID
+              }),
+              let revision = item.revision else { return nil }
+        return SolutionBinding(
+            itemID: item.id, revision: revision, choice: .approve, shownValues: ["image_digest": .string(digest)])
     }
 
     private static func state(of live: LiveApp, in page: TaskPage, app: HostedApp?) -> LiveAppState {
