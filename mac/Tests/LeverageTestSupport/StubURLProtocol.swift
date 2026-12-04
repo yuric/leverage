@@ -162,10 +162,16 @@ public final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         let answer = Self.answer(to: request)
         guard let held = answer?.held else { return deliver(answer) }
         // Off the loading thread, so that it answers the next request.
-        DispatchQueue.global().async { [self] in
+        // FoundationNetworking's URLProtocol is not Sendable to the compiler.
+        let loading = Loading(stub: self)
+        DispatchQueue.global().async {
             _ = held.wait(timeout: .now() + 30)
-            deliver(answer)
+            loading.stub.deliver(answer)
         }
+    }
+
+    private struct Loading: @unchecked Sendable {
+        let stub: StubURLProtocol
     }
 
     private func deliver(_ answer: Answer?) {
