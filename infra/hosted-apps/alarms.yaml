@@ -337,7 +337,7 @@ Resources:
       MetricTransformations:
         - {MetricNamespace: Leverage/Hosting, MetricName: WebPlacesReconcileFailures, MetricValue: '1', Unit: Count}
   # A deploy that had switched was found to serve a version running
-  # another image: the earlier version was put back, the route withdrawn,
+  # another image, or one Lambda no longer has: the earlier version was put back, the route withdrawn,
   # or the repair left pending, and the deploy failed function_failed. A
   # pending repair is tried again by a teardown worker the hourly sweep
   # starts, which logs the line again there; both count into one metric.
@@ -535,7 +535,7 @@ Resources:
     DependsOn: [DeployWrongImageMetric, TeardownWrongImageMetric]
     Properties:
       AlarmName: leverage-hosting-deploy-wrong-image
-      AlarmDescription: A switched deploy was found serving a version that runs another image; deploy_wrong_image names the deploy and whether the earlier version was put back, the route withdrawn, or the repair is still pending.
+      AlarmDescription: A switched deploy was found serving a version that runs another image or is gone, or a version to put back runs another image; deploy_wrong_image names the deploy and whether the earlier version was put back, the route withdrawn, or the repair is still pending.
       Namespace: Leverage/Hosting
       MetricName: DeployWrongImage
       Statistic: Sum
