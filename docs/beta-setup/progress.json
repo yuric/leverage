@@ -1,16 +1,38 @@
 {
-  "updated": "2026-12-03T01:17-07:00",
+  "updated": "2026-12-04T08:14-07:00",
   "verified": [
+    "2",
     "2.1",
-    "2.2"
+    "2.2",
+    "2.3",
+    "3",
+    "3.1",
+    "3.2",
+    "3.3",
+    "4",
+    "4.1",
+    "4.2",
+    "4.3",
+    "5",
+    "5.1",
+    "5.2",
+    "5.3",
+    "6",
+    "6.1",
+    "6.2",
+    "6.3",
+    "7.1",
+    "7.2",
+    "7.3",
+    "7"
   ],
   "status": {
-    "1": "Runtime research approved by Fable at 10fb3709 (PR #171). The separate developer prototype c9faac36 (PR #177) ran all four services, preserved the same task through both restarts and exported a verified backup. Signed launch, migration, restore and a scoped live deployment remain open.",
-    "2": "Merged in b64af277 (PR #167) after CI and Fable approval. A real verification email, native sign-in and workspace access passed in separate rehearsals on the physical Apple Silicon test Mac. The end-to-end signed application check remains open.",
-    "3": "Four real installers passed on the physical test Mac. PR #170 at 423c21f7 also fixes switching providers mid-retry and checks for a successful manual installation before running another installer. All 5,797 Rails tests passed. The revised head is in Fable review.",
-    "4": "PR #169 at 86003da3 makes explicit Retry available in the setup assistant after it resumes a stalled login. The regression passed. Fable is reviewing this head.",
-    "5": "PR #169 at 86003da3 covers renaming, removal, delayed cleanup and protection of a verified sibling. The populated beta upgrade and helper cleanup tests passed. Fable is reviewing this head. The real-provider rehearsal remains open.",
-    "6": "PR #170 at 423c21f7 uses the same string for display and Copy. The four commands match their vendor documentation. Tests cover clipboard bytes, shell arguments and reopening Add. Signed GUI keyboard and VoiceOver checks remain open.",
-    "7": "The release owner confirmed the support mailbox passed its receipt-and-reply test. The hosted signup, delivery to a real inbox and both live legal pages were verified. PR #168 awaits the final review and CI before website and account-service publication."
+    "1": "The private workspace (#254), builder (#259) and reopen (#281) passed review and CI and merged. On this Mac the signed app reopened the same task and history at event 16 without adding a write. Both sessions were revoked and PostgreSQL shut down cleanly twice. Each of two images passed 27 approval and registry checks and replay. The public test fix (#314) also merged. Beta.6 uses Docker. Customer packaging, migration and rollback from the installed beta, a production-scoped image push and qualification on a supported Mac without Docker remain open.",
+    "2": "Native signup shipped in beta.6 after PR #167 passed Fable review and CI. On this Mac a fresh registration received real verification mail within four seconds. Native sign-in was refused before confirmation and then opened the bound workspace. A task saved to Backlog survived Quit and reopen. All 19 events passed replay and audit. Opus 5.5 approved the complete rehearsal at maximum effort. The five native signup source files match the reviewed PR exactly. A script submitted the real verification form with its password and session cookie. The fixture signed out and its local workspace was removed. Release update: Beta.6 is deployed on both public sites. At 14:18 Phoenix the owner\u2019s running beta.4 showed Update App, targeting v0.1.0-beta.6. The published installer and feed matched the signed release.",
+    "3": "The actual Install button in signed beta.6 showed Installing Codex\u2026, installed Codex 0.173.0 in a disposable home and continued the same Add to Waiting for you to sign in. One install request finished, one Add remained open and all 15 events passed replay and audit. The signed helper also installed Claude Code 2.1.336, Antigravity 1.5.23 and OpenCode 2.4.4. Grok showed manual guidance. Provider browser authentication was outside this rehearsal.",
+    "4": "Beta.3 hid the reserved name after a cancelled Add or lost response. All five interruptions recovered the same name on beta.6 in the native model with real HTTP and PostgreSQL. A literal quit and reopen of the signed app on this Mac restored the same row as Setup interrupted, with Retry, Edit name and Remove. Fable accepted the five-case recovery matrix and signed relaunch. The final provider-authentication result in the matrix used a stand-in.",
+    "5": "Shipped in beta.6. The signed app reopened an interrupted login, edited its name, retried it and preserved it when Remove was cancelled. A populated beta.3 database upgraded to beta.6 preserved a verified sibling and exercised actual removal, reuse of the old name, both login shapes and rejection of late helper reports. All 24 upgrade events passed replay and audit. The exact published beta.4 and beta.6 API images also preserved a verified sibling, pending Add and two tasks across upgrade and independent restore. All 22 events passed replay and audit on both copies.",
+    "6": "All three subtasks passed. On this Mac, the native panel copied the exact Codex command to a private AppKit pasteboard. Running it installed Codex 0.173.0. Reopening resumed the original Add once. Fable accepted the paste-and-resume rehearsal. All four clipboard strings matched their commands. Provider authentication used a stand-in.",
+    "7": "Published and verified on ageoflever.com and www.ageoflever.com. Both the header and main Sign up buttons opened the existing hosted registration form by keyboard on desktop and a small screen, for eight passing checks. The existing account downloaded beta.6 and signed into the app. A separate fresh native signup received and confirmed its verification email. Monitoring remains required before invitations."
   }
 }
