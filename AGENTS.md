@@ -47,7 +47,11 @@ Leverage has its contract, Core loop, Handoff, Rule checks and Questions
 and approvals, and Credentials. On the owner's Mac, the owner can sign in, add logins,
 connect agents, take a task from a form to Done, and see how it reached
 Done. A run that meets a provider limit or sign-out continues on the
-next eligible account or waits. An app-run builder can ask a blocking
+next eligible account or waits. Each builder run on a task has a run record,
+and the runner records its transcript as it works; the next run's
+briefing lists earlier runs with links to their transcripts, which the
+task page also shows ([Run transcripts](docs/PRD.md#run-transcripts),
+[ADR 0036](docs/adr/0036-run-transcripts-kept-by-leverage.md)). An app-run builder can ask a blocking
 question when its tool cannot finish a criterion, as described under
 [Clients](docs/PRD.md#clients). The sweep restarts app-run agents that
 stop with an error, and Needs you opens when they stop repeatedly. A hosted
