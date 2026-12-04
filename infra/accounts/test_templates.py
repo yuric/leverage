@@ -19,7 +19,8 @@ SERVICE = HERE / "service.yaml"
 ALARMS = {
     "TargetErrorsAlarm", "EdgeErrorsAlarm", "NoHealthyTargetAlarm",
     "WebTasksAlarm", "WorkerTasksAlarm", "WorkerReportsAlarm",
-    "MailFailuresAlarm", "HostingBacklogAlarm",
+    "MailFailuresAlarm", "HostingBacklogAlarm", "SignupThrottleAlarm",
+    "MailBounceAlarm", "MailComplaintAlarm",
 }
 
 
@@ -149,6 +150,25 @@ class AlarmsTest(unittest.TestCase):
         self.assertIn("FilterPattern: '\"Account mail delivery failed\"'", filters)
         self.assertIn("MetricName: AccountMailFailures", filters)
         self.assertIn("MetricName: WorkerReports", filters)
+
+    def test_signup_throttles_and_account_mail_feedback_reach_the_operator(self):
+        filter_text = joined(self.resources["SignupThrottleMetric"])
+        self.assertIn('"Signup throttled"', filter_text)
+        controller = (HERE.parent.parent / "accounts/app/controllers/registrations_controller.rb").read_text()
+        self.assertIn('Rails.logger.warn("Signup throttled")', controller)
+        self.assertIn("MetricName: SignupThrottles", joined(self.alarms["SignupThrottleAlarm"]))
+        destination = joined(self.resources["MailFeedbackDestination"])
+        self.assertIn("MatchingEventTypes: [bounce, complaint]", destination)
+        self.assertIn("DimensionName: ses:configuration-set", destination)
+        self.assertIn("DefaultDimensionValue: !Ref AccountMailConfiguration", destination)
+        for metric in ("Bounce", "Complaint"):
+            alarm = joined(self.alarms[f"Mail{metric}Alarm"])
+            self.assertIn("Namespace: AWS/SES", alarm)
+            self.assertIn(f"MetricName: {metric}", alarm)
+            self.assertIn("Name: ses:configuration-set, Value: !Ref AccountMailConfiguration", alarm)
+            self.assertIn("Threshold: 1", alarm)
+        self.assertIn("Name: ACCOUNTS_MAIL_CONFIGURATION_SET, Value: !Ref AccountMailConfiguration",
+                      joined(self.resources["WorkerTask"]))
 
     def test_the_mail_failure_line_is_what_the_worker_logs(self):
         model = (HERE.parent.parent / "accounts/app/models/account_mail_request.rb").read_text()

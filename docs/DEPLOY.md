@@ -793,19 +793,17 @@ could not be verified.
 Readings are kept with their credential. The sweep deletes finished
 and failed read requests after seven days.
 
-An Add saves the token, or the signed-in settings folder, before the
-server takes the add's result. When the server does not take it (it
-refuses it, or the helper stops or gives up before it is sent), the
-helper removes what that add saved, so nothing stays for a credential
-that Credentials will never list. If the result did reach the server
-although the helper could not tell, the credential is listed without its
-token or sign-in: Verify fails, and Sign in again, or Remove and Add,
-mends it.
+An Add saves the token or signed-in settings folder before the helper
+reports that its checks passed. If the helper stops before sending the
+result, or the server definitively refuses it, the helper removes what
+the Add saved. If a reply is lost, the helper retries with the same key.
+A credential the server activated stays usable even if the helper never
+receives confirmation. At the next start, the helper checks the
+workspace's credential list before taking new requests.
 
-Three cases still leave something behind that Credentials does not list
-and so cannot remove: the helper is killed outright during an Add, the
-app quits between a Remove and its cleanup record, or the database is
-restored from a dump older than a credential, or replaced. What is left
+An interrupted Add, an app that quits between a Remove and its cleanup
+record, or a database replaced or restored from a dump older than a
+credential can leave local state outside that list. What is left
 is a Keychain item (service `leverage API token`, account the credential
 ID) or a folder `<support folder>/accounts/<credential id>/`. A helper
 with the start-up sweep deletes the ones marked with its workspace when it

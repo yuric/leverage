@@ -137,6 +137,32 @@ struct CredentialCleanupTests {
         #expect(rig.folders.existing(for: credential) == nil)
     }
 
+    @Test("a signed-in account remains usable when every Add result reply is lost")
+    func lostLoginAddReplies() async throws {
+        let rig = try HelperRig()
+        var timings = fastTimings
+        timings.pauseAfterError = .zero
+        let runtime = HelperRuntime(api: rig.api, settings: rig.settings, timings: timings, log: quietLog,
+                                    prober: StandInPrompt())
+        let id = UUID()
+        let queue = RequestLoopTests.Queue([.success(add(id))])
+        let sends = Locked(0)
+        rig.api.script {
+            $0.next = { _ in try await queue.next() }
+            $0.reportRequestResult = { _, _, _ in
+                sends.update { $0 += 1 }
+                throw URLError(.networkConnectionLost)
+            }
+        }
+        let loop = Task { await runtime.run() }
+        #expect(await eventually { sends.value == RequestLoop.reportAttempts })
+        await runtime.shutdown()
+        _ = await loop.value
+        let verify = helperRequest(.verify, credential: id, params: .init(provider: .claude, credentialKind: .login))
+        #expect(await runtime.handle(verify)?.outcome == .finished)
+        #expect(Set(rig.calls(.reportRequestResult).compactMap(\.key)).count == 1)
+    }
+
     @Test("Forget before pickup or during sign-in preserves a verified sibling and the replacement",
           arguments: [false, true])
     func forgetDuringLoginWait(beforePickup: Bool) async throws {

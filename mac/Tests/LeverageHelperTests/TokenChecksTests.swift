@@ -177,22 +177,24 @@ struct TokenChecksTests {
         #expect(try vault.read(credentialID: id) == ProviderToken(provider: provider, value: token))
     }
 
-    @Test("a token add whose result is unsent when the helper stops leaves no saved token")
-    func unsentAddIsRolledBack() async throws {
+    @Test("a first token Add survives losing the committed result on shutdown and starting the helper again")
+    func lostAddReplySurvivesRestart() async throws {
         let rig = try HelperRig()
         let stub = StubURLProtocol.session(host: host, answer: .init(status: 200, json: "{}"))
         defer { stub.invalidateAndCancel() }
         let vault = MemoryTokenVault()
         let runtime = HelperRuntime(api: rig.api, settings: rig.settings, timings: fastTimings, log: quietLog,
                                     vault: vault, http: try stubTransport())
-        let id = UUID()
+        let id = UUID(), workspace = UUID()
         let queue = RequestLoopTests.Queue([.success(tokenAdd(id))])
         let sends = Locked(0)
         rig.api.script {
+            $0.listCredentials = { HelperCredentialList(workspaceID: workspace, credentialIDs: []) }
             $0.next = { _ in try await queue.next() }
             $0.reportRequestResult = { _, _, _ in
                 sends.update { $0 += 1 }
-                // The server never answers; the send ends when the helper stops.
+                // Rails committed the Add. Its response never reaches the helper.
+                rig.api.script { $0.listCredentials = { HelperCredentialList(workspaceID: workspace, credentialIDs: [id]) } }
                 try await Task.sleep(for: Patience.scaled(.seconds(60)))
                 throw URLError(.timedOut)
             }
@@ -204,7 +206,24 @@ struct TokenChecksTests {
         #expect(try vault.read(credentialID: id) != nil, "saved while its result is on the way")
         await runtime.shutdown()
         _ = await loop.value
-        #expect(try vault.read(credentialID: id) == nil)
+        let restarted = HelperRuntime(api: rig.api, settings: rig.settings, timings: fastTimings, log: quietLog,
+                                      vault: vault, http: try stubTransport())
+        let verify = helperRequest(.verify, credential: id, params: .init(provider: provider, credentialKind: .apiToken))
+        let verification = RequestLoopTests.Queue([.success(verify)])
+        let verified = Locked<HelperRequestOutcome?>(nil)
+        rig.api.script {
+            $0.next = { _ in try await verification.next() }
+            $0.reportRequestResult = { _, result, key in
+                verified.value = result.outcome
+                return .completed(.object([:]), key: key.value, command: .reportRequestResult)
+            }
+        }
+        let nextLoop = Task { await restarted.run() }
+        #expect(await eventually { verified.value != nil })
+        await restarted.shutdown()
+        _ = await nextLoop.value
+        #expect(verified.value == .finished)
+        #expect(try vault.read(credentialID: id) == ProviderToken(provider: provider, value: token))
     }
 
     /// A vault whose `store` succeeds just as the helper begins to stop.

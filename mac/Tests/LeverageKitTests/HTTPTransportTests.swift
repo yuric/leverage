@@ -207,6 +207,20 @@ struct HTTPTransportTests {
         #expect(requests.first?.body == requests.last?.body)
     }
 
+    @Test("a lost result reply reaches the helper before another HTTP attempt can mask it")
+    func helperReportsConnectionLoss() async throws {
+        let host = "helper-result-loss.test"
+        let client = HelperClient(transport: transport(host, answers: [
+            .failure(.networkConnectionLost),
+            .init(status: 401, json: #"{"error":{"code":"unauthenticated","message":"Ended"}}"#),
+        ]))
+        let result = HelperRequestResult(outcome: .finished, checks: [], toolVersion: nil)
+        await #expect(throws: URLError.self) {
+            _ = try await client.reportRequestResult(requestID: UUID(), result, key: IdempotencyKey())
+        }
+        #expect(StubURLProtocol.requests(host: host).count == 1)
+    }
+
     @Test("an unreadable helper command refusal preserves its HTTP status")
     func malformedHelperRefusal() async throws {
         let host = "helper-malformed-refusal.test"
