@@ -516,3 +516,114 @@ later run were not recorded separately. The host's two allocation samples
 include the dense base. Their difference cannot measure growth from
 installed packages. The 196.51 s run allocated fewer blocks at shutdown
 than at unpack.
+
+## Mac Task board with the managed Linux guest (December 3, 2026)
+
+A Developer ID–signed private build of the Mac app opened its ordinary
+hosted sign-in model against a fresh signed guest. The Mac ReleaseGate
+read a local manifest for the synthetic release UUID. The Mac signed in
+with a designated disposable account, and the unmodified hosted-mode API
+redeemed the workspace grant at the deployed account service over TLS.
+The guest had no network interface or host directory. Its single outbound
+virtio relay connected to the fixed account host and port. The guest API
+verified TLS.
+
+The authenticated board call decoded an empty board with workspace
+sequence 15. The production board model reached its loaded state. This first run used an
+empty board.
+Two early macOS Accessibility reads of the entire app, menus included, found
+Task board, Add task, Needs you and Activity. The app signed out and its
+issued hosted session was then rejected by the account service. The
+private integration used its own support directory, writable guest disk
+and in-memory stores. The development Mac had Docker installed.
+
+A second operator reran the signed app from the staging directory and
+confirmed the board and session revocation. A third run launched the
+application directly from a read-only mount of the Developer ID disk
+image. Its size was 603,341,809 bytes, SHA-256
+`b74b9eaea69e40f1a3c0e0361df8970277ac9e4c5db36e216ccac28fa3675e85`.
+Signatures were checked for the image, app and nested guest. The
+mounted run also returned sequence 15 and the independent Mac observer
+found Task board and Add task before sign-out.
+
+The hardened private debug build came from `52844524`. The signed DMG
+was 603,552,836 bytes, SHA-256
+`69f6f077c5c84a2e1f94b0f210b45f5dba1a648096b24b765983202b4001ab41`.
+A fresh run from its read-only mount on Mac15,14 (M3 Ultra), macOS
+26.5.1 build 25F80, completed after the build cache was removed. The
+observer saw the rendered Sign in form and a secure field. The driver
+submitted the normal sign-in model, created one synthetic Ideas task
+and verified the same ID and title in the authenticated API response
+(sequence 16) and separately in the loaded board model. The observer found Task board and
+Add task in that same process with the secure field gone. The issued
+session was rejected after sign-out and the guest exited with status 0.
+The debug process took 216 seconds through shutdown. From form
+observation to the populated board marker took 27.92 seconds,
+including task creation and the driver's setup and refresh work.
+
+The signed package entry point then masked the unused network wait in
+the private, NIC-free guest. Two preparations of its pinned base yielded
+identical compressed bytes with SHA-256
+`a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2`.
+The fresh private app from packaging source 1794c923 occupied 675,028
+KiB. Its disk image SHA-256 was
+`a7ed09ff9044f081a778d8f36674d028194779d5294539f62919ab7cb9129c24`.
+The same test from a read-only mount took 84 s through clean shutdown.
+The observer saw the secure form and board labels 28 s apart. The
+authenticated API reported the new task at sequence 16. The remote
+session was revoked. A separate
+session on the same Mac verified the disk image hash and repeated the
+entire mounted flow in 107 s, including session revocation and clean
+shutdown. A separate preparation of the mask on that Mac
+measured 89 s through shutdown (94.87 s including observer compilation).
+These are debug-process lifecycles on a development Mac.
+
+This run exercised the hosted account's workspace grant. The private
+app has no hosting client and requested no registry grant.
+A customer build still needs public release authorization, notarization,
+a supported Mac without Docker, restart and installed-workspace upgrade
+coverage, and an approved live-app build and push. The [private
+procedure](../../scripts/runtime-prototype/hosted/README.md) uses a
+compile-time choice and leaves the shipped runtime selection in place.
+
+The next package bound the clean guest and app source, ebadc443, to
+the signed bundle. The new disk image SHA-256 was
+`4caed56703340a4687c424cc231d9811635d98c9c9665e29de8b81f30d0a4e4a`.
+The checker confirmed the read-only mount and recorded the app code
+hash and its own source hashes. Its window-only Accessibility walk
+found only Sign in and a secure field on the form. In the same process
+it found Task board, Add task and the new task title on the board.
+Both walks had zero errors and cutoffs. The authenticated API decoded
+the task at sequence 16. The new session was revoked and the guest shut
+down cleanly in the 93 s run. A second run requested ordinary AppKit
+Quit after the observer found the task. The interrupted run confirmed
+revocation and a clean guest exit. Dirty package source, a mismatched
+signed guest revision and launching without the private driver inputs
+were each refused.
+
+At checker 577d5693, the normal 111 s run and the checked-in
+`--quit-after-board` 120 s run found a non-minimized window and a
+visible AXButton for the task under the Ideas heading. The observed
+role chain was AXWindow, AXGroup, AXScrollArea, AXButton. Both runs
+confirmed revocation of their own hosted session and a clean guest
+exit. In Quit mode the driver reports its interrupted board observation
+as a failure at the preceding row-count checkpoint. The receipt records
+the requested Quit and both cleanup results. These checker and observer
+SHA-256s bind the two observations:
+
+| Checker input | SHA-256 |
+| --- | --- |
+| `check-app.sh` | `5e533c82a5bc7369ce0dfe61a1926435fbe331344a9fbe70b40c6ec8da48dfa3` |
+| `ObserveWindow.swift` | `ed19628a7e7d869b14d10cace023deb82b9ce5a93dbd97da5e484401314fc2c8` |
+| `run-observed-app.py` | `53ad74da0f5f9b4e489eace9b60beb5687d427e9f81f87e55bd8ebcc57a44d32` |
+
+The signed private debug app uses a compiled-in manifest and a one-time
+permit snapshot. The sign-in model uses memory-backed sessions, with no
+subscription or hosting client. The checker launched the executable
+directly. Finder, Gatekeeper, notarization and App Translocation remain
+untested. The guest ran the API and PostgreSQL. Its fixed-destination
+relay closes idle connections after 30 s. Clean shutdown records the
+probe exit status. The checker deletes the single-boot guest disk. The earlier external observers confirmed the form and board
+labels. The API and board model verified the task title at that stage.
+[ADR 0032](../adr/0032-evaluate-an-app-managed-linux-runtime.md) lists
+the complete remaining evaluation and release requirements.
