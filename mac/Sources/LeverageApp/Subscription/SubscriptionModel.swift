@@ -42,6 +42,11 @@ final class SubscriptionModel {
     /// account: a snapshot kept on this Mac, or an answer. Until it has, the
     /// subscription is unknown, and no plan feature is applied (FR-192).
     private(set) var known: Bool
+    /// Whether what is shown is also kept on this Mac: a snapshot read from
+    /// the store, or one the store took. A save that failed leaves it
+    /// false, so the next answer is saved again even when it changes
+    /// nothing, and the next launch knows the subscription.
+    @ObservationIgnored private var persisted: Bool
     /// How many answers of the service this model has taken, so the page
     /// reads the receipts again after each, also one that changed nothing.
     private(set) var answers = 0
@@ -95,6 +100,7 @@ final class SubscriptionModel {
         let kept = account.flatMap { store.kept(account: $0) }
         snapshot = kept ?? .none
         known = kept != nil
+        persisted = kept != nil
     }
 
     /// Whether an answer may still be shown, kept, or open a page: the
@@ -102,11 +108,19 @@ final class SubscriptionModel {
     var isCurrent: Bool { !sessionEnded && sessionIsCurrent() }
 
     /// Keeps `snapshot` for this model's account, and answers what was
-    /// kept: with the notes already kept on the same failed payment. Nothing
-    /// is kept without an account.
-    private func keep(_ snapshot: SubscriptionSnapshot) throws -> SubscriptionSnapshot {
-        guard let account else { return snapshot }
-        return try store.save(snapshot, account: account)
+    /// kept: with the notes already kept on the same failed payment, and
+    /// whether that payment was kept before. Nothing is kept without an
+    /// account. Records whether the store took it.
+    private func keep(_ snapshot: SubscriptionSnapshot) throws -> SubscriptionKept {
+        guard let account else { return SubscriptionKept(snapshot: snapshot, heldPayment: false) }
+        do {
+            let kept = try store.keep(snapshot, account: account)
+            persisted = true
+            return kept
+        } catch {
+            persisted = false
+            throw error
+        }
     }
 
     /// The plan the owner has now, if any.
@@ -168,7 +182,7 @@ final class SubscriptionModel {
         }
         var updated = snapshot
         updated.localNotes.append(InboxNote(id: UUID(), inboxItemID: Self.itemID, text: text, createdAt: clock.now()))
-        snapshot = try keep(updated)
+        snapshot = try keep(updated).snapshot
     }
     var needsYouRows: [NeedsYouRow] { needsYouRow.map { [$0] } ?? [] }
 
@@ -282,16 +296,16 @@ final class SubscriptionModel {
 
     /// Shows a subscription the service answered with, from a read, a plan
     /// change or a cancel, and keeps it on this Mac for its account: the
-    /// first answer always, as it makes the subscription known, and any
-    /// later one that changes it. Keeping it gives back the owner's notes
+    /// first answer always, as it makes the subscription known, any later
+    /// one that changes it, and any answer while what is shown is not kept,
+    /// as after a save that failed. Keeping it gives back the owner's notes
     /// already kept on the same failed payment, also ones this model could
-    /// not read when it was made. A failed payment that was not already
-    /// kept is announced once. An answer that arrives after the session
-    /// ended is dropped.
+    /// not read when it was made. A failed payment is announced once: when
+    /// it is new to this model and the store did not already hold it. An
+    /// answer that arrives after the session ended is dropped.
     func adopt(_ answer: SubscriptionSnapshot) async {
         guard isCurrent else { return }
         answers += 1
-        let wasKnown = known
         known = true
         let previousSnapshot = snapshot
         let previous = previousSnapshot.state
@@ -301,17 +315,18 @@ final class SubscriptionModel {
         if case .paymentDue(let due) = read, !Self.newFailure(due, after: previous) {
             updated.localNotes = previousSnapshot.localNotes
         }
-        if updated != previousSnapshot || !wasKnown {
+        var heldPayment = false
+        if updated != previousSnapshot || !persisted {
             do {
-                updated = try keep(updated)
+                let kept = try keep(updated)
+                updated = kept.snapshot
+                heldPayment = kept.heldPayment
             } catch {
                 log.warning("the subscription could not be kept on this Mac: \(error.localizedDescription)")
             }
         }
         snapshot = updated
-        // Notes kept on this payment mean it was kept, and announced, before.
-        let announced = !updated.localNotes.isEmpty
-        if case .paymentDue(let due) = read, previous != read, Self.newFailure(due, after: previous), !announced,
+        if case .paymentDue(let due) = read, Self.newFailure(due, after: previous), !heldPayment,
            let row = needsYouRow {
             await notifier.post(OwnerNotification(itemID: row.id, title: row.heading, body: row.body))
         }
