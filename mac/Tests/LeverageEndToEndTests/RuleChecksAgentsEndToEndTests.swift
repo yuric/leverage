@@ -135,6 +135,137 @@ struct ProviderRuleEndToEndTests {
         }
     }
 
+    /// Release acceptance: "Reviewer at a limit never continues on a
+    /// builder's provider" (L913, HE-41). The Codex reviewer meets a limit
+    /// on its first review prompt; the only login after its own is a Claude
+    /// one, the builder's provider, so the review is released, Needs you
+    /// says nobody may review it, and no review prompt ever runs in that
+    /// login's settings folder.
+    @Test("a reviewer at a limit never continues on the building provider's login")
+    func testReviewerLimitNeverOnBuildersProvider() async throws {
+        try await withRuleChecksWorld("reviewer-limit-builders-provider") { world in
+            let team = UUID(), two = UUID()
+            try world.write(RuleChecksScenario(directives: [
+                .reply("codex/run-limit-five-hour.json", tool: "codex", account: world.accountFolder(team),
+                       onPrompt: 1, resetInSeconds: 3600, times: 1),
+            ]))
+            // In this order, so the reviewer's candidates are Team, then Two.
+            let studio = try await world.addLogin(.gemini, name: "Studio")
+            let one = try await world.addLogin(.claude, name: "One")
+            _ = try await world.addLogin(.codex, name: "Team", id: team)
+            _ = try await world.addLogin(.claude, name: "Two", id: two)
+            let builder = try await world.owner.connect("Builder", role: .builder, login: one)
+            let reviewer = try await world.owner.connect("Reviewer", role: .reviewer, login: team)
+            let orchestrator = try await world.owner.connect("Orchestrator", role: .orchestrator, login: studio)
+            try await world.owner.waitUntilRunning([builder, reviewer, orchestrator])
+
+            let task = try await world.addTask(title: "Reviewer limit \(world.markers[0])").task
+            let opened = try await world.waitFor("inbox.opened (no_reviewer_eligible)", task: task) {
+                $0.taskID == task && $0.type == .inboxOpened && $0.string("kind") == "no_reviewer_eligible"
+            }
+            let events = await world.follower.events(of: task)
+            let found = try inOrder(events, [
+                .type(.taskSubmitted),
+                .type(.reviewStarted) { $0.actorID == reviewer },
+                .type(.credentialLimitReached) { $0.subjectID == team && $0.id("seat_id") == reviewer },
+                .type(.reviewReleased),
+                .type(.inboxOpened) { $0.seq == opened.seq },
+            ])
+            #expect(found[3].commandID == found[2].commandID, "released by the limit report itself")
+            #expect(!events.contains { $0.type == .credentialSwitched }, "the review moved to no other login")
+
+            // The reviewer polls twice more and takes nothing.
+            var seen: [Date] = []
+            try await eventually("the reviewer's last poll moved twice", deadline: ruleCheckDeadline) {
+                if let at = try await lastPolled(world, reviewer), seen.last != at { seen.append(at) }
+                return seen.count >= 3
+            }
+            let after = await world.follower.events(of: task)
+            #expect(after.filter { $0.type == .reviewStarted }.count == 1, "no review started again")
+            #expect(!after.contains { $0.type == .credentialSwitched })
+            #expect(try await world.owner.task(id: task).task.state == .inReview)
+            let open = try await world.owner.listInbox(afterSeq: nil, wait: nil).items.filter {
+                $0.state == .open && $0.aboutID == task
+            }
+            #expect(open.map(\.kind) == [.noReviewerEligible])
+
+            // One review prompt ran, on Team; none in Two's settings folder,
+            // and none on Claude at all.
+            let reviews = try reviewPrompts(world)
+            let teamFolder = resolved(world.accountFolder(team))
+            let twoFolder = resolved(world.accountFolder(two))
+            #expect(reviews.map(\.tool) == ["codex"], "review prompts: \(reviews)")
+            #expect(reviews.allSatisfy { $0.folder == teamFolder }, "only on Team: \(reviews)")
+            #expect(!reviews.contains { $0.folder == twoFolder }, "never in Two's folder: \(reviews)")
+
+            try checkKeysAndCauses(await world.wholeLog())
+            try await world.stopSeats([builder, reviewer, orchestrator])
+        }
+    }
+
+    /// The same limit with a Grok login after the Claude one: the review
+    /// passes over the builder's provider and goes on on Grok to Done.
+    @Test("a reviewer at a limit passes over the building provider and continues on a third provider")
+    func testReviewerLimitContinuesOnThirdProvider() async throws {
+        try await withRuleChecksWorld("reviewer-limit-third-provider") { world in
+            let team = UUID(), two = UUID(), grok = UUID()
+            try world.write(RuleChecksScenario(directives: [
+                .reply("codex/run-limit-five-hour.json", tool: "codex", account: world.accountFolder(team),
+                       onPrompt: 1, resetInSeconds: 3600, times: 1),
+            ]))
+            // The reviewer's candidates are Team, Two, then Grok.
+            let studio = try await world.addLogin(.gemini, name: "Studio")
+            let one = try await world.addLogin(.claude, name: "One")
+            _ = try await world.addLogin(.codex, name: "Team", id: team)
+            _ = try await world.addLogin(.claude, name: "Two", id: two)
+            _ = try await world.addLogin(.grok, name: "Grok", id: grok)
+            let builder = try await world.owner.connect("Builder", role: .builder, login: one)
+            let reviewer = try await world.owner.connect("Reviewer", role: .reviewer, login: team)
+            let orchestrator = try await world.owner.connect("Orchestrator", role: .orchestrator, login: studio)
+            try await world.owner.waitUntilRunning([builder, reviewer, orchestrator])
+
+            let task = try await world.addTask(title: "Reviewer limit \(world.markers[0])").task
+            _ = try await world.waitForDone(task)
+            let events = await world.follower.events(of: task)
+            let found = try inOrder(events, [
+                .type(.taskSubmitted),
+                .type(.reviewStarted) { $0.actorID == reviewer },
+                .type(.credentialLimitReached) { $0.subjectID == team && $0.id("seat_id") == reviewer },
+                .type(.credentialSwitched) {
+                    $0.subjectID == grok && $0.id("from_credential_id") == team && $0.id("seat_id") == reviewer
+                },
+                .type(.reviewPassed) { $0.actorID == reviewer },
+                .type(.taskDone),
+            ])
+            #expect(found[3].commandID == found[2].commandID, "switched by the limit report itself")
+            #expect(!events.contains { $0.type == .reviewReleased })
+            #expect(!events.contains { $0.type == .credentialSwitched && $0.subjectID == two })
+            #expect(!events.contains { $0.type == .inboxOpened && $0.string("kind") == "no_reviewer_eligible" })
+
+            // The review prompts ran on Team, then on Grok; none on Claude.
+            let reviews = try reviewPrompts(world)
+            #expect(reviews.map(\.tool) == ["codex", "grok"], "review prompts: \(reviews)")
+            #expect(reviews.first?.folder == resolved(world.accountFolder(team)))
+            #expect(!reviews.contains { $0.folder == resolved(world.accountFolder(two)) })
+
+            try checkKeysAndCauses(await world.wholeLog())
+            try await world.stopSeats([builder, reviewer, orchestrator])
+        }
+    }
+
+    /// Every review prompt the stand-ins answered, in order: its tool and
+    /// the settings folder its run named (nil for a tool with one sign-in).
+    private func reviewPrompts(_ world: RuleChecksWorld) throws -> [(tool: String, folder: String?)] {
+        try world.tools.calls().filter { call in
+            call.argv.contains { $0.contains("LEVERAGE-CRITERION") }
+        }.map { call in
+            let folder = call.env["CLAUDE_CONFIG_DIR"] ?? call.env["CODEX_HOME"]
+            return (call.tool, folder.map { resolved(URL(fileURLWithPath: $0)) })
+        }
+    }
+
+    private func resolved(_ url: URL) -> String { url.resolvingSymlinksInPath().path }
+
     private func checkReviewerDeclaration(_ log: [EventRecord], reviewer: UUID) throws {
         let reviewerEvents = log.filter { $0.actorID == reviewer }
         #expect(reviewerEvents.map(\.type) == [.seatCapabilitiesDeclared])

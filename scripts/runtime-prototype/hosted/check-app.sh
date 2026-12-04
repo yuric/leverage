@@ -92,12 +92,14 @@ observe() {
   if [[ "$phase" == board && ( "$finish" == quit || "$rehearsal" != fresh ) ]]; then
     # Durable success requires both a witnessed board and the ordinary Quit.
     if [[ "$rehearsal" != fresh ]]; then touch "$run/inputs/$done"; fi
+    quit_requested_at=$SECONDS
     "$run/observe" "$child" quit || return 1
     echo "Requested ordinary AppKit Quit after observing the board." >> "$evidence/accessibility-receipt"
   else
     touch "$run/inputs/$done"
   fi
 }
+quit_requested_at=
 result=0
 observe form form-ready form-observed && observe board ready observed || result=1
 if [[ "$result" != 0 ]]; then touch "$run/abort"; fi
@@ -105,7 +107,12 @@ status=0
 wait "$supervisor" || status=$?
 supervisor=
 if [[ "$finish" == quit ]]; then
-  [[ "$status" == 1 ]] || result=1
+  [[ "$status" == 1 && -n "$quit_requested_at" ]] || result=1
+  if [[ -n "$quit_requested_at" ]]; then
+    quit_seconds=$((SECONDS-quit_requested_at))
+    echo "quit_request_through_exit_seconds=$quit_seconds" >> "$evidence/accessibility-receipt"
+    ((quit_seconds < 60)) || result=1
+  fi
 else
   [[ "$status" == 0 ]] || result=1
 fi

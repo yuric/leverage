@@ -210,7 +210,8 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   # Restoring a pre-Imaginarium dump exercises each subsequent schema upgrade.
-  NEWEST_MIGRATION = "20261203010000".freeze # AllowImageToolCapability
+  NEWEST_MIGRATION = "20261203120000".freeze # AllowFailedMentionAttemptEnding
+  IMAGE_TOOL_MIGRATION = "20261203010000".freeze
   MENTION_RUN_CEILING_MIGRATION = "20261202013800".freeze
   MENTION_CREDENTIAL_MIGRATION = "20261202013700".freeze
   ANALYTICS_INDEX_MIGRATION = "20261202013647".freeze
@@ -273,7 +274,7 @@ class BackupRestoreTest < CommittingTestCase
     ALTER TABLE tasks DROP CONSTRAINT tasks_imaginarium_source,
       DROP COLUMN imaginarium_entry_id, DROP COLUMN imaginarium_catalog_version;
     DELETE FROM schema_migrations WHERE version IN
-      ('#{NEWEST_MIGRATION}', '#{MENTION_RUN_CEILING_MIGRATION}', '#{MENTION_CREDENTIAL_MIGRATION}', '#{ANALYTICS_INDEX_MIGRATION}', '#{HOSTED_APPS_MIGRATION}', '#{FLOOR_INDEX_MIGRATION}', '#{DIRECTING_VIEWS_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
+      ('#{NEWEST_MIGRATION}', '#{IMAGE_TOOL_MIGRATION}', '#{MENTION_RUN_CEILING_MIGRATION}', '#{MENTION_CREDENTIAL_MIGRATION}', '#{ANALYTICS_INDEX_MIGRATION}', '#{HOSTED_APPS_MIGRATION}', '#{FLOOR_INDEX_MIGRATION}', '#{DIRECTING_VIEWS_MIGRATION}', '#{DIRECTING_CHAT_MIGRATION}', '#{DIRECTING_SOLUTIONS_MIGRATION}', '#{DIRECTING_TASK_MIGRATION}',
        '#{RUN_SPEND_CEILING_MIGRATION}', '#{SINGLE_LOGIN_MIGRATION}', '#{IMAGINARIUM_CATALOG_MIGRATION}', '#{ADOPTION_LIMIT_MIGRATION}',
        '#{LEASE_BUDGET_MIGRATION}', '#{ADOPTION_ATTEMPTS_MIGRATION}', '#{HOSTED_LEASE_MIGRATION}',
        '#{HOSTED_BINDING_MIGRATION}', '#{AGENT_RESTART_MIGRATION}', '#{COMMENTS_MIGRATION}',
@@ -323,7 +324,7 @@ class BackupRestoreTest < CommittingTestCase
 
   def assert_directing_schema_restored
     db = ActiveRecord::Base.lease_connection
-    [ DIRECTING_TASK_MIGRATION, DIRECTING_SOLUTIONS_MIGRATION, DIRECTING_CHAT_MIGRATION, DIRECTING_VIEWS_MIGRATION, FLOOR_INDEX_MIGRATION, MENTION_CREDENTIAL_MIGRATION, MENTION_RUN_CEILING_MIGRATION, NEWEST_MIGRATION ].each do |version|
+    [ DIRECTING_TASK_MIGRATION, DIRECTING_SOLUTIONS_MIGRATION, DIRECTING_CHAT_MIGRATION, DIRECTING_VIEWS_MIGRATION, FLOOR_INDEX_MIGRATION, MENTION_CREDENTIAL_MIGRATION, MENTION_RUN_CEILING_MIGRATION, IMAGE_TOOL_MIGRATION, NEWEST_MIGRATION ].each do |version|
       assert_includes migration_versions, version
     end
     tables = %w[task_tags tag_release_exclusions access_requests access_responses inbox_notes
@@ -344,6 +345,8 @@ class BackupRestoreTest < CommittingTestCase
     refute db.column_exists?(:mentions, :entry_outcome)
     check = db.select_value("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'seat_capabilities_kind'")
     assert_includes check, "image_tool", "FR-038: the restore lets a seat declare an image tool"
+    ending = db.select_value("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'mention_attempts_ending_kind'")
+    assert_includes ending, "failed", "FR-128: the restore lets a seat end its attempt as failed"
   end
 
   # A dump carries the schema of the day it was made, and the replay test
@@ -468,6 +471,76 @@ class BackupRestoreTest < CommittingTestCase
     assert_equal before, log_figures
     assert_raises(B::Refused) { B.restore(path) }
     assert_equal before, log_figures
+  end
+
+  # A dump cannot know what was revoked after it was made: an owner signed
+  # out, an agent removed or given a new token, a helper started again. So
+  # the restore ends every bearer token the dump holds, of every kind, and
+  # no agent the app runs is started again without the owner's Start
+  # (question 47). The log is not touched, so the replay test still passes.
+  test "a restore ends every owner session, seat token and helper token the dump holds, and starts no agent" do
+    walk = Walk.new(seed: 47).run
+    id = walk.workspace_id
+    local = walk.scenario.owner_session
+    hosted = walk.scenario.owner_session
+    hosted.update!(expires_at: 7.days.from_now)
+    seats = Seat.where(workspace_id: id).order(:created_at, :id).to_a
+    assert_operator seats.size, :>=, 2, walk.to_s
+    tokens = seats.to_h { |seat| [ seat.id, Leverage::Tokens.issue(:seat) ] }
+    seats.each { |seat| seat.update!(token_hash: Leverage::Tokens.digest(tokens.fetch(seat.id)), wanted_running: true) }
+    helper_token = Leverage::Tokens.issue(:helper)
+    Helper.where(workspace_id: id).update_all(token_hash: Leverage::Tokens.digest(helper_token))
+    owner_token = walk.scenario.token_for(local)
+    assert Leverage::Tokens.find(owner_token, kind: :owner), "the local session signs in before the dump"
+    # An app-run seat whose automatic restart was queued when the dump was
+    # made: the request row and the attempt count stay, for the log.
+    app_run = seats.find { |seat| seat.credential_id && !seat.removed_at }
+    assert app_run, walk.to_s
+    restart = HelperRequest.create!(workspace_id: id, kind: "start_seat", seat_id: app_run.id,
+      credential_id: app_run.credential_id, state: "queued", requested_at: Time.current, params: {})
+    app_run.update!(run_state: "stopped", run_stop_reason: "error", run_restart_request_id: restart.id,
+      run_restart_due_at: 1.minute.from_now)
+    walked = events_of(id)
+
+    run = B.run!(folder: @folder, keep: 14)
+    out, = capture_io { B.restore(File.join(@folder, run.file_name), target: target(@scratch), workspace_id: id) }
+
+    assert_match(/workspace #{id}: #{walked.size} events, replay ok, audit ok/, out)
+    on_database(@scratch) do
+      assert_equal without_xact_id(walked), without_xact_id(events_of(id)), "the log is restored as it was"
+      refute Session.exists?(local.id), "a source build's session signed out after the dump is not revived"
+      refute Session.exists?(hosted.id)
+      assert_nil Leverage::Tokens.find(owner_token, kind: :owner)
+      seats.each do |seat|
+        restored = Seat.find(seat.id)
+        assert_nil restored.token_hash, "#{seat.name}: its token ends, as Remove ends it"
+        refute restored.wanted_running, "#{seat.name}: no restored agent starts without the owner's Start"
+        assert_nil Leverage::Tokens.find(tokens.fetch(seat.id), kind: :seat)
+      end
+      assert Helper.exists?(workspace_id: id)
+      assert_nil Leverage::Tokens.find(helper_token, kind: :helper), "the app issues the helper a new token at its start"
+      restored = Seat.find(app_run.id)
+      assert_nil restored.run_restart_request_id, "a restart queued before the dump is not this seat's any more"
+      assert_nil restored.run_restart_due_at
+      assert HelperRequest.exists?(restart.id), "the request row stays, for the log"
+      assert_empty Leverage::Replay.diff(id)
+
+      # The app starts the helper, the owner starts the agent, and the
+      # helper starts again before it picks that start up: the agent still
+      # gets a start, and is never left waiting on the restored restart.
+      owner = User.find_by!(workspace_id: id)
+      apply = lambda do |name, params|
+        outcome = T.apply(T::Request.new(command: name, workspace_id: id, caller_kind: "owner", caller_id: owner.id,
+          key: "after-restore-#{SecureRandom.hex(4)}", request_hash: SecureRandom.hex(32), params: params))
+        assert outcome.completed?, "#{name} was #{outcome.outcome}"
+      end
+      apply.call("issue_helper_token", "name" => "Made-up Mac")
+      apply.call("start_seat", "id" => app_run.id)
+      apply.call("issue_helper_token", "name" => "Made-up Mac")
+      refute Leverage::SeatRestarts.recovering?(Seat.find(app_run.id))
+      assert HelperRequest.where(seat_id: app_run.id, kind: "start_seat", state: %w[queued picked_up]).exists?,
+        "the owner's Start is not lost to the restored restart"
+    end
   end
 
   test "a restore over a restored log needs --replace, and with it replaces the log" do

@@ -575,7 +575,7 @@ CREATE TABLE public.mention_attempts (
     credential_id uuid,
     run_ceiling_reached boolean DEFAULT false NOT NULL,
     CONSTRAINT mention_attempts_ending CHECK (((ends_at > opened_at) AND ((ended_at IS NULL) OR (ended_at >= opened_at)) AND ((ending IS NULL) = (ended_at IS NULL)))),
-    CONSTRAINT mention_attempts_ending_kind CHECK ((ending = ANY (ARRAY['replied'::text, 'timed_out'::text, 'interrupted'::text]))),
+    CONSTRAINT mention_attempts_ending_kind CHECK ((ending = ANY (ARRAY['replied'::text, 'timed_out'::text, 'interrupted'::text, 'failed'::text]))),
     CONSTRAINT mention_attempts_report CHECK (((num_nonnulls(tokens, spend, reported_at) = ANY (ARRAY[0, 3])) AND (tokens >= 0) AND (spend >= (0)::numeric))),
     CONSTRAINT mention_attempts_run_ceiling_requires_report CHECK (((NOT run_ceiling_reached) OR (reported_at IS NOT NULL)))
 );
@@ -3718,6 +3718,7 @@ ALTER TABLE ONLY public.rules
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261203120000'),
 ('20261203010000'),
 ('20261202013800'),
 ('20261202013700'),

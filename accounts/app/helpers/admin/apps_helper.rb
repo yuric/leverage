@@ -9,6 +9,12 @@ module Admin
       missing
     end
 
+    # A live app whose deploy time the hosting service does not know (it
+    # was restored from an older deploy record) shows it as unknown.
+    def admin_app_deployed(app)
+      admin_app_time(app["deployed_at"], app["state"] == "live" ? "Unknown" : "Not deployed")
+    end
+
     def admin_app_bytes(value)
       value.is_a?(Integer) ? number_to_human_size(value) : "Not yet"
     end

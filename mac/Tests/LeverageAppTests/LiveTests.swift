@@ -72,8 +72,8 @@ struct LiveTests {
         snapshot.localNotes = [InboxNote(
             id: UUID(), inboxItemID: SubscriptionModel.itemID, text: "Check the company card.",
             createdAt: Date(timeIntervalSince1970: 1_800_000_000))]
-        let file = folder.appendingPathComponent("subscription.json")
-        try JSONEncoder.subscription.encode(snapshot).write(to: file)
+        let file = folder.appendingPathComponent("subscription-accounts.json")
+        try DiskSnapshotStore.encode(snapshot).write(to: file)
         return (file, snapshot)
     }
 
@@ -99,7 +99,7 @@ struct LiveTests {
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
         let model = SubscriptionModel(
             store: runtime.subscriptionStore, plansStore: runtime.subscriptionPlansStore,
-            service: runtime.subscriptionService, notifier: FakeNotifier())
+            service: runtime.subscriptionService, notifier: FakeNotifier(), account: FakeSubscriptionStore.account)
         #expect(model.state == .none)
         #expect(model.needsYouRow == nil)
         #expect(model.snapshot.localNotes.isEmpty)
@@ -117,9 +117,10 @@ struct LiveTests {
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
         let model = SubscriptionModel(
             store: runtime.subscriptionStore, plansStore: runtime.subscriptionPlansStore,
-            service: runtime.subscriptionService, notifier: FakeNotifier())
+            service: runtime.subscriptionService, notifier: FakeNotifier(), account: FakeSubscriptionStore.account)
         await model.refresh()
-        try runtime.subscriptionStore.save(SubscriptionSnapshot(.paymentDue(SubscriptionModelTests.declined)))
+        try runtime.subscriptionStore.save(
+            SubscriptionSnapshot(.paymentDue(SubscriptionModelTests.declined)), account: FakeSubscriptionStore.account)
         #expect(try Data(contentsOf: file) == before)
     }
 
@@ -135,7 +136,7 @@ struct LiveTests {
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
         let model = SubscriptionModel(
             store: runtime.subscriptionStore, plansStore: runtime.subscriptionPlansStore,
-            service: runtime.subscriptionService, notifier: FakeNotifier())
+            service: runtime.subscriptionService, notifier: FakeNotifier(), account: FakeSubscriptionStore.account)
         #expect(model.planList == nil)
         #expect(model.plans.isEmpty)
         await model.refreshPlans()
@@ -151,7 +152,7 @@ struct LiveTests {
         let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
-        #expect(runtime.subscriptionStore.load() == saved)
+        #expect(runtime.subscriptionStore.load(account: FakeSubscriptionStore.account) == saved)
         let (_, plans) = try savedPlans(in: folder.url)
         #expect(runtime.subscriptionPlansStore.load() == plans)
     }
@@ -165,10 +166,11 @@ struct LiveTests {
         let store = DiskSnapshotStore(file: file)
         let service = FakeSubscriptionService()
         service.answer(.active(plan: .plus, renewsOn: SubscriptionModelTests.day("2027-02-15")))
-        let model = SubscriptionModel(store: store, service: service, notifier: FakeNotifier())
+        let model = SubscriptionModel(
+            store: store, service: service, notifier: FakeNotifier(), account: FakeSubscriptionStore.account)
         #expect(model.snapshot == saved)
         await model.refresh()
-        let after = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(contentsOf: file))
+        let after = try DiskSnapshotStore.decode(Data(contentsOf: file))
         #expect(after.state == .active(plan: .plus, renewsOn: SubscriptionModelTests.day("2027-02-15")))
     }
 
@@ -396,13 +398,30 @@ struct RuntimeFakesTests {
 
 /// The stored subscription as `SubscriptionStore` keeps it, for a test that
 /// does not link the services lane.
+/// The subscription file in its current shape, version 2, holding one
+/// snapshot for `FakeSubscriptionStore.account`.
 private final class DiskSnapshotStore: SubscriptionStoring, @unchecked Sendable {
+    private struct File: Codable {
+        var version = 2
+        var accounts: [String: SubscriptionSnapshot]
+    }
+
+    static func encode(_ snapshot: SubscriptionSnapshot) throws -> Data {
+        try JSONEncoder.subscription.encode(File(accounts: [FakeSubscriptionStore.account.uuidString.lowercased(): snapshot]))
+    }
+
+    static func decode(_ data: Data) throws -> SubscriptionSnapshot {
+        try JSONDecoder.subscription.decode(File.self, from: data)
+            .accounts[FakeSubscriptionStore.account.uuidString.lowercased()] ?? .none
+    }
+
     let file: URL
     init(file: URL) { self.file = file }
-    func load() -> SubscriptionSnapshot {
-        (try? JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(contentsOf: file))) ?? .none
+    func load(account: UUID) -> SubscriptionSnapshot {
+        guard account == FakeSubscriptionStore.account else { return .none }
+        return (try? Self.decode(Data(contentsOf: file))) ?? .none
     }
-    func save(_ snapshot: SubscriptionSnapshot) throws {
-        try JSONEncoder.subscription.encode(snapshot).write(to: file, options: .atomic)
+    func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
+        try Self.encode(snapshot).write(to: file, options: .atomic)
     }
 }

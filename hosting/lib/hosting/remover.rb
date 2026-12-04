@@ -16,16 +16,54 @@ module Hosting
       @store = deps.store
     end
 
+    # The teardown worker's timeout (service.yaml). A removal that has not
+    # ended this long after its worker was last started is started again
+    # by the next Remove app, Take down or Waive: Lambda's retries of the
+    # worker may all have failed, and nothing else would ever end it. The
+    # helper repeats its call every 2 seconds, so a younger removal is left
+    # to its worker. Every step is safe to repeat, also beside a worker
+    # that is still running.
+    RESTART_AFTER = 900
+
+    # A whole-app removal chosen from an app record that has changed since
+    # (Remover#start with as_read): the caller chooses again.
+    class Changed < StandardError; end
+
     # Marks the app removing and hands the work to the teardown worker.
-    def start(app)
+    # as_read: the app as read when a Waive chose to remove the whole app
+    # (remove_deploy); the mark is written only while the app's state and
+    # live deploy are still those, and Changed is raised otherwise, so a
+    # deploy that went live meanwhile is never taken with it. The grants
+    # that made the app's database and function must be those read too
+    # (Store::RESOURCE_GRANTS: each is written once, before what it names
+    # is made), so a database another grant's deploy began making after
+    # the read is never dropped with it.
+    def start(app, as_read: nil)
       return app if app["state"] == "removed"
-      unless app["state"] == "removing"
-        app = @store.update_app(app["app_id"], set: { "state" => "removing" }, condition: { not_in: { "state" => %w[removed] } })
-        @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_app" => app["app_id"] })
+      if app["state"] == "removing"
+        return app unless restart_due?(app["removal_started_at"])
+        # Only one of several calls at once starts the worker again.
+        app = @store.update_app(app["app_id"], set: { "removal_started_at" => Time3339.format(@deps.now) },
+                                               condition: { equals: { "state" => "removing",
+                                                                      "removal_started_at" => app["removal_started_at"] } })
+        @deps.log.call({ "event" => "removal_restarted", "app_id" => app["app_id"] })
+      else
+        condition = { not_in: { "state" => %w[removed removing] } }
+        if as_read
+          condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"] }
+          (Store::RESOURCE_GRANTS.values + Store::RESOURCE_ATTEMPTS.values).each do |attribute|
+            condition[:equals][attribute] = as_read[attribute]
+          end
+        end
+        app = @store.update_app(app["app_id"], set: { "state" => "removing", "removal_started_at" => Time3339.format(@deps.now) },
+                                               condition: condition)
       end
+      @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_app" => app["app_id"] })
       app
     rescue ConditionFailed
-      @store.app(app["app_id"])
+      fresh = @store.app(app["app_id"])
+      raise Changed if as_read && !%w[removing removed].include?(fresh["state"])
+      fresh
     end
 
     # The teardown worker's part: every step, in order. Two runs at once
@@ -52,15 +90,21 @@ module Hosting
       @store.update_name(app["name"], set: { "state" => "removed", "shared" => false })
       clear(app)
       @store.delete_figures(app_id)
-      begin
-        app = @store.update_app(app_id, set: { "state" => "removed", "shared" => false, "removed_at" => Time3339.format(@deps.now) },
-                                        condition: { equals: { "state" => "removing" } })
-        # Only the call that moved the app to removed gives its place back.
-        @store.release_place(app["account_id"])
-      rescue ConditionFailed
+      # Only the write that moves the app to removed gives its places back,
+      # in the same transaction (Store#finish_removal). One refused because
+      # the app's web place mark changed meanwhile (the hourly mend) is
+      # made again from the app as it now is.
+      2.times do
         app = @store.app(app_id)
+        break unless app["state"] == "removing"
+        begin
+          @store.finish_removal(app, removed_at: Time3339.format(@deps.now))
+          break
+        rescue ConditionFailed
+          next
+        end
       end
-      app
+      @store.app(app_id)
     end
 
     # A removed app, cleared once more if asked.
@@ -79,8 +123,22 @@ module Hosting
       app_id = app["app_id"]
       @deps.functions.delete_function(Deployer.function_name(app_id))
       AppDatabase.new(@deps.database).drop!(app_id) if app["stack"] == "web_app"
-      @deps.registry.delete_repository(app_id)
+      clear_repository(app_id)
       clear_site(app_id)
+    end
+
+    # The image repository. A push grant makes it (ControlApi#push_grant),
+    # and may be making it when the app is marked, so it is deleted once
+    # more after every grant recorded in flight has ended, as for the
+    # site's files: no grant begins making it once the app is marked
+    # (Store#begin_repository_use).
+    def clear_repository(app_id)
+      recorded = @store.repository_uses(app_id).select { |use| Time.iso8601(use["until"]) > @deps.now }
+      @deps.registry.delete_repository(app_id)
+      return if recorded.empty?
+      wait_until_ended(-> { @store.repository_uses(app_id) }, "a push grant of #{app_id} may still make its repository")
+      @deps.registry.delete_repository(app_id)
+      @store.repository_uses(app_id).each { |use| @store.end_repository_use(app_id, use["use_id"]) }
     end
 
     # The site's files. The site unpacker writes them on its own and may
@@ -103,47 +161,258 @@ module Hosting
     end
 
     def wait_for_unpackers(app_id)
+      wait_until_ended(-> { @store.unpacks(app_id) }, "a site unpacker of #{app_id} may still be writing")
+    end
+
+    # Waits until no record read has an "until" still to come.
+    def wait_until_ended(records, what)
       waited = 0
-      while @store.unpacks(app_id).any? { |unpack| Time.iso8601(unpack["until"]) > @deps.now }
-        raise RemovalUnfinished, "a site unpacker of #{app_id} may still be writing" if waited >= UNPACK_PATIENCE
+      while records.call.any? { |record| Time.iso8601(record["until"]) > @deps.now }
+        raise RemovalUnfinished, what if waited >= UNPACK_PATIENCE
         @deps.sleeper.call(UNPACK_POLL)
         waited += UNPACK_POLL
       end
     end
 
     # Waive of a started deploy. Returns {scope: "app"} when the whole app
-    # must go (it never went live, or this deploy is what is live), or
-    # {scope: "deploy", done:, app:}: only that deploy's version, image and
-    # files go, by the teardown worker, and the live version stays.
+    # must go: it never went live, or the deploy is what is live and the
+    # app was not live before it. Otherwise {scope: "deploy", done:, app:}:
+    # only what that deploy made goes, by the teardown worker
+    # (run_deploy_removal), and the earlier live version, its route and its
+    # database stay (HA-11). When the deploy is what answers (it switched,
+    # then failed, or its receipt was refused on the Mac), the worker
+    # first puts the earlier version back (Store#restore!).
+    #
+    # The Waive revokes the deploy's grant first, and fails the deploy if
+    # it has not ended: a worker still queued or running can then neither
+    # switch (Store#switch! checks the grant) nor store a receipt.
+    #
+    # A live deploy whose earlier version cannot be put back must not take
+    # the whole app with it: one that records a replaced version but not
+    # the deploy it belonged to (a record written before that field), or
+    # whose replaced version a later deploy's cleanup deleted
+    # (previous_retired). Nothing goes, and the answer is done.
+    #
+    # An app whose route was withdrawn after an earlier deploy had gone
+    # live (Store::LIVE_BEFORE) is not one that never went live: its
+    # function and database are not the waived deploy's alone, so only
+    # what that deploy made goes; a deploy live on such an app with
+    # nothing to put back has its route withdrawn (run_deploy_removal).
+    #
+    # Nor does an app whose database or function another grant's deploy
+    # made (Store#claim_resource): a Waive takes only what its own grant
+    # made, so one of a grant that made nothing takes nothing of the
+    # app's. The whole app's mark is written only while those records are
+    # still as read (start).
     def remove_deploy(app, grant)
-      return { scope: "app" } unless app["state"] == "live"
+      live_before = app[Store::LIVE_BEFORE] == true
+      kept = live_before || @store.resources_of_other_grants?(app, grant["grant_id"])
+      return { scope: "app" } unless app["state"] == "live" || kept
       deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
-      return { scope: "app" } if deploy && deploy["deploy_id"] == app["live_deploy_id"]
-
-      unless %w[running done].include?(grant["removal"])
-        @store.update_grant(grant["grant_id"], set: { "removal" => "running" })
-        @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_deploy" => grant["grant_id"] })
+      if deploy && deploy["deploy_id"] == app["live_deploy_id"]
+        replaced = deploy.values_at("previous_version", "previous_digest", "previous_site_prefix").any?
+        first = deploy["previous_deploy_id"].nil? && !replaced
+        return { scope: "app" } if first && !kept
+        if !first && (deploy["previous_deploy_id"].nil? || deploy["previous_retired"])
+          @deps.log.call({ "event" => "deploy_restore_unknown", "deploy_id" => deploy["deploy_id"] })
+          return { scope: "deploy", done: true, app: app }
+        end
       end
-      { scope: "deploy", done: grant["removal"] == "done", app: @store.app(app["app_id"]) }
+
+      revoke!(grant, deploy)
+      start_deploy_removal(@store.grant(grant["grant_id"]))
+      { scope: "deploy", done: @store.grant(grant["grant_id"])["removal"] == "done", app: @store.app(app["app_id"]) }
     end
 
-    # The teardown worker's part of a Waive.
+    def revoke!(grant, deploy)
+      @store.revoke_grant(grant["grant_id"]) unless grant["revoked"]
+      return unless deploy && Store::UNFINISHED.include?(deploy["state"])
+      @store.fail_deploy(deploy["deploy_id"], set: {
+                           "state" => "failed", "failure" => { "code" => "superseded", "message" => "the deploy was waived" },
+                           "finished_at" => Time3339.format(@deps.now)
+                         })
+    end
+
+    # Hands a Waive's removal to the teardown worker, once; and again when
+    # it is still running RESTART_AFTER after its worker was started (the
+    # next Waive, or the hourly sweep). Only one of several calls at once
+    # starts it.
+    def start_deploy_removal(grant)
+      running = grant["removal"] == "running"
+      return if grant["removal"] == "done" || (running && !restart_due?(grant["removal_started_at"]))
+      @store.update_grant(grant["grant_id"], set: { "removal" => "running", "removal_started_at" => Time3339.format(@deps.now) },
+                                             condition: { equals: { "removal" => grant["removal"],
+                                                                    "removal_started_at" => grant["removal_started_at"] } })
+      @deps.log.call({ "event" => "removal_restarted", "grant_id" => grant["grant_id"] }) if running
+      @deps.functions.invoke_async(@deps.config.teardown_function_name, { "remove_deploy" => grant["grant_id"] })
+    rescue ConditionFailed
+      nil
+    end
+
+    # The teardown worker's part of a Waive. What the deploy published is
+    # deleted only once no router can still route to it: after the pause a
+    # redeploy's cleanup takes too, when it was ever switched to. When the
+    # waived deploy is what the live one replaced, the live one is marked
+    # first (previous_retired): a Waive of it then keeps it rather than put
+    # back what the owner waived. Every step is safe to repeat; a site's
+    # files the edge may still serve raise, and the removal stays running
+    # for a later try.
+    #
+    # The deploy's worker may still be making its version or its files
+    # when the Waive failed the deploy: it records them afterwards. So the
+    # removal first waits until no such work may still land
+    # (wait_for_deploy_work), then reads the deploy again; a static
+    # deploy's files are deleted under the deploy's own prefix, recorded or
+    # not, since an unpacker that never answered may have written them.
     def run_deploy_removal(grant_id)
       grant = @store.grant(grant_id)
       app = grant && @store.app(grant["app_id"])
       return unless app && grant["removal"] == "running"
       deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
-      if deploy && deploy["deploy_id"] != app["live_deploy_id"]
-        version = deploy["version"]
-        if version && version != app["live_version"]
-          @deps.functions.delete_version(Deployer.function_name(app["app_id"]), version)
+      if deploy
+        wait_for_deploy_work(app["app_id"], deploy["deploy_id"])
+        deploy = @store.deploy(deploy["deploy_id"])
+        app = restore_previous!(app, deploy) if deploy["deploy_id"] == app["live_deploy_id"] && app["state"] == "live"
+        if deploy["deploy_id"] != app["live_deploy_id"]
+          @deps.sleeper.call(Deployer.cleanup_pause) if deploy["switched"]
+          app = @store.app(app["app_id"])
+          live = app["live_deploy_id"] && @store.deploy(app["live_deploy_id"])
+          retire_waived!(app, live) if live && live["previous_deploy_id"] == deploy["deploy_id"]
+          delete_versions!(app, deploy)
+          # A publication whose answer was lost keeps its mark; once it has
+          # passed, Lambda is asked again for the deploy's versions.
+          wait_for_publication(deploy["deploy_id"])
+          delete_versions!(app, @store.deploy(deploy["deploy_id"]))
+          prefix = deploy["site_prefix"] || (grant.dig("manifest", "stack") == "static_site" && Deployer.site_prefix(deploy))
+          if prefix && prefix != app["live_site_prefix"] && !EdgeSites.delete_retired(@deps, app["name"], prefix)
+            raise RemovalUnfinished, "the edge may still serve #{prefix}"
+          end
+          delete_image!(app, grant)
+          drop_waived_database!(@store.app(app["app_id"]), grant, deploy)
         end
-        prefix = deploy["site_prefix"]
-        @deps.sites.delete_prefix(prefix) if prefix && prefix != app["live_site_prefix"]
+      else
+        delete_image!(app, grant)
       end
-      digest = grant["image_digest"]
-      @deps.registry.delete_image(app["app_id"], digest) if digest != app["live_digest"]
       @store.update_grant(grant_id, set: { "removal" => "done" })
+    end
+
+    # The longest a drop of a waived grant's database may hold off a new
+    # one (Store#begin_database_drop): the teardown worker's timeout and a
+    # minute for the clocks.
+    DATABASE_DROP_SECONDS = 960
+
+    # A Waive scoped to its deploy takes the database and login its own
+    # grant made (Store::RESOURCE_GRANTS), when nothing it keeps uses
+    # them: the app is live on another deploy whose manifest has no
+    # database, and the waived grant is still the app's newest, so no
+    # other deploy may begin to use it. The drop is recorded first, in a
+    # write that holds only while all of that is still so (and keeps any
+    # deploy from making the database beside the drop); a run that stopped
+    # after it drops again on the next try.
+    def drop_waived_database!(app, grant, deploy)
+      return unless app && app["stack"] == "web_app"
+      grant_id = grant["grant_id"]
+      unless app[Store::DATABASE_DROPPING] == grant_id
+        return unless app[Store::RESOURCE_GRANTS[:database]] == grant_id && app["state"] == "live" &&
+                      app["live_deploy_id"] != deploy["deploy_id"] && !app.dig("manifest", "database")
+        begin
+          @store.begin_database_drop(app["app_id"], grant_id, app["live_deploy_id"], DATABASE_DROP_SECONDS)
+        rescue ConditionFailed
+          return
+        end
+      end
+      AppDatabase.new(@deps.database, log: @deps.log).drop!(app["app_id"])
+      @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app["app_id"] })
+      @store.end_database_drop(app["app_id"], grant_id)
+    end
+
+    # Waits until no site unpacker of the deploy may be writing
+    # (Store#unpacks). None can begin once the deploy has failed and its
+    # grant is revoked, which the Waive did first. Past UNPACK_PATIENCE it
+    # raises, and the removal stays running for a later try (the next
+    # Waive or the hourly sweep).
+    def wait_for_deploy_work(app_id, deploy_id)
+      in_flight = -> { @store.unpacks(app_id).select { |unpack| unpack["deploy_id"] == deploy_id } }
+      wait_until_ended(in_flight, "the worker of #{deploy_id} may still be making its files")
+    end
+
+    # Waits until no version of the deploy may still be published: its
+    # publication's mark (Deployer::PUBLISHING) has gone or passed. A
+    # publication that answered nothing keeps its mark until then. Past
+    # UNPACK_PATIENCE it raises, as above.
+    def wait_for_publication(deploy_id)
+      in_flight = lambda do
+        publishing = @store.deploy(deploy_id).to_h[Deployer::PUBLISHING]
+        publishing ? [{ "until" => publishing }] : []
+      end
+      wait_until_ended(in_flight, "the worker of #{deploy_id} may still be publishing its version")
+    end
+
+    # The deploy's version as recorded, and any version described with the
+    # deploy's ID whose publication answered nothing (Deployer#record_version),
+    # unless it is the live one.
+    def delete_versions!(app, deploy)
+      name = Deployer.function_name(app["app_id"])
+      versions = ([deploy["version"]] + @deps.functions.versions_described(name, deploy["deploy_id"])).compact.uniq
+      (versions - [app["live_version"]]).each { |version| @deps.functions.delete_version(name, version) }
+    end
+
+    # Another deletion of the image holds its mark: it is not known to have
+    # landed, so the removal stays running for a later try.
+    def delete_image!(app, grant)
+      return unless Images.delete_unused(@deps, app["app_id"], grant["image_digest"]) == :busy
+      raise RemovalUnfinished, "another deletion of #{grant["image_digest"]} may still be under way"
+    end
+
+    # A Waive of the deploy that answers, when the app was live before it
+    # (HA-11): the route and the app's live fields go back to the version
+    # that was live before, in one transaction, only while the app is still
+    # live on this deploy, so a later deploy's switch is never undone. That
+    # version, its image and files are still there: a deploy's cleanup
+    # deletes only what the version before it replaced (Deployer#clean_up!).
+    # It goes back only as Deployer.restorable_previous allows: never one
+    # found running another image, waived, or whose image is not its
+    # approved digest. With none, the route is withdrawn instead, so the
+    # waived deploy's version, which is deleted next, never answers.
+    # Returns the app.
+    def restore_previous!(app, deploy)
+      previous = Deployer.restorable_previous(@deps, deploy)
+      begin
+        if previous
+          @store.restore!(app, deploy, previous)
+          @deps.log.call({ "event" => "deploy_restored", "deploy_id" => deploy["deploy_id"], "app_id" => app["app_id"] })
+          return @store.app(app["app_id"])
+        end
+      rescue ConditionFailed
+        app = @store.app(app["app_id"])
+      end
+      begin
+        @store.withdraw_route!(app, deploy)
+        @deps.log.call({ "event" => "deploy_route_withdrawn", "deploy_id" => deploy["deploy_id"], "app_id" => app["app_id"] })
+      rescue ConditionFailed
+        nil
+      end
+      # A version found running another image on its way back goes now
+      # that no route names it.
+      Deployer.retire_wrong_previous(@deps, deploy)
+      @store.app(app["app_id"])
+    end
+
+    # Marks the live deploy's replaced version, the waived one, as being
+    # deleted, only while the app is still live on that deploy as read
+    # (Store#retire_previous!). When the app changed after the read, the
+    # removal deletes nothing now and stays running for a later try.
+    def retire_waived!(app, live)
+      @store.retire_previous!(app["app_id"], live["deploy_id"])
+    rescue ConditionFailed
+      raise RemovalUnfinished, "the app changed while its removal read it"
+    end
+
+    private
+
+    # A removal started before removal_started_at was recorded is due.
+    def restart_due?(started_at)
+      started_at.nil? || @deps.now - Time.iso8601(started_at) > RESTART_AFTER
     end
   end
 
@@ -193,6 +462,28 @@ module Hosting
 
     def apps_left(account_id)
       @store.apps_for_account(account_id).count { |app| app["state"] != "removed" }
+    end
+  end
+
+  # The teardown worker's events (handlers.rb, teardown_worker): a
+  # removal of an app or of one deploy, an account's teardown, and a
+  # deploy the hourly sweep hands over (Jobs#sweep).
+  module TeardownWorker
+    module_function
+
+    def run(deps, event)
+      if event["remove_app"]
+        Remover.new(deps).run(event["remove_app"])
+      elsif event["remove_deploy"]
+        Remover.new(deps).run_deploy_removal(event["remove_deploy"])
+      elsif event["clean_up"]
+        # A deploy the hourly sweep found with its cleanup unfinished, its
+        # switched version unchecked or a repair pending: never its steps
+        # or its receipt (Deployer#repair).
+        Deployer.new(deps).repair(event["clean_up"])
+      else
+        Teardown.new(deps).run(event.fetch("teardown_account"))
+      end
     end
   end
 end

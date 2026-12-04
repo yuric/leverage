@@ -215,12 +215,20 @@ module Leverage
           end
         elsif ending == "interrupted" && interruption_linked?(event, siblings)
           []
+        elsif ending == "failed"
+          reported_failure?(event, mention, attempt) ? [] : [ "mention failure was not reported by the mentioned seat for its open attempt" ]
         else
           [ "mention attempt interruption has no paired withdrawal or helper report" ]
         end
         attempt[:ending] = ending
         mention.merge!(state: "waiting", rearm_required: true)
         problems
+      end
+
+      # FR-128: only the mentioned seat ends its own open attempt as failed,
+      # at the time of its command, with nothing about a task.
+      def reported_failure?(event, mention, attempt)
+        seat_actor?(event, mention) && event.effective_at == event.at && event.at < attempt[:due_at] && attempt_only?(event)
       end
 
       def interruption_linked?(ended, siblings)
@@ -234,7 +242,7 @@ module Leverage
 
       def rearm(event)
         mention, attempt = current_attempt(event)
-        if owner_actor?(event) && mention && mention[:rearm_required] && attempt && %w[timed_out interrupted].include?(attempt[:ending])
+        if owner_actor?(event) && mention && mention[:rearm_required] && attempt && %w[timed_out interrupted failed].include?(attempt[:ending])
           mention[:rearm_required] = false
           []
         else

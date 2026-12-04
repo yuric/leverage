@@ -12,6 +12,7 @@ class World
   ACTION = "00000000-0000-4000-8000-000000000301".freeze
   DIGEST = ("5d1e3f2a" * 8).freeze
   OTHER_DIGEST = ("a1b2c3d4" * 8).freeze
+  THIRD_DIGEST = ("c0ffee12" * 8).freeze
   WEB_ROLE = "arn:aws:iam::111111111111:role/leverage-accounts-production-web".freeze
   WORKER_ROLE = "arn:aws:iam::111111111111:role/leverage-accounts-production-worker".freeze
   ROUTER_SECRET = "made-up-router-secret".freeze
@@ -23,6 +24,8 @@ class World
   TOKEN_KEY = OpenSSL::PKey::EC.generate("prime256v1")
   TOKEN_KEY_ID = "test-1".freeze
   SESSION_LABEL = /\Amade-up-/
+  # The release the service runs as (SERVICE_BUILD).
+  BUILD = "made-up-build-1".freeze
 
   attr_reader :deps, :journal, :kv, :store, :accounts, :registry, :functions, :database, :signer, :sites, :logs,
               :metrics, :lines, :edge
@@ -34,7 +37,10 @@ class World
     @lines = []
     @kv = Fakes::KV.new
     @edge = Fakes::Edge.new(@journal)
-    @store = Hosting::Store.new(@kv, edge: @edge, log: ->(line) { @lines << line })
+    @store = Hosting::Store.new(@kv, edge: @edge, log: ->(line) { @lines << line }, clock: -> { @time }, build: BUILD)
+    # The web app places' count, as the service's provisioning makes it
+    # (infra/hosted-apps/README.md).
+    @kv.put(:records, Hosting::Store::WEB_APP_PLACES.merge("places" => 0, "initialized" => true, "build" => BUILD))
     @accounts = Fakes::Accounts.new
     @accounts.sessions[TOKEN] = { "account_id" => ACCOUNT, "verified" => true, "locked" => false }
     @accounts.sessions[OTHER_TOKEN] = { "account_id" => OTHER_ACCOUNT, "verified" => true, "locked" => false }
@@ -55,7 +61,7 @@ class World
         cluster_endpoint: "cluster.example.internal",
         receipt_keys: [{ "key_id" => "hosting-p256-1", "key_arn" => "arn:aws:kms:us-east-1:123456789012:key/current", "status" => "current" }],
         accounts_web_role_arn: WEB_ROLE, accounts_worker_role_arn: WORKER_ROLE,
-        hosting_token_keys: [World.token_key_entry]
+        hosting_token_keys: [World.token_key_entry], web_app_places: 420
       ),
       store: @store, accounts: @accounts, registry: @registry, functions: @functions, database: @database,
       signer: @signer, sites: @sites, logs: @logs, metrics: @metrics,
@@ -154,18 +160,13 @@ class World
     router.call(request(method, path, body, token: nil, headers: all, cookies: cookies))
   end
 
-  # Runs the queued asynchronous invokes of the teardown worker.
-  def run_teardown_worker
+  # Runs the queued asynchronous invokes of the teardown worker, as its
+  # handler does (handlers.rb, teardown_worker). deps: the teardown
+  # function's own, for a test that gives it a configuration of its own.
+  def run_teardown_worker(deps: @deps)
     while (job = @functions.async.find { |name, _| name == "leverage-hosting-teardown" })
       @functions.async.delete(job)
-      payload = job[1]
-      if payload["remove_app"]
-        Hosting::Remover.new(@deps).run(payload["remove_app"])
-      elsif payload["remove_deploy"]
-        Hosting::Remover.new(@deps).run_deploy_removal(payload["remove_deploy"])
-      else
-        Hosting::Teardown.new(@deps).run(payload["teardown_account"])
-      end
+      Hosting::TeardownWorker.run(deps, job[1])
     end
   end
 end

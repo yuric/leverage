@@ -40,7 +40,7 @@
       <div><dt>Imaginarium entry</dt><dd><%= entry.is_a?(Hash) ? "#{entry["id"]}, version #{entry["version"]}" : "None" %></dd></div>
       <div><dt>State</dt><dd><%= @app["state"] %></dd></div>
       <div><dt>Shared</dt><dd><%= @app["shared"] ? admin_app_time(@app["shared_at"], "Yes") : "No" %></dd></div>
-      <div><dt>Deployed</dt><dd><%= admin_app_time(@app["deployed_at"], "Not deployed") %></dd></div>
+      <div><dt>Deployed</dt><dd><%= admin_app_deployed(@app) %></dd></div>
       <div><dt>Task</dt><dd><%= @app["task_id"] %></dd></div>
       <div><dt>Workspace</dt><dd><%= @app["workspace_id"] %></dd></div>
       <div><dt>Stack</dt><dd><%= @app["stack"] %></dd></div>

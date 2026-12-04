@@ -40,12 +40,15 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
     public let priority: Priority?
     public let workReference: String?
     public let mentionID: UUID?
+    /// The mention attempt whose proposal this is: the API takes the
+    /// request only while that attempt is open (FR-128).
+    public let attemptID: UUID?
     public let labelNames: [String]?
 
     public init(
         title: String, details: String? = nil, criteria: [CriterionInput],
         projectID: UUID? = nil, priority: Priority? = nil, workReference: String? = nil, mentionID: UUID? = nil,
-        labelNames: [String]? = nil
+        attemptID: UUID? = nil, labelNames: [String]? = nil
     ) {
         self.title = title
         self.details = details
@@ -54,6 +57,7 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
         self.priority = priority
         self.workReference = workReference
         self.mentionID = mentionID
+        self.attemptID = attemptID
         self.labelNames = labelNames
     }
 
@@ -63,6 +67,7 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
         case projectID = "project_id"
         case workReference = "work_reference"
         case mentionID = "mention_id"
+        case attemptID = "attempt_id"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -75,6 +80,7 @@ public struct CreateTaskRequest: Encodable, Equatable, Sendable {
         try container.encodeIfPresent(priority, forKey: .priority)
         try container.encodeIfPresent(workReference, forKey: .workReference)
         try container.encodeIfPresent(mentionID?.contractString, forKey: .mentionID)
+        try container.encodeIfPresent(attemptID?.contractString, forKey: .attemptID)
         try container.encodeIfPresent(labelNames, forKey: .labelNames)
     }
 }

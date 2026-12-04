@@ -15,8 +15,27 @@ module Hosting
         @arn = arn
       end
 
-      def put(name, prefix)
-        with_etag { |etag| @client.put_key(kvs_arn: @arn, key: name, value: prefix, if_match: etag) }
+      # The key Edge#invalidate writes. No app's name holds "_", so the
+      # viewer function never looks it up, and list leaves it out.
+      FENCE_KEY = "_fence".freeze
+
+      # fence: asked after each attempt's ETag is read and before its
+      # write; when it answers false nothing is written and :fenced is
+      # returned. A write whose ETag another write changed meanwhile fails
+      # with a conflict, and the next attempt asks the fence again
+      # (EdgeSites). Returns :written.
+      def put(name, prefix, fence: nil)
+        with_etag do |etag|
+          return :fenced if fence && !fence.call
+          @client.put_key(kvs_arn: @arn, key: name, value: prefix, if_match: etag)
+        end
+        :written
+      end
+
+      # Changes the store's ETag and no app's name, so every write still
+      # in flight fails and is fenced again.
+      def invalidate
+        with_etag { |etag| @client.put_key(kvs_arn: @arn, key: FENCE_KEY, value: Time.now.utc.iso8601(6), if_match: etag) }
       end
 
       # A name that is not there is already withdrawn.
@@ -35,6 +54,7 @@ module Hosting
           token = page.next_token
           break if token.nil? || token.empty?
         end
+        entries.delete(FENCE_KEY)
         entries
       end
 

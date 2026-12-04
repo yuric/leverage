@@ -47,8 +47,21 @@ struct RunnerTiming: Sendable {
     var jobPollInterval: Duration = .seconds(30)
     /// How the job poll waits; a test gives a clock of its own.
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-    /// The time now, which a job's time limit is measured from (RD-34).
+    /// The time now, which a job's time limit and a mention attempt's
+    /// deadline are measured from (RD-34, FR-128); the attempt's only once.
     var now: @Sendable () -> Date = { Date() }
+    /// The runner's monotonic clock. A mention attempt's deadline is
+    /// converted to it once, when the attempt starts, so that moving the
+    /// Mac's clock never lengthens or shortens what is left (FR-128).
+    var instant: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    /// How long one try of a mention's cost report may take; a report not
+    /// taken by then is sent again apart from the loop (FR-129).
+    var lateReportWindow: Duration = .seconds(5)
+    /// A mention attempt's length, ten minutes (FR-128): how long its start
+    /// is sent again under its key from its first send, and the most the
+    /// runner gives an attempt from the start's answer, whatever the Mac's
+    /// clock says.
+    var mentionAttemptLength: Duration = .seconds(600)
 
     static let standard = RunnerTiming(
         nextWait: 30, errorPause: .seconds(1), idlePause: .seconds(1), heartbeatInterval: thirdOfWhatIsLeft)
@@ -82,12 +95,16 @@ final class RunnerLoop: @unchecked Sendable {
     private var stopping = false
     private var working: Task<RunnerExit, Never>?
     private let continuing: WorkToContinue?
+    /// The seat the run is for, which scopes its kept cost reports; nil
+    /// keeps them in memory only.
+    private let seatID: UUID?
 
     init(
         role: SeatRole, api: any AgentAPI, driver: any ToolDriver, workRoot: URL, home: String,
         supportFolder: String, timing: RunnerTiming = .standard, interruption: Interruption? = nil, continuing: WorkToContinue? = nil,
-        providerTables: ProviderTables = .generated, isolatedRoot: URL? = nil, log: Log
+        seatID: UUID? = nil, providerTables: ProviderTables = .generated, isolatedRoot: URL? = nil, log: Log
     ) {
+        self.seatID = seatID
         self.providerTables = providerTables
         self.role = role
         self.continuing = continuing
@@ -168,7 +185,13 @@ final class RunnerLoop: @unchecked Sendable {
         let reviewer = ReviewerFlow(
             context: context, canRunReview: role != .general || ProviderTables.generated.canReview(context.interruption.provider))
         let jobs = JobFlow(context: context, isolatedDriver: recommendationDriver)
-        let mentions = isolatedDriver.map { MentionFlow(context: context, driver: $0) }
+        // Cost reports an earlier run kept are sent whatever this run can reply to (FR-129).
+        let lateCosts = LateMentionCosts(folder: seatID.map {
+            LateMentionCosts.folder(supportFolder: context.supportFolder, seatID: $0)
+        })
+        lateCosts.resume(context: context)
+        defer { lateCosts.stop() }
+        let mentions = isolatedDriver.map { MentionFlow(context: context, driver: $0, lateCosts: lateCosts) }
         if let continuing {
             let settled = await settle {
                 switch continuing {
@@ -182,6 +205,9 @@ final class RunnerLoop: @unchecked Sendable {
             // `stopping` too: a stop before `run()` records the task has
             // nothing to cancel yet.
             if Task.isCancelled || lock.withLock({ stopping }) { return .stopped }
+            // A start whose answer was lost may have opened an attempt (FR-128).
+            if let mentions, !mentions.pendingStarts.all.isEmpty,
+               let exit = await settle({ try await mentions.reconcileStarts() }) { return exit }
             let item: NextItem
             let asked = ContinuousClock.now
             do {

@@ -33,13 +33,27 @@ public final class FakeSubscriptionPlansStore: SubscriptionPlansStoring, @unchec
 }
 
 /// A `SubscriptionStoring` in memory, for tests. A test can start it at a
-/// state, make saving fail, and read what was saved, in order.
+/// state, make saving fail, and read what was saved, in order. `stored` is
+/// what is kept for `account`, the made-up hosted account the tests sign in
+/// with; every other account's is in `others`.
 public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendable {
+    /// The hosted account `stored` belongs to.
+    public static let account = UUID(uuidString: "5B9144B7-3C5F-4425-90E9-11BF3C65521A")!
+
     public let stored: Locked<SubscriptionSnapshot>
-    /// Every snapshot `save` was given, in order, failures included.
+    /// What is kept for accounts other than `account`.
+    public let others = Locked<[UUID: SubscriptionSnapshot]>([:])
+    /// Every snapshot `save` was given, for any account, in order, failures included.
     public let saves = Locked<[SubscriptionSnapshot]>([])
+    /// The account of each of `saves`, in the same order.
+    public let savedAccounts = Locked<[UUID]>([])
     /// When set, `save` throws it and keeps nothing.
     public let failure = Locked<(any Error)?>(nil)
+    /// The snapshot an earlier build kept for no account; its notes are
+    /// given for the very payment it holds.
+    public let legacy = Locked<SubscriptionSnapshot?>(nil)
+    /// The accounts and payments `legacyNotes` was asked for, in order.
+    public let legacyAsks = Locked<[(UUID, SubscriptionPaymentDue)]>([])
 
     public init(stored: SubscriptionSnapshot = .none) {
         self.stored = Locked(stored)
@@ -49,12 +63,25 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
         self.init(stored: SubscriptionSnapshot(state))
     }
 
-    public func load() -> SubscriptionSnapshot { stored.value }
+    public func load(account: UUID) -> SubscriptionSnapshot {
+        account == Self.account ? stored.value : others.value[account] ?? .none
+    }
 
-    public func save(_ snapshot: SubscriptionSnapshot) throws {
+    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
         saves.update { $0.append(snapshot) }
+        savedAccounts.update { $0.append(account) }
         if let error = failure.value { throw error }
-        stored.value = snapshot
+        if account == Self.account {
+            stored.value = snapshot
+        } else {
+            others.update { $0[account] = snapshot }
+        }
+    }
+
+    public func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote] {
+        legacyAsks.update { $0.append((account, due)) }
+        guard let legacy = legacy.value, legacy.state == .paymentDue(due) else { return [] }
+        return legacy.localNotes
     }
 }
 
@@ -82,6 +109,9 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
     /// What `isAvailable` answers.
     public let available = Locked(true)
     public let planReads = Locked(0)
+    /// When set, `plans` takes its answer, then waits for this stream to
+    /// finish before it gives it.
+    public let plansGate = Locked<AsyncStream<Void>?>(nil)
     public let reads = Locked(0)
     /// When set, `subscription` waits for this stream to finish before it answers.
     public let readGate = Locked<AsyncStream<Void>?>(nil)
@@ -159,7 +189,9 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
 
     public func plans() async throws -> SubscriptionPlanList {
         planReads.update { $0 += 1 }
-        return try plansAnswer.value.get()
+        let answer = plansAnswer.value
+        if let gate = plansGate.value { for await _ in gate {} }
+        return try answer.get()
     }
 
     public func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout {

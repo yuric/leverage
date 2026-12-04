@@ -167,6 +167,50 @@ interactive board remains unmeasured. The probe used development sign-in
 and an existing guest disk. Notarized launch, macOS 14 hardware, hosted
 signup and public-app guest provisioning and updates remain untested.
 
+### Stand-in task completed in a fresh guest, December 3, 2026
+
+The [completed-task rehearsal](../../scripts/runtime-prototype/README.md#rehearse-a-completed-task-across-two-guest-restarts)
+used the API and Swift client from `4372c439` on macOS 26.5.1 (25F80).
+The API image was prepared using Docker before the run. Its guest manifest
+was `sha256:d14c8877bc94d4694622aa3c2912613f76b9447346c17daeb8bd7a1b6cde4bd6`.
+The first runtime command excluded Docker tools from PATH on an M3 Ultra
+with Swift 6.3.3 and Docker Desktop installed and running. The guest checked for absent Docker tools and
+socket, then served the workspace through containerd and runc.
+
+The first run of the unmodified Swift core-loop test passed in 24.465 s. The real helper
+started a builder and reviewer using stand-in tools. Their task reached
+Done after one failed and one passing review. Before shutdown, after a
+graceful guest restart and after a forced stop and restart, the original
+owner session read the same Done task on the board and task page. Its
+task record, two build criteria and one independent review criterion, two
+reviews and 30 task events had identical
+hashes on all three reads. All 60 workspace events passed independent
+replay and audit before shutdown and after the forced restart. Each boot
+recorded a new sweep, and PostgreSQL showed the restricted role for the
+API and sweep. This exercised the board API under development sign-in.
+The public app launch, hosted sign-in and clean hardware gates remain open.
+
+An independently provisioned guest repeated the first sequence in
+16.632 s with the same counts. A third run forced the guest off before
+any graceful shutdown. The real Swift core loop passed in 18.985 s. The
+same owner read the same task on all three boots, with 30 task events,
+two reviews and three criteria. The workspace replay and audit matched
+on all three boots at 60 events. The imported API manifest was
+`sha256:7b8851cb0c0c5cca9634228320b147f33d235b2592b7cce514adec15487489c7`,
+built from the API tree of `e99eff47`, identical at `aca03795`. The
+launcher detected a host Docker socket. It excluded the Docker tools
+from its command path. On a clean checkout of `3bcf6c00`, the isolated
+Apple Swift 6.3.3 core loop passed in 16.402 s. The host Docker socket
+was present. The script imported the same API manifest
+`sha256:7b8851cb0c0c5cca9634228320b147f33d235b2592b7cce514adec15487489c7`
+built from `e99eff47`. Its API tree matches `3bcf6c00`. On the forced
+boot PostgreSQL
+reported automatic recovery. All three boots matched the 60-event audit
+and task receipt SHA-256
+`196654bbbedab255b9c923dce0f27e2951afa237854d864f3b47033ca134ae27`.
+The launcher retains the source commit and working-tree status and sets
+the Mac home and temporary directory for Swift inside the rehearsal.
+
 ### Synthetic two-task migration rehearsal, December 3, 2026
 
 The [repeatable migration rehearsal](../../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)
@@ -556,6 +600,22 @@ Quit after the observer found the task. The interrupted run confirmed
 revocation and a clean guest exit. Dirty package source, a mismatched
 signed guest revision and launching without the private driver inputs
 were each refused.
+
+At checker 577d5693, the normal 111 s run and the checked-in
+`--quit-after-board` 120 s run found a non-minimized window and a
+visible AXButton for the task under the Ideas heading. The observed
+role chain was AXWindow, AXGroup, AXScrollArea, AXButton. Both runs
+confirmed revocation of their own hosted session and a clean guest
+exit. In Quit mode the driver reports its interrupted board observation
+as a failure at the preceding row-count checkpoint. The receipt records
+the requested Quit and both cleanup results. These checker and observer
+SHA-256s bind the two observations:
+
+| Checker input | SHA-256 |
+| --- | --- |
+| `check-app.sh` | `5e533c82a5bc7369ce0dfe61a1926435fbe331344a9fbe70b40c6ec8da48dfa3` |
+| `ObserveWindow.swift` | `ed19628a7e7d869b14d10cace023deb82b9ce5a93dbd97da5e484401314fc2c8` |
+| `run-observed-app.py` | `53ad74da0f5f9b4e489eace9b60beb5687d427e9f81f87e55bd8ebcc57a44d32` |
 
 The signed private debug app uses a compiled-in manifest and a one-time
 permit snapshot. The sign-in model uses memory-backed sessions, with no

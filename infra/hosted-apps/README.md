@@ -81,7 +81,7 @@ fixed, so the roles stack can name them before they exist.
    leaves room for both reservations and the 100 unreserved. The quota
    granted caps the number of web apps: see
    [Web app places](#web-app-places). Record the granted figure; the
-   alarms stack's `ConcurrencyQuota` takes it.
+   service stack's and the alarms stack's `ConcurrencyQuota` take it.
 5. For now the apps domain is `ageoflever.com`, by the owner's decision of
    2026-12-03: apps live at `<name>.ageoflever.com`, and no domain is
    bought or submitted to the Public Suffix List, which is deferred, not
@@ -124,18 +124,47 @@ fixed, so the roles stack can name them before they exist.
    the roles stack with both `KeyArn` outputs in `ReceiptKeyArns`.
 10. Build the hosting service's zip package (`handlers.rb` at its root,
     module `Hosting::Handlers`) for arm64, upload it to an artifact bucket
-    in the apps account under a key of its own, and compute the origin
-    header as in [Router key](#router-key).
+    in the apps account under a key of its own, and read the router key's
+    version and compute the origin header as in [Router key](#router-key).
 11. Deploy the service stack with `Publish=false`, `CurrentReceiptKey=1`,
     `NextReceiptKey=2`, the certificate ARN, the abuse address of HA-27,
     `HostingTokenKeys` (the account service's hosting token public key
     entry, from `bin/rails hosting_tokens:generate_key`, see
-    [infra/accounts/README.md](../accounts/README.md#hosting-tokens))
-    `RouterKeySlot=a` and the origin header, from a parameters file in the
+    [infra/accounts/README.md](../accounts/README.md#hosting-tokens)),
+    `ConcurrencyQuota` (the quota granted in step 4),
+    `RouterKeyVersion` and the origin header, from a parameters file in the
     folder [Router key](#router-key) makes; remove the folder afterwards.
     Test an app host through the distribution's
     `cloudfront.net` name with a `Host` header, then update with
-    `Publish=true` and `HostedZoneId`. Then wire the account service to
+    `Publish=true` and `HostedZoneId`. Before the account service or any
+    Mac is directed to this service, and again after every upgrade of
+    the service stack, initialize the web app places' count: until it is
+    initialized every new web app's grant is answered `503 unavailable`
+    with `Retry-After: 60`, and the Mac helper gives up after a few
+    seconds ([Web app places](#web-app-places)). An update of the stack
+    with a new `ArtifactKey` closes admission the same way until the
+    count is recounted under that release. Invoke the figures function
+    and check that the invocation reported no error, that the count is
+    initialized and that it was recounted under the package's key:
+
+    ```bash
+    aws lambda invoke --function-name leverage-hosting-figures \
+      --query FunctionError --output text out.json   # must print None
+    aws dynamodb get-item --table-name leverage-hosting-records \
+      --key '{"pk":{"S":"WEB_APP_PLACES"},"sk":{"S":"WEB_APP_PLACES"}}' \
+      --consistent-read --query Item.initialized.BOOL  # must print true
+    aws dynamodb get-item --table-name leverage-hosting-records \
+      --key '{"pk":{"S":"WEB_APP_PLACES"},"sk":{"S":"WEB_APP_PLACES"}}' \
+      --consistent-read --query Item.build.S   # must print the ArtifactKey
+    ```
+
+    A figures invocation fails while the count is not initialized, and
+    while a mark could not be mended because it kept meeting another
+    write (`out.json` names the error, and the function's log has
+    `web_places_reconcile_failed`); one that finds another invocation
+    initializing the count fails as busy. Invoke it again until all
+    three checks pass; an initialization that stopped without giving its
+    hold up (a timeout) holds the count for 11 minutes. Then wire the account service to
     the admin API by steps 2 and 3 of
     [Hosted apps in infra/accounts/README.md](../accounts/README.md#hosted-apps),
     not by hand. Its IAM administrator updates the IAM bootstrap stack
@@ -197,21 +226,25 @@ fixed, so the roles stack can name them before they exist.
 
 ## Router key
 
-The data stack holds two key slots, the secrets `leverage-hosting/router`
-(slot `a`) and `leverage-hosting/router-b` (slot `b`), each one generated
-64-character value under the JSON key `key`. The service stack's
-`RouterKeySlot` (`a` by default) names the slot the router reads. The
-router derives two values from that key with HMAC-SHA256 and a fixed label
-each, lower-case hex: the gate cookie's key with the label `gate`, and the
-value of the `X-Leverage-Origin` header CloudFront adds with the label
-`origin`. The service stack's `OriginSecret` must always be the header of
-the key in `RouterKeySlot`'s slot.
+The data stack holds the secret `leverage-hosting/router`, one generated
+64-character value under the JSON key `key`. The router reads it at the
+version the service stack's `RouterKeyVersion` names, never at whatever
+version is current, so a key written to the secret changes nothing until
+a stack update names its version. The router derives two values from that
+key with HMAC-SHA256 and a fixed label each, lower-case hex: the gate
+cookie's key with the label `gate`, and the value of the
+`X-Leverage-Origin` header CloudFront adds with the label `origin`. The
+service stack's `OriginSecret` must always be the header of the key of
+`RouterKeyVersion`. While a change of key is under way,
+`PreviousRouterKeyVersion` names the version before it, and the router
+accepts that version's header too; it is empty otherwise.
 
 A key or a header is only ever written inside one fail-fast subshell that
 sets `umask 077` first and makes a new folder for its files, so a failed
 step stops before anything is written elsewhere. For the first service
-stack deploy, this writes slot `a`'s header to a new folder and prints the
-folder's path, without putting the key on a command line:
+stack deploy, this writes the current version's ID and its header to a
+new folder and prints the folder's path, without putting the key on a
+command line:
 
 ```sh
 (
@@ -220,106 +253,168 @@ folder's path, without putting the key on a command line:
   dir=$(mktemp -d)
   cd "$dir"
   aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager get-secret-value \
-    --secret-id leverage-hosting/router --query SecretString --output text |
+    --secret-id leverage-hosting/router --output json |
     python3 -I -c 'import sys, json, hmac, hashlib
-key = json.load(sys.stdin)["key"].encode()
+value = json.load(sys.stdin)
+key = json.loads(value["SecretString"])["key"].encode()
+open("router-key-version.txt", "x").write(value["VersionId"] + "\n")
 open("origin-secret.txt", "x").write(hmac.new(key, b"origin", hashlib.sha256).hexdigest() + "\n")'
+  version=$(tr -d '\n' <router-key-version.txt)
+  aws --profile "$AWS_PROFILE" --region us-east-1 secretsmanager update-secret-version-stage \
+    --secret-id leverage-hosting/router --version-stage "leverage-router-keep-$(printf %.12s "$version")" \
+    --move-to-version-id "$version"
   echo "$dir"
 )
 ```
 
 The folder can be read only by you. Put the service stack's parameters
-file in it, and remove the folder once the stack is deployed.
+file in it, with `RouterKeyVersion` and `OriginSecret` from the two files
+and `PreviousRouterKeyVersion` left empty, and remove the folder once the
+stack is deployed.
+
+Secrets Manager deletes old versions that carry no staging label as
+versions accumulate, and `AWSCURRENT` and `AWSPREVIOUS` move with every
+new version. So each version the stack may name carries a retention label
+of its own, `leverage-router-keep-` and the first 12 characters of its
+ID, put there above for the first version. The label is added before the
+stack names the version, and `change-router-key.sh` removes it only right
+after an update of its own has succeeded and a fresh read of the stack
+shows the version in neither `RouterKeyVersion` nor
+`PreviousRouterKeyVersion`. A run that stops, or whose change set is
+refused, removes nothing, so a stale run can never take the label off a
+version another operator's change put in use. A version abandoned by a
+failed update keeps its label; remove it by hand once the stack names it
+nowhere, if you want Secrets Manager to delete it.
 
 ### Changing the key
 
-The new key goes into the slot not in use, and one service stack update
-switches `RouterKeySlot` and `OriginSecret` together. The key in use is
-never written, so a matching pair of key and header exists at every step,
-and a failed update rolls both back to it. The router reads its key once
-per execution environment; switching the slot changes its secret's ARN,
-so Lambda starts every router environment afresh with the new key.
-
-Changes of key are serial: one operator at a time, from reading the slot
-through the checks after the update or the rollback. The script below
-refuses to start while the service stack has an update in progress, and
-reads `RouterKeySlot` from the stack again immediately before it writes
-the key, refusing if it changed. Neither check stops two operators who
-start at the same moment: a second change that writes the slot the first
-has just switched to leaves the router reading a key CloudFront has no
-header for. Nothing in the templates can lock this; agree on who changes
-the key before starting.
-
-A few minutes of 403s remain. During the update the router's new
-configuration and CloudFront's new header take effect at different
-moments, and CloudFront's takes minutes to reach every edge location.
-Shared static sites served from the bucket are not affected. A change with
-no 403 at all needs the router to accept the previous header for a short
-window, which it does not do. Every gate cookie stops working, so every
-visitor of a private app opens it again.
-
-Choose a quiet hour, then run, in one go:
+[`change-router-key.sh`](change-router-key.sh) changes the key with no
+403. Run it from the repository with the apps account's profile, at a
+quiet hour:
 
 ```sh
-(
-  set -eu
-  umask 077
-  dir=$(mktemp -d)
-  trap 'rm -rf "$dir"' EXIT
-  cd "$dir"
-  stack=leverage-hosting-service
-  cfn() { aws --profile "$AWS_PROFILE" --region us-east-1 "$@"; }
-  slot() {
-    cfn cloudformation describe-stacks --stack-name "$stack" --output text \
-      --query "Stacks[0].Parameters[?ParameterKey=='RouterKeySlot'].ParameterValue"
-  }
-  status=$(cfn cloudformation describe-stacks --stack-name "$stack" \
-    --query 'Stacks[0].StackStatus' --output text)
-  case "$status" in
-    *_COMPLETE) ;;
-    *) echo "the service stack is $status; stop" >&2; exit 1 ;;
-  esac
-  current=$(slot)
-  if [ "$current" = a ]; then next=b; secret=leverage-hosting/router-b
-  else next=a; secret=leverage-hosting/router; fi
-  cfn cloudformation describe-stacks --stack-name "$stack" --output json |
-    NEXT="$next" python3 -I -c 'import json, os, sys, secrets, hmac, hashlib
-key = secrets.token_hex(32)
-open("router-key.json", "x").write(json.dumps({"key": key}))
-change = {"RouterKeySlot": os.environ["NEXT"],
-          "OriginSecret": hmac.new(key.encode(), b"origin", hashlib.sha256).hexdigest()}
-params = [{"ParameterKey": p["ParameterKey"], "ParameterValue": change[p["ParameterKey"]]}
-          if p["ParameterKey"] in change else {"ParameterKey": p["ParameterKey"], "UsePreviousValue": True}
-          for p in json.load(sys.stdin)["Stacks"][0]["Parameters"]]
-open("parameters.json", "x").write(json.dumps(params))'
-  [ "$(slot)" = "$current" ] || { echo "RouterKeySlot changed meanwhile; stop" >&2; exit 1; }
-  cfn secretsmanager put-secret-value --secret-id "$secret" --secret-string file://router-key.json
-  cfn cloudformation update-stack --stack-name "$stack" --use-previous-template \
-    --parameters file://parameters.json
-  cfn cloudformation wait stack-update-complete --stack-name "$stack"
-  distribution=$(cfn cloudformation describe-stacks --stack-name "$stack" --output text \
-    --query "Stacks[0].Outputs[?OutputKey=='DistributionId'].OutputValue")
-  cfn cloudfront wait distribution-deployed --id "$distribution"
-  echo "now on slot $next"
-)
+AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh
 ```
 
+It works in a private folder of its own, removed when it ends, also
+after a failure, and puts neither the key nor the header on a command
+line. In order, it:
+
+1. writes a new key as a new version of `leverage-hosting/router`, with
+   its retention label, which the router does not read yet;
+2. updates the service stack: `RouterKeyVersion` becomes the new version,
+   `PreviousRouterKeyVersion` the version before it and `OriginSecret`
+   the new version's header. CloudFormation updates the router before
+   the distribution, which depends on it through the router's function
+   URL, and the new configuration starts every router environment afresh,
+   so every router accepts both headers before any edge location sends
+   the new one;
+3. waits until the distribution is deployed, when every edge location
+   sends the new header;
+4. updates the stack again with `PreviousRouterKeyVersion` empty, and
+   the previous header is refused from then on;
+5. removes the previous version's retention label, as above.
+
+It first adds the retention label to the versions the stack names, if
+they lack it. It uses the stack's own template: only `--migrate` passes
+one, and no environment variable changes that.
+
+It reads the stack in one call each time, and a failed read stops it
+before it writes anything: it never takes a read that failed for an empty
+`PreviousRouterKeyVersion`.
+
+Each update is a change set that the script executes only if the stack
+still names the versions it read, and CloudFormation itself refuses to
+execute a change set made before another update of the stack. So two
+operators need not agree who goes first: a second change stops the one
+that would overwrite it, and since the router reads only the versions
+the stack names, nothing written to the secret meanwhile changes what it
+uses. The stack always holds a matching pair of key and header. The
+script refuses to start while the service stack has an update in
+progress.
+
+Every gate cookie stops working at step 2, since the gate key is the
+current key's alone, so every visitor of a private app opens it again.
+Shared static sites served from the bucket are not affected.
+
 Then open a private app and a web app through their addresses and check
-that neither answers 403. The folder is removed when the subshell ends,
-also after a failure.
+that neither answers 403.
 
 Rollback:
 
-- If the update fails, CloudFormation rolls `RouterKeySlot` and
-  `OriginSecret` back together to the previous slot and its header, whose
-  key was not touched, and the script stops. Wait for
-  `UPDATE_ROLLBACK_COMPLETE`, then for the distribution
-  (`aws cloudfront wait distribution-deployed`), and check the apps again.
-- If the update completes but the apps answer 403 after the distribution
-  is deployed, update the stack back to the previous slot with that slot's
-  header, computed as for the first deploy from its secret, which is
-  unchanged.
-- Never write a key into the slot `RouterKeySlot` names.
+- If the update of step 2 fails, CloudFormation rolls back to the
+  previous version and its header, and the script stops. The new version
+  stays in the secret, unused. CloudFront may already have started to
+  send the new header, which the router stops accepting when it is
+  rolled back, so a rollback can cause 403s until the distribution is
+  deployed again (`aws cloudfront wait distribution-deployed`). Check
+  the apps then, and run the script again for a new key.
+- If the script stops after step 2, for any reason, the stack keeps
+  `PreviousRouterKeyVersion`, and the router still accepts both headers.
+  Run the script again: it sees the change that did not finish, waits
+  for the distribution and carries out step 4 only.
+- To go back to the previous key after a change completed, run the
+  script with that version's ID, which the change printed as the
+  version it moved from:
+
+  ```sh
+  AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh --to <previous version ID>
+  ```
+
+  It adds the earlier version's retention label again, then makes the
+  same two updates as a change: the earlier version current with the
+  later one as previous and the earlier version's header, a wait for the
+  distribution, the previous cleared. Both versions keep their labels
+  through the update and CloudFront's move; the later one's goes last.
+  It writes no new key, and stops before any update if Secrets Manager
+  no longer holds the earlier version.
+
+### Moving from key slots
+
+A service stack deployed with `RouterKeySlot` moves to `RouterKeyVersion`
+with the key the router uses now, whichever slot holds it:
+
+```sh
+AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh \
+  --migrate --artifact-key <key of the package built from this commit> \
+  --concurrency-quota <the granted quota of step 4>
+```
+
+First build the hosting service's package from the same commit as the
+script and upload it to the artifact bucket under a new key, as in step
+10 of the first deploy. The earlier router reads its slot's secret at
+its current version and does not know `RouterKeyVersion`, so the move
+must also replace the router's code: `--migrate` refuses to run without
+`--artifact-key`, and never keeps the stack's earlier `ArtifactKey`.
+`service.yaml` requires `ConcurrencyQuota` ([Web app places](#web-app-places)):
+a stack that does not have it yet stops the run, before anything is
+written, unless `--concurrency-quota` gives it; a stack that has it keeps
+its value when the option is left out.
+
+1. It reads `RouterKeySlot`. For slot `a`, the version is the current
+   version of `leverage-hosting/router`. For slot `b`, it copies the
+   current key of `leverage-hosting/router-b` into a new version of
+   `leverage-hosting/router` and makes it that secret's `AWSCURRENT`,
+   never putting the key on a command line. Either way, a router
+   environment that starts during the update finds the key CloudFront's
+   header is made from, whichever code and secret it has at that moment.
+2. It gives that version its retention label, then updates the service
+   stack with the `service.yaml` beside the script and the new
+   `ArtifactKey`, with `RouterKeyVersion` set to that version,
+   `RouterKeySlot` dropped and every other parameter, `OriginSecret`
+   among them, unchanged.
+3. Then update the roles stack, whose router role no longer reads
+   `leverage-hosting/router-b`, and the data stack, which no longer
+   exports it. The service stack must be moved first: while it still
+   reads slot `b`, either update would end the router's access to its
+   key. The secret `leverage-hosting/router-b` is kept by its retain
+   policy and can be deleted by hand afterwards.
+
+The move uses the change set check of a change of key. A stack that
+already has `RouterKeyVersion` is refused, and a change of key on a
+stack with `RouterKeySlot` stops and asks for `--migrate`. Use a checkout
+whose `service.yaml` is the one you mean to deploy, with no other new
+parameter.
 
 ## The DNS Firewall's names
 
@@ -472,12 +567,27 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   router answer must never be kept. Every function that writes a name
   entry updates the store (the control, jobs and deploy roles hold
   `leverage-hosting-edge-writes`), and the hourly figures reconcile
-  it. `infra/hosted-apps/test_viewer_function.mjs` runs the viewer
+  it. Every write names the store's ETag and is checked against the name
+  entry after reading it; a withdrawal (before it deletes the name), and
+  the deletion of a site's previous files, write the key `_fence` to
+  change the ETag, so a write
+  still in flight fails and is checked again
+  ([hosting-api.md](../../docs/hosted-apps/hosting-api.md)). No app's
+  name holds `_`, so the viewer function never looks `_fence` up.
+  `infra/hosted-apps/test_viewer_function.mjs` runs the viewer
   function's code with Node; CI runs it in the accounts job.
 - The edge store can keep a site that is no longer shared until the
   hourly reconcile in two cases: when both the store's delete and the
   name entry's withdrawal-pending mark fail, or when the read of the
-  entry after a successful publish fails.
+  entry after a successful publish fails. The hourly job fails, and its
+  alarm fires, when any name's mend fails.
+- A deploy's switch is not sent after minute 15 of the deploy. Its
+  connection, TLS and read waits are each bounded by the time left, not
+  their sum, and DynamoDB may still commit a transaction whose answer did
+  not come. The worker reads the deploy back and fails it only while it
+  is unswitched; when the switch committed, it mends the edge and goes on
+  to the receipt. So minute 15 is the submission deadline, not a cutoff
+  for going live.
 - The router's reserved concurrency (`RouterConcurrency`, 50) caps every
   app's visits together, not each app's: one busy app slows the others.
 - A WAFv2 web ACL, `leverage-hosting-apps`, is on the distribution, with a
@@ -549,6 +659,11 @@ metric filters into the `Leverage/Hosting` namespace and alarms on them:
 | `leverage-hosting-database-close-failures` | `"event": "database_close_failed"`, with the app | the figures' and the database guard's |
 | `leverage-hosting-edge-reconcile-failures` | `"event": "edge_reconcile_failed"`: the hourly repair of the edge failed, so a site no longer shared may still be served from the edge | `/aws/lambda/leverage-hosting-figures` |
 | `leverage-hosting-deploy-binding-mismatches` | `"event": "deploy_binding_mismatch"`: a deploy that did not match its grant, failed as `internal` | `/aws/lambda/leverage-hosting-deploy` |
+| `leverage-hosting-site-unpack-failures` | `"event": "site_unpack_failed"`, with the deploy and a `reason` of `throttled` or `no_answer`: a static deploy failed as `function_failed` because the site unpacker was throttled or its answer never came | `/aws/lambda/leverage-hosting-deploy` |
+| `leverage-hosting-web-app-places-full` | `"event": "web_app_places_full"`, with the `places`: a new web app was refused because every promised place is taken ([Web app places](#web-app-places)) | `/aws/lambda/leverage-hosting-control` |
+| `leverage-hosting-web-places-reconcile-failures` | `"event": "web_places_reconcile_failed"`: the initialization or the hourly mend of the web app places' count failed, or a mark could not be mended; the figures invocation fails too | `/aws/lambda/leverage-hosting-figures` |
+| `leverage-hosting-web-places-count-mismatch` | `"event": "web_places_count_mismatch"`: the hourly recount found the count apart from the marks it counts, and set it to the recount; a write moved one without the other | `/aws/lambda/leverage-hosting-figures` |
+| `leverage-hosting-deploy-wrong-image` | `"event": "deploy_wrong_image"`, with the deploy, the app and an `outcome` of `restored`, `withdrawn`, `changed` or `pending`: a switched deploy was found serving a version that runs another image or that Lambda no longer has, or a version that was to go back runs another image, and again on every try of a repair still pending ([hosting-api.md](../../docs/hosted-apps/hosting-api.md#the-deploy-object)) | `/aws/lambda/leverage-hosting-deploy`, `/aws/lambda/leverage-hosting-teardown` |
 
 The other lines the hosting service logs raise no alarm, each for a
 reason. `test_templates.py` fails when a new event name is logged that
@@ -568,18 +683,22 @@ neither list holds.
 - `database_close_step_failed`: a best-effort step of closing a full
   database, which HA-12 does not count on.
 - `budget_stop` and `edge_reconciled`: not failures.
+- `deploy_duplicate_worker`: not a failure; a second delivery of the
+  deploy worker found the first one holding the deploy and stopped.
+- `deploy_switch_found`: not a failure; a switch whose answer was lost
+  had committed, and the deploy went on to its receipt.
 
-One failure logs nothing at all: an invoke of the site unpacker that
-fails in transport, before Lambda receives it, becomes `function_failed`
-with no line and no Lambda metric, so no alarm can see it. Seeing it
-needs the deploy worker to log it, a change to the hosting service.
+An invoke of the site unpacker that fails in transport, before Lambda
+receives it, has no Lambda metric; the deploy worker's
+`site_unpack_failed` line with `reason` `no_answer` is what shows it.
 
 `leverage-hosting-control-5xx` counts the control URL's 5xx answers,
 503 `unavailable` among them, which no line names.
 `leverage-hosting-site-unpack-throttles` counts throttled invokes of the
-site unpacker: the deploy worker then fails the deploy as
-`function_failed` with no line, and the unpacker never runs, so its
-`Errors` stays quiet. Every hosting function
+site unpacker from Lambda's side: the unpacker never runs, so its
+`Errors` stays quiet, and the deploy worker fails the deploy as
+`function_failed` and logs `site_unpack_failed` with `reason`
+`throttled`. Every hosting function
 has an `Errors` alarm, `leverage-hosting-<function>-errors` for the
 admin, site unpacker, warm, figures, database guard and salt functions.
 `leverage-hosting-database-guard-silent` fires when the guard, which runs
@@ -601,29 +720,126 @@ control API reserve `RouterConcurrency` and `ControlConcurrency`, 60 by
 default. The number of web apps is therefore (quota - 100 - 60) / 2: none
 at the default quota of 10, 420 at 1,000, 1,020 at 2,200.
 
-At the cap a new web app's deploy fails at its function step, and the
-hosting service gives no answer of its own for the cap. The Live app card
-on the Mac says "Leverage's hosting couldn't be reached", the cause it
-gives every `function_failed` (`HostedDeploy.failureCause` in
-`mac/Sources/LeverageKit/HostingClient.swift`). The code itself is in the
-helper's log line "the deploy of task … failed: function_failed" and in
-the deploy record's `failure` in `leverage-hosting-records`. The deploy
-worker's `deploy_error` line names the `step`, `function`, and the error's
-class, not the code. The app
-keeps its place and its function. Apps that are no longer used keep their
-places; nothing expires them.
+Two counts of places differ, and the runbook below keeps them apart:
+
+- **Promised places** are the control API's own count. The service
+  stack's `ConcurrencyQuota`, `RouterConcurrency` and `ControlConcurrency`
+  reach the control function, which takes the places as that formula's
+  whole number (`Config.web_app_places` in
+  `hosting/lib/hosting/config.rb`; none when the quota is not set). A new
+  web app's first grant raises a count item in `leverage-hosting-records`
+  (`WEB_APP_PLACES`) in the same transaction that makes the app and marks
+  it as holding a place (`web_place`), only while the count is below the
+  places. The app's removal lowers it in the same transaction that marks
+  the app removed and gives the account's place back. Past the places the
+  grant is refused `403 web_app_places_full` with nothing made
+  ([hosting-api.md](../../docs/hosted-apps/hosting-api.md#request-a-push-grant)),
+  and the control API logs `web_app_places_full`, which
+  `leverage-hosting-web-app-places-full` alarms on. The Mac helper stops
+  such a deploy as it stops every refused grant: the Live app card says
+  "Leverage's hosting turned the upload down".
+- **Lambda reservations** begin only at a web app's first deploy, when the
+  deploy worker reserves its 2. The places alarms below read them, so
+  while promised apps have not deployed yet, admission can be full and
+  those alarms still show room.
+
+A web app holds a place from its making until its removal ends and its
+function and database are gone, whatever its route: one whose route was
+withdrawn because it ran another image keeps its place, and so does one
+whose Waive kept a database or function another grant's deploy made.
+The one
+exception is a reserved web app whose first grant never completed (its
+repository or credentials failed, and nothing asked again): one hour
+after it was made, while it still has no grant, it holds none.
+
+Every write that moves the count requires the count item to be marked
+initialized, and a write that takes a new place also requires the item
+to name the release the control function runs (`build`, the stack's
+`ArtifactKey`, which the control and figures functions read as
+`SERVICE_BUILD`). So admission fails closed until the count is
+initialized, and again after every update of the stack until it is
+recounted under the new release: a release that ignored the count (a
+rollback) may have made web apps it never counted. A new web app's
+grant, or one that takes back a place, is answered `503 unavailable`
+with `Retry-After: 60` and nothing made. The figures initialize it. One
+pass at a time holds the item (`initializer`, for 11 minutes, longer
+than the figures function's timeout), in the write that makes it not
+initialized; another pass meanwhile fails as busy. Under that hold they
+read every web app with a strongly consistent scan and mark each as
+holding a place or not, each in a transaction that also checks the hold
+is still theirs, so only they write marks meanwhile. Then they write the
+number of web apps marked as holding a place together with the
+initialized mark and the release, only while the hold is still theirs,
+and give the hold up. A removal that ends meanwhile keeps its mark, so
+it is counted, and the next mend gives its place back. A pass stopped by
+a transaction conflict or a failure gives its hold up, leaves the item
+not initialized and makes the invocation fail; the next pass begins
+again and rewrites only the marks that are still wrong. Step 11 of [Provisioning order](#provisioning-order)
+initializes the count before the service takes traffic, so a running
+service never answers this `503` in normal operation. A write of the
+count refused while the item was not initialized, or full, is read
+again: the claim is tried again while the read shows room, and refused
+`web_app_places_full` only when it shows none.
+
+The hourly figures mend the promised count from the app records, each app
+in a conditional transaction of its own, so an app made, granted or
+removed meanwhile keeps what its own write gave it:
+
+- a web app that holds a place and is not marked as holding one is
+  marked and counted: one a build that kept no count made, or one such a
+  build granted or deployed after its place was given back (after a
+  rollback and an upgrade);
+- a web app marked as holding a place that holds none (removed by such a
+  build, or a reservation whose first grant never completed) gives its
+  place back, only while it is still as read: a grant that completes
+  meanwhile keeps the place;
+- an unmarked web app that holds none (an abandoned reservation such a
+  build made) is marked as holding none, with the count left as it is: it
+  never raised it.
+
+A later grant for the task of an app that holds no place takes one under
+the places, as a new web app does; a grant or a live route a build
+without the count gave it is counted beyond them.
+
+An app whose mend keeps meeting another write is tried again a few
+times; one still left makes the invocation fail. A failed mend logs
+`web_places_reconcile_failed`, which
+`leverage-hosting-web-places-reconcile-failures` alarms on.
+
+After the mend the figures recount: they read the count, then every web
+app (strongly consistent), then the count again. Every move of the count
+also counts itself (`moves`), so when the count did not move meanwhile,
+the number of apps marked as holding a place is what it should be. A
+difference is logged as `web_places_count_mismatch`, which
+`leverage-hosting-web-places-count-mismatch` alarms on, and the count is
+set to the recount, only while it has still not moved.
+
+An abandoned reservation whose place was given back keeps that through
+its removal: it never had a grant nor went live, so it is not counted
+again while it is removed.
+
+The count is of web apps this service made, not a live reading of the
+quota: a quota lowered below what is promised, or concurrency reserved
+outside this service, can still leave a new web app's deploy failing
+`function_failed` at its function step, which the places alarms report.
+Apps that are no longer used keep their places; nothing expires them.
 
 - `leverage-hosting-app-places-near-cap` fires at 80 percent of the places
-  taken, and `leverage-hosting-app-places-full` when none is left. Both
-  compute the reservations as Lambda's `ClaimedAccountConcurrency` less
-  `UnreservedConcurrentExecutions`, against `ConcurrencyQuota`. A quota
-  that leaves no place at all, because the service stack's reservations
-  take all of it above the 100 unreserved, sets off both.
+  reserved in Lambda, and `leverage-hosting-app-places-full` when none is
+  left. Both compute the reservations as Lambda's
+  `ClaimedAccountConcurrency` less `UnreservedConcurrentExecutions`,
+  against `ConcurrencyQuota`. A quota that leaves no place at all, because
+  the service stack's reservations take all of it above the 100
+  unreserved, sets off both.
 - `leverage-hosting-concurrency-near-quota` fires at 90 percent of the
   quota claimed, reservations included.
-- When either places alarm fires: request a higher quota (step 4), then
-  update the alarms stack's `ConcurrencyQuota`; until then, take down apps
-  that are no longer used through the admin page.
+- When `leverage-hosting-web-app-places-full` fires, every promised place
+  is taken, whatever Lambda shows: read the count item `WEB_APP_PLACES`
+  in `leverage-hosting-records` and compare it with the places.
+- When any places alarm fires: request a higher quota (step 4), then
+  update the alarms stack's and the service stack's `ConcurrencyQuota`;
+  until then, take down apps that are no longer used through the admin
+  page.
 
 ## The shared cluster's connections
 
@@ -687,8 +903,8 @@ Both find the receipt keys through the receipt key stacks' exports,
 `aws`, and `test_templates.py` checks the templates for what CloudFormation
 refuses at deploy and cfn-lint misses: a function a `Rules` section does
 not accept, and a `FirewallConfig` that sets the default. It also runs
-`attach-placement-guard.sh` against a stand-in `aws`. CI runs both in
-the hosting job.
+`attach-placement-guard.sh` and `change-router-key.sh` against stand-ins
+for `aws`. CI runs both in the hosting job.
 
 ## Budget stop
 
@@ -1098,6 +1314,11 @@ deploy, the verification deployment included.
 - How long a put or delete in the edge store takes to reach every edge
   location (checklist item 15); AWS documents seconds. Deferred to the
   first deploy.
+- That a write to the edge store naming a stale ETag always fails, which
+  the edge's fence rests on. Deferred to the first deploy.
+- How long after its answer was lost a DynamoDB transaction can still
+  commit, which bounds how late after minute 15 a switch can land.
+  Deferred to the first deploy.
 - That `aws-sdk-cloudfrontkeyvaluestore` signs with SigV4a from Lambda's
   Ruby runtime without `aws-crt`, as it does in the test image. Deferred
   to the first deploy.
@@ -1124,6 +1345,12 @@ deploy, the verification deployment included.
   cluster resumes, which the hosting service waits out for up to 60
   seconds ([Timeouts](#timeouts)), or holds the call until the cluster is
   up. Deferred to the first deploy.
+- That an image function's `RevisionId` read once its update has
+  finished is still current when `PublishVersion` names it, that
+  `PublishVersion` refuses a stale `RevisionId` or `CodeSha256` with
+  `PreconditionFailedException`, and that `GetFunction` with a version
+  qualifier answers `Code.ResolvedImageUri` as `repository@sha256:digest`
+  (hosting-api.md, The deploy object). Deferred to the first deploy.
 
 - That Lambda writes the Ruby functions' JSON lines to their log groups
   as log events of their own, as the metric filters of [Alarms](#alarms)
