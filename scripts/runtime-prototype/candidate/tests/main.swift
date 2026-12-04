@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Dispatch
 
@@ -34,3 +35,14 @@ exchange(4, from: guest[0], to: client[0])
 close(client[0])
 close(guest[0])
 precondition(finished.wait(timeout: .now() + 3) == .success)
+
+#if LEVERAGE_MANAGED_CANDIDATE
+// Exercise the signed launcher's dispatchMain entry point. Posting a wake
+// must not synchronously wait on Cocoa's main operation queue.
+let observer = RehearsalBridge.observeWake { exit(EXIT_SUCCESS) }
+DispatchQueue.main.async {
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+}
+DispatchQueue.global().asyncAfter(deadline: .now() + 5) { exit(EXIT_FAILURE) }
+withExtendedLifetime(observer) { dispatchMain() }
+#endif

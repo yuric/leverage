@@ -47,7 +47,7 @@ docker build --platform linux/arm64 --build-arg LEVERAGE_SIGN_IN_MODE=hosted \
 docker image save --platform linux/arm64 "leverage-api:$tag" -o "$media/api.tar"
 printf '%s\n' "docker.io/library/leverage-api:$tag" >"$media/api-ref"
 printf '%s\n' docker.io/library/postgres@sha256:e6bb6bb75193a073127c65d9b002789653507ef3db1dff4242c5a9a17cf3ed40 >"$media/postgres-ref"
-cp "$proto/candidate/guest.sh" "$proto/hosted/guest-bridge.py" "$media/"
+cp "$proto/candidate/guest.sh" "$proto/candidate/guest-clock.py" "$proto/hosted/guest-bridge.py" "$media/"
 cat >"$media/user-data" <<'CLOUD'
 #cloud-config
 bootcmd:

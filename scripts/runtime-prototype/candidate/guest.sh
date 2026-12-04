@@ -13,8 +13,18 @@ phase() {
   printf '\nLEVERAGE_PROBE_STAGE %s\n' "$stage" >/dev/hvc0
 }
 trap finish EXIT
-phase provision
+phase clock
 cd /mnt/probe-seed
+modprobe vmw_vsock_virtio_transport
+python3 -I guest-clock.py &
+clock_pid=$!
+for ((i=0; i<45; i++)); do
+  if [[ -e /run/leverage-clock-ready ]]; then break; fi
+  kill -0 "$clock_pid"
+  sleep 1
+done
+test -e /run/leverage-clock-ready
+phase provision
 mkdir -p /run/leverage-release /run/leverage-backups
 mount -t virtiofs -o ro,nodev,nosuid,noexec release-status /run/leverage-release
 mount -t virtiofs -o nodev,nosuid,noexec backups /run/leverage-backups
@@ -83,16 +93,21 @@ python3 -Ic 'import json; assert json.load(open("/run/health.json"))["status"] =
 phase workers
 unit sweep --env-file "$state/api.env" --mount "$permit" "$api" sweep /rails/bin/docker-entrypoint bin/sweep
 unit backup --env-file "$state/backup.env" --mount "$permit" --mount type=bind,src=/run/leverage-backups,dst=/backups,options=rbind:rw "$api" backup /rails/bin/docker-entrypoint bin/backup
-modprobe vmw_vsock_virtio_transport
 python3 -I guest-bridge.py --managed &
 bridge=$!
 echo LEVERAGE_REHEARSAL_BRIDGE_READY >/dev/hvc0
 # A failing worker takes down the VM and the next Retry reopens its disk.
+clock_lost=false
 while kill -0 "$bridge" 2>/dev/null; do
+  if ! kill -0 "$clock_pid" 2>/dev/null; then
+    clock_lost=true
+    kill "$bridge"
+    break
+  fi
   for service in db api sweep backup; do systemctl is-active --quiet "leverage-$service"; done
   sleep 1
 done
-wait "$bridge"
+if [[ "$clock_lost" == true ]]; then wait "$bridge" || true; else wait "$bridge"; fi
 # Stop clients together. Puma can still be finishing a 30-second API
 # poll after the bridge closes; let it drain before stopping PostgreSQL.
 wait_for_removal() {
@@ -111,4 +126,5 @@ phase shutdown-database
 "${ctr[@]}" tasks kill --signal SIGINT db
 wait_for_removal 30 '^db$'
 test ! -e "$state/db/postmaster.pid"
+if [[ "$clock_lost" == true ]]; then phase clock-lost; exit 1; fi
 echo LEVERAGE_PROBE_OK >/dev/hvc0

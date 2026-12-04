@@ -241,6 +241,9 @@ func run() throws {
                 print("LEVERAGE_PROBE_TIMING \(line.dropFirst("LEVERAGE_PROBE_STAGE ".count)) elapsed_seconds=\(Int(elapsed))")
             }
             #if LEVERAGE_GUEST_REHEARSAL
+            #if LEVERAGE_MANAGED_CANDIDATE
+            if line == "LEVERAGE_PROBE_CLOCK_READY" { boot.bridge?.synchronizeClock() }
+            #endif
             if line == "LEVERAGE_REHEARSAL_BRIDGE_READY" {
                 do { try boot.bridge?.ready(); boot.hostReadHealth = true }
                 catch { exit(EXIT_FAILURE) }

@@ -41,7 +41,9 @@ The normal hosted sign-in and workspace grant checks still apply.
 The VM has no NIC. Rails reaches its fixed hosted account authority over
 a virtio socket. The API listens through the guest bridge on a loopback
 port in the Mac app's normal workspace range. It keeps the connection open
-through the API’s 30-second idle polls. The sweep uses the restricted
+through the API’s 30-second idle polls. A separate host-only virtio socket
+synchronizes the guest clock before PostgreSQL starts, on Mac wake and
+every ten seconds. If the guest loses that clock, it stops. The sweep uses the restricted
 database role. The daily backup writes to the separate `backups` folder
 under the candidate's support directory.
 

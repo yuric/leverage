@@ -1,3 +1,6 @@
+#if LEVERAGE_MANAGED_CANDIDATE
+import AppKit
+#endif
 import Darwin
 import Foundation
 import Virtualization
@@ -11,6 +14,10 @@ final class RehearsalBridge: NSObject, VZVirtioSocketListenerDelegate {
     private let state: URL
     private let device: VZVirtioSocketDevice
     private let port: UInt16
+    #if LEVERAGE_MANAGED_CANDIDATE
+    private var clockTimer: DispatchSourceTimer?
+    private var wakeObserver: NSObjectProtocol?
+    #endif
 
     init(state: URL, device: VZVirtioSocketDevice, ports: ClosedRange<UInt16>) throws {
         self.state = state
@@ -47,7 +54,62 @@ final class RehearsalBridge: NSObject, VZVirtioSocketListenerDelegate {
         incoming.setCancelHandler { close(fd) }
         source = incoming
         incoming.resume()
+        #if LEVERAGE_MANAGED_CANDIDATE
+        startClock()
+        #endif
     }
+
+    #if LEVERAGE_MANAGED_CANDIDATE
+    /// The guest has no network time source. Give it the same clock used
+    /// for the host permit before its services start and when the Mac wakes.
+    private func startClock() {
+        let pulse = DispatchSource.makeTimerSource(queue: .main)
+        pulse.schedule(wallDeadline: .now(), repeating: .seconds(10))
+        pulse.setEventHandler { [weak self] in self?.synchronizeClock() }
+        clockTimer = pulse
+        pulse.resume()
+        wakeObserver = Self.observeWake { [weak self] in self?.synchronizeClock() }
+    }
+
+    static func observeWake(_ handler: @escaping @Sendable () -> Void) -> NSObjectProtocol {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
+        ) { _ in
+            // dispatchMain runs the VM queue in a command-line child.
+            // OperationQueue.main can wait forever for a Cocoa event loop.
+            DispatchQueue.main.async(execute: handler)
+        }
+    }
+
+    func synchronizeClock() {
+        device.connect(toPort: 52404) { result in
+            guard case .success(let connection) = result else { return }
+            DispatchQueue.global().async {
+                defer { withExtendedLifetime(connection) {} }
+                let fd = connection.fileDescriptor
+                guard fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK) == 0 else { return }
+                var timeout = timeval(tv_sec: 2, tv_usec: 0)
+                guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                                 socklen_t(MemoryLayout.size(ofValue: timeout))) == 0 else { return }
+                var noSignal: Int32 = 1
+                guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal,
+                                 socklen_t(MemoryLayout.size(ofValue: noSignal))) == 0 else { return }
+                var query: UInt8 = 0
+                guard Darwin.read(fd, &query, 1) == 1, query == Character("?").asciiValue else { return }
+                var now = timespec()
+                guard clock_gettime(CLOCK_REALTIME, &now) == 0, now.tv_sec >= 946_684_800,
+                      now.tv_sec < Int.max / 1_000_000_000 else { return }
+                var sample = (UInt64(now.tv_sec) * 1_000_000_000 + UInt64(now.tv_nsec)).bigEndian
+                _ = withUnsafeBytes(of: &sample) { Darwin.write(fd, $0.baseAddress!, $0.count) }
+            }
+        }
+    }
+
+    deinit {
+        clockTimer?.cancel()
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+    }
+    #endif
 
     func ready() throws {
         try Data("http://127.0.0.1:\(port)\n".utf8).write(to: state.appendingPathComponent("endpoint"), options: .atomic)
