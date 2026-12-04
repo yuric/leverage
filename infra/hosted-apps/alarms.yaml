@@ -327,7 +327,7 @@ Resources:
       FilterPattern: '{ $.event = "web_app_places_full" }'
       MetricTransformations:
         - {MetricNamespace: Leverage/Hosting, MetricName: WebAppPlacesFull, MetricValue: '1', Unit: Count}
-  # The hourly mend of the web app places' count failed.
+  # The initialization or the hourly mend of the web app places' count failed.
   WebPlacesReconcileFailuresMetric:
     Type: AWS::Logs::MetricFilter
     Properties:
@@ -520,7 +520,7 @@ Resources:
     DependsOn: WebPlacesReconcileFailuresMetric
     Properties:
       AlarmName: leverage-hosting-web-places-reconcile-failures
-      AlarmDescription: The hourly mend of the web app places' count failed; web_places_reconcile_failed names the error (README, Web app places).
+      AlarmDescription: The initialization or the hourly mend of the web app places' count failed; web_places_reconcile_failed names the error, and admission stays closed until the count is initialized (README, Web app places).
       Namespace: Leverage/Hosting
       MetricName: WebPlacesReconcileFailures
       Statistic: Sum

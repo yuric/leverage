@@ -303,4 +303,227 @@ class WebAppPlacesTest < Minitest::Test
     assert_equal 0, Hosting::Config.from_env(env.merge("LAMBDA_CONCURRENCY_QUOTA" => "161")).web_app_places
     assert_equal 0, Hosting::Config.from_env(env.except("LAMBDA_CONCURRENCY_QUOTA")).web_app_places
   end
+
+  # --- Review of #268, second round ---------------------------------------
+
+  def counter
+    @w.kv.get(:records, Hosting::Store::WEB_APP_PLACES)
+  end
+
+  def refusal(response)
+    [response[0], response[1].dig("error", "code")]
+  end
+
+  # A service upgraded from a build that kept no count: one live web app,
+  # no mark and no count item.
+  def legacy_live_app!
+    @w.deploy!
+    @w.kv.delete(:records, Hosting::Store::WEB_APP_PLACES)
+    @w.store.update_app(app_id, remove: ["web_place"])
+  end
+
+  # A first grant that never completed: a reserved web app with no grant.
+  def failed_first_grant!
+    registry = @w.registry
+    registry.define_singleton_method(:ensure_repository) { |_app_id| raise "made-up registry failure" }
+    assert_equal 500, @w.grant.first
+    registry.singleton_class.remove_method(:ensure_repository)
+  end
+
+  # The same, made by a build that kept no count: no mark, and no place in
+  # the count.
+  def legacy_abandoned_reservation!
+    failed_first_grant!
+    @w.store.update_app(app_id, remove: ["web_place"])
+    @w.kv.update(:records, Hosting::Store::WEB_APP_PLACES, add: { "places" => -1 })
+  end
+
+  # Earlier #3: a grant that arrives after the count item is made and
+  # before the legacy apps are counted is answered 503, with nothing made;
+  # the item is then written with every legacy app counted and marked
+  # initialized, and the last place is refused.
+  def test_a_grant_between_the_counts_creation_and_the_legacy_count_is_unavailable
+    legacy_live_app!
+    kv = @w.kv
+    world = @w
+    original_put = kv.method(:put)
+    between = nil
+    kv.define_singleton_method(:put) do |table, item, **options|
+      result = original_put.call(table, item, **options)
+      between = world.grant(task: OTHER_TASK) if between.nil? && table == :records && item["pk"] == "WEB_APP_PLACES"
+      result
+    end
+    Hosting::Jobs.new(@w.deps).figures
+    refute_nil between, "the count item was made by a put"
+    assert_equal [503, "unavailable"], refusal(between)
+    assert_nil @w.store.app_for_task(World::ACCOUNT, World::WORKSPACE, OTHER_TASK)
+    assert_equal [1, true], counter.values_at("places", "initialized")
+    assert_equal [403, "web_app_places_full"], refusal(@w.grant(task: OTHER_TASK))
+  end
+
+  # Earlier #3 and the provisioning finding: an initialization stopped by
+  # a transaction conflict leaves admission closed and makes the figures
+  # invocation fail; the next run resumes it, and a run after that changes
+  # nothing.
+  def test_an_initialization_stopped_by_a_conflict_fails_loudly_and_resumes
+    legacy_live_app!
+    kv = @w.kv
+    original = kv.method(:write_all)
+    busy = true
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      raise Hosting::Busy if busy && writes.any? { |write| write[:key].to_h["sk"] == "APP" }
+      original.call(writes, **options)
+    end
+    assert_raises(RuntimeError) { Hosting::Jobs.new(@w.deps).figures }
+    assert_includes @w.lines.map { |line| line["event"] }, "web_places_reconcile_failed"
+    busy = false
+    refute_equal true, counter.to_h["initialized"]
+    assert_equal [503, "unavailable"], refusal(@w.grant(task: OTHER_TASK))
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, true], counter.values_at("places", "initialized")
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, true], counter.values_at("places", "initialized")
+    assert_equal true, @w.store.app(app_id)["web_place"]
+  end
+
+  # Two initializations at once (the provisioning's invoke and the hourly
+  # run): the one that finds the count initialized by the other stops
+  # without failing, and the app is counted once.
+  def test_two_initializations_at_once_count_each_app_once
+    legacy_live_app!
+    kv = @w.kv
+    store = @w.store
+    world = @w
+    original = kv.method(:write_all)
+    other = false
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      unless other
+        other = true
+        store.reconcile_web_places(world.time)
+      end
+      original.call(writes, **options)
+    end
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, true], counter.values_at("places", "initialized")
+  end
+
+  # The provisioning finding: a count item that could not be written makes
+  # the figures invocation fail, so the operator's check sees it.
+  def test_figures_fail_when_the_count_could_not_be_written
+    @w.kv.delete(:records, Hosting::Store::WEB_APP_PLACES)
+    kv = @w.kv
+    original_put = kv.method(:put)
+    kv.define_singleton_method(:put) do |table, item, **options|
+      raise "made-up write failure" if table == :records && item["pk"] == "WEB_APP_PLACES"
+      original_put.call(table, item, **options)
+    end
+    assert_raises(RuntimeError) { Hosting::Jobs.new(@w.deps).figures }
+  end
+
+  # A count item with no initialized mark (an earlier build of this
+  # change made it) keeps admission closed until it is initialized.
+  def test_a_count_without_the_initialized_mark_keeps_admission_closed
+    @w.kv.put(:records, Hosting::Store::WEB_APP_PLACES.merge("places" => 0))
+    assert_equal [503, "unavailable"], refusal(@w.grant)
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal true, counter["initialized"]
+    assert_equal 201, @w.grant.first
+  end
+
+  # Earlier #5, before the mend: a legacy reservation whose first grant
+  # never completed holds no place, so its retry takes one under the
+  # places like a new app's.
+  def test_a_legacy_abandoned_reservation_retried_before_the_mend_is_capped
+    legacy_abandoned_reservation!
+    assert_equal 0, promised
+    assert_equal 201, @w.grant(task: OTHER_TASK).first
+    assert_equal [403, "web_app_places_full"], refusal(@w.grant)
+    assert_equal 1, promised
+  end
+
+  # Earlier #5, after the mend: the reservation is recorded as released
+  # without lowering a count it never raised, and its retry is capped.
+  def test_a_legacy_abandoned_reservation_is_released_without_lowering_the_count
+    legacy_abandoned_reservation!
+    assert_equal 201, @w.grant(task: OTHER_TASK).first
+    @w.time += Hosting::Store::ABANDONED_AFTER + 1
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, false], [promised, @w.store.app(app_id)["web_place"]]
+    assert_equal [403, "web_app_places_full"], refusal(@w.grant)
+  end
+
+  # Earlier #6: release, then a build without the count grants and
+  # deploys the app (a rollback), then this build again (an upgrade): the
+  # mend marks and counts the live app, so no other app takes its place.
+  def test_a_live_app_marked_released_by_a_rollback_is_counted_again
+    failed_first_grant!
+    @w.time += Hosting::Store::ABANDONED_AFTER + 1
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [0, false], [promised, @w.store.app(app_id)["web_place"]]
+    # The rollback's build grants and deploys, with no mark and no count.
+    @w.store.update_app(app_id, set: { "latest_grant_id" => "made-up-grant", "state" => "live", "live_version" => "1" })
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, true], [promised, @w.store.app(app_id)["web_place"]]
+    assert_equal [403, "web_app_places_full"], refusal(@w.grant(task: OTHER_TASK))
+  end
+
+  # #269: an app whose route was withdrawn after it had been live goes
+  # back to reserved with its grant; its function and database remain, so
+  # it keeps its place until its removal ends.
+  def test_a_withdrawn_app_that_was_live_before_keeps_its_place
+    @w.deploy!
+    @w.deploy!(digest: World::OTHER_DIGEST)
+    app = @w.store.app(app_id)
+    @w.store.withdraw_route!(app, @w.store.deploy(app["live_deploy_id"]))
+    assert_equal ["reserved", true], @w.store.app(app_id).values_at("state", Hosting::Store::LIVE_BEFORE)
+    @w.time += Hosting::Store::ABANDONED_AFTER + 1
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, true], [promised, @w.store.app(app_id)["web_place"]]
+    assert_equal [403, "web_app_places_full"], refusal(@w.grant(task: OTHER_TASK))
+    remove!
+    @w.run_teardown_worker
+    assert_equal ["removed", 0], [@w.store.app(app_id)["state"], promised]
+  end
+
+  # The false 403 finding: a new web app's write is refused because the
+  # count was not initialized, and the initialization finishes, with room,
+  # before the refusal is classified. The claim is tried again.
+  def test_a_grant_refused_during_initialization_is_tried_again_when_room_shows
+    legacy_live_app!
+    @w.deps.config.web_app_places = 2
+    initialize_after_the_first_refusal!
+    assert_equal 201, @w.grant(task: OTHER_TASK).first
+    assert_equal 2, promised
+  end
+
+  # The same for a released app's retry, which takes its place back.
+  def test_a_reclaim_refused_during_initialization_is_tried_again_when_room_shows
+    failed_first_grant!
+    @w.time += Hosting::Store::ABANDONED_AFTER + 1
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal false, @w.store.app(app_id)["web_place"]
+    @w.kv.delete(:records, Hosting::Store::WEB_APP_PLACES)
+    initialize_after_the_first_refusal!
+    assert_equal 201, @w.grant.first
+    assert_equal [1, true], [promised, @w.store.app(app_id)["web_place"]]
+  end
+
+  # The first write that moves the count and is refused runs the
+  # initialization before its refusal reaches the caller.
+  def initialize_after_the_first_refusal!
+    kv = @w.kv
+    store = @w.store
+    world = @w
+    original = kv.method(:write_all)
+    done = false
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      original.call(writes, **options)
+    rescue Hosting::ConditionFailed
+      if !done && writes.any? { |write| write[:key] == Hosting::Store::WEB_APP_PLACES }
+        done = true
+        store.reconcile_web_places(world.time)
+      end
+      raise
+    end
+  end
 end

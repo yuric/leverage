@@ -104,8 +104,13 @@ module Hosting
         @store.update_app(app_id, set: set)
       end
       reconcile_edge
-      reconcile_web_places
+      counted = reconcile_web_places
       sweep
+      # Until the count is initialized every new web app is answered 503
+      # (ControlApi#uncounted!): the invocation fails, so the provisioning
+      # step's check and the figures function's Errors alarm both see it
+      # (infra/hosted-apps/README.md, Web app places).
+      raise "the web app places' count is not initialized" unless counted
     end
 
     # A succeeded deploy whose cleanup has not finished this long after it
@@ -185,14 +190,21 @@ module Hosting
       1
     end
 
-    # The web app places' count and marks, mended hourly
-    # (Store#reconcile_web_places).
+    # The web app places' count and marks, initialized when they are not
+    # and mended hourly (Store#reconcile_web_places). Returns whether the
+    # count is initialized afterwards.
     def reconcile_web_places
       changes = @store.reconcile_web_places(@deps.now)
-      moved = changes["created"] || changes.values_at("taken", "released").any?(&:positive?)
+      moved = changes["initialized"] || changes.values_at("taken", "released", "recorded").any?(&:positive?)
       @deps.log.call({ "event" => "web_places_reconciled" }.merge(changes)) if moved
+      true
     rescue StandardError => e
       @deps.log.call({ "event" => "web_places_reconcile_failed", "error" => e.class.name })
+      begin
+        @store.web_places_initialized?
+      rescue StandardError
+        false
+      end
     end
 
     # The edge's copy of the name table, mended hourly (EdgeSites).

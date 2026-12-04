@@ -248,9 +248,11 @@ module Hosting
       @store.app(app["app_id"])
     end
 
-    # Admission fails closed until the count item exists: the hourly
-    # figures make it from the app records (Store#reconcile_web_places),
-    # and the service's provisioning runs them once (infra README).
+    # Admission fails closed until the count is initialized: the figures
+    # count every web app that holds a place and mark the count
+    # initialized (Store#initialize_web_places), and the service's
+    # provisioning runs them, and checks they did, before the service
+    # takes traffic (infra README, Provisioning order).
     def uncounted!
       raise Error.new(503, "unavailable", "the web app places are not counted yet", headers: { "retry-after" => UNAVAILABLE_RETRY })
     end

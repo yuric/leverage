@@ -3058,24 +3058,32 @@ skeleton's pull request description, as rule AR-004 asks.
 <!-- markdownlint-disable-next-line MD029 -->
 53. **Whether the hosting service refuses a new web app when the Lambda
     quota's places are all promised (tracker D110, F9). Awaiting the
-    owner.** No accepted requirement covers it: HA-18 is the account's
-    own limit, and this stops an eligible account because other accounts
-    hold the service's capacity. The pull request that builds it is held
-    until the owner decides. The proposed requirement: "The hosting
-    service counts a place for each web app from its first push grant
-    until it is taken down, or until its first grant is found never to
-    have completed, against the places the apps account's Lambda quota
-    leaves, and refuses a push grant for a new web app with
-    `web_app_places_full` when none is left." The alternative is no
-    guard: a deploy past capacity fails `function_failed` at its function
-    step, as on `main`. Chosen in that pull request, if the requirement
-    is accepted, the smallest reversible options: the refusal is `403`,
-    like `app_limit_reached`, so the Mac helper stops without retrying
-    and the Live app card says the hosting turned the upload down; the
-    service stack's `ConcurrencyQuota` has no default, and a service
-    without it makes no web app; web apps that a build without the count
-    made are counted by the hourly mend
-    ([infra README](../infra/hosted-apps/README.md#web-app-places)).
+    owner.** HA-18 is the per-account limit: the live apps limit of one
+    account, set on the admin page. It says nothing about the service's
+    capacity across accounts. Refusing an account that is below its own
+    limit, because other accounts hold the service's places, is new
+    behaviour that no accepted requirement covers, and it awaits the owner's
+    acceptance. The pull request that builds it (#268) is held until the
+    owner decides; it keeps the refusal because without it the service
+    promises Lambda capacity it does not have, and the hosting service is
+    not deployed. The proposed requirement: "The hosting service counts a
+    place for each web app from its first push grant until it is taken down,
+    or until its first grant is found never to have completed, against the
+    places the apps account's Lambda quota leaves, and refuses a push grant
+    for a new web app with `web_app_places_full` when none is left." The
+    alternative: no service-wide refusal. A new web app past capacity is
+    admitted, its deploy fails `function_failed` at its function step, as on
+    `main`, and the operator relies on the places alarms
+    (`leverage-hosting-app-places-near-cap` and
+    `leverage-hosting-app-places-full`) to raise the quota in time. Chosen
+    in that pull request, if the requirement is accepted, the smallest
+    reversible options: the refusal is `403`, like `app_limit_reached`, so
+    the Mac helper stops without retrying and the Live app card says the
+    hosting turned the upload down; the service stack's `ConcurrencyQuota`
+    has no default, and a service without it makes no web app; admission
+    stays closed until the count is initialized, which the service's
+    provisioning does before it takes traffic ([infra
+    README](../infra/hosted-apps/README.md#web-app-places)).
 
 <!-- markdownlint-disable-next-line MD029 -->
 54. **Should a source build refuse a schema it does not know?** A public

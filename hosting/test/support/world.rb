@@ -38,7 +38,7 @@ class World
     @store = Hosting::Store.new(@kv, edge: @edge, log: ->(line) { @lines << line }, clock: -> { @time })
     # The web app places' count, as the service's provisioning makes it
     # (infra/hosted-apps/README.md).
-    @kv.put(:records, Hosting::Store::WEB_APP_PLACES.merge("places" => 0))
+    @kv.put(:records, Hosting::Store::WEB_APP_PLACES.merge("places" => 0, "initialized" => true))
     @accounts = Fakes::Accounts.new
     @accounts.sessions[TOKEN] = { "account_id" => ACCOUNT, "verified" => true, "locked" => false }
     @accounts.sessions[OTHER_TOKEN] = { "account_id" => OTHER_ACCOUNT, "verified" => true, "locked" => false }
