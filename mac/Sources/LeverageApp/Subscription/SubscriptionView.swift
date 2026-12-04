@@ -84,6 +84,17 @@ private struct SubscriptionPlansSection: View {
     let model: SubscriptionPageModel
 
     var body: some View {
+        if model.hasNoService {
+            Text(SubscriptionCopy.noSubscriptionService.text)
+                .font(.system(size: Tokens.FontSize.body))
+                .foregroundStyle(Tokens.Palette.text2)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            plans
+        }
+    }
+
+    private var plans: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(SubscriptionCopy.choosePlanHeading.text)

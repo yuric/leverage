@@ -165,6 +165,33 @@ which own the app records and offer the account service an admin API
    have separate confirmations (AD-11).
 5. A locked account cannot sign in and Unlock restores it; Delete stays
    disabled until the email is typed exactly (AD-12, AD-13).
+   (Proven: `accounts/test/integration/admin_accounts_test.rb` "lock requires
+   confirmation, revokes native grants and sessions, and unlock restores
+   sign-in", which after Lock asserts that `UserSession.sign_in` returns nil
+   for the account's address and password, and after Unlock that it issues a
+   session, and "typed email must match exactly and admin deletion sends its
+   own notice", whose upper-case address leaves the account in place and
+   whose exact address deletes it; `accounts/test/models/admin_change_test.rb`
+   "lock and deletion refuse the actor and acknowledge deletion to the former
+   owner", the same sign-in, Unlock and mismatch steps on `AdminChange`;
+   `accounts/test/integration/accounts_test.rb` "carrier is checked at the
+   database boundary and disabled owners cannot authenticate", where a native
+   sign-in of an account with `disabled_at` set answers 401;
+   `accounts/test/integration/admin_markup_test.rb` "confirmations label
+   dialogs and the typed email and provide separate links without
+   JavaScript", where the Delete dialog's confirm button is rendered
+   `disabled` for the JavaScript-enabled form, and the JavaScript-free
+   confirmation page shows an enabled button (the same test requires it),
+   its exact match being enforced on submission, as the typed-email test
+   above shows; and `accounts/test/javascript/admin_confirm_email_test.mjs`
+   "Delete is disabled before anything is typed", "a partial, differently
+   cased or padded email keeps Delete disabled and shows the error" and "the
+   exact email enables Delete, and changing it disables it again", which run
+   the shipped `public/admin.js` against a minimal stand-in for the page
+   (CI runs it with `node --test`). Not proven: the disabled button in a real
+   browser, and any disabled button without JavaScript, and the browser sign-in form's answer for a locked account, which
+   the tests reach through `UserSession.sign_in` and the native sign-in, not
+   the form.)
 6. An admin cannot lock, delete or demote themselves (AD-14).
    (Proven: `accounts/test/integration/admin_accounts_test.rb` "own password
    change signs the operator out and self lock demotion and delete are

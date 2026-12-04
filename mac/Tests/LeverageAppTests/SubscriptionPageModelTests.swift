@@ -148,6 +148,7 @@ struct SubscriptionPageModelTests {
         rig.service.plansAnswer.value = .failure(SubscriptionServiceError.unreachable)
         await rig.page.loadPlans()
         #expect(rig.page.plansUnreadable)
+        #expect(!rig.page.hasNoService, "a service that could not be reached is not a build with none")
         #expect(SubscriptionCopy.plansUnreadable.text == "The plans could not be read. Check your connection and try again.")
         rig.service.answerPlans(FakeSubscriptionService.samplePlans)
         await rig.page.loadPlans()

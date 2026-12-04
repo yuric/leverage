@@ -830,8 +830,8 @@ and `FakeInboxCursorStore`. `LeverageEndToEndTests` runs the built helper
 and runner against the real API. `scripts/e2e_core_loop.sh` also runs
 Prompt agents against the real API to check joining, removing the seat,
 reporting a model and effort, adding a task and enforcing Deliver.
-`scripts/e2e_handoff.sh` runs the six interrupted cases, and
-`scripts/e2e_rule_checks.sh` runs the nine rule-check cases.
+`scripts/e2e_handoff.sh` runs the nine interrupted cases, and
+`scripts/e2e_rule_checks.sh` runs the eleven rule-check cases.
 `scripts/e2e_questions_approvals.sh` adds eight runs and starts the built
 MCP server against the real API with `ScriptedMCPClient`.
 `LeverageMCPTests` checks protocol, process, tool and heartbeat behavior.
