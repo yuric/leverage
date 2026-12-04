@@ -3,10 +3,6 @@ import LeverageKit
 import LeverageTestSupport
 import Testing
 
-#if canImport(LeverageAppServices)
-import LeverageAppServices
-#endif
-
 @testable import LeverageApp
 
 /// What `Live` reads from the app bundle, and the runtime it builds from it
@@ -49,10 +45,13 @@ struct LiveTests {
         let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory",
                            "LEVERAGE_PRIVATE_REHEARSAL_INPUTS": folder.url.path, "LEVERAGE_PRIVATE_AX_REQUIRED": "1"]
-        let occupied = try AppLock(supportFolder: folder.url)
-        defer { occupied.release() }
         #if LEVERAGE_GUEST_REHEARSAL
+        let ordinaryLock = folder.path("app.lock")
+        let original = Data("existing ordinary workspace lock".utf8)
+        try original.write(to: ordinaryLock)
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        #expect(try Data(contentsOf: ordinaryLock) == original)
+        #expect(FileManager.default.fileExists(atPath: folder.path("private-workspace-rehearsal/app.lock").path))
         let gate = try #require(runtime.releaseGate)
         #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
         let record = try Data(contentsOf: folder.url.appendingPathComponent("private-workspace-rehearsal/fixture-release-status/status.json"))
@@ -63,13 +62,17 @@ struct LiveTests {
         #expect(!FileManager.default.fileExists(atPath: folder.url.appendingPathComponent("server/release-status/status.json").path))
         #expect(throws: LiveError.self) { try Live.make(settings: settings, environment: [:], home: folder.url) }
         #else
-        #expect(throws: LiveError.heldByAnotherCopy(processID: getpid())) {
-            _ = try Live.make(settings: settings, environment: environment, home: folder.url)
+        let ordinaryEnvironment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
+        var ordinary: (any AppRuntime)? = try Live.make(settings: settings, environment: ordinaryEnvironment, home: folder.url)
+        withExtendedLifetime(ordinary) {
+            #expect(throws: LiveError.heldByAnotherCopy(processID: getpid())) {
+                _ = try Live.make(settings: settings, environment: environment, home: folder.url)
+            }
         }
         #expect(!FileManager.default.fileExists(atPath: folder.path("private-workspace-rehearsal").path))
-        occupied.release()
+        ordinary = nil
         let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
-        #expect(runtime.server is ServerSupervisor)
+        #expect(String(reflecting: type(of: runtime.server)) == "LeverageAppServices.ServerSupervisor")
         #if LEVERAGE_PUBLIC_RELEASE
         #expect(runtime.releaseGate != nil)
         #expect(runtime.hostedAccount != nil)
