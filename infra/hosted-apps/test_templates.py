@@ -754,6 +754,8 @@ class FailureAlarmsTest(unittest.TestCase):
                                      "running another image logs deploy_wrong_image, which is alarmed",
         "waived_database_dropped": "not a failure: a Waive removed the database and login its own grant made, "
                                    "which nothing kept uses (HA-11, remover.rb, drop_waived_database!)",
+        "waived_database_kept": "not a failure: a Waive's drop tried again found the database another deploy's "
+                                "or in use, and correctly dropped nothing (HA-11, remover.rb, take_database_drop!)",
         "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
                                   "may put back (HA-11, remover.rb, restore_previous!)",
     }
