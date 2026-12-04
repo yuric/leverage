@@ -13,11 +13,38 @@ on:
 permissions:
   contents: read
 
+# A pull request runs the fast tier: a newer push cancels its older run,
+# and the code jobs below skip a change that is docs only. Main runs every
+# job on every commit, each commit in a group of its own, so that no merge
+# cancels the run of the one before and a red main names the merge that
+# broke it. A workflow_dispatch run on a branch runs every job too.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether a pull request changes anything the code jobs test
+  # (scripts/ci_code_changed.py). The code jobs run unless the answer is
+  # code=false, so a failure here runs them.
+  changes:
+    name: Code changed
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.changed.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its first parent, the base branch.
+          fetch-depth: 2
+      - name: Self-test of the change check
+        run: python3 -I scripts/test_ci_code_changed.py
+      - name: Compare the pull request with its base
+        id: changed
+        run: python3 -I scripts/ci_code_changed.py --base 'HEAD^1' | tee -a "$GITHUB_OUTPUT"
+
   marketing:
     name: Marketing page tests
     runs-on: ubuntu-24.04
@@ -65,6 +92,8 @@ jobs:
 
   accounts:
     name: Hosted Leverage account tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -84,6 +113,8 @@ jobs:
 
   hosting:
     name: Hosting service tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -117,6 +148,8 @@ jobs:
 
   api:
     name: API tests and RuboCop
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -177,11 +210,13 @@ jobs:
     # macos-26 defaults to Xcode 26.6, the toolchain the package is built
     # with locally; its swift-tools-version needs Xcode 26 or later.
     runs-on: macos-26
-    # The debug tests, updater and two release bundles share this job. It
-    # waits for the end-to-end job, whose handoff captures it shows with the
-    # app's own code, and still runs its own tests when that job failed.
-    needs: e2e
-    if: ${{ !cancelled() }}
+    # The debug tests, updater and two release bundles share this job. On
+    # main it waits for the end-to-end job, whose handoff captures it shows
+    # with the app's own code, and still runs its own tests when that job
+    # failed. On a pull request the end-to-end job is skipped, so this job
+    # starts at once and skips the captures.
+    needs: [changes, e2e]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -297,6 +332,9 @@ jobs:
 
   e2e:
     name: End-to-end run with stand-in tools
+    # The slowest job (about 33 minutes) and the one that failed least on
+    # pull requests, so it runs on main and on workflow_dispatch only.
+    if: github.event_name != 'pull_request'
     # The whole loop: the API in its containers, with the helper, runner and
     # MCP server built for Linux by the runner's Swift (the package's `e2e`
     # lane, its default on Linux). No provider is called: the tests use the
@@ -427,6 +465,8 @@ jobs:
   # api/contract/providers/README.md does not name fails the job.
   made-up-provider:
     name: Made-up provider added by data alone
+    # Main and workflow_dispatch only, like the end-to-end run.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

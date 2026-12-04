@@ -93,6 +93,53 @@ struct HostedOfflineTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path).isEmpty)
     }
 
+    @Test("a revocation marker that cannot be looked for is never taken for none: the lease is not reopened offline")
+    func unreadableMarkerRefusesOffline() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try writeLease()
+        let wall = Locked(start), elapsed = Locked(0.0)
+        let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed, markers: markers.url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: markers.url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path) }
+        await #expect(throws: HostedSessionError.onlineRequired) {
+            _ = try await service.restore(at: url, revoking: { _ in })
+        }
+        #expect(service.offlineReleaseDeadline() == nil)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path)
+        let restored = try #require(try await service.restore(at: url, revoking: { _ in }))
+        #expect(restored.offline, "with no marker there, the lease reopens offline")
+    }
+
+    @Test("a sign-out neither a marker nor the Keychain could record is reported, and this process reopens nothing offline")
+    func unrecordedSignOutIsReported() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try writeLease()
+        let wall = Locked(start), elapsed = Locked(0.0)
+        let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed, markers: markers.url)
+        let restored = try #require(try await service.restore(at: url, revoking: { _ in }))
+        #expect(restored.offline)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: markers.url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path) }
+        localStore.failure.value = CocoaError(.fileWriteUnknown)
+        #expect(service.beginRevocation() == false)
+        localStore.failure.value = nil
+        #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path).isEmpty)
+        #expect(try localStore.load() != nil, "the Keychain still holds the unmarked lease")
+        #expect(throws: HostedSessionError.onlineRequired) { _ = try service.checkpoint(restored.lease) }
+        #expect(service.offlineReleaseDeadline() == nil)
+        await #expect(throws: (any Error).self) {
+            _ = try await service.restore(at: url, revoking: { _ in throw URLError(.notConnectedToInternet) })
+        }
+
+        // Either record is enough.
+        #expect(service.beginRevocation(), "the Keychain's mark")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path)
+        localStore.failure.value = CocoaError(.fileWriteUnknown)
+        #expect(service.beginRevocation(), "the marker")
+        localStore.failure.value = nil
+    }
+
     @Test("ten stop and rollback cycles still spend each hour across new boots")
     func rollback() async throws {
         try writeLease()

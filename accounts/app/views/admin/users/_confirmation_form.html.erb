@@ -4,7 +4,7 @@
 <%= content_tag heading, title, id: "#{action}-title-#{user.id}" %>
 <% if lock %>
   <p>Lock signs this account out everywhere and prevents sign-in until you unlock it. Its apps turn private and can’t be opened; Unlock leaves them private.</p>
-  <p>Subscription renewal continues. To stop renewal, choose No plan in <%= link_to "Plan", admin_user_path(user, anchor: "plan") %>.</p>
+  <p>Subscription renewal continues. To stop renewal, choose End at period end in <%= link_to "Plan", admin_user_path(user, anchor: "plan") %>.</p>
 <% else %>
   <p>Deleting this account signs it out everywhere and takes down its apps. The deletion is permanent.</p>
   <div class="copy-email">

@@ -17,7 +17,12 @@ enum SubscriptionPageContent: Equatable {
         let includes = SubscriptionCopy.includesLine(plan, plans: plans).map {
             [SubscriptionDetails.Row(label: .includes, value: $0)]
         } ?? []
-        let planLine = SubscriptionCopy.planWithPrice(plan, plans: plans, clock: clock)
+        let management = snapshot.management
+        let planLine = management.flatMap { value -> String? in
+            guard let amount = value.amountCents, let currency = value.currency,
+                  let interval = value.interval, let count = value.intervalCount else { return nil }
+            return "\(plans.name(for: plan)), " + SubscriptionCopy.recurring(amount, currency, interval, count, clock: clock)
+        } ?? SubscriptionCopy.planWithPrice(plan, plans: plans, clock: clock)
         switch state {
         case .none:
             return .choose
@@ -30,16 +35,19 @@ enum SubscriptionPageContent: Equatable {
                 ] + includes,
                 banner: nil, methodTitle: SubscriptionCopy.methodTitle(method),
                 methodDetail: SubscriptionCopy.methodDetail(method), methodDetailIsProblem: false,
-                updateIsPrimary: false, canChangePlan: true, canCancel: true, endsOn: renewsOn,
+                updateIsPrimary: false, canChangePlan: management?.grantFundedPlan == nil, canCancel: true, endsOn: renewsOn,
                 cancelNote: SubscriptionCopy.cancelNote(endsOn: renewsOn, clock: clock)))
         case .paymentDue(let due):
+            let end = management?.endsOn.map {
+                [SubscriptionDetails.Row(label: .ends, value: SubscriptionCopy.date($0, clock: clock))]
+            } ?? []
             return .subscription(SubscriptionDetails(
                 plan: plan, planLine: planLine, chip: .paymentDueChip, chipTone: .stop,
-                rows: [.init(label: .paymentDue, value: SubscriptionCopy.paymentDueLine(due, clock: clock))] + includes,
+                rows: [.init(label: .paymentDue, value: SubscriptionCopy.paymentDueLine(due, clock: clock))] + end + includes,
                 banner: SubscriptionCopy.bannerBody(payBy: due.payBy, clock: clock),
                 methodTitle: SubscriptionCopy.methodTitle(method),
                 methodDetail: SubscriptionCopy.declinedOn(due.declinedOn, clock: clock), methodDetailIsProblem: true,
-                updateIsPrimary: true, canChangePlan: true, canCancel: true, endsOn: due.periodEndsOn,
+                updateIsPrimary: true, canChangePlan: management == nil, canCancel: management?.endsOn == nil, endsOn: due.periodEndsOn,
                 cancelNote: SubscriptionCopy.cancelNote(endsOn: due.periodEndsOn, clock: clock)))
         case .cancelled(_, let endsOn):
             return .subscription(SubscriptionDetails(
@@ -47,7 +55,7 @@ enum SubscriptionPageContent: Equatable {
                 rows: [.init(label: .ends, value: SubscriptionCopy.endsLine(endsOn, clock: clock))] + includes,
                 banner: nil, methodTitle: SubscriptionCopy.methodTitle(method),
                 methodDetail: SubscriptionCopy.methodDetail(method), methodDetailIsProblem: false,
-                updateIsPrimary: false, canChangePlan: false, canCancel: false, endsOn: endsOn, cancelNote: nil))
+                updateIsPrimary: false, canChangePlan: management?.condition == "ending" && management?.grantFundedPlan == nil, canCancel: false, endsOn: endsOn, cancelNote: nil))
         }
     }
 }
@@ -105,6 +113,7 @@ final class SubscriptionPageModel {
         case changePlan
         /// Cancel subscription asks once (FR-015).
         case confirmCancel
+        case review(SubscriptionChangeReview)
     }
 
     /// The receipts list: being read, read (newest first), or not readable,
@@ -129,6 +138,9 @@ final class SubscriptionPageModel {
         case portal(SubscriptionPortalFlow?)
         case changePlan(SubscriptionPlan)
         case cancelSubscription
+        case review(SubscriptionChangeOperation, SubscriptionPlan?)
+        case confirmReview
+        case reviewCancellation
         case page(URL)
     }
 
@@ -140,6 +152,7 @@ final class SubscriptionPageModel {
     private(set) var isWorking = false
     private(set) var failure: SubscriptionCopy?
     private(set) var receipts: Receipts = .loading
+    private(set) var settlements: [SubscriptionSettlement] = []
 
     /// The service confirmed the waiting sheet's Checkout paid while the
     /// subscription read shows no plan yet, as with a slow webhook, or none
@@ -184,6 +197,24 @@ final class SubscriptionPageModel {
         .make(subscription.snapshot, plans: subscription.plans, clock: subscription.clock)
     }
 
+    /// A provider-managed subscription still belongs to the owner, including
+    /// when a released client would decode its state as No subscription.
+    var restrictedStatus: String? {
+        guard let management = subscription.snapshot.management else { return nil }
+        let label: String
+        switch management.condition {
+        case "paused": label = "Payments paused"
+        case "custom_end": label = "Scheduled to end"
+        case "payment_due":
+            if case .paymentDue = subscription.state { return nil }
+            label = "Payment due"
+        case "renewing", "ending", "ended": return nil
+        default: label = "Subscription needs review"
+        }
+        let date = management.date.map { SubscriptionCopy.date($0, clock: subscription.clock) }
+        return date.map { "\(label) · \($0)" } ?? label
+    }
+
     // MARK: the plans (FR-007)
 
     /// The plans to choose from, in the service's order.
@@ -220,13 +251,17 @@ final class SubscriptionPageModel {
         sheet = .subscribe(plan)
     }
 
-    /// Closes a sheet that has nothing open in the browser. Waiting for
-    /// Checkout closes only through Cancel, which expires the session, or,
-    /// once the service confirmed the Checkout paid, through Done; a plan
-    /// change or a cancel under way finishes first.
+    /// Closes the sheet when its call finishes. A waiting Checkout can also
+    /// be dismissed with Done as soon as the service confirms payment.
     func dismiss() {
-        if case .waiting = sheet, !checkoutPaid { return }
-        if isWorking, sheet == .changePlan || sheet == .confirmCancel { return }
+        switch sheet {
+        case .waiting:
+            guard checkoutPaid else { return }
+        case .subscribed:
+            break
+        default:
+            guard !isWorking else { return }
+        }
         clearFailure()
         sheet = nil
     }
@@ -400,7 +435,7 @@ final class SubscriptionPageModel {
 
     /// While the page shows a subscription, what its receipts are read for.
     var receiptsKey: ReceiptsKey? {
-        guard case .subscription = content else { return nil }
+        if case .choose = content, subscription.snapshot.management == nil { return nil }
         return ReceiptsKey(snapshot: subscription.snapshot, answers: subscription.answers)
     }
 
@@ -412,11 +447,12 @@ final class SubscriptionPageModel {
         receiptReads += 1
         let read = receiptReads
         do {
-            let list = try await session().receipts()
+            let history = try await session().billingHistory()
             guard read == receiptReads, subscription.isCurrent else { return }
-            receipts = .loaded(list.sorted { $0.paidOn > $1.paidOn })
+            settlements = history.settlements
+            receipts = .loaded(history.receipts.sorted { $0.paidOn > $1.paidOn })
         } catch {
-            guard read == receiptReads, !(error is CancellationError) else { return }
+            guard read == receiptReads, subscription.isCurrent, !(error is CancellationError) else { return }
             log.warning("the receipts could not be read: \(error.localizedDescription)")
             receipts = .failed
         }
@@ -445,8 +481,72 @@ final class SubscriptionPageModel {
     /// Choosing another plan changes the subscription to it; the difference
     /// in price is on the next payment (FR-014).
     func changePlan(to plan: SubscriptionPlan) async {
-        guard plan != subscription.currentPlan else { return }
-        await manage(.changePlan(plan)) { try await $0.changePlan(to: plan) }
+        guard plan != subscription.currentPlan,
+              let client = await managementSession(retry: .changePlan(plan)) else { return }
+        if let management = subscription.snapshot.management {
+            guard management.condition == "ending" || management.condition == "renewing" else { return }
+            await review(management.condition == "ending" ? .switchPlan : .change, plan: plan, using: client)
+            return
+        }
+        await manage(.changePlan(plan), using: client) { try await $0.changePlan(to: plan) }
+    }
+
+    func review(_ operation: SubscriptionChangeOperation, plan: SubscriptionPlan? = nil) async {
+        await review(operation, plan: plan, using: nil)
+    }
+
+    private func review(
+        _ operation: SubscriptionChangeOperation, plan: SubscriptionPlan? = nil,
+        using client: (any SubscriptionServiceClient)?
+    ) async {
+        guard !isWorking, subscription.isCurrent else { return }
+        isWorking = true
+        defer { isWorking = false }
+        clearFailure()
+        do {
+            let terms = try await (client ?? session()).review(operation, plan: plan)
+            guard subscription.isCurrent else { return }
+            sheet = .review(terms)
+        } catch SubscriptionServiceError.reviewUnavailable {
+            guard subscription.isCurrent else { return }
+            sheet = nil
+            failure = .reviewUnavailable
+            await subscription.refresh()
+        } catch {
+            fail(error, retry: .review(operation, plan))
+        }
+    }
+
+    func confirmReview() async {
+        guard case .review(let terms) = sheet else { return }
+        await manage(.confirmReview) { try await $0.confirm(terms.token) }
+    }
+
+    func reviewCancellation() async {
+        guard let client = await managementSession(retry: .reviewCancellation), subscription.isCurrent else { return }
+        if subscription.snapshot.management != nil { await review(.cancel, using: client) }
+        else { askToCancel() }
+    }
+
+    /// An old disk snapshot cannot say which billing routes the account host
+    /// supports. Ask it before offering the legacy change or cancellation.
+    /// The action continues on the same bearer as that read.
+    private func managementSession(retry call: Call) async -> (any SubscriptionServiceClient)? {
+        guard !isWorking else { return nil }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            let client = try session()
+            if subscription.snapshot.management == nil {
+                let answer = try await client.subscription()
+                guard subscription.isCurrent else { return nil }
+                if answer.management != nil { await subscription.adopt(answer) }
+            }
+            return client
+        } catch {
+            fail(error, retry: call)
+            return nil
+        }
     }
 
     func askToCancel() {
@@ -465,14 +565,15 @@ final class SubscriptionPageModel {
     /// subscription to change, the sheet closes and the subscription is read
     /// again.
     private func manage(
-        _ call: Call, _ perform: @Sendable (any SubscriptionServiceClient) async throws -> SubscriptionSnapshot
+        _ call: Call, using client: (any SubscriptionServiceClient)? = nil,
+        _ perform: @Sendable (any SubscriptionServiceClient) async throws -> SubscriptionSnapshot
     ) async {
-        guard !isWorking else { return }
+        guard !isWorking, subscription.isCurrent else { return }
         isWorking = true
         defer { isWorking = false }
         clearFailure()
         do {
-            let answer = try await perform(try session())
+            let answer = try await perform(client ?? session())
             // A session that ended meanwhile keeps and shows nothing.
             guard subscription.isCurrent else { return }
             await subscription.adopt(answer)
@@ -480,6 +581,11 @@ final class SubscriptionPageModel {
         } catch SubscriptionServiceError.nothingToManage {
             sheet = nil
             failure = .nothingToManage
+            await subscription.refresh()
+        } catch SubscriptionServiceError.reviewUnavailable {
+            guard subscription.isCurrent else { return }
+            sheet = nil
+            failure = .reviewUnavailable
             await subscription.refresh()
         } catch {
             fail(error, retry: call)
@@ -525,6 +631,9 @@ final class SubscriptionPageModel {
         case .portal(let flow): await openPortal(flow)
         case .changePlan(let plan): await changePlan(to: plan)
         case .cancelSubscription: await confirmCancel()
+        case .review(let operation, let plan): await review(operation, plan: plan)
+        case .confirmReview: await confirmReview()
+        case .reviewCancellation: await reviewCancellation()
         case .page(let url): openPage(url)
         }
     }
@@ -542,7 +651,7 @@ final class SubscriptionPageModel {
 
     private func fail(_ copy: SubscriptionCopy, retry call: Call) {
         failure = copy
-        let retryable: Set<SubscriptionCopy> = [.stripeFailed, .unreachable, .invalidResponse, .browserFailed]
+        let retryable: Set<SubscriptionCopy> = [.checkoutSettling, .stripeFailed, .unreachable, .invalidResponse, .browserFailed]
         failedCall = retryable.contains(copy) ? call : nil
     }
 }
@@ -586,6 +695,18 @@ private struct SignedOutWatch: SubscriptionServiceClient {
     }
 
     func receipts() async throws -> [SubscriptionReceipt] { try await watched { try await base.receipts() } }
+
+    func billingHistory() async throws -> SubscriptionBillingHistory {
+        try await watched { try await base.billingHistory() }
+    }
+
+    func review(_ operation: SubscriptionChangeOperation, plan: SubscriptionPlan?) async throws -> SubscriptionChangeReview {
+        try await watched { try await base.review(operation, plan: plan) }
+    }
+
+    func confirm(_ token: String) async throws -> SubscriptionSnapshot {
+        try await watched { try await base.confirm(token) }
+    }
 
     func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot {
         try await watched { try await base.changePlan(to: plan) }

@@ -1,23 +1,50 @@
-<% content_for :title, "Change #{@user.display_name}’s plan · Leverage Admin" %>
+<% content_for :title, "Review subscription · Leverage Admin" %>
 <%= render "breadcrumbs", user: @user, profile: false %>
 <section class="admin-panel confirmation-panel">
-  <h1>Change <%= @user.display_name %>’s plan?</h1>
-  <% if @plan == "none" && @price.present? %>
-    <p><strong>No plan</strong> (<%= @price %>) ends the subscription at the end of its paid period.</p>
-  <% elsif @price.present? %>
-    <p><strong><%= @plan_name %></strong> costs <strong><%= @price %></strong>. Stripe prorates the change.</p>
-  <% end %>
-
-  <% if @confirmation.present? %>
+  <h1>Review <%= @user.display_name %>’s subscription</h1>
+  <% if @prepare_review %>
+    <%= form_with url: change_plan_admin_user_path(@user), method: :post do |form| %>
+      <%= form.hidden_field :plan, value: @plan %>
+      <% label = { "none" => "Review cancellation", Admin::UsersController::RETURN_TO_PAID => "Review return to paid plan" } %>
+      <%= form.button(label.fetch(@plan) { "Review change to #{@plan_name}" }, class: "button-primary") %>
+      <%= link_to "Cancel", plans_admin_user_path(@user), class: "button" %>
+    <% end %>
+  <% elsif @quote %>
+    <% action = @quote.fetch("action") %>
+    <% currency = @quote.fetch("currency") %>
+    <% end_date = admin_billing_date(Time.zone.parse(@quote.fetch("period_ends_at"))) %>
+    <% if action == "cancel" %>
+      <p>End at period end. Access continues through <%= end_date %>. The customer can resume renewal before then.</p>
+    <% elsif action == "return_to_paid" %>
+      <p>Remove the complimentary upgrade now and return to <strong><%= @plan_name %></strong>
+        at <%= Plan.stripe_amount_text(@quote.fetch("amount_cents"), currency, with_currency: true) %>
+        per <%= admin_billing_interval(@quote.fetch("interval"), @quote.fetch("interval_count")) %>.</p>
+      <% if @quote["equivalent_archived_price"] %>
+        <p>Stripe archived the original price. This uses a replacement with the same product, price, billing interval and tax treatment.</p>
+      <% end %>
+      <p>There is no charge or credit for this change.
+        <% if @quote.fetch("was_ending") %>Access continues through <%= end_date %> and renewal stays off.
+        <% else %>The current term runs through <%= end_date %> and renewal stays on.<% end %></p>
+    <% elsif action == "grant" %>
+      <p>Grant a complimentary upgrade to <strong><%= @plan_name %></strong> through <%= end_date %>.
+        The upgrade takes effect immediately. The customer pays no additional charge and renewal stays off.</p>
+      <% if @quote["classic_grant"] %>
+        <p>Keep portal prorations off for price changes, quantity changes and immediate cancellation throughout this complimentary upgrade.</p>
+      <% end %>
+    <% else %>
+      <p><strong><%= @plan_name %></strong> costs <strong><%= Plan.stripe_amount_text(@quote.fetch("amount_cents"), currency) %> per <%= admin_billing_interval(@quote.fetch("interval"), @quote.fetch("interval_count")) %></strong>.</p>
+      <p>Effective <%= admin_billing_date(Time.zone.parse(@quote.fetch("effective_at"))) %>.
+        Estimated next-invoice adjustment: <%= Plan.stripe_amount_text(@quote.fetch("adjustment_cents"), currency, with_currency: true) %>.</p>
+    <% end %>
     <%= form_with url: change_plan_admin_user_path(@user), method: :patch, data: { changing_plan: true }, class: "confirmation-form" do |form| %>
       <%= form.hidden_field :plan, value: @plan %>
       <%= form.hidden_field :confirmation, value: @confirmation %>
       <div class="form-actions">
-        <%= link_to "Cancel", admin_user_path(@user, anchor: "plan"), class: "button" %>
-        <%= form.button "Change plan", class: "button-primary" %>
+        <%= link_to "Cancel", plans_admin_user_path(@user), class: "button" %>
+        <%= form.button({ "return_to_paid" => "Return to paid plan", "grant" => "Grant complimentary upgrade", "cancel" => "End at period end", "change" => "Change plan" }.fetch(action), class: "button-primary") %>
       </div>
     <% end %>
   <% else %>
-    <%= link_to "Return to profile", admin_user_path(@user, anchor: "plan"), class: "button" %>
+    <%= link_to "Return to plans", plans_admin_user_path(@user), class: "button" %>
   <% end %>
 </section>

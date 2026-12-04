@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_120004) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_200012) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -30,7 +30,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_120004) do
     t.index ["available_at"], name: "index_account_mail_requests_on_available_at"
     t.index ["user_id", "purpose"], name: "index_account_mail_requests_on_user_id_and_purpose", unique: true
     t.index ["user_id"], name: "index_account_mail_requests_on_user_id"
-    t.check_constraint "purpose::text = ANY (ARRAY['verify'::character varying::text, 'recover'::character varying::text])", name: "valid_mail_purpose"
+    t.check_constraint "purpose::text = ANY (ARRAY['verify'::character varying, 'recover'::character varying]::text[])", name: "valid_mail_purpose"
   end
 
   create_table "active_storage_attachments", force: :cascade do |t|
@@ -68,6 +68,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_120004) do
     t.datetime "created_at", null: false
   end
 
+  create_table "billing_activities", force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.boolean "livemode", null: false
+    t.string "subscription_id", null: false
+    t.string "source", null: false
+    t.string "kind", null: false
+    t.string "actor", null: false
+    t.uuid "actor_id"
+    t.string "event_id"
+    t.string "previous_plan"
+    t.string "plan"
+    t.string "provider_status"
+    t.bigint "amount_cents"
+    t.string "currency", limit: 3
+    t.datetime "occurred_at", null: false
+    t.index ["user_id", "livemode", "occurred_at", "id"], name: "billing_activity_timeline"
+    t.index ["user_id", "livemode", "subscription_id", "source", "kind"], name: "billing_activity_evidence", unique: true
+  end
+
   create_table "checkout_attempts", force: :cascade do |t|
     t.uuid "user_id", null: false
     t.boolean "livemode", null: false
@@ -83,7 +102,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_120004) do
     t.index ["stripe_session_id"], name: "index_checkout_attempts_on_stripe_session_id", unique: true
     t.index ["user_id", "livemode"], name: "index_checkout_attempts_one_open", unique: true, where: "((status)::text = 'open'::text)"
     t.index ["user_id"], name: "index_checkout_attempts_on_user_id"
-    t.check_constraint "status::text = ANY (ARRAY['open'::character varying::text, 'complete'::character varying::text, 'expired'::character varying::text])", name: "valid_checkout_status"
+    t.check_constraint "status::text = ANY (ARRAY['open'::character varying, 'complete'::character varying, 'expired'::character varying]::text[])", name: "valid_checkout_status"
   end
 
   create_table "checkout_requests", id: :uuid, default: nil, force: :cascade do |t|
@@ -173,6 +192,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_120004) do
     t.index ["expires_at"], name: "index_request_limits_on_expires_at"
   end
 
+  create_table "restored_subscription_prices", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.boolean "livemode", null: false
+    t.string "price_id", null: false
+    t.string "original_price_id", null: false
+    t.index ["livemode", "price_id"], name: "index_restored_subscription_prices_on_livemode_and_price_id", unique: true
+    t.index ["user_id"], name: "index_restored_subscription_prices_on_user_id"
+  end
+
   create_table "settings", id: :string, force: :cascade do |t|
     t.integer "value", null: false
     t.check_constraint "value > 0", name: "positive_setting"
@@ -193,6 +221,41 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_120004) do
     t.boolean "livemode", null: false
     t.datetime "created_at", null: false
     t.index ["created_at"], name: "index_stripe_events_on_created_at"
+  end
+
+  create_table "subscription_reviews", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.boolean "livemode", null: false
+    t.string "actor", null: false
+    t.jsonb "terms", null: false
+    t.datetime "created_at", null: false
+    t.index ["user_id", "livemode", "actor"], name: "index_subscription_reviews_on_user_id_and_livemode_and_actor", unique: true
+    t.index ["user_id"], name: "index_subscription_reviews_on_user_id"
+  end
+
+  create_table "subscription_revocations", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "user_id"
+    t.uuid "actor_id", null: false
+    t.boolean "livemode", null: false
+    t.string "subscription_id", null: false
+    t.string "customer_id", null: false
+    t.jsonb "quote", null: false
+    t.datetime "reviewed_at", null: false
+    t.datetime "revoked_at"
+    t.datetime "cleared_at"
+    t.string "status", default: "pending", null: false
+    t.string "problem"
+    t.string "credit_note_id"
+    t.string "refund_id"
+    t.datetime "available_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.boolean "cancel_write_started", default: false
+    t.index ["available_at"], name: "index_subscription_revocations_on_available_at", where: "(available_at IS NOT NULL)"
+    t.index ["livemode", "customer_id"], name: "index_subscription_revocations_on_livemode_and_customer_id"
+    t.index ["livemode", "subscription_id"], name: "index_subscription_revocations_on_livemode_and_subscription_id", unique: true
+    t.index ["user_id"], name: "index_subscription_revocations_on_user_id"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying, 'succeeded'::character varying, 'failed'::character varying, 'needs_review'::character varying]::text[])", name: "valid_revocation_status"
   end
 
   create_table "subscriptions", force: :cascade do |t|
@@ -219,6 +282,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_120004) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.bigint "sync_version", default: 0, null: false
+    t.datetime "started_at"
+    t.datetime "current_period_start"
+    t.datetime "cancellation_requested_at"
+    t.bigint "amount_cents"
+    t.string "currency", limit: 3
+    t.string "interval"
+    t.integer "interval_count"
+    t.boolean "collection_paused", default: false, null: false
+    t.string "grant_funded_plan"
+    t.datetime "grant_ends_at"
     t.index ["stripe_subscription_id"], name: "index_subscriptions_on_stripe_subscription_id", unique: true
     t.index ["user_id", "livemode"], name: "index_subscriptions_on_user_id_and_livemode", unique: true
   end
@@ -232,7 +305,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_120004) do
     t.index ["expires_at"], name: "index_user_sessions_on_expires_at"
     t.index ["token_digest"], name: "index_user_sessions_on_token_digest", unique: true
     t.index ["user_id"], name: "index_user_sessions_on_user_id"
-    t.check_constraint "kind::text = ANY (ARRAY['browser'::character varying::text, 'native'::character varying::text])", name: "valid_session_kind"
+    t.check_constraint "kind::text = ANY (ARRAY['browser'::character varying, 'native'::character varying]::text[])", name: "valid_session_kind"
   end
 
   create_table "users", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -269,13 +342,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_120004) do
   add_foreign_key "account_mail_requests", "users", on_delete: :cascade
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
+  add_foreign_key "billing_activities", "users", on_delete: :cascade
   add_foreign_key "checkout_attempts", "plans", column: "plan", primary_key: "key"
   add_foreign_key "checkout_attempts", "users"
   add_foreign_key "checkout_requests", "plans", column: "plan", primary_key: "key"
   add_foreign_key "checkout_requests", "users", on_delete: :cascade
   add_foreign_key "gate_codes", "users", on_delete: :cascade
   add_foreign_key "plan_features", "plans", column: "plan_key", primary_key: "key"
+  add_foreign_key "restored_subscription_prices", "users", on_delete: :cascade
   add_foreign_key "stripe_customers", "users"
+  add_foreign_key "subscription_reviews", "users", on_delete: :cascade
+  add_foreign_key "subscription_revocations", "users", on_delete: :nullify
   add_foreign_key "subscriptions", "plans", column: "plan", primary_key: "key"
   add_foreign_key "subscriptions", "users"
   add_foreign_key "user_sessions", "users", on_delete: :cascade

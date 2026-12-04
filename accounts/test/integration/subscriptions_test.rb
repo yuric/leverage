@@ -186,6 +186,37 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "each new portal session rechecks the active classic grant against the effective configuration" do
+    term_end = 1.week.from_now
+    row = subscribe(grant_funded_plan: "starter", grant_ends_at: term_end, current_period_end: term_end)
+    request = stub_stripe(:post, "/billing_portal/sessions", { id: "bps_test_1", url: "https://billing.stripe.com/p/test" })
+    json_post "/subscription/portal"
+    assert_response :created
+    unsafe_config = { active: true, features: { subscription_update: { enabled: true,
+      default_allowed_updates: ["price"], proration_behavior: "create_prorations" }, subscription_cancel: { enabled: false } } }
+    stub_stripe(:get, "/billing_portal/configurations", { object: "list", data: [unsafe_config], has_more: false })
+    [nil, *Billing::Portal::FLOWS].each do |flow|
+      json_post "/subscription/portal", { flow: flow }
+      assert_response :conflict
+      assert_equal "portal_unavailable_during_grant", response.parsed_body.fetch("code")
+      assert_nil response.parsed_body["portal"]
+    end
+    assert_requested request, times: 1
+    # Flexible and ordinary subscriptions do not carry a classic grant marker.
+    row.update!(grant_funded_plan: nil, grant_ends_at: nil)
+    json_post "/subscription/portal", { flow: "payment_method_update" }
+    assert_response :created
+    assert_requested request, times: 2
+
+    # Reconcile a stale grant before opening receipts on the portal home.
+    row.update!(grant_funded_plan: "starter", grant_ends_at: 2.hours.ago, current_period_end: 2.hours.ago)
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object(status: "canceled"))
+    json_post "/subscription/portal"
+    assert_response :created
+    assert_predicate row.reload, :ended?
+    assert_requested request, times: 3
+  end
+
   test "the portal needs a bound customer, and a subscription for its subscription flows" do
     json_post "/subscription/portal"
     assert_response :conflict
@@ -270,6 +301,20 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     assert_not_requested :any, /stripe\.com/
     get "/subscription", headers: auth
     assert_response :success
+  end
+
+  test "a reviewed read whose snapshot stays stale serves the saved row instead of failing" do
+    subscribe(started_at: nil)
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
+    original = Billing::Sync.method(:subscription!)
+    begin
+      Billing::Sync.define_singleton_method(:subscription!) { |*, **| raise Billing::Sync::Stale, "made-up conflict" }
+      get "/subscription", headers: auth.merge("X-Leverage-Billing-Review" => "1")
+    ensure
+      Billing::Sync.define_singleton_method(:subscription!, original)
+    end
+    assert_response :success
+    assert_equal "active", response.parsed_body.fetch("subscription").fetch("status")
   end
 
   test "a Checkout Stripe refuses answers 502 and leaves nothing open, once Stripe lists no session of it" do
@@ -656,7 +701,7 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     stub_stripe(:post, "/customers", customer_object("cus_test_2"))
     create = stub_stripe(:post, "/checkout/sessions") do |request|
       assert_equal ["cus_test_2", other.id], stripe_form(request).values_at("customer", "client_reference_id")
-      checkout_object("cs_test_theirs")
+      checkout_object("cs_test_theirs").merge(customer: "cus_test_2")
     end
     json_post "/subscription/checkout", { plan: "plus" }, token: token
     assert_response :created

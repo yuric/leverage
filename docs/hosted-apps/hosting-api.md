@@ -306,7 +306,8 @@ takes no new place); `503 unavailable` with `Retry-After: 1` when other
 new web apps' writes kept meeting this one's on the places' count, and
 `503 unavailable` with `Retry-After: 60` when a web app's place would
 be taken before the places' count is initialized, or after an update
-of the service before the count is recounted under the new release (the
+of the service (a rollback, or a deploy of an earlier release,
+included) before the count is recounted under that deployment (the
 service's provisioning does both before the service takes traffic,
 [Web app places](../../infra/hosted-apps/README.md#web-app-places));
 `409
@@ -448,7 +449,8 @@ reports to the server at least every 30 seconds.
   deploy records that, whatever the app serves by then, and, while the
   app is still live on it, withdraws its route in the same write, so
   from then on the rejected version never serves, whatever the rest of
-  the repair meets. Then the version it replaced is put back as a Waive
+  the repair meets. A write that meets another is read again and tried
+  again, three times, while the app is still live on the deploy. Then the version it replaced is put back as a Waive
   puts it back, only while the app is still `reserved` from that
   withdrawal and when that version's deploy is known, was never found
   running another image, was not waived, and its version is still there
@@ -470,9 +472,11 @@ reports to the server at least every 30 seconds.
   Lambda no longer has is handled as one that runs another image, with
   the message "the published version is no longer there", so the address
   never stays at a version that answers 502. A repair that fails (a
-  withdrawal or a restore that met another write) stays pending; the
-  deploy's later deliveries and the hourly sweep try it again, and a
-  pending restore leaves the route withdrawn meanwhile. The sweep also asks for the check of a
+  withdrawal that kept meeting other writes, a deletion of the rejected
+  version that failed, or a restore that met another write) stays
+  pending; the deploy's later deliveries and the hourly sweep try it
+  again, and a pending deletion or restore leaves the route withdrawn
+  meanwhile. The sweep also asks for the check of a
   switched deploy with no receipt whose version was never read, 15
   minutes after it started: for up to 7 days, and for as long as it
   still owns the app's live route. The sweep's teardown worker only
@@ -677,10 +681,16 @@ Request:
   when an earlier deploy had gone live, only the waived deploy's own goes,
   and the function and database stay. The app records which grant's
   deploy is making its database and which its function, before the
-  first operation, and which grant owns each once it is made; the next
-  deploy that needs one finds a making that stopped, adopts what it left
-  (its own grant then owns it) or clears the record when nothing was
-  made. When another grant owns either, or may be making it, only the
+  first operation, and which grant owns each once it is made, with a
+  mark that the ownership is confirmed. A grant recorded without that
+  mark (the first release recorded it before making anything) is a
+  making still to settle, not an owner. The next deploy that needs one
+  finds a making that stopped, adopts what it left (its own grant then
+  owns it) or clears the record when nothing was made, only while its
+  grant is still the app's newest and the deploy that was making it
+  has no worker left; a deploy that cannot settle it, or whose own
+  making another deploy settled meanwhile, fails `database_failed` or
+  `function_failed`. When another grant owns either, or may be making it, only the
   waived deploy's own goes too, so a Waive of a grant that made nothing
   (its push failed, or its making failed) takes nothing of the app's,
   and the app keeps its place.
@@ -694,10 +704,14 @@ Request:
   deploy was never found running another image and was not waived, and
   its version still runs its approved digest, and then the failed version
   goes as above; the earlier version and its database stay. The
-  database and login the waived grant itself made go too, when the app
-  is `live` on another deploy whose manifest has no database and the
-  waived grant is still the app's newest; no deploy makes the database
-  while that drop runs. When that
+  database and login the waived grant itself made go too, also when its
+  deploy failed after making them and before confirming them, when the
+  app is `live` on another deploy whose manifest has no database, the
+  waived grant is still the app's newest and its deploy's worker has
+  ended; no deploy makes the database while that drop runs. A drop
+  tried again (its worker stopped) first checks all of that again, and
+  drops nothing once another deploy has made or used the database
+  since. When that
   version may not go back, the route is withdrawn instead, as in The
   deploy object, and the failed version goes all the same.
   This holds also for a deploy that `succeeded` whose receipt the Mac

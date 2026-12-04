@@ -141,11 +141,13 @@ fixed, so the roles stack can name them before they exist.
     the service stack, initialize the web app places' count: until it is
     initialized every new web app's grant is answered `503 unavailable`
     with `Retry-After: 60`, and the Mac helper gives up after a few
-    seconds ([Web app places](#web-app-places)). An update of the stack
-    with a new `ArtifactKey` closes admission the same way until the
-    count is recounted under that release. Invoke the figures function
+    seconds ([Web app places](#web-app-places)). Every update of the
+    stack that changes the control function (a new or an earlier
+    `ArtifactKey`, a rollback) closes admission the same way until the
+    count is recounted under that deployment. Invoke the figures function
     and check that the invocation reported no error, that the count is
-    initialized and that it was recounted under the package's key:
+    initialized and that it was recounted under the control function's
+    current revision:
 
     ```bash
     aws lambda invoke --function-name leverage-hosting-figures \
@@ -155,12 +157,16 @@ fixed, so the roles stack can name them before they exist.
       --consistent-read --query Item.initialized.BOOL  # must print true
     aws dynamodb get-item --table-name leverage-hosting-records \
       --key '{"pk":{"S":"WEB_APP_PLACES"},"sk":{"S":"WEB_APP_PLACES"}}' \
-      --consistent-read --query Item.build.S   # must print the ArtifactKey
+      --consistent-read --query Item.build.S   # must print the next line's
+    aws lambda get-function-configuration \
+      --function-name leverage-hosting-control --query RevisionId --output text
     ```
 
-    A figures invocation fails while the count is not initialized, and
+    A figures invocation fails while the count is not initialized,
     while a mark could not be mended because it kept meeting another
-    write (`out.json` names the error, and the function's log has
+    write, and when its pass over the count failed (a scan, a mark or
+    the recount), even with the count already initialized (`out.json`
+    names the error, and the function's log has
     `web_places_reconcile_failed`); one that finds another invocation
     initializing the count fails as busy. Invoke it again until all
     three checks pass; an initialization that stopped without giving its
@@ -754,11 +760,18 @@ after it was made, while it still has no grant, it holds none.
 
 Every write that moves the count requires the count item to be marked
 initialized, and a write that takes a new place also requires the item
-to name the release the control function runs (`build`, the stack's
-`ArtifactKey`, which the control and figures functions read as
-`SERVICE_BUILD`). So admission fails closed until the count is
-initialized, and again after every update of the stack until it is
-recounted under the new release: a release that ignored the count (a
+to name the deployment the control function runs (`build`: the control
+function's `RevisionId`, which the control and figures functions read
+from Lambda each time, through `CONTROL_FUNCTION_NAME` and
+`lambda:GetFunctionConfiguration` on that function alone). Lambda gives
+the function a new revision with every change of its code or
+configuration, so every update of the stack that reaches it moves it
+on: a rollback, CloudFormation's own after a failed update, and a
+deploy of an earlier `ArtifactKey` included. The artifact's key alone
+would not do: the same artifact deployed again would trust the count a
+release in between left. So admission fails closed until the count is
+initialized, and again after every such update until it is recounted
+under the new deployment: a release that ignored the count (a
 rollback) may have made web apps it never counted. A new web app's
 grant, or one that takes back a place, is answered `503 unavailable`
 with `Retry-After: 60` and nothing made. The figures initialize it. One

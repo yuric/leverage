@@ -19,11 +19,58 @@ module Admin
       plan = admin_plans.find { |record| record.key == subscription.plan }
       return ["Unknown plan", []] unless plan
 
-      return ["#{plan.name}, ending", []] if subscription.ending?
-      return [plan.name, []] unless admin_billing?
+      label = subscription.ending? ? "#{plan.name}, ending" : plan.name
+      return [label, []] unless admin_billing?
+      candidates = admin_plans.select { |record| record.offered && record.key != plan.key }
+      in_good_standing = %w[active trialing].include?(subscription.status) &&
+        !subscription.payment_due? && !subscription.collection_paused?
+      ordinary_end = subscription.cancel_at_period_end? &&
+        (!subscription.cancel_at || subscription.cancel_at == subscription.current_period_end)
+      if subscription.grant_funded_plan && subscription.grant_ends_at&.future?
+        plans = []
+        if in_good_standing && (!subscription.ending? || ordinary_end)
+          plans << ["Return to paid plan", Admin::UsersController::RETURN_TO_PAID]
+        end
+        plans << ["End at period end", "none"] unless subscription.ending? || subscription.status == "paused" || subscription.collection_paused?
+        return [label, plans]
+      end
+      if subscription.ending?
+        return [label, []] unless ordinary_end && in_good_standing && subscription.current_period_end&.future?
+        # The review checks Stripe's actual source and target prices. Older
+        # local snapshots can be missing the former price's amount.
+        if subscription.amount_cents && subscription.currency
+          currency = subscription.currency
+          catalog_amount = Plan.amount_from_stripe(subscription.amount_cents, currency)
+          candidates = candidates.select { |record| record.currency == currency && (!catalog_amount || record.amount_cents > catalog_amount) }
+        end
+        return [label, candidates.map { |record| ["Complimentary upgrade to #{record.name}", record.key] }]
+      end
+      plans = in_good_standing ? candidates.map { |record| [record.name, record.key] } : []
+      plans << ["End at period end", "none"] unless subscription.status == "paused" || subscription.collection_paused?
+      [label, plans]
+    end
 
-      plans = admin_plans.select { |record| record.offered && record.key != plan.key }.map { |record| [record.name, record.key] }
-      [plan.name, plans + [["No plan", "none"]]]
+    def admin_price(subscription)
+      return "Unavailable" unless subscription.amount_cents && subscription.currency && subscription.interval
+      interval = admin_billing_interval(subscription.interval, subscription.interval_count || 1)
+      price = Plan.stripe_amount_text(subscription.amount_cents, subscription.currency, with_currency: true)
+      "#{price} per #{interval}"
+    end
+
+    def admin_billing_interval(interval, count)
+      count == 1 ? interval : pluralize(count, interval)
+    end
+
+    def admin_billing_date(date)
+      date ? admin_sign_in_time(date) : "Unavailable"
+    end
+
+    def admin_payment_method(subscription)
+      return "Unavailable" unless subscription.payment_method_kind
+      kind = subscription.payment_method_kind.humanize
+      return kind unless subscription.card_last4
+      "#{kind} · #{subscription.card_brand.to_s.capitalize} ending in #{subscription.card_last4} · " \
+        "expires #{subscription.card_exp_month}/#{subscription.card_exp_year}"
     end
 
     def admin_billing?
