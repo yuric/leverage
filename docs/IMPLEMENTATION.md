@@ -283,12 +283,12 @@ As GitHub showed on 2026-12-02:
   the shared account, which becomes its management account,
   and to deploy as root; [ADR 0030's amendment](adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md#amendment-2026-12-02-the-shared-account-is-the-management-account-owners-decision) records it and its
   guard gap: service control policies never bind the management account,
-  so it runs no Hosted apps workload. Deploys cannot succeed
-  until the hosting service is deployed and its origin is compiled into
-  public Mac builds and its receipt public keys are in the API's
-  `LEVERAGE_HOSTING_KEYS` ([Deployment](DEPLOY.md#hosted-apps)). Until
-  then the public hosting origin is the placeholder
-  `HostedEndpoints.publicHostingOrigin`. Building an app needs Docker
+  so it runs no Hosted apps workload. The hosting service was
+  deployed on 4 December 2026 and its origin is now
+  `HostedEndpoints.publicHostingOrigin`. Deploys still cannot succeed:
+  its receipt public keys are not in the API's `LEVERAGE_HOSTING_KEYS`
+  ([Deployment](DEPLOY.md#hosted-apps)), and the verification deployment
+  has not been made. Building an app needs Docker
   Desktop's containerd image store, the only store that keeps the
   manifest digest the owner approves through the push; without it the
   build is reported `docker_unsupported`. That branch merges before
@@ -430,8 +430,9 @@ This section records the defects the spike found. The measurements it took
 are recorded with the cost model (PR #212), not here, and the boxes of the
 [operator checklist](../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist)
 are not ticked from them: that checklist and the Unverified list are the
-record of what is still open. The Ruby hosting service in `hosting/` has
-never run on AWS; its tests use in-memory fakes and stubbed clients.
+record of what is still open. The Ruby hosting service in `hosting/` was
+deployed on 4 December 2026, but no verification deployment or customer
+app has run on it; its tests use in-memory fakes and stubbed clients.
 
 The build order's bar is not met by a measurement of the stand-ins alone.
 Before any customer's app is deployed, the first step of the
