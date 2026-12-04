@@ -288,6 +288,33 @@ final class SubscriptionSignedOutTests {
         #expect(!StubURLProtocol.requests(host: subscriptionHost).contains { $0.method == "POST" })
     }
 
+    @Test("the legacy plan change carries the bearer used to read the subscription's management routes")
+    func planChangeUsesManagementSession() async throws {
+        let subscriptionHost = "management.subscription-signed-out.test"
+        let replaceBearer = Locked(false)
+        let bearerOnChange = Locked<String?>(nil)
+        let active = #"{"subscription":{"status":"active","plan":"plus","renews_on":"2027-02-15T00:00:00Z"}}"#
+        let (app, _) = try await signedIn(subscriptionService: { sessions in
+            HostedSubscriptionClient(
+                sessions: sessions,
+                session: StubURLProtocol.session(host: subscriptionHost) { request, _ in
+                    if request.httpMethod == "POST" {
+                        bearerOnChange.value = request.value(forHTTPHeaderField: "Authorization")
+                    } else if replaceBearer.value {
+                        sessions.token.value = "replacement-session"
+                    }
+                    return .init(status: 200, json: active, headers: ["Content-Type": "application/json"])
+                },
+                origin: URL(string: "https://\(subscriptionHost)")!)
+        })
+        let page = try #require(app.screens?.subscriptionPage)
+        let bearer = try #require(accountStore.token.value)
+        replaceBearer.value = true
+        await page.changePlan(to: .pro)
+        #expect(accountStore.token.value == "replacement-session")
+        #expect(bearerOnChange.value == "Bearer \(bearer)")
+    }
+
     // MARK: whose subscription the next sign-in shows
 
     enum Ending: String, CaseIterable, Sendable { case signOut, accountRefusal, subscriptionRefusal }

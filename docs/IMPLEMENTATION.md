@@ -221,6 +221,13 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+- Subscription management covers customer renewal, per-user billing activity,
+  revocation and the admin Settings cards. See the
+  [subscription changes](admin/subscription-changes.md). Live billing deployment
+  is on hold. The sandbox confirmed a $13.33 unused payment. The restricted
+  key denied issuing the credit note. Verify settlement through the original
+  payment method in the sandbox before deploying live billing.
+
 - [Beta setup on Mac](beta-setup/PRD.md). The [HTML checklist](beta-setup/index.html)
   tracks the seven tasks. Native signup and unfinished-login recovery are
   on main. The installer and homepage changes are in review.

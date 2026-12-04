@@ -106,6 +106,7 @@
     <section class="admin-panel" id="plan" aria-labelledby="plan-title">
       <h2 id="plan-title">Plan</h2>
       <%= render "plan", user: @user, row: false %>
+      <%= link_to "Plans and billing history", plans_admin_user_path(@user) %>
     </section>
     <section class="admin-panel" aria-labelledby="sign-in-title">
       <h2 id="sign-in-title">Sign-in activity</h2>

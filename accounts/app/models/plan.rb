@@ -21,6 +21,8 @@ class Plan < ApplicationRecord
   # (docs.stripe.com/currencies, "Special cases": 5 UGX is 500). An amount
   # Stripe reports in one is converted to whole units before a plan keeps it.
   STRIPE_HUNDREDTHS = %w[ugx].freeze
+  # ISO currency display precision, independent of the units Stripe carries.
+  THREE_DECIMAL_DISPLAY = %w[bhd iqd jod kwd lyd omr tnd].freeze
 
   NAMES = { "amount_cents" => "Amount", "stripe_price_id" => "Stripe Price", "includes" => "Includes" }.freeze
 
@@ -111,12 +113,21 @@ class Plan < ApplicationRecord
   end
 
   # "$20", "$7.50", "€9", or "12.50 CHF" for a currency without a symbol.
-  def self.amount_text(cents, currency, units: minor_units_per_major(currency))
+  def self.amount_text(cents, currency, units: minor_units_per_major(currency), minimum_fraction_digits: 0)
     currency = currency.to_s.downcase
     major = BigDecimal(cents) / units
-    number = (major % 1).zero? ? major.to_i.to_s : format("%.2f", major)
+    whole, fraction = major.to_s("F").split(".", 2)
+    digits = [minimum_fraction_digits, fraction == "0" ? 0 : 2].max
+    number = digits.zero? ? whole : "#{whole}.#{fraction.ljust(digits, "0")}"
     symbol = SYMBOLS[currency]
     symbol ? "#{symbol}#{number}" : "#{number} #{currency.upcase}"
+  end
+
+  def self.stripe_amount_text(cents, currency, with_currency: false)
+    currency = currency.to_s.downcase
+    digits = THREE_DECIMAL_DISPLAY.include?(currency) ? 3 : 0
+    text = amount_text(cents, currency, units: stripe_units_per_major(currency), minimum_fraction_digits: digits)
+    with_currency && SYMBOLS.key?(currency) ? "#{text} #{currency.upcase}" : text
   end
 
   def price_text

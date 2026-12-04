@@ -24,6 +24,8 @@ Rails.application.routes.draw do
   delete "/subscription/checkout/:attempt", to: "subscriptions#cancel_checkout_attempt"
   post "/subscription/portal", to: "subscriptions#create_portal"
   get "/subscription/receipts", to: "subscriptions#receipts"
+  post "/subscription/review", to: "subscriptions#review"
+  post "/subscription/confirm", to: "subscriptions#confirm"
   post "/subscription/plan", to: "subscriptions#change_plan"
   post "/subscription/cancel", to: "subscriptions#cancel"
   get "/subscription/return", to: "subscription_returns#show", as: :subscription_return
@@ -39,9 +41,15 @@ Rails.application.routes.draw do
   post "/hosting/v1/gate-codes/redeem", to: "hosting_calls#redeem_gate_code"
   namespace :admin do
     root "users#index"
+    resources :subscription_revocations, only: %i[index show] do
+      post :retry_settlement, on: :member
+    end
     resources :users, only: %i[index show edit update destroy] do
+      resource :subscription_revocation, only: %i[new create]
       member do
+        get :plans
         get :change_plan, action: :review_plan
+        post :change_plan, action: :review_plan
         patch :change_plan
         get :lock, action: :confirm_lock
         patch :lock
