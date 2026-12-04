@@ -26,7 +26,7 @@ mkdir "$state/ipc" "$state/bin"
 tar -xzf "$crane_archive" -C "$state/bin" crane
 git -C "$repo" archive HEAD api hosting | tar -xf - -C "$state"
 python3 -I "$here/stage-artifacts.py" "$archive" "$state"
-pg_image=postgres:17.12-trixie
+pg_image=postgres:17.12-trixie@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
 reg_image=registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
 docker network create "$scope" >/dev/null
 password=$(openssl rand -hex 24)

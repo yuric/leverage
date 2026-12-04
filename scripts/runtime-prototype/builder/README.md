@@ -69,6 +69,14 @@ three test services. The Mac pusher uses the pinned
 Prepare the API image from the same checkout, then pass the retained
 archive and that image to the fixture.
 
+The [BuildKit](https://github.com/moby/buildkit/blob/v0.35.1/LICENSE)
+and [crane](https://github.com/google/go-containerregistry/blob/v0.22.1/LICENSE)
+tools and the [Distribution registry](https://github.com/distribution/distribution/blob/main/LICENSE)
+use Apache License 2.0. The PostgreSQL server uses the
+[PostgreSQL License](https://www.postgresql.org/about/licence/).
+The test script pins both service images by digest. Their base operating
+system packages retain their respective licenses.
+
 ```bash
 docker build -t leverage-runtime-approval:local api
 scripts/runtime-prototype/builder/approval/rehearse.sh \
