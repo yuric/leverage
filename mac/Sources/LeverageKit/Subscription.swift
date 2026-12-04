@@ -177,11 +177,15 @@ public struct SubscriptionPaymentDue: Codable, Equatable, Sendable {
     public let declinedOn: Date
     public let payBy: Date
     public let periodEndsOn: Date?
+    /// The service's id of the invoice that was not paid; nil from a
+    /// service, or in a file, written before the service named it.
+    public let invoiceID: String?
 
     public init(
         plan: SubscriptionPlan, amountCents: Int, currency: String? = nil, declinedOn: Date, payBy: Date,
-        periodEndsOn: Date? = nil
+        periodEndsOn: Date? = nil, invoiceID: String? = nil
     ) {
+        self.invoiceID = invoiceID
         self.plan = plan
         self.amountCents = amountCents
         self.currency = currency
@@ -197,12 +201,21 @@ public struct SubscriptionPaymentDue: Codable, Equatable, Sendable {
         case declinedOn = "declined_on"
         case payBy = "pay_by"
         case periodEndsOn = "period_ends_on"
+        case invoiceID = "invoice_id"
     }
 
     /// Whether `other` is this same failed payment: the one question every
     /// part asks before it gives a payment the owner's notes on it or holds
-    /// back its announcement. The subscription service names no invoice,
-    /// so a failed payment is known by what the service says of it and
+    /// back its announcement.
+    ///
+    /// The subscription service names the invoice (`invoice_id`). When
+    /// both payments carry one, the ids alone answer: two invoices that
+    /// agree in everything else are two payments, and one invoice whose
+    /// dates moved is one.
+    ///
+    /// A payment kept before the service named the invoice, or answered
+    /// by a service that does not, has no id. Then a failed payment is
+    /// known by what the service says of it and
     /// does not revise: its plan, its amount and its currency, where a
     /// payment kept before the service named the currency is in US
     /// dollars. Two payments declined at the same moment that differ in
@@ -215,6 +228,7 @@ public struct SubscriptionPaymentDue: Codable, Equatable, Sendable {
     /// was declined before the other's deadline. The period's end is not
     /// compared: it is the subscription's, not the invoice's.
     public func isSamePayment(as other: SubscriptionPaymentDue) -> Bool {
+        if let invoiceID, let theirs = other.invoiceID { return invoiceID == theirs }
         guard plan == other.plan, amountCents == other.amountCents,
               (currency ?? Self.unnamedCurrency) == (other.currency ?? Self.unnamedCurrency) else { return false }
         if declinedOn == other.declinedOn, payBy == other.payBy { return true }
@@ -563,10 +577,15 @@ public enum PaymentNews: Equatable, Sendable {
 public struct SubscriptionKept: Equatable, Sendable {
     public let snapshot: SubscriptionSnapshot
     public let news: PaymentNews
+    /// The failed payment kept came back from the account's earlier
+    /// payments, where it went with its announcement undecided: it is
+    /// known here, and whether it was ever announced is still to be asked.
+    public let undecided: Bool
 
-    public init(snapshot: SubscriptionSnapshot, news: PaymentNews) {
+    public init(snapshot: SubscriptionSnapshot, news: PaymentNews, undecided: Bool = false) {
         self.snapshot = snapshot
         self.news = news
+        self.undecided = undecided
     }
 
     /// `snapshot` kept over `previous`, what was kept for the same account
@@ -583,51 +602,89 @@ public struct SubscriptionKept: Equatable, Sendable {
     /// failed payment) or moves to `earlier` with its payment, and comes
     /// back when that payment is kept again. A failed payment `earlier`
     /// holds was known on this Mac: it is not new.
+    ///
+    /// `question` is the failed payment `previous` holds whose
+    /// announcement is undecided (`SubscriptionStoring.undecidedPayment`).
+    /// The question goes where its payment goes: to `earlier` with it,
+    /// and back with it (`undecided` of the answer), so that a payment
+    /// never announced is not taken for an announced one because another
+    /// state was kept in between.
     public static func keeping(
-        _ snapshot: SubscriptionSnapshot, over previous: SubscriptionSnapshot?, earlier: inout [SubscriptionEarlierPayment]
+        _ snapshot: SubscriptionSnapshot, over previous: SubscriptionSnapshot?, earlier: inout [SubscriptionEarlierPayment],
+        question: SubscriptionPaymentDue? = nil
     ) -> SubscriptionKept {
         var kept = snapshot.withNotes(keptIn: previous)
         var known = snapshot.holdsPayment(of: previous)
         if case .paymentDue(let held)? = previous?.state, !known || snapshot.paymentDue == nil {
-            SubscriptionEarlierPayment.add(held, notes: previous?.localNotes ?? [], to: &earlier)
+            SubscriptionEarlierPayment.add(
+                held, notes: previous?.localNotes ?? [], undecided: question.map(held.isSamePayment) == true, to: &earlier)
         }
+        var undecided = false
         if let due = snapshot.paymentDue {
-            for payment in earlier where payment.payment.isSamePayment(as: due) {
+            for index in earlier.indices where earlier[index].payment.isSamePayment(as: due) {
                 known = true
+                undecided = undecided || earlier[index].undecided
+                earlier[index].undecided = false
                 let have = Set(kept.localNotes.map(\.id))
-                kept.localNotes = payment.notes.filter { !have.contains($0.id) } + kept.localNotes
+                kept.localNotes = earlier[index].notes.filter { !have.contains($0.id) } + kept.localNotes
             }
             earlier.removeAll { $0.payment.isSamePayment(as: due) && !$0.notes.isEmpty }
         }
-        return SubscriptionKept(snapshot: kept, news: known ? .known : .new)
+        return SubscriptionKept(snapshot: kept, news: known ? .known : .new, undecided: undecided)
     }
 }
 
 /// A failed payment an account held before the one kept now, with the
-/// notes the owner wrote on it.
+/// notes the owner wrote on it, and whether its announcement was still
+/// undecided when another state was kept over it.
 public struct SubscriptionEarlierPayment: Codable, Equatable, Sendable {
     public var payment: SubscriptionPaymentDue
     public var notes: [InboxNote]
+    public var undecided: Bool
 
-    public init(payment: SubscriptionPaymentDue, notes: [InboxNote]) {
+    public init(payment: SubscriptionPaymentDue, notes: [InboxNote], undecided: Bool = false) {
         self.payment = payment
         self.notes = notes
+        self.undecided = undecided
     }
 
-    /// How many payments with no note are remembered, the latest ones;
-    /// one with notes is never forgotten.
+    private enum CodingKeys: String, CodingKey { case payment, notes, undecided }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        payment = try container.decode(SubscriptionPaymentDue.self, forKey: .payment)
+        notes = try container.decode([InboxNote].self, forKey: .notes)
+        undecided = try container.decodeIfPresent(Bool.self, forKey: .undecided) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(payment, forKey: .payment)
+        try container.encode(notes, forKey: .notes)
+        if undecided { try container.encode(true, forKey: .undecided) }
+    }
+
+    /// How many payments with no note and no question are remembered,
+    /// the latest ones; one with notes, or whose announcement is
+    /// undecided, is never forgotten.
     static let remembered = 6
 
-    static func add(_ payment: SubscriptionPaymentDue, notes: [InboxNote], to earlier: inout [SubscriptionEarlierPayment]) {
+    private var isBare: Bool { notes.isEmpty && !undecided }
+
+    static func add(
+        _ payment: SubscriptionPaymentDue, notes: [InboxNote], undecided: Bool = false,
+        to earlier: inout [SubscriptionEarlierPayment]
+    ) {
         if let index = earlier.firstIndex(where: { $0.payment.isSamePayment(as: payment) }) {
             let have = Set(earlier[index].notes.map(\.id))
             earlier[index].notes += notes.filter { !have.contains($0.id) }
+            earlier[index].undecided = earlier[index].undecided || undecided
         } else {
-            earlier.append(SubscriptionEarlierPayment(payment: payment, notes: notes))
+            earlier.append(SubscriptionEarlierPayment(payment: payment, notes: notes, undecided: undecided))
         }
-        var bare = earlier.filter(\.notes.isEmpty).count
+        var bare = earlier.filter(\.isBare).count
         earlier.removeAll { entry in
-            guard entry.notes.isEmpty, bare > remembered else { return false }
+            guard entry.isBare, bare > remembered else { return false }
             bare -= 1
             return true
         }

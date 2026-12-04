@@ -539,6 +539,7 @@ final class SubscriptionPageModel {
             let client = try session()
             if subscription.snapshot.management == nil {
                 let asked = subscription.ticket()
+                defer { subscription.answered(asked) }
                 let answer = try await client.subscription()
                 guard subscription.isCurrent else { return nil }
                 if answer.management != nil { await subscription.adopt(answer, asked: asked) }
@@ -577,6 +578,7 @@ final class SubscriptionPageModel {
             let client = try client ?? session()
             // Its place among the requests is where it was sent.
             let asked = subscription.ticket()
+            defer { subscription.answered(asked) }
             let answer = try await perform(client)
             // A session that ended meanwhile keeps and shows nothing.
             guard subscription.isCurrent else { return }

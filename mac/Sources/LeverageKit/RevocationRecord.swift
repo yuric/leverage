@@ -27,6 +27,11 @@ public enum RevocationState: Equatable, Sendable {
 ///   `session-<SHA-256 of its bearer>`, or `session-unknown` when the bearer
 ///   could not be read, so that a bearer the Keychain failed to forget is
 ///   never used again. These go only when the owner signs in again.
+/// - A hosted account the account service confirmed as deleted has a file
+///   `account-<SHA-256 of its id>`: no lease of that account is used
+///   again, whichever sign-in granted it. It names an account, not a
+///   lease, so it keeps no other account's lease from opening, and it
+///   never goes: a deleted account does not come back.
 ///
 /// Without a folder, as in tests and builds with no hosted account, the
 /// record is kept in memory and every write succeeds.
@@ -34,6 +39,7 @@ final class RevocationRecord: @unchecked Sendable {
     static let pendingName = "pending"
     static let sessionPrefix = "session-"
     static let unknownSessionName = "session-unknown"
+    static let accountPrefix = "account-"
 
     private let folder: URL?
     private let lock = NSLock()
@@ -47,14 +53,20 @@ final class RevocationRecord: @unchecked Sendable {
     static func sessionName(_ bearer: String) -> String { sessionName(digest: SHA256Hasher.hex(Data(bearer.utf8))) }
     /// The file of a hosted session named by its SHA-256, as a lease names it.
     static func sessionName(digest: String) -> String { sessionPrefix + digest }
+    /// The file of a hosted account the account service deleted.
+    static func accountName(_ account: UUID) -> String {
+        accountPrefix + SHA256Hasher.hex(Data(account.uuidString.lowercased().utf8))
+    }
 
     /// Whether `name` is one of the record's files: `pending`, a lease's
-    /// SHA-256, `session-unknown` or `session-` with a SHA-256. Any other
+    /// SHA-256, `session-unknown`, or `session-` or `account-` with a
+    /// SHA-256. Any other
     /// file in the folder, such as one the Finder leaves, is not part of
     /// the record: it neither keeps a revocation pending nor is removed.
     static func isDefined(_ name: String) -> Bool {
         if name == pendingName || name == unknownSessionName { return true }
-        let digest = name.hasPrefix(sessionPrefix) ? name.dropFirst(sessionPrefix.count) : Substring(name)
+        let prefix = [sessionPrefix, accountPrefix].first(where: name.hasPrefix) ?? ""
+        let digest = name.dropFirst(prefix.count)
         return digest.utf8.count == 64 && digest.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 

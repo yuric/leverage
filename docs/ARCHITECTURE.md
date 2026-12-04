@@ -1104,7 +1104,10 @@ file to its accounts, and follows them:
   holds one empty file per local lease whose revocation has begun, named
   by the SHA-256 of its token, `pending` when no lease could be named,
   and `session-<SHA-256>` (or `session-unknown`) for a hosted session
-  signed out here, so it holds no secret. Only these names are the
+  signed out here, so it holds no secret. A hosted account the account
+  service confirmed as deleted has `account-<SHA-256 of its id>`, which
+  names every lease of that account, whichever sign-in granted it, and
+  no other account's; it is never removed. Only these names are the
   record; any other file there is ignored. A revocation is recorded
   exactly when one of its files is written, and whatever begins one
   writes the record first, from what the process holds in memory, before
@@ -1127,7 +1130,9 @@ file to its accounts, and follows them:
   Keychain's mark, names it, and removes only the files of what the
   device API acknowledged; `pending` only when its own listing read it
   and no revocation began meanwhile. A new grant empties the record except the files of
-  revocations still waiting. The Keychain's mark on the lease is still
+  revocations still waiting and of deleted accounts, and a grant
+  answered for a deleted account is refused and its device session
+  revoked. The Keychain's mark on the lease is still
   written for earlier builds but is not a record. Sign out settles two
   halves apart: the lease (recorded, or acknowledged by the device API)
   and the hosted session (forgotten by the Keychain, or revoked by the
@@ -1157,9 +1162,14 @@ file to its accounts, and follows them:
   (`OpenHostedSession.Opening`) after an account deletion's refusal, and the count
   of sign-outs after a revocation of a hosted session, and `AppModel`
   checks the session's generation in every handler. Account deletion's
-  request starts under the gate; a deletion the account service
-  confirms after its opening closed still revokes that account's lease
-  and hosted session here, record first, and nothing else. The device
+  request starts under the gate. A deletion's refusal (its 401) is of
+  the hosted session it was sent with, so it ends only its own opening.
+  A deletion's confirmation is of the account: `revokeDeleted` takes
+  the account id the opening captured and, record first, revokes every
+  lease, hosted session and device session of that account that is
+  open, in use or stored, also ones of a sign-in made while the
+  deletion was on its way, and nothing of another account; `AppModel`
+  ends a session opened since for the same account. The device
   sign-out, the hosted session's validation, exchange and revocation,
   and the helper's calls with the hosted session it was given at start
   are not bound to the gate; the helper is stopped when the session has
@@ -1184,8 +1194,10 @@ file to its accounts, and follows them:
   released builds' `subscription.json` names no account, so nothing of
   it is shown. One function says
   whether two failed payments are the same,
-  `SubscriptionPaymentDue.isSamePayment`: the service names no invoice,
-  so it is the plan, the amount and the currency (US dollars where an
+  `SubscriptionPaymentDue.isSamePayment`. The service names the invoice
+  (`invoice_id`), and when both payments carry one the ids alone
+  answer. A payment kept before the service named it carries none: then
+  it is the plan, the amount and the currency (US dollars where an
   earlier build kept none), with dates that are equal or that the
   service's move of one invoice's first failure explains. Notes follow
   that payment alone, and a failed payment is announced once: `keep`
@@ -1199,15 +1211,25 @@ file to its accounts, and follows them:
   read of the store (`held`), and shows the service's answers in the
   order they were asked for: a read answered after a later request's
   answer was shown is dropped, and a plan change or a cancel, which
-  takes its place when it is sent, is followed by a new read when any
-  other request was sent before its answer came. No write drops a note
+  takes its place when it is sent, is followed by a new read when it
+  overlapped any other request, one still unanswered when it was sent
+  or one sent before its answer came. No write drops a note
   (`SubscriptionKept.keeping(_:over:earlier:)`, which the store calls
   for every save): notes stay with their failed payment in the
   snapshot, or move with it to the account's `earlier` list and come
   back when that payment is kept again, and a payment that list holds
-  is not announced again. An entry the store cannot decode is copied
-  aside with its file, kept as written in `earlier`, and its readable
-  notes go to the next failed payment kept for the account.
+  is not announced again; a payment whose announcement was undecided
+  takes its question to the list and brings it back. No write replaces
+  what it could not read: the store reads the file as a tree of JSON
+  values, and one function (`Contents.take`) decodes each part of the
+  account being saved whole (its snapshot, its `earlier` list, each
+  payment of it, its `undecided` payment) or keeps it as the value it
+  was written as. A part that is there and cannot be decoded is never
+  taken for a missing one: the whole file is first copied aside
+  unchanged, the part moves as written to the account's list under
+  `unreadable`, which every later write carries, and its readable notes
+  go to the next failed payment kept for the account. A key of the file
+  the build does not know is written back.
 
 Earlier-password proofs run under the workspace lock. Retry timestamps
 use the PostgreSQL clock. The persisted account rows track individual

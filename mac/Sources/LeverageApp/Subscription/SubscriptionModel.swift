@@ -90,6 +90,10 @@ final class SubscriptionModel {
     /// order of the latest one whose answer was shown.
     @ObservationIgnored private var issued = 0
     @ObservationIgnored private var applied = 0
+    /// The requests sent and not yet answered, by their tickets.
+    @ObservationIgnored private var unanswered: Set<Int> = []
+    /// The requests sent while another was still unanswered.
+    @ObservationIgnored private var sentDuringAnother: Set<Int> = []
     /// The same order for the reads of the plan list.
     @ObservationIgnored private var plansAsked = 0
     @ObservationIgnored private var plansApplied = 0
@@ -300,6 +304,7 @@ final class SubscriptionModel {
         // after the session ended is never sent.
         guard isCurrent else { return .failed }
         let asked = ticket()
+        defer { answered(asked) }
         let answer: SubscriptionSnapshot
         do {
             answer = try await service.bound().subscription()
@@ -316,13 +321,17 @@ final class SubscriptionModel {
     }
 
     /// Shows the answer of a plan change or a cancel that was sent as
-    /// `asked` (`ticket()`, taken before it was sent). When any other
-    /// request was sent since, the answer may be of a state before what
-    /// that request read, so the subscription is read again and that
-    /// answer is shown instead; only when that read fails is this answer
-    /// shown, and then only if no later one was.
+    /// `asked` (`ticket()`, taken before it was sent). When it overlapped
+    /// any other request, in either direction, one still unanswered when
+    /// it was sent or one sent before it was answered, the order the
+    /// service handled the two in is not known: either answer may be of
+    /// a state before the other's. So the subscription is read again and
+    /// that answer is shown instead; only when that read fails is this
+    /// answer shown, and then only if no later one was.
     func adoptReply(_ answer: SubscriptionSnapshot, asked: Int) async {
-        if issued > asked, await read() != .failed { return }
+        let overlapped = sentDuringAnother.contains(asked) || issued > asked
+        answered(asked)
+        if overlapped, await read() != .failed { return }
         await adopt(answer, asked: asked)
     }
 
@@ -400,8 +409,9 @@ final class SubscriptionModel {
     /// Answers whether the answer was shown.
     @discardableResult
     func adopt(_ answer: SubscriptionSnapshot, asked: Int? = nil) async -> Bool {
-        guard isCurrent else { return false }
         let order = asked ?? ticket()
+        answered(order)
+        guard isCurrent else { return false }
         guard order > applied else { return false }
         applied = order
         answers += 1
@@ -432,10 +442,20 @@ final class SubscriptionModel {
         return true
     }
 
-    /// The order of the next request of the subscription's state.
+    /// The order of the next request of the subscription's state, taken
+    /// when it is sent. Whoever takes one says when its request was
+    /// answered or failed (`answered`; `adopt` and `adoptReply` do).
     func ticket() -> Int {
         issued += 1
+        if !unanswered.isEmpty { sentDuringAnother.insert(issued) }
+        unanswered.insert(issued)
         return issued
+    }
+
+    /// The request sent as `asked` was answered, or failed.
+    func answered(_ asked: Int) {
+        unanswered.remove(asked)
+        sentDuringAnother.remove(asked)
     }
 
     /// `updated` as the store kept it, or as it is when the save failed.

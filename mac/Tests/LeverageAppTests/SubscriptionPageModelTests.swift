@@ -1321,6 +1321,51 @@ struct SubscriptionPageModelTests {
         #expect(rig.store.stored.value.localNotes.count == 1)
     }
 
+    // Finding 3 of the seventh review of #301: the overlap in the other
+    // direction. A read was already on its way when Confirm was sent; the
+    // service handled Confirm first, then a payment failed, then the read,
+    // whose answer arrives before Confirm's.
+    @Test("a cancel sent while a read was unanswered does not replace the failed payment that read showed: the subscription is read again")
+    func cancelSentDuringARead() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.cancelSubscriptionAnswer.value = { SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Self.renews)) }
+        let (readGate, releaseRead) = AsyncStream<Void>.makeStream()
+        rig.service.readGate.value = readGate
+        let reads = rig.service.reads.value
+        let read = Task { await rig.subscription.refresh() }
+        try #require(await ShellFixtures.eventually { rig.service.reads.value == reads + 1 })
+
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.gate.value = gate
+        rig.page.askToCancel()
+        let confirm = Task { await rig.page.confirmCancel() }
+        try #require(await ShellFixtures.eventually { rig.service.subscriptionCancels.value == 1 })
+
+        let due = SubscriptionPaymentDue(plan: .plus, amountCents: 2000, declinedOn: Fixture.day("2027-01-15"), payBy: Fixture.day("2027-01-29"))
+        rig.service.answer(.paymentDue(due))
+        rig.service.readGate.value = nil
+        releaseRead.finish()
+        #expect(await read.value)
+        #expect(rig.subscription.state == .paymentDue(due))
+
+        release.finish()
+        await confirm.value
+        #expect(rig.service.reads.value == reads + 2, "read again after the overlap")
+        #expect(rig.subscription.state == .paymentDue(due))
+        #expect(rig.store.stored.value.state == .paymentDue(due))
+        #expect(rig.page.sheet == nil)
+
+        // With no overlap the answer is shown as it is, and nothing more is read.
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        #expect(await rig.subscription.refresh())
+        rig.service.gate.value = nil
+        let before = rig.service.reads.value
+        rig.page.askToCancel()
+        await rig.page.confirmCancel()
+        #expect(rig.subscription.state == .cancelled(plan: .plus, endsOn: Self.renews))
+        #expect(rig.service.reads.value == before)
+    }
+
     @Test("pressing Cancel subscription twice cancels once, and Keep subscription waits for it")
     func cancelTwice() async throws {
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))

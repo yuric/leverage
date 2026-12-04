@@ -119,6 +119,10 @@ public final class OpenHostedSession: SessionStoring, @unchecked Sendable {
         let gate: SessionGate?
         /// The local token of the lease the workspace was opened with.
         let localToken: String
+        /// The hosted account that lease was granted to.
+        let accountID: UUID
+        /// The SHA-256 of the hosted session that lease was validated with.
+        let session: String
     }
 
     init(sessions: any SessionStoring) { self.sessions = sessions }
@@ -127,7 +131,9 @@ public final class OpenHostedSession: SessionStoring, @unchecked Sendable {
         lock.withLock {
             digest = lease.hostedSession
             self.onEnding = onEnding
-            opened = digest == nil ? nil : Opening(gate: gate, localToken: lease.localToken)
+            opened = digest.map {
+                Opening(gate: gate, localToken: lease.localToken, accountID: lease.accountID, session: $0)
+            }
         }
     }
 
@@ -226,6 +232,9 @@ public final class HostedAccountAccess {
     /// Counts the sign-outs and sign-ins of this process, so that a reply
     /// to an earlier sign-out's revocation is told from the latest one's.
     private var hostedSignOuts = 0
+    /// Hosted accounts the account service confirmed as deleted while this
+    /// process ran, also when the record could not write them.
+    private var deletedAccounts: Set<UUID> = []
 
     /// `revocationMarkers` is the record's folder, `revoked-leases/` in the
     /// support folder; nil keeps the record in memory.
@@ -289,16 +298,37 @@ public final class HostedAccountAccess {
 
     /// Whether a revocation is pending that keeps `bearer`'s workspace from
     /// being reopened or renewed: any lease's file, or a sign-out of that
-    /// hosted session. A record that cannot be read answers `unreadable`,
-    /// which every caller takes as present, and so does a revocation this
-    /// process could not write.
+    /// hosted session, or the deletion of the stored lease's account. A
+    /// record that cannot be read answers `unreadable`, which every caller
+    /// takes as present, and so does a revocation this process could not
+    /// write.
     public func revocation(for bearer: String?) -> RevocationState {
         if unrecordedRevocation { return .present }
         guard let names = record.names() else { return .unreadable }
         let signedOut = names.contains(RevocationRecord.unknownSessionName)
             || bearer.map { names.contains(RevocationRecord.sessionName($0)) } == true
-        let leaseFiles = names.contains { !$0.hasPrefix(RevocationRecord.sessionPrefix) }
-        return signedOut || leaseFiles ? .present : .absent
+        let leaseFiles = names.contains {
+            !$0.hasPrefix(RevocationRecord.sessionPrefix) && !$0.hasPrefix(RevocationRecord.accountPrefix)
+        }
+        if signedOut || leaseFiles { return .present }
+        // A deleted account's file names whatever lease of that account
+        // is stored. While one is recorded and the stored lease cannot
+        // be read, whose it is cannot be said.
+        guard !deletedAccounts.isEmpty || names.contains(where: { $0.hasPrefix(RevocationRecord.accountPrefix) }) else {
+            return .absent
+        }
+        do {
+            guard let lease = try loadLease() else { return .absent }
+            return isDeleted(lease.accountID, in: names) ? .present : .absent
+        } catch {
+            return .unreadable
+        }
+    }
+
+    /// Whether the account service confirmed the deletion of `account`:
+    /// this process heard it, or the record that was read says so.
+    private func isDeleted(_ account: UUID, in names: Set<String>?) -> Bool {
+        deletedAccounts.contains(account) || names?.contains(RevocationRecord.accountName(account)) == true
     }
 
     /// The stored lease, when it may be used without a new grant: it is the
@@ -630,31 +660,65 @@ public final class HostedAccountAccess {
             }
             throw HostedSessionError.rejected
         }
-        guard openSession.opening?.id == opening.id else {
-            revokeDeleted(localToken: opening.localToken, bearer: token)
+        // A confirmed deletion is of the account, not of the opening it
+        // was asked in nor of the hosted session it was sent with.
+        revokeDeleted(opening.accountID, localToken: opening.localToken, bearer: token)
+    }
+
+    /// The account service confirmed that `account` is deleted: all of
+    /// that account's access on this Mac is revoked, whichever opening,
+    /// hosted session or lease it belongs to, and nothing of another
+    /// account is. The owner may have signed in to the same account again
+    /// while the deletion was on its way, so the lease stored now, and the
+    /// hosted session beside it, need not be the ones the deletion was
+    /// sent with.
+    ///
+    /// The record first: the account's file, which names every lease of
+    /// that account, stored now or later, then the lease and the hosted
+    /// session the deletion was sent with. Then whatever is open, in use
+    /// or stored for that account ends as a revocation does, and its
+    /// hosted session is forgotten. The caller finishes with
+    /// `finishRevocation`.
+    private func revokeDeleted(_ account: UUID, localToken: String, bearer: String) {
+        let opened = openSession.opening
+        if opened?.accountID == account { ending() }
+        deletedAccounts.insert(account)
+        var written = record.write(RevocationRecord.accountName(account))
+        written = record.write(RevocationRecord.leaseName(localToken)) && written
+        written = record.write(RevocationRecord.sessionName(bearer)) && written
+        if !written { unrecordedRevocation = true }
+        pendingTokens.insert(localToken)
+        // The lease stored now: when it cannot be read, the account's
+        // file answers for it once it can (`revocation(for:)`).
+        let stored = try? loadLease()
+        let inUse = latestObservation?.accountID == account
+        guard opened?.accountID == account || stored?.accountID == account || inUse else { return }
+        // The hosted sessions of that account: the one the deletion was
+        // sent with, and the one its stored lease was validated with.
+        var theirs: Set<String> = [HostedWorkspaceLease.digest(bearer)]
+        if stored?.accountID == account, let session = stored?.hostedSession { theirs.insert(session) }
+        if let opened, opened.accountID == account { theirs.insert(opened.session) }
+        if inUse, stored?.accountID != account, opened?.accountID != account {
+            // Only a lease no longer stored is that account's: its token
+            // is revoked, and what is stored and open is another's.
+            if let token = latestObservation?.localToken {
+                pendingTokens.insert(token)
+                if !record.write(RevocationRecord.leaseName(token)) { unrecordedRevocation = true }
+            }
             return
         }
         beginRevocation()
-        clearHostedSession()
-    }
-
-    /// The account service confirmed the deletion after the opening it
-    /// was asked in had closed, for whatever reason, a temporary failure
-    /// included: the deleted account's access on this Mac is revoked all
-    /// the same, and nothing else is. The record first: the lease that
-    /// opening used and its hosted session are named, so neither opens
-    /// anything again, whatever the Keychain answers now or later. The
-    /// caller finishes with `finishRevocation`. When the Keychain still
-    /// holds that hosted session, whatever is open with it is the deleted
-    /// account's, and ends as in `deleteAccount`.
-    private func revokeDeleted(localToken: String, bearer: String) {
-        let named = record.write(RevocationRecord.leaseName(localToken))
-        let signedOut = record.write(RevocationRecord.sessionName(bearer))
-        if !(named && signedOut) { unrecordedRevocation = true }
-        pendingTokens.insert(localToken)
-        if case .success(let stored?) = storedHostedSession(), stored == bearer {
-            beginRevocation()
+        switch storedHostedSession() {
+        case .success(let kept?) where theirs.contains(HostedWorkspaceLease.digest(kept)):
+            if !record.write(RevocationRecord.sessionName(kept)) { unrecordedRevocation = true }
             clearHostedSession()
+        case .failure where opened?.accountID == account:
+            // Which one is stored cannot be read: the one that was open
+            // is asked to go, as the record already says of it.
+            if let opened, !record.write(RevocationRecord.sessionName(digest: opened.session)) { unrecordedRevocation = true }
+            clearHostedSession()
+        default:
+            break
         }
     }
 
@@ -708,13 +772,16 @@ public final class HostedAccountAccess {
     /// Keychain's own mark, or a file of the record. `names` nil is a
     /// record that cannot be read, which names nothing.
     private func revocationNames(_ stored: HostedWorkspaceLease, in names: Set<String>?) -> Bool {
-        if stored.pendingRevocation == true || unrecordedRevocation { return true }
+        if stored.pendingRevocation == true || unrecordedRevocation || deletedAccounts.contains(stored.accountID) {
+            return true
+        }
         guard let names else { return false }
         var named: Set<String> = [
             RevocationRecord.pendingName, RevocationRecord.unknownSessionName,
             RevocationRecord.leaseName(stored.localToken),
         ]
         if let session = stored.hostedSession { named.insert(RevocationRecord.sessionName(digest: session)) }
+        named.insert(RevocationRecord.accountName(stored.accountID))
         return !names.isDisjoint(with: named)
     }
 
@@ -899,6 +966,9 @@ public final class HostedAccountAccess {
         // server's wall expiry would shorten the lease by however far the two
         // clocks disagree, and refuse a fresh grant once they are a lease apart.
         guard local.expiresAt != nil else { throw HostedSessionError.invalidResponse }
+        // A grant answered for an account the account service has since
+        // confirmed as deleted is never stored: the caller discards it.
+        guard !isDeleted(accountID, in: record.names()) else { throw HostedSessionError.rejected }
         let anchor = currentClock()
         let spent = max(0, anchor.wall.timeIntervalSince(started.wall), anchor.uptime - started.uptime)
         let validated = anchor.wall.addingTimeInterval(-spent)
@@ -916,7 +986,7 @@ public final class HostedAccountAccess {
         // cannot be removed keeps a revocation pending, so the next launch
         // asks for a sign-in again.
         let waiting = Set(pendingTokens.map(RevocationRecord.leaseName))
-        record.remove { !waiting.contains($0) }
+        record.remove { !waiting.contains($0) && !$0.hasPrefix(RevocationRecord.accountPrefix) }
         unrecordedRevocation = false
         sessionInUse = HostedWorkspaceLease.digest(bearer)
         hostedSignOutUnsettled = false

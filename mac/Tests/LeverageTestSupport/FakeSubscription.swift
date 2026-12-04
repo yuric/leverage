@@ -100,10 +100,13 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
         saves.update { $0.append(snapshot) }
         savedAccounts.update { $0.append(account) }
         if let error = failure.value { throw error }
-        var kept = earlier.update { SubscriptionKept.keeping(snapshot, over: stored(for: account), earlier: &$0[account, default: []]) }
+        let question = account == Self.account ? undecided.value : nil
+        var kept = earlier.update {
+            SubscriptionKept.keeping(snapshot, over: stored(for: account), earlier: &$0[account, default: []], question: question)
+        }
         if account == Self.account {
             if case .paymentDue(let due) = snapshot.state {
-                if kept.news == .new || undecided.value == due {
+                if kept.news == .new || undecided.value == due || kept.undecided {
                     let news: PaymentNews = historyUnreadable.value ? .unknown : (historyHoldsIt.value ? .known : .new)
                     undecided.value = news == .unknown ? due : nil
                     kept = SubscriptionKept(snapshot: kept.snapshot, news: news)

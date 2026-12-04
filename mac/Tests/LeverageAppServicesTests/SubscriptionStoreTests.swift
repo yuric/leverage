@@ -491,8 +491,9 @@ struct SubscriptionStoreTests {
         #expect(kept.localNotes.map(\.text) == (nextIsThePayment ? ["made-up note"] : []))
         #expect(try Data(contentsOf: folder.path(SubscriptionStore.unreadableEntryName)) == before, "every byte of it")
         let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: folder.path(SubscriptionStore.fileName))) as? [String: Any])
-        let earlier = try #require((object["earlier"] as? [String: Any])?[Self.owner.uuidString.lowercased()] as? [[String: Any]])
-        let written = try #require(earlier.first?[SubscriptionStore.unreadableEntryKey] as? [String: Any])
+        let parts = try #require((object[SubscriptionStore.unreadableKey] as? [String: Any])?[Self.owner.uuidString.lowercased()] as? [[String: Any]])
+        #expect(parts.first?[SubscriptionStore.partKey] as? String == "snapshot")
+        let written = try #require(parts.first?[SubscriptionStore.valueKey] as? [String: Any])
         #expect((written["local_notes"] as? [[String: Any]])?.first?["text"] as? String == "made-up note")
 
         // The next failed payment kept has them, once, across restarts.
@@ -502,6 +503,162 @@ struct SubscriptionStoreTests {
             .localNotes.count == 1)
         let names = Set(try FileManager.default.contentsOfDirectory(atPath: folder.url.path))
         #expect(names == [SubscriptionStore.fileName, SubscriptionStore.unreadableEntryName], "copied aside once")
+    }
+
+    /// A note as the file holds it, with a text of its own.
+    private static func writtenNote(_ text: String) -> String {
+        #"{"created_at":"2027-01-15T08:00:00Z","id":"7c0e6b0a-2b4d-4f55-9e7a-2d3c4b5a6f70","#
+            + #""inbox_item_id":"5b5c61b0-0000-4000-8000-000000000018","text":"\#(text)"}"#
+    }
+
+    private static let writtenPayment =
+        #"{"amount_cents":2000,"declined_on":"2027-01-15T08:00:00Z","pay_by":"2027-01-29T08:00:00Z","plan":"plus"}"#
+
+    /// Version 3 files in which one part of `owner`'s is there and cannot
+    /// be decoded, each holding the text "only copy" in that part. The
+    /// account's snapshot itself decodes in all but the first.
+    static let malformed: [String: String] = {
+        let id = owner.uuidString.lowercased()
+        let active = #"{"plan":"plus","renews_on":"2027-02-15T00:00:00Z","status":"active"}"#
+        let note = writtenNote("only copy")
+        let entry = #"{"notes":[\#(note)],"payment":\#(writtenPayment)}"#
+        func file(snapshot: String = active, _ rest: String) -> String {
+            #"{"accounts":{"\#(id)":\#(snapshot)},\#(rest)"version":3}"#
+        }
+        return [
+            "a note of the snapshot": file(snapshot: #"{"local_notes":[\#(note),{"text":7}],"payment_due":\#(writtenPayment),"status":"payment_due"}"#, ""),
+            // The seventh review's example: the history is one payment, not a list of them.
+            "the history is an object": file(#""earlier":{"\#(id)":\#(entry)},"#),
+            "the history is a text": file(#""earlier":{"\#(id)":"only copy"},"#),
+            "one payment of the history": file(#""earlier":{"\#(id)":[{"notes":[\#(note)],"payment":{"plan":7}}]},"#),
+            "a note of one payment of the history": file(#""earlier":{"\#(id)":[{"notes":[\#(note),7],"payment":\#(writtenPayment)}]},"#),
+            "the undecided payment": file(#""undecided":{"\#(id)":{"plan":"plus","why":"only copy"}},"#),
+            "the whole history section": file(#""earlier":[\#(entry)],"#),
+            "the whole undecided section": file(#""undecided":"only copy","#),
+            "the section of parts kept as written": file(#""unreadable":["only copy"],"earlier":{"\#(id)":7},"#),
+            "that account's list of parts kept as written": file(#""unreadable":{"\#(id)":"only copy"},"earlier":{"\#(id)":7},"#),
+        ]
+    }()
+
+    // Finding 2 of the seventh review of #301, as a class: whatever part
+    // of the account's is there and cannot be decoded, a save to that
+    // same account neither reads it as missing nor writes over it.
+    @Test("a part that is there and cannot be decoded is never read as missing: a save to that account copies the file aside unchanged and carries the part as written",
+          arguments: malformed.keys.sorted())
+    func malformedPartIsNeverReadAsMissing(part: String) throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let before = Data(try #require(Self.malformed[part]).utf8)
+        let live = folder.path(SubscriptionStore.fileName)
+        try before.write(to: live)
+        let store = SubscriptionStore(folder: folder.url)
+
+        try store.save(Self.states[4], account: Self.owner)
+        #expect(try Data(contentsOf: folder.path(SubscriptionStore.unreadableEntryName)) == before, "every byte of it")
+        #expect(String(decoding: try Data(contentsOf: live), as: UTF8.self).contains("only copy"), "still in the file in use")
+        #expect(SubscriptionStore(folder: folder.url).load(account: Self.owner) == Self.states[4])
+
+        // Later saves, of any state, carry it on, and copy nothing more.
+        try SubscriptionStore(folder: folder.url).save(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner)
+        try SubscriptionStore(folder: folder.url).save(Self.states[1], account: Self.owner)
+        try SubscriptionStore(folder: folder.url).save(Self.states[1], account: Self.other)
+        #expect(String(decoding: try Data(contentsOf: live), as: UTF8.self).contains("only copy"))
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: folder.url.path))
+        #expect(names == [SubscriptionStore.fileName, SubscriptionStore.unreadableEntryName], "copied aside once")
+    }
+
+    @Test("the notes that can be read from a history that cannot be decoded are given to the next failed payment kept, once")
+    func notesOfAMalformedHistory() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        try Data(try #require(Self.malformed["the history is an object"]).utf8).write(to: folder.path(SubscriptionStore.fileName))
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(try store.save(Self.states[1], account: Self.owner).localNotes.isEmpty)
+        #expect(try store.save(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).localNotes.map(\.text) == ["only copy"])
+        #expect(try store.save(Self.states[1], account: Self.owner).localNotes.isEmpty)
+        #expect(try store.save(SubscriptionSnapshot(.paymentDue(Self.ownersDue)), account: Self.owner).localNotes.isEmpty, "once")
+        #expect(try store.save(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).localNotes.map(\.text) == ["only copy"])
+    }
+
+    @Test("a key of the file this build does not know is written back as it was")
+    func unknownKeyKept() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let live = folder.path(SubscriptionStore.fileName)
+        try Data(#"{"accounts":{},"later_build":{"kept":[1,2]},"version":3}"#.utf8).write(to: live)
+        try SubscriptionStore(folder: folder.url).save(Self.states[1], account: Self.owner)
+        let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: live)) as? [String: Any])
+        #expect((object["later_build"] as? [String: Any])?["kept"] as? [Int] == [1, 2])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.url.path) == [SubscriptionStore.fileName])
+    }
+
+    @Test("a question that is there and cannot be read is still a question of the failed payment kept")
+    func unreadableQuestionIsStillAsked() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let id = Self.owner.uuidString.lowercased()
+        let held = #"{"payment_due":\#(Self.writtenPayment),"status":"payment_due"}"#
+        try Data(#"{"accounts":{"\#(id)":\#(held)},"undecided":{"\#(id)":{"plan":7}},"version":3}"#.utf8)
+            .write(to: folder.path(SubscriptionStore.fileName))
+        let store = SubscriptionStore(folder: folder.url)
+        let payment = try #require(store.kept(account: Self.owner)?.paymentDue)
+        #expect(store.undecidedPayment(account: Self.owner) == payment)
+        // No set-aside file holds it: announced, once.
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(payment)), account: Self.owner).news == .new)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(payment)), account: Self.owner).news == .known)
+    }
+
+    // Finding 5 of the seventh review of #301: the service names the
+    // invoice, so two invoices that agree in everything else are two
+    // payments, in the file as anywhere.
+    @Test("two invoices of the same plan, amount and dates share no notes and are each announced; one invoice whose dates moved is one payment")
+    func invoicesAreToldApart() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let store = SubscriptionStore(folder: folder.url)
+        func due(_ invoice: String?, declined: Date = Self.day) -> SubscriptionPaymentDue {
+            SubscriptionPaymentDue(
+                plan: .plus, amountCents: 2000, currency: "usd", declinedOn: declined, payBy: declined.addingTimeInterval(14 * 86_400),
+                invoiceID: invoice)
+        }
+        #expect(try store.keep(Self.noted(due("in_made_up_1"), "made-up note"), account: Self.owner).news == .new)
+        let second = try store.keep(SubscriptionSnapshot(.paymentDue(due("in_made_up_2"))), account: Self.owner)
+        #expect(second.news == .new && second.snapshot.localNotes.isEmpty)
+        // The first again, its first failure moved a month earlier.
+        let moved = try SubscriptionStore(folder: folder.url)
+            .keep(SubscriptionSnapshot(.paymentDue(due("in_made_up_1", declined: Self.day.addingTimeInterval(-30 * 86_400)))), account: Self.owner)
+        #expect(moved.news == .known && moved.snapshot.localNotes.map(\.text) == ["made-up note"])
+        #expect(SubscriptionStore(folder: folder.url).kept(account: Self.owner)?.paymentDue?.invoiceID == "in_made_up_1")
+        // A payment kept before the service named its invoice is the one
+        // the service now names, by the earlier comparison.
+        try store.save(SubscriptionSnapshot(.paymentDue(due(nil))), account: Self.other)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(due("in_made_up_3"))), account: Self.other).news == .known)
+    }
+
+    // Finding 4 of the seventh review of #301: the question goes where
+    // its payment goes.
+    @Test("a failed payment whose announcement is undecided keeps its question while another state is kept over it, and is announced once when it comes back",
+          arguments: [true, false])
+    func questionGoesWithItsPayment(heldThere: Bool) throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let archive = folder.path(SubscriptionStore.setAsideName)
+        try Self.releasedFile.write(to: archive)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: archive.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path) }
+        let asked = SubscriptionSnapshot(.paymentDue(heldThere ? Self.due : Self.ownersDue))
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(try store.keep(asked, account: Self.owner).news == .unknown)
+        // An active state is kept over it, then another failed payment.
+        #expect(try store.keep(Self.states[1], account: Self.owner).news == .known)
+        #expect(store.undecidedPayment(account: Self.owner) == nil)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).news == .unknown)
+        // It comes back while the file still cannot be read: undecided still.
+        #expect(try SubscriptionStore(folder: folder.url).keep(asked, account: Self.owner).news == .unknown)
+        #expect(try store.keep(Self.states[1], account: Self.owner).news == .known)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
+        let decided = SubscriptionStore(folder: folder.url)
+        #expect(try decided.keep(asked, account: Self.owner).news == (heldThere ? .known : .new))
+        #expect(try decided.keep(Self.states[1], account: Self.owner).news == .known)
+        #expect(try decided.keep(asked, account: Self.owner).news == .known, "decided once")
+        // The other payment's question went with it too.
+        #expect(try decided.keep(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).news == .new)
+        #expect(try decided.keep(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).news == .known)
     }
 
     @Test("a file of accounts that cannot be read is set aside, not written over")

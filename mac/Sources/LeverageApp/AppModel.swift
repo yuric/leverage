@@ -667,17 +667,25 @@ final class AppModel {
         guard let account = runtime.hostedAccount, let url = apiURL, let generation = activeSessionGeneration else {
             throw HostedSessionError.onlineRequired
         }
+        let deleted = hostedLease?.accountID
         do {
             try await account.deleteAccount(password: password)
         } catch HostedSessionError.rejected {
             endHostedSession(generation: generation, error: HostedSessionError.rejected)
             throw HostedSessionError.rejected
         }
-        // The session the deletion was asked in is over, by another way:
-        // its answer ends nothing of whatever is open now. The deleted
-        // account's own access is revoked all the same
+        // The session the deletion was asked in is over, by another way.
+        // The confirmation is of the account: a session opened since for
+        // the same account, by signing in again, is the deleted account's
+        // and ends as this one would; one of another account is left as
+        // it is. The deleted account's access is revoked all the same
         // (`HostedAccountAccess.deleteAccount`), and finished here.
         guard activeSessionGeneration == generation else {
+            if let current = activeSessionGeneration, let deleted, hostedLease?.accountID == deleted {
+                hostedRecovery?.cancel()
+                sessionEnded(generation: current)
+                signIn?.showAccountDeleted()
+            }
             _ = try? await account.finishRevocation { try await self.revokeLocal($0, at: url) }
             return
         }

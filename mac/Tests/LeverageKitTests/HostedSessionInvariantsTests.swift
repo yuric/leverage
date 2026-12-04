@@ -101,8 +101,8 @@ final class HostedSessionInvariantsTests {
             revocationMarkers: markers)
     }
 
-    private func storeLease(of account: UUID, boundTo bearer: String?) throws {
-        let lease = HostedWorkspaceLease(accountID: account, localToken: localToken, validatedAt: start,
+    private func storeLease(of account: UUID, boundTo bearer: String?, token: String? = nil) throws {
+        let lease = HostedWorkspaceLease(accountID: account, localToken: token ?? localToken, validatedAt: start,
             expiresAt: start.addingTimeInterval(604_800), lastSeen: start, hostedSession: bearer)
         try localStore.save(String(decoding: JSONEncoder().encode(lease), as: UTF8.self))
     }
@@ -929,6 +929,81 @@ final class HostedSessionInvariantsTests {
         #expect(revoked == [opened.lease.localToken], "the deleted account's device session is signed out")
         #expect(exchanges.value.isEmpty)
         #expect(next.offlineReleaseDeadline() == nil)
+    }
+
+    // Finding 1 of the seventh review of #301: the opening the deletion
+    // was asked in closes, and the owner signs in to the same account
+    // again before the account service confirms the deletion. The
+    // confirmation is of the account: the second lease, with its own
+    // hosted session and device session, opens nothing either, whatever
+    // the device API has acknowledged by then.
+    @Test(
+        "a confirmed account deletion revokes every lease, hosted session and device session of that account, also ones of a later sign-in",
+        arguments: ["none", "first", "both"])
+    func deletionConfirmedAfterASecondSignIn(acknowledged: String) async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        let secondBearer = "made-up-hosted-session-a-again"
+        let secondToken = "made-up-second-local-session"
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA, secondBearer: accountA]
+        let mac = access(markers: markers.url)
+        let opened = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        mac.opened(opened.lease, gate: SessionGate())
+        let hold = DispatchSemaphore(value: 0)
+        service.hold.value = hold
+        service.deletes.value = true
+        let deletion = Task { try await mac.deleteAccount(password: "made-up-password") }
+        try #require(await arrived("POST /account_deletion"))
+
+        // The workspace locks, and the owner signs in to the account
+        // again: another hosted session, another device session.
+        mac.closed()
+        try accountStore.save(secondBearer)
+        try storeLease(of: accountA, boundTo: secondBearer, token: secondToken)
+        let gate = SessionGate()
+        let ended = Locked(false)
+        mac.opened(try #require(try storedLease()), gate: gate, onEnding: { ended.value = true })
+        #expect(try mac.openSession.load() == secondBearer)
+
+        hold.signal()
+        try await deletion.value
+        service.hold.value = nil
+        #expect(!gate.isOpen && ended.value, "the second opening is the deleted account's too")
+        #expect(accountStore.token.value == nil, "its hosted session is forgotten")
+        #expect(mac.revocation(for: secondBearer) == .present)
+        #expect(throws: HostedSessionError.onlineRequired) { _ = try mac.checkpoint(try #require(try self.storedLease())) }
+
+        // The device API acknowledges none, the first or both.
+        var asked: Set<String> = []
+        try? await mac.finishRevocation { token in
+            asked.insert(token)
+            if acknowledged == "none" || (acknowledged == "first" && token == secondToken) { throw URLError(.notConnectedToInternet) }
+        }
+        if acknowledged == "both" { #expect(asked == [opened.lease.localToken, secondToken]) }
+
+        // A new process, offline, with the second sign-in's Keychain as
+        // a Keychain that forgot nothing would hold it.
+        if acknowledged != "both" { try accountStore.save(secondBearer) }
+        service.unreachable.value = true
+        exchanges.value = []
+        var revoked: [String] = []
+        let next = access(markers: markers.url)
+        let restored = try? await next.restore(at: url, revoking: {
+            revoked.append($0)
+            throw URLError(.notConnectedToInternet)
+        })
+        #expect(restored == nil)
+        #expect(exchanges.value.isEmpty)
+        #expect(next.offlineReleaseDeadline() == nil)
+        if acknowledged != "both" { #expect(revoked == [secondToken], "the second device session is still to be signed out") }
+
+        // The deleted account's file stands in no other account's way.
+        guard acknowledged == "both" else { return }
+        try accountStore.save(bearerB)
+        try storeLease(of: accountB, boundTo: bearerB)
+        let other = try #require(try await access(markers: markers.url).restore(at: url, revoking: { _ in }))
+        #expect(other.offline && other.lease.accountID == accountB)
     }
 
     // The own pass of the fifth round: every reply against "a reply of an

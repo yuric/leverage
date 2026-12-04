@@ -49,12 +49,25 @@ public enum SubscriptionStoreError: Error, Equatable, Sendable {
 /// passes: on the same failed payment they stay in the snapshot; when the
 /// snapshot kept is another payment or none, they move with their payment
 /// to the account's `earlier` list, and come back when that payment is
-/// kept again. An entry of the account that cannot be decoded (one field
-/// this build cannot read) is never replaced by less: the whole file is
-/// first copied, unchanged, to `subscription-accounts-v3-unreadable-entry.json`
-/// (or `-2` and on), the entry stays in `earlier` as it was written, and
-/// the notes that can be read from it on their own are given to the next
-/// failed payment kept for that account.
+/// kept again.
+///
+/// No write replaces what it could not read. The file is read as a tree
+/// of JSON values, and each part of the account being saved is either
+/// decoded whole or kept as the value it was written as (`Contents.take`):
+/// its snapshot, its `earlier` list, each payment of that list, its
+/// `undecided` payment, and so the notes inside any of them. A part that
+/// is there and cannot be decoded, whatever is wrong with it (a field this
+/// build cannot read, a value of another type), is never taken for one
+/// that is missing. Before the first write after it is found, the whole
+/// file is copied, bytes unchanged, to
+/// `subscription-accounts-v3-unreadable-entry.json` (or `-2` and on), and
+/// the part moves, as it was written, to the account's list under
+/// `unreadable`, where every later write carries it. The notes that can
+/// be read from it on their own are given to the next failed payment kept
+/// for that account, once. The same holds for an `undecided` or `earlier`
+/// section that is not an object, kept under `unreadable.file`, and a key
+/// of the file this build does not know is written back as it was.
+/// Another account's parts are never rewritten, readable or not.
 ///
 /// A failed payment is announced once (FR-018), so `keep` says what the
 /// history holds of it (`PaymentNews`): this file for the account, and the
@@ -65,6 +78,9 @@ public enum SubscriptionStoreError: Error, Equatable, Sendable {
 /// decoded, a failed payment not kept here is neither known nor new: it
 /// is kept with its question (`undecided`), and the first save for that
 /// account that can read them, a note's included, answers it.
+/// The question goes where its payment goes: when another state is kept
+/// over that payment, it moves to `earlier` with its question, and
+/// brings it back when it is kept again.
 public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
     public static let fileName = "subscription-accounts-v3.json"
     /// The file of the builds that kept one snapshot for no account.
@@ -94,18 +110,100 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
 
     private static func key(_ account: UUID) -> String { account.uuidString.lowercased() }
 
-    /// The file as JSON objects: each account's snapshot as written, and
-    /// the failed payments whose announcement is undecided. Empty when
-    /// there is no file; `unreadable` when there is one that is not of this
-    /// shape.
+    /// The file as a tree of JSON values: each account's snapshot as
+    /// written, the failed payments whose announcement is undecided, the
+    /// payments held before, and what was there that could not be decoded.
+    /// Empty when there is no file; `unreadable` when there is one that is
+    /// not of this shape.
     private struct Contents {
         var accounts: [String: Any] = [:]
         var undecided: [String: Any] = [:]
         /// Per account, the failed payments held before the one kept now,
-        /// with their notes, and entries that could not be decoded.
+        /// with their notes.
         var earlier: [String: Any] = [:]
+        /// Per account, and under `file` for a whole section, the parts
+        /// that were there and could not be decoded, each as it was
+        /// written: `{"part": <which>, "value": <as written>}`.
+        var kept: [String: Any] = [:]
+        /// The file's other keys, which this build does not know.
+        var unknown: [String: Any] = [:]
         var unreadable = false
+        /// A part was found that could not be decoded, since the file was
+        /// read: the file is copied before it is written.
+        var damaged = false
+        /// The `undecided` section could not be read at all.
+        var questionsUnread = false
+
+        /// Keeps `raw`, a part that is there and was not decoded, as it
+        /// was written, in `key`'s list.
+        mutating func keepAsWritten(_ raw: Any, part: String, of key: String) {
+            var list: [Any]
+            switch kept[key] {
+            case nil: list = []
+            case let array as [Any]: list = array
+            case let other?: list = [[SubscriptionStore.partKey: SubscriptionStore.unreadableKey, SubscriptionStore.valueKey: other]]
+            }
+            list.append([SubscriptionStore.partKey: part, SubscriptionStore.valueKey: raw])
+            kept[key] = list
+            damaged = true
+        }
+
+        /// What the file holds for one account, decoded.
+        struct Account {
+            var snapshot: SubscriptionSnapshot?
+            var earlier: [SubscriptionEarlierPayment] = []
+            var question: SubscriptionPaymentDue?
+            /// A question was kept that cannot be read.
+            var questionUnread = false
+        }
+
+        /// The one decoding of an account's parts: each is decoded whole,
+        /// or leaves its place for the account's list of parts kept as
+        /// written. Nothing that is there is answered as missing.
+        mutating func take(_ key: String) -> Account {
+            var account = Account(questionUnread: questionsUnread)
+            if let raw = accounts[key] {
+                if let snapshot = SubscriptionStore.snapshot(raw) {
+                    account.snapshot = snapshot
+                } else {
+                    keepAsWritten(raw, part: "snapshot", of: key)
+                    accounts[key] = nil
+                }
+            }
+            if let raw = earlier[key] {
+                if let list = raw as? [Any] {
+                    for entry in list {
+                        if let payment = SubscriptionStore.earlierPayment(entry) {
+                            account.earlier.append(payment)
+                        } else {
+                            keepAsWritten(entry, part: "earlier_payment", of: key)
+                        }
+                    }
+                } else {
+                    keepAsWritten(raw, part: "earlier", of: key)
+                }
+                earlier[key] = nil
+            }
+            if let raw = undecided[key] {
+                if let payment = SubscriptionStore.payment(raw) {
+                    account.question = payment
+                } else {
+                    keepAsWritten(raw, part: "undecided", of: key)
+                    account.questionUnread = true
+                }
+                undecided[key] = nil
+            }
+            return account
+        }
     }
+
+    static let unreadableKey = "unreadable"
+    static let fileKey = "file"
+    static let partKey = "part"
+    static let valueKey = "value"
+    static let carriedKey = "notes_carried"
+    static let unreadableEntryName = "subscription-accounts-v3-unreadable-entry.json"
+    private static let sections = ["version", "accounts", "undecided", "earlier", unreadableKey]
 
     /// Only a missing file reads as empty: any other failure to read it is
     /// thrown, so that nothing is written over a file that may hold every
@@ -123,9 +221,32 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
               object["version"] as? Int == Self.version,
               let accounts = object["accounts"] as? [String: Any]
         else { return Contents(unreadable: true) }
-        return Contents(
-            accounts: accounts, undecided: object["undecided"] as? [String: Any] ?? [:],
-            earlier: object["earlier"] as? [String: Any] ?? [:])
+        var contents = Contents(accounts: accounts)
+        contents.unknown = object.filter { !Self.sections.contains($0.key) }
+        // A section that is there and is not an object is kept as written.
+        if let raw = object[Self.unreadableKey] {
+            if let kept = raw as? [String: Any] {
+                contents.kept = kept
+            } else {
+                contents.keepAsWritten(raw, part: Self.unreadableKey, of: Self.fileKey)
+            }
+        }
+        if let raw = object["undecided"] {
+            if let undecided = raw as? [String: Any] {
+                contents.undecided = undecided
+            } else {
+                contents.keepAsWritten(raw, part: "undecided", of: Self.fileKey)
+                contents.questionsUnread = true
+            }
+        }
+        if let raw = object["earlier"] {
+            if let earlier = raw as? [String: Any] {
+                contents.earlier = earlier
+            } else {
+                contents.keepAsWritten(raw, part: "earlier", of: Self.fileKey)
+            }
+        }
+        return contents
     }
 
     /// Writes `contents` beside the file and moves it in, so a failed write
@@ -136,9 +257,12 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             if contents.unreadable { try setAside(file, as: "subscription-accounts-unreadable") }
-            var object: [String: Any] = ["version": Self.version, "accounts": contents.accounts]
+            var object = contents.unknown
+            object["version"] = Self.version
+            object["accounts"] = contents.accounts
             if !contents.undecided.isEmpty { object["undecided"] = contents.undecided }
             if !contents.earlier.isEmpty { object["earlier"] = contents.earlier }
+            if !contents.kept.isEmpty { object[Self.unreadableKey] = contents.kept }
             try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
                 .write(to: file, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
@@ -224,9 +348,14 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
     public func held(account: UUID) -> SubscriptionHeld? {
         lock.withLock {
             setAsideEarlierFiles()
+            let key = Self.key(account)
             guard let contents = try? readContents(), !contents.unreadable,
-                  let snapshot = Self.snapshot(contents.accounts[Self.key(account)]) else { return nil }
-            return SubscriptionHeld(snapshot: snapshot, undecided: Self.payment(contents.undecided[Self.key(account)]))
+                  let snapshot = Self.snapshot(contents.accounts[key]) else { return nil }
+            // A question that is there and cannot be read is still a
+            // question, of the failed payment kept.
+            let unread = contents.questionsUnread || (contents.undecided[key] != nil && Self.payment(contents.undecided[key]) == nil)
+            return SubscriptionHeld(
+                snapshot: snapshot, undecided: unread ? snapshot.paymentDue : Self.payment(contents.undecided[key]))
         }
     }
 
@@ -240,49 +369,42 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
             setAsideEarlierFiles()
             let key = Self.key(account)
             var contents = try readContents()
-            let written = contents.accounts[key]
-            let previous = Self.snapshot(written)
-            // The account's earlier payments, and what of that list this
-            // build cannot decode, which is written back as it was.
-            var earlier: [SubscriptionEarlierPayment] = []
-            var opaque: [Any] = []
-            for entry in contents.earlier[key] as? [Any] ?? [] {
-                if let payment = Self.earlierPayment(entry) { earlier.append(payment) } else { opaque.append(entry) }
-            }
-            // An entry that cannot be decoded is not replaced by less.
-            if let written, previous == nil {
-                try preserveFile()
-                opaque.append([Self.unreadableEntryKey: written])
-            }
+            var held = contents.take(key)
             var incoming = snapshot
             if incoming.paymentDue != nil {
-                // Notes read on their own from an entry that still cannot
-                // be decoded go to this failed payment, once.
-                for index in opaque.indices {
-                    guard var entry = opaque[index] as? [String: Any], let raw = entry[Self.unreadableEntryKey],
-                          entry[Self.carriedKey] as? Bool != true else { continue }
+                // Notes read on their own from a part that could not be
+                // decoded go to this failed payment, once.
+                var parts = contents.kept[key] as? [Any] ?? []
+                for index in parts.indices {
+                    guard var part = parts[index] as? [String: Any], let raw = part[Self.valueKey],
+                          part[Self.carriedKey] as? Bool != true else { continue }
                     let have = Set(incoming.localNotes.map(\.id))
                     incoming.localNotes = Self.notes(in: raw).filter { !have.contains($0.id) } + incoming.localNotes
-                    entry[Self.carriedKey] = true
-                    opaque[index] = entry
+                    part[Self.carriedKey] = true
+                    parts[index] = part
                 }
+                if !parts.isEmpty { contents.kept[key] = parts }
             }
-            let kept = SubscriptionKept.keeping(incoming, over: previous, earlier: &earlier)
-            let news = news(of: snapshot, heldHere: kept.news == .known, question: Self.payment(contents.undecided[key]))
-            contents.undecided[key] = nil
+            let kept = SubscriptionKept.keeping(incoming, over: held.snapshot, earlier: &held.earlier, question: held.question)
+            // The question this payment is kept with: its own, the one it
+            // took to the history and brings back, or one that was there
+            // and cannot be read.
+            var question = held.question
+            if let due = snapshot.paymentDue, kept.undecided || held.questionUnread { question = due }
+            let news = news(of: snapshot, heldHere: kept.news == .known, question: question)
             if news == .unknown, case .paymentDue(let due) = snapshot.state { contents.undecided[key] = Self.object(due) }
             guard let object = Self.object(kept.snapshot) else { throw SubscriptionStoreError.writeFailed(path: file.path) }
             contents.accounts[key] = object
-            let list = opaque + earlier.compactMap(Self.object)
+            let list = held.earlier.compactMap(Self.object)
+            guard list.count == held.earlier.count else { throw SubscriptionStoreError.writeFailed(path: file.path) }
             contents.earlier[key] = list.isEmpty ? nil : list
+            // What could not be decoded is in the copy before anything
+            // is written in its place.
+            if contents.damaged { try preserveFile() }
             try write(contents)
             return SubscriptionKept(snapshot: kept.snapshot, news: news)
         }
     }
-
-    static let unreadableEntryKey = "unreadable_entry"
-    static let carriedKey = "notes_carried"
-    static let unreadableEntryName = "subscription-accounts-v3-unreadable-entry.json"
 
     /// Copies the file as it is, bytes unchanged, to the first free name of
     /// `subscription-accounts-v3-unreadable-entry.json`, `-2` and on.
@@ -312,15 +434,27 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
         try? JSONSerialization.jsonObject(with: JSONEncoder.subscription.encode(payment))
     }
 
-    /// The notes of an entry as written, each read on its own: one that
-    /// cannot be read is left out, and is still in the entry.
-    private static func notes(in entry: Any) -> [InboxNote] {
-        guard let written = (entry as? [String: Any])?["local_notes"] as? [Any] else { return [] }
-        return written.compactMap { note in
-            guard JSONSerialization.isValidJSONObject(note),
-                  let data = try? JSONSerialization.data(withJSONObject: note) else { return nil }
-            return try? JSONDecoder.subscription.decode(InboxNote.self, from: data)
+    /// The notes in a part as written, each read on its own, wherever the
+    /// part holds them: a snapshot's `local_notes`, an earlier payment's
+    /// `notes`, or those of each element of a list. One that cannot be
+    /// read is left out, and is still in the part.
+    private static func notes(in raw: Any) -> [InboxNote] {
+        if let list = raw as? [Any] { return list.flatMap(notes(in:)) }
+        guard let object = raw as? [String: Any], object[carriedKey] as? Bool != true else { return [] }
+        var found: [InboxNote] = []
+        for key in ["local_notes", "notes"] {
+            for note in object[key] as? [Any] ?? [] {
+                guard JSONSerialization.isValidJSONObject(note),
+                      let data = try? JSONSerialization.data(withJSONObject: note),
+                      let read = try? JSONDecoder.subscription.decode(InboxNote.self, from: data) else { continue }
+                found.append(read)
+            }
         }
+        // A list of payments, or an entry an earlier source build wrapped.
+        for key in ["earlier", "unreadable_entry"] {
+            if let inner = object[key] { found += notes(in: inner) }
+        }
+        return found
     }
 
     /// What the history says of the failed payment in `snapshot`.

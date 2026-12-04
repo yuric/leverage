@@ -21,9 +21,14 @@
   again, a failed payment is announced once, also after an update, and
   an earlier build run again no longer hides notes written by this one.
   A slow answer of the subscription service no longer replaces a newer
-  one, and no saved state replaces a note: notes stay with their failed
-  payment, also when a field kept on this Mac cannot be read.
+  one, also when the two were sent at the same time, and no saved state
+  replaces a note: notes stay with their failed payment, and anything
+  kept on this Mac that cannot be read is copied aside and kept as it
+  was, never written over. Two failed payments of the same plan and
+  amount are told apart by their invoice, so the second is announced
+  and has its own notes.
 - Deleting the Leverage account revokes this Mac's offline access also
-  when the confirmation arrives after the workspace closed. A Keychain
+  when the confirmation arrives after the workspace closed, and also
+  when the owner signed in to the account again meanwhile. A Keychain
   that cannot be read for a moment no longer leaves the Mac at Sign in
   once it answers.
