@@ -6,8 +6,14 @@ module Billing
     HANDLED = %w[
       checkout.session.completed checkout.session.expired
       customer.subscription.created customer.subscription.updated customer.subscription.deleted
-      invoice.paid invoice.payment_failed customer.updated
+      invoice.paid invoice.voided invoice.payment_failed customer.updated
+      refund.created refund.updated refund.failed charge.dispute.created charge.dispute.updated charge.dispute.closed
+      credit_note.created credit_note.updated credit_note.voided
     ].freeze
+
+    def self.settlement_event?(type)
+      type == "customer.subscription.deleted" || type.start_with?("refund.", "charge.dispute.", "credit_note.")
+    end
 
     # Returns :handled or :duplicate.
     def self.handle(event)
@@ -23,14 +29,15 @@ module Billing
     def self.dispatch(event)
       object_id = event.data.object.id
       case event.type
-      when /\Acheckout\.session\./ then Sync.checkout_session!(object_id)
-      # The event names the subscription's Customer, which never changes;
-      # the subscription itself is still read from Stripe.
-      when /\Acustomer\.subscription\./ then Sync.subscription!(object_id, customer: event.data.object[:customer])
-      when "invoice.payment_failed" then Sync.invoice!(object_id, failed_at: Time.zone.at(event.created))
-      when "invoice.paid" then Sync.invoice!(object_id)
-      when "customer.updated" then Sync.customer!(object_id)
+      when /\Acheckout\.session\./ then Sync.checkout_session!(object_id, event: event)
+      when /\Acustomer\.subscription\./
+        client = event.type == "customer.subscription.deleted" ? Billing.settlement_client : Billing.client
+        Sync.subscription!(object_id, event: event, customer: event.data.object[:customer], client: client)
+      when "invoice.payment_failed" then Sync.invoice!(object_id, failed_at: Time.zone.at(event.created), event: event)
+      when "invoice.paid", "invoice.voided" then Sync.invoice!(object_id, event: event)
+      when "customer.updated" then Sync.customer!(object_id, event: event)
       end
+      SubscriptionRevocation.wake(event) if event.type.start_with?("invoice.") || settlement_event?(event.type)
     end
     private_class_method :dispatch
   end

@@ -7,8 +7,9 @@ catalog from the hosted Plans page.
 
 1. Open Plans and use New plan or Edit. The existing editor owns the stable
    plan key, name, monthly price, included lines, support and Offered state
-   (AD-18). Feature lines come from the plan features grid in admin Settings.
-   Link to that grid from Plans so the administrator can edit those lines.
+   (AD-18). Feature lines come from the Plan features cards in admin
+   Settings. Link to Settings from Plans so the administrator can edit
+   those features.
 2. Move a row one place up or down from the list. The full list includes
    retired plans. Each control names its plan for assistive technology,
    works from the keyboard with JavaScript off and is unavailable at the

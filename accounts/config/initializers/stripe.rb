@@ -7,5 +7,6 @@ Stripe.read_timeout = 20
 Stripe.enable_telemetry = false
 Stripe.log_level = nil
 
-# Stripe event bodies and Stripe page URLs are filtered from request logs.
-Rails.application.config.filter_parameters += %i[data request url]
+# Filter event bodies, Stripe URLs, and the stored refund quote (including
+# the original charge and masked payment destination) from logs.
+Rails.application.config.filter_parameters += %i[data request url quote]

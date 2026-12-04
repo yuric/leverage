@@ -1,0 +1,22 @@
+<% finalized = local_assigns.fetch(:finalized, false) %>
+<% currency = quote.fetch("currency") %>
+<dl>
+  <dt>Eligible return</dt>
+  <dd><% if !finalized && (quote["review_problem"] || quote["waiting_for_payment"]) %>Needs verification<% else %><%= Plan.stripe_amount_text(quote.fetch("amount_cents"), currency, with_currency: true) %><% end %></dd>
+  <% if quote["adjustment_cents"].to_i.nonzero? %>
+    <dt>Pending invoice adjustment included</dt><dd><%= Plan.stripe_amount_text(quote["adjustment_cents"], currency) %></dd>
+  <% end %>
+  <% quote.fetch("open_invoices").each do |invoice, terms| %>
+    <dt>Invoice at confirmation <code><%= invoice %></code></dt>
+    <dd><%= Plan.stripe_amount_text(terms.fetch("remaining"), terms.fetch("currency")) %> outstanding. Collection stops after revocation. A payment already processing can still settle.</dd>
+  <% end %>
+  <dt>Destination</dt><dd><%= quote.fetch("destination") %></dd>
+  <% if quote["cash_cents"].to_i.positive? && quote["balance_cents"].to_i.positive? %>
+    <dt>Original payment method</dt><dd><%= Plan.stripe_amount_text(quote["cash_cents"], currency) %></dd>
+    <dt>Invoice credit balance</dt><dd><%= Plan.stripe_amount_text(quote["balance_cents"], currency) %></dd>
+  <% end %>
+</dl>
+<% if quote["waiting_for_payment"] && !finalized %>
+  <p>An invoice payment is outstanding. If it settles, support must review its amount and destination before issuing a refund.</p>
+<% end %>
+<% if quote["review_problem"] %><p role="status"><%= quote["review_problem"] %> Support must verify the amount before issuing a refund.</p><% end %>

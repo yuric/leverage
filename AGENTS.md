@@ -221,8 +221,10 @@ research, and the following code and checks.
   See the [hosted workspace requirements](docs/PRD.md#hosted-workspace-access).
   A verified admin can manage hosted accounts in the browser at `/admin`,
   including profiles, roles, subscriptions, the [plan catalog](docs/admin/plan-catalog.md)
-  with row moves and an app preview, and the Plan features grid, and open, make private, allow share for
-  and take down apps
+  with row moves and an app preview, and admin-only Plan features cards in
+  Settings. Users can resume a subscription that is ending. Admin user
+  profiles open Plans for billing activity, plan changes and revocation.
+  Admins can also open, make private, allow sharing for and take down apps
   ([admin page](docs/admin/PRD.md#what-ships-first)).
   It also holds the subscription service (ADR 0023): the plans table,
   which the app reads from `GET /subscription/plans`, Stripe Checkout,

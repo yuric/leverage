@@ -174,9 +174,8 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
     })
     /// How many times the subscription was cancelled.
     public let subscriptionCancels = Locked(0)
-    /// When set, Checkout, the portal, a plan change and a cancel wait for
-    /// this stream to finish before they answer, so a test can act while a
-    /// call is under way.
+    /// When set, Checkout, the portal, a confirmed review, a plan change
+    /// and a cancel wait for this stream to finish before they answer.
     public let gate = Locked<AsyncStream<Void>?>(nil)
 
     public init() {}
@@ -232,10 +231,31 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
         return try portalAnswer.value(flow)
     }
 
+    public let settlements = Locked<[SubscriptionSettlement]>([])
+    public func billingHistory() async throws -> SubscriptionBillingHistory {
+        try await SubscriptionBillingHistory(receipts: receipts(), settlements: settlements.value)
+    }
+
     public func receipts() async throws -> [SubscriptionReceipt] {
         receiptReads.update { $0 += 1 }
         if let gate = receiptsGate.value { for await _ in gate {} }
         return try receiptsAnswer.value.get()
+    }
+
+    public let reviewAnswer = Locked<@Sendable (SubscriptionChangeOperation, SubscriptionPlan?) throws -> SubscriptionChangeReview> { _, _ in
+        throw SubscriptionServiceError.notSetUp
+    }
+    public let confirmAnswer = Locked<@Sendable (String) throws -> SubscriptionSnapshot> { _ in throw SubscriptionServiceError.notSetUp }
+    public let confirmations = Locked<[String]>([])
+
+    public func review(_ operation: SubscriptionChangeOperation, plan: SubscriptionPlan?) async throws -> SubscriptionChangeReview {
+        try reviewAnswer.value(operation, plan)
+    }
+
+    public func confirm(_ token: String) async throws -> SubscriptionSnapshot {
+        confirmations.update { $0.append(token) }
+        if let gate = gate.value { for await _ in gate {} }
+        return try confirmAnswer.value(token)
     }
 
     public func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot {

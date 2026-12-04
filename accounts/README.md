@@ -37,7 +37,7 @@ the deployment's secret store.
 | `ACCOUNTS_MAIL_FROM` | Authorized verification and recovery sender. Defaults to `accounts@ageoflever.com`. |
 | `LEVERAGE_PUBLIC_DOWNLOAD_ENABLED` | The signed-in account page shows the release download only when set to exactly `true`. Defaults off. |
 | `ACCOUNTS_PROFILE_IMAGES_BUCKET` | Private S3 bucket for admin profile images. Set on the production web task. |
-| `STRIPE_SECRET_KEY` | Web process only. Stripe API key of one environment: a sandbox key (`sk_test_`, `rk_test_`) or, after go-live, a live key. A live key switches the service to live mode. |
+| `STRIPE_SECRET_KEY` | Web and settlement worker. Stripe API key of one environment: a sandbox key (`sk_test_`, `rk_test_`) or, after go-live, a live key. A live key switches the service to live mode. |
 | `STRIPE_WEBHOOK_SECRET` | Web process only. Signing secret of that environment's webhook endpoint (`whsec_`). |
 | `STRIPE_PRICE_STARTER`, `STRIPE_PRICE_PLUS`, `STRIPE_PRICE_PRO` | Read only by the migration that creates the `plans` table, as the Price id of each of the three plans it creates. After it, an admin sets each plan's Price on the admin page's Plans. Not secret. |
 | `STRIPE_PORTAL_CONFIGURATION` | Optional customer portal configuration id. Stripe's default configuration is used without it. |
@@ -70,7 +70,10 @@ failures with backoff and prunes expired
 sessions, grants, gate codes and rate counters. It also delivers Lock,
 Unlock and account deletion to the hosting service's admin API as account
 states and teardown requests, written in the transaction of the change,
-and retries each until the hosting service confirms it (FR-184, FR-185). Monitor pending mail age, delivery errors
+and retries each until the hosting service confirms it (FR-184, FR-185). With billing enabled, Stripe settlement runs on its own thread so a slow
+refund leaves the mail and hosting queues available. Give the worker at
+least two database connections if overriding the default pool of five.
+Monitor pending mail age, delivery errors
 and both processes. A worker interruption immediately after SMTP acceptance
 can deliver a duplicate email.
 
@@ -105,12 +108,12 @@ The profile change or account deletion still succeeds.
 | GET, PATCH | `/admin/users/:id` | Read or save the profile. Saving a password ends the account’s sessions. |
 | GET | `/admin/users/:id/edit` | Open the profile editor. |
 | GET, PUT, DELETE | `/admin/users/:id/image` | Read, upload or remove the profile image. |
-| GET, PATCH | `/admin/users/:id/change_plan` | Review the price and confirm a subscription change. |
+| GET, POST, PATCH | `/admin/users/:id/change_plan` | Open the review form, issue a quote with POST and confirm the subscription change with PATCH. |
 | GET, PATCH | `/admin/users/:id/lock` | Review and confirm Lock. |
 | PATCH | `/admin/users/:id/unlock` | Restore access. |
 | GET | `/admin/users/:id/confirm_delete` | Open the email confirmation for Delete. |
 | DELETE | `/admin/users/:id` | Delete after checking the typed email and billing. |
-| GET, PATCH | `/admin/settings` | Read or save the Plan features grid (FR-190). |
+| GET, PATCH | `/admin/settings` | Read or save all Plan features settings (FR-190). |
 | GET | `/admin/apps` | Find an app by its address. |
 | GET | `/admin/apps/:app_id` | Read an app's owner and figures from the hosting service. |
 | POST | `/admin/apps/:app_id/make_private` | Turn Share off and end every gate cookie. |
@@ -279,11 +282,13 @@ require a native session bearer of a verified, enabled account.
 | `GET /subscription/plans` | None | 200 with the ordered catalog, feature list and No subscription settings |
 | `GET /subscription` | Native session bearer | 200 with `subscription` |
 | `POST /subscription/checkout` | `plan`: an offered catalog key | 201 with `checkout` (`id`, `url`, `plan`, `expires_at`); `id` is the Checkout attempt's public id, the same one when the open Checkout is reopened, and `null` for an attempt an earlier release opened whose session carries none |
-| `GET /subscription/checkout` | `attempt`: the public `id` the Checkout answer gave; or `plan` and `expires_at` as that answer gave them | 200 with `checkout` (`id`, `plan`, `expires_at`, which may be `null`, and `status`: `open`, `complete` or `expired`), or `null` when the account has no such Checkout or the plan and expiry match more than one; it changes nothing |
+| `GET /subscription/checkout` | `attempt`: the public `id` the Checkout answer gave; or `plan` and `expires_at` as that answer gave them | 200 with `checkout` (`id`, `plan`, `expires_at`, which may be `null`, and `status`: `open`, `complete` or `expired`), or `null` when the account has no such Checkout, the plan and expiry match more than one, or the remote session no longer carries the attempt’s public id; the read changes nothing |
 | `DELETE /subscription/checkout` | Native session bearer | 204; the open Checkout Session is expired |
-| `DELETE /subscription/checkout/:attempt` | The public `id` the Checkout answer gave | 200 with `checkout` as the read answers it, `status` `expired` or, when a payment won the race, `complete`; that attempt's session is expired only while it is open and the session Stripe holds carries the same id, and nothing else is ended. 404 when the account has no such attempt, or its session does not carry the id |
-| `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`) |
+| `DELETE /subscription/checkout/:attempt` | The public `id` the Checkout answer gave | 200 with `checkout` as the read answers it, `status` `expired` or, when a payment won the race, `complete`; Stripe may report completion before the subscription snapshot is verified; that attempt's session is expired only while it is open and the session Stripe holds carries the same id, and nothing else is ended. 404 when the account has no such attempt, or its session does not carry the id |
+| `POST /subscription/portal` | Optional `flow`: `payment_method_update`, `subscription_update` or `subscription_cancel` | 201 with `portal` (`url`), or 409 `portal_unavailable_during_grant` when the active classic grant requires safer portal settings |
 | `GET /subscription/receipts` | Native session bearer | 200 with `receipts` |
+| `POST /subscription/review` | Native bearer, operation and optional offered plan | 200 with the quoted price, effective date, proration and review token |
+| `POST /subscription/confirm` | Native bearer and review token | 200 with the refreshed subscription, or 409 if the reviewed terms changed |
 | `POST /subscription/plan` | `plan`: an offered catalog key | 200 with `subscription`, on the new plan |
 | `POST /subscription/cancel` | Native session bearer | 200 with `subscription`, set to end with its paid period |
 | `POST /stripe/webhook` | Stripe's signed event | 200 |
@@ -323,11 +328,12 @@ major currency units: 1 for the currencies in `Plan::ZERO_DECIMAL`
 (including UGX), otherwise 100. Stripe's API carries UGX in hundredths
 (`Plan::STRIPE_HUNDREDTHS`), so a plan that takes its amount from a Stripe
 Price stores it divided by 100: a 5,000 UGX Price (`unit_amount` 500000) is
-stored as 5000. Amounts Stripe reports (receipts, `next_payment`,
-`payment_due`) are passed on in Stripe's units, and the Mac scales them by
-Stripe's units for their currency. The list includes retired plans so a
-subscriber can still see their plan. Administrators manage the catalog under
-[Plans](../docs/admin/plan-catalog.md).
+stored as 5000. Subscription prices, receipts, `next_payment`, `payment_due`,
+change quotes, and settlement amounts stay in Stripe's units. The Mac and
+admin pages scale them by Stripe's units for their currency and use the
+recurring interval from the actual Stripe Price. The list includes retired
+plans so a subscriber can still see their plan. Administrators manage the
+catalog under [Plans](../docs/admin/plan-catalog.md).
 
 No stored amount is rewritten by an upgrade or a rollback, so every release
 shows the same price for the same row. Saving a plan on the admin page
@@ -360,6 +366,10 @@ dates in ISO 8601 UTC whole seconds:
 A state other than none also has `payment_method` when Stripe reports one:
 `kind` (`card`, `apple_pay`, `link` or another Stripe type) and, for a card,
 `brand`, `last4`, `exp_month` and `exp_year`.
+
+The receipts response can also include `settlements`, each with its
+revocation date, amount, currency, adjustment, destination and status.
+It is available after the subscription ends.
 
 `receipts` lists the Stripe Customer's last 24 paid invoices, newest first,
 each with `id`, `paid_on`, `amount_cents`, `currency`, `plan` (null when
