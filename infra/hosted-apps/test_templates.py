@@ -796,7 +796,8 @@ class FailureAlarmsTest(unittest.TestCase):
                                    "0035, jobs.rb, limit_under_lease)",
         "waived_database_kept": "not a failure, deliberately not alarmed: under the database lease a Waive kept "
                                 "a database or login its grant made that a version which serves or may be put "
-                                "back, or a newer grant, uses (reason in_use); keeping data is the safe side, the "
+                                "back, or a newer grant, uses (reason in_use), or that a deploy went live on "
+                                "(reason adopted, HA-12); keeping data is the safe side, the "
                                 "app's removal drops it, and "
                                 "its size is in the hourly figures (ADR 0035, remover.rb, settle_database!)",
         "database_leftovers_dropped": "not a failure: the minute guard dropped, under the app's database lease, a "
@@ -805,7 +806,7 @@ class FailureAlarmsTest(unittest.TestCase):
                                       "database_close_failed, which is alarmed",
         "app_format_unsupported": "not a failure of the job: a scheduled job left out an app record of a format "
                                   "this release does not work on (a rollback below the release that made it; "
-                                  "store.rb, all_apps); the recount of web app places refuses such a record, "
+                                  "store.rb, workable_rows); the recount of web app places refuses such a record, "
                                   "which logs web_places_reconcile_failed, which is alarmed",
         "database_lease_unreleased": "not a failure: the release of an app's database lease failed after its "
                                      "operation finished; the lease lapses on its own after DatabaseLease::SECONDS "

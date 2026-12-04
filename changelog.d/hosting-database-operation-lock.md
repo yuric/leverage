@@ -12,7 +12,8 @@
   or database its own grant's deploy is recorded as making, also on a
   reserved app, and what it had to keep for another deploy goes at the
   Waive that ends its last use. A Waive never takes the whole app while
-  a newer grant's deploy may use it (ADR 0035).
+  a newer grant's deploy may use it, and never drops a database a
+  deploy went live on, which goes only with the app (ADR 0035).
 - Hosted apps: a redeploy keeps the password of every version that
   serves or may be put back, also during a wrong-image repair and on a
   second delivery, and the size cap is decided from the database's size
@@ -26,4 +27,5 @@
   cache, even when the rejected version could not be deleted.
 - Hosted apps: the hosting service's first deployment is this release
   or later and it is never rolled back below it; an app record of
-  another format is refused, by the scheduled jobs too.
+  another format is refused, and the scheduled jobs leave every row
+  of it alone and admit no new web app until they have recounted.

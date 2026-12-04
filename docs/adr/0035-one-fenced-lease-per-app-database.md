@@ -29,7 +29,7 @@ already decided.
 
 ## Decision
 
-Each item below is an invariant of the design. Three reviews of this
+Each item below is an invariant of the design. Four reviews of this
 decision's first pull request (#299) found interleavings the earlier
 versions did not hold; each is closed by its item, and by a scenario of
 the harness under Consequences.
@@ -89,12 +89,20 @@ the harness under Consequences.
    on an app that is live, reserved or between a repair's two steps
    alike, it drops its grant's unused database and keeps the login of
    a grant that is not waived. So what one Waive keeps for a consumer
-   goes at the Waive that ends its last consumer. A Waive takes the
-   whole of an app that never went live only when no other grant has a
-   part in it: none that is the app's newest, or that made or owns
-   something of it, unless that grant's own Waive is done. The mark of
-   that removal is written only while the app's newest grant is still
-   the one read.
+   goes at the Waive that ends its last consumer. Once a deploy whose
+   version uses the database has gone live, the database and its login
+   are the app's (`database_adopted`, written in the switch's own
+   transaction and never removed): no Waive of any grant drops them,
+   also when no version uses them any more, since they hold what the
+   app's users stored (HA-12). Only the removal of the whole app does.
+   A Waive takes the whole of an app that never went live only when no
+   other grant has a part in it: none that is the app's newest, that
+   made or owns something of it, or whose deploy was live until its
+   route was withdrawn, unless that grant's own Waive is done. The
+   choice is made when the Waive begins and again when its removal
+   ends, so two Waives begun together still take the app with the last
+   of them. The mark of that removal is written only while the app's
+   newest grant is still the one read.
 6. A Waive settles the database, and records its removal done, under
    the lease, after it has revoked the grant and failed the deploy, in a
    write that checks the lease is still its own. A worker of the waived
@@ -134,10 +142,13 @@ the harness under Consequences.
    carries the store's format; a record of any other format is refused
    wherever an app is read and by the lease's own condition, so an
    earlier build's rows cannot be operated on by mistake. The scheduled
-   jobs, which read every app at once, leave such a record out and
-   write only to records of this format; the account's apps and the
-   recount of web app places refuse it, so admission stays closed over
-   it. Between two
+   jobs read rows in bulk through one reader, which checks the format
+   before anything else of a record and leaves out every row of such
+   an app, its deploys and grants included: none is invoked, settled,
+   swept or written to, and its daily figures are not written. The
+   account's apps refuse it. The recount of web app places refuses it
+   whatever its stack says and closes the count, so no web app is
+   admitted until a pass has counted every app. Between two
    releases at or after this one, the count of web app places belongs
    to the control function's published revision: a deployment or a
    rollback changes the revision, which closes admission until the
@@ -180,7 +191,8 @@ The records and marks this replaces are removed from the code.
   connection limit agrees with the size. The scenarios are a deploy
   with a deploy, a Waive (also on a reserved app and once a newer grant
   is issued), its own second delivery, a wrong-image repair, the size
-  cap and a removal of the whole app; a newer deploy with the Waive of
+  cap and a removal of the whole app (a Waive's drop of a database a
+  live deploy used is a violation of its own); a newer deploy with the Waive of
   the grant that made everything; a Waive with its redelivery; the
   figures with a database that grows again; and each of a first deploy,
   a redeploy then waived, a Waive, a removal and the cap stopped

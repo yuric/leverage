@@ -278,10 +278,15 @@ module Hosting
     end
 
     # Whether a grant other than grant_id still has a part in the app:
-    # the app's newest grant, or one that owns, claims or made something
-    # of it, unless its own Waive is done.
+    # the app's newest grant, one that owns, claims or made something of
+    # it, or the one whose deploy was live until its route was withdrawn
+    # (Store::WITHDRAWN_BY: a first deploy found running another image,
+    # with nothing to put back, leaves the app reserved and its users'
+    # data in the database), unless its own Waive is done.
     def others_use?(app, grant_id)
-      others = [app["latest_grant_id"]].compact - [grant_id] + @store.other_grants_with_resources(app, grant_id)
+      withdrawn = app[Store::WITHDRAWN_BY] && @store.deploy(app[Store::WITHDRAWN_BY])
+      others = [app["latest_grant_id"], withdrawn && withdrawn["grant_id"]].compact - [grant_id] +
+               @store.other_grants_with_resources(app, grant_id)
       others.uniq.any? { |other| !waived?(other) }
     end
 

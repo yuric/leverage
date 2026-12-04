@@ -799,10 +799,12 @@ making or drop left.
   or hour and logs `database_limit_deferred`.
 - Every app record carries the store's format (`format`, 1). A record
   of another format is refused wherever an app is read, and the lease's
-  own condition refuses it too. The scheduled jobs leave it out, log
-  `app_format_unsupported` and write only to records of this format;
-  the recount of web app places refuses it, so the figures fail and
-  admission stays closed over it. The hosting service's first deployment
+  own condition refuses it too. The scheduled jobs read rows in bulk
+  through one reader that leaves out every row of such an app, its
+  deploys and grants included, and logs `app_format_unsupported`; its
+  daily figures are not written. The recount of web app places refuses
+  it and closes the count, so a new web app is answered `503
+  unavailable` until a later pass has counted every app. The hosting service's first deployment
   is this release or later, and it is never rolled back below it
   ([Provisioning](../../infra/hosted-apps/README.md#the-first-release-and-rollback)).
 - The cluster checks the token too. The first statement of every holder
@@ -847,11 +849,16 @@ making or drop left.
   that asks for a database is not waived. Otherwise the grant's
   database goes, and its login once no database is left. What a Waive
   kept that way stays recorded as its grant's, and goes at the later
-  Waive that finds nothing using it. A Waive of a deploy on an app that
-  never went live takes the whole app only when no other grant is the
-  app's newest or made or owns something of it, a grant whose own Waive
-  is done apart; a newer grant's deploy may already have migrated the
-  database. The database goes with the app.
+  Waive that finds nothing using it. Once a deploy whose version uses
+  the database has gone live, the app records `database_adopted`, in
+  the switch's own transaction, and no Waive drops the database or the
+  login from then on, with reason `adopted`, also when a later deploy
+  without a database has left no version using them (HA-12). A Waive
+  of a deploy on an app that never went live takes the whole app only
+  when no other grant is the app's newest, made or owns something of
+  it, or had its deploy live until its route was withdrawn, a grant
+  whose own Waive is done apart; the choice is made again when the
+  Waive's removal ends. The database goes with the app.
 - A deploy changes the login's password only when no version that
   serves or may be put back holds a `DATABASE_URL`: the live version,
   the earlier versions a Waive or a wrong-image repair would restore,

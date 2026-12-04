@@ -624,8 +624,9 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   logged and the others are still closed.
   The same pass drops what a stopped making or drop of an app database
   left on the cluster (`making_app_…`, `dropping_app_…`), for up to five
-  apps, each under its database lease (`database_leftovers_dropped`); a
-  failure logs `database_close_failed` too.
+  apps the service may work on, each under its database lease
+  (`database_leftovers_dropped`); a failure logs `database_close_failed`
+  too.
 - The timeouts are set on each login only (`ALTER ROLE … SET`), never on
   its database, which the login owns.
 - The receipt key policy also requires `ECDSA_SHA_256` for signing.
@@ -1442,10 +1443,11 @@ The code enforces what it can: every app record carries the store's
 format (`format`, 1), and an app record of any other format is refused
 wherever it is read and by the database lease's own condition
 (`Hosting::UnsupportedFormat`), so nothing is made, changed or dropped
-for it. The scheduled jobs leave such a record out
-(`app_format_unsupported`) and the recount of web app places refuses
-it, so the figures function fails and admission stays closed until the
-record is dealt with. The data stack creates the records table empty; the first
+for it. The scheduled jobs leave out every row of such an app
+(`app_format_unsupported`), and the recount of web app places refuses
+it and closes the count, so the figures function fails and no new web
+app is admitted until the record is dealt with and a figures run has
+recounted. The data stack creates the records table empty; the first
 service deployment is made on that table.
 
 ## Rollback and teardown

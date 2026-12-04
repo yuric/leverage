@@ -497,6 +497,44 @@ class DatabaseInvariantsTest < Minitest::Test
     assert_equal ["what B's version stored"], @w.database.rows[login(app_id)], "a later deploy with a database reads it"
   end
 
+  # A sibling of finding 1. Grant A's deploy makes everything, fails and
+  # is waived. Grant B's deploy goes live on it, stores data, is found
+  # running another image and has its route withdrawn, with no earlier
+  # version to put back: the app is reserved again, and B is not waived.
+  # A newer deploy then fails and is waived. B's deploy was live and
+  # still has its part in the app: the Waive takes neither the app nor
+  # the database.
+  def test_a_waive_never_takes_an_app_whose_once_live_deploy_is_not_waived
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    failing_versions(app_id, %w[1 3])
+    assert_equal "health_check_failed", run_deploy(a["deploy_id"]).dig("failure", "code")
+    @w.time += 1100
+    _, b = started_deploy(World::OTHER_DIGEST)
+    waive(a_grant["grant_id"])
+    run_teardown
+    signer = @w.signer
+    sign = signer.method(:sign)
+    signer.define_singleton_method(:sign) { |*| raise Died, "made-up worker timeout" }
+    assert_raises(Died) { run_deploy(b["deploy_id"]) }
+    signer.define_singleton_method(:sign, sign)
+    assert_equal "live", @w.store.app(app_id)["state"]
+    @w.database.rows[login(app_id)] << "what B's version stored"
+    function(app_id)[:versions].fetch("2")[:image_uri] = "#{@w.registry.repository_uri(app_id)}@sha256:#{WRONG_DIGEST}"
+    run_deploy(b["deploy_id"])
+    app = @w.store.app(app_id)
+    assert_equal ["reserved", b["deploy_id"], nil], app.values_at("state", Hosting::Store::WITHDRAWN_BY, Hosting::Store::LIVE_BEFORE)
+
+    @w.time += 1100
+    failed = @w.deploy!(digest: World::THIRD_DIGEST)
+    assert_equal "health_check_failed", failed.dig("failure", "code")
+    assert_equal "deploy", waive(failed["grant_id"]).last.dig("removal", "scope")
+    3.times { @w.run_teardown_worker }
+    assert_equal "reserved", @w.store.app(app_id)["state"]
+    assert @w.functions.function_exists?(Hosting::Deployer.function_name(app_id))
+    assert_equal ["what B's version stored"], @w.database.rows[login(app_id)]
+  end
+
   # Fourth review, finding 4. A new app, never live, with two failed
   # deploys. Both are waived before either removal has run, so each
   # Waive finds the other grant still there and takes its deploy only.
