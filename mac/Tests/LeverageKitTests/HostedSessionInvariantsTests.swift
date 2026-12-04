@@ -14,8 +14,12 @@ import Testing
 @Suite("Hosted session invariants", .serialized)
 final class HostedSessionInvariantsTests {
     private let start = Date()
-    private let host = "hosted-invariants.test"
-    private var scope = UUID()
+    /// A host of each test's own, and a workspace port no other suite
+    /// scripts: the stub routes by host and port alone, since Linux's
+    /// FoundationNetworking does not show a session's added headers (the
+    /// stub's scope) to a URL protocol.
+    private let host = "hosted-invariants-\(UUID().uuidString.lowercased()).test"
+    private static let workspace = "127.0.0.1:47136"
     private let accountA = UUID(uuidString: "5B9144B7-3C5F-4425-90E9-11BF3C65521A")!
     private let accountB = UUID(uuidString: "0D6E2C1A-7F45-4B8E-9C21-3A5D8E0F1B72")!
     private let bearerA = "made-up-hosted-session-a"
@@ -23,7 +27,7 @@ final class HostedSessionInvariantsTests {
     private let localToken = "made-up-local-session"
     private let accountStore = FakeSessionStore()
     private let localStore = FakeSessionStore()
-    private let url = URL(string: "http://127.0.0.1:47130")!
+    private let url = URL(string: "http://\(HostedSessionInvariantsTests.workspace)")!
     nonisolated private static let grant = "lwg_" + String(repeating: "g", count: 43)
 
     /// The account service: who each bearer is, or a failure for every call.
@@ -60,11 +64,10 @@ final class HostedSessionInvariantsTests {
     private let exchanges = Locked<[String?]>([])
 
     private func access(markers: URL? = nil) -> HostedAccountAccess {
-        scope = UUID()
         let service = service
-        let session = StubURLProtocol.session(host: host, scope: scope) { request, _ in service.answer(request) }
+        let session = StubURLProtocol.session(host: host) { request, _ in service.answer(request) }
         let exchanges = exchanges
-        _ = StubURLProtocol.session(host: "127.0.0.1", scope: scope) { request, _ in
+        _ = StubURLProtocol.session(host: Self.workspace) { request, _ in
             exchanges.update { $0.append(request.value(forHTTPHeaderField: "X-Leverage-Owner-Session")) }
             let key = request.value(forHTTPHeaderField: "Idempotency-Key") ?? ""
             let outcome = CommandOutcome<OwnerSessionAnswer>.completed(
