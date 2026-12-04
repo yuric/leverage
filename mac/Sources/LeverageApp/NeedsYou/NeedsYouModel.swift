@@ -498,8 +498,14 @@ final class NeedsYouModel {
                   let question = NeedsYouWords.question(in: item, page: names.page(for: item)) else { return }
             await answer(question.id, with: question.assumption, on: rowID)
         case .approve:
-            guard let id = items[rowID]?.actionID else { return }
-            await run(on: rowID, command: .approveAction, subject: id) { try await self.api.approveAction(actionID: id, key: $0) }
+            guard let item = items[rowID], let id = item.actionID else { return }
+            // A deploy is approved only for the image this item shows (FR-176).
+            if let binding = Self.deployApproval(item) {
+                let command = InboxSolutionCommand(.approveAction, id: id, binding: binding)
+                await run(on: rowID, command: .approveAction, subject: id) { try await self.api.submitSolution(command, key: $0) }
+            } else {
+                await run(on: rowID, command: .approveAction, subject: id) { try await self.api.approveAction(actionID: id, key: $0) }
+            }
         case .stop:
             guard let id = items[rowID]?.actionID else { return }
             await run(on: rowID, command: .stopAction, subject: id) { try await self.api.stopAction(actionID: id, key: $0) }
@@ -518,6 +524,15 @@ final class NeedsYouModel {
             guard let id = items[rowID]?.aboutID else { return }
             await run(on: rowID, command: .resumeProject, subject: id) { try await self.api.resumeProject(projectID: id, key: $0) }
         }
+    }
+
+    /// The binding of a deploy's approval: the item at its revision, and the
+    /// digest its Approve option shows. Nil for any other approval.
+    nonisolated static func deployApproval(_ item: InboxItem) -> SolutionBinding? {
+        guard item.kind == .approval, let revision = item.revision,
+              let shown = item.solutions?.first(where: { $0.choice == .approve })?.shownValues,
+              shown["image_digest"] != nil else { return nil }
+        return SolutionBinding(itemID: item.id, revision: revision, choice: .approve, shownValues: shown)
     }
 
     private func run(

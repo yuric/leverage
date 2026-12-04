@@ -351,6 +351,13 @@ module Leverage
         requests(task, DEPLOY_APP).where("params->>'action_id' = ?", action.id).where.not(picked_up_at: nil).exists?
     end
 
+    # A waived deploy whose teardown is still queued or running, or failed
+    # with no removal since: its row must stay for the result and Try
+    # again (FR-180, FR-187).
+    def teardown_pending?(task, action)
+      action.state == "waived" && (unfinished(task, REMOVE_APP, action: action).exists? || failed_teardown?(action))
+    end
+
     # The removal Remove app asks for again after a teardown failed: by the
     # grant when a start recorded one, else the whole app.
     def teardown_scope(action)

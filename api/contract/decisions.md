@@ -2013,6 +2013,34 @@ deploy". Each contract file is widened in place.
   table rows and guards the commands are refused by, and false while a
   change is pending. The Mac card shows exactly those.
 
+### A deploy keeps its identity through Edit contract
+
+- **The open deploy keeps its row (FR-170, FR-180).** `[reading]` The
+  hosting service binds a task's app to the `action_id` of its first push
+  grant and refuses any other `binding_mismatch`. Complete contract and
+  Edit contract therefore keep the task's Deploy a live app wherever the
+  new contract has a deploy, with the description and position the
+  contract gives it. This applies to an open deploy (not waived, revoked
+  or done), and to a waived one whose `remove_app` teardown is still
+  unfinished or has failed, so the teardown's result and Try again still
+  name it (FR-187). The row is kept as any unchanged action is: its state
+  stays, and `task.contract_changed` names it neither added nor removed.
+  Any other changed action is still removed and added anew. Descriptions
+  and positions are not in the log, so replay is unchanged and no event
+  changes version. An edit that removes the deploy, or changes its kind,
+  still deletes the row: see question 57 in docs/IMPLEMENTATION.md.
+- **The owner's deploy approval names the image shown (FR-176).**
+  `[shape]` Because the action keeps its id through Return for rework and
+  Edit contract, `approve_action` by the owner on a deploy must carry the
+  optional `binding` that `BoundChoiceRequest` already defines. It names
+  the open approval item, its revision, the choice `approve`, and the
+  `image_digest` shown. The existing binding check then refuses
+  `invalid_state` for a closed or revised item or any other digest. An
+  approval with no binding, as an earlier Mac sends, is refused
+  `invalid_state` too, never accepted. The request schema is unchanged.
+  The Live app card and Needs you send the binding, and golden trace 29's
+  approval carries it.
+
 ## Coverage index
 
 Every gap ID, with the decision that settles it.
