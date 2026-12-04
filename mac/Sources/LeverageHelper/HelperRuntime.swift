@@ -91,10 +91,8 @@ final class HelperRuntime: Sendable {
         return result
     }
 
-    /// A result the server did not take. A finished add saved a token or a
-    /// signed-in account folder before its result went out; the server
-    /// forgets the credential, so the helper removes them (`rollBackAdd`).
-    /// Every other request saved nothing that is the server's to list.
+    /// A finished Add's result was never sent or was definitively refused.
+    /// Undo the saved token or signed-in account folder for this attempt.
     func resultNotAccepted(_ request: HelperRequest, _ result: HelperRequestResult) async {
         guard request.kind == .runAddChecks, result.outcome == .finished else { return }
         cleanup.rollBackAdd(request)

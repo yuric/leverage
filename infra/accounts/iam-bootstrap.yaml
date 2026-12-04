@@ -42,7 +42,9 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: [ses:SendEmail, ses:SendRawEmail]
-                Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/ageoflever.com'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/ageoflever.com'
+                  - !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/leverage-accounts'
                 Condition:
                   StringEquals: {'ses:FromAddress': accounts@ageoflever.com}
         # Delivers Lock, Unlock and teardown requests (FR-184, FR-185).

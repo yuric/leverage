@@ -260,7 +260,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   [#317](https://github.com/yuric/leverage/pull/317) is pending. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
   returned a verified static-site archive to the Mac. The repository approval fixture
   pushed both retained masked-build artifacts (44.80 s and 47.89 s)
-  after the builder had stopped.
+  after the builder had stopped. The [on-demand worker](../scripts/runtime-prototype/builder/worker/README.md)
+  built separate static and offline web snapshots supplied after signing.
+  The Mac verified the returned OCI layouts after each guest stopped.
   The owner’s read of #177 and
   [#181](https://github.com/yuric/leverage/pull/181) is pending.
   A [signed diagnostic](beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
@@ -2345,7 +2347,7 @@ skeleton's pull request description, as rule AR-004 asks.
     | Other folders holding secrets | `~/.ssh` and providers' own folders under home not refused; DEPLOY.md says so. | Refuse them, or accept an agent-written work reference only for owner-chosen folders (PRD change). |
     | Three give-backs in a row end the runner | Whatever the work, code 4; one task whose work reference is a link stops each app-run builder meeting it. | Count only repeats of the same task or review (alternating stuck work could spin). |
     | Released work offered back to the releasing seat | Runner-only fix; server still offers it (see [Waiting for the owner](#waiting-for-the-owner)). | Eligibility stops offering it (PRD change). |
-    | Rolling back an Add whose result may have reached the server | Helper removes what the Add saved; if the server took it, the credential is listed without its secret and Verify shows it. The start-up sweep the owner chose on 2026-12-03 also deletes what a rollback left. | Keep the secret; start-up reconcile deletes local secrets the server does not list. |
+    | Rolling back an Add whose result may have reached the server | Keep the saved token or signed-in folder when a reply is lost. The guarded start-up sweep the owner chose on 2026-12-03 reconciles it. A definitive refusal or a stop before the first send still rolls back the Add. | Claude originally chose immediate rollback, which could erase a credential the server had activated. |
     | Usage figure that cannot be believed (negative, fractional, not finite, above 9e15) | Reads as 0 tokens: answer kept, run cost under-reported. | Treat as a failed tool run. |
     | Two new start-up screens | "Leverage could not use its folder" and "Leverage's database needs its password back"; server-failed sentence names `logs/app.log`; PRD names no copy. | Write the copy into a PRD first, or reuse the server-failed screen. |
     | Names for another support folder | `leverage-app-<8 hex>`, `owner-session-<8 hex>` from an FNV-1a hash of the path; `LEVERAGE_COMPOSE_PROJECT` still wins. | Refuse to start with `LEVERAGE_SUPPORT_DIR` set and no `LEVERAGE_COMPOSE_PROJECT`. |

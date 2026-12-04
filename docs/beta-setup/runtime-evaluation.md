@@ -343,6 +343,18 @@ assertions passed. The local registry credential had no repository or
 expiry restriction. ECR, production scoped credentials, a pre-approval
 push under that protocol and an actual app deployment remain untested.
 
+## On-demand signed image worker (December 4, 2026)
+
+The [on-demand worker](../../scripts/runtime-prototype/builder/worker/README.md#december-4-2026-measurements)
+returned verified Linux ARM64 images for static and dependency-free web
+snapshots supplied after signing. On the 96 GiB M3 Ultra the cold web run
+took 49.97 s through publication of the OCI result. The separate child
+occupied 399,464 KiB. Its read-only shares carry the snapshot and generated
+definitions. The guest exposes its bounded output as a block device. The
+worker guide records the bundle identities, sealed input hashes, duplicate
+refusal, cancellation and recovery observations. Clean minimum-spec
+hardware and the Docker-free public release check remain open.
+
 ## Separate signed static-site builder (December 3, 2026)
 
 A private Developer ID Mac process used Virtualization.framework to boot

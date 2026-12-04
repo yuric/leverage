@@ -50,3 +50,10 @@ jobs:
             scripts/runtime-prototype/signed/main.swift scripts/runtime-prototype/hosted/RehearsalBridge.swift
           python3 -I scripts/swift_test_complete.py --package-path mac \
             --no-parallel -Xswiftc -DLEVERAGE_MANAGED_CANDIDATE --filter 'LiveTests|ReleaseGateTests'
+      - name: Compile the on-demand image worker and test its untrusted output reader
+        run: |
+          worker=scripts/runtime-prototype/builder/worker
+          xcrun swiftc -target arm64-apple-macos14.0 -framework Virtualization \
+            "$worker/main.swift" "$worker/WorkerExport.swift" -o "$RUNNER_TEMP/ImageBuilder"
+          python3 -I "$worker/test_export.py"
+          python3 -I "$worker/test_package.py"
