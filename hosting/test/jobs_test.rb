@@ -73,7 +73,8 @@ class JobsTest < Minitest::Test
     @w.metrics.database_state = :awake
     started = @w.time
     @jobs.database_guard
-    sizes, leftovers, *passes = @w.database.statements
+    first, sizes, leftovers, *passes = @w.database.statements
+    passes.unshift(first) # the long statements end before anything else
     assert_match(/pg_database_size/, sizes)
     assert_match(/datname LIKE 'making\\_app\\_%' OR datname LIKE 'dropping\\_app\\_%'/, leftovers)
     assert_equal 4, passes.length, "four passes in the minute"
@@ -112,7 +113,7 @@ class JobsTest < Minitest::Test
       "ALTER DATABASE #{login} SET default_transaction_read_only = on",
       "REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE #{login} FROM #{login}"
     ]
-    assert_equal closing, @w.database.statements[4, 7], "in this order: no new session, the open ones end, then the best effort"
+    assert_equal closing, @w.database.statements[5, 7], "in this order: no new session, the open ones end, then the best effort"
     refute @w.database.statements.any? { |sql| sql.include?("app_aaaaaaaaaaaa") && !sql.include?("pg_database_size") }
     assert @w.store.app(app_id)["database_full"]
 

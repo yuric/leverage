@@ -63,29 +63,67 @@ class LifecycleTest < Minitest::Test
     assert(@w.lines.any? { |line| line["event"] == "deploy_restored" })
   end
 
-  # A first deploy that went live and then failed: the app has been live
-  # (ADR 0035, item 5), so its Waive takes the deploy's own and withdraws
-  # the route. The app keeps its function, name and place until the owner
-  # removes the app.
-  def test_waiving_a_first_deploy_that_failed_after_its_switch_keeps_the_app
+  # A first deploy that went live and then failed. The app has been
+  # live only through that grant's deploy, and no other grant has a part
+  # in it, so the removal of that grant's deploy takes the whole app
+  # (ADR 0035, item 5).
+  def test_waiving_a_first_deploy_that_failed_after_its_switch_removes_the_app
     @w.signer.define_singleton_method(:sign) { |*| raise "made-up KMS failure" }
     failed = @w.deploy!
-    app_id = failed["app"]["app_id"]
-    assert_equal true, @w.store.app(app_id)[Hosting::Store::LIVE_BEFORE]
+    app = @w.store.app(failed["app"]["app_id"])
+    assert_equal [true, failed["grant_id"], nil],
+                 app.values_at(Hosting::Store::LIVE_BEFORE, Hosting::Store::FIRST_LIVE_GRANT, Hosting::Store::LIVE_AGAIN)
     status, body = waive(failed["grant_id"])
-    assert_equal [202, "deploy"], [status, body["removal"]["scope"]]
-    @w.run_teardown_worker
-    assert_equal "done", @w.store.grant(failed["grant_id"])["removal"]
-    app = @w.store.app(app_id)
-    assert_equal ["reserved", nil, true], app.values_at("state", "live_deploy_id", Hosting::Store::LIVE_BEFORE)
-    assert @w.functions.function_exists?(Hosting::Deployer.function_name(app_id)), "the function stays"
-    assert_includes @w.database.databases.keys, "app_#{app_id}", "and the database"
-
-    status, body = @w.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove", { "action_id" => World::ACTION })
     assert_equal [202, "app"], [status, body["removal"]["scope"]]
+  end
+
+  # The sequence of the sixth review's finding 1. A first deploy
+  # succeeds: it switched, so the app has been live. The Mac refuses its
+  # receipt, and the owner's Remove app is sent with the deploy's grant.
+  # The removal takes the whole app: the function, the database and the
+  # login go, the name is retired and the place is released, and only
+  # then is the removal answered done.
+  def test_remove_app_after_a_first_deploys_refused_receipt_releases_the_place
+    deploy = @w.deploy!
+    assert_equal "succeeded", deploy["state"]
+    app_id = deploy["app"]["app_id"]
+    name = deploy["app"]["name"]
+    places = @w.store.web_app_places_taken
+    account_places = @w.store.account(World::ACCOUNT)["places"]
+    @w.database.rows["app_#{app_id}"] << "what the only live version stored"
+
+    status, body = waive(deploy["grant_id"])
+    assert_equal [202, "app", "running"], [status, body["removal"]["scope"], body["removal"]["state"]]
     @w.run_teardown_worker
+    status, body = waive(deploy["grant_id"])
+    assert_equal [200, "app", "done", "removed"], [status, body["removal"]["scope"], body["removal"]["state"], body["app"]["state"]]
     assert_equal "removed", @w.store.app(app_id)["state"]
+    refute @w.functions.function_exists?(Hosting::Deployer.function_name(app_id))
     assert_empty @w.database.databases
+    assert_empty @w.database.roles
+    assert_equal "removed", @w.store.name(name)["state"], "the name is retired"
+    assert_equal places - 1, @w.store.web_app_places_taken
+    assert_equal account_places - 1, @w.store.account(World::ACCOUNT)["places"]
+    status, = @w.grant(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")
+    assert_equal 201, status, "the owner's next app is admitted"
+  end
+
+  # The same once a second grant's deploy has been live: the app is no
+  # longer one deploy's alone. The removal of the newer deploy puts the
+  # earlier version back, and that of the earlier one takes nothing of
+  # the app; neither is answered with the app removed.
+  def test_removing_one_deploy_of_an_app_two_deploys_were_live_on_keeps_the_app
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal true, @w.store.app(app_id)[Hosting::Store::LIVE_AGAIN]
+    [second, first].each do |deploy|
+      status, body = waive(deploy["grant_id"])
+      assert_equal "deploy", body["removal"]["scope"], status
+      @w.run_teardown_worker
+      refute_includes %w[removing removed], @w.store.app(app_id)["state"]
+    end
+    assert_includes @w.database.databases.keys, "app_#{app_id}"
   end
 
   # Deleting an earlier version or image cannot fail a deploy that is

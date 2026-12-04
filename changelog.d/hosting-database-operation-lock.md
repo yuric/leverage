@@ -9,15 +9,15 @@
   so nothing a stopped worker makes is reachable; the minute guard
   drops what one leaves, and a Waive or removal is not done while a
   database of its grant may still appear.
-- Hosted apps: once an app has been live, a Waive takes only what its
-  own deploy published. The app's database, login, function, name and
-  place go only when the app is removed, so a Waive can no longer drop
-  data a live version stored or take an app another deploy served.
-  What a failed deploy made on such an app stays until then. On an app
-  that has never been live, a Waive drops only the login or database
-  its own grant's deploy is recorded as making, and the last Waive
-  takes the whole app in one recorded step that a retry finishes
-  (ADR 0035).
+- Hosted apps: once an app has been live, a Waive never drops its
+  database or login, so it can no longer drop data a live version
+  stored; and once two deploys have been live on it, removing one of
+  them never takes the whole app. What a failed deploy made on such an
+  app stays until the app is removed. Removing the only deploy an app
+  has been live through (a first deploy whose receipt was refused)
+  takes the whole app and releases its place. The last Waive of an
+  app takes it in one recorded step that a retry finishes, and is not
+  answered done before the app is gone (ADR 0035).
 - Hosted apps: a redeploy keeps the password of every version that
   serves or may be put back, also during a wrong-image repair and on a
   second delivery, and the size cap is decided from the database's size

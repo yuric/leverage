@@ -57,11 +57,10 @@ module Hosting
           break if @deps.now - started + GUARD_PAUSE > GUARD_BUDGET
           @deps.sleeper.call(GUARD_PAUSE)
         end
-        if pass.zero?
-          close_full_databases(database)
-          reap_database_leftovers(database)
-        end
         ended += database.end_long_statements!
+        next unless pass.zero?
+        close_full_databases(database)
+        reap_database_leftovers(database, started)
       end
       ended
     end
@@ -312,6 +311,10 @@ module Hosting
     REAP_APPS = 5
     # And at most this many are tried, so a pass of failures stays short.
     REAP_TRIES = 15
+    # No clean-up begins later than this many seconds into the guard's
+    # run: one that then takes as long as a statement may (30 seconds)
+    # still ends inside the function's 55.
+    REAP_BUDGET = 10
 
     # What a stopped making or drop of a database left on the cluster (a
     # sealed database a dead worker's CREATE DATABASE made, or one renamed
@@ -320,7 +323,7 @@ module Hosting
     # comes. A holder at work keeps the lease, and its own unpublished
     # database with it; one that lost the lease is fenced out once this
     # one holds it, so what it made can no longer be published.
-    def reap_database_leftovers(database)
+    def reap_database_leftovers(database, started = @deps.now)
       apps = database.leftover_apps
       return if apps.empty?
       reaped = 0
@@ -329,7 +332,7 @@ module Hosting
       # keeps failing, whose lease is held, or that this release may not
       # work on never keep the others waiting.
       apps.rotate((@deps.now.to_i / 60) % apps.length).first(REAP_TRIES).each do |app_id|
-        break if reaped == REAP_APPS
+        break if reaped == REAP_APPS || @deps.now - started > REAP_BUDGET
         next unless workable?(app_id)
         DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0) { |lease| database.drop_leftovers!(app_id, lease: lease) }
         reaped += 1

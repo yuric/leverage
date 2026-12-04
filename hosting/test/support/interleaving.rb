@@ -25,12 +25,14 @@
 #             recorded removed, unless the worker was paused for longer
 #             than Lambda lets it live (Deployer::WORKER_SECONDS);
 #   creator:  a Waive of a grant drops only a database, or a login, a
-#             deploy worker of that grant made, unless it is removing
-#             the whole of an app that has never been live;
+#             deploy worker of that grant made, or one of a grant whose
+#             own Waive is done, unless it is removing the whole app;
 #   been live: after any switch of an app, no Waive drops its database or
 #             its login, and the app is marked removing only when its
-#             removal was asked for (removal_asked): what a live deploy's
-#             users may have stored is the app's (ADR 0035, item 5);
+#             removal was asked for (removal_asked) or when only one
+#             grant's deploy has ever switched and that grant is waived:
+#             what a live deploy's users may have stored is the app's
+#             (ADR 0035, item 5);
 #   crash:    no actor raises anything but RemovalUnfinished, the one
 #             failure a removal leaves for its next run (finding 8 of the
 #             review of #299: a teardown that always raised passed);
@@ -84,6 +86,7 @@ class Interleaving
     @crash_after = false
     @removed = {}
     @been_live = {}
+    @live_grants = Hash.new { |grants, app_id| grants[app_id] = [] }
     @removal_asked = {}
     install
   end
@@ -339,7 +342,11 @@ class Interleaving
       next unless key["sk"] == "APP"
       app_id = key["pk"].delete_prefix("APP#")
       @been_live[app_id] = true if set["state"] == "live"
-      if set["state"] == "removing" && @been_live[app_id] && !@removal_asked[app_id]
+      if name == :write_all && set["state"] == "live" && (switched = args.first.find { |other| other[:set] && other[:set]["switched"] })
+        deploy = @world.kv.get(:records, switched[:key])
+        @live_grants[app_id] |= [deploy["grant_id"]] if deploy
+      end
+      if set["state"] == "removing" && @been_live[app_id] && !removal_allowed?(app_id)
         violation("been live", "#{Interleaving.actor || "a call"} marks an app that has been live removing")
       end
     end
@@ -363,13 +370,13 @@ class Interleaving
     app = app_of(login)
     app_id = login.delete_prefix("app_")
     whole_app = app && app["state"] == "removing"
-    waive_of_live = actor&.kind == :waive && @been_live[app_id] && !@removal_asked[app_id]
+    waive_of_live = actor&.kind == :waive && @been_live[app_id] && !removal_allowed?(app_id)
     found = []
     drops = (statement.match?(/\ADROP DATABASE IF EXISTS #{login}\b/) && existed) ||
             statement.match?(/\AALTER DATABASE #{login} RENAME\b/)
     if drops
       found << ["live", "#{actor} drops the database of an app live on it"] if app && app["state"] == "live" && live_uses_database?(app)
-      if actor&.kind == :waive && !whole_app && !own?(@made_by[login], actor)
+      if actor&.kind == :waive && !whole_app && !own_or_waived?(@made_by[login], actor)
         found << ["creator", "#{actor} drops a database made by #{@made_by[login] || "no deploy worker seen"}"]
       end
       found << ["been live", "#{actor} drops the database of an app that has been live"] if waive_of_live
@@ -392,7 +399,7 @@ class Interleaving
       end
     end
     if statement.match?(/\ADROP ROLE IF EXISTS #{login}\b/) && @world.database.roles.key?(login) && actor&.kind == :waive
-      unless whole_app || own?(@login_made_by[login], actor)
+      unless whole_app || own_or_waived?(@login_made_by[login], actor)
         found << ["creator", "#{actor} drops a login made by #{@login_made_by[login] || "no deploy worker seen"}"]
       end
       found << ["been live", "#{actor} drops the login of an app that has been live"] if waive_of_live
@@ -400,10 +407,19 @@ class Interleaving
     found
   end
 
-  # Whether a Waive (actor) drops what a deploy worker of its own grant
-  # made.
-  def own?(maker, actor)
-    !maker.nil? && maker.grant_id == actor.grant_id
+  # Whether a Waive (actor) may drop what maker made: its own grant's,
+  # or a grant's whose own Waive is done.
+  def own_or_waived?(maker, actor)
+    !maker.nil? && (maker.grant_id == actor.grant_id || @done[maker.grant_id] == true)
+  end
+
+  # Whether an app that has been live may be removed whole: its removal
+  # was asked for, or the one grant whose deploy ever switched is waived
+  # (revoked), as the harness saw the switches, whatever the app records.
+  def removal_allowed?(app_id)
+    return true if @removal_asked[app_id]
+    grants = @live_grants[app_id]
+    grants.length == 1 && @world.store.grant(grants.first)&.fetch("revoked", nil) == true
   end
 
   def after(statement, login, found)

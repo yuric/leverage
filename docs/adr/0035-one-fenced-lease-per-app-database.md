@@ -90,34 +90,50 @@ the harness under Consequences.
    removes it, whatever becomes of the deploy that switched (a later
    switch, a withdrawal of its route, a Waive, a revoked grant). From
    the first switch on, visitors may have used the app and its database
-   may hold what they stored (HA-12). So on an app that has been live,
-   a Waive of any grant takes only what that grant's own deploy
+   may hold what they stored (HA-12). The app records two more facts
+   that are never removed either: the grant of its first switch
+   (`first_live_grant_id`), and that a second grant's deploy switched
+   later (`live_again`).
+
+   The removal of one grant's deploy is a Waive of a started deploy or
+   the owner's Remove app for a deploy whose receipt was never
+   accepted; the request does not tell them apart. It takes the whole
+   app only when the app is that removal's alone: no other grant is
+   the app's newest or made or owns something of it, a grant whose own
+   Waive is done apart, and the app has never been live, or has been
+   live only through this grant's deploy or one whose own Waive is
+   done. So the removal of a first deploy that went live, and failed
+   afterwards or had its receipt refused, releases the function, the
+   database, the name and the place, and an owner who removes it is
+   not left holding a place. The choice is made when the removal
+   begins and again in its last write, so two Waives begun together
+   still take the app with the last of them.
+
+   In every other case it takes only what that grant's own deploy
    published: its version, its files, its image when no other deploy
    uses it, and the route when its deploy is the one that answers (the
-   version before it is put back, or the route is withdrawn). It never
-   drops the database or the login and never takes the whole app,
-   whoever made them and whatever became of the other grants. The
-   function, the name, the place, the database and the login of such an
-   app go only with the removal of the app. The cost is accepted: a
-   login or database that a failed deploy made on an app that has been
-   live, and that no version uses, stays until the app is removed.
+   version before it is put back, or the route is withdrawn). On an
+   app that has been live it never drops the database or the login,
+   whoever made them; once a second grant's deploy has been live it
+   never takes the whole app either, whatever became of the other
+   grants. Those go only with the removal of the app. The cost is
+   accepted: a login or database that a failed deploy made on an app
+   that has been live, and that no version uses, stays until the app
+   is removed.
 
-   Only on an app that has never been live does a Waive remove more. It
-   drops the database and the login its own grant made, unless a newer
-   grant that is not waived asks for a database. And the last Waive
-   takes the whole app: when no other grant is the app's newest or made
-   or owns something of it, a grant whose own Waive is done apart. The
-   choice is made when the Waive begins and again in its removal's last
-   write, so two Waives begun together still take the app with the last
-   of them.
+   On an app that has never been live, a Waive also drops the database
+   and the login its own grant made, and those a grant whose Waive is
+   done made and that Waive had to keep, unless a newer grant that is
+   not waived asks for a database.
 
    The switch does not hold the lease, so the two directions are
    serialized by conditional writes on the app's record. A Waive that
    will drop a database or login first writes its mark
    (`waive_dropping`), under the lease and only while the app has
    never been live and its newest grant is the one read; the mark that
-   takes the whole app (`removing`) is written only while the app has
-   never been live and is otherwise as read. The switch's transaction
+   takes the whole app (`removing`) is written only while the three
+   records of having been live are as read, which every switch
+   changes, and the app is otherwise as read. The switch's transaction
    holds only while neither mark is there. Whichever commits first
    wins: the deploy fails with a reason to deploy again (`internal`,
    or `app_removed`), or the Waive keeps what it would have dropped and
@@ -132,7 +148,8 @@ the harness under Consequences.
    same invocation; it never invokes itself (it has no name to do so by
    and no right to). When it stops first, a second delivery of the
    Waive's removal or the hourly sweep finds the app `removing` and
-   finishes.
+   finishes. A removal whose last write marked the app is answered
+   `running` until the app is removed.
 6. A Waive settles the database, and records its removal done, under
    the lease, after it has revoked the grant and failed the deploy, in a
    write that checks the lease is still its own. A worker of the waived

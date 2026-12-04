@@ -676,15 +676,21 @@ Request:
 - With `grant_id` null, the whole app goes: route, function, database and
   login, images and files, in that order, and its place is released. The
   name is kept, retired.
-- With a `grant_id`, what goes depends on whether the app has been live
-  (any deploy of it ever switched;
-  [The app's database](#the-apps-database)). On an app that has been
-  live, only what the waived deploy published goes: the function, the
-  database and login, the name and the place stay until the app is
-  removed with `grant_id` null, also when the waived deploy was the
-  app's first and only one. On an app that has never been live, the
-  whole app goes, and its place is released, unless another grant has a
-  part in it, as follows. The app records which grant's
+- With a `grant_id` (a Waive, or Remove app for a deploy whose receipt
+  was never accepted; the request is the same), the whole app goes,
+  and its place is released, when the app is that deploy's alone: no
+  other grant has a part in it, as follows, and the app has never been
+  live, or has been live only through this grant's deploy or one whose
+  own Waive is done
+  ([The app's database](#the-apps-database)). So a first deploy that
+  went live and failed afterwards, or whose receipt the Mac refused,
+  goes with its app. Otherwise only what the deploy published goes;
+  once a second grant's deploy has been live, that is always so, and
+  the function, the database and login, the name and the place stay
+  until the app is removed with `grant_id` null. The response's
+  removal is `done` only once everything it takes is gone: one whose
+  last step marked the whole app for removal is `running`, with scope
+  `app`, until the app is `removed`. The app records which grant's
   deploy is making its function, before the first operation, and which
   grant owns it once it is made, with a mark that the ownership is
   confirmed. A grant recorded without that mark (the first release
@@ -718,12 +724,12 @@ Request:
   This holds also for a deploy that `succeeded` whose receipt the Mac
   refused: the version it replaced is kept until the next deploy's
   cleanup. The route and the app's live version go back in one write.
-  When it is what is live and there is no version before it, the route
-  is withdrawn and the app is `reserved`, with its function and
-  database, until the app is removed. On an app that has never been
-  live, the whole app's removal begins only while the app is still as
-  read: when a deploy went live meanwhile, the choice is made again and
-  only the waived deploy's own goes. When it is what is live and the
+  When it is what is live, there is no version before it and another
+  grant has a part in the app, the route is withdrawn and the app is
+  `reserved`, with its function and database. The whole app's removal
+  begins only while the app is still as read: when a deploy went live
+  meanwhile, the choice is made again and only the waived deploy's own
+  goes. When it is what is live and the
   version before it cannot be
   put back (a later cleanup deleted it, or the deploy's record does not
   name it), nothing goes and the answer is `200 done` with the app
@@ -829,6 +835,8 @@ making or drop left.
   either name is dropped by every holder first, and by the minute
   guard, which lists them on the cluster, takes the lease of up to five
   apps a pass without waiting and logs `database_leftovers_dropped`.
+  The guard ends long statements first and begins no such clean-up
+  later than 10 seconds into its run.
 - A holder writes, under the lease and before it sends `CREATE
   DATABASE`, until when the statement may land
   (`database_making_until`: the end of its deploy's hold of the worker
@@ -843,17 +851,19 @@ making or drop left.
   either there uses it and records nothing for it.
 - Every switch records on the app that it has been live
   (`live_before`), in the switch's own transaction, and nothing removes
-  it. On an app that has been live, a Waive of any grant takes only
-  what that grant's own deploy published (its version, its files, its
-  image when unused, and the route when its deploy answers). It never
-  drops the database or the login, whoever made them, and logs
-  `waived_database_kept` with reason `has_been_live` when its grant
-  made one; it never takes the whole app. The function, name, place,
-  database and login of such an app go only with the removal of the
-  app (HA-11, HA-12), so what a failed deploy made there and no
-  version uses stays until then.
+  it; the first also records its grant (`first_live_grant_id`) and a
+  later one that a second grant's deploy has been live (`live_again`).
+  On an app that has been live, a Waive never drops the database or
+  the login, whoever made them, and logs `waived_database_kept` with
+  reason `has_been_live` when its grant made one. They go with the
+  app: at its removal, or with the removal of the one deploy it has
+  ever been live through (Remove app, above). Once a second grant's
+  deploy has been live, no removal of one grant's deploy takes the
+  whole app (HA-11, HA-12), so what a failed deploy made there and no
+  version uses stays until the app is removed.
 - On an app that has never been live, a Waive drops the database and
-  the login its own grant made, the login once no database is left,
+  the login its own grant made, and those a grant whose Waive is done
+  made and that Waive kept, the login once no database is left,
   unless a newer grant that is not waived asks for a database (reason
   `in_use`). Before its first statement it writes `waive_dropping` on
   the app, only while the app has never been live and its newest grant
@@ -862,8 +872,8 @@ making or drop left.
   again"); a Waive whose mark is refused because a deploy switched
   first keeps everything (reason `in_use`). The mark goes with the
   removal's last write, or at the next deploy's `database` step.
-- The last Waive of an app that has never been live takes the whole
-  app: when no other grant is the app's newest or made or owns
+- The last Waive takes the whole app when the app is its alone (Remove
+  app, above): no other grant is the app's newest or made or owns
   something of it, a grant whose own Waive is done apart. The choice
   is made when the Waive begins (the response's scope `app`) and again
   in the removal's last write, which records the grant's removal

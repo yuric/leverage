@@ -505,7 +505,7 @@ module Hosting
                                      "live_site_prefix" => static ? target : nil, "live_digest" => digest,
                                      "live_deploy_id" => @deploy["deploy_id"], "deployed_at" => Time3339.format(@deps.now),
                                      "manifest" => @manifest
-                                   }, replaced: replaced(@app), live_deploy_id: @app["live_deploy_id"])
+                                   }.merge(Store.live_record(@app, @deploy["grant_id"])), replaced: replaced(@app), live_deploy_id: @app["live_deploy_id"])
           return
         rescue ConditionFailed
           read = @app["live_deploy_id"]

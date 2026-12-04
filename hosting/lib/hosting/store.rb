@@ -19,12 +19,39 @@ module Hosting
     # never removed, whatever happens to the deploy that switched (a
     # later switch, a withdrawal of its route, a Waive, a revoked grant).
     # From the first switch on, visitors may have used the app and its
-    # database may hold what they stored, so a Waive of any grant takes
-    # only that grant's own deploy's artifacts: never the database or the
-    # login, whoever made them, and never the whole app. Those go only
-    # with the removal of the app (ADR 0035, item 5). An app without it
-    # never served anyone.
+    # database may hold what they stored, so a Waive of any grant never
+    # drops the database or the login, whoever made them. They go only
+    # with the app: at its removal, or with the removal of the one
+    # deploy it has ever been live through (FIRST_LIVE_GRANT; ADR 0035,
+    # item 5). An app without it never served anyone.
     LIVE_BEFORE = "live_before".freeze
+
+    # Which grant's deploy the app has been live through, two records
+    # that are never removed either. The app's first switch writes its
+    # grant (FIRST_LIVE_GRANT); a later switch, which is another grant's
+    # (a grant has one deploy, and it switches once), writes LIVE_AGAIN.
+    # While only one grant's deploy has ever been live, the app and what
+    # it holds are that deploy's alone, so the removal of that grant's
+    # deploy may take the whole app (Remover#whole_app?); once a second
+    # has, no removal of one grant's deploy does.
+    FIRST_LIVE_GRANT = "first_live_grant_id".freeze
+    LIVE_AGAIN = "live_again".freeze
+
+    # What a switch of grant_id's deploy adds to the app, from the app
+    # as the deploy worker read it. Only the app's newest grant's deploy
+    # switches, and the worker read the app after its grant was issued,
+    # so no other switch came between that read and this one.
+    def self.live_record(app, grant_id)
+      return { LIVE_BEFORE => true, FIRST_LIVE_GRANT => grant_id } unless been_live?(app)
+      app[FIRST_LIVE_GRANT] == grant_id ? { LIVE_BEFORE => true } : { LIVE_BEFORE => true, LIVE_AGAIN => true }
+    end
+
+    # The one grant whose deploy the app has been live through, nil when
+    # it never was, when a second grant's has been too, or when the first
+    # was not recorded.
+    def self.only_live_grant(app)
+      app[LIVE_AGAIN] == true ? nil : app[FIRST_LIVE_GRANT]
+    end
 
     # Whether the app has been live. An app that is live always carries
     # the record; its state is read too, so that no reader takes a live
@@ -886,16 +913,19 @@ module Hosting
       @kv.write_all([{ update: :records, key: grant_key(grant_id), set: { "removal" => "done" }, condition: { exists: true } }, app_write])
     end
 
-    # The condition of the mark that takes the whole of an app for a
-    # Waive, from the app as the choice read it: only while the app has
-    # still never been live, its state and newest grant are those, and so
-    # are the grants that own, claim or made its function, login and
-    # database. A deploy that went live, a grant issued or a login another
-    # grant's deploy began making after the read keeps the app.
+    # The condition of the mark that takes the whole of an app for the
+    # removal of one grant's deploy, from the app as the choice read it:
+    # only while what the app records of having been live (LIVE_BEFORE,
+    # FIRST_LIVE_GRANT, LIVE_AGAIN) is as read, so no switch came since,
+    # its state and newest grant are those, and so are the grants that
+    # own, claim or made its function, login and database. A deploy that
+    # went live, a grant issued or a login another grant's deploy began
+    # making after the read keeps the app.
     def removal_mark(as_read)
       equals = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"],
-                 "latest_grant_id" => as_read["latest_grant_id"], LIVE_BEFORE => nil }
-      (RESOURCE_GRANTS.values + RESOURCE_CONFIRMED.values + RESOURCE_ATTEMPTS.values + MAKERS.values).each do |attribute|
+                 "latest_grant_id" => as_read["latest_grant_id"] }
+      ([LIVE_BEFORE, FIRST_LIVE_GRANT, LIVE_AGAIN] + RESOURCE_GRANTS.values + RESOURCE_CONFIRMED.values +
+       RESOURCE_ATTEMPTS.values + MAKERS.values).each do |attribute|
         equals[attribute] = as_read[attribute]
       end
       { equals: equals, not_in: { "state" => %w[removed removing] } }
