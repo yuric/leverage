@@ -155,8 +155,10 @@ module Leverage
       event
     end
 
-    def withdraw_open(ctx, task)
+    def withdraw_open(ctx, task, replacement_id: nil)
       eligible(for_task(task), "action.withdrawn").each do |action|
+        next if action.state == "started" && action.id != replacement_id
+
         move(ctx, action, "action.withdrawn", task: task,
           fields: { approved_by_kind: nil, approved_by_id: nil, approval_job_id: nil })
         withdraw_checks(ctx, action, task)

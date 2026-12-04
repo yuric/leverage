@@ -104,7 +104,7 @@ class QuestionsAndApprovalsContractTest < Minitest::Test
     rework = rows("return_for_rework").find { |row| row["guard"].include?("builder_holds_task") }
     assert_equal "fresh", rework&.fetch("builder_lease")
     assert_equal "working", rework["to"]
-    assert_includes rework["guard"], "no_action_started"
+    assert_includes rework["guard"], "rework_allowed"
     waive = rows("waive_action").find { |row| row["guard"].include?("builder_holds_task") }
     assert_equal %w[not_held_owner_approval not_last_open_action approvals_complete builder_holds_task], waive&.fetch("guard")
     assert_nil waive["builder_lease"]

@@ -73,6 +73,31 @@ struct HostedAppsNeedsYouTests {
         #expect(row.buttons.map(\.label) == ["Try again", "Waive"])
     }
 
+    @Test("A missing approved image offers same-task rework through the numbered solution")
+    func missingApprovedImage() async throws {
+        let page = LiveAppFixtures.missingApprovedImage()
+        let item = page.inboxItems[0]
+        let (model, owner) = await loaded([item])
+        owner.script {
+            $0.task = { _ in page }
+            $0.submitSolution = { _, key in TaskScreenFixtures.plain(.returnForRework, key: key) }
+        }
+        let row = try #require(model.rows.first)
+        #expect(row.body.contains("approved build is missing or damaged"))
+        #expect(!row.body.contains("Try again"))
+        #expect(row.buttons.map(\.action) == [.returnForRework])
+        #expect(row.solutions.map(\.choice) == [.returnForRework, .other])
+        await model.pick(number: 1, on: row)
+        #expect(model.solutionCriteria.map(\.id) == [LiveAppFixtures.criterionID])
+        model.selectedSolutionCriteria = [LiveAppFixtures.criterionID]
+        await model.confirmSolution()
+        let call = try #require(owner.calls.last { $0.operation == .returnForRework })
+        #expect(call.path == ["id": LiveAppFixtures.taskID.contractString])
+        #expect(call.body?["criterion_ids"] == .array([.string(LiveAppFixtures.criterionID.contractString)]))
+        #expect(call.body?["binding"]?["item_id"] == .string(item.id.contractString))
+        #expect(call.body?["binding"]?["revision"] == .number(1))
+    }
+
     @Test("the server's timer names no helper running: what to open, and that Leverage stopped")
     func noHelperRunning() async throws {
         let build = NeedsYouWords.body(for: item(.buildUnavailable, cause: "no_helper_running"), names: NeedsYouNames())

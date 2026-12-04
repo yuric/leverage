@@ -1962,7 +1962,7 @@ final adversarial review of the pull request (its items 3 to 6).
   accepted (`app_unrecorded`) queues `remove_app` with scope `deploy` and
   the deploy's grant. Cancel of a task whose deploy started queues the
   same teardown, as Waive does. Return for rework is refused once a deploy
-  has started (`action_started`), so it never ends a started deploy. A
+  has started, except for the approved-image recovery in FR-180. A
   receipt for an action that is not an open deploy (`deploy_not_open`:
   waived, revoked, done, or another kind) is refused `invalid_state` and
   opens no hold.

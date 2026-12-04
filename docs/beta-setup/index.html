@@ -87,6 +87,11 @@ the task intact. On the same Mac, build a live app with Docker Desktop,
 Docker CLI and Docker Engine absent. Verify that pushing before approval is refused, the registry
 manifest digest matches the digest the owner approved, and a different
 digest is refused on the disposable rehearsal target. Include this result in the runtime decision.</p>
+<p>If the Mac loses the approved image, Leverage keeps any live version
+serving. The owner can return the same task for rework, including after
+deployment has started. The replacement files go through a new snapshot,
+review and build. The owner approves the new image digest before the
+helper requests a push grant. Earlier approvals cannot authorize it.</p>
 </section>
 <section class="task" aria-labelledby="create-the-leverage-account-inside-the-public-mac-app"><h2 id="create-the-leverage-account-inside-the-public-mac-app"><input type="checkbox" disabled data-item="2" aria-label="2. Create the Leverage account inside the public Mac app" checked>2. Create the Leverage account inside the public Mac app</h2><p class="status">The owner approved testing signed beta.6 on the development Mac (Apple M3 Ultra, macOS 26.5.1 build 25F80) in place of CAIO. Rehearsals used disposable workspaces and isolated account data. The Mac already had system tools. A fresh native registration received verification mail within four seconds. Sign-in before confirmation was refused. A script submitted the emailed hosted form. The same account then opened the board and kept a saved task through Quit and reopen. All 19 events passed replay and audit. Sign-out and local cleanup passed. The hosted test account was retained. Reviewed tests also cover resend and offline launch. The existing owner also signed in from the welcome screen during the separate item 7 rehearsal (#167).</p>
 <p><strong>Problem.</strong> Create an account opens a website. The account service already

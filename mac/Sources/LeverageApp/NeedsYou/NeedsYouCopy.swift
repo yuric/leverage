@@ -33,7 +33,7 @@ enum NeedsYouCopy: OwnerFacingCopy {
     // Hosted apps: the three items and the approval of Deploy a live app (FR-173 to FR-180).
     case snapshotFailedHeading, buildUnavailableHeading, deployFailedHeading
     case hostedCannotGoOn, snapshotFailedBody, buildUnavailableBody, buildUnavailableNoHelperBody, buildUnavailableSettingBody
-    case deployFailedBody
+    case deployFailedBody, approvedImageReworkBody
     // Live app change failed: a Share or Remove app the helper could not make (FR-187).
     case appChangeFailedHeading, appChangeFailedShareOn, appChangeFailedShareOff, appChangeFailedRemove
     case appChangeFailedThen, appChangeFailedThenTryAgain
@@ -189,6 +189,8 @@ enum NeedsYouCopy: OwnerFacingCopy {
         case .buildUnavailableBody: "It is built as soon as Docker is open."
         case .buildUnavailableNoHelperBody: "It is built as soon as Leverage is open."
         case .buildUnavailableSettingBody: "It is built as soon as that setting is on."
+        case .approvedImageReworkBody:
+            "Send this task back for rework to build it again. The new build needs your approval."
         case .deployFailedBody:
             "Try again puts the same approved build online. Waive takes down only what this deploy made."
         case .appChangeFailedHeading: "Couldn't change the live app"

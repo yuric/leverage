@@ -221,6 +221,10 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+The owner approved fresh review and approval on the same task after the
+Mac loses an approved deploy image. The workspace and Mac recovery flow is
+on `codex/live-app-image-recovery` (FR-180).
+
 - Subscription management covers customer renewal, per-user billing activity,
   revocation and the admin Settings cards. See the
   [subscription changes](admin/subscription-changes.md). Live billing deployment

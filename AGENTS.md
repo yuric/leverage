@@ -182,6 +182,9 @@ and project, from one owner read,
 `GET /v1/owner/analytics`; each count opens the tasks behind it
 ([docs/analytics/PRD.md](docs/analytics/PRD.md)).
 
+If the approved live-app image is lost, its recovery item can return the
+same task for fresh review and approval (FR-180).
+
 The task page opens to Comments beside Activity. The owner and agents
 can add task comments, and the owner can answer questions in the thread.
 

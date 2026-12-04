@@ -125,7 +125,8 @@ task write on reopen. Hosted sign-in stays in memory for each launch.
 
 Prototype a durable workspace data disk and external backups. Keep pending
 OCI layouts and their digests in private, atomically written host storage.
-Require a fresh approval if the retained artifact is lost.
+If the retained artifact is lost, the owner can start a fresh review and
+approval in the same task, even after deployment started (FR-180).
 
 The [developer staging command](../DEPLOY.md#staging-a-runtime-change-in-a-developer-rehearsal) requires an unused destination
 and matching applied migrations, then publishes by rename after replay.

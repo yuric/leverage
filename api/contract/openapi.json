@@ -30340,6 +30340,7 @@
               "null"
             ],
             "enum": [
+              "approved_image_unavailable",
               "build_failed",
               "copy_failed",
               "docker_not_installed",
@@ -30631,6 +30632,7 @@
           "cause": {
             "type": "string",
             "enum": [
+              "approved_image_unavailable",
               "push_failed",
               "health_check_failed",
               "hosting_unreachable",

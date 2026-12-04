@@ -18,6 +18,7 @@ module Leverage
     DEPLOY_APP = "deploy_app".freeze
     SET_SHARE = "set_share".freeze
     REMOVE_APP = "remove_app".freeze
+    IMAGE_UNAVAILABLE = "approved_image_unavailable".freeze
     # The requests the helper answers through its own hosted calls.
     WORK_KINDS = [ SNAPSHOT, BUILD, DEPLOY_APP ].freeze
     # The owner's changes to an app, answered through report_request_result.
@@ -309,6 +310,12 @@ module Leverage
     # The grants the action's earlier starts recorded, before its last.
     def earlier_grants(action) = starts(action).to_a[0...-1].map { |event| event.payload["grant_id"] }.compact
 
+    def replacing_image?(hold)
+      return false unless hold
+
+      InboxItem.where(hold_id: hold.id, kind: "deploy_failed", state: "open").where("facts->>'cause' = ?", IMAGE_UNAVAILABLE).exists?
+    end
+
     # FR-178: the receipt check, as the receipt_check guard: receipt_valid,
     # receipt_stale, receipt_invalid, or deploy_not_open for a receipt that
     # names an action that is not a Deploy a live app, or one waived,
@@ -317,6 +324,7 @@ module Leverage
       return "deploy_not_open" unless open_for_receipt?(action)
 
       receipt = receipt.to_h.transform_keys(&:to_s)
+      return "receipt_stale" if starts(action).where.not(round: task.round).where("payload->>'grant_id' = ?", receipt["grant_id"]).exists?
       return "receipt_stale" if earlier_grants(action).include?(receipt["grant_id"]) && receipt["grant_id"] != action.grant_id
 
       receipt_valid?(action, task, receipt) ? "receipt_valid" : "receipt_invalid"

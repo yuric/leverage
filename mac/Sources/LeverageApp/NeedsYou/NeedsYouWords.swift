@@ -425,6 +425,8 @@ enum NeedsYouWords {
                 return NeedsYouButton(action: .startAgent, label: AgentsCopy.start.text)
             case .openAgents where kind == .agentRestartFailed || kind == .noImageTool:
                 return button(.openAgents, .openAgents)
+            case .returnForRework where kind == .deployFailed && item.revision != nil:
+                return button(.returnForRework, .returnForRework)
             // On a failed teardown, Try again asks for it again (FR-180, FR-187).
             case .tryAgain where isHosted(kind) || kind == .appChangeFailed:
                 return button(.tryAgain, .tryAgain)
@@ -601,12 +603,12 @@ enum NeedsYouWords {
         }
     }
 
-    /// The three items of Hosted apps, which Try again and Waive answer.
+    /// The three items that hold a hosted deploy.
     static func isHosted(_ kind: NeedsYouItem) -> Bool {
         [.snapshotFailed, .buildUnavailable, .deployFailed].contains(kind)
     }
 
-    /// What stops the task and what Try again and Waive do, from the cause
+    /// What stops the task and what the owner can do, from the cause
     /// the item's facts name, in the Live app card's words (FR-181).
     private static func hostedBody(for item: InboxItem, task: String) -> String {
         let cause = item.facts["cause"]?.stringValue
@@ -629,7 +631,7 @@ enum NeedsYouWords {
         default:
             let failure = cause.flatMap(DeployFailureCause.init(rawValue:))
             reason = LiveAppWords.failure(step: LiveAppCard.step(for: failure), cause: failure)
-            then = .deployFailedBody
+            then = failure == .approvedImageUnavailable ? .approvedImageReworkBody : .deployFailedBody
         }
         return [NeedsYouCopy.hostedCannotGoOn.filled(["task": task]), reason, then.text].joined(separator: " ")
     }

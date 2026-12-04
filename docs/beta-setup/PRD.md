@@ -57,6 +57,12 @@ Docker CLI and Docker Engine absent. Verify that pushing before approval is refu
 manifest digest matches the digest the owner approved, and a different
 digest is refused on the disposable rehearsal target. Include this result in the runtime decision.
 
+If the Mac loses the approved image, Leverage keeps any live version
+serving. The owner can return the same task for rework, including after
+deployment has started. The replacement files go through a new snapshot,
+review and build. The owner approves the new image digest before the
+helper requests a push grant. Earlier approvals cannot authorize it.
+
 ## 2. Create the Leverage account inside the public Mac app
 
 **Problem.** Create an account opens a website. The account service already

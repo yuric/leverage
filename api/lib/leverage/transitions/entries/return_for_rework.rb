@@ -1,7 +1,8 @@
 module Leverage
   module Transitions
     module Entries
-      # Reopens work before anything has gone out. The rework's events
+      # Reopens work before an outward action starts or to recover a lost
+      # approved deploy image (FR-180). The rework's events
       # carry the old round, then the task advances one round (DB-15).
       class ReturnForRework < Entry
         # The holds the rework answers: those of the actions it returns, and
@@ -14,17 +15,23 @@ module Leverage
             raise(NotFound, "No such task")
           @criteria = criteria_to_reopen(ctx.request.params["criterion_ids"])
           @builder = Seat.find_by(id: @task.builder_seat_id, workspace_id: ctx.workspace.id)
-          if @task.state == "finishing" && !Actions.any_started?(@task)
+          hold = HostedApps.open_hold(@task, "deploy_failed")
+          @replacement_id = hold.action_id if HostedApps.replacing_image?(hold)
+          if @task.state == "finishing" && (@replacement_id || !Actions.any_started?(@task))
             Timers.apply_held_by(ctx, @builder)
             @task.reload
           end
         end
 
         def refusals(ctx)
-          guards = if Actions.any_started?(@task)
-            [ "action_started" ]
+          if @replacement_id && Holds.open_holds(@task).any? { |hold| hold.reason == "action_unconfirmed" }
+            return [ Refusal.new(code: "invalid_state", reason: "Resolve the unconfirmed outward action in Needs you, then return this task for rework.") ]
+          end
+
+          guards = if @replacement_id || !Actions.any_started?(@task)
+            [ "rework_allowed", builder_availability(ctx.at) ]
           else
-            [ "no_action_started", builder_availability(ctx.at) ]
+            [ "rework_blocked" ]
           end
           [ state_refusal(@task.state, guards) ].compact
         end
@@ -44,7 +51,7 @@ module Leverage
           returned = ctx.emit("task.returned_for_rework", task: @task,
             payload: { lease_seat_id: seat_id, wait_cause: (wait_cause unless Holds.held?(@task)) })
           reopen_criteria(ctx)
-          Actions.withdraw_open(ctx, @task)
+          Actions.withdraw_open(ctx, @task, replacement_id: @replacement_id)
           close_action_holds(ctx, holds, wait_cause)
           Holds.close_seat_bound(ctx, @task, cause: returned, wait_cause: wait_cause) if releases_builder
           place_lease(ctx, returned) if fresh
@@ -92,7 +99,7 @@ module Leverage
           open = Holds.open_holds(@task)
           answered = (open & holds)
           answered.each do |hold|
-            choice = "return_for_rework" if hold.reason == "action_stopped"
+            choice = "return_for_rework" if hold.reason == "action_stopped" || (@replacement_id && hold.reason == "deploy_failed")
             cause = wait_cause if open == answered && hold == answered.last
             Holds.close(ctx, hold: hold, task: @task, choice: choice, wait_cause: cause)
           end

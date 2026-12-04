@@ -231,6 +231,7 @@ module Leverage
         agent = @agents[@tasks[item.about_id]&.builder_seat_id]
         return agent && agent.enabled && !agent.removed_at && Roles.roles_acting_as("builder").include?(agent.role)
       end
+      return item.facts["cause"] == HostedApps::IMAGE_UNAVAILABLE if choice == "return_for_rework" && item.kind == "deploy_failed"
       return !item.facts["any_action_started"] && !@action_started[item.about_id] if choice == "return_for_rework"
 
       true

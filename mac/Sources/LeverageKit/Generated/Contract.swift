@@ -612,6 +612,7 @@ public enum DelegateClearingReason: String, Codable, CaseIterable, Sendable {
 
 /// registry.json `lists.deploy_failure_causes`.
 public enum DeployFailureCause: String, Codable, CaseIterable, Sendable {
+    case approvedImageUnavailable = "approved_image_unavailable"
     case pushFailed = "push_failed"
     case healthCheckFailed = "health_check_failed"
     case hostingUnreachable = "hosting_unreachable"
