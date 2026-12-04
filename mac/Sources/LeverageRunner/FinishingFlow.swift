@@ -68,6 +68,9 @@ struct FinishingFlow: Sendable {
             case .done:
                 context.state.toolAnswered()
                 try Task.checkCancellation()
+                // The last action done ends the task: what the run recorded
+                // goes first, while the seat still holds it.
+                await context.transcript(for: taskID).flush()
                 return try await context.builderStep(context.command("report_action_done", {
                     try await api.reportActionDone(taskID: taskID, actionID: action.id, key: $0)
                 }), taskID: taskID)

@@ -105,6 +105,10 @@ struct BuilderFlow: Sendable {
         // interruption's note included, while the seat's token still works
         // (FR-200): `main` prints the report only after the flow returns.
         await transcript.finish(end)
+        // The server ended the run when the seat gave the task up or lost
+        // it: the next flow on the task records a new run from position 0.
+        let handedOver = await transcript.isHandedOver
+        if end == .ended || handedOver { context.transcripts.forget(taskID) }
         if end != .paused { context.state.hold(.nothing) }
         if case .accountStopped(let report) = end { context.state.accountStopped(report) }
         context.state.flowEnded(end, of: .task(taskID))
@@ -229,10 +233,12 @@ struct BuilderFlow: Sendable {
         while true {
             let body = submission
             let last = LastAnswer()
-            let sent = try await context.command("submit_task") { key in
-                let outcome = try await api.submitTask(taskID: taskID, body, key: key)
-                last.record(key: key, refusal: outcome.refusal)
-                return outcome
+            let sent = try await context.handingOver(taskID) {
+                try await context.command("submit_task") { key in
+                    let outcome = try await api.submitTask(taskID: taskID, body, key: key)
+                    last.record(key: key, refusal: outcome.refusal)
+                    return outcome
+                }
             }
             guard case .refused(.blockedByRule) = sent, let key = last.key else {
                 if let step = try await context.builderStep(sent, taskID: taskID) { return step }
@@ -464,8 +470,10 @@ extension FlowContext {
     }
 
     func releaseBuilderTask(_ taskID: UUID) async throws -> FlowEnd {
-        _ = try await command("release_task") {
-            try await api.releaseTask(taskID: taskID, reason: .unableToContinue, key: $0)
+        _ = try await handingOver(taskID) {
+            try await command("release_task") {
+                try await api.releaseTask(taskID: taskID, reason: .unableToContinue, key: $0)
+            }
         }
         return .released
     }

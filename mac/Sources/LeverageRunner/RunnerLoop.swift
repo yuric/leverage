@@ -353,8 +353,10 @@ final class RunnerLoop: @unchecked Sendable {
             case .nothing:
                 return
             case .task(let id):
-                _ = try await context.command("release_task") {
-                    try await api.releaseTask(taskID: id, reason: .stopping, key: $0)
+                _ = try await context.handingOver(id) {
+                    try await context.command("release_task") {
+                        try await api.releaseTask(taskID: id, reason: .stopping, key: $0)
+                    }
                 }
             case .review(let id):
                 _ = try await context.command("release_review") { try await api.releaseReview(reviewID: id, key: $0) }

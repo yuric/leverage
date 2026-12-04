@@ -154,6 +154,54 @@ class RunTranscriptsTest < ActionDispatch::IntegrationTest
     assert_equal listed.pluck("id"), task_page(task).fetch("runs").pluck("id")
   end
 
+  test "the same seat releasing and claiming the task again with no run between starts a new run that keeps both transcripts" do
+    login = add_account("Main login", "claude")
+    seat, token = connect_builder(login)
+    task = claim_task(token, login, "Claimed back")
+    first = record(token, task, entries(%w[prompt agent]))
+    complete("release_task", token: token, ids: id_path(task), body: { "reason" => "unable_to_continue" })
+    assert_equal task, complete("claim_next_task", token: token).dig("task", "id")
+    second = record(token, task, entries(%w[prompt agent]).map { |entry| entry.merge("text" => "Second try #{entry.fetch("position")}.") })
+
+    refute_equal first.fetch("id"), second.fetch("id")
+    listed = runs(token, task)
+    assert_equal [ [ 1, seat, "complete" ], [ 2, seat, "recording" ] ],
+      listed.map { |run| run.values_at("position", "seat_id", "transcript_state") }
+    assert listed.first.fetch("ended_at"), "the released run ended"
+    assert_equal [ "Made-up prompt text 0.", "Made-up agent text 1." ],
+      transcript(token, task, first.fetch("id")).fetch("entries").pluck("text")
+    assert_equal [ "Second try 0.", "Second try 1." ], transcript(token, task, second.fetch("id")).fetch("entries").pluck("text")
+    assert_equal [ 1 ], briefing(token, task).fetch("previous_runs").pluck("position")
+  end
+
+  test "a submit ends the run with its transcript complete, and a cancel mid-run ends it truncated" do
+    login = add_account("Main login", "claude")
+    _seat, token = connect_builder(login)
+    task = claim_task(token, login, "Submitted")
+    record(token, task, entries(%w[prompt agent]))
+    complete("acknowledge_task_briefing", token: token, ids: id_path(task),
+      body: { "briefing_hash" => briefing(token, task).fetch("hash") })
+    criterion = Criterion.where(task_id: task, kind: "build").sole
+    ids = { "id" => task, "cid" => criterion.id }
+    complete("start_criterion", token: token, ids: ids)
+    complete("pass_criterion", token: token, ids: ids,
+      body: { "evidence" => { "kind" => "link", "value" => "https://example.test/work/build" } })
+    complete("submit_task", token: token, ids: id_path(task),
+      body: { "handoff_note" => "Done; see the evidence.", "work_reference" => "~/work/made-up" })
+
+    run = task_page(task).fetch("runs").sole
+    assert_equal "complete", run.fetch("transcript_state")
+    assert run.fetch("ended_at"), "the submitted run ended"
+    assert_equal 2, run.fetch("entry_count")
+
+    cancelled = claim_task(token, login, "Cancelled mid-run")
+    record(token, cancelled, entries(%w[prompt]))
+    complete("cancel_task", ids: id_path(cancelled))
+    run = task_page(cancelled).fetch("runs").sole
+    assert_equal "truncated", run.fetch("transcript_state"), "what the runner had not sent is lost"
+    assert run.fetch("ended_at")
+  end
+
   test "at a schema with no run tables yet a claim and a start still work and record no run" do
     # The restore drill runs today's code on the schema before the newest
     # migration (DEPLOY.md, Restore drill): runs are an addition nothing else

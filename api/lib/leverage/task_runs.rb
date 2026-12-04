@@ -26,14 +26,17 @@ module Leverage
 
     module_function
 
-    # Called by Transitions::Context#emit for every event. A claim
-    # (task.claimed) or a fresh lease (an event naming lease_seat_id) makes
-    # sure the seat has a run on the task; a limit or a sign-out met by a
-    # builder's run on a task ends that run.
+    # Called by Transitions::Context#emit for every event. A run whose seat
+    # no longer holds the task ends (lost); a claim (task.claimed) or a
+    # fresh lease (an event naming lease_seat_id) makes sure the seat has a
+    # run on the task; a limit or a sign-out met by a builder's run on a
+    # task ends that run.
     def on_event(ctx, event)
       return unless recording?
       return interrupted(ctx, event) if INTERRUPTIONS.key?(event.type)
       return unless event.task_id
+
+      lost(ctx, event)
 
       payload = event.payload || {}
       claim = event.type == Leases::BUILDER_GRANT
@@ -47,7 +50,7 @@ module Leverage
       recorded = claim ? value(payload, "credential_id") : task.credential_id
       credential_id = seat.credential_id && (recorded || SeatRuns.run_credential_id(seat))
       ensure_run(ctx, task: task, seat: seat, credential_id: credential_id, key: key_for(seat, event.id),
-        grant_id: event.id)
+        grant_id: event.id, claim: claim)
     end
 
     # SeatRuns.issue_token: a start that continues a task the seat holds
@@ -68,10 +71,12 @@ module Leverage
     # The seat's run on the task under key, made if there is none:
     #
     # - the seat's latest run under that key is the answer (a retried
-    #   claim, lease or start), unless a lease is granted (grant_id) after
-    #   a later run of the task: the same run of the seat claiming the task
-    #   again after another run starts a new run, keyed
-    #   "<key>/lease:<grant_id>";
+    #   start, or a fresh lease the run goes on under), unless the seat
+    #   claims the task again (claim), or a lease is granted (grant_id)
+    #   after that run ended or after a later run of the task: then a new
+    #   run starts, keyed "<key>/lease:<grant_id>". A retried claim command
+    #   answers its stored result and grants nothing again, so every claim
+    #   here is a new one, and its runner records from position 0;
     # - else the task's latest run, when it is the seat's, on the same
     #   credential, with no entry, no provider thread id and no
     #   interruption, takes the new key (FR-199: a duplicate start);
@@ -79,10 +84,11 @@ module Leverage
     #   starts, numbered after the task's last.
     #
     # Returns the TaskRun.
-    def ensure_run(ctx, task:, seat:, credential_id:, key:, grant_id: nil)
+    def ensure_run(ctx, task:, seat:, credential_id:, key:, grant_id: nil, claim: false)
       runs = TaskRun.where(workspace_id: task.workspace_id, task_id: task.id)
       found = under_key(runs, seat, key)
-      return found if found && !(grant_id && runs.where("position > ?", found.position).exists?)
+      again = found && grant_id && (claim || found.ended_at || runs.where("position > ?", found.position).exists?)
+      return found if found && !again
 
       key = "#{key}/lease:#{grant_id}" if found
 
@@ -256,6 +262,30 @@ module Leverage
         run.provider_thread_id.nil? && !TaskRunEntry.where(task_run_id: run.id).exists?
     end
 
+    # Every run of the event's task still open whose seat no longer holds
+    # the task ends now. When the seat gave the task up itself (it
+    # submitted, released or finished it: the event's actor), its runner
+    # sent what it recorded first, so a transcript still recording with
+    # entries is complete; when it lost the task otherwise (an expired
+    # lease, a cancel, an edited contract), what the runner had not yet
+    # sent is lost, and it is truncated (FR-203). A run with no entry
+    # stays recording, which reads as unavailable, not_recorded.
+    def lost(ctx, event)
+      task = Task.find_by(id: event.task_id, workspace_id: event.workspace_id)
+      return unless task
+
+      open = TaskRun.where(workspace_id: task.workspace_id, task_id: task.id, ended_at: nil)
+      open = open.where.not(seat_id: task.holder_seat_id) if task.holder_seat_id
+      open.find_each do |run|
+        changes = { ended_at: ctx.at, updated_at: ctx.at }
+        if run.transcript_state == "recording" && TaskRunEntry.where(task_run_id: run.id).exists?
+          own = event.actor_kind == "seat" && event.actor_id == run.seat_id
+          changes[:transcript_state] = own ? "complete" : "truncated"
+        end
+        run.update!(changes)
+      end
+    end
+
     # A limit or a sign-out met by a seat's run on a task, and by no
     # review, job or mention: the seat's latest run on the task ends with
     # it, unless that run already ended for one.
@@ -287,6 +317,6 @@ module Leverage
 
     def time(value) = value&.utc&.iso8601(6)
 
-    private_class_method :key_for, :under_key, :retried_start?, :interrupted, :entry_row, :entry_shape, :value, :time
+    private_class_method :key_for, :under_key, :retried_start?, :lost, :interrupted, :entry_row, :entry_shape, :value, :time
   end
 end

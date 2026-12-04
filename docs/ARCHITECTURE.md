@@ -615,6 +615,9 @@ units that do not run on the owner's Mac.
   `record_transcript` before the tool starts, then what the harness's
   translation reads from its output, redacted of the seat token and a
   token run's key, and an interruption's note before the `RunEndReport`.
+  What it recorded is sent before a submit or a release, while the seat
+  still holds the task; the server then ends the run, and the runner's
+  next flow on the task records from position 0.
   [ADR 0036](adr/0036-run-transcripts-kept-by-leverage.md)
   `LeverageRunner eval` runs the two eval suites through the production
   `CheckJob` or `ApprovalJob` without serving the HTTP API.

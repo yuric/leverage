@@ -80,6 +80,9 @@ actor TranscriptRecorder {
     /// been told.
     private var lostUnreported = false
     private var currentRunID: UUID?
+    /// The seat gave the task up (`handedOver`): the server ended the run
+    /// and no more is sent for it.
+    private(set) var isHandedOver = false
 
     private var previousRuns: [TaskRun] = []
     private var readTranscripts: [UUID: TaskRunTranscript?] = [:]
@@ -307,16 +310,27 @@ actor TranscriptRecorder {
         readTranscripts = [:]
     }
 
+    /// Marks the run as given up: a submit or a release this runner sent
+    /// after flushing what it recorded completed. The server ends a run
+    /// when its seat stops holding the task, complete when the seat gave
+    /// the task up itself, so nothing more is sent for this run (FR-203).
+    func handedOver() { isHandedOver = true }
+
     /// Ends a flow as `end` ended it: an interruption is named in a note,
     /// what is recorded is sent, `complete` unless the work may go on in
-    /// this runner (a hold), and the earlier transcripts are removed.
+    /// this runner (a hold), and the earlier transcripts are removed. Once
+    /// the seat gave the task up, or holds nothing (`ended`), nothing is
+    /// sent: the seat may no longer record, and the server has ended the
+    /// run.
     func finish(_ end: FlowEnd) async {
         switch end {
         case .accountStopped(let report):
             recordInterruption(report)
             await flush(state: .complete)
-        case .finished, .released, .ended:
-            await flush(state: .complete)
+        case .finished, .released:
+            if !isHandedOver { await flush(state: .complete) }
+        case .ended:
+            break
         case .paused:
             await flush()
         }
@@ -436,6 +450,12 @@ final class TranscriptBook: @unchecked Sendable {
             return recorder
         }
     }
+
+    /// Drops the task's recorder: its run ended, and a later flow on the
+    /// task records a new run's transcript from position 0.
+    func forget(_ taskID: UUID) {
+        lock.withLock { _ = recorders.removeValue(forKey: taskID) }
+    }
 }
 
 extension FlowContext {
@@ -447,6 +467,20 @@ extension FlowContext {
                 taskID: taskID, api: api, redaction: redaction, sendLimit: timing.transcriptSendLimit,
                 temporaryRoot: transcriptRoot)
         }
+    }
+
+    /// Sends what the run on `taskID` recorded, then `command`, which may
+    /// end the seat's hold on the task (a submit or a release): the seat
+    /// may record only while it holds the task (FR-200). When the command
+    /// completes the run is marked handed over.
+    func handingOver<Result>(
+        _ taskID: UUID, _ command: () async throws -> Sent<Result>
+    ) async throws -> Sent<Result> {
+        let transcript = transcript(for: taskID)
+        await transcript.flush()
+        let sent = try await command()
+        if case .completed = sent { await transcript.handedOver() }
+        return sent
     }
 }
 

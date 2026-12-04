@@ -49,7 +49,7 @@ struct TranscriptFlowTests {
 
     static let evidence = "Done.\nLEVERAGE-EVIDENCE: proof.txt in the work folder"
 
-    @Test("each prompt is sent before its tool runs; positions continue across criteria; the end says complete")
+    @Test("each prompt is sent before its tool runs; positions continue across criteria; all is sent before the submit")
     func promptBeforeTool() async throws {
         let harness = try Harness()
         let api = harness.api
@@ -74,10 +74,56 @@ struct TranscriptFlowTests {
         #expect(entries[1].text == Self.evidence)
         #expect(entries[2].text.contains("criterion 2"))
         let batches = try harness.transcriptBatches()
-        #expect(batches.last?.request.state == .complete)
-        #expect(batches.dropLast().allSatisfy { $0.request.state == nil })
+        // The submit ends the seat's hold, and the server ends the run
+        // complete: nothing is sent after it, where it would be refused.
+        #expect(batches.allSatisfy { $0.request.state == nil })
+        let operations = api.calls.map(\.operation)
+        let submitted = try #require(operations.firstIndex(of: .submitTask))
+        #expect(operations.lastIndex(of: .recordTranscript).map { $0 < submitted } == true)
         #expect(Set(batches.map(\.key)).count == batches.count, "each batch has a key of its own")
         #expect(driver.runs.allSatisfy { $0.readableFolders.isEmpty && !$0.prompt.contains("Previous runs") })
+    }
+
+    @Test("a release sends what was recorded first and nothing after it")
+    func releaseHandsOver() async throws {
+        let harness = try Harness()
+        let api = harness.api
+        let driver = ScriptedDriver { _, _ in .fail(.exited(1)) }
+        let loop = builder(harness, driver: driver)
+
+        #expect(await runToEnd(loop) == 0)
+        let operations = api.calls.map(\.operation)
+        let released = try #require(operations.firstIndex(of: .releaseTask))
+        #expect(operations.lastIndex(of: .recordTranscript).map { $0 < released } == true)
+        #expect(try harness.transcriptBatches().allSatisfy { $0.request.state == nil })
+        #expect(try harness.transcriptEntries().first?.position == 0)
+    }
+
+    @Test("a forgotten task's recorder is replaced: the next run on the task numbers from 0")
+    func forgottenRecorder() async throws {
+        let book = TranscriptBook()
+        let api = FakeAgentAPI()
+        let make = { TranscriptRecorder(taskID: self.taskID, api: api) }
+        let first = book.recorder(for: taskID, fresh: false, make: make)
+        await first.handedOver()
+        #expect(book.recorder(for: taskID, fresh: false, make: make) === first)
+        book.forget(taskID)
+        let next = book.recorder(for: taskID, fresh: false, make: make)
+        #expect(next !== first)
+        #expect(await next.isHandedOver == false)
+    }
+
+    @Test("a submit that is not taken leaves the run with the seat: it ends complete as before")
+    func submitNotTaken() async throws {
+        let harness = try Harness()
+        let driver = ScriptedDriver { _, _ in .answer(Self.evidence, tokens: 1) }
+        let loop = builder(harness, driver: driver)
+        harness.api.script { $0.submitTask = { _, _, _ in Fixture.refused(.leaseExpired, .submit) } }
+
+        #expect(await runToEnd(loop) == 0)
+        #expect(harness.calls(.submitTask).count == 1)
+        #expect(try harness.transcriptBatches().allSatisfy { $0.request.state == nil },
+                "the lease is gone: nothing is sent after the refusal")
     }
 
     @Test("a limit or a sign-out: the prompt, what the output showed and a note naming it are sent before the run ends",

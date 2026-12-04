@@ -26,15 +26,18 @@ and never sent it anywhere.
   claim or fresh lease (from `Context#emit`, the one place every event
   passes) and when a run of a seat the app runs starts to continue a task
   (`SeatRuns.issue_token`). A run is identified by its seat and the seat's
-  current run, so a retried claim or start finds the same row.
-  `Leverage::TaskRuns` owns the rows. A limit or sign-out event marks the
-  run it ended.
+  current run, so a retried claim or start finds the same row; every new
+  claim starts a new row. `Leverage::TaskRuns` owns the rows. A limit or
+  sign-out event marks the run it ended, and any event after which a
+  run's seat no longer holds the task ends that run: complete when the
+  seat gave the task up itself, truncated when it lost it otherwise.
 - The transcript is Leverage's own provider-neutral copy, in
   `task_run_entries`, in the workspace's database on the owner's Mac. The
   reference runner reads each harness's output in that harness's
   translation and sends prompts, agent text, tool calls, tool results and
-  notes through `record_transcript` as the run proceeds, and before it
-  ends for a limit or a sign-out, while its seat token still works. The
+  notes through `record_transcript` as the run proceeds, before it
+  submits or releases the task, and before it ends for a limit or a
+  sign-out, while its seat token still works. The
   provider's thread id is kept as metadata only.
 - The stable link is a Leverage path, read with the holder's seat token or
   the owner's session and scoped to the task and its workspace. It carries
