@@ -27,13 +27,18 @@ setting.
   but not yet ended gets the features of that subscription's plan,
   retired plans included.
 - Everyone else, including an owner whose subscription ended, gets the
-  features of **No subscription**: a column of its own, not a plan, that
-  cannot be bought.
+  features of **No subscription**, which has its own settings card and is
+  unavailable for purchase.
 - A build with no subscription service (every build but the public one)
   applies no feature: everything is on and nothing is counted.
 - A public build that has never read the plans, or whose subscription's
   plan is not in the list it read, applies no feature until it has read
   them.
+- A public build that has not yet heard of the owner's subscription from
+  the service, as on the first launch after an upgrade while offline,
+  applies no feature until it has: an unknown subscription is not No
+  subscription. This was decided on the owner's behalf on 2026-12-04
+  ([question 58](../IMPLEMENTATION.md#questions-for-the-owner)).
 - Features never stop a run that has started.
 
 ## Defaults
@@ -57,18 +62,23 @@ Every account gets one free hosted app, as the owner decided on 1 December
 
 ## The admin page
 
-The admin Settings page holds one grid, Plan features, in place of the
-earlier live apps per account setting (FR-102). It has a column for No
-subscription and one for each plan in the Plans page's order, retired
-plans marked Retired, and a row for each feature. Each cell has an On
-checkbox and, for a counted feature, a whole number of at least 1, blank
-for unlimited. One Save applies the whole grid at once, and each changed
-cell is recorded as an admin change (FR-103) with no account and the
-field `feature_<feature key>@<plan key>`, or `@none` for No subscription,
-for example `feature_agents@plus`. As for every admin change, no value is
-recorded. A count of 0 or less, or a number that is not whole, is
-refused with the cell named, and nothing is saved. The Plans page shows
-each plan's feature lines above its own lines.
+The Plan features section in admin Settings has a horizontally browsable
+row of cards (FR-190). No subscription comes first, followed by the reverse
+of the offered customer catalog, including its tie-breaker. Retired plans
+come last. A catalog reorder updates the Settings order on its next read.
+Each paid plan card shows its price at the top and marks retired plans Retired. Each feature has a switch.
+Counted features also have a limit field that accepts a whole number of
+at least 1 or a blank for unlimited. Turning a feature off retains its
+limit.
+
+One Save applies all edits atomically. A conflicting change identifies the
+setting and keeps the draft for review. Edits to untouched settings survive. An invalid limit names the plan
+and feature and prevents the save. Each changed setting is recorded as an
+admin change (FR-103) with no account and the field
+`feature_<feature key>@<plan key>`, or `@none` for No subscription, for
+example `feature_agents@plus`. As for every admin change, no value is
+recorded. The Plans page shows each plan's feature lines above its own
+lines.
 
 ## `GET /subscription/plans`
 

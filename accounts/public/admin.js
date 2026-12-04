@@ -79,6 +79,77 @@ document.querySelectorAll("form[data-changing-plan]").forEach((form) => {
   });
 });
 
+document.querySelectorAll("[data-plan-navigation]").forEach((navigation) => {
+  const rail = document.getElementById("plan-cards");
+  const previous = navigation.querySelector("[data-plan-previous]");
+  const next = navigation.querySelector("[data-plan-next]");
+  const cards = Array.from(rail?.querySelectorAll(".plan-feature-card") ?? []);
+  if (cards.length < 2 || !previous || !next) return;
+
+  // scrollLeft can have a fractional value, while scrollWidth is rounded.
+  const tolerance = 1;
+  const end = () => Math.max(0, rail.scrollWidth - rail.clientWidth);
+
+  function updateNavigation() {
+    const limit = end();
+    navigation.hidden = limit <= tolerance;
+    previous.setAttribute("aria-disabled", String(rail.scrollLeft <= tolerance));
+    next.setAttribute("aria-disabled", String(rail.scrollLeft >= limit - tolerance));
+  }
+
+  function moveToCard(forward) {
+    const button = forward ? next : previous;
+    if (button.getAttribute("aria-disabled") === "true") return;
+
+    const limit = end();
+    const firstEdge = cards[0].getBoundingClientRect().left;
+    const stops = cards.map((card) => Math.min(limit, card.getBoundingClientRect().left - firstEdge));
+    const position = rail.scrollLeft;
+    const target = forward
+      ? stops.find((stop) => stop > position + tolerance) ?? limit
+      : stops.findLast((stop) => stop < position - tolerance) ?? 0;
+    rail.scrollTo({ left: target });
+  }
+
+  previous.addEventListener("click", () => moveToCard(false));
+  next.addEventListener("click", () => moveToCard(true));
+  rail.addEventListener("scroll", updateNavigation, { passive: true });
+  window.addEventListener("pageshow", updateNavigation);
+  const layout = new ResizeObserver(updateNavigation);
+  layout.observe(rail);
+  cards.forEach((card) => layout.observe(card));
+  updateNavigation();
+});
+
+function changedSetting(row) {
+  const original = row.querySelector("[data-original-setting]");
+  const enabled = row.querySelector('[type="checkbox"]').checked;
+  const limit = row.querySelector('[type="number"]')?.value || "";
+  return original.value !== (enabled ? "1:" : "0:") + limit;
+}
+
+document.querySelectorAll(".plan-feature-card").forEach((card) => {
+  function markEdits() {
+    const edited = Array.from(card.querySelectorAll("li")).some(changedSetting);
+    card.toggleAttribute("data-edited", edited);
+    card.querySelector("[data-edit-marker]").hidden = !edited;
+  }
+  card.addEventListener("input", markEdits);
+  markEdits();
+});
+
+document.querySelector(".plan-features-form")?.addEventListener("formdata", (event) => {
+  for (const row of event.currentTarget.querySelectorAll(".plan-feature-card li")) {
+    if (!changedSetting(row)) {
+      for (const field of row.querySelectorAll("input")) event.formData.delete(field.name);
+    }
+  }
+  // Preserve the root parameter even when the form contains zero edits.
+  event.formData.set("features[_submitted]", "1");
+});
+const invalidSetting = document.querySelector(".plan-feature-card [aria-invalid=true]");
+if (invalidSetting) invalidSetting.focus();
+
 // Apps on a users list row opens the account's apps under the row (AD-6),
 // fetched as the profile's apps section. Without JavaScript the link opens
 // the profile's apps.

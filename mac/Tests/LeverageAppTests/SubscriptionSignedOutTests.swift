@@ -128,6 +128,52 @@ final class SubscriptionSignedOutTests {
         return try #require(app.screens)
     }
 
+    // MARK: a hosted session of another account than the workspace's
+
+    @Test("a hosted session of another account than the lease's never opens the workspace, offline either, and is signed out")
+    func accountMismatchStaysAtSignIn() async throws {
+        let now = Date()
+        let lease = HostedWorkspaceLease(accountID: Self.second, localToken: "made-up-other-local", validatedAt: now,
+                                         expiresAt: now.addingTimeInterval(604_800), lastSeen: now)
+        localStore.token.value = String(decoding: try JSONEncoder().encode(lease), as: UTF8.self)
+        // The hosted bearer is the first account's; the lease the second's.
+        accountStore.token.value = "synthetic-account"
+        scope = UUID()
+        let hostState = accountHost
+        let session = StubURLProtocol.session(host: host, scope: scope) { request, _ in hostState.answer(request) }
+        let account = HostedAccountAccess(
+            client: HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!),
+            sessions: accountStore, leases: localStore)
+        // The local API is healthy and would accept the lease.
+        owner.script {
+            $0.systemHealth = { ShellFixtures.health() }
+            $0.signOut = { key in .completed(.object([:]), key: key.value, command: .signOut) }
+        }
+        let runtime = FakeAppRuntime(hostedAccount: account)
+        let app = AppModel(runtime: runtime, makeOwnerAPI: { [owner] _, _ in owner })
+        await app.launch()
+        #expect(app.phase == .signIn)
+        #expect(app.screens == nil, "no workspace and no subscription screen")
+        #expect(app.signIn?.failure == .wrongOwner)
+        #expect(accountStore.token.value == nil, "signed out of the other account's session")
+        #expect(accountHost.requests.value.contains("DELETE /session"))
+        let kept = try JSONDecoder().decode(HostedWorkspaceLease.self, from: Data(try #require(localStore.token.value).utf8))
+        #expect(kept.accountID == Self.second && kept.localToken == lease.localToken && kept.pendingRevocation != true,
+                "the lease is left to its own account")
+        #expect(runtime.fakeSubscriptionService.reads.value == 0)
+    }
+
+    @Test("a sign-out this Mac can record neither in the support folder nor in the Keychain is reported, and Sign in shows")
+    func unrecordedSignOut() async throws {
+        let (app, _) = try await signedIn()
+        localStore.failure.value = CocoaError(.fileWriteUnknown)
+        defer { localStore.failure.value = nil }
+        #expect(await app.signOut() == false)
+        #expect(app.phase == .signIn)
+        #expect(app.screens == nil)
+        #expect(accountStore.token.value == nil)
+    }
+
     // MARK: a refusal signs this Mac out and hides, without deleting
 
     @Test("a refused subscription read returns to Sign in and locks the workspace, as a refused account check does")
@@ -240,6 +286,33 @@ final class SubscriptionSignedOutTests {
         #expect(accountStore.token.value != nil, "the new session has a bearer the old page could take")
         await page.confirmCancel()
         #expect(!StubURLProtocol.requests(host: subscriptionHost).contains { $0.method == "POST" })
+    }
+
+    @Test("the legacy plan change carries the bearer used to read the subscription's management routes")
+    func planChangeUsesManagementSession() async throws {
+        let subscriptionHost = "management.subscription-signed-out.test"
+        let replaceBearer = Locked(false)
+        let bearerOnChange = Locked<String?>(nil)
+        let active = #"{"subscription":{"status":"active","plan":"plus","renews_on":"2027-02-15T00:00:00Z"}}"#
+        let (app, _) = try await signedIn(subscriptionService: { sessions in
+            HostedSubscriptionClient(
+                sessions: sessions,
+                session: StubURLProtocol.session(host: subscriptionHost) { request, _ in
+                    if request.httpMethod == "POST" {
+                        bearerOnChange.value = request.value(forHTTPHeaderField: "Authorization")
+                    } else if replaceBearer.value {
+                        sessions.token.value = "replacement-session"
+                    }
+                    return .init(status: 200, json: active, headers: ["Content-Type": "application/json"])
+                },
+                origin: URL(string: "https://\(subscriptionHost)")!)
+        })
+        let page = try #require(app.screens?.subscriptionPage)
+        let bearer = try #require(accountStore.token.value)
+        replaceBearer.value = true
+        await page.changePlan(to: .pro)
+        #expect(accountStore.token.value == "replacement-session")
+        #expect(bearerOnChange.value == "Bearer \(bearer)")
     }
 
     // MARK: whose subscription the next sign-in shows

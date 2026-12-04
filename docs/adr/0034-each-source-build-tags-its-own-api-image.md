@@ -1,11 +1,11 @@
 # 0034. Each source build tags its own API image
 
-Status: Proposed
+Status: Accepted
 
-Written by Claude in a delegated run, as a proposed successor to one
-sentence of [ADR 0004](0004-one-app-bundle-for-the-first-run.md), which
-stays Accepted until the owner decides: "`scripts/build_app.sh` builds the
-API image as `leverage-api:<version>` (the version is
+Written by Claude in a delegated run and accepted by the owner on
+2026-12-04. It supersedes one sentence of
+[ADR 0004](0004-one-app-bundle-for-the-first-run.md): "`scripts/build_app.sh`
+builds the API image as `leverage-api:<version>` (the version is
 `Leverage::VERSION`)". Pull request #270 changed the tag before this
 record was accepted.
 
@@ -56,5 +56,6 @@ Everything else in ADR 0004 stands.
   from a build before this rule, or when someone runs `docker image tag`.
 - Builds of one source differ in tag, so the tag alone does not show that
   two bundles hold the same image.
-- A source build still checks no schema before it starts
+- A source build still checks no schema before it starts, as decided on
+  the owner's behalf on 2026-12-04
   ([question 54](../IMPLEMENTATION.md#questions-for-the-owner)).

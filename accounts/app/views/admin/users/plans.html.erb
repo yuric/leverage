@@ -1,0 +1,105 @@
+<% content_for :title, "#{@user.display_name}’s plans · Leverage Admin" %>
+<%= render "breadcrumbs", user: @user, profile: false %>
+<div class="user-billing">
+<h1>Plans for <%= @user.display_name %></h1>
+<section class="admin-panel">
+  <h2>Subscription</h2>
+  <% if @subscription %>
+    <% sub = @subscription %>
+    <% if @subscription_stale %><p role="status">Stripe is unavailable. These are the last known subscription details.</p><% end %>
+    <dl class="tabular">
+      <div><dt>Subscription</dt><dd><%= sub.stripe_subscription_id %></dd></div>
+      <div><dt>Plan</dt><dd><%= admin_plans.find { |p| p.key == sub.plan }&.name || "Unknown plan" %></dd></div>
+      <% if sub.grant_funded_plan && sub.grant_ends_at&.future? %>
+        <div><dt>Complimentary upgrade</dt><dd>Through <%= admin_billing_date(sub.grant_ends_at) %>.
+          Return to the paid plan, <%= admin_plans.find { |p| p.key == sub.grant_funded_plan }&.name %>, before changing plans.</dd></div>
+      <% end %>
+      <div><dt>Recurring price</dt><dd><%= admin_price(sub) %></dd></div>
+      <div><dt>Status</dt><dd><%= sub.status.humanize %><%= ", collection paused" if sub.collection_paused? %><%= ", ending" if sub.ongoing? && sub.ending? %></dd></div>
+      <div><dt>Subscription started</dt><dd><%= admin_billing_date(sub.started_at || sub.stripe_created_at) %></dd></div>
+      <div><dt>Current period</dt><dd><%= admin_billing_date(sub.current_period_start) %> – <%= admin_billing_date(sub.current_period_end) %></dd></div>
+      <% if sub.ending? && sub.ongoing? %>
+        <div><dt>Access ends</dt><dd><%= admin_billing_date(sub.cancel_at || sub.current_period_end) %></dd></div>
+      <% elsif sub.ongoing? && sub.status != "paused" && !sub.collection_paused? && !sub.payment_due? && !%w[past_due unpaid].include?(sub.status) %>
+        <div><dt>Next payment</dt><dd><%= admin_billing_date(sub.current_period_end) %>
+          <% if @next_payment %> · <%= Plan.stripe_amount_text(@next_payment[:amount_cents], @next_payment[:currency], with_currency: true) %><% end %>
+        </dd></div>
+      <% end %>
+      <% if sub.payment_due? %>
+        <% due = Plan.stripe_amount_text(sub.failed_amount_cents, sub.failed_currency, with_currency: true) if sub.failed_amount_cents && sub.failed_currency %>
+        <div><dt>Payment due</dt><dd><%= due ? "#{due} by" : "Amount unavailable. Pay by" %> <%= admin_billing_date(sub.payment_due_by) %></dd></div>
+      <% end %>
+      <div><dt>Cancellation requested</dt><dd><%= sub.cancellation_requested_at ? admin_billing_date(sub.cancellation_requested_at) : "No date recorded" %></dd></div>
+      <div><dt>Actual end</dt><dd><%= sub.ended_at ? admin_billing_date(sub.ended_at) : "No date recorded" %></dd></div>
+      <div><dt>Payment method</dt><dd><%= admin_payment_method(sub) %></dd></div>
+    </dl>
+    <%= render "plan", user: @user, row: false %>
+  <% else %>
+    <p>No subscription.</p>
+  <% end %>
+  <%= render "admin/subscription_revocations/control", user: @user %>
+</section>
+<section class="admin-panel">
+  <h2>Invoices</h2>
+  <% if @invoices_unavailable || (@invoices.nil? && StripeCustomer.for(@user)) %>
+    <p role="status">Stripe could not return this customer’s invoices.</p>
+  <% elsif @invoices.blank? %>
+    <p>No invoices.</p>
+  <% else %>
+    <div class="table-scroll"><table>
+      <thead><tr><% %w[Date Invoice Amount Status Receipt].each do |heading| %><th scope="col"><%= heading %></th><% end %></tr></thead>
+      <tbody>
+        <% @invoices.each do |invoice| %>
+          <% amount = invoice.status == "paid" ? invoice[:amount_paid] : invoice[:amount_due] %>
+          <tr><td><%= admin_billing_date(Time.zone.at(invoice.created)) %></td>
+            <td><%= invoice[:number].presence || invoice.id %></td>
+            <td><%= Plan.stripe_amount_text(amount, invoice.currency, with_currency: true) if amount %></td>
+            <td><%= invoice.status.humanize %></td><td>
+              <% if invoice[:hosted_invoice_url] %><%= link_to "Receipt", invoice.hosted_invoice_url, rel: "noreferrer" %><% else %>Unavailable<% end %>
+            </td></tr>
+        <% end %>
+      </tbody>
+    </table></div>
+  <% end %>
+  <% if params[:invoices_after] %><%= link_to "Newest invoices", plans_admin_user_path(@user) %><% end %>
+  <% if @invoices_after %><%= link_to "Older invoices", plans_admin_user_path(@user, invoices_after: @invoices_after) %><% end %>
+</section>
+<section class="admin-panel">
+  <h2>Billing activity</h2>
+  <p>Earlier changes appear when Stripe or Leverage has dated evidence. Some older changes and actors are unknown.</p>
+  <% if @activities.empty? %>
+    <p>No activity recorded.</p>
+  <% else %>
+    <div class="table-scroll"><table>
+      <thead><tr><% %w[Date Subscription Activity Actor].each do |heading| %><th scope="col"><%= heading %></th><% end %></tr></thead>
+      <tbody>
+        <% @activities.each do |activity| %>
+          <tr><td><%= admin_billing_date(activity.occurred_at) %></td><td><%= activity.subscription_id %></td>
+            <td><%= BillingActivity::LABELS.fetch(activity.kind) %><% if activity.provider_status %> · <%= activity.provider_status.humanize %><% end %>
+              <% if activity.kind == "plan_changed" %>
+                · <%= admin_plans.find { |p| p.key == activity.previous_plan }&.name || "Unknown plan" %> →
+                <%= admin_plans.find { |p| p.key == activity.plan }&.name || "Unknown plan" %>
+              <% elsif activity.plan %> · <%= admin_plans.find { |p| p.key == activity.plan }&.name %><% end %>
+              <% if activity.amount_cents && activity.currency %> · <%= Plan.stripe_amount_text(activity.amount_cents, activity.currency, with_currency: true) %><% end %>
+            </td>
+            <td><%= activity.actor.capitalize %><% if activity.actor == "admin" && activity.actor_id %> · <%= activity.actor_id %><% end %></td></tr>
+        <% end %>
+      </tbody>
+    </table></div>
+  <% end %>
+  <% if @activity_page > 1 %><%= link_to "Newer activity", plans_admin_user_path(@user, activity_page: @activity_page - 1) %><% end %>
+  <% if @more_activity %><%= link_to "Older activity", plans_admin_user_path(@user, activity_page: @activity_page + 1) %><% end %>
+</section>
+<% if @attempts.any? %>
+  <section class="admin-panel">
+    <h2>Admin plan requests</h2>
+    <p>The audit records each submitted request across billing environments. For older requests, the outcome is unknown.
+      Confirmed changes appear in Billing activity.</p>
+    <ul><% @attempts.each do |attempt| %>
+      <li><%= admin_billing_date(attempt.created_at) %> · Admin <%= attempt.actor_id %> submitted a plan request.</li>
+    <% end %></ul>
+    <% if @attempt_page > 1 %><%= link_to "Newer requests", plans_admin_user_path(@user, attempt_page: @attempt_page - 1) %><% end %>
+    <% if @more_attempts %><%= link_to "Older requests", plans_admin_user_path(@user, attempt_page: @attempt_page + 1) %><% end %>
+  </section>
+<% end %>
+</div>

@@ -184,7 +184,10 @@ enum Live {
         helperConfiguration.hostedSession = { try? hostedSessions.load() }
         let hostedAccount: HostedAccountAccess? = HostedAccountAccess(
             sessions: hostedSessions,
-            leases: KeychainSessionStore(service: "com.ageoflever.workspaces", account: accountKey))
+            leases: KeychainSessionStore(service: "com.ageoflever.workspaces", account: accountKey),
+            // A sign-out is also recorded here, outside the Keychain, so a
+            // failed Keychain write cannot reopen the lease offline.
+            revocationMarkers: support.appendingPathComponent("revoked-leases"))
         let sessions: any SessionStoring = MemorySessionStore()
         // The subscription service, with the hosted session's bearer (ADR 0023).
         let subscriptionService: any SubscriptionServiceClient = HostedSubscriptionClient(sessions: hostedSessions)

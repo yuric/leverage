@@ -33,6 +33,31 @@ class AdaptersTest < Minitest::Test
                   { table_name: "r", key: { "pk" => { s: "WEB_APP_PLACES" }, "sk" => { s: "WEB_APP_PLACES" } } }],
                  request[:params][:transact_items].map { |item| item[:get] }
   end
+  # Review of #291, finding 8: a transactional read cancelled because
+  # another transaction wrote one of its items is Busy, worth trying
+  # again, as a cancelled write is.
+  def test_a_transactional_read_cancelled_by_a_conflict_is_busy
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:transact_get_items, Aws::DynamoDB::Errors::TransactionCanceledException.new(
+      nil, "cancelled", cancellation_reasons: [Aws::DynamoDB::Types::CancellationReason.new(code: "TransactionConflict"),
+                                                Aws::DynamoDB::Types::CancellationReason.new(code: "None")]
+    ))
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    assert_raises(Hosting::Busy) do
+      kv.get_all([[:records, { "pk" => "APP#a", "sk" => "APP" }], [:records, { "pk" => "WEB_APP_PLACES", "sk" => "WEB_APP_PLACES" }]])
+    end
+  end
+
+  # Review of #291, finding 6: the generation the web app places are
+  # counted under is the control function's revision.
+  def test_a_functions_revision_is_its_revision_id
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_function_configuration, { revision_id: "rev-9" })
+    functions = Hosting::AwsAdapters::Functions.new(client: client)
+    assert_equal "rev-9", functions.revision("leverage-hosting-control")
+    assert_equal({ function_name: "leverage-hosting-control" }, client.api_requests.sole[:params])
+  end
+
   def test_conditions_become_condition_expressions
     expression = Hosting::AwsAdapters::Dynamo.update_expression(
       set: { "account_id" => World::ACCOUNT }, add: { "places" => 1 }, remove: [],

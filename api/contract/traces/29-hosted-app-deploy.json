@@ -889,7 +889,16 @@
       "path_params": {
         "id": "$action:t1_deploy"
       },
-      "body": {},
+      "body": {
+        "binding": {
+          "item_id": "$inbox:t1_owner_approval",
+          "revision": 1,
+          "choice": "approve",
+          "shown_values": {
+            "image_digest": "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+          }
+        }
+      },
       "expect": {
         "outcome": "completed",
         "refusal": null,

@@ -26,7 +26,7 @@ Parameters:
     Type: String
     Default: 'false'
     AllowedValues: ['false', 'true']
-    Description: Gives the web task the Stripe secrets and Prices. Create both secrets first (README, Billing).
+    Description: Gives the web task Stripe secrets and Prices and the settlement worker the API key. Create both secrets first (README, Billing).
   StripeApiKeySecretArn:
     Type: String
     Default: ''
@@ -312,6 +312,10 @@ Resources:
           Secrets:
             - {Name: PGPASSWORD, ValueFrom: !ImportValue LeverageAccountsDBAppSecret}
             - {Name: SECRET_KEY_BASE, ValueFrom: !ImportValue LeverageAccountsRailsSecret}
+            - !If
+              - Billing
+              - {Name: STRIPE_SECRET_KEY, ValueFrom: !Ref StripeApiKeySecretArn}
+              - !Ref AWS::NoValue
           LogConfiguration:
             LogDriver: awslogs
             Options:

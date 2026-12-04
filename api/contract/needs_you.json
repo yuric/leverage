@@ -37,7 +37,7 @@
       "prd_item": "Stopped action",
       "about": "task",
       "hold_reason": "action_stopped",
-      "prd_choices": "Waive the action, return the task for rework (only while no action has been announced as started or reported done), or cancel. When a rule check stopped the action: override that check once, which approves the action. Other adds a task comment.",
+      "prd_choices": "Waive the action, return the task for rework (only while no action has been announced as started or reported done), or cancel. When a rule check stopped the action: override that check once, which approves the action; for Deploy a live app it only clears the check, and the owner then approves the digest as a separate step. Other adds a task comment.",
       "choices": [
         {"choice": "waive", "operation_id": "waive_action", "when": null, "solution": "Finish without this action.", "values": []},
         {"choice": "return_for_rework", "operation_id": "return_for_rework", "when": "no_action_started", "solution": "Send the task back for changes.", "values": ["criterion_ids"]},

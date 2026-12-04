@@ -1172,6 +1172,40 @@ extension NeedsYouModelTests {
         expectCall(owner, .stopAction, id: Self.actionID)
     }
 
+    @Test("a deploy's displayed numbered Approve and Stop name the item, its revision and the digest shown (FR-176)")
+    func deployApprovalBinding() async throws {
+        let digest = String(repeating: "9", count: 64)
+        let shown: JSONValue = .object(["image_digest": .string(digest)])
+        var item = Fixtures.item(
+            .approval, seq: 50, task: Fixtures.taskID, choices: [.approve, .stop],
+            facts: ["action_id": .string(Self.actionID.contractString)], about: .task)
+        item.revision = 4
+        item.solutions = [
+            InboxSolution(choice: .approve, text: "Approve deploying image \(digest).", shownValues: ["image_digest": .string(digest)]),
+            InboxSolution(choice: .stop, text: "Stop deploying image \(digest).", shownValues: ["image_digest": .string(digest)]),
+        ]
+        let owner = self.owner([item])
+        let model = makeModel(owner)
+        await model.load()
+        let row = try #require(model.rows.first)
+        #expect(row.solutions.map(\.choice) == [.approve, .stop])
+        // The row's plain buttons are not how a revisioned item is answered.
+        await model.perform(.approve, on: row.id)
+        #expect(owner.calls.allSatisfy { $0.operation != .approveAction })
+
+        await model.pick(number: 1, on: row)
+        let approve = try #require(owner.calls.last { $0.operation == .approveAction })
+        #expect(approve.path == ["id": Self.actionID.contractString])
+        #expect(approve.body == .object(["binding": .object([
+            "item_id": .string(item.id.contractString), "revision": .number(4), "choice": .string("approve"),
+            "shown_values": shown,
+        ])]))
+        await model.pick(number: 2, on: row)
+        let stop = try #require(owner.calls.last { $0.operation == .stopAction })
+        #expect(stop.body?["binding"]?["choice"] == .string("stop"))
+        #expect(stop.body?["binding"]?["shown_values"] == shown)
+    }
+
     @Test("an action sentence uses its verb once in the approval and unconfirmed item")
     func actionSentence() async {
         let (approval, _, _) = milestoneFive(.approval, description: "Publish the sample page.")

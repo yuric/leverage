@@ -3701,7 +3701,7 @@
       "post": {
         "operationId": "complete_contract",
         "summary": "Completes the contract: Backlog to Ready.",
-        "description": "Runs `task.before_ready`; answers 202 pending on a model gate. Allowed under a hold and first closes `contract_incomplete`.",
+        "description": "Runs `task.before_ready`; answers 202 pending on a model gate. Allowed under a hold and first closes `contract_incomplete`. Refused with `invalid_state` and a `reason`, as Edit contract is, when the new contract drops a Deploy a live app that may hold a place on the hosting service or has a teardown still out (FR-180).",
         "tags": [
           "owner"
         ],
@@ -3785,7 +3785,7 @@
       "post": {
         "operationId": "edit_contract",
         "summary": "Edits the contract.",
-        "description": "From Ready, Working or In review it returns the task to the Backlog, ends leases and cancels the pending transition. Refused with `invalid_state` in Finishing or Done.",
+        "description": "From Ready, Working or In review it returns the task to the Backlog, ends leases and cancels the pending transition. Refused with `invalid_state` in Finishing or Done, and, with a `reason`, when the new contract has no Deploy a live app while the task's deploy may hold a place on the hosting service or has a teardown still out (FR-180).",
         "tags": [
           "owner"
         ],
@@ -5449,7 +5449,7 @@
       "post": {
         "operationId": "override_check",
         "summary": "Overrides one failed or errored check for one task.",
-        "description": "Stores who, when and why. At `action.requested` it approves the action. Overriding the check that stopped an action is the owner approving it: the same command runs approve_action, with its fresh lease rule.",
+        "description": "Stores who, when and why. At `action.requested` it approves the action. Overriding the check that stopped an action is the owner approving it: the same command runs approve_action, with its fresh lease rule. Deploy a live app is approved only by the owner for the digest shown (FR-176): overriding the check that stopped it requests it again and holds the task with owner_approval.",
         "tags": [
           "owner"
         ],
@@ -11182,7 +11182,7 @@
       "post": {
         "operationId": "remove_app",
         "summary": "Removes a live app.",
-        "description": "The id is the Deploy a live app. Queues a remove_app helper request with scope app, which takes the app, its database and its images down, and writes no event: app.removed is written when the helper reports it done, and a failure opens Live app change failed. For a started deploy held with deploy_failed whose receipt was not accepted, the request has scope deploy and the deploy's grant, and takes down what that deploy created (FR-178). The same scope deploy teardown is asked for again on a deploy waived or cancelled after it started whose teardown failed, Try again on its Live app change failed item, which stays open until the helper reports it done; refused while that teardown is being made (FR-180). Refused invalid_state otherwise while no receipt names an app, or after app.removed (FR-187).",
+        "description": "The id is the Deploy a live app. Queues a remove_app helper request with scope app, which takes the app, its database and its images down, and writes no event: app.removed is written when the helper reports it done, and a failure opens Live app change failed. For a started deploy held with deploy_failed whose receipt was not accepted, the request has scope deploy and the deploy's grant, and takes down what that deploy created (FR-178). The same teardown is asked for again on a deploy waived or cancelled whose teardown failed, Try again on its Live app change failed item, which stays open until the helper reports it done, in whatever state its task is in (a deploy waived in review is kept through Edit contract); refused while that teardown is being made (FR-180). Refused invalid_state otherwise while no receipt names an app, or after app.removed (FR-187).",
         "tags": [
           "owner"
         ],
@@ -14008,7 +14008,7 @@
       "Refusal": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Why a command was refused. `code` is a registry refusal; `rule_id` and `reason` are set for `blocked_by_rule`. `reason` is also set for `add_task_limit`: which of the agent's Add task limits was met (UX-14). A bound Raise the cap choice refused with `invalid_state` can give its amount requirement in `reason` (FR-137).",
+        "description": "Why a command was refused. `code` is a registry refusal; `rule_id` and `reason` are set for `blocked_by_rule`. `reason` is also set for `add_task_limit`: which of the agent's Add task limits was met (UX-14). A bound Raise the cap choice refused with `invalid_state` can give its amount requirement in `reason` (FR-137), and Edit contract or Complete contract refused with `invalid_state` for dropping a Deploy a live app still bound to the hosting service says so in `reason` (FR-180).",
         "properties": {
           "code": {
             "type": "string",

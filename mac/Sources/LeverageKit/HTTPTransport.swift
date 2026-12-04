@@ -56,6 +56,21 @@ public struct HTTPTransport: Sendable {
         return configuration
     }
 
+    /// Whether a command may still be sent, asked right before each of its
+    /// attempts, the first included, so that a caller can bind the command
+    /// to something that can end while it waits between attempts, such as
+    /// the owner's session. Set for a call with `$mayStillSend.withValue`;
+    /// nil, the default, sends every attempt. Refused before the first
+    /// attempt, the command throws `SendNotAllowed` and sent nothing;
+    /// refused later, it throws the failure of the attempt before, as when
+    /// its attempts run out.
+    @TaskLocal public static var mayStillSend: (@Sendable () async -> Bool)?
+
+    /// A command `mayStillSend` refused before its first attempt: nothing was sent.
+    public struct SendNotAllowed: Error, Equatable, Sendable {
+        public init() {}
+    }
+
     public let baseURL: URL
     public let token: String?
     public let retry: RetryPolicy
@@ -131,17 +146,24 @@ public struct HTTPTransport: Sendable {
         var attempt = 1
         var lockAttempt = 1
         var answer: (Int, Data)
+        // The failure of the attempt before, thrown if the next is refused.
+        var previous: (any Error)?
         while true {
+            if let mayStillSend = Self.mayStillSend, await !mayStillSend() {
+                throw previous ?? SendNotAllowed()
+            }
             do {
                 answer = try await send(request)
                 if answer.0 != 423 || lockAttempt >= workspaceLockRetry.attempts ||
                     (failure(status: answer.0, data: answer.1) as? TransportError)?.code != .workspaceLocked {
                     break
                 }
+                previous = failure(status: answer.0, data: answer.1)
                 lockAttempt += 1
                 try await Task.sleep(for: workspaceLockRetry.pause)
             } catch let error as URLError where Self.isTransient(error) && attempt < retry.attempts {
                 try Task.checkCancellation()
+                previous = error
                 attempt += 1
                 try await Task.sleep(for: retry.pause)
             }

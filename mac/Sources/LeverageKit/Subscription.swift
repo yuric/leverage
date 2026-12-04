@@ -95,7 +95,7 @@ public struct SubscriptionPlanDetails: Codable, Equatable, Identifiable, Sendabl
         featureLines = (try? container.decodeIfPresent([String].self, forKey: .featureLines)) ?? []
     }
 
-    private static func resolvedMinorUnitsPerMajor(_ units: Int?, currency: String) -> Int {
+    public static func resolvedMinorUnitsPerMajor(_ units: Int?, currency: String) -> Int {
         if let units, units == 1 || units == 100 { return units }
         return planWholeCurrencies.contains(currency.lowercased()) ? 1 : 100
     }
@@ -392,6 +392,7 @@ public struct SubscriptionSnapshot: Equatable, Sendable {
     public var paymentMethod: SubscriptionPaymentMethod?
     public var localNotes: [InboxNote] = []
     public var nextPayment: SubscriptionNextPayment?
+    public var management: SubscriptionManagement?
 
     public init(
         _ state: SubscriptionState, paymentMethod: SubscriptionPaymentMethod? = nil,
@@ -404,10 +405,24 @@ public struct SubscriptionSnapshot: Equatable, Sendable {
 
     /// No subscription and no payment method.
     public static let none = SubscriptionSnapshot(.none)
+
+    /// This snapshot with the owner's notes (FR-140) that `kept` holds on
+    /// the same failed payment, declined the same day, and this one lacks:
+    /// `kept`'s notes first, then this one's others, each once, by note id.
+    /// Any other snapshot is answered as it is.
+    public func withNotes(keptIn kept: SubscriptionSnapshot?) -> SubscriptionSnapshot {
+        guard let kept, case .paymentDue(let due) = state, case .paymentDue(let earlier) = kept.state,
+              earlier.declinedOn == due.declinedOn, !kept.localNotes.isEmpty else { return self }
+        let keptIDs = Set(kept.localNotes.map(\.id))
+        var merged = self
+        merged.localNotes = kept.localNotes + localNotes.filter { !keptIDs.contains($0.id) }
+        return merged
+    }
 }
 
 extension SubscriptionSnapshot: Codable {
     private enum CodingKeys: String, CodingKey {
+        case management
         case paymentMethod = "payment_method"
         case nextPayment = "next_payment"
         case localNotes = "local_notes"
@@ -418,6 +433,7 @@ extension SubscriptionSnapshot: Codable {
     public init(from decoder: any Decoder) throws {
         state = try SubscriptionState(from: decoder)
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        management = try container.decodeIfPresent(SubscriptionManagement.self, forKey: .management)
         paymentMethod = (try? container.decodeIfPresent(SubscriptionPaymentMethod.self, forKey: .paymentMethod)) ?? nil
         localNotes = try container.decodeIfPresent([InboxNote].self, forKey: .localNotes) ?? []
         nextPayment = (try? container.decodeIfPresent(SubscriptionNextPayment.self, forKey: .nextPayment)) ?? nil
@@ -426,6 +442,7 @@ extension SubscriptionSnapshot: Codable {
     public func encode(to encoder: any Encoder) throws {
         try state.encode(to: encoder)
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(management, forKey: .management)
         try container.encodeIfPresent(paymentMethod, forKey: .paymentMethod)
         try container.encodeIfPresent(nextPayment, forKey: .nextPayment)
         if !localNotes.isEmpty { try container.encode(localNotes, forKey: .localNotes) }
@@ -467,20 +484,22 @@ public struct SubscriptionReceipt: Equatable, Identifiable, Sendable {
 /// back only for that account: signing out, or another account signing in,
 /// hides it without deleting it.
 public protocol SubscriptionStoring: AnyObject, Sendable {
-    /// The snapshot kept for `account`; `.none` when none was kept for it or
-    /// it cannot be read.
-    func load(account: UUID) -> SubscriptionSnapshot
-    /// Keeps `snapshot` for `account`, leaving every other account's.
-    func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws
-    /// The owner's notes (FR-140) on `due` that an earlier build kept with
-    /// no account, given to `account` only when that very payment is the one
-    /// the earlier build kept and no other account was given them; none
-    /// otherwise.
-    func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote]
+    /// The snapshot kept for `account`; nil when this Mac has not yet heard
+    /// from the subscription service for it, or what it kept cannot be read:
+    /// the subscription is then unknown, not No subscription.
+    func kept(account: UUID) -> SubscriptionSnapshot?
+    /// Keeps `snapshot` for `account`, leaving every other account's, and
+    /// answers what it kept: `snapshot` with the notes already kept for
+    /// `account` on the same failed payment, read and written as one step
+    /// (`SubscriptionSnapshot.withNotes(keptIn:)`), so that no note is lost
+    /// when the caller could not read them.
+    @discardableResult
+    func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot
 }
 
 extension SubscriptionStoring {
-    public func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote] { [] }
+    /// The snapshot kept for `account`; `.none` when it is unknown.
+    public func load(account: UUID) -> SubscriptionSnapshot { kept(account: account) ?? .none }
 }
 
 /// A Stripe Checkout Session the service opened for a plan (FR-009): the
@@ -530,9 +549,12 @@ public enum SubscriptionServiceError: Error, Equatable, Sendable {
     case sessionUnreadable
     /// Checkout refused: a subscription has not ended (409).
     case alreadySubscribed
+    case checkoutSettling
+    case portalUnavailableDuringGrant
     /// The portal, a plan change or a cancel refused: no subscription to
     /// manage, or one already set to end (409).
     case nothingToManage
+    case reviewUnavailable
     /// The service could not be reached, was busy, or a proxy answered.
     case unreachable
     /// An answer the app does not understand.
@@ -572,6 +594,9 @@ public protocol SubscriptionServiceClient: Sendable {
     func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL
     /// The owner's paid receipts, newest first (FR-012).
     func receipts() async throws -> [SubscriptionReceipt]
+    func review(_ operation: SubscriptionChangeOperation, plan: SubscriptionPlan?) async throws -> SubscriptionChangeReview
+    func confirm(_ token: String) async throws -> SubscriptionSnapshot
+    func billingHistory() async throws -> SubscriptionBillingHistory
     /// Moves the subscription to `plan`; the difference in price is on the
     /// next invoice (FR-014). Answers the subscription as it now is.
     func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot
@@ -586,6 +611,16 @@ public protocol SubscriptionServiceClient: Sendable {
 
 extension SubscriptionServiceClient {
     public var isAvailable: Bool { true }
+
+    public func review(_ operation: SubscriptionChangeOperation, plan: SubscriptionPlan?) async throws -> SubscriptionChangeReview {
+        throw SubscriptionServiceError.notSetUp
+    }
+
+    public func confirm(_ token: String) async throws -> SubscriptionSnapshot { throw SubscriptionServiceError.notSetUp }
+
+    public func billingHistory() async throws -> SubscriptionBillingHistory {
+        try await SubscriptionBillingHistory(receipts: receipts(), settlements: [])
+    }
 
     /// A client with no session of its own is bound already.
     public func bound() -> any SubscriptionServiceClient { self }
@@ -639,8 +674,13 @@ public final class InMemorySubscriptionStore: SubscriptionStoring, @unchecked Se
 
     public init() {}
 
-    public func load(account: UUID) -> SubscriptionSnapshot { lock.withLock { stored[account] ?? .none } }
-    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
-        lock.withLock { stored[account] = snapshot }
+    public func kept(account: UUID) -> SubscriptionSnapshot? { lock.withLock { stored[account] } }
+    @discardableResult
+    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot {
+        lock.withLock {
+            let merged = snapshot.withNotes(keptIn: stored[account])
+            stored[account] = merged
+            return merged
+        }
     }
 }

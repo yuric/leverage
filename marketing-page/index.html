@@ -18,7 +18,7 @@
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="page-width header-inner">
-      <a class="wordmark" href="#top">
+      <a class="wordmark" href="#top" aria-label="Age of Lever">
         <img src="./assets/leverage.png" width="30" height="30" alt="">
         <span>Age of Lever</span>
       </a>
@@ -27,8 +27,11 @@
         <a href="#handoffs">Handoff</a>
         <a href="#imaginarium">Imaginarium</a>
       </nav>
-      <a class="button beta-download header-download" data-beta-download hidden>Download for Mac</a>
-      <a class="button button-glass github-link" data-beta-fallback href="https://github.com/yuric/leverage">GitHub</a>
+      <div class="header-actions">
+        <a class="button beta-download header-download" data-beta-download hidden>Download for Mac</a>
+        <a class="button button-glass header-signup" href="https://accounts.ageoflever.com/signup">Sign up</a>
+        <a class="button button-glass github-link" data-beta-fallback href="https://github.com/yuric/leverage">GitHub</a>
+      </div>
     </div>
   </header>
 
@@ -38,6 +41,7 @@
         <div class="hero-copy">
           <p class="eyebrow">Leverage for Mac</p>
           <h1 id="hero-title">One board.<br><span>All your agents.</span></h1>
+          <a class="button button-primary hero-signup" href="https://accounts.ageoflever.com/signup">Sign up</a>
         </div>
 
         <div class="providers">
@@ -325,6 +329,7 @@
         <h2 id="beta-request-title">Request beta access</h2>
         <p>Share your email and what you’d like to try with Leverage.</p>
       </div>
+      <p data-beta-request-unavailable>The request form is unavailable. Enable JavaScript and reload this page, or try again later.</p>
       <form data-beta-request method="post" hidden>
         <label for="beta-email">Email</label>
         <input id="beta-email" name="email" type="email" autocomplete="email" maxlength="254" required>

@@ -58,7 +58,11 @@ module Leverage
           HostedApps.check_actions!(@params["actions"], imaginarium: @task.imaginarium_entry_id.present?)
         end
 
-        def refusals(_ctx) = [ state_refusal(@task.state), *(@tags&.refusals) ].compact
+        # A deploy that may hold a reserved place or has a teardown out stays
+        # in the contract (HostedApps.drop_refusal; question 57).
+        def refusals(_ctx)
+          [ state_refusal(@task.state), *(@tags&.refusals), HostedApps.drop_refusal(@task, @params["actions"]) ].compact
+        end
 
         def perform(ctx)
           pending = PendingTransitions.of(@task)

@@ -60,6 +60,8 @@ class CheckoutStatusTest < ActionDispatch::IntegrationTest
 
   test "past its expiry by the service's clock, an attempt still open in the row is read from Stripe, writing nothing" do
     late = attempt(expires_at: 1.minute.ago.change(usec: 0), session: "cs_test_late")
+    late.update!(public_id: nil) # A waiting sheet from before public ids names the attempt by plan and expiry.
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
     before = rows
     { "expired" => "expired", "open" => "open", "complete" => "complete" }.each do |stripe_status, answered|
       WebMock.reset!

@@ -73,6 +73,19 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     assert_equal "active", state.fetch("status")
   end
 
+  test "a unique violation while handling rolls the event back and answers an error Stripe retries" do
+    payload = event_payload("customer.subscription.created", { id: "sub_test_1", object: "subscription" }, id: "evt_test_conflict")
+    original = Billing::Sync.method(:subscription!)
+    begin
+      Billing::Sync.define_singleton_method(:subscription!) { |*, **| raise ActiveRecord::RecordNotUnique, "made-up conflict" }
+      deliver payload
+    ensure
+      Billing::Sync.define_singleton_method(:subscription!, original)
+    end
+    assert_response :service_unavailable
+    assert_equal 0, StripeEvent.count
+  end
+
   test "checkout completion records the attempt and the subscription" do
     CheckoutAttempt.create!(user: @user, livemode: false, plan: "pro", stripe_session_id: "cs_test_1", expires_at: 1.day.from_now)
     stub_stripe(:get, "/checkout/sessions/cs_test_1", checkout_object("cs_test_1", status: "complete", subscription: "sub_test_1"))
@@ -119,7 +132,7 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     first_failure = Time.utc(2027, 1, 15, 9, 0, 0)
     subscription_event(status: "past_due")
     invoice_event("invoice.payment_failed", created: first_failure)
-    expected = { "status" => "payment_due", "payment_due" => { "plan" => "plus", "amount_cents" => 2000, "currency" => "usd",
+    expected = { "status" => "payment_due", "payment_due" => { "plan" => "plus", "invoice_id" => "in_test_1", "amount_cents" => 2000, "currency" => "usd",
       "declined_on" => "2027-01-15T09:00:00Z", "pay_by" => "2027-01-29T09:00:00Z",
       "period_ends_on" => "2027-01-15T00:00:00Z" } }
     assert_equal expected, state.except("payment_method")
@@ -133,6 +146,36 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     row = Subscription.sole
     assert_nil row.failed_invoice_id
     assert_nil row.payment_due_by
+  end
+
+  # The state names the failed invoice, so a client can tell one failed
+  # payment from another without comparing amounts and dates: an earlier
+  # first failure revises the dates of the same invoice, another invoice
+  # is another payment, and settling an invoice that is no longer the
+  # failed one leaves the payment due as it is.
+  test "a failed payment names its invoice through an earlier first failure, and another invoice names its own" do
+    subscription_event("customer.subscription.created")
+    subscription_event(status: "past_due")
+    invoice_event("invoice.payment_failed", created: Time.utc(2027, 1, 16, 9))
+    assert_equal ["in_test_1", "2027-01-16T09:00:00Z"], state.fetch("payment_due").values_at("invoice_id", "declined_on")
+
+    invoice_event("invoice.payment_failed", created: Time.utc(2027, 1, 15, 9))
+    assert_equal ["in_test_1", "2027-01-15T09:00:00Z"], state.fetch("payment_due").values_at("invoice_id", "declined_on")
+
+    stub_stripe(:get, "/invoices/in_test_2", invoice_object("in_test_2"))
+    deliver event_payload("invoice.payment_failed", { id: "in_test_2", object: "invoice" }, created: Time.utc(2027, 2, 15, 9))
+    assert_response :ok
+    assert_equal ["in_test_2", "2027-02-15T09:00:00Z"], state.fetch("payment_due").values_at("invoice_id", "declined_on")
+
+    invoice_event("invoice.paid", created: Time.utc(2027, 2, 15, 10), status: "paid")
+    assert_equal ["in_test_2", "2027-02-15T09:00:00Z"], state.fetch("payment_due").values_at("invoice_id", "declined_on")
+
+    stub_stripe(:get, "/subscriptions/sub_test_1", subscription_object)
+    stub_stripe(:get, "/invoices/in_test_2", invoice_object("in_test_2", status: "paid"))
+    deliver event_payload("invoice.paid", { id: "in_test_2", object: "invoice" }, created: Time.utc(2027, 2, 16, 9))
+    assert_response :ok
+    assert_nil state["payment_due"]
+    assert_not_includes response.body, "in_test_2"
   end
 
   test "a late failure event for an invoice already paid changes nothing" do
@@ -188,7 +231,7 @@ class StripeWebhooksTest < ActionDispatch::IntegrationTest
     stub_stripe(:get, "/invoices/in_test_1", invoice_object(amount_due: 1500).merge(currency: "jpy"))
     deliver event_payload("invoice.payment_failed", { id: "in_test_1", object: "invoice" }, created: Time.utc(2027, 1, 15, 9))
     assert_response :ok
-    assert_equal({ "plan" => "plus", "amount_cents" => 1500, "currency" => "jpy", "declined_on" => "2027-01-15T09:00:00Z",
+    assert_equal({ "plan" => "plus", "invoice_id" => "in_test_1", "amount_cents" => 1500, "currency" => "jpy", "declined_on" => "2027-01-15T09:00:00Z",
       "pay_by" => "2027-01-29T09:00:00Z", "period_ends_on" => "2027-01-15T00:00:00Z" }, state.fetch("payment_due"))
   end
 

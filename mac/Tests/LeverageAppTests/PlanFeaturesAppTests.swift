@@ -74,6 +74,29 @@ struct PlanFeaturesAppTests {
         #expect(plus.featureName(.analytics) == "Analytics")
     }
 
+    @Test("a subscription not yet heard from the service applies no feature, not No subscription's, until it answers")
+    func unknownSubscriptionLimitsNothing() async throws {
+        let store = FakeSubscriptionStore()
+        store.heard.value = false
+        let service = FakeSubscriptionService()
+        service.plansAnswer.value = .success(Self.list())
+        let subscription = SubscriptionModel(
+            store: store, plansStore: FakeSubscriptionPlansStore(list: Self.list()), service: service,
+            notifier: FakeNotifier(), clock: Self.clock, account: FakeSubscriptionStore.account)
+        #expect(subscription.entitlements == .unlimited)
+        #expect(subscription.entitlements.isEnabled(.chat) && subscription.entitlements.isEnabled(.analytics))
+        service.answer(.none)
+        #expect(await subscription.refresh())
+        #expect(subscription.entitlements == Self.noSubscription, "No subscription once the service says so")
+        // The first answer is kept though it equals the placeholder: the
+        // next launch, offline, knows it.
+        let reopened = SubscriptionModel(
+            store: store, plansStore: FakeSubscriptionPlansStore(list: Self.list()), service: FakeSubscriptionService(),
+            notifier: FakeNotifier(), clock: Self.clock, account: FakeSubscriptionStore.account)
+        #expect(reopened.entitlements == Self.noSubscription)
+        #expect(!reopened.entitlements.isEnabled(.chat) && !reopened.entitlements.isEnabled(.analytics))
+    }
+
     @Test("a list never read, or a build with no subscription service, limits nothing")
     func failsOpen() {
         #expect(Self.subscription(list: nil).entitlements == .unlimited)
@@ -1175,6 +1198,70 @@ struct PlanFeaturesAppTests {
         release.finish()
         await adding.value
         #expect(Fixtures.calls(tokens, .addCredential).isEmpty)
+    }
+
+    @Test("a sign-out during the transport's pause before resending Add token stops the resend (FR-193)")
+    func signOutDuringTransportRetrySendsNoMore() async throws {
+        let host = "add-token-sign-out-\(UUID()).test"
+        let current = Locked(true)
+        // The first send is lost; the owner signs out while the transport
+        // waits to send it again.
+        let session = StubURLProtocol.session(host: host, scope: nil) { _, _ in
+            current.value = false
+            return .failure(.networkConnectionLost)
+        }
+        let client = OwnerClient(transport: HTTPTransport(
+            baseURL: URL(string: "http://\(host):3000")!, token: "made-up-session",
+            session: session, retry: RetryPolicy(attempts: 3, pause: .milliseconds(50))))
+        let tokens = Fixtures.owner(credentials: Fixtures.credentials())
+        tokens.script { $0.addCredential = { request, key in try await client.addCredential(request, key: key) } }
+        let add = AddCredentialModel(
+            api: tokens, credentialID: credentialID, onAdded: {}, timing: .quick, helper: FakeAppRuntime().helper,
+            locale: Locale(identifier: "en_US"), sessionIsCurrent: { current.value })
+        await add.load()
+        add.pick(.openrouter)
+        add.name = "Team"
+        add.token = Self.token
+        await add.addToken()
+        #expect(StubURLProtocol.requests(host: host).count == 1, "sent once, never again after the sign-out")
+        #expect(add.step != .done)
+    }
+
+    @Test("a sign-out while the count is settling earlier Adds sends none of them again (FR-193)")
+    func signOutDuringSettlingSendsNothing() async throws {
+        let server = TokenServer()
+        let adds = Self.addsWithinTheTokensLifetime()
+        let five = PlanEntitlements(source: .noSubscription, settings: PlanFeatureSettings([
+            .apiTokens: PlanFeatureSetting(enabled: true, limit: 5),
+        ]))
+        // Two Adds whose answers were lost, settled in this order.
+        let earlier = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
+        let later = UUID(uuidString: "00000000-0000-4000-8000-000000000002")!
+        for id in [earlier, later] {
+            let add = await tokenModel(server.owner, id: id, adds: adds, planCheck: { five })
+            server.fates.update { $0[id] = [.answerLost] }
+            await add.addToken()
+            add.cancel()
+        }
+        let sentBefore = (server.sends(earlier), server.sends(later))
+        #expect(sentBefore.1 == 1)
+
+        let current = Locked(true)
+        let third = AddCredentialModel(
+            api: server.owner, credentialID: UUID(), onAdded: {}, timing: .quick, helper: FakeAppRuntime().helper,
+            locale: Locale(identifier: "en_US"), planCheck: { five }, sessionIsCurrent: { current.value },
+            tokenAdds: adds)
+        await third.load()
+        third.pick(.openrouter)
+        third.name = "Team third"
+        third.token = Self.token
+        // The session ends while the count waits for the earlier Add's check.
+        server.at(.beforeCheckRead) { current.value = false }
+        await third.addToken()
+        #expect(!server.isArmed)
+        #expect(server.sends(later) == sentBefore.1, "the later Add was not sent again after the sign-out")
+        #expect(server.sends(third.credentialID) == 0)
+        #expect(third.planRefusal == SubscriptionCopy.signedOut.text)
     }
 
     // MARK: the setup assistant

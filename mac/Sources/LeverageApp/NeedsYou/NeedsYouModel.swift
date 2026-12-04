@@ -498,6 +498,8 @@ final class NeedsYouModel {
                   let question = NeedsYouWords.question(in: item, page: names.page(for: item)) else { return }
             await answer(question.id, with: question.assumption, on: rowID)
         case .approve:
+            // A revisioned item, such as a deploy's approval, which names the
+            // image shown (FR-176), is answered through its numbered solutions.
             guard let id = items[rowID]?.actionID else { return }
             await run(on: rowID, command: .approveAction, subject: id) { try await self.api.approveAction(actionID: id, key: $0) }
         case .stop:

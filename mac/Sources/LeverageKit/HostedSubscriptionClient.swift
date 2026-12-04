@@ -167,7 +167,9 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
     /// Receipts whose Stripe page fails the check of `page(_:)` are left out,
     /// so one bad row never hides the others; a PDF link that fails it is
     /// dropped alone.
-    public func receipts() async throws -> [SubscriptionReceipt] {
+    public func receipts() async throws -> [SubscriptionReceipt] { try await billingHistory().receipts }
+
+    public func billingHistory() async throws -> SubscriptionBillingHistory {
         struct Answer: Decodable {
             struct Receipt: Decodable {
                 let id: String
@@ -187,15 +189,38 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
             }
 
             let receipts: [Receipt]
+            let settlements: [SubscriptionSettlement]?
         }
         let data = try await request("GET", path: "subscription/receipts", status: 200)
-        return try decode(Answer.self, from: data).receipts.compactMap { row in
+        let answer = try decode(Answer.self, from: data)
+        let receipts = answer.receipts.compactMap { row -> SubscriptionReceipt? in
             guard let url = URL(string: row.url).flatMap({ try? Self.page($0) }) else { return nil }
             return SubscriptionReceipt(
                 id: row.id, paidOn: row.paidOn, amountCents: row.amountCents, currency: row.currency,
                 plan: row.plan.flatMap(SubscriptionPlan.init(key:)), url: url,
                 pdfURL: row.pdfURL.flatMap(URL.init(string:)).flatMap { try? Self.page($0) })
         }
+        return SubscriptionBillingHistory(receipts: receipts, settlements: answer.settlements ?? [])
+    }
+
+    public func review(_ operation: SubscriptionChangeOperation, plan: SubscriptionPlan?) async throws -> SubscriptionChangeReview {
+        struct Answer: Decodable { let review: SubscriptionChangeReview }
+        var params = ["operation": operation.rawValue]
+        params["plan"] = plan?.key
+        let data = try await request("POST", path: "subscription/review", status: 200,
+            body: JSONEncoder().encode(params), conflict: .reviewUnavailable)
+        let review = try decode(Answer.self, from: data).review
+        guard review.action == operation, plan == nil || review.plan == plan,
+              review.restartsRenewal == (operation == .resume || operation == .switchPlan), !review.token.isEmpty else {
+            throw SubscriptionServiceError.invalidResponse
+        }
+        return review
+    }
+
+    public func confirm(_ token: String) async throws -> SubscriptionSnapshot {
+        let data = try await request("POST", path: "subscription/confirm", status: 200,
+            body: JSONEncoder().encode(["token": token]), conflict: .reviewUnavailable)
+        return try decode(SubscriptionAnswer.self, from: data).subscription
     }
 
     public func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot {
@@ -248,6 +273,7 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         if !query.isEmpty { url.append(queryItems: query) }
         var request = URLRequest(url: url, timeoutInterval: HTTPTransport.requestTimeout)
         request.httpMethod = method
+        request.setValue("1", forHTTPHeaderField: "X-Leverage-Billing-Review")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let stored { request.setValue("Bearer \(stored)", forHTTPHeaderField: "Authorization") }
         if let body {
@@ -267,14 +293,19 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         guard let http = response as? HTTPURLResponse else { throw SubscriptionServiceError.invalidResponse }
         // The service's own refusals are JSON with an `error`; a proxy in
         // front of it answers 502 and 503 too, in HTML.
-        let fromService = http.mimeType == "application/json" && Self.hasError(data)
+        let problem = http.mimeType == "application/json" ? try? JSONDecoder().decode(Problem.self, from: data) : nil
+        let fromService = problem != nil
         switch http.statusCode {
         case status: return data
         // Only the service's own refusal of the session signs out, as with
         // the account service (`HostedSessionClient`): a 401 a proxy answers
         // is not understood, and ends nothing.
-        case 401 where Self.problem(in: http, data: data) == Self.sessionRejected:
+        case 401 where problem?.error == Self.sessionRejected:
             throw SubscriptionServiceError.signedOut
+        case 409 where conflict == .alreadySubscribed && problem?.code == "subscription_settling":
+            throw SubscriptionServiceError.checkoutSettling
+        case 409 where path == "subscription/portal" && problem?.code == "portal_unavailable_during_grant":
+            throw SubscriptionServiceError.portalUnavailableDuringGrant
         case 409 where fromService: throw conflict
         case 502 where fromService: throw SubscriptionServiceError.stripeFailed
         case 503 where fromService: throw SubscriptionServiceError.notSetUp
@@ -283,19 +314,12 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         }
     }
 
-    private struct Problem: Decodable { let error: String }
-
-    /// The service's refusal of the hosted session, the account service's words.
+    /// The account service's refusal of the hosted session.
     static let sessionRejected = "Sign in to Leverage again."
 
-    private static func hasError(_ data: Data) -> Bool {
-        (try? JSONDecoder().decode(Problem.self, from: data)) != nil
-    }
-
-    /// The service's own JSON error text, if the reply is one.
-    private static func problem(in http: HTTPURLResponse, data: Data) -> String? {
-        guard http.mimeType == "application/json" else { return nil }
-        return (try? JSONDecoder().decode(Problem.self, from: data))?.error
+    private struct Problem: Decodable {
+        let error: String
+        let code: String?
     }
 }
 

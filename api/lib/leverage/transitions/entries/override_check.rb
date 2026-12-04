@@ -22,6 +22,9 @@ module Leverage
       #
       # An override can approve the action stopped by this exact failed
       # gate, or let an action waiting on this errored gate be checked again.
+      # Deploy a live app is approved only by the owner, for the digest
+      # shown (FR-176): letting its failed gate through requests it again
+      # (action.requested) and holds the task with owner_approval.
       # An already overridden, final approval, or cancelled check is refused.
       #
       # Params: id (the rule check), reason.
@@ -97,7 +100,11 @@ module Leverage
         end
 
         def override_action(ctx)
-          if (hold = stopped_hold)
+          if (hold = stopped_hold) && HostedApps.deploy?(action)
+            requested = Actions.request_again(ctx, action, rule_check: @check)
+            Holds.close(ctx, hold: hold, task: @task, choice: OVERRIDE_ONCE)
+            Finishing.open_owner_approval(ctx, action, cause: requested)
+          elsif hold
             approved = Actions.approve(ctx, action, by: ctx.actor, rule_check: @check)
             Holds.close(ctx, hold: hold, task: @task, choice: OVERRIDE_ONCE)
             Finishing.settle(ctx, @task.reload, by: approved)

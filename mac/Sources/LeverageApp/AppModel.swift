@@ -581,14 +581,23 @@ final class AppModel {
     }
 
     /// Sign out in the app menu (MA-6): ends the session on the server when
-    /// it can be reached, and here either way.
-    func signOut() async {
-        guard canSignOut else { return }
+    /// it can be reached, and here either way. Answers false when this Mac
+    /// could record the sign-out of its offline access neither in the
+    /// support folder nor in the Keychain: the app still shows Sign in, and
+    /// reopens no workspace offline until the next sign-in, but the next
+    /// launch may not know of it.
+    @discardableResult
+    func signOut() async -> Bool {
+        guard canSignOut else { return true }
+        var recorded = true
         if let account = runtime.hostedAccount, let url = apiURL {
             hostedRecovery?.cancel()
             let token = try? account.sessions.load()
             try? account.sessions.clear()
-            account.beginRevocation()
+            recorded = account.beginRevocation()
+            if !recorded {
+                log.warning("the sign-out could not be recorded on this Mac; nothing reopens offline until the next sign-in")
+            }
             if let generation = activeSessionGeneration {
                 sessionEnded(generation: generation)
             } else {
@@ -601,6 +610,7 @@ final class AppModel {
             sessionEnded(generation: generation)
             _ = try? await raw.signOut(key: IdempotencyKey())
         }
+        return recorded
     }
 
     /// Whether Settings offers Delete account: signed in with a hosted account (FR-086).

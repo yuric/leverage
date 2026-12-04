@@ -233,8 +233,8 @@ class BillingRaceTest < ActiveSupport::TestCase
 
   test "a slow read of one subscription never restores it after another subscription replaced the snapshot" do
     StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
-    # B, an older subscription, has ended.
-    stub_stripe(:get, "/subscriptions/sub_test_b", subscription_object("sub_test_b", status: "canceled", created: 60.days.ago))
+    # B began after A and has also ended.
+    stub_stripe(:get, "/subscriptions/sub_test_b", subscription_object("sub_test_b", status: "canceled", created: 1.hour.ago))
     started = Queue.new
     release = Queue.new
     # A: the slow read saw it active; Stripe has ended it since.

@@ -34,6 +34,8 @@ function loadAll(...emails) {
   const forms = emails.map(makeForm);
   const pageshow = [];
   const document = {
+    // The user list has no Settings form or invalid plan field.
+    querySelector() { return null; },
     querySelectorAll: (selector) =>
       (selector === "form[data-confirm-email]" ? forms.map((f) => f.form) : []),
   };

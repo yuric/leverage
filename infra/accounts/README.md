@@ -101,6 +101,9 @@ installation, inspect replacements before updating any stateful resource.
    are written, and a rollback across one, follows
    [Releases that change billing writes](#releases-that-change-billing-writes)
    instead.
+10. For the subscription lifecycle upgrade, once the billing-enabled web
+    service is stable on the migrated image, run the one-time
+    [billing history import](#billing-history) and check its exit status.
 
 ## Alarms
 
@@ -158,6 +161,21 @@ does not exist.
 
 Sign in to the web account, then open `/admin`.
 
+## Billing history
+
+From the repository root, run the import on the deployed web task:
+
+```sh
+infra/accounts/run-job.sh backfill-billing-history
+```
+
+It imports dated evidence for each bound customer in the configured Stripe
+environment. A failed customer leaves the others eligible. The job reports
+failure counts and exits nonzero if any failed. Check the web task logs,
+resolve the reported error class, and rerun the same command. Confirmed
+evidence is deduplicated across runs. Earlier records with no provable
+actor or transition remain identified as such.
+
 ## Retry pending Stripe emails
 
 With billing enabled, run this from the repository root using the authorized
@@ -177,27 +195,44 @@ reports their count in the web task's CloudWatch Logs.
 
 The web task runs the subscription service of ADR 0023. It starts with
 billing off: `EnableBilling=false`, no Stripe secret, and the billing calls
-answer 503. Only the web task receives the Stripe secrets; the worker and
-bootstrap tasks never do. Use a Stripe sandbox until the owner's go-live,
+answer 503. The web task receives the API key and webhook signing secret. The worker
+receives the API key to settle pending refunds. Use a Stripe sandbox until the owner's go-live,
 and never put a live key in a test.
 
 1. In the Stripe sandbox, create one recurring monthly Price in US dollars
    per plan: Starter $7, Plus $20 and Pro $100. Turn on Stripe Tax and set
    the origin address. In Checkout and the customer portal, turn on cards,
    Link and Apple Pay. In the portal configuration, allow updating the
-   payment method, switching between the three Prices with
-   `create_prorations` and cancelling at the end of the period. Under
+   payment method and cancelling at the end of the period. Use Leverage's
+   reviewed changes for prorated switching. Keep Stripe portal prorations
+   off for price/quantity changes and immediate cancellation to support
+   complimentary upgrades on classic billing, including sessions already
+   issued while a grant is in effect. Disable the Stripe-hosted no-code
+   portal login link on any configuration that would let affected customers
+   make prorated changes outside Leverage. Under
    revenue recovery, set Smart Retries to 2 weeks and "Cancel the
    subscription" when the retries fail.
 2. Create a restricted API key with write access to Customers, Checkout
    Sessions, Customer portal and Subscriptions. The plan and cancellation
-   calls update the subscription. Give Invoices and Payment methods read
-   access and set **Prices: Read** for the admin plan confirmation.
+   calls update the subscription. Enable invoice previews, invoice and
+   invoice-item updates, credit notes and refunds. Allow reads of Prices,
+   payment methods, invoice payments, payment intents, charges and disputes.
+   Verify these permissions with a test-mode change and revocation. Before
+   enabling live billing, confirm the credit note on the paid test invoice
+   and the successful refund to its original payment method.
 3. Add a webhook endpoint at `https://accounts.ageoflever.com/stripe/webhook`
    for `checkout.session.completed`, `checkout.session.expired`,
    `customer.subscription.created`, `customer.subscription.updated`,
    `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`
-   and `customer.updated`, and reveal its signing secret.
+   and `customer.updated`. For revocation reconciliation also subscribe to
+   `refund.created`, `refund.updated`, `refund.failed`, `invoice.voided`,
+   `credit_note.created`, `credit_note.updated`, `credit_note.voided`,
+   `charge.dispute.created`, `charge.dispute.updated` and
+   `charge.dispute.closed`. Create the endpoint at API version
+   `2026-11-18.endive`, the version the service pins in
+   `accounts/config/initializers/stripe.rb`; Stripe shapes each event for the
+   endpoint's version, and the parsers in `accounts/app/models/billing/` read
+   that shape. Reveal the endpoint signing secret.
 4. Store each value in Secrets Manager from a file that only you can read,
    never on the command line, and remove the files afterwards. Record both
    ARNs from the output.
@@ -210,7 +245,7 @@ and never put a live key in a test.
    ```
 
    To change a value later, use `put-secret-value` with the same names, then
-   restart the web service. The IAM bootstrap stack already lets the
+   restart the web and worker services. The IAM bootstrap stack already lets the
    execution role read these two names.
 5. Update the service stack with `EnableBilling=true`,
    `StripeApiKeySecretArn`, `StripeWebhookSecretArn`, `StripePriceStarter`,

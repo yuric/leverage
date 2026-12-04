@@ -4,6 +4,9 @@ import LeverageKit
 public enum SubscriptionStoreError: Error, Equatable, Sendable {
     /// The file could not be written; its path.
     case writeFailed(path: String)
+    /// The file is there but could not be read, so nothing is written over
+    /// it; its path.
+    case readFailed(path: String)
 }
 
 /// `SubscriptionStoring` on one small JSON file in the support folder, mode
@@ -18,17 +21,21 @@ public enum SubscriptionStoreError: Error, Equatable, Sendable {
 /// account, by its id: `{"version":2,"accounts":{"<id>":<snapshot>}}`. A
 /// snapshot is given back only for its own account, so signing out, or
 /// another account signing in, hides it without deleting it, with the
-/// owner's payment notes. A snapshot this build cannot read is kept as it
-/// was written, and a file it cannot read is moved aside, not written over.
+/// owner's payment notes. An account with no snapshot is unknown (nil), not
+/// No subscription. A snapshot this build cannot read is kept as it was
+/// written. A file that is not JSON of this shape is moved aside, not
+/// written over; a file that is there but cannot be read at all (its
+/// permissions, say) is left as it is, and nothing is saved over it.
 ///
 /// Builds before it kept one bare snapshot, for no account, in
-/// `subscription.json`. That file is never written over: the first read
-/// moves it aside, unchanged, to `subscription-v1.json` (or
-/// `subscription-v1-2.json` and on, when that name is taken). Nothing of it
-/// is shown. Its notes on a failed payment go to the one account the
-/// service reports that very payment due for (`legacyNotes`). An earlier
-/// build run again finds no `subscription.json`, which it reads as no
-/// subscription until its own read of the service.
+/// `subscription.json`. That file holds no account id, so whose it was
+/// cannot be known: nothing of it is shown to any account, and the
+/// subscription service supplies the state again. It is never written over
+/// nor deleted: the first read moves it aside, unchanged, to
+/// `subscription-v1.json` (or `subscription-v1-2.json` and on, when that
+/// name is taken), where the owner's notes written in that build stay. An
+/// earlier build run again finds no `subscription.json`, which it reads as
+/// no subscription until its own read of the service.
 public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
     public static let fileName = "subscription-accounts.json"
     /// The file of the builds that kept one snapshot for no account.
@@ -50,22 +57,31 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
 
     private static func key(_ account: UUID) -> String { account.uuidString.lowercased() }
 
-    /// The file as JSON objects: each account's snapshot as written, and
-    /// which account each set-aside file's notes were given to. Empty when
-    /// there is no file; `unreadable` when there is one this build cannot read.
+    /// The file as JSON objects: each account's snapshot as written. Empty
+    /// when there is no file; `unreadable` when there is one that is not of
+    /// this shape.
     private struct Contents {
         var accounts: [String: Any] = [:]
-        var claims: [String: String] = [:]
         var unreadable = false
     }
 
-    private func readContents() -> Contents {
-        guard let data = FileManager.default.contents(atPath: file.path) else { return Contents() }
+    /// Only a missing file reads as empty: any other failure to read it is
+    /// thrown, so that nothing is written over a file that may hold every
+    /// account's snapshot.
+    private func readContents() throws -> Contents {
+        let data: Data
+        do {
+            data = try Data(contentsOf: file)
+        } catch CocoaError.fileReadNoSuchFile {
+            return Contents()
+        } catch {
+            throw SubscriptionStoreError.readFailed(path: file.path)
+        }
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               object["version"] as? Int == Self.version,
               let accounts = object["accounts"] as? [String: Any]
         else { return Contents(unreadable: true) }
-        return Contents(accounts: accounts, claims: object["legacy_claims"] as? [String: String] ?? [:])
+        return Contents(accounts: accounts)
     }
 
     /// Writes `contents` beside the file and moves it in, so a failed write
@@ -75,8 +91,7 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             if contents.unreadable { try setAside(file, as: "subscription-accounts-unreadable") }
-            var object: [String: Any] = ["version": Self.version, "accounts": contents.accounts]
-            if !contents.claims.isEmpty { object["legacy_claims"] = contents.claims }
+            let object: [String: Any] = ["version": Self.version, "accounts": contents.accounts]
             try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
                 .write(to: file, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
@@ -111,76 +126,40 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
         try? setAside(legacy, as: Self.setAsideStem)
     }
 
-    /// The set-aside files, in the order they were set aside.
-    private func setAsideFiles() -> [String] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        let numbered = names.compactMap { name -> (Int, String)? in
-            if name == Self.setAsideName { return (1, name) }
-            guard name.hasPrefix(Self.setAsideStem + "-"), name.hasSuffix(".json"),
-                  let number = Int(name.dropFirst(Self.setAsideStem.count + 1).dropLast(".json".count))
-            else { return nil }
-            return (number, name)
-        }
-        return numbered.sorted { $0.0 < $1.0 }.map(\.1)
-    }
-
     private static func snapshot(_ entry: Any?) -> SubscriptionSnapshot? {
         guard let entry, JSONSerialization.isValidJSONObject(entry),
               let data = try? JSONSerialization.data(withJSONObject: entry) else { return nil }
         return try? JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: data)
     }
 
-    /// The snapshot kept for `account`; `.none` when there is none or it
-    /// cannot be read.
-    public func load(account: UUID) -> SubscriptionSnapshot {
+    /// The snapshot kept for `account`. Nil when there is none, or the file
+    /// cannot be read: the subscription is unknown.
+    public func kept(account: UUID) -> SubscriptionSnapshot? {
         lock.withLock {
             setAsideLegacyFile()
-            return Self.snapshot(readContents().accounts[Self.key(account)]) ?? .none
+            guard let contents = try? readContents(), !contents.unreadable else { return nil }
+            return Self.snapshot(contents.accounts[Self.key(account)])
         }
     }
 
-    /// Keeps the snapshot for `account`, leaving every other account's as
-    /// it was written.
-    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
+    /// Keeps the snapshot for `account`, with the notes already kept for it
+    /// on the same failed payment, leaving every other account's as it was
+    /// written; answers what it kept. A file that cannot be read is not
+    /// written over.
+    @discardableResult
+    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionSnapshot {
         try lock.withLock {
             setAsideLegacyFile()
-            var contents = readContents()
+            var contents = try readContents()
+            let merged = snapshot.withNotes(keptIn: Self.snapshot(contents.accounts[Self.key(account)]))
             do {
                 contents.accounts[Self.key(account)] =
-                    try JSONSerialization.jsonObject(with: JSONEncoder.subscription.encode(snapshot))
+                    try JSONSerialization.jsonObject(with: JSONEncoder.subscription.encode(merged))
             } catch {
                 throw SubscriptionStoreError.writeFailed(path: file.path)
             }
             try write(contents)
-        }
-    }
-
-    /// The owner's notes in a set-aside file whose failed payment is `due`.
-    /// An earlier build's record has no invoice id, so the whole payment
-    /// record must match: plan, amount, currency, declined and pay-by days,
-    /// and end of the paid period. The notes go to the first account they
-    /// are asked for, which is recorded, so no other account is given them;
-    /// that account may ask again. The set-aside file itself is never changed.
-    public func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote] {
-        lock.withLock {
-            setAsideLegacyFile()
-            var contents = readContents()
-            guard !contents.unreadable else { return [] }
-            let owner = Self.key(account)
-            for name in setAsideFiles() {
-                guard let data = FileManager.default.contents(atPath: folder.appendingPathComponent(name).path),
-                      let kept = try? JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: data),
-                      kept.state == .paymentDue(due), !kept.localNotes.isEmpty
-                else { continue }
-                if let claimant = contents.claims[name] {
-                    if claimant == owner { return kept.localNotes }
-                    continue
-                }
-                contents.claims[name] = owner
-                guard (try? write(contents)) != nil else { return [] }
-                return kept.localNotes
-            }
-            return []
+            return merged
         }
     }
 }

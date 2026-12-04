@@ -24,7 +24,7 @@ class World
   TOKEN_KEY = OpenSSL::PKey::EC.generate("prime256v1")
   TOKEN_KEY_ID = "test-1".freeze
   SESSION_LABEL = /\Amade-up-/
-  # The release the service runs as (SERVICE_BUILD).
+  # The deployment the service runs as (Store, build).
   BUILD = "made-up-build-1".freeze
 
   attr_reader :deps, :journal, :kv, :store, :accounts, :registry, :functions, :database, :signer, :sites, :logs,

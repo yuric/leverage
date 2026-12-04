@@ -127,16 +127,46 @@ enum LiveAppFixtures {
         page(liveApp(.build), action: action(.awaitingBuild), events: [event(.actionBuildRequested, seq: 5, at: 0)])
     }
 
+    /// The deploy's open approval item, at revision 2.
+    static let approvalItem: InboxItem = {
+        var approval = LiveAppFixtures.item(.approval, cause: nil, choices: [.approve, .stop])
+        approval.revision = 2
+        return approval
+    }()
+
     static var waitingForApproval: TaskPage {
         page(
             liveApp(.waitingForApproval), action: action(.requested), holds: [hold(.ownerApproval)],
-            items: [item(.approval, cause: nil, choices: [.approve, .stop])],
+            items: [approvalItem],
             events: [
                 event(.actionBuildRequested, seq: 5),
                 event(.actionImageRecorded, seq: 6, at: 40, payload: [
                     "image_digest": .string(digest), "snapshot_hash": .string(String(repeating: "a", count: 64)),
                 ]),
                 event(.actionRequested, seq: 7, at: 41),
+            ])
+    }
+
+    /// The digest of the image built after rework and an edit.
+    static let nextDigest = String(repeating: "1", count: 64)
+
+    /// The next image's open approval item, at revision 1.
+    static let nextApprovalItem: InboxItem = {
+        var approval = LiveAppFixtures.item(.approval, cause: nil, choices: [.approve, .stop])
+        approval.revision = 1
+        return approval
+    }()
+
+    /// The same deploy waiting for the owner's approval of the next image.
+    static var waitingForNextApproval: TaskPage {
+        page(
+            liveApp(.waitingForApproval), action: action(.requested), holds: [hold(.ownerApproval)],
+            items: [nextApprovalItem],
+            events: Array(waitingForApproval.events.dropFirst()) + [
+                event(.actionImageRecorded, seq: 12, at: 90, payload: [
+                    "image_digest": .string(nextDigest), "snapshot_hash": .string(String(repeating: "b", count: 64)),
+                ]),
+                event(.actionRequested, seq: 13, at: 91),
             ])
     }
 

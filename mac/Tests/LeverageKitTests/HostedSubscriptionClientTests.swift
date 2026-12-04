@@ -409,6 +409,44 @@ struct HostedSubscriptionClientTests {
         }
     }
 
+    @Test("checkout distinguishes a settling previous subscription from an active subscription")
+    func checkoutSettling() async {
+        let host = client("settling.subscription.test", answers: [
+            Self.json(409, #"{"code":"subscription_settling","error":"Wait for invoice items."}"#)
+        ])
+        await #expect(throws: SubscriptionServiceError.checkoutSettling) { _ = try await host.openCheckout(for: .plus) }
+    }
+
+    @Test("a switch review sends only the selected plan and commits only the reviewed token")
+    func switchReview() async throws {
+        let host = "review.subscription.test"
+        let client = client(host, answers: [
+            Self.json(200, #"{"review":{"action":"switch","plan":"pro","token":"one-time","currency":"usd","amount_cents":3000,"adjustment_cents":1000,"interval":"month","interval_count":1,"effective_at":"2027-01-15T10:30:00Z","period_ends_at":"2027-02-01T10:30:00Z","restarts_renewal":true}}"#),
+            Self.json(200, #"{"subscription":{"status":"active","plan":"pro","renews_on":"2027-02-01T10:30:00Z","management":{"condition":"renewing","amount_cents":3000,"currency":"usd","interval":"month","interval_count":1}}}"#),
+            Self.json(409, #"{"error":"Review again."}"#)
+        ])
+        let terms = try await client.review(.switchPlan, plan: .pro)
+        #expect(terms.adjustmentCents == 1000 && terms.restartsRenewal)
+        let result = try await client.confirm(terms.token)
+        #expect(result.management?.amountCents == 3000)
+        await #expect(throws: SubscriptionServiceError.reviewUnavailable) { _ = try await client.confirm(terms.token) }
+        let requests = StubURLProtocol.requests(host: host)
+        #expect(requests.map { $0.url?.path() } == ["/subscription/review", "/subscription/confirm", "/subscription/confirm"])
+        #expect(requests.allSatisfy { $0.header("X-Leverage-Billing-Review") == "1" && $0.header("Authorization") == "Bearer \(Self.bearer)" })
+        #expect(try JSONDecoder().decode([String: String].self, from: #require(requests[0].body)) == ["operation": "switch", "plan": "pro"])
+        #expect(try JSONDecoder().decode([String: String].self, from: #require(requests[1].body)) == ["token": "one-time"])
+    }
+
+    @Test("billing history reads a refund, its next-invoice adjustment and the original method after the plan ends")
+    func priorRefund() async throws {
+        let client = client("settlement.subscription.test", answers: [Self.json(200,
+            #"{"receipts":[],"settlements":[{"id":"rev_1","revoked_on":"2027-01-15T10:30:00Z","amount_cents":1333,"adjustment_cents":-1000,"cash_cents":1333,"balance_cents":0,"currency":"usd","destination":"Original payment method","status":"pending","invoice_id":"in_test"}]}"#)])
+        let history = try await client.billingHistory()
+        #expect(history.receipts.isEmpty)
+        #expect(history.settlements.first?.adjustmentCents == -1000)
+        #expect(history.settlements.first?.status == "pending")
+    }
+
     @Test("a plan change posts the plan key and returns the subscription the service answers with (FR-014)")
     func changePlan() async throws {
         let host = "plan.subscription.test"
@@ -550,11 +588,18 @@ struct HostedSubscriptionClientTests {
         await #expect(throws: expected) { _ = try await client.openCheckout(for: .starter) }
     }
 
+    @Test("a grant that prevents opening the portal keeps its support message")
+    func portalGrantConflict() async throws {
+        let host = "portal-grant.subscription.test"
+        let client = client(host, answers: [Self.json(409, #"{"error":"Contact support.","code":"portal_unavailable_during_grant"}"#)])
+        await #expect(throws: SubscriptionServiceError.portalUnavailableDuringGrant) { _ = try await client.openPortal(.paymentMethodUpdate) }
+    }
+
     @Test("the service's own rejection of the session is a sign-out, on every call")
     func sessionRejected() async throws {
         let host = "rejected.subscription.test"
         let rejection = Self.json(401, #"{"error":"Sign in to Leverage again."}"#)
-        let client = client(host, answers: Array(repeating: rejection, count: 9))
+        let client = client(host, answers: Array(repeating: rejection, count: 12))
         let checkout = SubscriptionCheckout(
             url: URL(string: "https://checkout.stripe.com/c/pay/cs_test_plus")!, plan: .plus, attempt: "41")
         await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.subscription() }
@@ -566,7 +611,10 @@ struct HostedSubscriptionClientTests {
         await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.receipts() }
         await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.changePlan(to: .pro) }
         await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.cancelSubscription() }
-        #expect(StubURLProtocol.requests(host: host).count == 9)
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.review(.resume, plan: nil) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.confirm("once") }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.billingHistory() }
+        #expect(StubURLProtocol.requests(host: host).count == 12)
     }
 
     @Test("a 409 from the portal means there is nothing to manage")

@@ -477,9 +477,8 @@ Where two inventories chose differently, the decision names the conflict.
   call, and every later report with a spend above zero in that project
   was refused. Alternatives: a lower ceiling, or one set in workspace
   settings; or a total that saturates instead of refusing.
-- **DB-58** `[shape]` Awaiting the owner (question 45 in
-  `docs/IMPLEMENTATION.md`; pull request #203 is held until it is
-  answered). `mention.attempt_ended` gains the ending `failed` as
+- **DB-58** `[shape]` Answered yes by the owner on 2026-12-04 (question
+  45 in `docs/IMPLEMENTATION.md`; pull request #203 built it). `mention.attempt_ended` gains the ending `failed` as
   version 2, not in place: the public beta-3 build wrote version 1, and a
   released version is never edited (README, Versioning). Version 1 stays
   registered for the logs that hold it, and every golden trace moved to
@@ -2012,6 +2011,66 @@ deploy". Each contract file is widened in place.
   share and Remove app would be accepted now, read from the same state
   table rows and guards the commands are refused by, and false while a
   change is pending. The Mac card shows exactly those.
+
+### A deploy keeps its identity through Edit contract
+
+- **The open deploy keeps its row (FR-170, FR-180).** `[reading]` The
+  hosting service binds a task's app to the `action_id` of its first push
+  grant and refuses any other `binding_mismatch`. Complete contract and
+  Edit contract therefore keep the task's Deploy a live app wherever the
+  new contract has a deploy, with the description and position the
+  contract gives it. This applies to an open deploy (not waived, revoked
+  or done), and to a waived one whether its `remove_app` teardown is
+  still unfinished, has failed or is done: the teardown's result and Try
+  again still name it (FR-187), and once its app is removed the hosting
+  service refuses the task's next push grant `app_removed`, so a fresh
+  deploy in its place could never run. The row is kept as any unchanged
+  action is: its state stays, and `task.contract_changed` names it
+  neither added nor removed. Any other changed action is still removed
+  and added anew. Descriptions and positions are not in the log, so
+  replay is unchanged and no event changes version.
+- **An edit cannot drop a deploy still bound to the hosting service
+  (FR-180).** `[reading]` As decided on the owner's behalf on 2026-12-04
+  (question 57 in docs/IMPLEMENTATION.md), Edit contract and Complete
+  contract are refused `invalid_state`, with a `reason` the owner can act on, when the new
+  contract has no deploy while the task's deploy may hold a place (the
+  helper took up a `deploy_app` request for it) or is waived with a
+  teardown unfinished or failed. Cancel still takes the place down. A
+  waived deploy whose teardown is done may be dropped.
+- **A failed teardown is tried again from any state (FR-180, FR-187).**
+  `[reading]` A deploy waived in review is kept through Edit contract, so
+  its task can be in Backlog, Ready, Working or In review when its
+  teardown fails. Remove app accepts Try again (`teardown_failed`) in
+  those states as in Finishing, Done and Cancelled. Cancel resolves the
+  task's Needs you items, the Live app change failed item among them, so
+  Cancel first asks for a failed teardown again; a new failure opens the
+  item on the cancelled task with Try again.
+- **The owner's deploy approval names the image shown (FR-176).**
+  `[shape]` Because the action keeps its id through Return for rework and
+  Edit contract, `approve_action` by the owner on a deploy must carry the
+  optional `binding` that `BoundChoiceRequest` already defines. It names
+  the open approval item, its revision, the choice `approve`, and the
+  `image_digest` shown. The existing binding check then refuses
+  `invalid_state` for a closed or revised item or any other digest. An
+  approval with no binding, as an earlier Mac sends, is refused
+  `invalid_state` too, never accepted. The request schema is unchanged.
+  The Live app card and Needs you send the binding, and golden trace 29's
+  approval carries it. The Live app card takes the binding of the card the
+  owner clicked, at the click, so a read that arrives before the request
+  is sent cannot swap in the next image.
+- **The owner's Stop of a deploy names the image shown too (FR-176).**
+  `[shape]` `stop_action` by the owner on a deploy must carry the same
+  `binding`, with the choice `stop`; one with none is refused
+  `invalid_state`. A Stop shown for an earlier image then never stops the
+  next one, which stays requested.
+- **Letting a deploy's failed gate through asks for the owner's approval
+  (FR-176).** `[reading]` L200 makes an override of the check that
+  stopped an action the owner approving it. For Deploy a live app, which
+  only the owner approves for the digest shown, the override clears the
+  gate only: it writes `check.overridden`, then `action.requested` again
+  (the action machine's `stopped` to `requested` by `override_check`),
+  closes `action_stopped` and holds the task with `owner_approval`, whose
+  Approval item shows the digest. No approval job is queued (FR-176).
 
 ## Coverage index
 

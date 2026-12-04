@@ -24,9 +24,18 @@ struct SubscriptionContent: View {
                 if model.sheet == nil, let failure = model.failure {
                     SubscriptionFailureLine(model: model, failure: failure)
                 }
-                switch model.content {
-                case .choose: SubscriptionPlansSection(model: model)
-                case .subscription(let details): SubscriptionDetailsSection(model: model, details: details)
+                if let status = model.restrictedStatus {
+                    Text(verbatim: status).font(.headline)
+                    Text(SubscriptionCopy.reviewSupport.text)
+                    Button(SubscriptionCopy.updatePaymentMethod.text) { Task { await model.updatePaymentMethod() } }
+                    SubscriptionReceiptsSection(model: model)
+                } else {
+                    switch model.content {
+                    case .choose:
+                        SubscriptionPlansSection(model: model)
+                        if model.receiptsKey != nil { SubscriptionReceiptsSection(model: model) }
+                    case .subscription(let details): SubscriptionDetailsSection(model: model, details: details)
+                    }
                 }
             }
             .frame(maxWidth: 640, alignment: .leading)
@@ -241,8 +250,21 @@ private struct SubscriptionDetailsSection: View {
         VStack(alignment: .leading, spacing: 14) {
             if let banner = details.banner { bannerView(banner) }
             subscriptionPanel
+            if let management = model.subscription.snapshot.management,
+               let funded = management.grantFundedPlan, let end = management.grantEndsAt {
+                let name = model.subscription.plans.name(for: funded)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: SubscriptionCopy.grantExplanation.filled([
+                        "date": SubscriptionCopy.date(end, clock: model.subscription.clock), "plan": name
+                    ]))
+                    Button(SubscriptionCopy.returnToPaid.filled(["plan": name])) {
+                        Task { await model.review(.returnToPaid) }
+                    }
+                    .disabled(model.isWorking)
+                }
+            }
             methodPanel
-            receiptsPanel
+            SubscriptionReceiptsSection(model: model)
             if details.canCancel, let note = details.cancelNote {
                 HStack(alignment: .center, spacing: 12) {
                     Text(verbatim: note)
@@ -250,7 +272,7 @@ private struct SubscriptionDetailsSection: View {
                         .foregroundStyle(Tokens.Palette.text2)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button(SubscriptionCopy.cancelSubscription.text) { model.askToCancel() }
+                    Button(SubscriptionCopy.cancelSubscription.text) { Task { await model.reviewCancellation() } }
                         .disabled(model.isWorking)
                 }
             }
@@ -283,6 +305,10 @@ private struct SubscriptionDetailsSection: View {
             row(SubscriptionCopy.plan.text) {
                 Text(verbatim: details.planLine).fontWeight(.semibold)
                 Spacer()
+                if model.subscription.snapshot.management?.condition == "ending" {
+                    Button(SubscriptionCopy.resumeSubscription.text) { Task { await model.review(.resume) } }
+                        .disabled(model.isWorking)
+                }
                 if details.canChangePlan {
                     Button(SubscriptionCopy.changePlan.text) { model.showChangePlan() }
                         .disabled(model.isWorking)
@@ -343,11 +369,44 @@ private struct SubscriptionDetailsSection: View {
         }
     }
 
+    private func panelHeader(_ title: String, @ViewBuilder trailing: () -> some View) -> some View {
+        HStack {
+            Text(verbatim: title)
+                .fontWeight(.semibold)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            trailing()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private func row(_ label: String, @ViewBuilder value: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            Text(verbatim: label)
+                .foregroundStyle(Tokens.Palette.text2)
+                .frame(width: 140, alignment: .leading)
+            value()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SubscriptionReceiptsSection: View {
+    let model: SubscriptionPageModel
+
     /// The receipts, newest first (FR-012); View opens Stripe's (FR-013).
     /// When they cannot be read, View receipts opens Stripe's portal.
-    private var receiptsPanel: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            panelHeader(SubscriptionCopy.receipts.text) { EmptyView() }
+            HStack {
+                Text(SubscriptionCopy.receipts.text).fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
             switch model.receipts {
             case .loading:
                 Divider()
@@ -371,6 +430,29 @@ private struct SubscriptionDetailsSection: View {
                     }
                     .disabled(model.isWorking)
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+            ForEach(model.settlements) { settlement in
+                Divider()
+                let clock = model.subscription.clock
+                let amount = SubscriptionCopy.money(cents: settlement.amountCents, currency: settlement.currency, clock: clock)
+                let status = settlement.status.replacingOccurrences(of: "_", with: " ")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: SubscriptionCopy.refundStatus.filled(["status": status.capitalized])).fontWeight(.semibold)
+                    Text(verbatim: SubscriptionCopy.date(settlement.revokedOn, clock: clock))
+                    if settlement.amountVerified == false {
+                        Text(SubscriptionCopy.amountUnverified.text)
+                    } else {
+                        Text(verbatim: SubscriptionCopy.refundDestination.filled(["amount": amount, "destination": settlement.destination]))
+                    }
+                    if settlement.amountVerified != false, let adjustment = settlement.adjustmentCents {
+                        Text(verbatim: SubscriptionCopy.invoiceAdjustment.filled([
+                            "amount": SubscriptionCopy.money(cents: adjustment, currency: settlement.currency, clock: clock)
+                        ]))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
@@ -408,29 +490,6 @@ private struct SubscriptionDetailsSection: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func panelHeader(_ title: String, @ViewBuilder trailing: () -> some View) -> some View {
-        HStack {
-            Text(verbatim: title)
-                .fontWeight(.semibold)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            trailing()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
-    private func row(_ label: String, @ViewBuilder value: () -> some View) -> some View {
-        HStack(spacing: 12) {
-            Text(verbatim: label)
-                .foregroundStyle(Tokens.Palette.text2)
-                .frame(width: 140, alignment: .leading)
-            value()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .accessibilityElement(children: .combine)
-    }
 }
 
 // MARK: the sheets (FR-008, FR-010, FR-014, FR-015)
@@ -447,6 +506,21 @@ struct SubscriptionSheet: View {
             case .waiting(let plan): waiting(plan)
             case .subscribed(let plan): subscribed(plan)
             case .changePlan: changePlan
+            case .review(let terms) where terms.action == .cancel:
+                title(SubscriptionCopy.cancelTitle.text)
+                note(SubscriptionCopy.cancelBody(endsOn: terms.periodEndsAt, clock: model.subscription.clock))
+            case .review(let terms) where terms.action == .returnToPaid:
+                let clock = model.subscription.clock
+                let name = plans.name(for: terms.plan)
+                title(SubscriptionCopy.returnToPaid.filled(["plan": name]))
+                note(SubscriptionCopy.reviewPrice.filled([
+                    "plan": name, "price": SubscriptionCopy.recurring(terms.amountCents, terms.currency, terms.interval, terms.intervalCount, clock: clock),
+                    "date": SubscriptionCopy.date(terms.effectiveAt, clock: clock)
+                ]))
+                if terms.equivalentArchivedPrice == true { note(SubscriptionCopy.equivalentArchivedPrice.text) }
+                note((terms.wasEnding == true ? SubscriptionCopy.returnEnding : .returnRenewing)
+                    .filled(["date": SubscriptionCopy.date(terms.periodEndsAt, clock: clock)]))
+            case .review(let terms): review(terms)
             case .confirmCancel: confirmCancel
             case nil: EmptyView()
             }
@@ -567,6 +641,23 @@ struct SubscriptionSheet: View {
         }
     }
 
+    private func review(_ terms: SubscriptionChangeReview) -> some View {
+        let clock = model.subscription.clock
+        let price = SubscriptionCopy.recurring(terms.amountCents, terms.currency, terms.interval, terms.intervalCount, clock: clock)
+        let name = plans.name(for: terms.plan)
+        return VStack(alignment: .leading, spacing: 10) {
+            title(terms.action == .resume ? SubscriptionCopy.resumeSubscription.text : SubscriptionCopy.confirmPlan.text)
+            note(SubscriptionCopy.reviewPrice.filled([
+                "plan": name, "price": price, "date": SubscriptionCopy.date(terms.effectiveAt, clock: clock)
+            ]))
+            if terms.restartsRenewal {
+                note(SubscriptionCopy.renewsAgain.filled(["date": SubscriptionCopy.date(terms.periodEndsAt, clock: clock)]))
+            }
+            let adjustment = SubscriptionCopy.money(cents: terms.adjustmentCents, currency: terms.currency, clock: clock)
+            note(SubscriptionCopy.estimatedAdjustment.filled(["amount": adjustment]))
+        }
+    }
+
     private var confirmCancel: some View {
         var endsOn: Date?
         if case .subscription(let details) = model.content { endsOn = details.endsOn }
@@ -605,6 +696,18 @@ struct SubscriptionSheet: View {
                 Button(SubscriptionCopy.done.text) { model.dismiss() }
                     .buttonStyle(PrimaryButtonStyle())
                     .keyboardShortcut(.defaultAction)
+            case .review(let terms) where terms.action == .cancel:
+                Button(SubscriptionCopy.keepSubscription.text) { model.dismiss() }.keyboardShortcut(.cancelAction)
+                Button(SubscriptionCopy.cancelSubscription.text, role: .destructive) { Task { await model.confirmReview() } }
+                    .disabled(model.isWorking)
+            case .review(let terms):
+                Button(SubscriptionCopy.back.text) { model.dismiss() }.keyboardShortcut(.cancelAction)
+                Button(terms.restartsRenewal ? SubscriptionCopy.confirmRenewal.text : SubscriptionCopy.confirmPlan.text) {
+                    Task { await model.confirmReview() }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.isWorking)
             case .changePlan:
                 Button(SubscriptionCopy.cancel.text) { model.dismiss() }
                     .keyboardShortcut(.cancelAction)

@@ -98,8 +98,8 @@ The service stack's [alarms](../infra/accounts/README.md#alarms) email the
 operator's `AlarmEmail` when the site answers 5xx, has no healthy web task,
 runs fewer tasks than desired, the mail worker stops reporting or account
 mail keeps failing. Plain `http://` answers only with a 301 to `https://`.
-The same service runs the subscription service: its web task alone holds
-the Stripe API key and webhook signing secret, loaded from Secrets Manager
+The web and refund worker tasks receive the Stripe API key from Secrets
+Manager. Only the web task receives the webhook signing secret
 (see [Billing](../infra/accounts/README.md#billing)). Billing stays off until
 both secrets and the three Price ids are set.
 Profile images are held in the retained S3 bucket described in
@@ -286,7 +286,8 @@ because the lock file does not record them. It also lists the images that
 digest, and the pinned Sparkle revision. The hosted accounts and hosting
 services are not in it. It omits what a build pulls in without a pin.
 Build provenance attestation is not done: the app is built and signed on
-the release Mac, not in GitHub Actions, and the options wait for the owner
+the release Mac, not in GitHub Actions, and none is added, as decided on
+the owner's behalf on 2026-12-04
 ([question 55](IMPLEMENTATION.md#questions-for-the-owner)).
 
 The generator reads only these forms, and refuses anything else. A refusal
@@ -682,7 +683,8 @@ folder under your home folder, are not refused.
 | The daily backups | `<support folder>/backups/leverage-<UTC time>.dump`, folder mode 0700, each file 0600 |
 | The last Needs you item the app announced | `<support folder>/inbox-cursor`, one number, mode 0600 |
 | Where the owner stands with first-run setup | `<support folder>/setup-progress`, one word, mode 0600 |
-| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription-accounts.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016), with the owner's notes on a failed payment, kept per hosted account id and shown only to that signed-in account. An earlier build's `subscription.json` is moved aside unchanged to `subscription-v1.json`; a build rolled back to finds no `subscription.json` and reads the service again |
+| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription-accounts.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016), with the owner's notes on a failed payment, kept per hosted account id and shown only to that signed-in account. An earlier build's `subscription.json` names no account: it is moved aside unchanged to `subscription-v1.json`, never deleted, and nothing of it, its notes included, is shown to any account; a build rolled back to finds no `subscription.json` and reads the service again |
+| Sign-outs not yet acknowledged by the device API | `<support folder>/revoked-leases/`, one empty file per lease, named by the SHA-256 of its local token; a lease with one, or whose marker cannot be looked for, is never reopened offline |
 | The API | `http://127.0.0.1:<port>`, the first free port from 47130 to 47139, kept in `API_PORT` in the server folder's `.env` |
 | A Claude or Codex login's settings | `<support folder>/accounts/<credential id>/` |
 | Pending local credential cleanup | `<support folder>/pending-removals/<credential id>`, empty files |
@@ -1358,8 +1360,8 @@ only on `127.0.0.1`, over plain HTTP. The app's database is the volume
 `leverage_db-data`.
 
 CI runs the same containers with a `.env` made by `scripts/make_env.py`,
-and the whole loop with stand-in tools on Linux; see
-`.github/workflows/ci.yml`.
+and, on every push to `main`, the whole loop with stand-in tools on
+Linux; see `.github/workflows/ci.yml`.
 
 The move to a server the owner controls is not decided in detail: _TBD_.
 
