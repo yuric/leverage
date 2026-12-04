@@ -41,6 +41,18 @@ class AdaptersTest < Minitest::Test
   end
 
   # Share's write of the app and the check that its account is not held
+  # An update in a transaction can remove attributes, so a field the
+  # store asks for as absent is never left behind as a null.
+  def test_an_update_in_a_transaction_removes_attributes
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    kv.write_all([{ update: :records, key: { "pk" => "APP#a", "sk" => "APP" }, set: { "state" => "reserved" },
+                    remove: %w[live_deploy_id] }])
+    update = client.api_requests.last[:params][:transact_items].sole[:update]
+    assert_match(/\ASET #s0 = :s0 REMOVE #r0\z/, update[:update_expression])
+    assert_equal "live_deploy_id", update[:expression_attribute_names]["#r0"]
+  end
+
   # are one transaction; a failed check is ConditionFailed.
   def test_a_checked_update_is_one_transaction
     client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")

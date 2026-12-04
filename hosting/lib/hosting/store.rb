@@ -270,10 +270,12 @@ module Hosting
       @kv.write_all([
                      { update: :names, key: { "name" => app["name"] }, set: { "state" => "reserved" },
                        condition: { equals: { "app_id" => app["app_id"], "state" => "live" } } },
-                     { update: :records, key: app_key(app["app_id"]), set: {
-                       "state" => "reserved", "live_version" => nil, "live_site_prefix" => nil, "live_digest" => nil,
-                       "live_deploy_id" => nil, "deployed_at" => nil
-                     }, condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } } }
+                     # Removed, not set to null: a null attribute still
+                     # exists, and the next switch asks for no live deploy
+                     # with attribute_not_exists (AwsAdapters::Dynamo).
+                     { update: :records, key: app_key(app["app_id"]), set: { "state" => "reserved" },
+                       remove: %w[live_version live_site_prefix live_digest live_deploy_id deployed_at],
+                       condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } } }
                    ])
       sync_written(app["name"], old)
     end

@@ -353,7 +353,17 @@ class LifecycleTest < Minitest::Test
     assert_equal 404, response.status
     refute @w.journal.any? { |entry| entry[0] == :invoke && entry[1] == name }, "the wrong version is never called"
     assert_equal "reserved", app["state"]
-    assert_nil app["live_deploy_id"]
+    # Removed, not written as null: DynamoDB keeps a null attribute, which
+    # the next switch's "no live deploy" condition (attribute_not_exists)
+    # would then refuse.
+    live = %w[live_version live_site_prefix live_digest live_deploy_id deployed_at]
+    assert_empty live & app.keys
+    # The owner's next deploy goes live.
+    _, grant = @w.grant(digest: World::THIRD_DIGEST)
+    @w.registry.push(grant["app"]["app_id"], World::THIRD_DIGEST)
+    _, again = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::THIRD_DIGEST })
+    Hosting::Deployer.new(@w.deps).run(again["deploy_id"])
+    assert_equal "succeeded", @w.store.deploy(again["deploy_id"])["state"]
   end
 
   # A redeploy switched onto a version that runs another image, tried

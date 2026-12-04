@@ -43,7 +43,7 @@ module Fakes
         if write[:put]
           @tables[write[:put]][key_of(write[:put], write[:item])] = Fakes.copy(write[:item])
         elsif write[:update]
-          update(write[:update], write[:key], set: write.fetch(:set, {}), add: write.fetch(:add, {}))
+          update(write[:update], write[:key], set: write.fetch(:set, {}), add: write.fetch(:add, {}), remove: write.fetch(:remove, []))
         end
       end
       nil
