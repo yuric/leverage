@@ -644,6 +644,24 @@ class SpendAlertsTest(unittest.TestCase):
         self.assertEqual("x", budget_name(block))
 
 
+class ReceiptKeyTest(unittest.TestCase):
+    """The permission guard denies kms:PutKeyPolicy on a receipt key to the
+    role that makes it, so KMS's check at creation cannot pass."""
+
+    KEY = (HERE / "receipt-key.yaml").read_text()
+
+    def test_the_key_is_made_without_the_policy_lockout_check(self):
+        self.assertIn("      BypassPolicyLockoutSafetyCheck: true\n", self.KEY)
+
+    def test_the_account_still_administers_the_key(self):
+        self.assertRegex(self.KEY, r"Sid: AccountAdministers\n\s+Effect: Allow\n\s+Principal: \{AWS: !Sub "
+                                   r"'arn:\$\{AWS::Partition\}:iam::\$\{AWS::AccountId\}:root'\}\n\s+Action: 'kms:\*'")
+
+    def test_the_guard_denies_the_policy_change_the_check_tries(self):
+        self.assertIn("Action: [kms:DisableKey, kms:ScheduleKeyDeletion, kms:PutKeyPolicy]",
+                      (HERE / "organization.yaml").read_text())
+
+
 class BudgetStopTest(unittest.TestCase):
     # "Stop new apps only" (HA-13): the stop records itself and throttles
     # no function and touches no edge entry.

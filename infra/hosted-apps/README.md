@@ -543,7 +543,10 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   only the infrastructure role may create one, for a new receipt key
   stack. Changing a receipt key stack's key policy or alias, or deleting
   the stack's alias, therefore needs the break-glass role, and a deleted
-  receipt key stack keeps its alias as it keeps its key.
+  receipt key stack keeps its alias as it keeps its key. Because the
+  guard also binds the infrastructure role, the receipt key template sets
+  `BypassPolicyLockoutSafetyCheck`: without it KMS refuses to make the
+  key, as the first deployment showed.
 - Only the deploy role may pass the app execution role, and the control,
   jobs, deploy and site unpacker roles may pass no other role;
   CloudFormation's infrastructure role passing the hosting roles to their
