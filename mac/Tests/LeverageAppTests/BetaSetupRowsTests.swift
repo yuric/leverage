@@ -275,7 +275,9 @@ struct BetaSetupRowsTests {
 
         try host.click(#"^Install\b"#)
         #expect(await host.waitToShow("couldn.t download the installer"), "the failed stage is named")
-        #expect(try host.shows("Retry install"))
+        // The button is drawn from the same failure, but not always in the
+        // same pass as the line above it.
+        #expect(await host.waitToShow("Retry install"))
         #expect(try host.shows("Copy command"), "the manual command stays after the install failed")
         #expect(BetaSetupHost.skeleton(try host.recognizedText()).contains(
             BetaSetupHost.skeleton("curl -fsSL https://claude.ai/install.sh | bash")), "and it is still drawn")

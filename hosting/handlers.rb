@@ -65,17 +65,7 @@ module Hosting
     end
 
     def teardown_worker(event:, context:)
-      if event["remove_app"]
-        Remover.new(deps).run(event["remove_app"])
-      elsif event["remove_deploy"]
-        Remover.new(deps).run_deploy_removal(event["remove_deploy"])
-      elsif event["clean_up"]
-        # A succeeded deploy's cleanup the hourly sweep found unfinished: a
-        # retry of the finished deploy, which runs only its cleanup.
-        Deployer.new(deps).run(event["clean_up"])
-      else
-        Teardown.new(deps).run(event.fetch("teardown_account"))
-      end
+      TeardownWorker.run(deps, event)
       nil
     end
 

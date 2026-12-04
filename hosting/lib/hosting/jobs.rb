@@ -122,8 +122,10 @@ module Hosting
     # The hourly sweep, after the edge's mend: ends what no call or worker
     # is left to end. A deploy with no worker left is failed
     # (Store#settle_deploy); a succeeded deploy whose cleanup did not
-    # finish (Deployer#clean_up!) is handed to a teardown worker, which
-    # runs the deploy worker's cleanup; and a removal of an app or of one
+    # finish (Deployer#clean_up!), or a switched one whose image check is
+    # due (image_check_due?), is handed to a teardown worker, which runs
+    # only the deploy worker's cleanup, check and repair, never its steps
+    # (Deployer#repair); and a removal of an app or of one
     # deploy whose worker stopped is started again (Remover). One item's
     # failure is logged and the rest go on; the sweep then raises, so the
     # figures function's Errors alarm counts it.
@@ -163,16 +165,24 @@ module Hosting
 
     # A switched web deploy with no receipt whose version was never read
     # as running its own image, or whose repair is pending
-    # (Deployer#guard_live_image!): a teardown worker runs the deploy
-    # worker again, which checks it and repairs the route, until the route
-    # is safe. Not while its own worker may still run (WORKER_SECONDS from
-    # its start), and for at most CLEANUP_DAYS.
+    # (Deployer#guard_live_image!): a teardown worker checks it and
+    # repairs the route (Deployer#repair), until the route is safe. Not
+    # while its own worker may still run (WORKER_SECONDS from its start).
+    # One that still owns the app's live route is checked however old it
+    # is (a deploy an older worker failed may still be serving); one that
+    # owns nothing, for at most CLEANUP_DAYS.
     def image_check_due?(deploy, now)
       return true if deploy[Deployer::REPAIR] == "pending"
       return false unless deploy["switched"] && deploy["version"] && deploy["state"] != "succeeded"
       return false if deploy[Deployer::WRONG_IMAGE] || deploy[Deployer::IMAGE_CHECKED] || deploy["started_at"].nil?
       age = now - Time.iso8601(deploy["started_at"])
-      age > CLEANUP_RETRY_AFTER && age < CLEANUP_DAYS * 86_400
+      return false unless age > CLEANUP_RETRY_AFTER
+      age < CLEANUP_DAYS * 86_400 || owns_live_route?(deploy)
+    end
+
+    def owns_live_route?(deploy)
+      app = @store.app(deploy["app_id"])
+      !app.nil? && app["state"] == "live" && app["live_deploy_id"] == deploy["deploy_id"]
     end
 
     # Returns the number of failures, each logged: the items' read, or

@@ -17,6 +17,11 @@ module Hosting
     # On a reserved app whose route was withdrawn after an earlier deploy
     # had gone live (withdraw_route!).
     LIVE_BEFORE = "live_before".freeze
+    # On a web app, the grant whose deploy made its database, and the one
+    # whose deploy made its function, each recorded before it was made
+    # (claim_resource), so a Waive of another grant never takes them
+    # with the whole app (Remover#remove_deploy, Remover#start).
+    RESOURCE_GRANTS = { database: "database_grant_id", function: "function_grant_id" }.freeze
 
     # edge: the key value store CloudFront's viewer function reads
     # (EdgeSites), or nil where a function never writes a name entry.
@@ -401,6 +406,26 @@ module Hosting
       raise Busy, "the web app places' count kept changing"
     end
 
+    # Records on the app that a deploy of grant_id is about to make its
+    # database or function (RESOURCE_GRANTS), before it is made, only
+    # while none is recorded and the app is not being removed: the first
+    # grant to make one keeps it, and a later deploy that only reuses it
+    # records nothing. A failure to make it afterwards leaves the record,
+    # which keeps a Waive of another grant from taking the whole app.
+    def claim_resource(app_id, resource, grant_id)
+      attribute = RESOURCE_GRANTS.fetch(resource)
+      update_app(app_id, set: { attribute => grant_id },
+                         condition: { exists: true, equals: { attribute => nil }, not_in: { "state" => %w[removing removed] } })
+    rescue ConditionFailed
+      nil
+    end
+
+    # Whether the app holds a database or function another grant's deploy
+    # made (claim_resource).
+    def resources_of_other_grants?(app, grant_id)
+      RESOURCE_GRANTS.values.any? { |attribute| app[attribute] && app[attribute] != grant_id }
+    end
+
     def update_app(app_id, set: {}, remove: [], condition: nil)
       @kv.update(:records, { "pk" => "APP##{app_id}", "sk" => "APP" }, set: set, remove: remove, condition: condition)
     end
@@ -506,14 +531,20 @@ module Hosting
     # deploy is always previous's own ID, never a null: the next switch
     # asks for the app's live deploy as read. The edge is synced
     # afterwards. ConditionFailed otherwise.
+    #
+    # A record written before previous_deployed_at and previous_manifest
+    # were kept names neither: the manifest is then previous's grant's,
+    # the one that deploy ran, and the deploy time, which nothing else
+    # recorded, is left absent, unknown (hosting-api.md, The app object).
     def restore!(app, deploy, previous)
       app_id = app["app_id"]
       static = !deploy["previous_site_prefix"].nil?
       route = { "state" => "live", "kind" => static ? "static" : "function",
                 "target" => static ? deploy["previous_site_prefix"] : deploy["previous_version"] }
+      manifest = deploy["previous_manifest"] || grant(previous["grant_id"])&.fetch("manifest", nil)
       live = { "live_version" => deploy["previous_version"], "live_site_prefix" => deploy["previous_site_prefix"],
                "live_digest" => deploy["previous_digest"], "deployed_at" => deploy["previous_deployed_at"],
-               "manifest" => deploy["previous_manifest"] }
+               "manifest" => manifest }
       old = name(app["name"])
       @kv.write_all([
                      { update: :names, key: { "name" => app["name"] }, set: route,

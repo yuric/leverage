@@ -299,6 +299,174 @@ class WrongImageTest < Minitest::Test
     assert_equal "succeeded", third["state"]
   end
 
+  # --- The second review's findings ---------------------------------------
+
+  def database_name(app_id)
+    "app_#{app_id}"
+  end
+
+  # Second review, finding 1: the first deploy made the database, went
+  # live and was withdrawn, so the app is reserved and was never live
+  # before it (no live_before). A later grant whose push failed made
+  # nothing: its Waive takes nothing of the app's, through the removal
+  # worker too.
+  def test_a_waive_of_a_later_grant_that_made_nothing_keeps_the_first_deploys_database
+    _, first = switched_redeploy(World::DIGEST)
+    app_id = first["app_id"]
+    run_image(app_id, "1", WRONG_DIGEST)
+    run_deploy(first["deploy_id"])
+    app = @w.store.app(app_id)
+    assert_equal "reserved", app["state"]
+    refute app[Hosting::Store::LIVE_BEFORE], "the case live_before does not cover"
+    status, later = @w.grant(digest: World::OTHER_DIGEST)
+    assert_equal 201, status
+    # Its push failed: no deploy started.
+
+    status, body = waive(later["grant_id"])
+    assert_equal "deploy", body["removal"]["scope"], "only what the later grant made goes (#{status})"
+    @w.run_teardown_worker
+    assert_includes @w.database.databases.keys, database_name(app_id), "the first deploy's database stays"
+    refute(@w.database.statements.any? { |statement| statement.start_with?("DROP") })
+    assert @w.functions.functions.key?(Hosting::Deployer.function_name(app_id)), "its function stays"
+    app = @w.store.app(app_id)
+    assert_equal ["reserved", true], app.values_at("state", "web_place"), "it keeps its place"
+    assert_equal 1, @w.store.account(World::ACCOUNT)["places"]
+  end
+
+  # The same, when the other grant's deploy makes the database after the
+  # Waive read the app: the whole-app removal's mark is refused, so the
+  # Waive chooses again.
+  def test_a_whole_app_removal_is_refused_once_another_grant_made_a_resource
+    _, grant = @w.grant
+    app_id = grant["app"]["app_id"]
+    as_read = @w.store.app(app_id)
+    # Another grant's deploy makes the database and function, and fails
+    # its health check.
+    @w.functions.handlers[Hosting::Deployer.function_name(app_id)] = lambda do |payload, _qualifier, _timeout|
+      next JSON.generate(Hosting::AppEvents::MIGRATED) if payload == Hosting::AppEvents::MIGRATE
+      JSON.generate({ "statusCode" => 500, "headers" => {}, "body" => "no" })
+    end
+    _, other = started_deploy(World::OTHER_DIGEST)
+    assert_equal "health_check_failed", run_deploy(other["deploy_id"]).dig("failure", "code")
+    assert_includes @w.database.databases.keys, database_name(app_id)
+
+    assert_raises(Hosting::Remover::Changed) { Hosting::Remover.new(@w.deps).start(as_read, as_read: as_read) }
+    refute_equal "removing", @w.store.app(app_id)["state"]
+  end
+
+  # Second review, finding 2: a router that cached the route to A before
+  # B switched stops invoking A at once when the repair finds both A and
+  # B running another image: A is recorded as wrong and its version
+  # deleted once no route names it, so the router's read again fires.
+  def test_a_router_warmed_on_the_earlier_version_stops_invoking_it_when_both_are_wrong
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    share_live_app
+    app = @w.store.app(app_id)
+    @w.journal.clear
+    assert_equal 200, visit(app).status
+    assert_equal ["1"], invoked(app_id), "the router cached the route to version 1"
+    _, deploy = switched_redeploy
+    run_image(app_id, "1", WRONG_DIGEST)
+    run_image(app_id, "2", WRONG_DIGEST)
+    run_deploy(deploy["deploy_id"])
+    assert_equal "reserved", @w.store.app(app_id)["state"]
+    assert @w.store.deploy(first["deploy_id"])[Hosting::Deployer::WRONG_IMAGE], "A is recorded as wrong"
+    refute function(app_id)[:versions].key?("1"), "A's version is deleted"
+    assert_equal 404, visit(app).status, "the warm router answers no app"
+  end
+
+  # Second review, finding 3: a deploy failed by a worker from before the
+  # check (neither marker) that still owns the live route is checked by
+  # the sweep however old it is.
+  def test_the_sweep_checks_an_old_unverified_deploy_that_still_owns_the_route
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    _, deploy = switched_redeploy
+    @w.kv.update(:records, { "pk" => "DEPLOY##{deploy["deploy_id"]}", "sk" => "DEPLOY" },
+                 set: { "state" => "failed", "failure" => { "code" => "internal", "message" => "an older worker" },
+                        "finished_at" => Hosting::Time3339.format(@w.time) })
+    run_image(app_id, "2", WRONG_DIGEST)
+    @w.time += 8 * 86_400
+    Hosting::Jobs.new(@w.deps).sweep
+    @w.run_teardown_worker
+    app = @w.store.app(app_id)
+    assert_equal ["live", first["deploy_id"], "1"], app.values_at("state", "live_deploy_id", "live_version")
+  end
+
+  # Second review, finding 4: the sweep hands a switched deploy whose
+  # worker may still be running (its claim passed, its step not yet
+  # stale) to a teardown worker, which has no receipt keys. That worker
+  # only checks the version and the route: it never claims the deploy,
+  # signs or fails it.
+  def test_the_sweep_never_fails_a_healthy_switched_deploy_for_want_of_receipt_keys
+    @w.deploy!
+    _, deploy = switched_redeploy
+    @w.time += 950 # past the worker's 900 seconds, inside the 960 before it is stale
+    Hosting::Jobs.new(@w.deps).sweep
+    teardown = @w.deps.dup
+    teardown.config = @w.deps.config.dup.tap { |config| config.receipt_keys = [] }
+    @w.run_teardown_worker(deps: teardown)
+    stored = @w.store.deploy(deploy["deploy_id"])
+    refute_equal "failed", stored["state"]
+    assert_nil stored["receipt"]
+    assert stored[Hosting::Deployer::IMAGE_CHECKED], "its version was checked"
+    assert_nil stored["worker"], "never claimed"
+  end
+
+  # Second review, finding 5: a switched version Lambda no longer has is
+  # repaired as one that runs another image: the verified version before
+  # it goes back.
+  def test_a_switched_version_lambda_no_longer_has_is_repaired_like_a_wrong_image
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    _, deploy = switched_redeploy
+    share_live_app
+    function(app_id)[:versions].delete("2")
+    run_deploy(deploy["deploy_id"])
+    app = @w.store.app(app_id)
+    assert_equal ["live", first["deploy_id"], "1"], app.values_at("state", "live_deploy_id", "live_version")
+    stored = @w.store.deploy(deploy["deploy_id"])
+    assert_equal ["failed", "function_failed"], [stored["state"], stored.dig("failure", "code")]
+    refute stored.key?(Hosting::Deployer::REPAIR), "repaired"
+    assert_equal ["restored"], wrong_image_lines.map { |line| line["outcome"] }
+    @w.journal.clear
+    assert_equal 200, visit(app).status
+    assert_equal "1", invoked(app_id).last
+  end
+
+  # The same with nothing to put back: the route is withdrawn.
+  def test_a_first_switched_version_lambda_no_longer_has_withdraws_the_route
+    _, deploy = switched_redeploy(World::DIGEST)
+    app_id = deploy["app_id"]
+    function(app_id)[:versions].delete("1")
+    run_deploy(deploy["deploy_id"])
+    app = @w.store.app(app_id)
+    assert_equal "reserved", app["state"]
+    assert_equal ["withdrawn"], wrong_image_lines.map { |line| line["outcome"] }
+  end
+
+  # Second review, finding 6: a record in the historical shape names
+  # none of previous_deploy_id, previous_deployed_at and
+  # previous_manifest. The restore takes the manifest from the earlier
+  # deploy's grant, and leaves the deploy time absent, unknown, rather
+  # than make one up.
+  def test_a_historical_record_is_restored_with_its_manifest_and_no_made_up_time
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    _, deploy = switched_redeploy
+    run_image(app_id, "2", WRONG_DIGEST)
+    @w.kv.update(:records, { "pk" => "DEPLOY##{deploy["deploy_id"]}", "sk" => "DEPLOY" },
+                 remove: %w[previous_deploy_id previous_deployed_at previous_manifest])
+    run_deploy(deploy["deploy_id"])
+    app = @w.store.app(app_id)
+    assert_equal ["live", first["deploy_id"], "1"], app.values_at("state", "live_deploy_id", "live_version")
+    assert_equal @w.store.grant(first["grant_id"])["manifest"], app["manifest"], "the manifest is the earlier grant's"
+    refute app.key?("deployed_at"), "an unknown time is absent"
+    _, body = @w.call("GET", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app")
+    assert_equal ["live", nil], body["app"].values_at("state", "deployed_at")
+  end
+
   # Finding 7: when no deploy can be found for it, the route is withdrawn
   # rather than restored with a null live deploy.
   def test_a_legacy_record_whose_deploy_is_unknown_withdraws

@@ -57,6 +57,30 @@ class AdminAppsTest < ActionDispatch::IntegrationTest
     assert_admin_called(:get, "/admin/v1/accounts/#{@owner.id}/apps")
   end
 
+  # A live app restored from a deploy record older than its deploy time
+  # has no deployed_at (hosting-api.md, The app object): unknown, not
+  # "Not deployed".
+  test "a live app with no deploy time shows it as unknown" do
+    stub_admin(:get, "/admin/v1/accounts/#{@owner.id}/apps",
+      { account_id: @owner.id, account_state: "active", apps: [app_summary(deployed_at: nil)] })
+    get "/admin/users/#{@owner.id}"
+    assert_response :success
+    assert_select "#apps td[data-label=Deployed]", text: "Unknown"
+
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(deployed_at: nil))
+    get "/admin/apps/#{APP_ID}"
+    assert_response :success
+    assert_select "dt + dd", text: "Unknown"
+    assert_select "dd", text: "Not deployed", count: 0
+  end
+
+  test "a reserved app with no deploy time is not deployed" do
+    stub_admin(:get, "/admin/v1/apps/#{APP_ID}", app_detail(state: "reserved", deployed_at: nil))
+    get "/admin/apps/#{APP_ID}"
+    assert_response :success
+    assert_select "dd", text: "Not deployed"
+  end
+
   test "the profile still opens when the apps cannot be read" do
     stub_request(:get, "#{HostingStub::ADMIN_URL}/admin/v1/accounts/#{@owner.id}/apps").to_timeout
     get "/admin/users/#{@owner.id}"
