@@ -1417,6 +1417,9 @@ Run `scripts/e2e_workspace_export_erasure.sh --saved-view-refresh` on macOS
 to measure how long the app takes to update an open view and its sidebar count
 after a label change and after a time-in-state threshold passes without an
 event (FR-153). The case uses the normal timer in a workspace of its own.
+Run `scripts/e2e_workspace_export_erasure.sh --floor-refresh` on macOS to time
+how long the open floor takes to show a committed claim and a seat's
+connection boundary (FR-124, FR-050). It is not run in CI.
 `scripts/restore_drill.sh` alone fills a project of its own with a seeded
 log, dumps it, removes the volume and restores into the new cluster.
 `scripts/smoke_app.sh` opens the built app with a support folder and a

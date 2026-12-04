@@ -942,6 +942,12 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
 ### Acceptance criteria for Credentials
 
 - [ ] Adding a login through the pop-up takes two steps and ends with the account listed and its usage shown, with no other click when the provider's tool is already installed.
+  (Partly proven with a stand-in owner:
+  `mac/Tests/LeverageAppTests/AddCredentialModelTests.swift` "two steps and no
+  other click: pick, a name and one Sign in end at done with the tool present,
+  with no install ask" goes from pick and name to one Sign in and ends at done
+  with one add and no install. The account listed and its usage shown are not
+  asserted there.)
 - [ ] A provider's tool that is missing is installed from the pop-up after the owner confirms, with no terminal.
   (Proven with a stand-in installer:
   `mac/Tests/LeverageAppTests/AddCredentialModelTests.swift` "a missing tool
