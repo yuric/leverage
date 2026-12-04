@@ -140,6 +140,9 @@ class StateTableTest < ActiveSupport::TestCase
       task = task_in("cancelled")
       apply("delete_content", @owner, "task_id" => task.id) if guard.include?("task_content_deleted")
       [ @owner, { "id" => task.id, "text" => "A made-up comment." }, task ]
+    when "record_transcript"
+      task = task_in(from)
+      [ @builder, { "id" => task.id, "entries" => [] }, task ]
     when "allow_another_round"
       task = task_in("working")
       hold_for_rounds(task) if valid

@@ -17,6 +17,16 @@ module V1
         render json: page
       end
 
+      # GET /v1/owner/tasks/{id}/runs/{rid}/transcript: one run's
+      # transcript for the task page (FR-202, FR-204).
+      def transcript
+        task = Task.find_by(id: uuid_param!(:id), workspace_id: current_caller.workspace_id) || raise(NotFound, "No such task")
+        answer = Leverage::TaskRuns.transcript(task, uuid_param!(:rid), :owner)
+        raise NotFound, "No such run" unless answer
+
+        render json: answer
+      end
+
       def create
         run_command("add_task", params: checked_body("add_task"))
       end

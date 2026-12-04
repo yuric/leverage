@@ -281,7 +281,7 @@ class PendingTransitionsTest < ActiveSupport::TestCase
   test "the commands a waiting seat may send are the PRD's list" do
     allowed = Leverage::Contract.state_machine.fetch("commands").select { |entry| entry.fetch("allowed_while_pending") }
     assert_equal %w[add_comment add_inbox_note add_tag change_seat change_tag clear_delegate downgrade_tag fail_mention heartbeat heartbeat_review
-      mark_access_response_read post_chat_message release release_review remove_tag reply_to_mention report_cost report_mention_cost
+      mark_access_response_read post_chat_message record_transcript release release_review remove_tag reply_to_mention report_cost report_mention_cost
       resolve_tag set_task_labels start_mention], allowed.pluck("command").sort
   end
 

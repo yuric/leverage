@@ -61,7 +61,7 @@ class SeatRolesTest < ActionDispatch::IntegrationTest
       assert(ROLES.keys.any? { |role| ROLES.fetch(role).include?(operation_id) }, operation_id)
     end
     covered = BUILDER_CALLS + ACTION_CALLS.keys + REVIEW_CALLS + CLAIMS.values + READS.keys + JOB_CALLS + ROLE_INDEPENDENT +
-      %w[get_question get_access_response add_comment]
+      %w[get_question get_access_response add_comment get_task_runs get_task_run_transcript record_transcript]
     assert_equal SERVED_AGENT.sort, covered.sort
     ROLES.each { |role, operations| assert_empty ROLE_INDEPENDENT - operations, role }
     builder_only = BUILDER_CALLS + ACTION_CALLS.keys + %w[get_question get_access_response]

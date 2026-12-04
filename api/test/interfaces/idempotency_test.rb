@@ -38,7 +38,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     Event, Command, Task, Criterion, Evidence, Review, TaskStep, Hold, BriefingAcknowledgement, Seat, Credential,
     HelperRequest, Helper, Session, User, Workspace, InboxItem, Rule, RuleVersion, RuleCheck, RuleCheckAttempt, Job,
     PendingTransition, Action, Question, AccessRequest, AccessResponse, InboxNote, SeatCapability, TaskTag, TagReleaseExclusion, Comment, Project, BriefEntry, CredentialReading,
-    ChatMessage, Mention, MentionAttempt, Label, TaskLabel, SavedView
+    ChatMessage, Mention, MentionAttempt, Label, TaskLabel, SavedView, TaskRun, TaskRunEntry
   ].freeze
 
   # One call: who sends it and with what. Each case below returns one.
@@ -69,6 +69,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     "create_task" => :create_task,
     "report_model" => :report_model,
     "add_comment" => :add_comment,
+    "record_transcript" => :record_transcript,
     "add_tag" => :add_tag,
     "change_tag" => :change_tag,
     "remove_tag" => :remove_tag,
@@ -583,6 +584,12 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
 
   def add_comment
     Call.new(token: token(builder_seat), ids: { "id" => working_task.id }, body: { "text" => "A made-up builder comment." })
+  end
+
+  def record_transcript
+    entry = { "position" => 0, "kind" => "prompt", "text" => "A made-up prompt.", "truncated" => false,
+              "recorded_at" => "2026-01-01T00:00:00Z" }
+    Call.new(token: token(builder_seat), ids: { "id" => working_task.id }, body: { "entries" => [ entry ] })
   end
 
   def add_task_comment

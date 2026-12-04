@@ -118,11 +118,14 @@ module Leverage
     # The seat's fresh token for the start_seat request the helper holds
     # (IN-11, IN-17, PK-7): its digest replaces the seat's, which ends the
     # previous token, and the seat's run is on the start's credential from
-    # now (HD-3). Returns the token, which is shown once and never stored.
+    # now (HD-3). A start that continues a task the seat holds begins a run
+    # of the task there (TaskRuns.on_start, FR-199). Returns the token,
+    # which is shown once and never stored.
     def issue_token(ctx, seat, start)
       token = Tokens.issue(:seat)
       seat.update!(token_hash: Tokens.digest(token), run_credential_id: start.credential_id || seat.credential_id,
         run_started_at: ctx.at)
+      TaskRuns.on_start(ctx, seat, start)
       token
     end
 
