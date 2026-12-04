@@ -364,11 +364,15 @@ public final class HostedAccountAccess {
         }
         var expected = generation
         let clock = currentClock()
+        // The hosted session is of another account than the lease's.
+        var mismatched = false
         do {
             let user = try await client.validate(token)
-            // The hosted session is another account's than the workspace's
-            // lease: that session is never this workspace's.
-            if let prior, prior.accountID != user.id { throw HostedSessionError.wrongOwner }
+            // That session is never this workspace's.
+            if let prior, prior.accountID != user.id {
+                mismatched = true
+                throw HostedSessionError.wrongOwner
+            }
             try check(expected)
             var renewed: OwnerSession?
             if !expired, let prior {
@@ -406,7 +410,7 @@ public final class HostedAccountAccess {
             if error as? HostedSessionError == .rejected {
                 beginRevocation()
                 try? sessions.clear()
-            } else if error as? HostedSessionError == .wrongOwner {
+            } else if mismatched {
                 // Never opened offline either: the owner is signed out of
                 // the other account's session. The lease is left to its
                 // own account.
