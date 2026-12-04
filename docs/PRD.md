@@ -942,6 +942,12 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
 ### Acceptance criteria for Credentials
 
 - [ ] Adding a login through the pop-up takes two steps and ends with the account listed and its usage shown, with no other click when the provider's tool is already installed.
+  (Partly proven with a stand-in owner:
+  `mac/Tests/LeverageAppTests/AddCredentialModelTests.swift` "two steps and no
+  other click: pick, a name and one Sign in end at done with the tool present,
+  with no install ask" goes from pick and name to one Sign in and ends at done
+  with one add and no install. The account listed and its usage shown are not
+  asserted there.)
 - [ ] A provider's tool that is missing is installed from the pop-up after the owner confirms, with no terminal.
   (Proven with a stand-in installer:
   `mac/Tests/LeverageAppTests/AddCredentialModelTests.swift` "a missing tool
@@ -967,9 +973,37 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
   accounts of each show different figures and every login stays active. Grok has
   one login only, so its clause does not arise.)
 - [ ] A Codex account shows the same number of resets as the Codex tool reports for it.
+  (Partly proven with made-up replies:
+  `mac/Tests/LeverageHelperTests/LoginReaderFixtureTests.swift` runs
+  `CodexUsageParser` over every `mac/Tests/StandIns/replies/codex/usage-*.json`
+  and expects its resets to equal each reply's own expected resets, including
+  the `usage-resets-*` replies for a count only, an expiry, the same expiry,
+  zero, a short list, an unavailable credit and a malformed credit;
+  `mac/Tests/LeverageAppTests/CredentialRowTests.swift` "resets distinguish
+  missing, empty and zero, and tokens omit the line" shows the count as the row
+  draws it. Still open: a real Codex account's own count compared with the row,
+  which needs a real Codex tool signed in on the owner's Mac.)
 - [ ] A Claude account with a reset grant shows its count and kind. This needs an account that has one.
+  (Partly proven with made-up files:
+  `mac/Tests/LeverageHelperTests/LoginReaderFixtureTests.swift` reads the
+  `mac/Tests/StandIns/replies/claude/usage-settings-*.json` cases through
+  `ClaudeResetCache` and expects each case's resets;
+  `mac/Tests/LeverageHelperTests/ClaudeResetCacheTests.swift` covers the cache's
+  age, size, link and malformed-file refusals;
+  `mac/Tests/LeverageAppTests/CredentialRowTests.swift` "resets distinguish
+  missing, empty and zero, and tokens omit the line" draws a count with its
+  kind. Still open: an account that has a reset grant, on the owner's Mac, which
+  shows the real file's count and kind.)
 - [x] A saved token is not returned by any interface, appears only masked, and is never sent to the server.
 - [ ] No login, sign-in token, sign-in link, code or API token appears in any request to the server, any log, any event, any test fixture or any screenshot in the repository. The end-to-end runs' secret scans show it for the server's and the helper's logs, the stand-ins' records of their calls and the database dump with its events; `scripts/check_reply_fixtures.py` for the recorded replies. No scan reads a request in flight or a screenshot's pixels, so those, and the other test fixtures, are checked by reading them.
+  (Partly proven with stand-in tools: `scripts/e2e_credentials.sh` runs
+  `scripts/secret_scan.py` over the server's and the helper's logs, the
+  stand-ins' records of their calls and replies, the container log, the backup
+  listing and the database dump with its events, and fails the run on a hit;
+  `scripts/check_reply_fixtures.py` and its self-test run in CI for the recorded
+  replies; `scripts/test_secret_scan.py` runs in CI. Still open, as the line
+  says: a request in flight, a screenshot's pixels and the other test fixtures
+  are not scanned and are checked by reading them.)
 - [x] One account whose usage read times out shows "unavailable" while the others still show their figures.
 - [x] When a run hits a limit, the next available credential in the order takes over, whatever its provider, and the log records the switch.
 - [x] With every candidate limited, the task is held with `credential_limit` and resumes after the earliest candidate reset, or returns to Ready when the seat's lease ends first.
@@ -1055,6 +1089,17 @@ Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
 
 - [x] The contract tests fail when a registry provider has no provider file, or when a provider file or a harness's accepted list names no registry provider. The generator refuses an unknown schema version, and `scripts/generate_swift_contract.py --check` fails when a generated file disagrees with the contract.
 - [ ] `scripts/check_provider_ids.py` fails on a provider name in Ruby under `api/lib/` or `api/app/` outside `Leverage::Providers`, and on `== .gemini`, `oneForTheMac` or a comparison with a provider case in Swift outside the allowed paths. Its self-test proves both. The two ways the server treats an unknown provider's group, and its two review questions, keep their answers. The pull requests that moved provider facts into the descriptors, [#70](https://github.com/yuric/leverage/pull/70) and [#71](https://github.com/yuric/leverage/pull/71), changed no golden trace under `api/contract/traces/` and no `*Copy.swift` file of the app, which holds its Gemini copy: the diff of each against its parent shows it.
+  (Proven: `scripts/test_check_provider_ids.py` `ProviderNamesInCodeTest`
+  "ruby provider name fails", "swift equals gemini fails", "swift one for the
+  mac fails" and "swift case pattern fails", with the allowed paths in
+  "ruby allowed in providers module and outside lib and app", "swift allowed
+  paths" and "allowed path admits only its kinds"; both scripts run in
+  `.github/workflows/docs.yml`. `api/test/engine/providers_test.rb` "an unknown
+  provider is its own group to group and an error to group!" and "the real
+  descriptors: only Antigravity cannot review, so only a Gemini login's
+  harness cannot" keep the unknown-provider and review answers. `git diff
+  --name-only` of the merge commit of #70 and of #71 against its first parent
+  lists no file under `api/contract/traces/` and no `*Copy.swift`.)
 - [x] The tests of Sign in again, the handoff order and the single-login rule pass unchanged. A test descriptor for a token that carries out work is offered by Connect and still has no Sign in again.
 - [x] The existing Gemini review tests pass, and a test harness that cannot review gets the same treatment with no code.
 - [x] The database refuses a second Grok login. The migration that adds the single-login column reports a workspace with two such logins and stops. The restore drill passes.
@@ -1078,6 +1123,18 @@ Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
   through `Candidates.first_available`.)
 - [ ] Own loop: a stand-in model that reaches outside the work folder by a path or a symbolic link, or writes during a review, is refused. A loop past its turn cap ends as a failure. Connect does not offer a build on the loop. (Not applicable while tokens carry out work through opencode, [ADR 0024](adr/0024-tokens-through-opencode.md).)
 - [ ] A scan of the network traffic of the automated tests in continuous integration finds no request to a provider host (FR-074). A scan of the tracked files for provider host names, which allows the tests' own folders, does not show it.
+  (Partly proven: `api/test/support/no_outside_network_test.rb` refuses, for
+  every host the provider descriptors name, a connection by `TCPSocket`,
+  `Socket`, `Net::HTTP` and UDP, and records a refusal the product code rescues;
+  loopback and the database host still connect. The Mac's
+  `mac/Tests/LeverageKitTests/ProviderHTTPTestGuardTests.swift` shows the
+  transport sending in a test process only to a stand-in or the loopback
+  override. `scripts/check_provider_hosts.py`, with its self-test, in
+  `.github/workflows/docs.yml`, is the scan of tracked files, which the line
+  says is not enough on its own. Still open: no scan watches the network of the
+  other suites' traffic in continuous integration (the hosting and accounts
+  tests, the end-to-end runs), and a request a Swift test sends by other means
+  than the transport is not covered.)
 - [ ] The provider rule's tests cover the decided answer to the aggregator decision: an OpenRouter token counts as its own provider, so it may review work a Claude login built (FR-075).
   (Proven: `api/test/engine/rules/provider_rule_test.rb` "a login and an API
   token of one vendor are one provider; OpenRouter is its own";
@@ -1185,8 +1242,26 @@ app applies them are in [docs/subscription/plan-features.md](subscription/plan-f
   and "the owner turns a rule off with its switch and the Rules tab shows it
   off, with no error and no billing call".)
 - [ ] With Stripe in test mode, an owner with no subscription chooses Plus, pays in the browser with Stripe's test card, and the app shows "You're on Plus" without being restarted.
+  (Not proven. The accounts tests run with Stripe stubbed. Needs a real run:
+  Stripe test mode with the Stripe secrets and Prices set on a deployed
+  subscription service, a Mac build that reaches it, and Stripe's test card in
+  the browser.)
 - [ ] With Stripe's test card that fails on renewal, the row, the banner and one Needs you item appear, a run in progress goes on, and all three clear when the card is updated.
+  (Not proven. The accounts tests run with Stripe stubbed. Needs a real run:
+  Stripe test mode with a card that fails on renewal, then the card updated
+  through Stripe's customer portal, on a deployed subscription service and a
+  Mac build that reaches it.)
 - [ ] A search of the repository, the logs and the event log after those runs finds no card number, security code or Stripe secret key.
+  (Partly proven with Stripe stubbed:
+  `accounts/test/integration/subscription_secrets_test.rb` "keys, page URLs,
+  the bearer and event bodies are neither logged nor stored" drives checkout, a
+  completed-checkout event, the portal, the state read and the plan list, and
+  finds in the captured logs, the service's rows and the response bodies no
+  key-shaped string, no Luhn-valid card number of any issuer, no security code
+  and none of its planted secrets; its other tests prove the card scan on every
+  issuer's test card and on generated epoch times and ids. Still open: the same
+  search after the real Stripe test-mode runs above, and over the Mac's logs and
+  the workspace event log from those runs.)
 
 ### Build order for Subscription
 

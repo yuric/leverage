@@ -32,7 +32,17 @@ module Hosting
       return page(403, "Not available", "This address cannot be reached this way.") unless from_cloudfront?(request)
       host = request_host(request)
       entry = host && lookup(host)
-      edge_cache_control(answer_alone(request, host, entry) || serve(request, host, entry), entry)
+      response = begin
+        answer_alone(request, host, entry) || serve(request, host, entry)
+      rescue VersionNotFound
+        # The cached route names a version deleted since (a repair of a
+        # version that ran another image, Deployer#repair_wrong_image!):
+        # the route is read again, once.
+        @names.delete(name_of(host))
+        entry = lookup(host)
+        answer_alone(request, host, entry) || serve(request, host, entry)
+      end
+      edge_cache_control(response, entry)
     rescue StandardError => e
       @deps.log.call({ "event" => "router_error", "error" => e.class.name })
       page(502, "Something went wrong", "The app could not be reached. Try again in a moment.")
