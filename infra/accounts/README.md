@@ -129,8 +129,8 @@ it is not meant to run. Each alarm's description points here.
 
 Apply the IAM bootstrap template before updating the service. The new worker
 uses the named SES configuration set. For invitation acceptance the release
-owner must also confirm receipt of the alerts and rehearse the independent
-mailbox’s five-minute missing-delivery alert.
+owner must also confirm receipt of the alerts. The independent-mailbox
+rehearsal decision is recorded in the [release checklist](../../docs/first-public-release.md).
 
 The database belongs to the data stack, which has no alarms of its own; a
 database that cannot be reached shows here as web 5xx, an unhealthy target
