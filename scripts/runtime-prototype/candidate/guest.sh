@@ -39,13 +39,25 @@ state=/var/lib/leverage-workspace
 if [[ ! -d "$state" ]]; then
   tmp=$(mktemp -d /var/lib/leverage-workspace.XXXXXX)
   mkdir -m 700 "$tmp/db"
-  owner=$(openssl rand -hex 32)
-  role=$(openssl rand -hex 32)
+  db_password=$(openssl rand -hex 32)
+  role_password=$(openssl rand -hex 32)
   secret=$(openssl rand -hex 64)
-  printf '%s\n' "POSTGRES_USER=leverage" "POSTGRES_PASSWORD=$owner" 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256' >"$tmp/db.env"
-  printf '%s\n' "DATABASE_URL=postgres://leverage:$owner@127.0.0.1:5432" "SECRET_KEY_BASE=$secret" >"$tmp/backup.env"
+  cat >"$tmp/db.env" <<ENV
+POSTGRES_USER=leverage
+POSTGRES_PASSWORD=$db_password
+POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256
+ENV
+  cat >"$tmp/backup.env" <<ENV
+DATABASE_URL=postgres://leverage:$db_password@127.0.0.1:5432
+SECRET_KEY_BASE=$secret
+ENV
   cp "$tmp/backup.env" "$tmp/api.env"
-  printf '%s\n' "API_DATABASE_URL=postgres://leverage_api:$role@127.0.0.1:5432" "LEVERAGE_API_DB_PASSWORD=$role" RAILS_MAX_THREADS=64 DB_POOL=32 >>"$tmp/api.env"
+  cat >>"$tmp/api.env" <<ENV
+API_DATABASE_URL=postgres://leverage_api:$role_password@127.0.0.1:5432
+LEVERAGE_API_DB_PASSWORD=$role_password
+RAILS_MAX_THREADS=64
+DB_POOL=32
+ENV
   mv "$tmp" "$state"
 fi
 unit() {

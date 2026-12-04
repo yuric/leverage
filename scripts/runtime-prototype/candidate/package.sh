@@ -85,8 +85,8 @@ done
 chmod 755 "$guest/Contents/MacOS/WorkspaceGuest"
 find "$app" -type d -exec chmod 755 {} +
 find "$app" -type f ! -perm -0100 -exec chmod 644 {} +
-sign=(codesign --force --timestamp --options runtime --sign "$LEVERAGE_SIGNING_IDENTITY")
-"${sign[@]}" --entitlements "$proto/signed/virtualization.plist" "$guest"
+sign() (umask 022; codesign --force --timestamp --options runtime --sign "$LEVERAGE_SIGNING_IDENTITY" "$@")
+sign --entitlements "$proto/signed/virtualization.plist" "$guest"
 if [[ $# == 6 ]]; then
   team=$(codesign -dv --verbose=4 "$guest" 2>&1 | sed -n 's/^TeamIdentifier=//p')
   [[ "$team" =~ ^[A-Z0-9]{10}$ ]]
@@ -110,16 +110,16 @@ with tarfile.open(sys.argv[1], "r:gz") as archive:
 PYCRANE
   chmod 755 "$app/Contents/MacOS/crane"
   chmod 644 "$app/Contents/Resources/crane-LICENSE"
-  "${sign[@]}" "$app/Contents/MacOS/crane"
+  sign "$app/Contents/MacOS/crane"
 fi
-for product in LeverageHelper LeverageRunner LeverageMCP; do "${sign[@]}" "$app/Contents/MacOS/$product"; done
-"${sign[@]}" "$app"
+for product in LeverageHelper LeverageRunner LeverageMCP; do sign "$app/Contents/MacOS/$product"; done
+sign "$app"
 req='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 codesign --verify --deep --strict -R="$req" "$app"
 codesign --display --entitlements - --xml "$guest" 2>/dev/null |
   python3 -Ic 'import plistlib, sys; sys.exit(plistlib.loads(sys.stdin.buffer.read()) != {"com.apple.security.virtualization": True})'
 dmg="$out/Leverage-managed-candidate.dmg"
 hdiutil create -quiet -format UDZO -volname 'Leverage Managed Candidate' -srcfolder "$stage" "$dmg"
-"${sign[@]}" --identifier local.leverage.managed-candidate.dmg "$dmg"
+sign --identifier local.leverage.managed-candidate.dmg "$dmg"
 codesign --verify --strict -R="$req" "$dmg"
 shasum -a 256 "$dmg"
