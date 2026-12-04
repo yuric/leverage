@@ -619,6 +619,10 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   the hourly figures do: connection limit 0, then the login's sessions
   ended, then read-only and the revoke, best effort. One app's failure is
   logged and the others are still closed.
+  The same pass drops what a stopped making or drop of an app database
+  left on the cluster (`making_app_…`, `dropping_app_…`), for up to five
+  apps, each under its database lease (`database_leftovers_dropped`); a
+  failure logs `database_close_failed` too.
 - The timeouts are set on each login only (`ALTER ROLE … SET`), never on
   its database, which the login owns.
 - The receipt key policy also requires `ECDSA_SHA_256` for signing.
@@ -1144,12 +1148,19 @@ customer app, run on the disposable verification deployment
   ```
 
   The first deploy makes the database sealed as `making_<login>_1`, its
-  token's name, and publishes it by the fenced rename; the database runs
-  `ALTER DATABASE … ALLOW_CONNECTIONS` as its owner's member, which no
-  Aurora run has tried yet either. `hosting/test/app_database_test.rb`
+  token's name, owned by the administrator, and publishes it in one
+  fenced block that renames it and makes `<login>` its owner. No Aurora
+  run has tried `CREATE DATABASE` without an owner, the rename and
+  `OWNER TO` in one block, or `ALTER DATABASE … ALLOW_CONNECTIONS` as
+  the owner's member. `hosting/test/app_database_test.rb`
   checks that the code runs exactly them. Pass: every statement
-  succeeds, and before the `ALLOW_CONNECTIONS true` line a connection as
-  `<login>` to `making_<login>_1` and then to `<login>` is refused. Then
+  succeeds, `making_<login>_1` is owned by `leverage_admin` until the
+  publishing block and `<login>` owns the database after it, and before
+  the `ALLOW_CONNECTIONS true` line a connection as
+  `<login>` to `making_<login>_1` and then to `<login>` is refused. Also
+  run `SELECT rolname, rolconnlimit FROM pg_roles WHERE rolname LIKE
+  'app\_%'`, which the size cap reads: Pass: it returns the login with
+  5. Then
   send one fenced statement again with a `<token>` one lower than the
   last: Pass: it fails with `leverage_fenced` and changes nothing. Record
   which settings the login can override in its own session.
@@ -1163,9 +1174,9 @@ customer app, run on the disposable verification deployment
   SELECT 1 FROM pg_database WHERE datname = '<login>'
   FENCED CREATE ROLE <login> WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<verifier>'
   FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
-  CREATE DATABASE making_<login>_1 OWNER <login> ALLOW_CONNECTIONS false
+  CREATE DATABASE making_<login>_1 ALLOW_CONNECTIONS false
   FENCED REVOKE ALL ON DATABASE making_<login>_1 FROM PUBLIC
-  FENCED ALTER DATABASE making_<login>_1 RENAME TO <login>
+  FENCED ALTER DATABASE making_<login>_1 RENAME TO <login>; ALTER DATABASE <login> OWNER TO <login>
   FENCED REVOKE ALL ON DATABASE <login> FROM PUBLIC
   FENCED REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
   FENCED REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
@@ -1182,6 +1193,7 @@ customer app, run on the disposable verification deployment
   SELECT datname FROM pg_database WHERE starts_with(datname, 'making_<login>_')
   SELECT 1 FROM pg_roles WHERE rolname = '<login>'
   SELECT 1 FROM pg_database WHERE datname = '<login>'
+  SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname = '<login>'
   FENCED ALTER ROLE <login> WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '<verifier>'
   FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
   FENCED REVOKE ALL ON DATABASE <login> FROM PUBLIC
@@ -1411,57 +1423,35 @@ deploy, the verification deployment included.
 - The writer's `max_connections` with a 2 ACU maximum and a 0 minimum
   ([The shared cluster's connections](#the-shared-clusters-connections)).
 
-## Upgrading across ADR 0035
+## The first release and rollback
 
-The release that put every app database operation under one fenced
-lease ([ADR 0035](../../docs/adr/0035-one-fenced-lease-per-app-database.md))
-and any release before it must never run at once: the earlier release
-makes and drops app databases with no lease and no fence, and a drop it
-began can take a database the newer release has since gone live on. The
-hosting service has never run on AWS, so no deployment runs an earlier
-release today. Any deployment that does is updated across this release,
-upgrade or rollback alike, only drained:
+The hosting service's first deployment is the release that put every app
+database operation under one fenced lease
+([ADR 0035](../../docs/adr/0035-one-fenced-lease-per-app-database.md))
+or a later one, and the service is never rolled back to an artifact from
+before it. An earlier artifact makes and drops app databases with no
+lease and no fence, and the code keeps no rule for records it wrote. The
+hosting service has never run on AWS, so no such record exists.
 
-1. Stop the functions that send app database statements:
-   `aws lambda put-function-concurrency --reserved-concurrent-executions 0`
-   for `leverage-hosting-deploy`, `leverage-hosting-teardown`,
-   `leverage-hosting-figures` and `leverage-hosting-database-guard`.
-   Their asynchronous and scheduled events wait, throttled, and Lambda
-   retries them; none of the four has reserved concurrency in the
-   template, so a stack update leaves the 0 in place.
-2. Wait 16 minutes, past the longest timeout of the four (900 seconds).
-   Then, as `leverage_admin` in `postgres` through the Data API, check
-   that `pg_stat_activity` shows no query that names `app_`.
-3. Update the service stack, or roll it back.
-4. Remove the 0: `aws lambda delete-function-concurrency` for each of the
-   four.
-5. Invoke the figures function and check the count, as in step 11 of
-   [Provisioning order](#provisioning-order).
-
-What the code enforces on its own: the newer release takes no database
-lease while an earlier release's drop mark (`database_dropping_until`)
-has time left, so it never reuses a database a drop that is still in
-time may take; and admission of new web apps stays closed until the
-running deployment recounts the count (step 5). What it cannot enforce
-is a worker of the earlier release that paused past its own mark: that
-is what the drain is for.
+The code enforces what it can: every app record carries the store's
+format (`format`, 1), and an app record of any other format is refused
+wherever it is read and by the database lease's own condition
+(`Hosting::UnsupportedFormat`), so nothing is made, changed or dropped
+for it. The data stack creates the records table empty; the first
+service deployment is made on that table.
 
 ## Rollback and teardown
 
-- Roll back the service by updating it with the previous `ArtifactKey`.
+- Roll back the service by updating it with the previous `ArtifactKey`,
+  never one from before ADR 0035
+  ([The first release and rollback](#the-first-release-and-rollback)).
   A failed service stack update rolls back on its own. Either way the
-  control function gets a new revision, so admission of new web apps
-  closes until the count is recounted: invoke the figures function and
-  check the count as in step 11 of
+  control function gets a new revision, and that alone closes admission
+  of new web apps until the running revision has recounted the count,
+  whether or not any request came in between: invoke the figures
+  function and check the count as in step 11 of
   [Provisioning order](#provisioning-order), with the `build` it shows
-  the control function's revision or, for an artifact from before that
-  (#291's), its `SERVICE_BUILD`, the artifact's key, which the stack
-  still sets for it and which is never a revision. The first refused
-  admission of a deployment closes a count another deployment recounted,
-  so an artifact rolled back to before the newer one's first recount
-  recounts before it admits again. Roll back only to an artifact that
-  keeps the count: an earlier one admits without it. A rollback across
-  ADR 0035 is drained ([Upgrading across ADR 0035](#upgrading-across-adr-0035)).
+  the control function's revision.
 - Stateful resources are retained when their stack is deleted: the
   tables, the bucket, the router's log group, the secrets, the cluster and
   its writer, and the receipt keys and their aliases. The cluster also has

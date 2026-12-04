@@ -783,8 +783,9 @@ An app's database and login (`app_<app_id>`) are made, changed, opened,
 closed and dropped only under the app's database lease, one per app
 ([ADR 0035](../adr/0035-one-fenced-lease-per-app-database.md)). Its
 holders are a deploy's `database` step, the settling of a Waive, the
-removal of the whole app, and the size cap's close or open by the
-minute guard and the hourly figures.
+removal of the whole app, the size cap's close or open by the minute
+guard and the hourly figures, and the guard's drop of what a stopped
+making or drop left.
 
 - The lease is taken by a conditional write of the app record that only
   succeeds when no other holder's time is left, and it adds one to the
@@ -796,12 +797,11 @@ minute guard and the hourly figures.
   holds; then a deploy fails `database_failed` and a removal stays
   `running`. The size cap does not wait: it tries again the next minute
   or hour and logs `database_limit_deferred`.
-- The lease is also refused while a drop of the release before ADR 0035
-  still has time on its mark (`database_dropping_until`). A worker of
-  that release that paused past its own mark is outside what the lease
-  can stop: the service is updated across that release only once its
-  workers have drained
-  ([Upgrading across ADR 0035](../../infra/hosted-apps/README.md#upgrading-across-adr-0035)).
+- Every app record carries the store's format (`format`, 1). A record
+  of another format is refused wherever an app is read, and the lease's
+  own condition refuses it too. The hosting service's first deployment
+  is this release or later, and it is never rolled back below it
+  ([Provisioning](../../infra/hosted-apps/README.md#the-first-release-and-rollback)).
 - The cluster checks the token too. The first statement of every holder
   raises the login's fence, in the table `leverage_database_fences` in
   the administrator's `postgres` database, to its token. Every statement
@@ -813,37 +813,53 @@ minute guard and the hourly figures.
 - `CREATE DATABASE` and `DROP DATABASE` cannot run inside a block, and
   neither ever names the app's database. A database is made under the
   holder's own name, `making_app_<app_id>_<token>`, allowing no
-  connection, made private, and then published: a fenced block renames
-  it to the app's name, and connections are allowed only after that. So
-  a `CREATE DATABASE` that lands after a newer holder began makes only a
-  database no one can connect to or publish; every holder drops such
-  databases first. A database is dropped only after a fenced block
-  stops its connections and renames it for dropping
+  connection and owned by the administrator, so the app's login has no
+  right on it. One fenced block then publishes it: it renames it to the
+  app's name and makes the login its owner in the same transaction, and
+  connections are allowed only after that. So a `CREATE DATABASE` that
+  lands after a newer holder began makes only a database no one can
+  connect to or publish. A database is dropped only after a fenced
+  block stops its connections and renames it for dropping
   (`dropping_app_<app_id>`), under that name. A database left under
-  either name goes at the next holder's drop or Waive, or the app's
-  removal.
+  either name is dropped by every holder first, and by the minute
+  guard, which lists them on the cluster, takes the lease of up to five
+  apps a pass without waiting and logs `database_leftovers_dropped`.
+- A holder writes, under the lease and before it sends `CREATE
+  DATABASE`, until when the statement may land
+  (`database_making_until`: the end of its deploy's hold of the worker
+  plus 120 seconds), and removes it once the statement answered. A
+  Waive and a removal of the whole app wait for that time and stay
+  `running` while any is left, so no database of a grant appears after
+  its removal is `done`.
 - The app records, under the lease, the grant whose deploy made the
   login (`database_login_maker`) and the one whose deploy made the
   database (`database_maker`), each before the first statement that
-  makes it and only when it found it not there. A deploy that finds
+  makes it. A deploy that finds
   either there uses it and records nothing for it. A Waive drops only
-  what its own grant made and nothing kept uses; the login goes only
-  once no database is left that it owns. What earlier releases recorded
-  about the database never proves a maker: a Waive of any grant on an
-  app that has such a record never takes the whole app, and a Waive of
-  a grant it names keeps the database and logs `waived_database_kept`,
-  reason `maker_unproven`. One whose grant made a database another
-  deploy uses keeps it with reason `in_use`. The database goes with the
-  app.
-- A deploy reuses the password of the published live version, or of
-  the earlier version a Waive would put back, read from that version
-  itself; a new one only when neither uses the database. The function's
-  unqualified configuration is never read for it: a deploy without a
-  database that failed its health check leaves it without one.
-- Whether the database is closed at the size cap (`database_full`) is
-  written only under the lease, after the statements that close or open
-  it and after the size is read again under it, so a deploy, which reads
-  it under the lease, never opens a database the cap closed meanwhile.
+  what its own grant made, and decides under the lease from what uses
+  it, whether the app is live, reserved or between a wrong-image
+  repair's two steps: the database and login are kept, with
+  `waived_database_kept` and reason `in_use`, while a version that
+  serves or may be put back holds a `DATABASE_URL`, or a newer grant
+  that asks for a database is not waived. Otherwise the grant's
+  database goes, and its login once no database is left that it owns.
+  The database goes with the app.
+- A deploy changes the login's password only when no version that
+  serves or may be put back holds a `DATABASE_URL`: the live version,
+  the earlier versions a Waive or a wrong-image repair would restore,
+  the version a repair withdrew and has yet to put back, and the
+  version the deploy's own earlier delivery published. Otherwise it
+  reuses the password read from one of them. The function's unqualified
+  configuration is never read for it: a deploy without a database that
+  failed its health check leaves it without one.
+- Whether the database is closed at the size cap is decided from the
+  cluster under the lease: the size and the login's connection limit
+  are read, the limit is changed when the two disagree, and
+  `database_full` is written after it. The flag alone never proves the
+  limit, so a write that failed after the limit changed is put right by
+  the next minute's or hour's pass. A deploy does the same for a
+  database already there; one it makes is open, and dropping the
+  database clears the flag.
 - A Waive records its removal `done` only under the lease, in the write
   that checks the lease is still its own, after it revoked the grant and
   failed the deploy, so no worker of the waived deploy can make anything

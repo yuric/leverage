@@ -130,11 +130,10 @@ and with `LEVERAGE_HOSTING_KEYS` empty, its default, the server accepts no
 deploy receipt, refuses to add Deploy a live app to a task (FR-170), and
 logs a warning naming the variable when it starts.
 
-An update of the hosting service across the release of
-[ADR 0035](adr/0035-one-fenced-lease-per-app-database.md), upgrade or
-rollback, is drained first, as
-[Upgrading across ADR 0035](../infra/hosted-apps/README.md#upgrading-across-adr-0035)
-describes.
+The hosting service's first deployment is the release of
+[ADR 0035](adr/0035-one-fenced-lease-per-app-database.md) or a later
+one, and it is never rolled back below it
+([The first release and rollback](../infra/hosted-apps/README.md#the-first-release-and-rollback)).
 
 ## Packaging a Mac release
 

@@ -777,10 +777,14 @@ class FailureAlarmsTest(unittest.TestCase):
                                    "figures the next hour, and the holder reads the flag under the lease (ADR "
                                    "0035, jobs.rb, limit_under_lease)",
         "waived_database_kept": "not a failure, deliberately not alarmed: under the database lease a Waive kept "
-                                "a database its grant made that another deploy uses (reason in_use), or one only "
-                                "an earlier release's record names, whose maker cannot be proven (reason "
-                                "maker_unproven); keeping data is the safe side, the app's removal drops it, and "
+                                "a database or login its grant made that a version which serves or may be put "
+                                "back, or a newer grant, uses (reason in_use); keeping data is the safe side, the "
+                                "app's removal drops it, and "
                                 "its size is in the hourly figures (ADR 0035, remover.rb, settle_database!)",
+        "database_leftovers_dropped": "not a failure: the minute guard dropped, under the app's database lease, a "
+                                      "sealed database a stopped making left or one a stopped drop had renamed (ADR "
+                                      "0035, jobs.rb, reap_database_leftovers); a failure of it logs "
+                                      "database_close_failed, which is alarmed",
         "database_lease_unreleased": "not a failure: the release of an app's database lease failed after its "
                                      "operation finished; the lease lapses on its own after DatabaseLease::SECONDS "
                                      "(ADR 0035, database_lease.rb)",
@@ -2077,6 +2081,23 @@ class WebAppPlacesCapTest(unittest.TestCase):
         for name in ["LAMBDA_CONCURRENCY_QUOTA", "ROUTER_CONCURRENCY", "CONTROL_CONCURRENCY"]:
             self.assertIn(f'"{name}"', config)
 
+    # Second review of #299, findings 1 and 2: the service has never been
+    # deployed, so instead of rules for an earlier release's records the
+    # precondition is stated and the store refuses any other format
+    # (store.rb, FORMAT; hosting/test/database_invariants_test.rb).
+    def test_the_first_release_is_adr_0035_or_later_and_the_store_refuses_other_formats(self):
+        readme = (HERE / "README.md").read_text()
+        section = readme[readme.index("## The first release and rollback"):readme.index("## Rollback and teardown")]
+        section = " ".join(section.split())
+        self.assertIn("never rolled back to an artifact from before it", section)
+        self.assertIn("`Hosting::UnsupportedFormat`", section)
+        self.assertNotIn("## Upgrading across ADR 0035", readme)
+        store = (self.LIB / "store.rb").read_text()
+        self.assertRegex(store, r"\n    FORMAT = 1\n")
+        self.assertIn('equals: { "format" => FORMAT }', store)
+        for removed in ("LEGACY_DATABASE", "LEGACY_DROPPING_UNTIL", "database_dropping_until"):
+            self.assertNotIn(removed, store)
+
     # Review of #268, finding 3, and of #291, finding 6: the functions
     # that admit web apps and recount their places follow the deployment,
     # not the artifact: the control function's revision, which every
@@ -2090,11 +2111,8 @@ class WebAppPlacesCapTest(unittest.TestCase):
             with self.subTest(function=function):
                 environment = self.environment(function)
                 self.assertEqual("leverage-hosting-control", environment.get("CONTROL_FUNCTION_NAME"))
-                # Review of #295, finding 4: the artifact before this one
-                # follows SERVICE_BUILD alone; the key is never a revision,
-                # so a rollback to it recounts before admitting. This
-                # artifact never reads it.
-                self.assertEqual("!Ref ArtifactKey", environment.get("SERVICE_BUILD"))
+                # No artifact follows its own key (ADR 0035, item 9).
+                self.assertNotIn("SERVICE_BUILD", environment)
         handlers = (self.LIB.parent.parent / "handlers.rb").read_text()
         self.assertIn('ENV["CONTROL_FUNCTION_NAME"]', handlers)
         self.assertNotIn('ENV["SERVICE_BUILD"]', handlers)
@@ -2102,7 +2120,8 @@ class WebAppPlacesCapTest(unittest.TestCase):
         rollback = readme[readme.index("## Rollback and teardown"):]
         rollback = " ".join(rollback[:rollback.index("\n- Stateful")].split())
         self.assertIn("invoke the figures function", rollback)
-        self.assertIn("`SERVICE_BUILD`", rollback)
+        self.assertIn("never one from before ADR 0035", rollback)
+        self.assertIn("whether or not any request came in between", rollback)
         self.assertIn("Generation.new", handlers)
         roles = (HERE / "roles.yaml").read_text()
         control = "function:leverage-hosting-control'"

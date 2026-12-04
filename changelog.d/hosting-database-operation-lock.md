@@ -4,18 +4,22 @@
   one fenced lease per app, which the cluster also checks, so two
   deploys, a deploy and a Waive, or a Waive and its redelivery can no
   longer drop or take over a database another deploy uses. A database is
-  made sealed under a name of its own and published under the app's name
-  only by a fenced rename, so nothing a stopped worker makes is
-  reachable. A Waive drops only the login or database its own grant's
-  deploy is recorded as making, and never takes the whole app on a
-  record an earlier release wrote (ADR 0035).
-- Hosted apps: a redeploy keeps the password the live version holds,
-  even after a failed deploy without a database, and the size cap closes
-  and opens a database under the same lease, so a deploy no longer
-  reopens a database the cap closed.
+  made sealed under a name of its own, owned by the administrator, and
+  published as the app's only by one fenced rename and change of owner,
+  so nothing a stopped worker makes is reachable; the minute guard
+  drops what one leaves, and a Waive or removal is not done while a
+  database of its grant may still appear. A Waive drops only the login
+  or database its own grant's deploy is recorded as making, also on a
+  reserved app (ADR 0035).
+- Hosted apps: a redeploy keeps the password of every version that
+  serves or may be put back, also during a wrong-image repair and on a
+  second delivery, and the size cap is decided from the database's size
+  and the login's connection limit under the same lease, so a deploy no
+  longer reopens a database the cap closed and a failed record write
+  cannot leave an oversized database open.
 - Hosted apps: the router reads a route to an app's function again
   before every call, so a withdrawn route is never served from its
   cache, even when the rejected version could not be deleted.
-- Hosted apps: a rollback to the artifact before #295 closes web app
-  admission until the places are recounted, as every other update does,
-  also when it comes before the newer build's first recount.
+- Hosted apps: the hosting service's first deployment is this release
+  or later and it is never rolled back below it; an app record of
+  another format is refused.
