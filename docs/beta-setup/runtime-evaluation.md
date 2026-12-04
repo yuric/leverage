@@ -501,8 +501,8 @@ beta.6 review responses returned the task folder as the top-level work
 reference. For this run the reviewer compared the files at that path
 with the frozen copy before passing the review. The helper built from
 the frozen copy. Its worker ran in a two-CPU, 2 GiB Linux guest without
-host mounts. The BuildKit systemd unit denied IP access to the service and its
-children. The static definition contained no RUN step to exercise egress.
+host mounts. The BuildKit daemon ran under a systemd IP deny filter. The static
+definition contained no RUN step to exercise egress from build containers.
 The helper supplied the generated Dockerfile, requested Linux ARM64 and
 retained the manifest under its SHA-256 digest:
 

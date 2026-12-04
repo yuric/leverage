@@ -143,7 +143,7 @@ ignored for ports 1–65535. Extract the verified Linux archive's
 The control connection uses Lima's SSH configuration. Add one local Unix
 socket forward from the helper's private `hosted/buildkit.sock` to
 `/run/buildkit/buildkitd.sock` using SSH's `-O forward -L`. The worker's
-systemd unit denies IP for the daemon and its children. The rehearsal
+systemd unit applied an IP deny filter to the daemon. The rehearsal
 checked the worker socket and the absence of Docker executables and the
 Docker socket inside the guest. The static definition uses `FROM scratch`
 and needs no base-image pull.
@@ -159,8 +159,8 @@ the task files through the owner’s normal sign-in.
 
 The private helper checks the retained image again during push, after the
 grant and Start action. A missing or corrupt layout therefore reports
-`push_failed`. Retry deploy can request another grant and start the same
-action again for the missing bytes. A same-digest rebuild also rejects
+`push_failed`. Retry deploy requests another grant for the same digest and fails again
+while the approved bytes are missing. A same-digest rebuild also rejects
 a corrupt layout already at that digest. For this diagnostic, preserve
 the task's verified image through the receipt. If it is lost, stop the
 rehearsal. After Start, use Waive and submit a new task for review and
@@ -206,8 +206,6 @@ Before enabling this backend in a public release, verify these cases:
 - Verify upstream artifacts, sign the tools, include their LICENSE and
   NOTICE files, and fail a public build containing the private rehearsal
   flag.
-- Before the next beta with frozen review references, run a static and
-  a web review from a helper-created snapshot through the shipped runner
-  and a real provider. Verify the reviewer can read it and that every
-  reviewer-facing reference points to that snapshot. Exercise any
-  build or test needing writes in a separate scratch copy.
+
+The next beta also requires the
+[frozen review reference checks](../../../docs/first-public-release.md#verify-frozen-review-references-before-the-next-beta).
