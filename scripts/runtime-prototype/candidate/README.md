@@ -1,0 +1,55 @@
+# Installed managed workspace candidate
+
+This private Developer ID build opens the normal Mac app, sign-in and Task
+board from Finder. It uses a separate application identifier and Keychain
+account. On first launch it prepares a sparse 8 GiB disk under
+`~/Library/Application Support/Leverage Managed Candidate`. Subsequent
+launches of the same build reopen that disk. Each guest gets two virtual
+CPUs and 2 GiB of memory. Quit stops the helper, the workspace services
+and the guest.
+
+## Package on the development Mac
+
+Start with the [masked Ubuntu base and offline packages](../hosted/README.md#build-on-the-development-mac)
+and the recorded PostgreSQL arm64 archive from the signed guest media.
+The packager checks the base, archive and Debian packages against the
+recorded hashes. It builds the current hosted API image with a new build
+ID. Docker, Swift, Xcode and the Developer ID Application signing
+identity are required on the packaging Mac.
+
+```bash
+export LEVERAGE_SIGNING_IDENTITY='your Developer ID Application identity'
+scripts/runtime-prototype/candidate/package.sh \
+  /path/to/base.raw.gz /path/to/postgres.tar /path/to/packages /new/output
+```
+
+To include a signed image builder and crane, append the path to the
+same-team `Leverage Image Builder.app` and the pinned crane v0.22.1 Darwin
+arm64 archive. These tools are used by builds of the helper that support
+the managed image builder.
+
+## Open on the staging Mac
+
+Open `Leverage-managed-candidate.dmg`, copy `Leverage Managed Candidate.app`
+to a separate folder and open it. The installed app needs only macOS
+system programs and Virtualization.framework. Its signed manifest grants
+this build up to seven days of staging use. The Mac ReleaseGate writes the
+permit, which the guest reads through a dedicated read-only directory.
+The Rails image has the matching build ID and checks the permit itself.
+The normal hosted sign-in and workspace grant checks still apply.
+
+The VM has no NIC. Rails reaches its fixed hosted account authority over
+a virtio socket. The API listens through the guest bridge on a loopback
+port in the Mac app's normal workspace range. The sweep uses the restricted
+database role. The daily backup writes to the separate `backups` folder
+under the candidate's support directory.
+
+The guest disk belongs to its first build. A different build refuses it
+until a compatible migration and verified backup can establish ownership.
+The installed beta and its updater keep their existing Compose workspace.
+For staging on an account that already used another candidate, preserve its
+closed support folder before testing another fresh installation.
+
+This private image has no notarization ticket. The public release decision
+and the clean 8 GB M1 and macOS 14 checks are tracked in
+[ADR 0032](../../../docs/adr/0032-evaluate-an-app-managed-linux-runtime.md#acceptance-before-a-default-changes).

@@ -4,6 +4,7 @@ import selectors
 import socket
 import socketserver
 import threading
+import sys
 
 
 def relay(left, right):
@@ -53,7 +54,8 @@ if __name__ == "__main__":
     with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as finish:
         finish.bind((socket.VMADDR_CID_ANY, 52403))
         finish.listen(1)
-        finish.settimeout(900)
+        if sys.argv[1:] != ["--managed"]:
+            finish.settimeout(900)
         connection, address = finish.accept()
         with connection:
             if address[0] != socket.VMADDR_CID_HOST or connection.recv(16) != b"stop\n":

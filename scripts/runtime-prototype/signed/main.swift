@@ -92,12 +92,19 @@ func run() throws {
     guard let media = Bundle.main.resourceURL else {
         throw CocoaError(.fileReadInvalidFileName)
     }
-    let state = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    let destination = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    #if LEVERAGE_MANAGED_CANDIDATE
+    // Publish the disk and EFI together. A cancelled first decompression can
+    // be retried without ever mistaking its sparse output for a workspace.
+    let state = reopen ? destination : control.appendingPathComponent("preparing", isDirectory: true)
+    #else
+    let state = destination
+    #endif
     if !reopen, mkdir(state.path, 0o700) != 0 {
         throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
     #if LEVERAGE_GUEST_REHEARSAL
-    guard control.deletingLastPathComponent() == state.deletingLastPathComponent(),
+    guard control.deletingLastPathComponent() == destination.deletingLastPathComponent(),
           control.lastPathComponent.hasPrefix("boot-"),
           UUID(uuidString: String(control.lastPathComponent.dropFirst(5))) != nil else {
         throw CocoaError(.fileReadCorruptFile)
@@ -115,8 +122,8 @@ func run() throws {
     defer { close(lock) }
     guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw POSIXError(.EBUSY) }
     #endif
-    let disk = state.appendingPathComponent("workspace.raw")
-    let efi = state.appendingPathComponent("efi")
+    var disk = state.appendingPathComponent("workspace.raw")
+    var efi = state.appendingPathComponent("efi")
     if reopen {
         for file in [disk, efi] {
             var properties = stat()
@@ -143,12 +150,19 @@ func run() throws {
         try unpack.run()
         try? output.fileHandleForWriting.close()
         var offset: UInt64 = 0
-        while let data = try output.fileHandleForReading.read(upToCount: 1 << 20), !data.isEmpty {
-            if data.contains(where: { $0 != 0 }) {
-                try writable.seek(toOffset: offset)
-                try writable.write(contentsOf: data)
+        while true {
+            // Foundation releases the temporary read buffer at pool drain.
+            // A whole-disk pool retained gigabytes until the first VM start.
+            let count = try autoreleasepool {
+                guard let data = try output.fileHandleForReading.read(upToCount: 1 << 20) else { return 0 }
+                if data.contains(where: { $0 != 0 }) {
+                    try writable.seek(toOffset: offset)
+                    try writable.write(contentsOf: data)
+                }
+                return data.count
             }
-            offset += UInt64(data.count)
+            if count == 0 { break }
+            offset += UInt64(count)
         }
         #else
         unpack.standardOutput = writable
@@ -165,13 +179,41 @@ func run() throws {
     configuration.cpuCount = 2
     configuration.memorySize = 2 << 30
     let loader = VZEFIBootLoader()
+    #if LEVERAGE_MANAGED_CANDIDATE
+    if !reopen {
+        _ = try VZEFIVariableStore(creatingVariableStoreAt: efi)
+        try FileManager.default.moveItem(at: state, to: destination)
+        disk = destination.appendingPathComponent("workspace.raw")
+        efi = destination.appendingPathComponent("efi")
+    }
+    loader.variableStore = VZEFIVariableStore(url: efi)
+    #else
     loader.variableStore = reopen ? VZEFIVariableStore(url: efi) : try VZEFIVariableStore(creatingVariableStoreAt: efi)
+    #endif
     configuration.bootLoader = loader
     configuration.socketDevices = [VZVirtioSocketDeviceConfiguration()]
     configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
     let permit = URL(fileURLWithPath: CommandLine.arguments[2])
-    configuration.storageDevices = try [(disk, false), (media.appendingPathComponent("runtime.iso"), true),
-                                        (permit, true)].map { url, readOnly in
+    var disks = [(disk, false), (media.appendingPathComponent("runtime.iso"), true)]
+    #if LEVERAGE_MANAGED_CANDIDATE
+    let permitShare = VZVirtioFileSystemDeviceConfiguration(tag: "release-status")
+    permitShare.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: permit, readOnly: true))
+    let backup = destination.deletingLastPathComponent().appendingPathComponent("backups", isDirectory: true)
+    if mkdir(backup.path, 0o700) != 0 && errno != EEXIST { throw POSIXError(.EIO) }
+    var metadata = stat()
+    guard lstat(backup.path, &metadata) == 0, metadata.st_uid == getuid(),
+          metadata.st_mode & S_IFMT == S_IFDIR else { throw POSIXError(.EINVAL) }
+    // virtiofs preserves the UID boundary: guest root cannot chmod the Mac
+    // user's mount root. Make it writable to the guest's Rails UID here.
+    // Only the owning Mac account can traverse its 0700 parent.
+    guard chmod(backup.path, 0o1777) == 0 else { throw POSIXError(.EACCES) }
+    let backupShare = VZVirtioFileSystemDeviceConfiguration(tag: "backups")
+    backupShare.share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: backup, readOnly: false))
+    configuration.directorySharingDevices = [permitShare, backupShare]
+    #else
+    disks.append((permit, true))
+    #endif
+    configuration.storageDevices = try disks.map { url, readOnly in
         VZVirtioBlockDeviceConfiguration(attachment: try VZDiskImageStorageDeviceAttachment(url: url, readOnly: readOnly))
     }
     // The guest only writes a bounded, secret-free result to its serial port.
@@ -226,10 +268,12 @@ func run() throws {
         readHealth(vm, boot: boot)
         #endif
     }
+    #if !LEVERAGE_MANAGED_CANDIDATE
     DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(timeout)) {
         FileHandle.standardError.write(Data("Guest timed out\n".utf8))
         exit(EXIT_FAILURE)
     }
+    #endif
     withExtendedLifetime((vm, boot, pipe, source)) { dispatchMain() }
 }
 

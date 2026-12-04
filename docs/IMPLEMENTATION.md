@@ -268,6 +268,8 @@ rule of a token provider, and every opencode reply file, is `invented`
   without a permit, accepted the record the Mac ReleaseGate wrote from
   a local test manifest for one synthetic build and
   served a health request to the Mac over virtio.
+  The [installed staging candidate](../scripts/runtime-prototype/candidate/README.md)
+  uses the normal app entry point and a separate support folder.
   A [private Mac app rehearsal](beta-setup/runtime-evaluation.md#mac-task-board-with-the-managed-linux-guest-december-3-2026)
   then used an authorized disposable account to sign in to a hosted
   variant of that guest and open Task board. The Mac app revoked its

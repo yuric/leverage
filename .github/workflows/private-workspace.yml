@@ -34,3 +34,12 @@ jobs:
           python3 -I scripts/swift_test_complete.py --package-path mac
           --no-parallel -Xswiftc -DLEVERAGE_GUEST_REHEARSAL -Xswiftc -enable-testing
           --filter 'LiveTests|RehearsalCheckpointTests'
+      - name: Compile the installed candidate and test its release gate and composition
+        env:
+          LEVERAGE_TEST_PATIENCE: "4"
+        run: |
+          xcrun swiftc -typecheck -target arm64-apple-macos14.0 -framework Virtualization \
+            -DLEVERAGE_GUEST_REHEARSAL -DLEVERAGE_MANAGED_CANDIDATE \
+            scripts/runtime-prototype/signed/main.swift scripts/runtime-prototype/hosted/RehearsalBridge.swift
+          python3 -I scripts/swift_test_complete.py --package-path mac \
+            --no-parallel -Xswiftc -DLEVERAGE_MANAGED_CANDIDATE --filter 'LiveTests|ReleaseGateTests'
