@@ -41,6 +41,18 @@ class AdaptersTest < Minitest::Test
   end
 
   # Share's write of the app and the check that its account is not held
+  # An update in a transaction can remove attributes, so a field the
+  # store asks for as absent is never left behind as a null.
+  def test_an_update_in_a_transaction_removes_attributes
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    kv.write_all([{ update: :records, key: { "pk" => "APP#a", "sk" => "APP" }, set: { "state" => "reserved" },
+                    remove: %w[live_deploy_id] }])
+    update = client.api_requests.last[:params][:transact_items].sole[:update]
+    assert_match(/\ASET #s0 = :s0 REMOVE #r0\z/, update[:update_expression])
+    assert_equal "live_deploy_id", update[:expression_attribute_names]["#r0"]
+  end
+
   # are one transaction; a failed check is ConditionFailed.
   def test_a_checked_update_is_one_transaction
     client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
@@ -264,6 +276,14 @@ class AdaptersTest < Minitest::Test
     assert_equal({ function_name: "app-aaaaaaaaaaaa", qualifier: "3" }, client.api_requests.last[:params])
   end
 
+  # A version Lambda does not have (deleted, or never made) is
+  # VersionNotFound, so a repair withdraws the route rather than fail.
+  def test_a_missing_versions_image_digest_is_version_not_found
+    client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:get_function, "ResourceNotFoundException")
+    assert_raises(Hosting::VersionNotFound) { Hosting::AwsAdapters::Functions.new(client: client).image_digest("app-aaaaaaaaaaaa", "3") }
+  end
+
   # A deploy's versions are found by their description, page by page; a
   # function that is not there has none.
   def test_a_deploys_versions_are_found_by_their_description
@@ -281,7 +301,9 @@ class AdaptersTest < Minitest::Test
   end
 
   # The router and the deployer stop waiting on a throttled invoke as on a
-  # timeout (HA-17); any other Lambda error still reaches the caller.
+  # timeout (HA-17). A version deleted since the route was read is
+  # VersionNotFound, which the router answers by reading the route again;
+  # any other Lambda error still reaches the caller.
   def test_a_throttled_invoke_is_an_invoke_timeout
     client = Aws::Lambda::Client.new(stub_responses: true, region: "us-east-1")
     functions = Hosting::AwsAdapters::Functions.new(client: client)
@@ -289,7 +311,9 @@ class AdaptersTest < Minitest::Test
     assert_raises(Hosting::InvokeThrottled) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
     assert_operator Hosting::InvokeThrottled, :<, Hosting::InvokeTimeout, "the router answers a throttle as a timeout"
     client.stub_responses(:invoke, "ResourceNotFoundException")
-    assert_raises(Aws::Lambda::Errors::ResourceNotFoundException) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+    assert_raises(Hosting::VersionNotFound) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
+    client.stub_responses(:invoke, "ServiceException")
+    assert_raises(Aws::Lambda::Errors::ServiceException) { functions.invoke("app-aaaaaaaaaaaa", "3", {}, timeout: 5) }
   end
 
   # A paused cluster answers the Data API DatabaseResumingException while it

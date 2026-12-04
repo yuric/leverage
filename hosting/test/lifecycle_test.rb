@@ -310,6 +310,13 @@ class LifecycleTest < Minitest::Test
     assert_equal "succeeded", @w.store.deploy(started["deploy_id"])["state"]
   end
 
+  # Shared, so a visit reaches the router's invoke with no gate.
+  def share_live_app
+    status, = @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share",
+                      { "action_id" => World::ACTION, "shared" => true })
+    assert_equal 200, status
+  end
+
   # The same retry, of a deploy switched onto a version that runs another
   # image (an older worker's, before publications were bound to their
   # update): the version's image is read again before the receipt, so no
@@ -321,6 +328,7 @@ class LifecycleTest < Minitest::Test
     original = signer.method(:sign)
     signer.define_singleton_method(:sign) { |*| raise timeout, "made-up worker timeout" }
     assert_raises(timeout) { Hosting::Deployer.new(@w.deps).run(started["deploy_id"]) }
+    share_live_app
     deploy = @w.store.deploy(started["deploy_id"])
     assert_equal [true, "running"], deploy.values_at("switched", "state")
     name = Hosting::Deployer.function_name(started["app"]["app_id"])
@@ -337,6 +345,80 @@ class LifecycleTest < Minitest::Test
     assert_equal ["failed", "function_failed", Hosting::Deployer::IMAGE_MISMATCH],
                  [deploy["state"], deploy.dig("failure", "code"), deploy.dig("failure", "message")]
     assert_nil deploy["receipt"]
+    # A first deploy has no earlier version: the route is withdrawn, so
+    # the app serves nothing rather than an image no one approved (HA-7).
+    app = @w.store.app(started["app"]["app_id"])
+    @w.journal.clear
+    response = @w.visit("GET", "#{app["name"]}.apps.example", "/", headers: { "accept" => "text/html" })
+    assert_equal 404, response.status
+    refute @w.journal.any? { |entry| entry[0] == :invoke && entry[1] == name }, "the wrong version is never called"
+    assert_equal "reserved", app["state"]
+    # Removed, not written as null: DynamoDB keeps a null attribute, which
+    # the next switch's "no live deploy" condition (attribute_not_exists)
+    # would then refuse.
+    live = %w[live_version live_site_prefix live_digest live_deploy_id deployed_at]
+    assert_empty live & app.keys
+    # The owner's next deploy goes live.
+    _, grant = @w.grant(digest: World::THIRD_DIGEST)
+    @w.registry.push(grant["app"]["app_id"], World::THIRD_DIGEST)
+    _, again = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::THIRD_DIGEST })
+    Hosting::Deployer.new(@w.deps).run(again["deploy_id"])
+    assert_equal "succeeded", @w.store.deploy(again["deploy_id"])["state"]
+  end
+
+  # A redeploy switched onto a version that runs another image, tried
+  # again: the version live before it, whose image is read and is its
+  # approved one, serves again, as a Waive would put it back.
+  def test_a_redeploy_switched_onto_another_image_puts_the_earlier_version_back
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    _, started = started_deploy(digest: World::OTHER_DIGEST)
+    timeout = Class.new(Exception) # rubocop:disable Lint/InheritException
+    signer = @w.signer
+    original = signer.method(:sign)
+    signer.define_singleton_method(:sign) { |*| raise timeout, "made-up worker timeout" }
+    assert_raises(timeout) { Hosting::Deployer.new(@w.deps).run(started["deploy_id"]) }
+    share_live_app
+    signer.define_singleton_method(:sign, original)
+    deploy = @w.store.deploy(started["deploy_id"])
+    assert_equal [true, "2"], deploy.values_at("switched", "version")
+    name = Hosting::Deployer.function_name(app_id)
+    @w.functions.functions.fetch(name)[:versions].fetch("2")[:image_uri] =
+      "#{@w.registry.repository_uri(app_id)}@sha256:#{World::THIRD_DIGEST}"
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    assert_equal "failed", @w.store.deploy(started["deploy_id"])["state"]
+    app = @w.store.app(app_id)
+    assert_equal ["live", first["deploy_id"], "1", World::DIGEST],
+                 app.values_at("state", "live_deploy_id", "live_version", "live_digest")
+    @w.journal.clear
+    assert_equal 200, @w.visit("GET", "#{app["name"]}.apps.example", "/").status
+    assert_equal ["1"], @w.journal.select { |entry| entry[0] == :invoke && entry[1] == name }.map { |entry| entry[2] }.uniq
+  end
+
+  # The same, when the earlier version does not run its own approved
+  # image either: nothing is put back, and the route is withdrawn.
+  def test_a_redeploy_onto_another_image_whose_earlier_version_is_wrong_too_serves_nothing
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    _, started = started_deploy(digest: World::OTHER_DIGEST)
+    timeout = Class.new(Exception) # rubocop:disable Lint/InheritException
+    signer = @w.signer
+    original = signer.method(:sign)
+    signer.define_singleton_method(:sign) { |*| raise timeout, "made-up worker timeout" }
+    assert_raises(timeout) { Hosting::Deployer.new(@w.deps).run(started["deploy_id"]) }
+    share_live_app
+    signer.define_singleton_method(:sign, original)
+    name = Hosting::Deployer.function_name(app_id)
+    versions = @w.functions.functions.fetch(name)[:versions]
+    wrong = "#{@w.registry.repository_uri(app_id)}@sha256:#{World::THIRD_DIGEST}"
+    versions.fetch("1")[:image_uri] = wrong
+    versions.fetch("2")[:image_uri] = wrong
+    Hosting::Deployer.new(@w.deps).run(started["deploy_id"])
+    app = @w.store.app(app_id)
+    assert_equal ["reserved", nil], app.values_at("state", "live_deploy_id")
+    @w.journal.clear
+    assert_equal 404, @w.visit("GET", "#{app["name"]}.apps.example", "/", headers: { "accept" => "text/html" }).status
+    refute @w.journal.any? { |entry| entry[0] == :invoke && entry[1] == name }
   end
 
   # No step runs longer than the deploy worker's timeout, so a deploy whose
