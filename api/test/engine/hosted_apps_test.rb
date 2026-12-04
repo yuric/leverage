@@ -741,6 +741,60 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
   end
 
+  # The hosting service binds the task's app to the action of its first
+  # push grant and refuses any other action binding_mismatch
+  # (hosting-api.md, push grants). So the task's Deploy a live app keeps
+  # its identity through an edit of its description or its place in the
+  # contract: the next grant, and any teardown, name the reserved place's
+  # action.
+  def edit_deploy(actions)
+    criteria = Criterion.where(task_id: @task.id, removed_at: nil).order(:position).map { |c| { "text" => c.text, "kind" => c.kind } }
+    contract = { "id" => @task.id, "title" => @task.title, "details" => @task.details, "criteria" => criteria,
+                 "actions" => actions, "minimum_strength_rank" => nil, "budget_cap" => nil, "work_reference" => @task.work_reference }
+    with_hosting_key { apply("edit_contract", @owner, contract) }
+  end
+
+  def returned_with_a_reserved_place
+    asked = picked_up_deploy
+    criteria = Criterion.where(task_id: @task.id, kind: "build").pluck(:id)
+    assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => criteria }).completed?
+    asked
+  end
+
+  test "an edit of the deploy's description keeps the action its reserved place is bound to" do
+    asked = returned_with_a_reserved_place
+    outcome = edit_deploy([ { "kind" => "deploy", "description" => "Deploy the to-do list as a live app." } ])
+    assert outcome.completed?, outcome.refusal&.code
+    deploy = Action.find_by!(task_id: @task.id, kind: "deploy")
+    assert_equal [ asked.params["action_id"], "contracted", "Deploy the to-do list as a live app." ],
+      [ deploy.id, deploy.state, deploy.description ]
+    changed = Event.where(workspace_id: @workspace_id, type: "task.contract_changed").order(:seq).last
+    assert_equal [ [], [] ], changed.payload.values_at("added_action_ids", "removed_action_ids")
+    assert_equal({ scope: "app" }, H.teardown_of(@task.reload, deploy))
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    assert_equal [ "app", nil, asked.params["action_id"] ], request("remove_app").params.values_at("scope", "grant_id", "action_id")
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "an edit that adds an action before the deploy keeps the deploy and moves it" do
+    asked = returned_with_a_reserved_place
+    publish = { "kind" => "publish", "description" => "Post the release note." }
+    outcome = edit_deploy([ publish, { "kind" => "deploy", "description" => "Deploy a live app." } ])
+    assert outcome.completed?, outcome.refusal&.code
+    actions = Action.where(task_id: @task.id).order(:position).pluck(:kind, :id, :position)
+    assert_equal [ "publish", 1 ], actions.first.values_at(0, 2)
+    assert_equal [ "deploy", asked.params["action_id"], 2 ], actions.last
+    changed = Event.where(workspace_id: @workspace_id, type: "task.contract_changed").order(:seq).last
+    assert_equal [ [ actions.first[1] ], [] ], changed.payload.values_at("added_action_ids", "removed_action_ids")
+
+    outcome = edit_deploy([ { "kind" => "deploy", "description" => "Deploy a live app." } ])
+    assert outcome.completed?, outcome.refusal&.code
+    assert_equal [ [ "deploy", asked.params["action_id"], 1 ] ], Action.where(task_id: @task.id).pluck(:kind, :id, :position)
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
   test "a new helper token asks for a teardown again instead of failing it" do
     picked_up_deploy
     assert apply("cancel", @owner, { "id" => @task.id }).completed?

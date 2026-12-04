@@ -2013,6 +2013,19 @@ deploy". Each contract file is widened in place.
   table rows and guards the commands are refused by, and false while a
   change is pending. The Mac card shows exactly those.
 
+### A deploy keeps its identity through Edit contract
+
+- **The open deploy keeps its row (FR-170, FR-180).** `[reading]` The
+  hosting service binds a task's app to the `action_id` of its first push
+  grant and refuses any other `binding_mismatch`. Complete contract and
+  Edit contract therefore keep the task's open Deploy a live app (not
+  waived, revoked or done) wherever the new contract has a deploy, with
+  the description and position the contract gives it, as they keep any
+  unchanged action: its state stays and `task.contract_changed` names it
+  neither added nor removed. Any other changed action is still removed and
+  added anew. Descriptions and positions are not in the log, so replay is
+  unchanged and no event changes version.
+
 ## Coverage index
 
 Every gap ID, with the decision that settles it.
