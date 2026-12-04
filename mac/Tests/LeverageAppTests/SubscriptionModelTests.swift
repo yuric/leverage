@@ -49,6 +49,65 @@ struct SubscriptionModelTests {
             store)
     }
 
+    @Test("a plan list answered after its session ended is neither shown nor kept, so the newer list stays")
+    func lateCatalog() async throws {
+        let plansStore = FakeSubscriptionPlansStore(stored: Self.plans)
+        let older = SubscriptionPlanList(plans: [FakeSubscriptionService.samplePlans[0]])
+        let newer = SubscriptionPlanList(plans: Array(FakeSubscriptionService.samplePlans[1...]))
+        let current = Locked(true)
+        let oldService = FakeSubscriptionService()
+        oldService.plansAnswer.value = .success(older)
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        oldService.plansGate.value = gate
+        let old = SubscriptionModel(
+            store: FakeSubscriptionStore(), plansStore: plansStore, service: oldService, notifier: FakeNotifier(),
+            clock: Self.clock, account: Self.owner, sessionIsCurrent: { current.value })
+        let late = Task { await old.refreshPlans() }
+        try #require(await ShellFixtures.eventually { oldService.planReads.value == 1 })
+        current.value = false
+        let newService = FakeSubscriptionService()
+        newService.plansAnswer.value = .success(newer)
+        let new = SubscriptionModel(
+            store: FakeSubscriptionStore(), plansStore: plansStore, service: newService, notifier: FakeNotifier(),
+            clock: Self.clock, account: Self.owner)
+        #expect(await new.refreshPlans())
+        #expect(plansStore.stored.value == newer)
+        release.finish()
+        #expect(await late.value == false)
+        #expect(plansStore.stored.value == newer, "the late answer did not write over the newer list")
+        #expect(plansStore.saves.value == [newer])
+        #expect(old.planList != older)
+    }
+
+    @Test("after an upgrade, the account the kept payment is due for gets the released build's notes, without a second notice")
+    func upgradeAdoptsNotes() async {
+        let service = FakeSubscriptionService()
+        service.answer(.paymentDue(Self.declined))
+        let notifier = FakeNotifier()
+        let (model, store) = makeModel(service: service, notifier: notifier)
+        store.legacy.value = Self.noted(Self.declined)
+        #expect(model.needsYouRow == nil, "nothing of the earlier file is shown before a read")
+        #expect(await model.refresh())
+        #expect(model.needsYouRow?.localNotes.map(\.text) == ["made-up note"])
+        #expect(store.stored.value.localNotes.map(\.text) == ["made-up note"], "kept for this account")
+        #expect(notifier.posted.value.isEmpty, "the released build already announced this payment")
+    }
+
+    @Test("after an upgrade, an account another payment is due for gets no notes")
+    func upgradeOtherPayment() async {
+        let service = FakeSubscriptionService()
+        let other = SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, declinedOn: Self.day("2027-01-16"), payBy: Self.day("2027-01-30"))
+        service.answer(.paymentDue(other))
+        let notifier = FakeNotifier()
+        let (model, store) = makeModel(service: service, notifier: notifier)
+        store.legacy.value = Self.noted(Self.declined)
+        #expect(await model.refresh())
+        #expect(model.needsYouRow?.localNotes.isEmpty == true)
+        #expect(store.stored.value.localNotes.isEmpty)
+        #expect(notifier.posted.value.count == 1)
+    }
+
     static func noted(_ due: SubscriptionPaymentDue) -> SubscriptionSnapshot {
         var kept = SubscriptionSnapshot(.paymentDue(due))
         kept.localNotes = [InboxNote(

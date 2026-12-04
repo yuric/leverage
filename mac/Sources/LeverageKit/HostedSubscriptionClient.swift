@@ -6,7 +6,9 @@ import FoundationNetworking
 /// The subscription service at the account host (FR-021, ADR 0023), reached
 /// with the native session bearer the app keeps in its Keychain session
 /// store. The bearer is read for each call, so signing out, which clears it,
-/// ends every billing call too. Only the account host receives it: requests
+/// ends every billing call too; `bound()` reads it once, when an action
+/// starts, so the action's calls carry that session's bearer and never a
+/// later sign-in's. Only the account host receives it: requests
 /// follow no redirect. Stripe's page URLs it answers with, receipts'
 /// included, are returned to the caller and never logged.
 public struct HostedSubscriptionClient: SubscriptionServiceClient {
@@ -23,6 +25,12 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         self.sessions = sessions
         self.session = session
         self.origin = origin
+    }
+
+    /// This client with the bearer read now, or the read's failure, in place
+    /// of the Keychain: every call it makes is of the session it was bound in.
+    public func bound() -> any SubscriptionServiceClient {
+        HostedSubscriptionClient(sessions: BoundSession(Result { try sessions.load() }), session: session, origin: origin)
     }
 
     public func subscription() async throws -> SubscriptionSnapshot {
@@ -289,4 +297,16 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         guard http.mimeType == "application/json" else { return nil }
         return (try? JSONDecoder().decode(Problem.self, from: data))?.error
     }
+}
+
+/// One read of a session store, kept: what `load` gave, or what it threw.
+/// It is never written.
+private final class BoundSession: SessionStoring, @unchecked Sendable {
+    private let read: Result<String?, any Error>
+
+    init(_ read: Result<String?, any Error>) { self.read = read }
+
+    func load() throws -> String? { try read.get() }
+    func save(_ token: String) throws { throw CocoaError(.fileWriteNoPermission) }
+    func clear() throws { throw CocoaError(.fileWriteNoPermission) }
 }

@@ -117,6 +117,9 @@ final class SetupAssistantModel {
     /// Reads the plans and the subscription again and answers what the plan
     /// allows; nothing is limited where no check is given.
     @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements?
+    /// Whether the session this screen was opened in is still the app's;
+    /// nothing is sent once it is not.
+    @ObservationIgnored private let sessionIsCurrent: @MainActor () -> Bool
     /// Agents connected from this screen, so a retry never sends them again
     /// even when the read after it failed.
     @ObservationIgnored private var connectedHere: Set<UUID> = []
@@ -128,10 +131,12 @@ final class SetupAssistantModel {
     init(
         setup: SetupModel, api: any OwnerAPI, helper: any HelperSupervising, navigator: Navigator,
         timing: FollowTiming = .normal, tables: ProviderTables = .generated,
-        planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited }
+        planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
+        sessionIsCurrent: @escaping @MainActor () -> Bool = { true }
     ) {
         self.setup = setup
         self.planCheck = planCheck
+        self.sessionIsCurrent = sessionIsCurrent
         self.tables = tables
         self.api = api
         self.helper = helper
@@ -351,6 +356,10 @@ final class SetupAssistantModel {
                 agentRefusedByPlan = true
                 break
             }
+            // The session can end while the roster is read or an agent
+            // connects, before the app has revoked it: checked again right
+            // before each Connect, so none is sent after.
+            guard sessionIsCurrent() else { break }
             let name = kept?.request.name ?? facts.freeAgentName(for: login, besides: named)
             named.append(name)
             let request = ConnectSeatRequest(

@@ -3145,17 +3145,27 @@ skeleton's pull request description, as rule AR-004 asks.
     session already is (`HostedAccountAccess.restore` and
     `deleteAccount`): the Keychain session is cleared, this Mac's offline
     access is revoked whatever time it had left, and Sign in shows "Sign in
-    again to open this Mac's workspace." The saved subscription is hidden,
-    not deleted: `subscription.json` (version 2) keeps each snapshot under
-    the hosted account id it was read for, and the Mac shows one only to
-    that signed-in account, so it is hidden while signed out, after any
-    sign-out, and from every other account, and comes back with the
-    owner's payment notes when the same account signs in. A file written
-    before version 2 belongs to no one and is never shown. An answer that
-    arrives after its session ended is dropped, and a plan check that finds
-    the session refused stops the action that asked. Any other 401, as from
-    a proxy, and a Keychain that cannot be read, are not sign-outs: like a
-    network failure they keep the saved plan and the session. The
+    again to open this Mac's workspace." The device session is revoked
+    from the lease in memory when its Keychain record cannot be read, and
+    stays queued until the device API acknowledges it. The saved
+    subscription is hidden, not deleted: `subscription-accounts.json`
+    keeps each snapshot under the hosted account id it was read for, and
+    the Mac shows one only to that signed-in account, so it is hidden while
+    signed out, after any sign-out, and from every other account, and
+    comes back with the owner's payment notes when the same account signs
+    in. An earlier build's `subscription.json` is never written over: it is
+    moved aside unchanged to `subscription-v1.json`, nothing of it is
+    shown, and its notes on a failed payment go to the first account the
+    service reports that very payment due for (the whole payment record
+    must match, as it holds no invoice id). A build rolled back to finds no
+    `subscription.json` and reads the service again. Each billing action is
+    bound to the session it starts in and sends nothing once that session
+    ended; an answer that arrives after it ended is dropped; and a plan
+    check that finds the session refused, or a session that ends before
+    Start agents, Connect or Add token sends, stops the action. Any other
+    401, as from a proxy, and a Keychain that cannot be read, are not
+    sign-outs: like a network failure they keep the saved plan and the
+    session. The
     alternative: keep the saved plan and the session on a 401, as for a
     network failure, until the account service's own check refuses the
     session. No new copy. Proposed PRD sentence, not added: "A refusal of

@@ -49,6 +49,11 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
     public let savedAccounts = Locked<[UUID]>([])
     /// When set, `save` throws it and keeps nothing.
     public let failure = Locked<(any Error)?>(nil)
+    /// The snapshot an earlier build kept for no account; its notes are
+    /// given for the very payment it holds.
+    public let legacy = Locked<SubscriptionSnapshot?>(nil)
+    /// The accounts and payments `legacyNotes` was asked for, in order.
+    public let legacyAsks = Locked<[(UUID, SubscriptionPaymentDue)]>([])
 
     public init(stored: SubscriptionSnapshot = .none) {
         self.stored = Locked(stored)
@@ -71,6 +76,12 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
         } else {
             others.update { $0[account] = snapshot }
         }
+    }
+
+    public func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote] {
+        legacyAsks.update { $0.append((account, due)) }
+        guard let legacy = legacy.value, legacy.state == .paymentDue(due) else { return [] }
+        return legacy.localNotes
     }
 }
 
@@ -98,6 +109,9 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
     /// What `isAvailable` answers.
     public let available = Locked(true)
     public let planReads = Locked(0)
+    /// When set, `plans` takes its answer, then waits for this stream to
+    /// finish before it gives it.
+    public let plansGate = Locked<AsyncStream<Void>?>(nil)
     public let reads = Locked(0)
     /// When set, `subscription` waits for this stream to finish before it answers.
     public let readGate = Locked<AsyncStream<Void>?>(nil)
@@ -175,7 +189,9 @@ public final class FakeSubscriptionService: SubscriptionServiceClient, @unchecke
 
     public func plans() async throws -> SubscriptionPlanList {
         planReads.update { $0 += 1 }
-        return try plansAnswer.value.get()
+        let answer = plansAnswer.value
+        if let gate = plansGate.value { for await _ in gate {} }
+        return try answer.get()
     }
 
     public func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout {

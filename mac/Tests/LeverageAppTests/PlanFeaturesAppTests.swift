@@ -1067,6 +1067,116 @@ struct PlanFeaturesAppTests {
         #expect(Fixtures.calls(tokens, .addCredential).isEmpty)
     }
 
+    /// A roster read that waits, once `paused` is set, until `release`
+    /// finishes; `reached` says it is waiting.
+    static func pausedRoster(
+        _ owner: FakeOwnerAPI, seats: SeatsList
+    ) -> (paused: Locked<Bool>, reached: Locked<Bool>, release: AsyncStream<Void>.Continuation) {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let paused = Locked(false)
+        let reached = Locked(false)
+        owner.script {
+            $0.seats = {
+                if paused.value {
+                    reached.value = true
+                    for await _ in gate {}
+                }
+                return seats
+            }
+            $0.connectSeat = { _, key in .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat) }
+        }
+        return (paused, reached, release)
+    }
+
+    /// A subscription model whose plan check passes and limits agents, so
+    /// the roster is read before each Connect.
+    static func counting() -> (SubscriptionModel, FakeSubscriptionService) {
+        let service = FakeSubscriptionService()
+        service.plansAnswer.value = .success(list())
+        return (subscription(service: service), service)
+    }
+
+    @Test("Start agents sends no Connect when the session is refused while the roster is read")
+    func setupStopsOnRefusalDuringRoster() async throws {
+        let seats = Self.seats(count: 0, credential: nil)
+        let owner = Fixtures.owner(seats: seats, credentials: SetupFixtures.twoLogins, board: SetupFixtures.board([]))
+        let roster = Self.pausedRoster(owner, seats: seats)
+        let setup = SetupModel(api: owner, store: FakeSetupProgressStore(stored: .notChosen))
+        await setup.load()
+        let (subscription, service) = Self.counting()
+        let model = SetupAssistantModel(
+            setup: setup, api: owner, helper: FakeAppRuntime().helper, navigator: Navigator(), timing: .quick,
+            planCheck: { await subscription.entitlementsForCount() }, sessionIsCurrent: { subscription.isCurrent })
+        roster.paused.value = true
+        let start = Task { await model.startAgents() }
+        try #require(await ShellFixtures.eventually { roster.reached.value })
+        // A background read is refused; the app has not revoked anything yet.
+        service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        await subscription.refresh()
+        roster.release.finish()
+        await start.value
+        #expect(Fixtures.calls(owner, .connectSeat).isEmpty)
+        #expect(!model.isStartingAgents)
+    }
+
+    @Test("Connect sends nothing when the session is refused while the roster is counted")
+    func connectStopsOnRefusalDuringRoster() async throws {
+        let seats = Self.seats(count: 0)
+        let owner = Fixtures.owner(seats: seats)
+        let roster = Self.pausedRoster(owner, seats: seats)
+        let (subscription, service) = Self.counting()
+        let connect = ConnectAgentModel(
+            api: owner, copy: { _ in }, onConnected: {},
+            planCheck: { await subscription.entitlementsForCount() }, sessionIsCurrent: { subscription.isCurrent })
+        await connect.load()
+        connect.name = "First"
+        roster.paused.value = true
+        let sending = Task { await connect.connect() }
+        try #require(await ShellFixtures.eventually { roster.reached.value })
+        service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        await subscription.refresh()
+        roster.release.finish()
+        await sending.value
+        #expect(Fixtures.calls(owner, .connectSeat).isEmpty)
+    }
+
+    @Test("Add token sends nothing when the session is refused while the tokens are counted")
+    func tokenStopsOnRefusalDuringCount() async throws {
+        let list = Fixtures.credentials()
+        let tokens = Fixtures.owner(credentials: list)
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let paused = Locked(false)
+        let reached = Locked(false)
+        tokens.script {
+            $0.credentials = {
+                if paused.value {
+                    reached.value = true
+                    for await _ in gate {}
+                }
+                return list
+            }
+        }
+        let service = FakeSubscriptionService()
+        service.plansAnswer.value = .success(Self.list())
+        let subscription = Self.subscription(service: service)
+        let add = AddCredentialModel(
+            api: tokens, credentialID: credentialID, onAdded: {}, timing: .quick, helper: FakeAppRuntime().helper,
+            locale: Locale(identifier: "en_US"),
+            planCheck: { await subscription.entitlementsForCount() }, sessionIsCurrent: { subscription.isCurrent })
+        await add.load()
+        add.pick(.openrouter)
+        add.name = "Team"
+        add.token = Self.token
+        paused.value = true
+        let adding = Task { await add.addToken() }
+        try #require(await ShellFixtures.eventually { reached.value })
+        service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        await subscription.refresh()
+        release.finish()
+        await adding.value
+        #expect(Fixtures.calls(tokens, .addCredential).isEmpty)
+    }
+
     // MARK: the setup assistant
 
     @Test("a Connect retried in the setup assistant is counted before the next new agent")

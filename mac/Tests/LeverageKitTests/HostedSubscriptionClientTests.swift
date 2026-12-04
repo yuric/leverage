@@ -488,6 +488,30 @@ struct HostedSubscriptionClientTests {
         #expect(StubURLProtocol.requests(host: host).map { $0.header("Authorization") } == [nil])
     }
 
+    @Test("a bound client sends the bearer it was bound with, never a later sign-in's, and keeps a failed read")
+    func boundBearer() async throws {
+        let host = "bound.subscription.test"
+        let sessions = FakeSessionStore()
+        sessions.token.value = "bearer-of-the-first-session"
+        let client = HostedSubscriptionClient(
+            sessions: sessions,
+            session: StubURLProtocol.session(host: host, answers: [Self.json(200, #"{"receipts":[]}"#)]),
+            origin: URL(string: "https://\(host)")!)
+        let bound = client.bound()
+        sessions.token.value = "bearer-of-a-later-session"
+        _ = try await bound.receipts()
+        #expect(StubURLProtocol.requests(host: host).map { $0.header("Authorization") }
+                == ["Bearer bearer-of-the-first-session"])
+        sessions.token.value = nil
+        let signedOut = client.bound()
+        sessions.token.value = "bearer-of-a-later-session"
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await signedOut.cancelSubscription() }
+        sessions.failLoads.value = 1
+        let unreadable = client.bound()
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await unreadable.receipts() }
+        #expect(StubURLProtocol.requests(host: host).count == 1)
+    }
+
     @Test("with no hosted session no receipt, plan change or cancel is sent")
     func manageNeedsBearer() async throws {
         let host = "manage-unsigned.subscription.test"

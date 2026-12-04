@@ -682,7 +682,7 @@ folder under your home folder, are not refused.
 | The daily backups | `<support folder>/backups/leverage-<UTC time>.dump`, folder mode 0700, each file 0600 |
 | The last Needs you item the app announced | `<support folder>/inbox-cursor`, one number, mode 0600 |
 | Where the owner stands with first-run setup | `<support folder>/setup-progress`, one word, mode 0600 |
-| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016), with the owner's notes on a failed payment, kept per hosted account id and shown only to that signed-in account |
+| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription-accounts.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016), with the owner's notes on a failed payment, kept per hosted account id and shown only to that signed-in account. An earlier build's `subscription.json` is moved aside unchanged to `subscription-v1.json`; a build rolled back to finds no `subscription.json` and reads the service again |
 | The API | `http://127.0.0.1:<port>`, the first free port from 47130 to 47139, kept in `API_PORT` in the server folder's `.env` |
 | A Claude or Codex login's settings | `<support folder>/accounts/<credential id>/` |
 | Pending local credential cleanup | `<support folder>/pending-removals/<credential id>`, empty files |

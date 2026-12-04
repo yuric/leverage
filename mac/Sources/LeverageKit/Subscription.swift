@@ -472,6 +472,15 @@ public protocol SubscriptionStoring: AnyObject, Sendable {
     func load(account: UUID) -> SubscriptionSnapshot
     /// Keeps `snapshot` for `account`, leaving every other account's.
     func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws
+    /// The owner's notes (FR-140) on `due` that an earlier build kept with
+    /// no account, given to `account` only when that very payment is the one
+    /// the earlier build kept and no other account was given them; none
+    /// otherwise.
+    func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote]
+}
+
+extension SubscriptionStoring {
+    public func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote] { [] }
 }
 
 /// A Stripe Checkout Session the service opened for a plan (FR-009): the
@@ -569,10 +578,17 @@ public protocol SubscriptionServiceClient: Sendable {
     /// Cancels the subscription at the end of the paid period (FR-015).
     /// Answers the subscription as it now is.
     func cancelSubscription() async throws -> SubscriptionSnapshot
+    /// This client bound to the hosted session as it is now (its bearer, or
+    /// the failure to read it): every call it makes is of that session, also
+    /// one sent after another sign-in.
+    func bound() -> any SubscriptionServiceClient
 }
 
 extension SubscriptionServiceClient {
     public var isAvailable: Bool { true }
+
+    /// A client with no session of its own is bound already.
+    public func bound() -> any SubscriptionServiceClient { self }
 }
 
 /// The client of a build with no hosted session, so no subscription

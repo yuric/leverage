@@ -205,6 +205,43 @@ final class SubscriptionSignedOutTests {
         #expect(!accountHost.requests.value.contains("DELETE /session"))
     }
 
+    @Test("a refusal whose lease read fails once still signs this Mac's device session out at the local API")
+    func leaseReadFailsOnce() async throws {
+        let (app, runtime) = try await signedIn()
+        let subscription = try #require(app.screens?.subscription)
+        runtime.fakeSubscriptionService.answer.value = .failure(SubscriptionServiceError.signedOut)
+        localStore.failLoads.value = 1
+        #expect(await subscription.refresh() == false)
+        #expect(localStore.failLoads.value == 0, "the lease read right after the refusal failed")
+        #expect(await ShellFixtures.eventually { self.owner.calls.contains { $0.operation == .signOutOwner } },
+                "the device API was told to end the session")
+        await expectSignedOut(app, runtime)
+    }
+
+    @Test("a cancel queued in a session that ended sends nothing, also when another sign-in has a bearer")
+    func queuedCancelAfterNewSignIn() async throws {
+        let subscriptionHost = "queued.subscription-signed-out.test"
+        let active = #"{"subscription":{"status":"active","plan":"plus","renews_on":"2027-02-15T00:00:00Z"}}"#
+        let cancelled = #"{"subscription":{"status":"cancelled","plan":"plus","ends_on":"2027-02-15T00:00:00Z"}}"#
+        let (app, _) = try await signedIn(subscriptionService: { sessions in
+            HostedSubscriptionClient(
+                sessions: sessions,
+                session: StubURLProtocol.session(host: subscriptionHost) { request, _ in
+                    request.httpMethod == "POST"
+                        ? .init(status: 200, json: cancelled, headers: ["Content-Type": "application/json"])
+                        : .init(status: 200, json: active, headers: ["Content-Type": "application/json"])
+                },
+                origin: URL(string: "https://\(subscriptionHost)")!)
+        })
+        let page = try #require(app.screens?.subscriptionPage)
+        page.askToCancel()
+        await app.signOut()
+        _ = try await signIn(app, as: Self.first)
+        #expect(accountStore.token.value != nil, "the new session has a bearer the old page could take")
+        await page.confirmCancel()
+        #expect(!StubURLProtocol.requests(host: subscriptionHost).contains { $0.method == "POST" })
+    }
+
     // MARK: whose subscription the next sign-in shows
 
     enum Ending: String, CaseIterable, Sendable { case signOut, accountRefusal, subscriptionRefusal }

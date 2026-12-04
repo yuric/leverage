@@ -207,9 +207,12 @@ final class SubscriptionModel {
     /// after the session ended is dropped. Answers whether the read worked.
     @discardableResult
     func refresh() async -> Bool {
+        // The read is bound to this session's bearer as it is now: one taken
+        // after the session ended is never sent.
+        guard isCurrent else { return false }
         let answer: SubscriptionSnapshot
         do {
-            answer = try await service.subscription()
+            answer = try await service.bound().subscription()
         } catch SubscriptionServiceError.signedOut {
             signedOut()
             return false
@@ -223,13 +226,15 @@ final class SubscriptionModel {
     }
 
     /// Asks the service for its plans, shows the list and keeps it on this
-    /// Mac. A read that fails keeps the list the Mac had. Answers whether
-    /// the read worked.
+    /// Mac. A read that fails keeps the list the Mac had. A list answered
+    /// after the session ended is neither shown nor kept, so it never writes
+    /// over a newer session's. Answers whether the read worked.
     @discardableResult
     func refreshPlans() async -> Bool {
+        guard isCurrent else { return false }
         do {
-            let answer = try await service.plans()
-            guard !Task.isCancelled else { return false }
+            let answer = try await service.bound().plans()
+            guard !Task.isCancelled, isCurrent else { return false }
             if answer != planList {
                 planList = answer
                 do {
@@ -276,8 +281,16 @@ final class SubscriptionModel {
         let read = answer.state
         var updated = answer
         updated.localNotes = []
+        var announced = false
         if case .paymentDue(let due) = read, !Self.newFailure(due, after: previous) {
             updated.localNotes = previousSnapshot.localNotes
+        } else if case .paymentDue(let due) = read, let account {
+            // An earlier build kept this very payment, for no account, with
+            // the owner's notes: they are this account's, and it was
+            // announced then.
+            let notes = store.legacyNotes(for: due, account: account)
+            updated.localNotes = notes
+            announced = !notes.isEmpty
         }
         snapshot = updated
         if updated != previousSnapshot {
@@ -287,7 +300,7 @@ final class SubscriptionModel {
                 log.warning("the subscription could not be kept on this Mac: \(error.localizedDescription)")
             }
         }
-        if case .paymentDue(let due) = read, previous != read, Self.newFailure(due, after: previous),
+        if case .paymentDue(let due) = read, previous != read, Self.newFailure(due, after: previous), !announced,
            let row = needsYouRow {
             await notifier.post(OwnerNotification(itemID: row.id, title: row.heading, body: row.body))
         }

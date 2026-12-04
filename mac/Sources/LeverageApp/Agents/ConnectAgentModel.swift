@@ -120,6 +120,9 @@ final class ConnectAgentModel {
     /// Reads the plans and the subscription again and answers what the plan
     /// allows; nothing is limited where no check is given.
     @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements?
+    /// Whether the session this screen was opened in is still the app's;
+    /// nothing is sent once it is not.
+    @ObservationIgnored private let sessionIsCurrent: @MainActor () -> Bool
     @ObservationIgnored private var sent: (request: ConnectSeatRequest, key: IdempotencyKey)?
     @ObservationIgnored private let generalTestedProviders: [Provider]
     @ObservationIgnored private var finished = false
@@ -136,11 +139,13 @@ final class ConnectAgentModel {
         generalTestedProviders: [Provider] = ContractLists.generalTestedProviders,
         preferredLoginID: UUID? = nil, preferredName: String? = nil, tables: ProviderTables = .generated,
         binding: SolutionBinding? = nil,
-        planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited }
+        planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
+        sessionIsCurrent: @escaping @MainActor () -> Bool = { true }
     ) {
         self.api = api
         self.tables = tables
         self.planCheck = planCheck
+        self.sessionIsCurrent = sessionIsCurrent
         provider = tables.defaultProvider
         self.binding = binding
         let agent = binding?.shownValues["agent"]
@@ -326,6 +331,13 @@ final class ConnectAgentModel {
             return
         }
         guard !finished else { return }
+        // The session can end while the roster is counted, before the app
+        // has revoked it: nothing is sent after.
+        guard sessionIsCurrent() else {
+            planRefusal = SubscriptionCopy.signedOut.text
+            phase = .editing
+            return
+        }
         let selectedConnection = request.credentialID == nil ? connection : nil
         let key = (sent?.request == request ? sent?.key : nil) ?? IdempotencyKey()
         sent = (request, key)

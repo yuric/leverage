@@ -777,13 +777,21 @@ struct SubscriptionPageModelTests {
         #expect(rig.page.failure == nil && !rig.page.canRetry)
     }
 
-    @Test("signed out while waiting: every read is refused, the sheet waits with nothing said and nothing ended")
+    @Test("signed out while waiting: the read is refused, the sheet waits with nothing said and nothing ended, and nothing more is sent")
     func signedOutWhileWaiting() async throws {
         let (rig, _) = await waitingRig()
         rig.service.answer.value = .failure(SubscriptionServiceError.signedOut)
         rig.service.checkoutStatusAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+        let before = rig.service.reads.value + rig.service.checkoutStatusReads.value.count
         let wait = Task { await rig.page.waitForPayment() }
-        try #require(await ShellFixtures.eventually { rig.service.checkoutStatusReads.value.count >= 3 })
+        try #require(await ShellFixtures.eventually {
+            rig.service.reads.value + rig.service.checkoutStatusReads.value.count > before
+        })
+        let sent = (rig.service.reads.value, rig.service.checkoutStatusReads.value.count)
+        // Many poll intervals pass: a session that ended sends no read.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.service.reads.value == sent.0)
+        #expect(rig.service.checkoutStatusReads.value.count == sent.1)
         #expect(rig.page.sheet == .waiting(.plus))
         #expect(rig.page.failure == nil)
         #expect(rig.service.cancels.value == 0)

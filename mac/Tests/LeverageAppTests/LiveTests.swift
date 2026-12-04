@@ -44,7 +44,7 @@ struct LiveTests {
         snapshot.localNotes = [InboxNote(
             id: UUID(), inboxItemID: SubscriptionModel.itemID, text: "Check the company card.",
             createdAt: Date(timeIntervalSince1970: 1_800_000_000))]
-        let file = folder.appendingPathComponent("subscription.json")
+        let file = folder.appendingPathComponent("subscription-accounts.json")
         try DiskSnapshotStore.encode(snapshot).write(to: file)
         return (file, snapshot)
     }

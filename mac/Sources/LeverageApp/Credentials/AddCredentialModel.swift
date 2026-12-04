@@ -167,6 +167,9 @@ final class AddCredentialModel {
     /// Reads the plans and the subscription again and answers what the plan
     /// allows; nothing is limited where no check is given.
     @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements?
+    /// Whether the session this pop-up was opened in is still the app's;
+    /// nothing is sent once it is not.
+    @ObservationIgnored private let sessionIsCurrent: @MainActor () -> Bool
     /// The token Adds this app started whose checks have not ended, shared
     /// by every pop-up, and the one-at-a-time count (FR-193).
     @ObservationIgnored private let tokenAdds: UnfinishedTokenAdds
@@ -182,10 +185,12 @@ final class AddCredentialModel {
             ModelCatalog.tokenEntry(for: $0)?.models ?? []
         },
         planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
+        sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
         tokenAdds: UnfinishedTokenAdds? = nil
     ) {
         self.api = api
         self.planCheck = planCheck
+        self.sessionIsCurrent = sessionIsCurrent
         self.tokenAdds = tokenAdds ?? UnfinishedTokenAdds()
         self.tables = tables
         self.locale = locale
@@ -400,6 +405,12 @@ final class AddCredentialModel {
                     planRefusal = refusal
                     return false
                 }
+                // The session can end while the tokens are counted, before
+                // the app has revoked it: nothing is sent after.
+                guard sessionIsCurrent() else {
+                    planRefusal = SubscriptionCopy.signedOut.text
+                    return false
+                }
                 // What was checked is what is sent: a field changed, or the
                 // pop-up cancelled, while the count was read sends nothing.
                 guard name == typed.name, token == typed.token, self.provider == provider, step == typed.step,
@@ -489,6 +500,8 @@ final class AddCredentialModel {
                 addedRequest = request
                 let result: AddCredentialResult
                 if isToken {
+                    // Nothing is sent for a session that ended meanwhile.
+                    guard sessionIsCurrent() else { throw CancellationError() }
                     // A token's Add, once sent, is answered even if the
                     // pop-up closes, so that its slot is known.
                     let api = self.api
