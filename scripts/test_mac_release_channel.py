@@ -91,6 +91,39 @@ class ReleaseTest(unittest.TestCase):
         self.store = ChannelFixture()
         channel.run(self.store, "init")
 
+    def previous_availability_page(self):
+        previous = channel.EMPTY.replace(b'<p><a href="/#beta-request">Request beta access</a></p>\n', b"")
+        self.assertEqual(digest(previous), channel.PREVIOUS_EMPTY_SHA)
+        self.store.project(None, previous, self.store.alias()["ETag"])
+
+    def test_init_refreshes_previous_availability_page_and_offers_beta_request(self):
+        self.previous_availability_page()
+        channel.run(self.store, "init")
+        self.assertIn(b'href="/#beta-request"', self.store.binary)
+        self.assertEqual(self.store.headers["Metadata"]["sha256"], channel.EMPTY_SHA)
+
+    def test_resume_withdrawal_after_old_tool_projected_previous_availability_page(self):
+        self.change("candidate", ONE)
+        self.change("promote", ONE)
+        self.store.interrupt_on = channel.DOWNLOAD
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            channel.run(self.store, "withdraw", ONE)
+        self.previous_availability_page()
+        channel.run(self.store, "withdraw", ONE)
+        self.assertIsNone(self.store.record["latest_approved"])
+        self.assertEqual(self.store.binary, channel.EMPTY)
+
+    def test_abort_promotion_from_previous_availability_page_returns_new_request_link(self):
+        self.previous_availability_page()
+        self.change("candidate", ONE)
+        self.store.interrupt_on = channel.DOWNLOAD
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            self.change("promote", ONE)
+        self.assertEqual(self.store.record["pending_download"]["source_sha256"], channel.PREVIOUS_EMPTY_SHA)
+        channel.run(self.store, "abort", ONE)
+        self.assertIsNone(self.store.record["latest_approved"])
+        self.assertEqual(self.store.binary, channel.EMPTY)
+
     def change(self, action, key, source_revision=None):
         tag, data = ASSETS[key]
         channel.run(self.store, action, key=key, tag=tag, sha=digest(data), source_revision=source_revision)

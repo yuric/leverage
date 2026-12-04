@@ -5,29 +5,47 @@ Product requirements · November 29, 2026 · Implementation in progress
 The [beta setup requirements](beta-setup/PRD.md) revise the first-launch
 and signup journeys below for the next onboarding release.
 
-## Download-only beta
+## Beta download and public signup
 
 The website offers the Mac installer when an individually tagged beta has been
 notarized, tested on a separate Apple Silicon Mac, published as a GitHub prerelease and verified by
 an anonymous download. Its installation rehearsal ends at the hosted
-sign-in screen on CAIO. The account and board acceptance tests below apply
-when public signup opens.
-The beta site has no Sign up button. Hosted signup and the first-user
-invitation have separate release gates.
+sign-in screen on CAIO. The marketing homepage offers **Sign up** at both
+`ageoflever.com` and `www.ageoflever.com`, independently of the release-gated
+Mac download and beta access request. Signup opens
+`https://accounts.ageoflever.com/signup`. The first-user invitation still has
+its own release gate.
 
 ### TODO before opening public signup
 
-The [Privacy](../marketing-page/privacy.html) and
-[Terms](../marketing-page/terms.html) pages name the operator and the
-private support contact. The owner approved their text on 2026-12-03 (UTC),
-effective 2 December 2026.
+On 2026-12-04 (UTC), the release owner decided, “Publish the buttons after
+review and CI; require monitoring before invitations.” The checked main
+deployment publishes the homepage signup links after review and CI pass.
 
-- [ ] Confirm a monitored, private Leverage contact for support and privacy
-  requests. Test receipt and reply without requiring a GitHub account.
-- [ ] Confirm the hosted-service operator and approve its Terms and Privacy
-  pages. Verify both links from the production signup form.
-- [ ] Verify production email delivery and complete the same-account website
-  and Mac journeys before inviting a user to open a board.
+- [x] The hosted HTTPS signup form collects email and password at the
+  registration route. The account-service suite exercises its throttle.
+- [x] A real verification message reached an external inbox and the
+  recipient verified the test account on CAIO.
+- [x] The owner approved the [Privacy](../marketing-page/privacy.html) and
+  [Terms](../marketing-page/terms.html) text on 2026-12-03 (UTC),
+  effective 2 December 2026. Both links are on the production signup form.
+- [x] On 2026-12-03 (UTC), both website hostnames served the approved
+  Privacy and Terms pages with the operator and published contact.
+- [x] The release owner confirmed on 2026-12-03 that the private support
+  and privacy mailbox passed its receipt-and-reply test.
+
+### TODO before inviting a first public user
+
+Complete the public signup checks above, the [public-site acceptance checks](#acceptance-on-the-public-site)
+and the [additional release gates](#additional-release-gates) before the first invitation.
+
+- [ ] Confirm the operator receives alerts for signup throttles, delivery
+  failures, bounces and complaints.
+- [ ] Prove the independent-mailbox probe alerts the release owner after
+  five minutes without verification mail.
+- [ ] Complete the same-account website and Mac journeys before inviting a
+  user to open a board. The release owner chose the existing test account
+  and asked to record which steps were tested separately.
 
 ## Outcome
 
@@ -39,10 +57,10 @@ A first-time visitor goes to ageoflever.com, downloads Leverage in one click, cr
 
 | Entry point | Required behavior |
 | --- | --- |
-| Sticky header | Show **Download for Mac (Apple Silicon)** and **Sign up** together. Keep both reachable while scrolling, on a narrow screen, with keyboard navigation and at increased text size. Preserve access to the existing navigation and visible keyboard focus. |
+| Sticky header | Show **Download for Mac (Apple Silicon)** when a release is approved and **Sign up** together. Keep both actions, when shown, reachable while scrolling, on a narrow screen, with keyboard navigation and at increased text size. Preserve access to the existing navigation and visible keyboard focus. |
 | Below the Leverage screenshot | Repeat **Download for Mac (Apple Silicon)** immediately below the preview. Both Download buttons fetch the same file directly, including for signed-out visitors. |
 | Before download | Show Apple Silicon, the exact macOS and Docker Desktop versions tested for this release, and internet access for setup. Link to short install instructions. Before the rehearsal, confirm the intended first user’s Mac matches the test configuration. Expand the compatibility claim only as additional combinations pass. On Intel, Windows or mobile, keep requirements and signup readable. |
-| Website signup | **Sign up** on either marketing hostname opens the registration form at `https://accounts.ageoflever.com/signup`. After verification, sign in to the hosted account page, which confirms the signed-in address and offers the download once released. Refreshing it preserves a valid browser session. |
+| Website signup | **Sign up** in the header and main content on either marketing hostname opens the registration form at `https://accounts.ageoflever.com/signup`, whether or not a Mac download is available. After verification, sign in to the hosted account page, which confirms the signed-in address and offers the download once released, or the existing beta request as a next step while unavailable. Refreshing it preserves a valid browser session. |
 | Mac first launch | Sign in with the same verified email and password inside Leverage. **Create an account** registers with the hosted service inside the Mac app. Confirm the verification email in a browser, then return to the app to sign in. Resend is available in the app. **Forgot password** opens hosted recovery in the browser. A canceled attempt can be retried. |
 | Help | From install instructions and first-run errors, offer setup help and a working support route. Use the repository’s issue tracker for ordinary problems and private reporting for security issues. Tell users which app/macOS/Docker versions to include and to omit credentials, codes and personal workspace content. |
 
@@ -166,11 +184,11 @@ The full account launch has these additional requirements.
 
 | Order | Owner and evidence |
 | --- | --- |
-| 1. Establish prerequisites | Provision the Leverage account host with TLS, a durable PostgreSQL database with deletion protection and tested encrypted backups, stable signing secrets, and a transactional sender. Verify the sending domain and sender authentication, external delivery, available quota and headroom for signup, resend and reset. Limit requests by address and client; alert on throttles, delivery failures, bounces and complaints. A probe to an independent mailbox alerts the release owner after five minutes without delivery. Use the trusted Apple Silicon signing Mac and the protected GitHub notarization environment. Identify a clean test Mac and a support owner. |
+| 1. Establish prerequisites | Provision the Leverage account host with TLS, a durable PostgreSQL database with deletion protection and tested encrypted backups, stable signing secrets, and a transactional sender. Verify the sending domain and sender authentication, external delivery, available quota and headroom for signup, resend and reset. Limit requests by address and client. Before the first invitation, confirm operator alerts for throttles, delivery failures, bounces and complaints, and prove that a probe to an independent mailbox alerts the release owner after five minutes without delivery. Use the trusted Apple Silicon signing Mac and the protected GitHub notarization environment. Identify a clean test Mac and a support owner. |
 | 2. Prepare production identity | Deploy the Rails account service, database schema, signup, verification, sign-in and recovery pages. Test real external mail, session revocation and restore of the same account UUID from backup. Keep public marketing actions hidden during draft testing. Both website hostnames use the canonical account host. Confirm no board, task or AI-provider credential reaches it. |
 | 3. Stage the exact artifact | After required checks pass on the release commit, upload the final DMG and checksum to a draft GitHub release. Before the rehearsal, publish the first-party status manifest with the exact staged build identifier explicitly marked as a candidate, preserving the status of all existing builds. Verify the candidate can read its own status from the production URL. The tester browser-downloads that draft using maintainer-authorized access and rehearses Finder installation with Gatekeeper enabled. Start with no Leverage data, developer tools, preloaded container images or existing provider sessions. Exercise both signup orders against the production identity service with this exact draft DMG, using the test entry point for website signup and the draft asset for installation. Record the exact passing Mac and Docker versions for publication. |
 | 4. Promote | Keep every installer in draft until its production account and installation tests pass. Keep the GitHub release tag immutable. Use the release channel to select the current build. From a logged-out browser, follow the permanent URL, download the entire file, compare its SHA-256 and confirm the expected version. Limit publish rights to designated release operators, serialize promotions and confirm the permanent download serves the tested bytes. Promote that existing candidate entry to approved using the same rehearsed identifier. Check the public checksum after each promotion and rollback and periodically while the download is offered. Alert the release owner on mismatch, withdrawal or HTTP failure. |
-| 5. Publish the website | The marketing Download buttons follow channel availability. Once production identity passes its tests, enable Sign up through the checked website deployment. The account-service operator separately enables the signed-in page’s Download with `LEVERAGE_PUBLIC_DOWNLOAD_ENABLED=true`. Test all three Download placements. On withdrawal, all download locations follow the release channel. Check the deployed HTML, links to the canonical account host, and all three button placements on HTTPS at both the apex and www. |
+| 5. Publish the website | The marketing Download buttons follow channel availability. Once production identity passes its tests, enable Sign up through the checked website deployment. The account-service operator enables the signed-in page’s Download with `LEVERAGE_PUBLIC_DOWNLOAD_ENABLED=true` at the same time as catalog approval. Test all three Download placements and the beta-request fallback while unavailable. When withdrawing without a replacement, unset the account Download flag. While the flag update propagates, the release channel’s availability page points to Request beta access. If the channel already serves the older availability page, run the release channel’s idempotent init to refresh it. Check the deployed HTML, links to the canonical account host, and all three button placements on HTTPS at both the apex and www. |
 | 6. Invite | Complete the live acceptance checks below. Record the tag, commit, artifact digest, notarization result, site deploy run, compatibility, test outcomes and owner in the release record. Give the first user the website URL, the supported Mac requirements and the help route. |
 
 ## Acceptance on the public site

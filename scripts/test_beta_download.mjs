@@ -6,10 +6,26 @@ import { betaDownloadURL } from '../marketing-page/beta-download.mjs';
 const build = { id: '57c71b80-eaf2-42a4-a7bc-881bfde45390', version: '0.1.0', sequence: 3, status: 'approved', tag: 'v0.1.0-beta.1' };
 const catalog = { format: 1, revision: 4, minimum_safe_sequence: 3, latest_approved: build.id, builds: [build] };
 
-test('both beta placements start hidden and use the permanent Mac download address', () => {
+test('signup is public and independent of the release-gated Mac downloads', () => {
   const html = readFileSync(new URL('../marketing-page/index.html', import.meta.url), 'utf8');
   assert.equal((html.match(/data-beta-download hidden/g) || []).length, 2);
-  assert.doesNotMatch(html, /href="[^"]*accounts\.ageoflever\.com\/signup/);
+  const header = html.match(/<header\b[\s\S]*?<\/header>/)?.[0] || '';
+  const main = html.match(/<main\b[\s\S]*?<\/main>/)?.[0] || '';
+  for (const [name, region] of [['header', header], ['main', main]]) {
+    const links = [...region.matchAll(/<a\b[^>]*href="https:\/\/accounts\.ageoflever\.com\/signup"[^>]*>\s*Sign up\s*<\/a>/g)];
+    assert.equal(links.length, 1, `${name} has exactly one hosted signup link`);
+    assert.doesNotMatch(links[0][0], /\bhidden\b|\bdata-beta-[\w-]+/i);
+  }
+  assert.doesNotMatch(html, /accounts\.ageoflever\.com(?!\/signup")/);
+  assert.equal((html.match(/\bid="beta-request"/g) || []).length, 1);
+  const target = html.match(/<section\b[^>]*id="beta-request"[^>]*>[\s\S]*?<\/section>/)?.[0];
+  assert.ok(target);
+  assert.doesNotMatch(target.split('>')[0], /\bhidden\b|data-beta-(?:details|fallback)/);
+  assert.match(target, /<form\b[^>]*data-beta-request[^>]*hidden/);
+  const styles = readFileSync(new URL('../marketing-page/styles.css', import.meta.url), 'utf8');
+  assert.match(styles, /:root\s*\{[^}]*scroll-padding-top: var\(--header-height\)/);
+  assert.match(styles, /\[id\]\s*\{\s*scroll-margin-top: 1\.75rem/);
+  assert.doesNotMatch(html, /<a\b[^>]*>\s*(?:Sign in|Log in|Sign-in)\s*<\/a>/i);
   assert.equal(betaDownloadURL(catalog), 'https://ageoflever.com/download/mac');
 });
 
