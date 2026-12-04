@@ -1938,48 +1938,6 @@ class MarksOutliveTheirFunctionsTest(unittest.TestCase):
 
 
 
-class WebAppPlacesCapTest(unittest.TestCase):
-    """The control API refuses a new web app when the places the quota
-    leaves are all promised (hosting/lib/hosting/config.rb,
-    Config.web_app_places): the service stack gives it the quota and its
-    own reservations, and the code counts places as the alarms do."""
-
-    LIB = HERE.parent.parent / "hosting" / "lib" / "hosting"
-
-    def setUp(self):
-        self.service = (HERE / "service.yaml").read_text()
-
-    def environment(self, function):
-        block = resource_block(self.service, function)
-        start = block.index("        Variables:")
-        variables = {}
-        for line in block[start + 1:]:
-            match = re.match(r"^          ([A-Z_]+): (.*)$", line)
-            if not match:
-                break
-            variables[match.group(1)] = match.group(2).strip()
-        return variables
-
-    def test_the_service_stack_takes_the_quota_with_no_default(self):
-        self.assertNotIn("Default:", parameter_block(self.service, "ConcurrencyQuota"))
-
-    def test_the_control_function_gets_the_quota_and_the_reservations(self):
-        self.assertEqual(
-            {"LAMBDA_CONCURRENCY_QUOTA": "!Ref ConcurrencyQuota", "ROUTER_CONCURRENCY": "!Ref RouterConcurrency",
-             "CONTROL_CONCURRENCY": "!Ref ControlConcurrency"},
-            {k: v for k, v in self.environment("Control").items() if "CONCURRENCY" in k})
-        config = (self.LIB / "config.rb").read_text()
-        for name in ["LAMBDA_CONCURRENCY_QUOTA", "ROUTER_CONCURRENCY", "CONTROL_CONCURRENCY"]:
-            self.assertIn(f'"{name}"', config)
-
-    def test_the_code_counts_places_as_the_alarms_do(self):
-        deployer = (self.LIB / "deployer.rb").read_text()
-        reserved = int(re.search(r"^\s+RESERVED_CONCURRENCY = (\d+)$", deployer, re.MULTILINE).group(1))
-        unreserved = int(re.search(r"^\s+LAMBDA_UNRESERVED = (\d+)$", deployer, re.MULTILINE).group(1))
-        alarms = (HERE / "alarms.yaml").read_text()
-        self.assertIn(f"(${{ConcurrencyQuota}} - {unreserved} - ${{ServiceReservedConcurrency}}) * {1 / reserved}", alarms)
-
-
 class DynamoPermissionsTest(unittest.TestCase):
     """Each function's role allows every DynamoDB operation the Store
     methods its code calls can issue (hosting/lib/hosting/store.rb). A

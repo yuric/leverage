@@ -86,7 +86,6 @@ module Hosting
                                         condition: { equals: { "state" => "removing" } })
         # Only the call that moved the app to removed gives its place back.
         @store.release_place(app["account_id"])
-        @store.release_web_place(app_id) if app["web_place"]
       rescue ConditionFailed
         app = @store.app(app_id)
       end

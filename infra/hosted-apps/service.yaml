@@ -107,17 +107,6 @@ Parameters:
     MinValue: 1
     MaxValue: 50
     Description: Reserved concurrency of the control API. Each environment also limits each address to 60 calls a minute.
-  # The control API makes a new web app only while the places this quota
-  # leaves are not all promised (README, Web app places). No default: a
-  # default that is not the granted quota promises places Lambda may not
-  # have. The alarms stack's parameter of the same name takes the same
-  # figure.
-  ConcurrencyQuota:
-    Type: Number
-    MinValue: 1
-    Description: >-
-      The apps account's granted Lambda concurrent executions quota in
-      us-east-1, as Service Quotas shows it. Update the stack when it changes.
   # The account service's hosting token public keys (infra/accounts
   # README, Hosting tokens): the control API checks a token's signature
   # with them before it asks the account service anything (gate 3).
@@ -266,9 +255,6 @@ Resources:
           TEARDOWN_FUNCTION_NAME: leverage-hosting-teardown
           EDGE_STORE_ARN: !GetAtt EdgeStore.Arn
           HOSTING_TOKEN_KEYS: !Ref HostingTokenKeys
-          LAMBDA_CONCURRENCY_QUOTA: !Ref ConcurrencyQuota
-          ROUTER_CONCURRENCY: !Ref RouterConcurrency
-          CONTROL_CONCURRENCY: !Ref ControlConcurrency
           RECEIPT_KEYS: !If
             - HasNextKey
             - !Sub
