@@ -64,7 +64,8 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     "get_next" => :any, "get_join" => :any, "get_chat" => :any, "create_task" => :any,
     "report_model" => :any, "declare_capabilities" => :any,
     "get_command" => :command,
-    "start_mention" => :mention, "get_mention" => :mention, "reply_to_mention" => :mention, "report_mention_cost" => :mention
+    "start_mention" => :mention, "get_mention" => :mention, "reply_to_mention" => :mention, "report_mention_cost" => :mention,
+    "fail_mention" => :mention
   }.freeze
   # The families whose call, on work a seat holds, is refused forbidden
   # when the seat's role does not list it.
@@ -331,6 +332,7 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     when "get_mention" then Target.new(ids: { "id" => mention }, query: { "attempt" => attempt })
     when "reply_to_mention"
       Target.new(ids: { "id" => mention }, body: { "attempt_id" => attempt, "text" => "A made-up reply." })
+    when "fail_mention" then Target.new(ids: { "id" => mention }, body: { "attempt_id" => attempt })
     else Target.new(ids: { "id" => mention }, body: { "attempt_id" => attempt, "tokens" => 0, "spend" => 0 })
     end
   end

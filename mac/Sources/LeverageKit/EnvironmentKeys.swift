@@ -41,6 +41,8 @@ public enum EnvironmentKeys {
     /// The seat's token. Set only by the helper's launcher.
     public static let seatToken = "LEVERAGE_SEAT_TOKEN"
     public static let seatRole = "LEVERAGE_SEAT_ROLE"
+    /// The seat's id, which scopes what the runner keeps on disk for it.
+    public static let seatID = "LEVERAGE_SEAT_ID"
     public static let provider = "LEVERAGE_PROVIDER"
     public static let model = "LEVERAGE_MODEL"
     public static let effort = "LEVERAGE_EFFORT"

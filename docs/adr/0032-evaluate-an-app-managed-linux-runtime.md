@@ -22,6 +22,11 @@ backups outside the workspace guest. Neither candidate has passed the
 full criteria. The shipping default stays in place.
 [Measurement record](../beta-setup/runtime-evaluation.md)
 
+The [signed diagnostic](../beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
+ran the hosted API from read-only package media with a synthetic permit.
+Public-account binding, the signed customer app and clean-hardware
+qualification remain open.
+
 ## Comparison
 
 The beta and candidates lack comparable budgets. First launch means public
@@ -31,8 +36,8 @@ guest processes. Component timings below use different endpoints.
 | Option | Measured size | First launch | Peak | Idle | Runtimes and updates | Workspace / live-app rehearsal |
 | --- | --- | --- | --- | --- | --- | --- |
 | Shipping Compose or interim guided Docker download | App 208.6 MiB; Desktop 2.10 GiB excluding VM | Not measured; development health 9.67 s | Not measured | Not measured; containers sampled at 372.31 MiB | 1 runtime: Desktop supplies the workspace, builder and pusher. Docker maintains Desktop; Leverage pins its images | Docker-free gate does not apply; shipped live-app path uses Docker |
-| Native workspace with builder guest | PG 17.10 keg 78,480 KiB excluding dependency closure | Not measured; cluster init 0.90 s, server start 0.12 s | Not measured | Not measured; postmaster alone 24,112 KiB RSS | 2 runtimes: native workspace and Linux builder. Maintain Ruby, gems and PostgreSQL plus guest, BuildKit, runc and pusher | PostgreSQL restore only; signed workspace and scoped live-app runs unattempted |
-| Managed Linux workspace and isolated builder | Guest download 223,870,976 bytes; allocated disk 610.3 MiB fresh, 769,812 KiB after build | Public first launch unmeasured. Cold SSH 8.29–14.73 s. Direct VZ static-site builder launch through process exit including disk expansion and shutdown: 160.79–167.63 s unmasked, 44.80–59.36 s masked | Not measured | Not measured; bare guest sampled at 231 MiB | 2 guest instances can derive from one pinned Linux base. Rebuild and re-sign the masked derivative for each base update. The hardened private launcher requires the virtualization entitlement and expands roughly 3.5 GiB per fresh disk. Ubuntu superseded the pinned nftables build during rehearsal. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | Synthetic two-task restore and rollback before target writes. Target ran PostgreSQL and API with fresh secrets. Target sweep, backup and restoration of signed, sealed or hosted state untested. One-off local approval and digest refusals observed. Signed public workspace and production scoped push remain open |
+| Native workspace with builder guest | PG 17.10 keg 78,480 KiB excluding dependency closure; measured PostgreSQL and Ruby binaries target macOS 26 | Not measured; cluster init 0.90 s, server start 0.12 s | Not measured | Not measured; postmaster alone 24,112 KiB RSS | 2 runtimes: native workspace and Linux builder. Maintain Ruby, gems and PostgreSQL plus guest, BuildKit, runc and pusher | PostgreSQL restore only; signed workspace and scoped live-app runs unattempted |
+| Managed Linux workspace and isolated builder | Current signed diagnostic DMG 577,213,146 bytes. An earlier signed guest allocated 3,680,384 KiB after densely unpacking the zero blocks. Earlier bare guest download 223,870,976 bytes, disk 610.3 MiB fresh and 769,812 KiB after build | Public first launch unmeasured. Signed diagnostic cold process through shutdown 179.20–226.90 s over seven runs on three packages (six with the Mac fixture, 196.51–226.90 s). This includes base expansion and guest provisioning. One passing guest spent 120.08 s waiting for a network. Earlier cold SSH 8.29–14.73 s. One-off direct VZ lifecycle 157.21 s from launch through checks and exit, with no stage timings | Not measured | Not measured; bare guest sampled at 231 MiB | 2 guest instances can share one pinned Linux base. Ubuntu superseded the pinned nftables build during rehearsal. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | A fresh guest using development sign-in retained a completed stand-in task through both restart types. Synthetic two-task restore and rollback before target writes. Target ran PostgreSQL and API with fresh secrets. Target sweep, backup and restoration of signed, sealed or hosted state untested. One-off local approval and digest refusals observed. Signed public workspace and production scoped push remain open |
 | Apple container tools | Not measured | Not measured | Not measured | Not measured | VM per container; count depends on service layout. Maintain the CLI, library, kernel and images | Desk evaluation; integration unattempted |
 | Hosted image building | Not measured | Not measured | Not measured | Not measured | At least 2 runtimes: local workspace and remote builder. Update both and the pusher | Desk evaluation; integration unattempted |
 
@@ -43,6 +48,16 @@ and user acceptance. Hosted building sends owner context to a service and
 requires a separate owner decision. The Apple tools exceed the macOS 14
 floor. [Docker terms](https://www.docker.com/legal/docker-subscription-service-agreement/)
 and [component measurements and platform sources](../beta-setup/runtime-evaluation.md).
+
+The direct static-site builder is separate from the workspace timings in
+the table. Its retained masked specimen took 44.80 and 47.89 s from
+launch through guest exit. Separately prepared masked copies took 49.14
+and 59.36 s; their run-time package identity was not recorded. The
+retained unmasked package path took 160.79 and 167.63 s. Its original
+clean build revision was not captured. Each cold run expanded about
+3.5 GiB. Both retained builders used the hardened virtualization
+entitlement. Rebuild and re-sign the masked derivative when its pinned
+base changes. [Builder measurements and package hashes](../beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
 
 ## Durability and rollback
 

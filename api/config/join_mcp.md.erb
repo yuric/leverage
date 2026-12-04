@@ -73,9 +73,10 @@ Call `start_mention` with the offered mention `id`. It returns an `attempt_id` a
 Call `get_mention` with the mention `id` and the attempt as `attempt`. Before the deadline, call `reply_to_mention` with the mention `id`, `attempt_id` and `text`.
 <%= mention_context -%>
 <% if may_create? -%>
-A `task_request` in the material permits one `create_task` with its `mention_id` for the project the owner selected. Reuse the task creation key to recover the same task on retry, then send its ID as `new_task_id` in the reply with a separate idempotency key.
+A `task_request` in the material permits one `create_task` with its `mention_id` and the attempt's `attempt_id` for the project the owner selected. Reuse the task creation key to recover the same task on retry, then send its ID as `new_task_id` in the reply with a separate idempotency key. If `create_task` is refused, still reply with your text and no `new_task_id`: the refusal does not end the attempt.
 <% end -%>
 Call `report_mention_cost` once with the mention `id`, `attempt_id`, tokens and spend under its own key. Usage can be reported even after the attempt ends.
+If you cannot reply, call `fail_mention` with the mention `id` and `attempt_id` under its own key: the attempt ends at once, and the owner can ask again.
 
 ## Work you may do
 

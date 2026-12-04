@@ -80,7 +80,9 @@ connected agent can read this chat."
 - **While waiting.** Under a message, the app shows "replying…" while an
   agent has started its reply. After 10 minutes with no reply it shows the
   agent's state and Ask another agent. An attempt that ended without a reply
-  shows Ask again. These lines are the app's own, and no agent reads them.
+  shows Ask again. Awaiting the owner (question 45 of the implementation
+  record): an attempt whose run failed ends at once, so Ask again shows
+  without waiting for the 10 minutes. These lines are the app's own, and no agent reads them.
 - **New tasks.** A task an agent added for a New task request shows as a
   card under its reply.
 - **Agents mentioning.** An agent's reply can mention you or the
@@ -169,7 +171,17 @@ transition.
 - **Floor.**
   - A test seeds seats in every FR-121 state and finds each card's state and
     order as FR-121 and FR-123 say.
+    (Proven: `api/test/interfaces/agent_floor_test.rb` "the floor orders every
+    state, carries work and counts enabled seats".)
   - A committed claim shows on the floor within 5 seconds.
+    (Proven against the real API:
+    `mac/Tests/LeverageAppTests/AgentFloorRefreshIntegrationTests.swift` "FR-124
+    a committed claim and the FR-050 connection boundary reach the open floor
+    within 5 seconds" shows the seat Working on the claimed task within 5
+    seconds of the claim's response, and Not connected within 5 seconds of
+    FR-050's window closing. It is run on a Mac by
+    `scripts/e2e_workspace_export_erasure.sh --floor-refresh`, not by CI;
+    three runs on 2026-12-04 took about 1.9 s.)
   - Reading "Next build task" writes no event and reserves nothing.
     (Proven: `api/test/interfaces/agent_floor_test.rb` "preview applies an
     unswept lease including seat-bound holds and pending submit without
@@ -336,7 +348,23 @@ transition.
     (Proven: `mac/Tests/LeverageAppTests/CommandMenuTests.swift` "Command-K
     and Command-F focus an accepting AppKit editor within 100 ms".)
   - Typing a digit in Other never picks a solution.
+    (Proven: `mac/Tests/LeverageAppTests/CommandMenuOtherFieldTests.swift` "a
+    digit typed while the real Other field has focus picks nothing, and picks
+    once nothing is editing".)
   - Every menu action runs the same command as its button.
+    (Partly proven: `mac/Tests/LeverageAppTests/CommandMenuItemOptionTests.swift`
+    "the menu entry and the card button send the same operation, path, body and
+    binding" for a numbered option of six Needs you cases: a question, an
+    access request (both options), a task budget, the round limit and a project
+    budget; and `mac/Tests/LeverageAppTests/CommandMenuActionParityTests.swift`
+    "the menu entry and the page's button send the same operation, path, body
+    and binding" for Pause, Continue, Draft the details, Clear delegate,
+    Delegate to an agent, the four tag commands (add, change, resolve and
+    remove) and Set labels, and "the menu entry and the button take the owner
+    to the same place" for the ten screens, Projects, Add task, a saved view
+    and a project. Not covered: the Cancel, Task settings and Open in Needs you
+    items of the task page's Task actions menu, Open task and a task search
+    result, Needs you item entries, and Subscription.)
 - **Views and labels.**
   - Removing a label removes it from every task, and replay agrees.
     (Proven: `api/test/interfaces/label_view_calls_test.rb` "labels sort by

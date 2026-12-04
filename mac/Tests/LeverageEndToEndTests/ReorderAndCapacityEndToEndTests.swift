@@ -141,7 +141,7 @@ struct ReorderAndCapacityEndToEndTests {
         let switched = try #require(changes.last)
         #expect(switched.taskID == timed && switched.id("from_credential_id") == one && switched.id("seat_id") == builder)
         #expect(!end.contains { $0.taskID == timed && $0.type == .inboxOpened })
-        try await checkHandoff(world, task: timed, builder: builder, recoveries: [.waited])
+        try await checkHandoff(world, task: timed, builder: builder, recoveries: [.waited], workFolder: timedWork)
         for seat in [builder, reviewer] { try await world.owner.stopAndWait(seat: seat) }
     }
 

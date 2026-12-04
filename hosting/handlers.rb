@@ -31,10 +31,17 @@ module Hosting
     module_function
 
     def router(event:, context:)
-      @router ||= Router.new(deps(timeouts: true), secret: AwsAdapters::RouterSecret.read(
-        client: ::Aws::SecretsManager::Client.new(region: REGION), secret_arn: ENV.fetch("ROUTER_SECRET_ARN")
-      ))
+      @router ||= Router.new(deps(timeouts: true), **router_keys(client: ::Aws::SecretsManager::Client.new(region: REGION)))
       @router.call(Http.from_function_url(event)).to_function_url
+    end
+
+    # The router's key at the version the service stack pins, and, while a
+    # change of key is under way, the key of the version before it
+    # (infra/hosted-apps/README.md, Changing the key).
+    def router_keys(client:, env: ENV)
+      read = ->(version) { AwsAdapters::RouterSecret.read(client: client, secret_arn: env.fetch("ROUTER_SECRET_ARN"), version_id: version) }
+      previous = env.fetch("ROUTER_PREVIOUS_KEY_VERSION", "").to_s
+      { secret: read.call(env.fetch("ROUTER_KEY_VERSION")), previous_secret: previous.empty? ? nil : read.call(previous) }
     end
 
     def control(event:, context:)
@@ -58,13 +65,7 @@ module Hosting
     end
 
     def teardown_worker(event:, context:)
-      if event["remove_app"]
-        Remover.new(deps).run(event["remove_app"])
-      elsif event["remove_deploy"]
-        Remover.new(deps).run_deploy_removal(event["remove_deploy"])
-      else
-        Teardown.new(deps).run(event.fetch("teardown_account"))
-      end
+      TeardownWorker.run(deps, event)
       nil
     end
 
@@ -137,7 +138,11 @@ module Hosting
                            edge: ENV["EDGE_STORE_ARN"] && AwsAdapters::Edge.new(
                              client: ::Aws::CloudFrontKeyValueStore::Client.new(region: REGION), arn: ENV["EDGE_STORE_ARN"]
                            ),
-                           log: ->(line) { $stdout.puts(JSON.generate(line)) }),
+                           log: ->(line) { $stdout.puts(JSON.generate(line)) },
+                           # The release (the package's key, service.yaml):
+                           # admission and the recount of the web app
+                           # places follow it (Store#initialize_web_places).
+                           build: ENV["SERVICE_BUILD"]),
           accounts: ENV["ACCOUNTS_URL"] && AccountsClient.new(
             base_url: ENV["ACCOUNTS_URL"],
             identity: AwsAdapters::StsIdentity.new(credentials_provider: ::Aws::CredentialProviderChain.new.resolve)

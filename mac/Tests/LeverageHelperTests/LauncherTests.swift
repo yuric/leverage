@@ -79,6 +79,8 @@ struct LauncherTests {
         #expect(!made.arguments.contains { $0.contains(MadeUp.seatToken) })
         #expect(!made.executable.contains(MadeUp.seatToken))
         #expect(made.environment[EnvironmentKeys.seatToken] == MadeUp.seatToken)
+        #expect(made.environment[EnvironmentKeys.seatID] == seat.seat.contractString,
+                "the runner keeps its unsent mention costs under its seat")
 
         let started = try #require(rig.calls(.reportRunStarted).first)
         #expect(started.path["id"] == seat.seat.contractString)

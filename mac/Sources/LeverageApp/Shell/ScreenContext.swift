@@ -252,7 +252,9 @@ final class ScreenContext {
 
     init(
         owner: any OwnerAPI, feed: EventFeed, health: HealthLineModel, navigator: Navigator = Navigator(),
-        runtime: any AppRuntime, openURL: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) }
+        runtime: any AppRuntime, openURL: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) },
+        subscriptionAccount: UUID? = nil, sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
+        onSubscriptionSignedOut: @escaping @MainActor () -> Void = {}
     ) {
         self.owner = owner
         self.feed = feed
@@ -269,7 +271,8 @@ final class ScreenContext {
             api: owner, store: runtime.setupProgress, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
         self.subscription = SubscriptionModel(
             store: runtime.subscriptionStore, plansStore: runtime.subscriptionPlansStore,
-            service: runtime.subscriptionService, notifier: runtime.notifier)
+            service: runtime.subscriptionService, notifier: runtime.notifier, account: subscriptionAccount,
+            sessionIsCurrent: sessionIsCurrent, onSignedOut: onSubscriptionSignedOut)
         self.subscriptionPage = SubscriptionPageModel(
             subscription: subscription, service: runtime.subscriptionService, openURL: openURL)
     }

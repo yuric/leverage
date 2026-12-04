@@ -34,7 +34,9 @@ public final class FakeAppRuntime: AppRuntime, @unchecked Sendable {
     public var setupProgress: any SetupProgressStoring { fakeSetupProgress }
     public var subscriptionStore: any SubscriptionStoring { fakeSubscriptionStore }
     public var subscriptionPlansStore: any SubscriptionPlansStoring { fakeSubscriptionPlansStore }
-    public var subscriptionService: any SubscriptionServiceClient { fakeSubscriptionService }
+    public var subscriptionService: any SubscriptionServiceClient { realSubscriptionService ?? fakeSubscriptionService }
+    /// When set, the subscription service the app is given instead of the fake.
+    public var realSubscriptionService: (any SubscriptionServiceClient)?
     public var hosting: (any HostingAPI)? { fakeHosting }
 }
 
@@ -131,11 +133,19 @@ public final class FakeSessionStore: SessionStoring, @unchecked Sendable {
     public let token = Locked<String?>(nil)
     /// When set, every call throws it.
     public let failure = Locked<(any Error)?>(nil)
+    /// How many of the next reads throw, as a Keychain that fails a moment does.
+    public let failLoads = Locked(0)
 
     public init() {}
 
     public func load() throws -> String? {
         if let error = failure.value { throw error }
+        let fails = failLoads.update { count -> Bool in
+            guard count > 0 else { return false }
+            count -= 1
+            return true
+        }
+        if fails { throw CocoaError(.fileReadUnknown) }
         return token.value
     }
 

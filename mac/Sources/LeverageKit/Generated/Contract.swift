@@ -122,6 +122,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case startMention = "start_mention"
     case replyToMention = "reply_to_mention"
     case reportMentionCost = "report_mention_cost"
+    case failMention = "fail_mention"
     case resolveTag = "resolve_tag"
     case downgradeTag = "downgrade_tag"
     case postChatMessage = "post_chat_message"
@@ -789,6 +790,7 @@ public enum MentionAttemptEnding: String, Codable, CaseIterable, Sendable {
     case replied
     case timedOut = "timed_out"
     case interrupted
+    case failed
 }
 
 /// registry.json `lists.mention_entry_outcomes`.
@@ -1254,6 +1256,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case getMention = "get_mention"
     case replyToMention = "reply_to_mention"
     case reportMentionCost = "report_mention_cost"
+    case failMention = "fail_mention"
     case getAccessResponse = "get_access_response"
     case resolveTag = "resolve_tag"
     case downgradeTag = "downgrade_tag"
@@ -1427,6 +1430,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .getMention: return (.get, "/v1/mentions/{id}", .any, .agent)
         case .replyToMention: return (.post, "/v1/mentions/{id}/reply", .any, .agent)
         case .reportMentionCost: return (.post, "/v1/mentions/{id}/cost", .any, .agent)
+        case .failMention: return (.post, "/v1/mentions/{id}/fail", .any, .agent)
         case .getAccessResponse: return (.get, "/v1/tasks/{id}/access/{rid}", .askingSeat, .agent)
         case .resolveTag: return (.post, "/v1/tasks/{id}/tags/{tid}/resolve", .holder, .agent)
         case .downgradeTag: return (.post, "/v1/tasks/{id}/tags/{tid}/downgrade", .holder, .agent)

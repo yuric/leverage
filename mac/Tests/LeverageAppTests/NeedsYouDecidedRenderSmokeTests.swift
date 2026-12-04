@@ -28,12 +28,8 @@ struct NeedsYouDecidedRenderSmokeTests {
     @Test("the Subscription item, with its chip, and the account row with Card declined draw (FR-001, FR-018)")
     func subscriptionDraws() async throws {
         let rig = ShellRig()
-        rig.scriptSignIn(ownerExists: true)
-        rig.runtime.fakeSessions.token.value = "stored-made-up-token"
         rig.runtime.fakeSubscriptionStore.stored.value = SubscriptionSnapshot(.paymentDue(SubscriptionModelTests.declined))
-        let app = rig.makeModel()
-        await app.start()
-        let context = try #require(app.screens)
+        let context = rig.context(subscriptionAccount: FakeSubscriptionStore.account)
         let row = try #require(context.subscription.needsYouRow)
         let needs = NeedsYouModel(
             api: FakeOwnerAPI(), noteRead: { _ in }, openTask: { _, _ in }, localRows: { [row] })

@@ -226,6 +226,26 @@ struct AddCredentialModelTests {
         #expect(Fixtures.calls(owner, .getHelperRequest).allSatisfy { $0.path["id"] == requestID.contractString })
     }
 
+    @Test("two steps and no other click: pick, a name and one Sign in end at done with the tool present, with no install ask")
+    func twoStepsReachDone() async {
+        let owner = owner(answers: [passing()])
+        let added = Locked(0)
+        let model = makeModel(owner, added: added)
+        await model.load()
+        model.pick(.claude)
+        #expect(model.step == .nameIt)
+        model.name = "Personal"
+        await model.signIn()
+        #expect(model.step == .done)
+        #expect(added.value == 1)
+        #expect(model.failure == nil)
+        #expect(model.installAsk == nil)
+        let operations = owner.calls.map(\.operation)
+        #expect(operations.filter { $0 == .addCredential }.count == 1)
+        #expect(operations.filter { $0 == .installTool }.isEmpty)
+        #expect(Set(operations).isSubset(of: [.listCredentials, .addCredential, .getHelperRequest]))
+    }
+
     @Test("the check lines name the tool, in plain words")
     func checkWords() async {
         let model = makeModel(owner(answers: [passing()]))
@@ -477,10 +497,20 @@ struct AddCredentialModelTests {
         let original = installRequestID
         let submissions = Locked(0)
         let replacementReads = Locked(0)
+        // A follow gives up on this clock, which moves only when the original
+        // install is read: each read of it ends the follow that made it, and
+        // no follow of the replacement ends. On
+        // the wall clock a parallel run that keeps the main actor busy for
+        // `giveUpAfter` ended the replacement's follow before its answer.
+        let origin = ContinuousClock.now
+        let elapsed = Locked(Duration.zero)
         api.script { answers in
             let addStatus = answers.helperRequest
             answers.helperRequest = { id, wait, after in
-                if id == original { return status.value }
+                if id == original {
+                    elapsed.update { $0 += giveUpAfter }
+                    return status.value
+                }
                 if id == replacement {
                     let first = replacementReads.update { $0 += 1; return $0 == 1 }
                     return first ? Fixtures.request(id, kind: .installTool, state: .queued)
@@ -496,7 +526,7 @@ struct AddCredentialModelTests {
         let model = AddCredentialModel(
             api: api, credentialID: credentialID, onAdded: {}, timing: .init(
                 waitSeconds: 1, idleDelay: .milliseconds(2), retryDelay: .milliseconds(1),
-                giveUpAfter: giveUpAfter), helper: FakeAppRuntime().helper)
+                giveUpAfter: giveUpAfter, now: { origin + elapsed.value }), helper: FakeAppRuntime().helper)
         await start(model)
         await model.signIn()
         await model.install()

@@ -385,6 +385,7 @@ struct NoSubscriptionServiceTests {
         await subscription.refreshPlans()
         #expect(s.runtime.service.calls.value == ["subscription", "plans"], "\(s.runtime.service.calls.value)")
         #expect(subscription.state == .none)
-        #expect(s.runtime.subscriptionStore.load() == .none, "the Mac kept no subscription from those reads")
+        #expect(s.runtime.subscriptionStore.load(account: FakeSubscriptionStore.account) == .none,
+                "the Mac kept no subscription from those reads")
     }
 }

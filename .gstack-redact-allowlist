@@ -1,3 +1,6 @@
 # The disposable guest expands these shell variables from fresh random values.
 postgres://leverage:$owner@127.0.0.1:5432
 postgres://leverage_api:$api@127.0.0.1:5432
+# The signed diagnostic writes its two independently generated guest passwords.
+postgres://leverage:$db_password@127.0.0.1:5432
+postgres://leverage_api:$role_password@127.0.0.1:5432

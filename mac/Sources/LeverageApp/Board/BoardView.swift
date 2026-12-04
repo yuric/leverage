@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import LeverageKit
 import SwiftUI
@@ -60,6 +61,7 @@ enum LitPlace: Hashable {
 
 /// The board's filters, any read failure, and the lanes side by side.
 struct BoardContent: View {
+    @State private var scrollClip = CGRect.zero
     @Bindable var model: BoardModel
     @Bindable var navigator: Navigator
     let projects: [Project]
@@ -217,23 +219,25 @@ struct BoardContent: View {
 
     private var scrollingCards: some View {
         ScrollViewReader { reader in
-            ScrollView([.horizontal, .vertical]) { cards }
-                .spotlightAnchor(.boardLanes)
-                .task(id: litPlace) {
-                    switch litPlace {
-                    case .card(let id, _, _): reader.scrollTo(id, anchor: .center)
-                    // A row can be wider and taller than the lanes show: its
-                    // top-left corner, where the title is, is brought in.
-                    case .row(let id, _): reader.scrollTo(id, anchor: .topLeading)
-                    case nil: break
-                    }
+            ScrollView([.horizontal, .vertical]) {
+                cards.background { BoardScrollClip(frame: $scrollClip).allowsHitTesting(false) }
+            }
+            .spotlightAnchor(.boardLanes, bounds: .rect(scrollClip))
+            .task(id: litPlace) {
+                switch litPlace {
+                case .card(let id, _, _): reader.scrollTo(id, anchor: .center)
+                // A row can be wider and taller than the lanes show: its
+                // top-left corner, where the title is, is brought in.
+                case .row(let id, _): reader.scrollTo(id, anchor: .topLeading)
+                case nil: break
                 }
-                .onChange(of: navigator.selectedBoardTaskID) { _, id in
-                    if let id, navigator.boardLayout == .board { reader.scrollTo(id) }
-                }
-                .onChange(of: navigator.selectedListRowID) { _, id in
-                    if let id, navigator.boardLayout == .list { reader.scrollTo(id) }
-                }
+            }
+            .onChange(of: navigator.selectedBoardTaskID) { _, id in
+                if let id, navigator.boardLayout == .board { reader.scrollTo(id) }
+            }
+            .onChange(of: navigator.selectedListRowID) { _, id in
+                if let id, navigator.boardLayout == .list { reader.scrollTo(id) }
+            }
         }
     }
 
@@ -245,7 +249,9 @@ struct BoardContent: View {
         } else {
             BoardLanes(lanes: lanes,
                        open: open, selected: navigator.selectedBoardTaskID)
-                .padding(.bottom, 8)
+                // ScrollViewReader clamps the last card against the outer frame.
+                // Leave space for both scrollers so the full card fits in the clip.
+                .padding([.trailing, .bottom], NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
         }
     }
 

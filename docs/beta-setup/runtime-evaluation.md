@@ -85,6 +85,15 @@ to require Docker Desktop.
   Hosted apps. Two runtime paths means two independent update and
   support surfaces.
 
+On December 3, `xcrun vtool -show-build` reported an `LC_BUILD_VERSION`
+minimum macOS of 26.0 for both locally installed executables, PostgreSQL
+17.10 and Ruby 4.0.9. The public app targets macOS 14. `otool -L`
+reported absolute Homebrew paths for PostgreSQL and dependencies including
+gettext, zstd, lz4, OpenSSL, krb5 and ICU. Ruby also linked its Homebrew
+library by absolute path. These installed binaries cannot be copied into
+the supported app. A native candidate needs a relocatable build targeting
+the supported minimum, with its gems and library closure.
+
 ## App-managed Linux VM component
 
 - Lima 2.3.0, using Apple Virtualization.framework, booted an
@@ -157,6 +166,50 @@ readiness from a bare Lima guest. Public first launch from sign-in to
 interactive board remains unmeasured. The probe used development sign-in
 and an existing guest disk. Notarized launch, macOS 14 hardware, hosted
 signup and public-app guest provisioning and updates remain untested.
+
+### Stand-in task completed in a fresh guest, December 3, 2026
+
+The [completed-task rehearsal](../../scripts/runtime-prototype/README.md#rehearse-a-completed-task-across-two-guest-restarts)
+used the API and Swift client from `4372c439` on macOS 26.5.1 (25F80).
+The API image was prepared using Docker before the run. Its guest manifest
+was `sha256:d14c8877bc94d4694622aa3c2912613f76b9447346c17daeb8bd7a1b6cde4bd6`.
+The first runtime command excluded Docker tools from PATH on an M3 Ultra
+with Swift 6.3.3 and Docker Desktop installed and running. The guest checked for absent Docker tools and
+socket, then served the workspace through containerd and runc.
+
+The first run of the unmodified Swift core-loop test passed in 24.465 s. The real helper
+started a builder and reviewer using stand-in tools. Their task reached
+Done after one failed and one passing review. Before shutdown, after a
+graceful guest restart and after a forced stop and restart, the original
+owner session read the same Done task on the board and task page. Its
+task record, two build criteria and one independent review criterion, two
+reviews and 30 task events had identical
+hashes on all three reads. All 60 workspace events passed independent
+replay and audit before shutdown and after the forced restart. Each boot
+recorded a new sweep, and PostgreSQL showed the restricted role for the
+API and sweep. This exercised the board API under development sign-in.
+The public app launch, hosted sign-in and clean hardware gates remain open.
+
+An independently provisioned guest repeated the first sequence in
+16.632 s with the same counts. A third run forced the guest off before
+any graceful shutdown. The real Swift core loop passed in 18.985 s. The
+same owner read the same task on all three boots, with 30 task events,
+two reviews and three criteria. The workspace replay and audit matched
+on all three boots at 60 events. The imported API manifest was
+`sha256:7b8851cb0c0c5cca9634228320b147f33d235b2592b7cce514adec15487489c7`,
+built from the API tree of `e99eff47`, identical at `aca03795`. The
+launcher detected a host Docker socket. It excluded the Docker tools
+from its command path. On a clean checkout of `3bcf6c00`, the isolated
+Apple Swift 6.3.3 core loop passed in 16.402 s. The host Docker socket
+was present. The script imported the same API manifest
+`sha256:7b8851cb0c0c5cca9634228320b147f33d235b2592b7cce514adec15487489c7`
+built from `e99eff47`. Its API tree matches `3bcf6c00`. On the forced
+boot PostgreSQL
+reported automatic recovery. All three boots matched the 60-event audit
+and task receipt SHA-256
+`196654bbbedab255b9c923dce0f27e2951afa237854d864f3b47033ca134ae27`.
+The launcher retains the source commit and working-tree status and sets
+the Mac home and temporary directory for Swift inside the rehearsal.
 
 ### Synthetic two-task migration rehearsal, December 3, 2026
 
@@ -290,6 +343,98 @@ assertions passed. The local registry credential had no repository or
 expiry restriction. ECR, production scoped credentials, a pre-approval
 push under that protocol and an actual app deployment remain untested.
 
+## Separate signed static-site builder (December 3, 2026)
+
+A private Developer ID Mac process used Virtualization.framework to boot
+a separate Ubuntu ARM64 guest with BuildKit 0.35.1. The Mac launched the
+process with system utilities on its PATH. The guest had loopback only
+and no host mount, Docker engine or registry credentials. Its signed
+read-only media carried the definitions emitted by the Swift AppManifest
+for a synthetic static site. The guest stopped its build daemon before it
+returned the OCI archive over virtio and powered off.
+
+On the first run the Mac verifier rejected the artifact. The fixture
+snapshot now travels as a POSIX archive so its filenames survive the
+read-only media. On a fresh corrected run the guest verified exactly
+three input filenames, including the excluded file and its synthetic
+marker. The Mac checked one ARM64 manifest and its config and layer
+digests, the two allowed output files, and every uncompressed layer byte
+for the forbidden marker. The archive passed. The 167.63 s cold process
+included base expansion, boot, build, transfer and shutdown. Base
+expansion finished at 3 s, the guest began the build stage at 162 s and
+exported the layout at 163 s. Its digest was
+`sha256:38af3b016639dd4460242135d1c11b148eef579485dd2113367986c94ed4794d`.
+The independent fresh run took 160.79 s and produced a different digest.
+
+`systemd-networkd-wait-online.service` was waiting for a device the
+builder lacks. On the same Mac, masking that unit in a private copy of
+the pinned guest reduced the 160.79 s lifecycle to 49.14 s and 59.36 s
+on fresh writable disks. Both resulting ARM64 artifacts passed the host
+checks. Two builds with the repository's offline image preparer produced
+identical compressed bytes, SHA-256
+`a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2`.
+A fresh run of the signed app built from e2bd4dd0 took 44.80 s. It
+verified the snapshot at 12 s and exported at 14 s. The Mac verified
+`sha256:9ecc890b13d588890ded6eecacd254c464a772b6302dfc03e30ad229016fbaf2`.
+The earlier repository approval fixture then passed all 23 assertions and the
+workspace log replay for that exact archive. A separate session ran the
+same signed package against a fresh disk in 47.89 s and passed all 23
+assertions for
+`sha256:c5637de0bed3b0848e186c3b8fd577a7f18b137f703c232b2c0ff1d0ac8cfefa`.
+
+Both retained apps passed a later strict Developer ID signature check
+for the release team `G5Y92AUZTW`. Their measured identities are below.
+The original run logs do not record per-launch package hashes.
+The corrected unmasked and offline-masked pairs used the respective
+package paths; the independent masked wrapper also verified its signature
+before launch.
+
+| Retained builder | Unmasked | Masked |
+| --- | --- | --- |
+| CDHash | `1477db0299c3aa585c4c951d2d8cde56b7fa66bf` | `13fac272cf428172efd94a4c0efa92ce2a3b60a6` |
+| NativeBuilder SHA-256 | `48de2fcb229b0d6b7d99f37384183bf398ee3561c337456c49e41475e860eb1f` | `e86cad779d113c63e23172512062e36d88dd8ddf599b7bf5248f390eac04ff70` |
+| Compressed base SHA-256 | `6a71ab295ddfa873cc432d430182387b105b2043b33c32d37344c92e3b630263` | `a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2` |
+| Builder ISO SHA-256 | `3a5a00c8f31b876bcc8712e24b109662d95837ec8e6aef514c40b7a99db32708` | `10c5cea41868fe4bb0621c0f64b5ed34aec7e58de075bd6d778e02d70d172332` |
+
+The 167.63 s, 160.79 s and 47.89 s runs used independent private
+approval wrappers outside the checkout. The 44.80 s run used the
+repository approval fixture. Both retained masked artifacts (44.80 s and 47.89 s) subsequently
+passed the revised repository fixture at 998958c2 with 25 assertions
+and event-log replay apiece. The signed packaging inputs, guest scripts,
+Swift AppManifest, LeverageKit, API and hosting sources are identical
+between e2bd4dd0 and 998958c2. The changes in those input paths
+were confined to builder documentation, host verification, staging and
+the approval fixture. The measured 44.80 s
+includes 30 s after the guest reported export and began shutdown. The
+private guest journal does not establish how that time was divided.
+Each cold run expanded approximately 3.5 GiB into its own writable disk.
+
+With the host and fixture checks revised after independent review, the
+Mac verified each retained archive, rejected the wrong layout before an
+upload, uploaded after the fixture observed the workspace approval and confirmed
+the registry digest. The loopback registry required credentials for a new
+upload (HTTP 401). The workspace refused a helper start before approval.
+The hosting controller refused the absent image, an uploaded alternate and
+another account. The approved digest queued and replay returned the
+same deploy. The preliminary malformed-layout and unchanged-index substitution checks
+used private stand-ins outside the checkout. The trace supplies a
+synthetic snapshot hash. Binding the
+real helper snapshot to the build remains open. Issuance of a hosting grant before approval remains untested. The
+pre-existing, local registry-wide basic credential can push other digests. The pusher checks locally and
+hosting independently checks the deploy digest.
+
+A separate five-minute signed local grant test used an issuer and
+registry configuration outside the checkout. Anonymous and
+other-repository uploads returned 401, the scoped write returned 201
+and GET returned the exact approved manifest bytes. Production grant
+issuance remains untested.
+
+This was a development Mac with Docker installed. It hosted the
+disposable control-plane fixtures separately. The signed direct-VZ build
+was static-site only and independent of the shipping helper. The observed
+durations include first-boot provisioning. [Build and verification
+procedure](../../scripts/runtime-prototype/builder/README.md).
+
 ## Next measurements
 
 Measure the exact beta on the same idle comparison hardware. If the
@@ -370,92 +515,96 @@ background service operation after quit.
 | Release/rehearsal scripts: `build_app.sh`, `check_release_bundle_access.sh`, `caio_release_check.py`, and the Mac release wrappers | Build work may still use Docker on CI. Rehearse the signed artifact with a Docker-free Mac and update its support checks for the new bundle, sole workspace and cleanup. |
 | Development/CI scripts: `e2e_*`, `smoke_app.sh`, `restore_drill.sh`, `speed_run.sh`, `eval_rule.sh`, `real_*`, `made_up_provider_check.py`, `check_*`/`test_*` fixtures, the builder README’s API image build, `builder/approval/rehearse.sh` and the optional offline-preparation tools container | Retain developer Compose when useful and label it development-only. Audit direct and indirect Docker calls in `mac/`, `scripts/` and the deployment runbook at prototype review. Exercise release-entry smoke, restore, MCP and diagnostics with Docker absent, without treating fixture commands as owner prerequisites. |
 
-## Separate signed static-site builder (December 3, 2026)
+## Signed hosted-workspace diagnostic, December 3, 2026
 
-A private Developer ID Mac process used Virtualization.framework to boot
-a separate Ubuntu ARM64 guest with BuildKit 0.35.1. The Mac launched the
-process with system utilities on its PATH. The guest had loopback only
-and no host mount, Docker engine or registry credentials. Its signed
-read-only media carried the definitions emitted by the Swift AppManifest
-for a synthetic static site. The guest stopped its build daemon before it
-returned the OCI archive over virtio and powered off.
+A [private Developer ID package](../../scripts/runtime-prototype/signed/README.md)
+booted the pristine Ubuntu ARM64 base directly with Virtualization.framework
+on macOS 26.5.1 (25F80), M3 Ultra, 96 GiB. The native executable targets
+macOS 14 and carries the hardened runtime and virtualization entitlement.
+Both it and the read-only disk image passed strict signature verification.
+The unsigned test permit was supplied separately. The guest had no network
+interface or host folder mounts. System gzip and the signed package media
+were sufficient on the host at runtime. The development Mac had Docker
+Desktop installed. Docker prepared the API archive.
 
-On the first run the Mac verifier rejected the artifact. The fixture
-snapshot now travels as a POSIX archive so its filenames survive the
-read-only media. On a fresh corrected run the guest verified exactly
-three input filenames, including the excluded file and its synthetic
-marker. The Mac checked one ARM64 manifest and its config and layer
-digests, the two allowed output files, and every uncompressed layer byte
-for the forbidden marker. The archive passed. The 167.63 s cold process
-included base expansion, boot, build, transfer and shutdown. Base
-expansion finished at 3 s, the guest began the build stage at 162 s and
-exported the layout at 163 s. Its digest was
-`sha256:38af3b016639dd4460242135d1c11b148eef579485dd2113367986c94ed4794d`.
-The independent fresh run took 160.79 s and produced a different digest.
+The signed disk image was 576,931,480 bytes, SHA-256
+`f8064145f993f3627ecb20ef5c5d0e68ef33af1de25f2d484df6839f7fc81fff`.
+Its compressed base and workspace media occupied 583,552 KiB in the
+mounted app. The new writable guest disk occupied 3,685,704 KiB following
+the first run. One cold run from the read-only mount took 179.20 s from
+process start through guest shutdown with a hand-written fixture. A fresh
+run with the Mac ReleaseGate fixture took 207.33 s. Its first attempt
+failed because the ISO kept the host-only permissions on the permit. The
+fixed fixture makes its status readable by the guest API user inside the
+private ISO. Its SHA-256 was
+`07e66b53ac1356525a5ef32cd43bfdf84e9e540af65268adc7bfd6769d314f63`;
+an independent fresh run passed in 209.40 s. A failed run of an earlier build
+spent about 120 s before cloud-init's network phase on a guest that had
+only loopback. These are component measurements on the development Mac.
+Public sign-in to an interactive board and combined host/guest peak and
+idle costs remain unmeasured.
 
-`systemd-networkd-wait-online.service` was waiting for a device the
-builder lacks. On the same Mac, masking that unit in a private copy of
-the pinned guest reduced the 160.79 s lifecycle to 49.14 s and 59.36 s
-on fresh writable disks. Both resulting ARM64 artifacts passed the host
-checks. Two builds with the repository's offline image preparer produced
-identical compressed bytes, SHA-256
-`a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2`.
-A fresh run of the signed app built from e2bd4dd0 took 44.80 s. It
-verified the snapshot at 12 s and exported at 14 s. The Mac verified
-`sha256:9ecc890b13d588890ded6eecacd254c464a772b6302dfc03e30ad229016fbaf2`.
-The earlier repository approval fixture then passed all 23 assertions and the
-workspace log replay for that exact archive. A separate session ran the
-same signed package against a fresh disk in 47.89 s and passed all 23
-assertions for
-`sha256:c5637de0bed3b0848e186c3b8fd577a7f18b137f703c232b2c0ff1d0ac8cfefa`.
+Without a permit the stock hosted API refused startup before it created
+the workspace database. With the separately mounted fixture for the synthetic build,
+it served health (200), refused the local setup-state read (404), denied
+anonymous board access (401) and queried the database as `leverage_api`
+for an unissued owner session. The native host read the actual HTTP 200
+health response over virtio before the guest shut down.
 
-Both retained apps passed a later strict Developer ID signature check
-for the release team `G5Y92AUZTW`. Their measured identities are below.
-The original run logs do not record per-launch package hashes.
-The corrected unmasked and offline-masked pairs used the respective
-package paths; the independent masked wrapper also verified its signature
-before launch.
+The API archive was built from `e99eff47` in hosted mode with a synthetic
+build UUID. Its transferred SHA-256 was
+`8c114c30b64366b0b68a1e9d71e7f37cf0cf6f3b7e88f9749ebb036aa37b5006`.
+It exercised neither the public manifest transport nor hosted account
+redemption. Notarization, public-app integration, clean physical Mac
+qualification, fresh hosted sign-in, persistence, and the approved live-app
+build and push remain release gates.
 
-| Retained builder | Unmasked | Masked |
-| --- | --- | --- |
-| CDHash | `1477db0299c3aa585c4c951d2d8cde56b7fa66bf` | `13fac272cf428172efd94a4c0efa92ce2a3b60a6` |
-| NativeBuilder SHA-256 | `48de2fcb229b0d6b7d99f37384183bf398ee3561c337456c49e41475e860eb1f` | `e86cad779d113c63e23172512062e36d88dd8ddf599b7bf5248f390eac04ff70` |
-| Compressed base SHA-256 | `6a71ab295ddfa873cc432d430182387b105b2043b33c32d37344c92e3b630263` | `a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2` |
-| Builder ISO SHA-256 | `3a5a00c8f31b876bcc8712e24b109662d95837ec8e6aef514c40b7a99db32708` | `10c5cea41868fe4bb0621c0f64b5ed34aec7e58de075bd6d778e02d70d172332` |
+The strengthened package built from `a3b47748` used a clean Git export of
+the API at `e99eff47`. Its signed DMG was 576,858,442 bytes, SHA-256
+`e174e584aab2a500a312edcbeb047cda4c919059e8cf2f775de0f1c25df0be4a`.
+The verified API archive was
+`b79e81728862eff9037dade4505f4b849d23f52e05f9b6dffdaefddaab1bb807`.
+The fresh Mac fixture ISO was
+`c6019269a95cb1cc5836134d699fe615012b480df3f3ce1f1296a35a16583fe1`.
+This run compared the same database before and after the permit,
+checked that the unprivileged serving role lacked four administrative
+attributes, and observed a fresh query after sending the unissued bearer.
 
-The 167.63 s, 160.79 s and 47.89 s runs used independent private
-approval wrappers outside the checkout. The 44.80 s run used the
-repository approval fixture. Both retained masked artifacts (44.80 s and 47.89 s) subsequently
-passed the revised repository fixture at 998958c2 with 25 assertions
-and event-log replay apiece. The signed packaging inputs, guest scripts,
-Swift AppManifest, LeverageKit, API and hosting sources are identical
-between e2bd4dd0 and 998958c2. The changes in those input paths
-were confined to builder documentation, host verification, staging and
-the approval fixture. The measured 44.80 s
-includes 30 s after the guest reported export and began shutdown. The
-private guest journal does not establish how that time was divided.
-Each cold run expanded approximately 3.5 GiB into its own writable disk.
+On that run the disk occupied 3,680,384 KiB after decompression and
+3,678,556 KiB before shutdown. The pristine base has a 3.5 GiB virtual
+size, and the pump writes its zero blocks. The allocation includes the
+expanded base. From process launch, the media and offline-install stages
+started at 160 s, database startup at 174 s, the denied case at 175 s,
+the allowed case at 176 s, and the role and virtio checks at 182 s.
+The entire process, including shutdown, took 196.51 s.
 
-With the host and fixture checks revised after independent review, the
-Mac verified each retained archive, rejected the wrong layout before an
-upload, uploaded after the fixture observed the workspace approval and confirmed
-the registry digest. The loopback registry required credentials for a new
-upload (HTTP 401). The workspace refused a helper start before approval.
-The hosting controller refused the absent image, an uploaded alternate and
-another account. The approved digest queued and replay returned the
-same deploy. The trace supplies a synthetic snapshot hash. Binding the
-real helper snapshot to the build remains open. Issuance of a hosting grant before approval remains untested. The
-pre-existing, local registry-wide basic credential can push other digests. The pusher checks locally and
-hosting independently checks the deploy digest.
+An independent run of that image passed in 223.00 s. A later private
+app run exposed a startup race shared by the diagnostic. The Unix socket
+answered during PostgreSQL's temporary initialization server, which then
+shut down and refused the next query. The diagnostic now waits for the
+final server's loopback TCP listener before issuing SQL. The rebuilt
+private disk image from `c185a2e9` was 577,213,146 bytes, SHA-256
+`0ef6acc8323b93e1d0b2a5903cfc181f8b6fad340d44966d97cf8623824a972a`.
 
-A separate five-minute signed local grant test used an issuer and
-registry configuration outside the checkout. Anonymous and
-other-repository uploads returned 401, the scoped write returned 201
-and GET returned the exact approved manifest bytes. Production grant
-issuance remains untested.
+Two fresh runs of that corrected image, including an independent rerun,
+reached the native HTTP 200 and all guest denial and serving-role checks.
+The built copy of `guest.sh` had SHA-256
+`02bf9b923b30b67efa8cf9cea286970a6f0c9dea03aa790d5898d4ca1fcea6ec`.
+Earlier packages could mistake the initialization server for the final
+server. The corrected package requires the TCP connection first.
 
-This was a development Mac with Docker installed. It hosted the
-disposable control-plane fixtures separately. The signed direct-VZ build
-was static-site only and independent of the shipping helper. The observed
-durations include first-boot provisioning. [Build and verification
-procedure](../../scripts/runtime-prototype/builder/README.md).
+| Package and lifecycle | First media | Database | Absent permit | Allowed start | Role | Host probe | Allocated at unpack / before shutdown |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Previous, independent 223.00 s | 167 s | 199 s | 203 s | 204 s | 211 s | 212 s | 3,670,080 / 3,675,848 KiB |
+| Corrected, 226.90 s | 174 s | 201 s | 204 s | 205 s | 212 s | 213 s | 3,670,080 / 3,674,700 KiB |
+| Corrected, independent 209.51 s | 170 s | 185 s | 187 s | 188 s | 196 s | 196 s | 3,678,272 / 3,678,676 KiB |
+
+Times start at process launch. These are first-boot provisioning and
+shutdown timings. In the retained passing 207.33 s guest's system
+journal, `systemd-networkd-wait-online` started at guest uptime 1.323 s,
+timed out at 121.406 s and cloud-init's final stage began at 156.407 s.
+The guest had no NIC. Unpack time and the exact network wait in each
+later run were not recorded separately. The host's two allocation samples
+include the dense base. Their difference cannot measure growth from
+installed packages. The 196.51 s run allocated fewer blocks at shutdown
+than at unpack.
