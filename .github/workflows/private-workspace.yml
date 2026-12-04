@@ -1,0 +1,36 @@
+name: Private workspace composition
+
+on:
+  pull_request:
+    paths:
+      - "mac/**"
+      - "scripts/runtime-prototype/**"
+      - "scripts/swift_test_complete.py"
+      - ".github/workflows/private-workspace.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mac/**"
+      - "scripts/runtime-prototype/**"
+      - "scripts/swift_test_complete.py"
+      - ".github/workflows/private-workspace.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    name: Test the private guest composition
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile the private app and test its composition
+        env:
+          LEVERAGE_TEST_PATIENCE: "4"
+        run: >-
+          python3 -I scripts/swift_test_complete.py --package-path mac
+          --no-parallel -Xswiftc -DLEVERAGE_GUEST_REHEARSAL -Xswiftc -enable-testing
+          --filter LiveTests

@@ -91,7 +91,9 @@ enum Live {
     static func runtime() -> any AppRuntime {
         // Before any call: what an earlier version's URL cache kept of the
         // app's calls, the owner's session included.
+        #if !LEVERAGE_GUEST_REHEARSAL
         LeftoverURLCache.remove()
+        #endif
         do {
             return try make(settings: .bundled(), environment: ProcessInfo.processInfo.environment)
         } catch LiveError.heldByAnotherCopy(let processID) {
@@ -103,8 +105,12 @@ enum Live {
         } catch {
             // The window says the app could not start; the log says why, in
             // the support folder's log when that folder can be written.
+            #if LEVERAGE_GUEST_REHEARSAL
+            FileHandle.standardError.write(Data("Private rehearsal configuration unavailable.\n".utf8))
+            #else
             appLog(environment: ProcessInfo.processInfo.environment)
                 .error("the app's services could not be made: \(error)")
+            #endif
             return UnavailableRuntime()
         }
     }
@@ -118,6 +124,14 @@ enum Live {
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) throws -> any AppRuntime {
         #if canImport(LeverageAppServices)
+        #if LEVERAGE_GUEST_REHEARSAL
+        guard let explicit = environment[EnvironmentKeys.supportDir], explicit.hasPrefix("/") else {
+            throw LiveError.unavailable("A private support directory is required.")
+        }
+        var environment = environment
+        environment[EnvironmentKeys.supportDir] = URL(fileURLWithPath: explicit)
+            .appendingPathComponent("private-workspace-rehearsal", isDirectory: true).path
+        #endif
         let support = SupportFolder(environment: environment, home: home).url
         let lock: AppLock
         do {
@@ -134,6 +148,10 @@ enum Live {
         }
         #endif
         let log = appLog(environment: environment, home: home)
+        #if LEVERAGE_GUEST_REHEARSAL
+        let resources = settings.bundleURL.appendingPathComponent("Contents/Helpers")
+        let server = RehearsalServer(support: support, executable: resources.appendingPathComponent("Leverage Workspace Probe.app/Contents/MacOS/WorkspaceProbe"))
+        #else
         let server = ServerSupervisor(configuration: .init(
             supportFolder: support,
             dockerFolders: DockerLocator.applicationFolders(home: home),
@@ -143,9 +161,20 @@ enum Live {
             composeProject: ServerSupervisor.Configuration.composeProject(environment: environment, home: home),
             mcpProgram: settings.mcpProgram,
             apiImageArchive: settings.apiImageArchive), log: log)
+        #endif
         var helperConfiguration = HelperSupervisor.Configuration(
             helperProgram: settings.helperProgram, supportFolder: support, environment: environment)
-        #if LEVERAGE_PUBLIC_RELEASE
+        #if LEVERAGE_GUEST_REHEARSAL
+        let releaseGate: ReleaseGate? = RehearsalServer.gate(support: support)
+        let hostedSessions = MemorySessionStore()
+        helperConfiguration.hostedSession = { nil }
+        let hostedAccount: HostedAccountAccess? = HostedAccountAccess(sessions: hostedSessions, leases: MemorySessionStore())
+        let sessions: any SessionStoring = MemorySessionStore()
+        let subscriptionService: any SubscriptionServiceClient = NoSubscriptionService()
+        let subscriptionStore: any SubscriptionStoring = InMemorySubscriptionStore()
+        let subscriptionPlansStore: any SubscriptionPlansStoring = InMemorySubscriptionPlansStore()
+        let hosting: (any HostingAPI)? = nil
+        #elseif LEVERAGE_PUBLIC_RELEASE
         let releaseGate: ReleaseGate? = ReleaseGate(buildID: settings.buildID, folder: support.appendingPathComponent("server/release-status"))
         let accountKey = SupportFolder(environment: environment, home: home).isolationSuffix ?? "owner"
         // The hosted session's item: the app alone reads it, and gives the
