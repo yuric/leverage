@@ -435,6 +435,38 @@ was static-site only and independent of the shipping helper. The observed
 durations include first-boot provisioning. [Build and verification
 procedure](../../scripts/runtime-prototype/builder/README.md).
 
+## Production scoped static-site push, December 4, 2026
+
+A fresh run of the private Developer ID builder produced a Linux ARM64
+OCI archive. The Mac verified the signed application, the archive graph,
+the two expected site files and the exclusion of the fixture marker.
+The builder ran with the system-only PATH. It exited before the push.
+
+A disposable beta.6 workspace used the hosting service's published receipt
+public keys and ordinary hosted sign-in. Stand-ins prepared the task and
+review. The helper recorded the build digest through its API. Before
+approval the workspace had zero deploy requests. The authenticated owner
+API refused an approval showing another digest. Approving the digest in
+Needs you queued exactly one request for that workspace, task and action.
+
+The production hosting service issued a new repository-scoped grant for
+that request (HTTP 201). A separate Mac process used the grant over TLS
+to push the retained OCI image. Both the digest fetched by tag and the
+SHA-256 of the manifest fetched by digest matched the approved value:
+
+```text
+sha256:7304e93715ba5a93fc70342597e33f0b6c15fb2b8a7faea5263bcfb71cb28ce8
+```
+
+The run ended after registry verification. The disposable repository
+retains the image. No public application or database was deployed.
+Docker hosted the isolated workspace fixture on this development Mac.
+The signed builder and Mac pusher ran independently of Docker. The
+shipping helper, an installed Mac without Docker, a direct web-app build
+and a production deployment receipt remain separate release checks.
+The workspace approval check did not test whether the hosting service
+independently rejects a request for a grant before approval.
+
 ## Next measurements
 
 Measure the exact beta on the same idle comparison hardware. If the
