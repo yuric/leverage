@@ -47,6 +47,10 @@ final class SubscriptionModel {
     /// false, so the next answer is saved again even when it changes
     /// nothing, and the next launch knows the subscription.
     @ObservationIgnored private var persisted: Bool
+    /// The day of a failed payment shown but not yet announced because the
+    /// store could not keep it, so could not say whether it held it before:
+    /// whether it is new is decided when the store next keeps it.
+    @ObservationIgnored private var undecided: Date?
     /// How many answers of the service this model has taken, so the page
     /// reads the receipts again after each, also one that changed nothing.
     private(set) var answers = 0
@@ -301,7 +305,8 @@ final class SubscriptionModel {
     /// as after a save that failed. Keeping it gives back the owner's notes
     /// already kept on the same failed payment, also ones this model could
     /// not read when it was made. A failed payment is announced once: when
-    /// it is new to this model and the store did not already hold it. An
+    /// it is new to this model and the store did not already hold it; while
+    /// the store cannot keep it, so cannot say, it is not announced. An
     /// answer that arrives after the session ended is dropped.
     func adopt(_ answer: SubscriptionSnapshot) async {
         guard isCurrent else { return }
@@ -315,7 +320,9 @@ final class SubscriptionModel {
         if case .paymentDue(let due) = read, !Self.newFailure(due, after: previous) {
             updated.localNotes = previousSnapshot.localNotes
         }
-        var heldPayment = false
+        // Whether the store held the payment: nil when it was not asked, or
+        // could not answer because the save failed.
+        var heldPayment: Bool?
         if updated != previousSnapshot || !persisted {
             do {
                 let kept = try keep(updated)
@@ -326,8 +333,19 @@ final class SubscriptionModel {
             }
         }
         snapshot = updated
-        if case .paymentDue(let due) = read, Self.newFailure(due, after: previous), !heldPayment,
-           let row = needsYouRow {
+        guard case .paymentDue(let due) = read else {
+            undecided = nil
+            return
+        }
+        let candidate = Self.newFailure(due, after: previous) || undecided == due.declinedOn
+        undecided = nil
+        guard candidate else { return }
+        guard let heldPayment else {
+            // Unknown whether the store held it: announced, or not, once it can say.
+            undecided = due.declinedOn
+            return
+        }
+        if !heldPayment, let row = needsYouRow {
             await notifier.post(OwnerNotification(itemID: row.id, title: row.heading, body: row.body))
         }
     }
