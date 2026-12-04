@@ -149,6 +149,11 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-deploy'
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-teardown'
+              # Its own revision: admission follows the deployment
+              # (hosting/lib/hosting/generation.rb).
+              - Effect: Allow
+                Action: lambda:GetFunctionConfiguration
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-control'
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource:
@@ -196,6 +201,11 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-teardown'
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:app-*'
+              # The control function's revision: the figures recount the
+              # web app places under it (hosting/lib/hosting/generation.rb).
+              - Effect: Allow
+                Action: lambda:GetFunctionConfiguration
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:leverage-hosting-control'
               - Effect: Allow
                 Action: logs:StartQuery
                 Resource:

@@ -165,10 +165,14 @@ module Hosting
 
       # Several items ([table, key] each) as of one moment, in one
       # TransactGetItems; nil for each item that is not there. DynamoDB
-      # authorizes it as GetItem on each item.
+      # authorizes it as GetItem on each item. A read cancelled because
+      # another transaction was writing one of the items is Busy, worth
+      # trying again (transaction_failed).
       def get_all(reads)
         items = reads.map { |table, key| { get: { table_name: @tables.fetch(table), key: key } } }
         @client.transact_get_items(transact_items: items).responses.map { |response| normalize(response.item) }
+      rescue ::Aws::DynamoDB::Errors::TransactionCanceledException => e
+        transaction_failed(e)
       end
 
       # --- Expressions -----------------------------------------------------

@@ -237,6 +237,11 @@ module Fakes
       @functions.dig(name, :config, :environment)
     end
 
+    # As GetFunctionConfiguration's RevisionId (Hosting::Generation).
+    def revision(name)
+      @functions.fetch(name).fetch(:revision)
+    end
+
     # As the adapter: changes $LATEST to the configuration given, then
     # publishes a version only while $LATEST is still that revision, and
     # raises Hosting::PublishConflict, with no version made, when another

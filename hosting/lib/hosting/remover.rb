@@ -51,7 +51,7 @@ module Hosting
         condition = { not_in: { "state" => %w[removed removing] } }
         if as_read
           condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"] }
-          (Store::RESOURCE_GRANTS.values + Store::RESOURCE_ATTEMPTS.values).each do |attribute|
+          (Store::RESOURCE_GRANTS.values + Store::RESOURCE_CONFIRMED.values + Store::RESOURCE_ATTEMPTS.values).each do |attribute|
             condition[:equals][attribute] = as_read[attribute]
           end
         end
@@ -199,10 +199,10 @@ module Hosting
     # what that deploy made goes; a deploy live on such an app with
     # nothing to put back has its route withdrawn (run_deploy_removal).
     #
-    # Nor does an app whose database or function another grant's deploy
-    # made (Store#claim_resource): a Waive takes only what its own grant
-    # made, so one of a grant that made nothing takes nothing of the
-    # app's. The whole app's mark is written only while those records are
+    # Nor does an app whose database or function another grant owns or
+    # claims (Store.owner, Store.claim): a Waive takes only what its own
+    # grant made, so one of a grant that made nothing takes nothing of
+    # the app's. The whole app's mark is written only while those records are
     # still as read (start).
     def remove_deploy(app, grant)
       live_before = app[Store::LIVE_BEFORE] == true
@@ -302,28 +302,57 @@ module Hosting
     DATABASE_DROP_SECONDS = 960
 
     # A Waive scoped to its deploy takes the database and login its own
-    # grant made (Store::RESOURCE_GRANTS), when nothing it keeps uses
-    # them: the app is live on another deploy whose manifest has no
-    # database, and the waived grant is still the app's newest, so no
-    # other deploy may begin to use it. The drop is recorded first, in a
-    # write that holds only while all of that is still so (and keeps any
-    # deploy from making the database beside the drop); a run that stopped
-    # after it drops again on the next try.
+    # grant made (Store.owner), or its own grant's attempt or legacy claim
+    # left (Store.claim: a deploy that failed after making them and before
+    # confirming them), when nothing it keeps uses them: the app is live
+    # on another deploy whose manifest has no database, and the waived
+    # grant is still the app's newest, so no other deploy may begin to use
+    # it. The drop is taken before any statement (take_database_drop!), in
+    # a write that holds only while all of that is still so (and keeps any
+    # deploy from making the database beside the drop), every time: a run
+    # that stopped after recording the drop takes it again on the next
+    # try, and drops nothing once the database is another's.
     def drop_waived_database!(app, grant, deploy)
       return unless app && app["stack"] == "web_app"
       grant_id = grant["grant_id"]
-      unless app[Store::DATABASE_DROPPING] == grant_id
-        return unless app[Store::RESOURCE_GRANTS[:database]] == grant_id && app["state"] == "live" &&
-                      app["live_deploy_id"] != deploy["deploy_id"] && !app.dig("manifest", "database")
-        begin
-          @store.begin_database_drop(app["app_id"], grant_id, app["live_deploy_id"], DATABASE_DROP_SECONDS)
-        rescue ConditionFailed
-          return
-        end
-      end
+      return unless take_database_drop!(app, grant_id, deploy)
       AppDatabase.new(@deps.database, log: @deps.log).drop!(app["app_id"])
       @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app["app_id"] })
       @store.end_database_drop(app["app_id"], grant_id)
+    end
+
+    # Whether this run holds the drop of the waived grant's database now:
+    # a drop recorded before is taken again (Store#renew_database_drop),
+    # and one that no longer holds has its mark cleared; otherwise the
+    # drop is recorded (Store#begin_database_drop) from what the grant
+    # owns or claims. While the waived deploy's own worker may still be
+    # running (it may still be making the database) the removal waits for
+    # a later try (RemovalUnfinished).
+    def take_database_drop!(app, grant_id, deploy)
+      app_id = app["app_id"]
+      unused = app["state"] == "live" && app["live_deploy_id"] != deploy["deploy_id"] &&
+               !app.dig("manifest", "database") && app["latest_grant_id"] == grant_id
+      if app[Store::DATABASE_DROPPING] == grant_id
+        begin
+          raise ConditionFailed unless unused
+          @store.renew_database_drop(app_id, grant_id, app["live_deploy_id"], DATABASE_DROP_SECONDS)
+          return true
+        rescue ConditionFailed
+          @deps.log.call({ "event" => "waived_database_kept", "grant_id" => grant_id, "app_id" => app_id })
+          @store.end_database_drop(app_id, grant_id)
+          return false
+        end
+      end
+      return false unless unused
+      owned = Store.owner(app, :database) == grant_id
+      claim, legacy = Store.claim(app, :database)
+      return false unless owned || (claim && Store.attempt_grant(claim) == grant_id)
+      raise RemovalUnfinished, "the worker of #{deploy["deploy_id"]} may still be making the database" if @store.claim_running?(grant_id)
+      @store.begin_database_drop(app_id, grant_id, app["live_deploy_id"], DATABASE_DROP_SECONDS,
+                                 claim: owned ? nil : claim, legacy: legacy)
+      true
+    rescue ConditionFailed
+      false
     end
 
     # Waits until no site unpacker of the deploy may be writing
