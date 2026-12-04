@@ -24,7 +24,7 @@ struct CredentialCleanup: Sendable {
 
     /// Undoes what a finished add saved on this Mac, the token and the
     /// account folder, when the server did not take the add's result. The
-    /// result may be lost while its provisional row still exists.
+    /// credential may still have a provisional row.
     ///
     /// It does nothing once a later add of the same credential began (the
     /// Add sheet's Retry uses the same id, IN-24): what is saved then is
