@@ -144,6 +144,16 @@ final class ShellRig {
             pollInterval: pollInterval)
     }
 
+    /// The signed-in window's screens over this rig, without a sign-in, for
+    /// the hosted account `subscriptionAccount`.
+    @MainActor
+    func context(subscriptionAccount: UUID?) -> ScreenContext {
+        ScreenContext(
+            owner: owner, feed: EventFeed(owner: owner),
+            health: HealthLineModel(owner: owner, helper: runtime.helper), runtime: runtime,
+            subscriptionAccount: subscriptionAccount)
+    }
+
     /// The owner answers the setup read, and the sign-in and setup commands
     /// with a made-up session.
     func scriptSignIn(ownerExists: Bool) {

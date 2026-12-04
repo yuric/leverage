@@ -354,9 +354,17 @@ transition.
   - Every menu action runs the same command as its button.
     (Partly proven: `mac/Tests/LeverageAppTests/CommandMenuItemOptionTests.swift`
     "the menu entry and the card button send the same operation, path, body and
-    binding" for a numbered option of six items: a question, an access request
-    (both options), a task budget, the round limit and a project budget. Other
-    menu actions are not covered.)
+    binding" for a numbered option of six Needs you cases: a question, an
+    access request (both options), a task budget, the round limit and a project
+    budget; and `mac/Tests/LeverageAppTests/CommandMenuActionParityTests.swift`
+    "the menu entry and the page's button send the same operation, path, body
+    and binding" for Pause, Continue, Draft the details, Clear delegate,
+    Delegate to an agent, the four tag commands (add, change, resolve and
+    remove) and Set labels, and "the menu entry and the button take the owner
+    to the same place" for the ten screens, Projects, Add task, a saved view
+    and a project. Not covered: the Cancel, Task settings and Open in Needs you
+    items of the task page's Task actions menu, Open task and a task search
+    result, Needs you item entries, and Subscription.)
 - **Views and labels.**
   - Removing a label removes it from every task, and replay agrees.
     (Proven: `api/test/interfaces/label_view_calls_test.rb` "labels sort by
