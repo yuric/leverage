@@ -191,11 +191,23 @@ final class SubscriptionModel {
     /// must stop and send nothing.
     func entitlementsForCount() async -> PlanEntitlements? {
         guard isCurrent else { return nil }
-        let read = await refresh()
+        let read = await read()
         guard isCurrent else { return nil }
-        let plansRead = await refreshPlans()
+        let plansRead = await readPlans()
         guard isCurrent else { return nil }
-        return read && plansRead ? entitlements : .unlimited
+        // A read whose answer came after a later request's was shown did
+        // not fail: what that later answer said is what the plan allows.
+        return read != .failed && plansRead != .failed ? entitlements : .unlimited
+    }
+
+    /// How a read of the service ended.
+    private enum ReadOutcome {
+        /// Its answer is shown.
+        case shown
+        /// It was answered, after a later request's answer was shown.
+        case superseded
+        /// It was not answered, or the session ended.
+        case failed
     }
 
     // MARK: what the window shows
@@ -281,25 +293,37 @@ final class SubscriptionModel {
     /// service refuses as signed out (`signedOut()`). An answer that arrives
     /// after the session ended is dropped. Answers whether the read worked.
     @discardableResult
-    func refresh() async -> Bool {
+    func refresh() async -> Bool { await read() == .shown }
+
+    private func read() async -> ReadOutcome {
         // The read is bound to this session's bearer as it is now: one taken
         // after the session ended is never sent.
-        guard isCurrent else { return false }
+        guard isCurrent else { return .failed }
         let asked = ticket()
         let answer: SubscriptionSnapshot
         do {
             answer = try await service.bound().subscription()
         } catch SubscriptionServiceError.signedOut {
             signedOut()
-            return false
+            return .failed
         } catch {
             if !(error is CancellationError) { log.warning("the subscription could not be read: \(error.localizedDescription)") }
-            return false
+            return .failed
         }
-        guard !Task.isCancelled, isCurrent else { return false }
+        guard !Task.isCancelled, isCurrent else { return .failed }
         // A read answered after a later one was shown says nothing new.
-        guard await adopt(answer, asked: asked) else { return false }
-        return true
+        return await adopt(answer, asked: asked) ? .shown : (isCurrent ? .superseded : .failed)
+    }
+
+    /// Shows the answer of a plan change or a cancel that was sent as
+    /// `asked` (`ticket()`, taken before it was sent). When any other
+    /// request was sent since, the answer may be of a state before what
+    /// that request read, so the subscription is read again and that
+    /// answer is shown instead; only when that read fails is this answer
+    /// shown, and then only if no later one was.
+    func adoptReply(_ answer: SubscriptionSnapshot, asked: Int) async {
+        if issued > asked, await read() != .failed { return }
+        await adopt(answer, asked: asked)
     }
 
     /// Asks the service for its plans, shows the list and keeps it on this
@@ -307,14 +331,17 @@ final class SubscriptionModel {
     /// after the session ended is neither shown nor kept, so it never writes
     /// over a newer session's. Answers whether the read worked.
     @discardableResult
-    func refreshPlans() async -> Bool {
-        guard isCurrent else { return false }
+    func refreshPlans() async -> Bool { await readPlans() == .shown }
+
+    private func readPlans() async -> ReadOutcome {
+        guard isCurrent else { return .failed }
         plansAsked += 1
         let asked = plansAsked
         do {
             let answer = try await service.bound().plans()
+            guard !Task.isCancelled, isCurrent else { return .failed }
             // A list answered after a later read's was shown is older.
-            guard !Task.isCancelled, isCurrent, asked > plansApplied else { return false }
+            guard asked > plansApplied else { return .superseded }
             plansApplied = asked
             if answer != planList {
                 planList = answer
@@ -325,14 +352,14 @@ final class SubscriptionModel {
                 }
             }
         } catch {
-            if error is CancellationError { return false }
+            if error is CancellationError { return .failed }
             log.warning("the plans could not be read: \(error.localizedDescription)")
             plansRead = true
             if error as? SubscriptionServiceError == .signedOut { signedOut() }
-            return false
+            return .failed
         }
         plansRead = true
-        return true
+        return .shown
     }
 
     /// The service refused the hosted session (its 401), or this Mac has
@@ -368,10 +395,9 @@ final class SubscriptionModel {
     /// they arrive in. A read is asked when it is sent (`ticket()`, passed
     /// as `asked`), so a read that arrives after a later request's answer
     /// was shown is dropped, with whatever was saved since, a note
-    /// included. The answer of a plan change or a cancel is the service's
-    /// state after it, later than every read sent before it arrived: it
-    /// passes no ticket and takes the next one. Answers whether the answer
-    /// was shown.
+    /// included. A plan change or a cancel takes its ticket when sent too
+    /// (`adoptReply`). Without `asked` the answer is taken as asked now.
+    /// Answers whether the answer was shown.
     @discardableResult
     func adopt(_ answer: SubscriptionSnapshot, asked: Int? = nil) async -> Bool {
         guard isCurrent else { return false }

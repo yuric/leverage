@@ -701,7 +701,8 @@ units that do not run on the owner's Mac.
   `AppLogFile` (the app's own `logs/app.log`). `ServerFiles` also makes
   the backups folder.
 - **Owns:** the server folder, the backups folder, the inbox cursor file,
-  the setup choice file, `subscription-accounts-v3.json`, the set-aside
+  the setup choice file, `subscription-accounts-v3.json`, its copy
+  `subscription-accounts-v3-unreadable-entry.json`, the set-aside
   `subscription-v1.json` and `subscription-accounts-v2-original.json`,
   `logs/app.log` and the owner's session in the Keychain.
 - **Depends on:** LeverageKit and Foundation.
@@ -1153,10 +1154,12 @@ file to its accounts, and follows them:
   another account and a deleted account all pass first. A reply ends or
   clears only the state it was asked in: `HostedAccountAccess` checks
   its generation after a validation or an exchange, the opening
-  (`OpenHostedSession.Opening`) after an account deletion, and the count
+  (`OpenHostedSession.Opening`) after an account deletion's refusal, and the count
   of sign-outs after a revocation of a hosted session, and `AppModel`
   checks the session's generation in every handler. Account deletion's
-  request starts under the gate. The device
+  request starts under the gate; a deletion the account service
+  confirms after its opening closed still revokes that account's lease
+  and hosted session here, record first, and nothing else. The device
   sign-out, the hosted session's validation, exchange and revocation,
   and the helper's calls with the hosted session it was given at start
   are not bound to the gate; the helper is stopped when the session has
@@ -1195,7 +1198,16 @@ file to its accounts, and follows them:
   the save that gave it. It reads the snapshot and its question in one
   read of the store (`held`), and shows the service's answers in the
   order they were asked for: a read answered after a later request's
-  answer was shown is dropped.
+  answer was shown is dropped, and a plan change or a cancel, which
+  takes its place when it is sent, is followed by a new read when any
+  other request was sent before its answer came. No write drops a note
+  (`SubscriptionKept.keeping(_:over:earlier:)`, which the store calls
+  for every save): notes stay with their failed payment in the
+  snapshot, or move with it to the account's `earlier` list and come
+  back when that payment is kept again, and a payment that list holds
+  is not announced again. An entry the store cannot decode is copied
+  aside with its file, kept as written in `earlier`, and its readable
+  notes go to the next failed payment kept for the account.
 
 Earlier-password proofs run under the workspace lock. Retry timestamps
 use the PostgreSQL clock. The persisted account rows track individual

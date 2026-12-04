@@ -87,6 +87,8 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
     public let historyHoldsIt = Locked(false)
     /// The failed payment kept while the history could not be read.
     public let undecided = Locked<SubscriptionPaymentDue?>(nil)
+    /// Each account's failed payments held before the one kept now.
+    public let earlier = Locked<[UUID: [SubscriptionEarlierPayment]]>([:])
 
     public func undecidedPayment(account: UUID) -> SubscriptionPaymentDue? {
         account == Self.account ? undecided.value : nil
@@ -98,7 +100,7 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
         saves.update { $0.append(snapshot) }
         savedAccounts.update { $0.append(account) }
         if let error = failure.value { throw error }
-        var kept = SubscriptionKept.keeping(snapshot, over: stored(for: account))
+        var kept = earlier.update { SubscriptionKept.keeping(snapshot, over: stored(for: account), earlier: &$0[account, default: []]) }
         if account == Self.account {
             if case .paymentDue(let due) = snapshot.state {
                 if kept.news == .new || undecided.value == due {

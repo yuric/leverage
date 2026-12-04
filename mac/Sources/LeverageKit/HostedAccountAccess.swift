@@ -117,15 +117,17 @@ public final class OpenHostedSession: SessionStoring, @unchecked Sendable {
     struct Opening: Sendable {
         let id = UUID()
         let gate: SessionGate?
+        /// The local token of the lease the workspace was opened with.
+        let localToken: String
     }
 
     init(sessions: any SessionStoring) { self.sessions = sessions }
 
-    func open(_ digest: String?, gate: SessionGate?, onEnding: @escaping @Sendable () -> Void) {
+    func open(_ lease: HostedWorkspaceLease, gate: SessionGate?, onEnding: @escaping @Sendable () -> Void) {
         lock.withLock {
-            self.digest = digest
+            digest = lease.hostedSession
             self.onEnding = onEnding
-            opened = digest == nil ? nil : Opening(gate: gate)
+            opened = digest == nil ? nil : Opening(gate: gate, localToken: lease.localToken)
         }
     }
 
@@ -257,7 +259,7 @@ public final class HostedAccountAccess {
     public func opened(
         _ lease: HostedWorkspaceLease, gate: SessionGate? = nil, onEnding: @escaping @Sendable () -> Void = {}
     ) {
-        openSession.open(lease.hostedSession, gate: gate, onEnding: onEnding)
+        openSession.open(lease, gate: gate, onEnding: onEnding)
     }
 
     /// The app closed the workspace it opened, for a reason of its own.
@@ -628,9 +630,32 @@ public final class HostedAccountAccess {
             }
             throw HostedSessionError.rejected
         }
-        guard openSession.opening?.id == opening.id else { return }
+        guard openSession.opening?.id == opening.id else {
+            revokeDeleted(localToken: opening.localToken, bearer: token)
+            return
+        }
         beginRevocation()
         clearHostedSession()
+    }
+
+    /// The account service confirmed the deletion after the opening it
+    /// was asked in had closed, for whatever reason, a temporary failure
+    /// included: the deleted account's access on this Mac is revoked all
+    /// the same, and nothing else is. The record first: the lease that
+    /// opening used and its hosted session are named, so neither opens
+    /// anything again, whatever the Keychain answers now or later. The
+    /// caller finishes with `finishRevocation`. When the Keychain still
+    /// holds that hosted session, whatever is open with it is the deleted
+    /// account's, and ends as in `deleteAccount`.
+    private func revokeDeleted(localToken: String, bearer: String) {
+        let named = record.write(RevocationRecord.leaseName(localToken))
+        let signedOut = record.write(RevocationRecord.sessionName(bearer))
+        if !(named && signedOut) { unrecordedRevocation = true }
+        pendingTokens.insert(localToken)
+        if case .success(let stored?) = storedHostedSession(), stored == bearer {
+            beginRevocation()
+            clearHostedSession()
+        }
     }
 
     public typealias Revoker = @MainActor (String) async throws -> Void

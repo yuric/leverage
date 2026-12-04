@@ -538,6 +538,45 @@ struct SubscriptionModelTests {
         #expect(model.snapshot.localNotes.count == 1)
     }
 
+    // The sixth review of #301: the store drops no note, whatever is
+    // kept over it, so an answer of before the failure costs none.
+    @Test("an answer of before the failure, kept over the failed payment and its note, loses neither: both are back with the next read, unannounced")
+    func olderStateKeptOverANote() async throws {
+        let service = FakeSubscriptionService()
+        service.answer(.paymentDue(Self.declined))
+        let notifier = FakeNotifier()
+        let store = FakeSubscriptionStore()
+        let (model, _) = makeModel(service: service, store: store, notifier: notifier)
+        #expect(await model.refresh())
+        try model.saveNote(for: Self.declined, previousCount: 0, text: "made-up note")
+        #expect(await model.adopt(SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.day("2027-02-15")))))
+        #expect(model.snapshot.localNotes.isEmpty)
+        #expect(await model.refresh())
+        #expect(model.state == .paymentDue(Self.declined))
+        #expect(model.snapshot.localNotes.map(\.text) == ["made-up note"])
+        #expect(notifier.posted.value.count == 1, "announced once")
+    }
+
+    // Finding 4 of the sixth review of #301: the count check's read is
+    // answered after a later read's answer was shown.
+    @Test("a count check whose read is answered after a later one was shown uses that later answer, and limits as the plan does (FR-193)")
+    func countCheckThatLosesTheRace() async throws {
+        let service = FakeSubscriptionService()
+        service.plansAnswer.value = .success(PlanFeaturesAppTests.list())
+        let model = PlanFeaturesAppTests.subscription(service: service)
+        #expect(await model.refreshPlans())
+        let (waiting, release) = AsyncStream<Void>.makeStream()
+        service.readGate.value = waiting
+        let check = Task { await model.entitlementsForCount() }
+        while service.reads.value < 1 { try await Task.sleep(for: .milliseconds(5)) }
+        service.readGate.value = nil
+        #expect(await model.refresh())
+        let allowed = model.entitlements
+        try #require(allowed != .unlimited)
+        release.finish()
+        #expect(await check.value == allowed)
+    }
+
     // The answer of a plan change or a cancel is the service's state after
     // it: a read sent before it arrived, and answered after, is older.
     @Test("a read sent before a cancel was answered, and answered after it, does not undo what the cancel answered")

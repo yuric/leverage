@@ -563,7 +563,7 @@ final class AppModel {
     }
 
     private func recoverHostedAccount(_ account: HostedAccountAccess, url: URL, after initialError: any Error) {
-        guard (try? account.sessions.load()) != nil, initialError as? HostedSessionError != .wrongOwner,
+        guard Self.mayHoldHostedSession(account), initialError as? HostedSessionError != .wrongOwner,
               initialError as? HostedSessionError != .localPasswordRequired else { return }
         hostedRecovery?.cancel()
         hostedRecovery = Task { [weak self] in
@@ -595,12 +595,19 @@ final class AppModel {
                     if let local = failure as? TransportError, local.code == .unauthenticated {
                         account.beginRevocation()
                     }
-                    let hasSession = (try? account.sessions.load()) != nil
-                    self.hasHostedSession = hasSession
-                    guard hasSession else { return }
+                    self.hasHostedSession = (try? account.sessions.load()) != nil
+                    guard Self.mayHoldHostedSession(account) else { return }
                 }
             }
         }
+    }
+
+    /// Whether the Keychain may hold a hosted session: it holds one, or it
+    /// cannot be read now. Only a read that succeeded and found none says
+    /// there is nothing to recover; a Keychain that cannot be read for a
+    /// moment is asked again while the workspace stays locked.
+    private static func mayHoldHostedSession(_ account: HostedAccountAccess) -> Bool {
+        do { return try account.sessions.load() != nil } catch { return true }
     }
 
     private func revokeLocal(_ bearer: String, at url: URL) async throws {
@@ -667,8 +674,13 @@ final class AppModel {
             throw HostedSessionError.rejected
         }
         // The session the deletion was asked in is over, by another way:
-        // its answer ends nothing of whatever is open now.
-        guard activeSessionGeneration == generation else { return }
+        // its answer ends nothing of whatever is open now. The deleted
+        // account's own access is revoked all the same
+        // (`HostedAccountAccess.deleteAccount`), and finished here.
+        guard activeSessionGeneration == generation else {
+            _ = try? await account.finishRevocation { try await self.revokeLocal($0, at: url) }
+            return
+        }
         hostedRecovery?.cancel()
         sessionEnded(generation: generation)
         signIn?.showAccountDeleted()

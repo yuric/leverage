@@ -43,6 +43,8 @@ final class HostedSessionInvariantsTests {
         let hold = Locked<DispatchSemaphore?>(nil)
         /// When set, who a hosted session is answered once this is signalled.
         let holdValidation = Locked<DispatchSemaphore?>(nil)
+        /// Whether a held account deletion is confirmed (204) and not refused.
+        let deletes = Locked(false)
 
         func answer(_ request: URLRequest) -> StubURLProtocol.Answer {
             let method = request.httpMethod ?? "GET"
@@ -62,7 +64,9 @@ final class HostedSessionInvariantsTests {
                 return .init(status: 201, json: #"{"grant":"\#(HostedSessionInvariantsTests.grant)"}"#)
             case ("DELETE", "/session"), ("POST", "/account_deletion"):
                 let refusal = StubURLProtocol.Answer(status: 401, json: #"{"error":"Sign in to Leverage again."}"#)
-                if let hold = hold.value, method == "POST" { return refusal.held(until: hold) }
+                if let hold = hold.value, method == "POST" {
+                    return (deletes.value ? StubURLProtocol.Answer(status: 204, json: "") : refusal).held(until: hold)
+                }
                 guard let bearer, users.value[bearer] != nil else { return refusal }
                 if method == "DELETE" { revoked.update { $0.append(bearer) } }
                 let done = StubURLProtocol.Answer(status: 204, json: "")
@@ -884,6 +888,47 @@ final class HostedSessionInvariantsTests {
         #expect(localStore.token.value == lease)
         #expect(try mac.openSession.load() == bearerB)
         #expect(mac.revocation(for: bearerB) == .absent)
+    }
+
+    // Finding 2 of the sixth review of #301: the opening the deletion was
+    // asked in closes for a reason of its own, a Keychain that cannot be
+    // read for a moment, and the account service then confirms the
+    // deletion. The deleted account's lease opens nothing again.
+    @Test("an account deletion confirmed after its opening closed still revokes that account's access: an offline restart opens nothing")
+    func deletionConfirmedAfterItsOpeningClosed() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        try storeLease(of: accountA, boundTo: bearerA)
+        try accountStore.save(bearerA)
+        service.users.value = [bearerA: accountA]
+        let mac = access(markers: markers.url)
+        let opened = try #require(try await mac.restore(at: url, revoking: { _ in }))
+        mac.opened(opened.lease, gate: SessionGate())
+        let hold = DispatchSemaphore(value: 0)
+        service.hold.value = hold
+        service.deletes.value = true
+        let deletion = Task { try await mac.deleteAccount(password: "made-up-password") }
+        try #require(await arrived("POST /account_deletion"))
+
+        // The app closes the session: nothing is revoked for that.
+        accountStore.failure.value = CocoaError(.fileReadUnknown)
+        mac.closed()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path).isEmpty)
+        hold.signal()
+        try await deletion.value
+        accountStore.failure.value = nil
+        service.hold.value = nil
+        #expect(accountStore.token.value == bearerA, "the Keychain could not be asked")
+
+        // A new process, offline.
+        service.unreachable.value = true
+        exchanges.value = []
+        var revoked: [String] = []
+        let next = access(markers: markers.url)
+        let restored = try? await next.restore(at: url, revoking: { revoked.append($0) })
+        #expect(restored == nil)
+        #expect(revoked == [opened.lease.localToken], "the deleted account's device session is signed out")
+        #expect(exchanges.value.isEmpty)
+        #expect(next.offlineReleaseDeadline() == nil)
     }
 
     // The own pass of the fifth round: every reply against "a reply of an

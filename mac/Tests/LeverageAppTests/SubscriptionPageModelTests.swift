@@ -1293,6 +1293,34 @@ struct SubscriptionPageModelTests {
         #expect(details.chip == .cancelledChip && !details.canCancel)
     }
 
+    // Finding 1 of the sixth review of #301: Confirm's answer was made up
+    // before a payment failed; a read showed the failure and the owner
+    // saved a note; then Confirm's answer arrives.
+    @Test("a cancel answered after a later read showed a failed payment replaces neither it nor the note saved on it",
+          arguments: [true, false])
+    func cancelAnsweredAfterADecline(rereadWorks: Bool) async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.cancelSubscriptionAnswer.value = { SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Self.renews)) }
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.gate.value = gate
+        rig.page.askToCancel()
+        let confirm = Task { await rig.page.confirmCancel() }
+        try #require(await ShellFixtures.eventually { rig.service.subscriptionCancels.value == 1 })
+
+        let due = SubscriptionPaymentDue(plan: .plus, amountCents: 2000, declinedOn: Fixture.day("2027-01-15"), payBy: Fixture.day("2027-01-29"))
+        rig.service.answer(.paymentDue(due))
+        #expect(await rig.subscription.refresh())
+        try rig.subscription.saveNote(for: due, previousCount: 0, text: "made-up note")
+        if !rereadWorks { rig.service.answer.value = .failure(SubscriptionServiceError.unreachable) }
+
+        release.finish()
+        await confirm.value
+        #expect(rig.subscription.state == .paymentDue(due))
+        #expect(rig.subscription.snapshot.localNotes.map(\.text) == ["made-up note"])
+        #expect(rig.store.stored.value.state == .paymentDue(due))
+        #expect(rig.store.stored.value.localNotes.count == 1)
+    }
+
     @Test("pressing Cancel subscription twice cancels once, and Keep subscription waits for it")
     func cancelTwice() async throws {
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))

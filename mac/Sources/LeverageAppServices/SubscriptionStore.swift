@@ -44,6 +44,18 @@ public enum SubscriptionStoreError: Error, Equatable, Sendable {
 /// `subscription-accounts-v2-original.json`, a name no build reads, and
 /// carries on as if there were none.
 ///
+/// No write drops a note. The owner's notes on a failed payment exist in
+/// this file alone, so `keep` carries them itself, whatever the caller
+/// passes: on the same failed payment they stay in the snapshot; when the
+/// snapshot kept is another payment or none, they move with their payment
+/// to the account's `earlier` list, and come back when that payment is
+/// kept again. An entry of the account that cannot be decoded (one field
+/// this build cannot read) is never replaced by less: the whole file is
+/// first copied, unchanged, to `subscription-accounts-v3-unreadable-entry.json`
+/// (or `-2` and on), the entry stays in `earlier` as it was written, and
+/// the notes that can be read from it on their own are given to the next
+/// failed payment kept for that account.
+///
 /// A failed payment is announced once (FR-018), so `keep` says what the
 /// history holds of it (`PaymentNews`): this file for the account, and the
 /// set-aside files, in which a released build kept the payment it
@@ -89,6 +101,9 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
     private struct Contents {
         var accounts: [String: Any] = [:]
         var undecided: [String: Any] = [:]
+        /// Per account, the failed payments held before the one kept now,
+        /// with their notes, and entries that could not be decoded.
+        var earlier: [String: Any] = [:]
         var unreadable = false
     }
 
@@ -108,7 +123,9 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
               object["version"] as? Int == Self.version,
               let accounts = object["accounts"] as? [String: Any]
         else { return Contents(unreadable: true) }
-        return Contents(accounts: accounts, undecided: object["undecided"] as? [String: Any] ?? [:])
+        return Contents(
+            accounts: accounts, undecided: object["undecided"] as? [String: Any] ?? [:],
+            earlier: object["earlier"] as? [String: Any] ?? [:])
     }
 
     /// Writes `contents` beside the file and moves it in, so a failed write
@@ -121,6 +138,7 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
             if contents.unreadable { try setAside(file, as: "subscription-accounts-unreadable") }
             var object: [String: Any] = ["version": Self.version, "accounts": contents.accounts]
             if !contents.undecided.isEmpty { object["undecided"] = contents.undecided }
+            if !contents.earlier.isEmpty { object["earlier"] = contents.earlier }
             try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
                 .write(to: file, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
@@ -222,16 +240,86 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
             setAsideEarlierFiles()
             let key = Self.key(account)
             var contents = try readContents()
-            let previous = Self.snapshot(contents.accounts[key])
-            let keeping = snapshot.withNotes(keptIn: previous)
-            let news = news(
-                of: snapshot, heldHere: snapshot.holdsPayment(of: previous), question: Self.payment(contents.undecided[key]))
+            let written = contents.accounts[key]
+            let previous = Self.snapshot(written)
+            // The account's earlier payments, and what of that list this
+            // build cannot decode, which is written back as it was.
+            var earlier: [SubscriptionEarlierPayment] = []
+            var opaque: [Any] = []
+            for entry in contents.earlier[key] as? [Any] ?? [] {
+                if let payment = Self.earlierPayment(entry) { earlier.append(payment) } else { opaque.append(entry) }
+            }
+            // An entry that cannot be decoded is not replaced by less.
+            if let written, previous == nil {
+                try preserveFile()
+                opaque.append([Self.unreadableEntryKey: written])
+            }
+            var incoming = snapshot
+            if incoming.paymentDue != nil {
+                // Notes read on their own from an entry that still cannot
+                // be decoded go to this failed payment, once.
+                for index in opaque.indices {
+                    guard var entry = opaque[index] as? [String: Any], let raw = entry[Self.unreadableEntryKey],
+                          entry[Self.carriedKey] as? Bool != true else { continue }
+                    let have = Set(incoming.localNotes.map(\.id))
+                    incoming.localNotes = Self.notes(in: raw).filter { !have.contains($0.id) } + incoming.localNotes
+                    entry[Self.carriedKey] = true
+                    opaque[index] = entry
+                }
+            }
+            let kept = SubscriptionKept.keeping(incoming, over: previous, earlier: &earlier)
+            let news = news(of: snapshot, heldHere: kept.news == .known, question: Self.payment(contents.undecided[key]))
             contents.undecided[key] = nil
             if news == .unknown, case .paymentDue(let due) = snapshot.state { contents.undecided[key] = Self.object(due) }
-            guard let object = Self.object(keeping) else { throw SubscriptionStoreError.writeFailed(path: file.path) }
+            guard let object = Self.object(kept.snapshot) else { throw SubscriptionStoreError.writeFailed(path: file.path) }
             contents.accounts[key] = object
+            let list = opaque + earlier.compactMap(Self.object)
+            contents.earlier[key] = list.isEmpty ? nil : list
             try write(contents)
-            return SubscriptionKept(snapshot: keeping, news: news)
+            return SubscriptionKept(snapshot: kept.snapshot, news: news)
+        }
+    }
+
+    static let unreadableEntryKey = "unreadable_entry"
+    static let carriedKey = "notes_carried"
+    static let unreadableEntryName = "subscription-accounts-v3-unreadable-entry.json"
+
+    /// Copies the file as it is, bytes unchanged, to the first free name of
+    /// `subscription-accounts-v3-unreadable-entry.json`, `-2` and on.
+    private func preserveFile() throws {
+        let stem = String(Self.unreadableEntryName.dropLast(".json".count))
+        var number = 1
+        while true {
+            let name = number == 1 ? "\(stem).json" : "\(stem)-\(number).json"
+            do {
+                try FileManager.default.copyItem(at: file, to: folder.appendingPathComponent(name))
+                return
+            } catch CocoaError.fileWriteFileExists {
+                number += 1
+            } catch {
+                throw SubscriptionStoreError.writeFailed(path: folder.appendingPathComponent(name).path)
+            }
+        }
+    }
+
+    private static func earlierPayment(_ entry: Any) -> SubscriptionEarlierPayment? {
+        guard JSONSerialization.isValidJSONObject(entry),
+              let data = try? JSONSerialization.data(withJSONObject: entry) else { return nil }
+        return try? JSONDecoder.subscription.decode(SubscriptionEarlierPayment.self, from: data)
+    }
+
+    private static func object(_ payment: SubscriptionEarlierPayment) -> Any? {
+        try? JSONSerialization.jsonObject(with: JSONEncoder.subscription.encode(payment))
+    }
+
+    /// The notes of an entry as written, each read on its own: one that
+    /// cannot be read is left out, and is still in the entry.
+    private static func notes(in entry: Any) -> [InboxNote] {
+        guard let written = (entry as? [String: Any])?["local_notes"] as? [Any] else { return [] }
+        return written.compactMap { note in
+            guard JSONSerialization.isValidJSONObject(note),
+                  let data = try? JSONSerialization.data(withJSONObject: note) else { return nil }
+            return try? JSONDecoder.subscription.decode(InboxNote.self, from: data)
         }
     }
 

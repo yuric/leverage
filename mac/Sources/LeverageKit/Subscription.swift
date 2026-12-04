@@ -574,6 +574,72 @@ public struct SubscriptionKept: Equatable, Sendable {
     public static func keeping(_ snapshot: SubscriptionSnapshot, over previous: SubscriptionSnapshot?) -> SubscriptionKept {
         SubscriptionKept(snapshot: snapshot.withNotes(keptIn: previous), news: snapshot.holdsPayment(of: previous) ? .known : .new)
     }
+
+    /// `snapshot` kept over `previous` for one account, with the failed
+    /// payments that account held before (`earlier`). No note is dropped:
+    /// the owner's notes exist on this Mac alone, so whatever replaces
+    /// what is kept, a read, a plan change's answer or a cancel's, every
+    /// note `previous` holds either stays in what is kept (the same
+    /// failed payment) or moves to `earlier` with its payment, and comes
+    /// back when that payment is kept again. A failed payment `earlier`
+    /// holds was known on this Mac: it is not new.
+    public static func keeping(
+        _ snapshot: SubscriptionSnapshot, over previous: SubscriptionSnapshot?, earlier: inout [SubscriptionEarlierPayment]
+    ) -> SubscriptionKept {
+        var kept = snapshot.withNotes(keptIn: previous)
+        var known = snapshot.holdsPayment(of: previous)
+        if case .paymentDue(let held)? = previous?.state, !known || snapshot.paymentDue == nil {
+            SubscriptionEarlierPayment.add(held, notes: previous?.localNotes ?? [], to: &earlier)
+        }
+        if let due = snapshot.paymentDue {
+            for payment in earlier where payment.payment.isSamePayment(as: due) {
+                known = true
+                let have = Set(kept.localNotes.map(\.id))
+                kept.localNotes = payment.notes.filter { !have.contains($0.id) } + kept.localNotes
+            }
+            earlier.removeAll { $0.payment.isSamePayment(as: due) && !$0.notes.isEmpty }
+        }
+        return SubscriptionKept(snapshot: kept, news: known ? .known : .new)
+    }
+}
+
+/// A failed payment an account held before the one kept now, with the
+/// notes the owner wrote on it.
+public struct SubscriptionEarlierPayment: Codable, Equatable, Sendable {
+    public var payment: SubscriptionPaymentDue
+    public var notes: [InboxNote]
+
+    public init(payment: SubscriptionPaymentDue, notes: [InboxNote]) {
+        self.payment = payment
+        self.notes = notes
+    }
+
+    /// How many payments with no note are remembered, the latest ones;
+    /// one with notes is never forgotten.
+    static let remembered = 6
+
+    static func add(_ payment: SubscriptionPaymentDue, notes: [InboxNote], to earlier: inout [SubscriptionEarlierPayment]) {
+        if let index = earlier.firstIndex(where: { $0.payment.isSamePayment(as: payment) }) {
+            let have = Set(earlier[index].notes.map(\.id))
+            earlier[index].notes += notes.filter { !have.contains($0.id) }
+        } else {
+            earlier.append(SubscriptionEarlierPayment(payment: payment, notes: notes))
+        }
+        var bare = earlier.filter(\.notes.isEmpty).count
+        earlier.removeAll { entry in
+            guard entry.notes.isEmpty, bare > remembered else { return false }
+            bare -= 1
+            return true
+        }
+    }
+}
+
+extension SubscriptionSnapshot {
+    /// The failed payment this snapshot holds, when it holds one.
+    public var paymentDue: SubscriptionPaymentDue? {
+        if case .paymentDue(let due) = state { return due }
+        return nil
+    }
 }
 
 extension SubscriptionSnapshot {
@@ -781,13 +847,14 @@ public final class InMemorySubscriptionStore: SubscriptionStoring, @unchecked Se
 
     private let lock = NSLock()
     private var stored: [UUID: SubscriptionSnapshot] = [:]
+    private var earlier: [UUID: [SubscriptionEarlierPayment]] = [:]
 
     public init() {}
 
     public func kept(account: UUID) -> SubscriptionSnapshot? { lock.withLock { stored[account] } }
     public func keep(_ snapshot: SubscriptionSnapshot, account: UUID) throws -> SubscriptionKept {
         lock.withLock {
-            let kept = SubscriptionKept.keeping(snapshot, over: stored[account])
+            let kept = SubscriptionKept.keeping(snapshot, over: stored[account], earlier: &earlier[account, default: []])
             stored[account] = kept.snapshot
             return kept
         }

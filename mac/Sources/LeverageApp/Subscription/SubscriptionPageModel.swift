@@ -574,10 +574,13 @@ final class SubscriptionPageModel {
         defer { isWorking = false }
         clearFailure()
         do {
-            let answer = try await perform(client ?? session())
+            let client = try client ?? session()
+            // Its place among the requests is where it was sent.
+            let asked = subscription.ticket()
+            let answer = try await perform(client)
             // A session that ended meanwhile keeps and shows nothing.
             guard subscription.isCurrent else { return }
-            await subscription.adopt(answer)
+            await subscription.adoptReply(answer, asked: asked)
             sheet = nil
         } catch SubscriptionServiceError.nothingToManage {
             sheet = nil

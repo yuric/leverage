@@ -442,6 +442,68 @@ struct SubscriptionStoreTests {
         #expect(SubscriptionStore(folder: folder.url).load(account: Self.owner) == Self.states[1])
     }
 
+    // MARK: no write drops a note
+
+    private static func noted(_ due: SubscriptionPaymentDue, _ text: String) -> SubscriptionSnapshot {
+        var snapshot = SubscriptionSnapshot(.paymentDue(due))
+        snapshot.localNotes = [InboxNote(id: UUID(), inboxItemID: UUID(), text: text, createdAt: day)]
+        return snapshot
+    }
+
+    // The sixth review of #301, as a class: the owner's notes exist in
+    // this file alone, and whatever is kept over them, a read, a plan
+    // change's answer or a cancel's, the store carries them itself.
+    @Test("a snapshot kept over a failed payment with notes drops none of them: they come back with that payment, which is not new again")
+    func noWriteDropsANote() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).news == .new)
+        let noted = Self.noted(Self.due, "made-up note")
+        try store.save(noted, account: Self.owner)
+        // An answer of before the failure, a plan change's or a cancel's.
+        #expect(try store.save(Self.states[1], account: Self.owner).localNotes.isEmpty)
+        // Another failed payment: the notes are not its.
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).snapshot.localNotes.isEmpty)
+        // And for another account they are never given.
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.other).snapshot.localNotes.isEmpty)
+
+        let again = try SubscriptionStore(folder: folder.url).keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner)
+        #expect(again.snapshot.localNotes == noted.localNotes)
+        #expect(again.news == .known, "it was held, and announced, before")
+        #expect(SubscriptionStore(folder: folder.url).load(account: Self.owner).localNotes == noted.localNotes)
+    }
+
+    // Finding 3 of the sixth review of #301: one field of the account's
+    // own entry cannot be read; its notes can.
+    @Test("an entry with one field this build cannot read is not replaced by less: the file is copied aside unchanged and its notes are kept",
+          arguments: [true, false])
+    func undecodableEntryKeepsItsNotes(nextIsThePayment: Bool) throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let entry = String(decoding: Self.releasedFile, as: UTF8.self)
+            .replacingOccurrences(of: #""declined_on":"2027-01-15T08:00:00Z""#, with: #""declined_on":"not a date""#)
+        let before = Self.file(entry)
+        try before.write(to: folder.path(SubscriptionStore.fileName))
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(store.kept(account: Self.owner) == nil, "unknown")
+
+        let next = nextIsThePayment ? SubscriptionSnapshot(.paymentDue(Self.due)) : Self.states[1]
+        let kept = try store.save(next, account: Self.owner)
+        #expect(kept.localNotes.map(\.text) == (nextIsThePayment ? ["made-up note"] : []))
+        #expect(try Data(contentsOf: folder.path(SubscriptionStore.unreadableEntryName)) == before, "every byte of it")
+        let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: folder.path(SubscriptionStore.fileName))) as? [String: Any])
+        let earlier = try #require((object["earlier"] as? [String: Any])?[Self.owner.uuidString.lowercased()] as? [[String: Any]])
+        let written = try #require(earlier.first?[SubscriptionStore.unreadableEntryKey] as? [String: Any])
+        #expect((written["local_notes"] as? [[String: Any]])?.first?["text"] as? String == "made-up note")
+
+        // The next failed payment kept has them, once, across restarts.
+        let later = try SubscriptionStore(folder: folder.url).save(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner)
+        #expect(later.localNotes.map(\.text) == ["made-up note"])
+        #expect(try SubscriptionStore(folder: folder.url).save(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner)
+            .localNotes.count == 1)
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: folder.url.path))
+        #expect(names == [SubscriptionStore.fileName, SubscriptionStore.unreadableEntryName], "copied aside once")
+    }
+
     @Test("a file of accounts that cannot be read is set aside, not written over")
     func unreadableFileSetAside() throws {
         let folder = try TemporaryFolder(prefix: "leverage-subscription")
