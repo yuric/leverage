@@ -106,42 +106,65 @@ struct HTTPTransportTests {
         #expect(requests.allSatisfy { $0.header("Idempotency-Key") == key.value })
     }
 
-    @Test("a command asks before each attempt whether it may still send; refused in the pause, it sends no more")
-    func mayStillSendBindsEachAttempt() async throws {
-        let host = "may-still-send-\(UUID()).test"
+    @Test("a transport bound to a session's gate sends no attempt once it is closed in the pause between attempts")
+    func gateClosedInThePause() async throws {
+        let host = "gate-pause-\(UUID()).test"
+        let gate = SessionGate()
         let transport = HTTPTransport(
             baseURL: URL(string: "http://\(host):3000")!, token: Self.token,
             session: StubURLProtocol.session(host: host, answers: [.failure(.networkConnectionLost)]),
-            retry: RetryPolicy(attempts: 3, pause: .seconds(2)))
-        let allowed = Locked(true)
-        let asked = Locked(0)
-        let sending = Task {
-            try await HTTPTransport.$mayStillSend.withValue({
-                asked.update { $0 += 1 }
-                return allowed.value
-            }) {
+            retry: RetryPolicy(attempts: 3, pause: .seconds(2))).sending(while: gate)
+        let sending = Task { _ = try await transport.command(.signOutOwner, JSONValue.self, key: IdempotencyKey()) }
+        // The first attempt failed and the transport waits to send again:
+        // the session ends now.
+        #expect(await eventually { StubURLProtocol.requests(host: host).count == 1 })
+        gate.close()
+        await #expect(throws: URLError.self, "the last attempt's failure") { try await sending.value }
+        #expect(StubURLProtocol.requests(host: host).count == 1)
+    }
+
+    // The ordering of finding 5 on #296: the session was current when it was
+    // last asked, and the sign-out lands before the request starts. The
+    // check and the start are one step under the gate's lock, so the latest
+    // moment a sign-out can land is before that step, and it is seen.
+    @Test("a sign-out that lands right before a request starts is seen by it: nothing is sent", arguments: [1, 2])
+    func gateClosedRightBeforeTheStart(attempt: Int) async throws {
+        let host = "gate-start-\(UUID()).test"
+        let gate = SessionGate()
+        let starts = Locked(0)
+        gate.beforeStart = {
+            if starts.update({ count -> Int in
+                count += 1
+                return count
+            }) == attempt { gate.close() }
+        }
+        let transport = HTTPTransport(
+            baseURL: URL(string: "http://\(host):3000")!, token: Self.token,
+            session: StubURLProtocol.session(
+                host: host, answers: [.failure(.networkConnectionLost), Self.completedHeartbeat]),
+            retry: RetryPolicy(attempts: 3, pause: .zero)).sending(while: gate)
+        if attempt == 1 {
+            await #expect(throws: HTTPTransport.SendNotAllowed()) {
+                _ = try await transport.command(.signOutOwner, JSONValue.self, key: IdempotencyKey())
+            }
+        } else {
+            await #expect(throws: URLError.self, "a later attempt answers as the one before") {
                 _ = try await transport.command(.signOutOwner, JSONValue.self, key: IdempotencyKey())
             }
         }
-        // The first attempt failed and the transport waits to send again:
-        // what it was bound to ends now.
-        #expect(await eventually { StubURLProtocol.requests(host: host).count == 1 })
-        allowed.value = false
-        await #expect(throws: URLError.self, "the last attempt's failure") { try await sending.value }
-        #expect(StubURLProtocol.requests(host: host).count == 1)
-        #expect(asked.value == 2)
-
-        // Refused before the first attempt, nothing is sent.
-        let none = "may-not-send-\(UUID()).test"
-        let refused = HTTPTransport(
-            baseURL: URL(string: "http://\(none):3000")!, token: Self.token,
-            session: StubURLProtocol.session(host: none, answers: [Self.completedHeartbeat]))
+        #expect(StubURLProtocol.requests(host: host).count == attempt - 1)
+        // A read of the closed session is refused too, and a client of its own
+        // (as the device sign-out uses) still sends.
         await #expect(throws: HTTPTransport.SendNotAllowed()) {
-            try await HTTPTransport.$mayStillSend.withValue({ false }) {
-                _ = try await refused.command(.signOutOwner, JSONValue.self, key: IdempotencyKey())
-            }
+            let _: SetupState = try await transport.read(.getSetupState, signedIn: false)
         }
-        #expect(StubURLProtocol.requests(host: none).isEmpty)
+        #expect(StubURLProtocol.requests(host: host).count == attempt - 1)
+        let ownHost = "gate-own-\(UUID()).test"
+        let own = HTTPTransport(
+            baseURL: URL(string: "http://\(ownHost):3000")!, token: Self.token,
+            session: StubURLProtocol.session(host: ownHost, answers: [Self.completedHeartbeat]))
+        _ = try await own.command(.signOutOwner, JSONValue.self, key: IdempotencyKey())
+        #expect(StubURLProtocol.requests(host: ownHost).count == 1)
     }
 
     private func eventually(_ condition: @escaping @Sendable () -> Bool) async -> Bool {

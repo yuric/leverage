@@ -163,14 +163,15 @@ final class SubscriptionSignedOutTests {
         #expect(runtime.fakeSubscriptionService.reads.value == 0)
     }
 
-    @Test("a sign-out this Mac can record neither in the support folder nor in the Keychain is reported, and Sign in shows")
+    @Test("a sign-out whose Keychain writes fail is still recorded, and Sign in shows")
     func unrecordedSignOut() async throws {
         let (app, _) = try await signedIn()
         localStore.failure.value = CocoaError(.fileWriteUnknown)
         defer { localStore.failure.value = nil }
-        #expect(await app.signOut() == false)
+        await app.signOut()
         #expect(app.phase == .signIn)
         #expect(app.screens == nil)
+        #expect(app.signIn?.failure == nil, "the record of revocations holds it")
         #expect(accountStore.token.value == nil)
     }
 

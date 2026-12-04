@@ -16,6 +16,10 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
         transport = HTTPTransport(baseURL: baseURL, token: sessionToken, session: session)
     }
 
+    public func sending(while gate: SessionGate) -> any OwnerAPI {
+        OwnerClient(transport: transport.sending(while: gate))
+    }
+
     /// The same client signed in with `sessionToken`.
     public func signedIn(sessionToken: String?) -> OwnerClient {
         OwnerClient(transport: transport.withToken(sessionToken))

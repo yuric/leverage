@@ -15,7 +15,8 @@ struct HostedOfflineTests {
 
     private func writeLease(lastSeen: Date? = nil) throws {
         let lease = HostedWorkspaceLease(accountID: subject, localToken: token, validatedAt: start,
-            expiresAt: start.addingTimeInterval(604_800), lastSeen: lastSeen ?? start)
+            expiresAt: start.addingTimeInterval(604_800), lastSeen: lastSeen ?? start,
+            hostedSession: "made-up-account-session")
         try localStore.save(String(decoding: JSONEncoder().encode(lease), as: UTF8.self))
         try accountStore.save("made-up-account-session")
     }
@@ -93,7 +94,7 @@ struct HostedOfflineTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path).isEmpty)
     }
 
-    @Test("a revocation marker that cannot be looked for is never taken for none: the lease is not reopened offline")
+    @Test("a record of revocations that cannot be read is taken as a pending one: the lease is not reopened offline")
     func unreadableMarkerRefusesOffline() async throws {
         let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
         try writeLease()
@@ -101,16 +102,19 @@ struct HostedOfflineTests {
         let service = access("offline-\(UUID()).test", now: wall, elapsed: elapsed, markers: markers.url)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: markers.url.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path) }
-        await #expect(throws: HostedSessionError.onlineRequired) {
-            _ = try await service.restore(at: url, revoking: { _ in })
+        // The device API cannot be reached either: the lease is kept, not reopened.
+        await #expect(throws: (any Error).self) {
+            _ = try await service.restore(at: url, revoking: { _ in throw URLError(.cannotConnectToHost) })
         }
         #expect(service.offlineReleaseDeadline() == nil)
+        #expect(try localStore.load() != nil)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path)
-        let restored = try #require(try await service.restore(at: url, revoking: { _ in }))
-        #expect(restored.offline, "with no marker there, the lease reopens offline")
+        let next = access("offline-\(UUID()).test", now: wall, elapsed: elapsed, markers: markers.url)
+        let restored = try #require(try await next.restore(at: url, revoking: { _ in }))
+        #expect(restored.offline, "with the record readable and empty, the lease reopens offline")
     }
 
-    @Test("a sign-out neither a marker nor the Keychain could record is reported, and this process reopens nothing offline")
+    @Test("a sign-out the record could not write is reported, and this process reopens nothing offline")
     func unrecordedSignOutIsReported() async throws {
         let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
         try writeLease()
@@ -121,22 +125,17 @@ struct HostedOfflineTests {
 
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: markers.url.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path) }
-        localStore.failure.value = CocoaError(.fileWriteUnknown)
-        #expect(service.beginRevocation() == false)
-        localStore.failure.value = nil
+        #expect(service.beginRevocation() == false, "the Keychain's mark alone is no record")
         #expect(try FileManager.default.contentsOfDirectory(atPath: markers.url.path).isEmpty)
-        #expect(try localStore.load() != nil, "the Keychain still holds the unmarked lease")
         #expect(throws: HostedSessionError.onlineRequired) { _ = try service.checkpoint(restored.lease) }
         #expect(service.offlineReleaseDeadline() == nil)
         await #expect(throws: (any Error).self) {
             _ = try await service.restore(at: url, revoking: { _ in throw URLError(.notConnectedToInternet) })
         }
 
-        // Either record is enough.
-        #expect(service.beginRevocation(), "the Keychain's mark")
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: markers.url.path)
         localStore.failure.value = CocoaError(.fileWriteUnknown)
-        #expect(service.beginRevocation(), "the marker")
+        #expect(service.beginRevocation(), "the record's file, with the Keychain failing")
         localStore.failure.value = nil
     }
 

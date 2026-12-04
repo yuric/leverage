@@ -51,7 +51,11 @@ final class AppModel {
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let log = Log(component: "app")
     @ObservationIgnored private var apiURL: URL?
-    @ObservationIgnored private var rawOwner: (any OwnerAPI)?
+    /// The open session's bearer, for the device sign-out that ends it.
+    @ObservationIgnored private var sessionToken: String?
+    /// The open session's gate: closed when the session ends, so that none
+    /// of its requests starts after (`SessionGate`).
+    @ObservationIgnored private var sessionGate: SessionGate?
     @ObservationIgnored private var activeSessionGeneration: UUID?
     @ObservationIgnored private var helperStart: Task<Void, Never>?
     @ObservationIgnored private var releasePause: Task<Void, Never>?
@@ -154,7 +158,7 @@ final class AppModel {
         screens?.feed.stop()
         screens = nil
         signIn = nil
-        rawOwner = nil
+        closeSession()
         hostedLease = nil
         offlineDeadline = nil
         phase = .releaseBlocked(decision)
@@ -381,7 +385,11 @@ final class AppModel {
     private func enterReady(url: URL, token: String) {
         hostedRecovery?.cancel()
         hostedRecovery = nil
-        let raw = makeOwnerAPI(url, token)
+        // Every request of this session, its owner commands and their
+        // retries, is bound to its gate; the requests that end it are not.
+        closeSession()
+        let gate = SessionGate()
+        let raw = makeOwnerAPI(url, token).sending(while: gate)
         let generation = UUID()
         let guarded = SessionGuard(base: raw, onUnauthenticated: { [weak self] in
             guard let self, self.activeSessionGeneration == generation else { return }
@@ -399,7 +407,8 @@ final class AppModel {
         })
         let feed = EventFeed(owner: guarded)
         let health = HealthLineModel(owner: guarded, helper: runtime.helper, server: runtime.server)
-        rawOwner = raw
+        sessionToken = token
+        sessionGate = gate
         activeSessionGeneration = generation
         screens = ScreenContext(
             owner: guarded, feed: feed, health: health, runtime: runtime,
@@ -520,14 +529,14 @@ final class AppModel {
 
     private func endHostedSession(generation: UUID, error: any Error) {
         guard generation == activeSessionGeneration else { return }
-        let raw = rawOwner
+        let token = sessionToken
         sessionEnded(generation: generation)
         signIn?.reportFailure(error)
         if let account = runtime.hostedAccount, let url = apiURL {
             Task { try? await account.finishRevocation { try await self.revokeLocal($0, at: url) } }
             recoverHostedAccount(account, url: url, after: error)
-        } else {
-            Task { _ = try? await raw?.signOut(key: IdempotencyKey()) }
+        } else if let token, let url = apiURL {
+            Task { _ = try? await makeOwnerAPI(url, token).signOut(key: IdempotencyKey()) }
         }
     }
 
@@ -580,37 +589,36 @@ final class AppModel {
         }
     }
 
-    /// Sign out in the app menu (MA-6): ends the session on the server when
-    /// it can be reached, and here either way. Answers false when this Mac
-    /// could record the sign-out of its offline access neither in the
-    /// support folder nor in the Keychain: the app still shows Sign in, and
-    /// reopens no workspace offline until the next sign-in, but the next
-    /// launch may not know of it.
-    @discardableResult
-    func signOut() async -> Bool {
-        guard canSignOut else { return true }
-        var recorded = true
+    /// Sign out in the app menu and the account menu (MA-6): ends the
+    /// session on the server when it can be reached, and here either way.
+    /// With a hosted account, when this Mac could not record the sign-out
+    /// (`HostedAccountAccess.signOut`) and the device API did not
+    /// acknowledge it either, the Sign in screen says so: this process
+    /// reopens nothing until the next sign-in, but the next launch may not
+    /// know of the sign-out.
+    func signOut() async {
+        guard canSignOut else { return }
         if let account = runtime.hostedAccount, let url = apiURL {
             hostedRecovery?.cancel()
-            let token = try? account.sessions.load()
-            try? account.sessions.clear()
-            recorded = account.beginRevocation()
-            if !recorded {
-                log.warning("the sign-out could not be recorded on this Mac; nothing reopens offline until the next sign-in")
-            }
+            let token = (try? account.sessions.load()) ?? nil
+            let recorded = account.signOut()
             if let generation = activeSessionGeneration {
                 sessionEnded(generation: generation)
             } else {
                 beginHostedSignIn(account, url: url)
             }
+            let form = signIn
             async let local: Void? = try? account.finishRevocation { try await self.revokeLocal($0, at: url) }
             if let token { try? await account.client.revoke(token) }
-            _ = await local
-        } else if let raw = rawOwner, let generation = activeSessionGeneration {
+            let acknowledged = await local != nil
+            if !recorded && !acknowledged {
+                log.warning("the sign-out could not be recorded on this Mac, nor acknowledged by the device API")
+                if signIn === form { form?.showSignOutNotRecorded() }
+            }
+        } else if let token = sessionToken, let url = apiURL, let generation = activeSessionGeneration {
             sessionEnded(generation: generation)
-            _ = try? await raw.signOut(key: IdempotencyKey())
+            _ = try? await makeOwnerAPI(url, token).signOut(key: IdempotencyKey())
         }
-        return recorded
     }
 
     /// Whether Settings offers Delete account: signed in with a hosted account (FR-086).
@@ -652,7 +660,7 @@ final class AppModel {
         offlineDeadline = nil
         screens?.feed.stop()
         screens = nil
-        rawOwner = nil
+        closeSession()
         try? runtime.sessions.clear()
         stopHelper()
         if let hosted = runtime.hostedAccount {
@@ -660,6 +668,13 @@ final class AppModel {
         } else {
             beginSignIn(mode: .signIn, api: makeOwnerAPI(url, nil), url: url)
         }
+    }
+
+    /// Closes the open session's gate: from here no request of it starts.
+    private func closeSession() {
+        sessionGate?.close()
+        sessionGate = nil
+        sessionToken = nil
     }
 
     /// A replacement session waits for this stop, as does a concurrent quit.
