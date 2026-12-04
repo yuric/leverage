@@ -141,9 +141,11 @@ fixed, so the roles stack can name them before they exist.
     the service stack, initialize the web app places' count: until it is
     initialized every new web app's grant is answered `503 unavailable`
     with `Retry-After: 60`, and the Mac helper gives up after a few
-    seconds ([Web app places](#web-app-places)). Invoke the figures
-    function and check both that the invocation reported no error and
-    that the count is initialized:
+    seconds ([Web app places](#web-app-places)). An update of the stack
+    with a new `ArtifactKey` closes admission the same way until the
+    count is recounted under that release. Invoke the figures function
+    and check that the invocation reported no error, that the count is
+    initialized and that it was recounted under the package's key:
 
     ```bash
     aws lambda invoke --function-name leverage-hosting-figures \
@@ -151,12 +153,18 @@ fixed, so the roles stack can name them before they exist.
     aws dynamodb get-item --table-name leverage-hosting-records \
       --key '{"pk":{"S":"WEB_APP_PLACES"},"sk":{"S":"WEB_APP_PLACES"}}' \
       --consistent-read --query Item.initialized.BOOL  # must print true
+    aws dynamodb get-item --table-name leverage-hosting-records \
+      --key '{"pk":{"S":"WEB_APP_PLACES"},"sk":{"S":"WEB_APP_PLACES"}}' \
+      --consistent-read --query Item.build.S   # must print the ArtifactKey
     ```
 
-    A figures invocation fails while the count is not initialized
-    (`out.json` names the error, and the function's log has
-    `web_places_reconcile_failed`); invoke it again until both checks
-    pass. Then wire the account service to
+    A figures invocation fails while the count is not initialized, and
+    while a mark could not be mended because it kept meeting another
+    write (`out.json` names the error, and the function's log has
+    `web_places_reconcile_failed`); one that finds another invocation
+    initializing the count fails as busy. Invoke it again until all
+    three checks pass; an initialization that stopped without giving its
+    hold up (a timeout) holds the count for 11 minutes. Then wire the account service to
     the admin API by steps 2 and 3 of
     [Hosted apps in infra/accounts/README.md](../accounts/README.md#hosted-apps),
     not by hand. Its IAM administrator updates the IAM bootstrap stack
@@ -653,7 +661,8 @@ metric filters into the `Leverage/Hosting` namespace and alarms on them:
 | `leverage-hosting-deploy-binding-mismatches` | `"event": "deploy_binding_mismatch"`: a deploy that did not match its grant, failed as `internal` | `/aws/lambda/leverage-hosting-deploy` |
 | `leverage-hosting-site-unpack-failures` | `"event": "site_unpack_failed"`, with the deploy and a `reason` of `throttled` or `no_answer`: a static deploy failed as `function_failed` because the site unpacker was throttled or its answer never came | `/aws/lambda/leverage-hosting-deploy` |
 | `leverage-hosting-web-app-places-full` | `"event": "web_app_places_full"`, with the `places`: a new web app was refused because every promised place is taken ([Web app places](#web-app-places)) | `/aws/lambda/leverage-hosting-control` |
-| `leverage-hosting-web-places-reconcile-failures` | `"event": "web_places_reconcile_failed"`: the initialization or the hourly mend of the web app places' count failed; while the count is not initialized the figures invocation fails too | `/aws/lambda/leverage-hosting-figures` |
+| `leverage-hosting-web-places-reconcile-failures` | `"event": "web_places_reconcile_failed"`: the initialization or the hourly mend of the web app places' count failed, or a mark could not be mended; the figures invocation fails too | `/aws/lambda/leverage-hosting-figures` |
+| `leverage-hosting-web-places-count-mismatch` | `"event": "web_places_count_mismatch"`: the hourly recount found the count apart from the marks it counts, and set it to the recount; a write moved one without the other | `/aws/lambda/leverage-hosting-figures` |
 | `leverage-hosting-deploy-wrong-image` | `"event": "deploy_wrong_image"`, with the deploy, the app and an `outcome` of `restored`, `withdrawn`, `changed` or `pending`: a switched deploy was found serving a version that runs another image or that Lambda no longer has, or a version that was to go back runs another image, and again on every try of a repair still pending ([hosting-api.md](../../docs/hosted-apps/hosting-api.md#the-deploy-object)) | `/aws/lambda/leverage-hosting-deploy`, `/aws/lambda/leverage-hosting-teardown` |
 
 The other lines the hosting service logs raise no alarm, each for a
@@ -744,19 +753,28 @@ repository or credentials failed, and nothing asked again): one hour
 after it was made, while it still has no grant, it holds none.
 
 Every write that moves the count requires the count item to be marked
-initialized, so admission fails closed until it is: a new web app's
+initialized, and a write that takes a new place also requires the item
+to name the release the control function runs (`build`, the stack's
+`ArtifactKey`, which the control and figures functions read as
+`SERVICE_BUILD`). So admission fails closed until the count is
+initialized, and again after every update of the stack until it is
+recounted under the new release: a release that ignored the count (a
+rollback) may have made web apps it never counted. A new web app's
 grant, or one that takes back a place, is answered `503 unavailable`
-with `Retry-After: 60` and nothing made. The figures initialize it. They
-make the item, not initialized, and mark each web app as holding a place
-or not, each in a transaction that also checks the item is still not
-initialized, so only they write marks meanwhile. Then they write the
+with `Retry-After: 60` and nothing made. The figures initialize it. One
+pass at a time holds the item (`initializer`, for 11 minutes, longer
+than the figures function's timeout), in the write that makes it not
+initialized; another pass meanwhile fails as busy. Under that hold they
+read every web app with a strongly consistent scan and mark each as
+holding a place or not, each in a transaction that also checks the hold
+is still theirs, so only they write marks meanwhile. Then they write the
 number of web apps marked as holding a place together with the
-initialized mark, only while the item is still not initialized. A
-removal that ends meanwhile keeps its mark, so it is counted, and the
-next mend gives its place back. A pass stopped by a transaction conflict
-or a failure leaves the item not initialized and makes the invocation
-fail; the next pass begins again and rewrites only the marks that are
-still wrong. Step 11 of [Provisioning order](#provisioning-order)
+initialized mark and the release, only while the hold is still theirs,
+and give the hold up. A removal that ends meanwhile keeps its mark, so
+it is counted, and the next mend gives its place back. A pass stopped by
+a transaction conflict or a failure gives its hold up, leaves the item
+not initialized and makes the invocation fail; the next pass begins
+again and rewrites only the marks that are still wrong. Step 11 of [Provisioning order](#provisioning-order)
 initializes the count before the service takes traffic, so a running
 service never answers this `503` in normal operation. A write of the
 count refused while the item was not initialized, or full, is read
@@ -783,8 +801,22 @@ A later grant for the task of an app that holds no place takes one under
 the places, as a new web app does; a grant or a live route a build
 without the count gave it is counted beyond them.
 
-A failed mend logs `web_places_reconcile_failed`, which
+An app whose mend keeps meeting another write is tried again a few
+times; one still left makes the invocation fail. A failed mend logs
+`web_places_reconcile_failed`, which
 `leverage-hosting-web-places-reconcile-failures` alarms on.
+
+After the mend the figures recount: they read the count, then every web
+app (strongly consistent), then the count again. Every move of the count
+also counts itself (`moves`), so when the count did not move meanwhile,
+the number of apps marked as holding a place is what it should be. A
+difference is logged as `web_places_count_mismatch`, which
+`leverage-hosting-web-places-count-mismatch` alarms on, and the count is
+set to the recount, only while it has still not moved.
+
+An abandoned reservation whose place was given back keeps that through
+its removal: it never had a grant nor went live, so it is not counted
+again while it is removed.
 
 The count is of web apps this service made, not a live reading of the
 quota: a quota lowered below what is promised, or concurrency reserved
