@@ -218,6 +218,10 @@ final class ScreenContext {
     let health: HealthLineModel
     let navigator: Navigator
     let runtime: any AppRuntime
+    /// The signed-in session's gate, which the clients below are bound to.
+    let gate: SessionGate?
+    let subscriptionService: any SubscriptionServiceClient
+    let hosting: (any HostingAPI)?
     let board: BoardModel
     let workspaceLabels: WorkspaceLabelsModel
     let savedViews: SavedViewsModel
@@ -254,13 +258,18 @@ final class ScreenContext {
         owner: any OwnerAPI, feed: EventFeed, health: HealthLineModel, navigator: Navigator = Navigator(),
         runtime: any AppRuntime, openURL: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) },
         subscriptionAccount: UUID? = nil, sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
-        onSubscriptionSignedOut: @escaping @MainActor () -> Void = {}
+        onSubscriptionSignedOut: @escaping @MainActor () -> Void = {}, gate: SessionGate? = nil
     ) {
         self.owner = owner
         self.feed = feed
         self.health = health
         self.navigator = navigator
         self.runtime = runtime
+        // The session's own billing and hosting calls start only while its
+        // gate is open, as its owner commands do (`SessionGate`).
+        self.gate = gate
+        self.subscriptionService = gate.map { runtime.subscriptionService.sending(while: $0) } ?? runtime.subscriptionService
+        self.hosting = gate.flatMap { gate in runtime.hosting.map { $0.sending(while: gate) } } ?? runtime.hosting
         self.board = BoardModel(api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
         self.workspaceLabels = WorkspaceLabelsModel(api: owner)
         self.savedViews = SavedViewsModel(api: owner)
@@ -271,10 +280,10 @@ final class ScreenContext {
             api: owner, store: runtime.setupProgress, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) })
         self.subscription = SubscriptionModel(
             store: runtime.subscriptionStore, plansStore: runtime.subscriptionPlansStore,
-            service: runtime.subscriptionService, notifier: runtime.notifier, account: subscriptionAccount,
+            service: subscriptionService, notifier: runtime.notifier, account: subscriptionAccount,
             sessionIsCurrent: sessionIsCurrent, onSignedOut: onSubscriptionSignedOut)
         self.subscriptionPage = SubscriptionPageModel(
-            subscription: subscription, service: runtime.subscriptionService, openURL: openURL)
+            subscription: subscription, service: subscriptionService, openURL: openURL)
     }
 
     /// A shown page and its menu share a model and its command state. A
@@ -309,7 +318,7 @@ final class ScreenContext {
     private func makeTaskPageModel(for id: UUID, editing: Bool = false) -> TaskPageModel {
         TaskPageModel(
             taskID: id, api: owner, noteRead: { [feed] in feed.noteRead(asOfSeq: $0) }, editOnOpen: editing,
-            hosting: runtime.hosting, copy: { Pasteboard.copy($0) }, openURL: { NSWorkspace.shared.open($0) })
+            hosting: hosting, copy: { Pasteboard.copy($0) }, openURL: { NSWorkspace.shared.open($0) })
     }
 
     func openTaskPage(_ page: TaskPageModel) {

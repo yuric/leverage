@@ -191,7 +191,7 @@ available.
 
 - [x] A client of the service at the account host with the native session
   bearer: the state read with the payment method summary of FR-016, kept
-  in `subscription-accounts.json`; Checkout, Cancel and the portal; each refusal
+  in `subscription-accounts-v3.json`; Checkout, Cancel and the portal; each refusal
   told apart (401, 409, the service's own 502 and 503, a proxy's 5xx).
   Stripe's page URLs go to the browser and into no log.
 - [x] The plans, the Subscribe sheet, Checkout in the default browser, the

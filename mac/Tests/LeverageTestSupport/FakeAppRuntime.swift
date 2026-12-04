@@ -131,14 +131,21 @@ public final class FakeHelper: HelperSupervising, @unchecked Sendable {
 /// `SessionStoring` in memory, for tests.
 public final class FakeSessionStore: SessionStoring, @unchecked Sendable {
     public let token = Locked<String?>(nil)
+    /// Runs before every call, with its name: `load`, `save` or `clear`.
+    public let onAccess = Locked<(@Sendable (String) -> Void)?>(nil)
     /// When set, every call throws it.
     public let failure = Locked<(any Error)?>(nil)
     /// How many of the next reads throw, as a Keychain that fails a moment does.
     public let failLoads = Locked(0)
+    /// When set, `save` alone throws it, as a Keychain whose writes fail.
+    public let saveFailure = Locked<(any Error)?>(nil)
+    /// When set, `clear` alone throws it, as a Keychain that keeps the item.
+    public let clearFailure = Locked<(any Error)?>(nil)
 
     public init() {}
 
     public func load() throws -> String? {
+        onAccess.value?("load")
         if let error = failure.value { throw error }
         let fails = failLoads.update { count -> Bool in
             guard count > 0 else { return false }
@@ -150,12 +157,14 @@ public final class FakeSessionStore: SessionStoring, @unchecked Sendable {
     }
 
     public func save(_ token: String) throws {
-        if let error = failure.value { throw error }
+        onAccess.value?("save")
+        if let error = failure.value ?? saveFailure.value { throw error }
         self.token.value = token
     }
 
     public func clear() throws {
-        if let error = failure.value { throw error }
+        onAccess.value?("clear")
+        if let error = failure.value ?? clearFailure.value { throw error }
         token.value = nil
     }
 }

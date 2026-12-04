@@ -95,9 +95,11 @@ public struct HostedSessionClient: Sendable {
 
     /// Deletes the signed-in hosted account (FR-086). The account service also
     /// requires the current password: the bearer alone cannot delete it.
-    public func deleteAccount(_ token: String, password: String) async throws {
+    /// `gate` is the gate of the session the deletion is asked in: the
+    /// request does not start once it is closed (`GatedSend.Refused`).
+    public func deleteAccount(_ token: String, password: String, while gate: SessionGate? = nil) async throws {
         let body = try JSONEncoder().encode(["account_deletion": ["password": password, "confirmation": "delete"]])
-        _ = try await request("POST", token: token, status: 204, url: deletionEndpoint, body: body)
+        _ = try await request("POST", token: token, status: 204, url: deletionEndpoint, body: body, while: gate)
     }
 
     private var deletionEndpoint: URL {
@@ -170,7 +172,7 @@ public struct HostedSessionClient: Sendable {
 
     private func request(
         _ method: String, token: String? = nil, status: Int, url: URL? = nil,
-        key: IdempotencyKey? = nil, renewing: String? = nil, body: Data? = nil
+        key: IdempotencyKey? = nil, renewing: String? = nil, body: Data? = nil, while gate: SessionGate? = nil
     ) async throws -> Data {
         var request = URLRequest(url: url ?? accountEndpoint, timeoutInterval: HTTPTransport.requestTimeout)
         request.httpMethod = method
@@ -184,7 +186,9 @@ public struct HostedSessionClient: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
         }
-        let (data, response) = try await session.data(for: request, delegate: NoAccountRedirects.shared)
+        let (data, response) = gate == nil
+            ? try await session.data(for: request, delegate: NoAccountRedirects.shared)
+            : try await GatedSend.data(for: request, on: session, delegate: NoAccountRedirects.shared, while: gate)
         guard let http = response as? HTTPURLResponse else { throw HostedSessionError.invalidResponse }
         if key != nil, let error = try? LeverageJSON.decoder().decode(TransportError.self, from: data),
            error.status == http.statusCode {

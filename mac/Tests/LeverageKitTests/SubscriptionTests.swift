@@ -204,4 +204,63 @@ struct SubscriptionTests {
         }
         #expect(read.periodEndsOn == nil)
     }
+
+    // Finding 5 of the third review of #301.
+    @Test("one failed payment stays the same payment when its currency is named later or its first failure is moved earlier; another plan, amount or invoice does not")
+    func samePayment() {
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let window: TimeInterval = 14 * 86_400
+        let kept = SubscriptionPaymentDue(plan: .plus, amountCents: 2000, declinedOn: day, payBy: day.addingTimeInterval(window))
+        // v0.1.0-beta.6 kept no currency; the service names US dollars now.
+        let named = SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, currency: "usd", declinedOn: day, payBy: day.addingTimeInterval(window),
+            periodEndsOn: day.addingTimeInterval(30 * 86_400))
+        #expect(kept.isSamePayment(as: named) && named.isSamePayment(as: kept))
+        // An earlier attempt delivered late: first failure and deadline both move.
+        let earlier = day.addingTimeInterval(-3 * 86_400)
+        let revised = SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, currency: "usd", declinedOn: earlier, payBy: earlier.addingTimeInterval(window))
+        #expect(kept.isSamePayment(as: revised) && revised.isSamePayment(as: kept))
+
+        // Declined at the same moment: $20 of Plus and $100 of Pro.
+        let pro = SubscriptionPaymentDue(plan: .pro, amountCents: 10_000, declinedOn: day, payBy: day.addingTimeInterval(window))
+        #expect(!kept.isSamePayment(as: pro))
+        let euros = SubscriptionPaymentDue(
+            plan: .plus, amountCents: 2000, currency: "eur", declinedOn: day, payBy: day.addingTimeInterval(window))
+        #expect(!kept.isSamePayment(as: euros))
+        // The next invoice, declined once this one's time to pay is over.
+        let next = day.addingTimeInterval(window)
+        let following = SubscriptionPaymentDue(plan: .plus, amountCents: 2000, declinedOn: next, payBy: next.addingTimeInterval(window))
+        #expect(!kept.isSamePayment(as: following) && !following.isSamePayment(as: kept))
+    }
+
+    // Finding 5 of the seventh review of #301.
+    @Test("two payments that both name their invoice are compared by the invoice alone; one that names none keeps the earlier comparison")
+    func samePaymentByInvoice() throws {
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let window: TimeInterval = 14 * 86_400
+        func due(_ invoice: String?, declined: Date = day, amount: Int = 2000) -> SubscriptionPaymentDue {
+            SubscriptionPaymentDue(
+                plan: .plus, amountCents: amount, currency: "usd", declinedOn: declined, payBy: declined.addingTimeInterval(window),
+                invoiceID: invoice)
+        }
+        // Two invoices of the same plan and amount, declined a day apart.
+        let first = due("in_made_up_1")
+        let second = due("in_made_up_2", declined: day.addingTimeInterval(86_400))
+        #expect(!first.isSamePayment(as: second) && !second.isSamePayment(as: first))
+        #expect(!first.isSamePayment(as: due("in_made_up_2")))
+        // One invoice whose first failure moved by more than its time to pay.
+        let moved = due("in_made_up_1", declined: day.addingTimeInterval(-20 * 86_400))
+        #expect(first.isSamePayment(as: moved) && moved.isSamePayment(as: first))
+        // Kept before the service named the invoice: the earlier comparison.
+        #expect(due(nil).isSamePayment(as: first) && first.isSamePayment(as: due(nil)))
+        #expect(!due(nil).isSamePayment(as: moved))
+
+        let answer = Data(#"{"status":"payment_due","payment_due":{"plan":"plus","amount_cents":2000,"currency":"usd","declined_on":"2026-12-15T08:00:00Z","pay_by":"2026-12-29T08:00:00Z","invoice_id":"in_made_up_1"}}"#.utf8)
+        let read = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: answer)
+        #expect(read.paymentDue?.invoiceID == "in_made_up_1")
+        let written = try JSONEncoder.subscription.encode(read)
+        #expect(try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: written) == read)
+        #expect(!String(decoding: try JSONEncoder.subscription.encode(SubscriptionSnapshot(.paymentDue(due(nil)))), as: UTF8.self).contains("invoice_id"))
+    }
 }
