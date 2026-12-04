@@ -368,6 +368,11 @@ module Fakes
       @tables ||= Set.new
     end
 
+    # [statement, seconds] of each statement sent with a timeout.
+    def timeouts
+      @timeouts ||= []
+    end
+
     def initialize(journal)
       @journal = journal
       @statements = []
@@ -425,7 +430,9 @@ module Fakes
     # NOREPLICATION in ALTER ROLE. A fenced statement (AppDatabase.fenced)
     # runs only while the login's fence is at most its token, which it
     # then raises to; its statements run all or none, as one transaction.
-    def execute(sql)
+    # A statement given a timeout is recorded with it (timeouts).
+    def execute(sql, timeout: nil)
+      timeouts << [sql, timeout] if timeout
       @sent << sql
       fenced = FENCED.match(sql)
       return statement(sql) unless fenced

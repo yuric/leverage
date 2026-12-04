@@ -236,13 +236,16 @@ module Hosting
     # A live deploy that replaced a version which cannot be put back
     # (one that records the version but not its deploy, or whose replaced
     # version a later deploy's cleanup deleted, previous_retired) keeps
-    # answering: nothing goes, and the answer is done.
+    # answering: nothing goes, and the answer is done. Only for a Waive
+    # not yet begun: one whose removal is recorded is answered as
+    # recorded, though a Waive of the deploy it replaced has retired
+    # that deploy since.
     def remove_deploy(app, grant)
       # An app already being removed, by this removal's own last write
       # (finish_deploy_removal!) or another's: the answer is the app's.
       return { scope: "app" } if %w[removing removed].include?(app["state"]) || whole_app?(app, grant["grant_id"])
       deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
-      if deploy && deploy["deploy_id"] == app["live_deploy_id"]
+      if deploy && deploy["deploy_id"] == app["live_deploy_id"] && grant["removal"].nil?
         replaced = deploy.values_at("previous_version", "previous_digest", "previous_site_prefix").any?
         if replaced && (deploy["previous_deploy_id"].nil? || deploy["previous_retired"])
           @deps.log.call({ "event" => "deploy_restore_unknown", "deploy_id" => deploy["deploy_id"] })
@@ -391,6 +394,12 @@ module Hosting
     # without the mark this run looks for (landed!). A second delivery of
     # the same removal, or a run whose lease ran out, finds the lease
     # another's and stays unfinished, for the next run.
+    #
+    # A database or login kept for a newer grant (settle_database!) is
+    # kept only while that grant is still the app's newest and not
+    # revoked, which the last write checks in its own transaction. Refused
+    # for that, the Waive settles the database again under the same
+    # lease, a few times, and then leaves its removal running.
     def finish_deploy_removal!(grant)
       grant_id = grant["grant_id"]
       app = @store.app(grant["app_id"])
@@ -398,12 +407,24 @@ module Hosting
       wait_for_making(app["app_id"])
       DatabaseLease.hold(@deps, app["app_id"], "waive #{grant_id}") do |lease|
         landed!(lease)
-        settle_database!(lease, grant_id)
-        finish(grant_id, app["app_id"], holder: lease.holder, token: lease.token)
+        taken = KEPT_FOR_CHANGED
+        SETTLE_TRIES.times do
+          kept_for = settle_database!(lease, grant_id)
+          taken = finish(grant_id, app["app_id"], holder: lease.holder, token: lease.token, kept_for: kept_for)
+          break unless taken == KEPT_FOR_CHANGED
+        end
+        raise RemovalUnfinished, "the grant the database of #{app["app_id"]} was kept for kept changing" if taken == KEPT_FOR_CHANGED
+        taken
       end
     rescue DatabaseLease::Held, DatabaseLease::Lost, AppDatabase::Fenced, ConditionFailed => e
       raise RemovalUnfinished, e.message
     end
+
+    SETTLE_TRIES = 3
+    # finish's answer when the grant a database was kept for is no longer
+    # the app's newest, or is revoked: nothing is written, and the
+    # database is settled again.
+    KEPT_FOR_CHANGED = :kept_for_changed
 
     # Writes the removal done, with the whole app's mark when it is this
     # grant's to take; whether the app was marked. Every such write holds
@@ -413,12 +434,19 @@ module Hosting
     # second to write is refused, reads the first done, and takes the
     # app. A refused write is no finding about the app: it is read and
     # decided again, a few times, and then left for the next run.
-    def finish(grant_id, app_id, **lease)
+    #
+    # kept_for: the newer grant a database or login this Waive kept was
+    # kept for. The write then holds only while that grant is still the
+    # app's newest and not revoked; KEPT_FOR_CHANGED, with nothing
+    # written, once it is not.
+    def finish(grant_id, app_id, kept_for: nil, **lease)
       FINISH_TRIES.times do
         app = @store.app(app_id)
+        return KEPT_FOR_CHANGED if kept_for && (app["latest_grant_id"] != kept_for || !newer_grant_wants_database?(app, grant_id))
         take = app["state"] == "reserved" && whole_app?(app, grant_id)
         begin
-          @store.finish_deploy_removal(grant_id, app_id, **lease, as_read: app, take: take, now: Time3339.format(@deps.now))
+          @store.finish_deploy_removal(grant_id, app_id, **lease, as_read: app, take: take, kept_for: kept_for,
+                                                                  now: Time3339.format(@deps.now))
           return take
         rescue ConditionFailed
           # The app is not as read: another removal's last write, a
@@ -451,6 +479,10 @@ module Hosting
     # drops nothing. On an app that has been live nothing of the app is
     # dropped here: what a failed deploy made there and nobody uses stays
     # until the app is removed.
+    #
+    # Returns the newer grant the database and login were kept for
+    # (in_use), which the last write checks is still the newest and not
+    # revoked (finish); nil when nothing was kept for a grant.
     def settle_database!(lease, grant_id)
       app = lease.app
       app_id = app["app_id"]
@@ -470,7 +502,7 @@ module Hosting
                  end
         if reason
           @deps.log.call({ "event" => "waived_database_kept", "grant_id" => grant_id, "app_id" => app_id, "reason" => reason })
-          return
+          return reason == "in_use" ? app["latest_grant_id"] : nil
         end
         break marked = true if lease.mark_dropping(grant_id, app["latest_grant_id"])
       end
@@ -486,6 +518,7 @@ module Hosting
       database.drop_login!(app_id, lease: lease)
       lease.clear_maker(:login, app[made[:login]])
       @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app_id, "resource" => "login" })
+      nil
     end
 
     MARK_TRIES = 3

@@ -736,7 +736,8 @@ Request:
   version before it cannot be
   put back (a later cleanup deleted it, or the deploy's record does not
   name it), nothing goes and the answer is `200 done` with the app
-  `live`. A Waive first revokes the grant and fails a deploy that has not
+  `live`; a Waive whose removal has already begun is answered with its
+  removal as recorded instead. A Waive first revokes the grant and fails a deploy that has not
   ended, so a deploy still queued or running never switches or gets a
   receipt afterwards; the record of a site unpack is written only while the
   deploy has not ended and its grant is not revoked, so no unpack begins
@@ -839,7 +840,9 @@ making or drop left.
   guard, which lists them on the cluster, takes the lease of up to five
   apps a pass without waiting and logs `database_leftovers_dropped`.
   The guard ends long statements first and begins no drop later than
-  10 seconds into its run, asking the time before each one. The fence
+  10 seconds into its run, asking the time before each one, after it
+  renewed the lease, and gives each drop only what is left until 40
+  seconds into its run. The fence
   table is shared: a holder whose making of it fails goes on when the
   table is there.
 - A holder writes, under the lease and before it sends `CREATE
@@ -879,7 +882,11 @@ making or drop left.
   keeps everything when a deploy switched first (reason
   `has_been_live`), drops when only a newer grant without a database
   arrived, and otherwise stays `running` for its next run, never `done`
-  with a database kept for nobody. The mark goes with the
+  with a database kept for nobody. A database or login kept for a newer
+  grant is kept only while that grant is still the app's newest and not
+  revoked: the removal's last write checks both, and when it is refused
+  for that the Waive settles the database again, up to three times, and
+  otherwise stays `running`. The mark goes with the
   removal's last write, or at the next deploy's `database` step.
 - The last Waive takes the whole app when the app is its alone (Remove
   app, above): no other grant is the app's newest or made or owns

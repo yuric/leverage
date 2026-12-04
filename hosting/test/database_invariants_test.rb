@@ -811,6 +811,121 @@ class DatabaseInvariantsTest < Minitest::Test
     assert_empty @w.database.rows[login(app_id)], "the later deploy's database holds nothing of A's"
   end
 
+  # The Waive of grant A's deploy runs to its last write with each
+  # pause given, and the block is called when that write is about to
+  # be sent: after the Waive decided whether to keep the database.
+  def removal_paused_at_its_last_write(grant_id)
+    kv = @w.kv
+    write_all = kv.method(:write_all)
+    deps = @w.deps
+    fiber = Fiber.new do
+      Hosting::TeardownWorker.run(deps, { "remove_deploy" => grant_id })
+      :finished
+    rescue Hosting::RemovalUnfinished
+      :unfinished
+    end
+    paused = false
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      if !paused && Fiber.current == fiber && writes.any? { |write| write.dig(:set, "removal") == "done" }
+        paused = true
+        Fiber.yield(:paused)
+      end
+      write_all.call(writes, **options)
+    end
+    assert_equal :paused, fiber.resume
+    yield
+    fiber.resume
+  ensure
+    kv.define_singleton_method(:write_all, write_all)
+  end
+
+  # Eighth review, finding 1. An app that has never been live: grant A's
+  # deploy made the database, its migration stored a row, and it failed.
+  # Grant B asks for a database and has deployed nothing, so A's Waive
+  # keeps the database for B. Between that choice and the Waive's last
+  # write, grant C, which asks for none, is issued: the database would
+  # be kept for nobody. The last write holds only while B is still the
+  # newest grant and not revoked; refused, the Waive settles the
+  # database again and drops it, and a later deploy with a database
+  # gets an empty one.
+  def test_a_database_kept_for_a_grant_a_newer_one_superseded_is_dropped
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    failing_versions(app_id, ["1"])
+    assert_equal "health_check_failed", run_deploy(a["deploy_id"]).dig("failure", "code")
+    @w.database.rows[login(app_id)] << "what A's migration stored"
+    @w.time += 1100
+    _, b_grant = @w.grant(digest: World::OTHER_DIGEST)
+    assert_equal "deploy", waive(a_grant["grant_id"]).last.dig("removal", "scope")
+    @w.functions.async.clear
+    failing_versions(app_id, [])
+
+    outcome = removal_paused_at_its_last_write(a_grant["grant_id"]) do
+      assert(@w.lines.any? { |line| line["event"] == "waived_database_kept" && line["reason"] == "in_use" })
+      assert_equal 201, @w.grant(digest: World::THIRD_DIGEST, manifest: NO_DATABASE).first
+    end
+    assert_equal :finished, outcome
+    assert_equal "done", @w.store.grant(a_grant["grant_id"])["removal"]
+    refute_includes @w.database.databases.keys, login(app_id), "the waived database is not kept for nobody"
+    refute_equal b_grant["grant_id"], @w.store.app(app_id)["latest_grant_id"]
+
+    @w.time += 1100
+    assert_equal "succeeded", @w.deploy!(digest: World::DIGEST)["state"]
+    assert live_version_connects?(app_id)
+    assert_empty @w.database.rows[login(app_id)], "the later deploy's database holds nothing of A's"
+  end
+
+  # The same when the grant the database was kept for is revoked instead
+  # (its own Waive has begun) before the last write: the database is
+  # dropped, not kept for a grant that will never deploy.
+  def test_a_database_kept_for_a_grant_revoked_meanwhile_is_dropped
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    failing_versions(app_id, ["1"])
+    assert_equal "health_check_failed", run_deploy(a["deploy_id"]).dig("failure", "code")
+    @w.time += 1100
+    _, b_grant = @w.grant(digest: World::OTHER_DIGEST)
+    waive(a_grant["grant_id"])
+    @w.functions.async.clear
+
+    outcome = removal_paused_at_its_last_write(a_grant["grant_id"]) { @w.store.revoke_grant(b_grant["grant_id"]) }
+    assert_equal :finished, outcome
+    assert_equal "done", @w.store.grant(a_grant["grant_id"])["removal"]
+    refute_includes @w.database.databases.keys, login(app_id)
+  end
+
+  # The same when a newer grant that asks for a database arrives before
+  # every last write: each is refused, the Waive settles again a few
+  # times, and then leaves its removal running, with the database kept
+  # and nothing recorded done; its next run decides again.
+  def test_a_last_write_refused_every_time_leaves_the_removal_running
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    failing_versions(app_id, ["1"])
+    assert_equal "health_check_failed", run_deploy(a["deploy_id"]).dig("failure", "code")
+    @w.time += 1100
+    @w.grant(digest: World::OTHER_DIGEST)
+    waive(a_grant["grant_id"])
+    @w.functions.async.clear
+    kv = @w.kv
+    world = @w
+    write_all = kv.method(:write_all)
+    digests = [World::THIRD_DIGEST, World::DIGEST, World::OTHER_DIGEST].cycle
+    granting = false
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      if !granting && writes.any? { |write| write.dig(:set, "removal") == "done" }
+        granting = true
+        world.grant(digest: digests.next)
+        granting = false
+      end
+      write_all.call(writes, **options)
+    end
+    assert_raises(Hosting::RemovalUnfinished) { Hosting::TeardownWorker.run(@w.deps, { "remove_deploy" => a_grant["grant_id"] }) }
+    kv.define_singleton_method(:write_all, write_all)
+    assert_equal "running", @w.store.grant(a_grant["grant_id"])["removal"]
+    assert_includes @w.database.databases.keys, login(app_id), "kept for the newest grant, which asks for it"
+  end
+
   # The same when a grant arrives before every try: the removal is left
   # running, with nothing dropped and nothing recorded kept, and its
   # next run decides again.
@@ -924,9 +1039,9 @@ class DatabaseInvariantsTest < Minitest::Test
     database = @w.database
     world = @w
     execute = database.method(:execute)
-    database.define_singleton_method(:execute) do |sql|
+    database.define_singleton_method(:execute) do |sql, **options|
       world.time += 30 if sql.include?("DROP DATABASE IF EXISTS making_")
-      execute.call(sql)
+      execute.call(sql, **options)
     end
     started = @w.time
     Hosting::Jobs.new(@w.deps).database_guard
@@ -937,6 +1052,45 @@ class DatabaseInvariantsTest < Minitest::Test
     @w.time += 60
     Hosting::Jobs.new(@w.deps).database_guard
     assert_empty database.databases.keys.grep(/\Amaking_/)
+  end
+
+  # Eighth review, finding 4. The guard renews an app's lease before each
+  # drop of a leftover, and the renewal itself takes time. The time is
+  # asked after it: a drop is given only what is left until REAP_END,
+  # and none is begun once no clean-up may begin.
+  def test_the_guard_asks_the_time_after_renewing_the_lease_and_bounds_the_drop
+    id = "aaaaaaaaaaab"
+    @w.kv.put(:records, app_key(id).merge("app_id" => id, "state" => "reserved", "format" => Hosting::Store::FORMAT))
+    store = @w.store
+    world = @w
+    renew = store.method(:renew_database_lease)
+    slow = nil
+    renewals = 0
+    # The holder's first renewal is the lease's own check (DatabaseLease.hold);
+    # the second is the one before the drop.
+    store.define_singleton_method(:renew_database_lease) do |*args|
+      renewals += 1
+      world.time += slow if slow && renewals == 2
+      renew.call(*args)
+    end
+
+    @w.database.execute("CREATE DATABASE making_app_#{id}_998 ALLOW_CONNECTIONS false")
+    slow = 8
+    Hosting::Jobs.new(@w.deps).database_guard
+    assert_empty @w.database.databases.keys.grep(/\Amaking_/)
+    assert_equal [["DROP DATABASE IF EXISTS making_app_#{id}_998 WITH (FORCE)", Hosting::Jobs::REAP_END - 8]],
+                 @w.database.timeouts, "the drop is given what is left after the renewal"
+
+    @w.database.execute("CREATE DATABASE making_app_#{id}_999 ALLOW_CONNECTIONS false")
+    @w.database.timeouts.clear
+    renewals = 0
+    slow = Hosting::Jobs::REAP_BUDGET + 1
+    @w.time += 60
+    Hosting::Jobs.new(@w.deps).database_guard
+    assert_equal ["making_app_#{id}_999"], @w.database.databases.keys.grep(/\Amaking_/), "no drop begun past the budget"
+    assert_empty @w.database.timeouts
+  ensure
+    store.define_singleton_method(:renew_database_lease, renew)
   end
 
   # Finding 5. Two first deploys on a fresh cluster make the shared
@@ -1304,9 +1458,9 @@ class DatabaseInvariantsTest < Minitest::Test
     database = @w.database
     world = @w
     execute = database.method(:execute)
-    database.define_singleton_method(:execute) do |sql|
+    database.define_singleton_method(:execute) do |sql, **options|
       world.time += 30 if sql.include?("DROP DATABASE IF EXISTS making_")
-      execute.call(sql)
+      execute.call(sql, **options)
     end
     database.statements.clear
     started = @w.time

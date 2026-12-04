@@ -1022,6 +1022,27 @@ class LifecycleTest < Minitest::Test
     assert(@w.lines.any? { |line| line["event"] == "deploy_restore_unknown" && line["deploy_id"] == second["deploy_id"] })
   end
 
+  # A Waive of the live deploy B has begun (its removal running) when a
+  # Waive of A, the deploy B replaced, retires A. B's Waive asked again
+  # answers its own removal as recorded, running, never done because
+  # nothing could now be put back.
+  def test_a_waive_already_begun_answers_its_removal_as_recorded
+    first = @w.deploy!
+    app_id = first["app"]["app_id"]
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal [202, "running"], waive(second["grant_id"]).then { |status, body| [status, body["removal"]["state"]] }
+    @w.functions.async.clear
+    waive(first["grant_id"])
+    @w.run_teardown_worker
+    assert @w.store.deploy(second["deploy_id"])["previous_retired"], "A's Waive retired it"
+    assert_equal "running", @w.store.grant(second["grant_id"])["removal"]
+
+    status, body = waive(second["grant_id"])
+    assert_equal [202, "deploy", "running"], [status, body["removal"]["scope"], body["removal"]["state"]]
+    refute(@w.lines.any? { |line| line["event"] == "deploy_restore_unknown" && line["deploy_id"] == second["deploy_id"] })
+    assert_equal second["deploy_id"], @w.store.app(app_id)["live_deploy_id"]
+  end
+
   # A live deploy written before previous_deploy_id was recorded, with the
   # version it replaced: unknown, so the whole app does not go and nothing
   # is deleted.

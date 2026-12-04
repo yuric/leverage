@@ -60,9 +60,14 @@ module Hosting
       # whole answer, so the clock is read once more when the answer is
       # there: one that came after the wait is not taken, and the statement
       # fails as still resuming.
-      def execute(sql)
-        deadline = @clock.call + @resume_wait
-        client = @client
+      #
+      # timeout: for a caller with a deadline (the minute guard's drops),
+      # the whole seconds the statement may take at most: its first
+      # request is given one of them to connect and the rest to read, and
+      # the wait for a resume ends no later. At least two.
+      def execute(sql, timeout: nil)
+        deadline = @clock.call + (timeout ? [@resume_wait, timeout].min : @resume_wait)
+        client = timeout ? bounded_client(timeout.floor) : @client
         resuming = nil
         begin
           response = client.execute_statement(resource_arn: @cluster_arn, secret_arn: @secret_arn, database: "postgres", sql: sql)
@@ -82,6 +87,13 @@ module Hosting
         Array(response.records).map do |record|
           record.map { |field| field.to_h.values.first }
         end
+      end
+
+      private
+
+      def bounded_client(seconds)
+        raise ArgumentError, "a statement needs a second to connect and one to read" if seconds <= CONNECT_SECONDS
+        @client_for_timeout.call(CONNECT_SECONDS, seconds - CONNECT_SECONDS)
       end
     end
 

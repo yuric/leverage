@@ -121,7 +121,15 @@ fixed, so the roles stack can name them before they exist.
 9. Deploy `leverage-hosting-receipt-key-1` with `KeyNumber=1`,
    `KeyStatus=current`, and `leverage-hosting-receipt-key-2` with
    `KeyNumber=2`, `KeyStatus=next`. Then have the IAM administrator update
-   the roles stack with both `KeyArn` outputs in `ReceiptKeyArns`.
+   the roles stack with both `KeyArn` outputs in `ReceiptKeyArns`. Once a
+   key is made, its policy can be changed only with the break-glass role:
+   the permission guard's `KeepReceiptKeys` statement denies
+   `kms:PutKeyPolicy` on every key tagged `leverage:key-id`
+   `hosting-p256-*` to every other role, the infrastructure role
+   included, so an update of a receipt key stack that changes its key
+   policy fails under the infrastructure role. That is also why the
+   template sets `BypassPolicyLockoutSafetyCheck`
+   ([Design choices](#design-choices-the-adr-leaves-open)).
 10. Build the hosting service's zip package (`handlers.rb` at its root,
     module `Hosting::Handlers`) for arm64, upload it to an artifact bucket
     in the apps account under a key of its own, and read the router key's

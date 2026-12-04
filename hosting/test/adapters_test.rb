@@ -556,6 +556,26 @@ class AdaptersTest < Minitest::Test
     assert_equal [[58.0, 1, 1], 58.0], [client.sent.last, now.call], "two seconds left are one"
   end
 
+  # A statement given a timeout (the minute guard's drops) has its first
+  # request bounded too, a second to connect and the rest to read, and
+  # waits for a resume no longer than the timeout.
+  def test_a_statement_given_a_timeout_ends_within_it
+    data, client, now = timed_data_api([[30, :ok]])
+    assert_raises(Seahorse::Client::NetworkingError) { data.execute("DROP DATABASE x", timeout: 12.7) }
+    assert_equal [[[0.0, 1, 11]], 11.0], [client.sent, now.call]
+
+    data, client, now = timed_data_api([[3, :ok]])
+    assert_equal [[1]], data.execute("DROP DATABASE x", timeout: 12)
+    assert_equal [[[0.0, 1, 11]], 3.0], [client.sent, now.call]
+
+    data, client, now = timed_data_api([[0, :resuming]])
+    assert_raises(Aws::RDSDataService::Errors::DatabaseResumingException) { data.execute("DROP DATABASE x", timeout: 12) }
+    assert_equal [[0.0, 1, 11], [5.0, 1, 6], [10.0, 1, 1]], client.sent, "each request fits what is left of the 12 seconds"
+    assert_equal 10.0, now.call
+
+    assert_raises(ArgumentError) { data.execute("DROP DATABASE x", timeout: 1.5) }
+  end
+
   # A networking error of the first request, which has the default
   # client's own timeouts, is the caller's as before.
   def test_a_networking_error_of_the_first_request_is_raised_as_it_is

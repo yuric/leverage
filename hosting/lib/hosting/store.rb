@@ -901,8 +901,12 @@ module Hosting
     # otherwise as read too (removal_mark),
     # which is the recorded obligation to remove the whole app; the
     # caller then carries it out, and so does a redelivery or the hourly
-    # sweep. ConditionFailed, with nothing written, otherwise.
-    def finish_deploy_removal(grant_id, app_id, as_read:, holder: nil, token: nil, take: false, now: nil)
+    # sweep. kept_for: the newer grant the Waive kept the database or
+    # login for; the write then holds only while that grant is still the
+    # app's newest and is not revoked, so nothing is recorded done with
+    # them kept for a grant a newer one superseded or a Waive revoked.
+    # ConditionFailed, with nothing written, otherwise.
+    def finish_deploy_removal(grant_id, app_id, as_read:, holder: nil, token: nil, take: false, now: nil, kept_for: nil)
       condition = holder ? lease_held(holder, token) : { exists: true, equals: {} }
       ended = as_read[REMOVALS_ENDED]
       condition[:equals][REMOVALS_ENDED] = ended
@@ -913,8 +917,13 @@ module Hosting
         condition[:not_in] = mark[:not_in]
         set.merge!("state" => "removing", "removal_started_at" => now)
       end
-      @kv.write_all([{ update: :records, key: grant_key(grant_id), set: { "removal" => "done" }, condition: { exists: true } },
-                     { update: :records, key: app_key(app_id), set: set, remove: holder ? [WAIVE_DROPPING] : [], condition: condition }])
+      writes = [{ update: :records, key: grant_key(grant_id), set: { "removal" => "done" }, condition: { exists: true } }]
+      if kept_for
+        condition[:equals]["latest_grant_id"] = kept_for
+        writes << { check: :records, key: grant_key(kept_for), condition: { exists: true, not_in: { "revoked" => [true] } } }
+      end
+      writes << { update: :records, key: app_key(app_id), set: set, remove: holder ? [WAIVE_DROPPING] : [], condition: condition }
+      @kv.write_all(writes)
     end
 
     # The condition of the mark that takes the whole of an app for the
@@ -1445,8 +1454,19 @@ module Hosting
 
     # --- Figures (HA-20) ---------------------------------------------------
 
+    # One day's figures of an app, written only while the app is still
+    # live or reserved, in this release's format, in one transaction: a
+    # removal marks the app removing before it deletes its figures
+    # (Remover#run), so a write that comes after the deletion is refused
+    # rather than bringing them back (HA-20). Returns whether it was
+    # written.
     def put_day(app_id, day, counts)
-      @kv.put(:figures, counts.merge("app_id" => app_id, "day" => day))
+      @kv.write_all([{ put: :figures, item: counts.merge("app_id" => app_id, "day" => day) },
+                     { check: :records, key: app_key(app_id),
+                       condition: { exists: true, equals: { "format" => FORMAT }, not_in: { "state" => %w[removing removed] } } }])
+      true
+    rescue ConditionFailed
+      false
     end
 
     def days(app_id)

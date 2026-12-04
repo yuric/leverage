@@ -657,9 +657,26 @@ class ReceiptKeyTest(unittest.TestCase):
         self.assertRegex(self.KEY, r"Sid: AccountAdministers\n\s+Effect: Allow\n\s+Principal: \{AWS: !Sub "
                                    r"'arn:\$\{AWS::Partition\}:iam::\$\{AWS::AccountId\}:root'\}\n\s+Action: 'kms:\*'")
 
+    # The whole statement, so that a change of its effect, resource, tag
+    # condition or exempt role fails here too, not only one of its actions.
+    KEEP_RECEIPT_KEYS = (
+        "          - Sid: KeepReceiptKeys\n"
+        "            Effect: Deny\n"
+        "            Action: [kms:DisableKey, kms:ScheduleKeyDeletion, kms:PutKeyPolicy]\n"
+        "            Resource: !Sub 'arn:${AWS::Partition}:kms:*:*:key/*'\n"
+        "            Condition:\n"
+        "              StringLike: {'aws:ResourceTag/leverage:key-id': 'hosting-p256-*'}\n"
+        "              ArnNotLike: {'aws:PrincipalArn': !Sub 'arn:${AWS::Partition}:iam::*:role/${BreakGlassRoleName}'}\n"
+    )
+
     def test_the_guard_denies_the_policy_change_the_check_tries(self):
-        self.assertIn("Action: [kms:DisableKey, kms:ScheduleKeyDeletion, kms:PutKeyPolicy]",
-                      (HERE / "organization.yaml").read_text())
+        organization = (HERE / "organization.yaml").read_text()
+        start = organization.index("          - Sid: KeepReceiptKeys\n")
+        end = organization.index("          - Sid:", start + 1)
+        self.assertEqual(self.KEEP_RECEIPT_KEYS, organization[start:end])
+        [block] = [b for b in resources_of_type(organization, "AWS::Organizations::Policy")
+                   if "Name: leverage-apps-permission-guard" in "\n".join(b)]
+        self.assertIn(self.KEEP_RECEIPT_KEYS, "\n".join(block) + "\n", "the statement is the permission guard's")
 
 
 class BudgetStopTest(unittest.TestCase):

@@ -206,14 +206,16 @@ module Hosting
     # every database a holder made and never published, go. Only a drop
     # renames to the one name and only a making makes the others, so none
     # is ever an app's database. Returns the condemned name.
-    def drop_leftovers!(app_id, lease:, go: nil)
+    #
+    # time_left: for a caller with a deadline (the minute guard), the
+    # seconds it may still give a drop. It is asked after the lease is
+    # renewed, before each drop, and the drop is given only that long
+    # (bounded_drop!); with too little left, nothing more is dropped and
+    # nil is returned.
+    def drop_leftovers!(app_id, lease:, time_left: nil)
       condemned = self.class.condemned(app_id)
-      if exists?("pg_database", "datname", condemned)
-        return nil unless go.nil? || go.call
-        lease.check!
-        run("DROP DATABASE IF EXISTS #{condemned} WITH (FORCE)")
-      end
-      drop_unpublished!(app_id, lease: lease, go: go) ? condemned : nil
+      return nil if exists?("pg_database", "datname", condemned) && !bounded_drop!(condemned, lease, time_left)
+      drop_unpublished!(app_id, lease: lease, time_left: time_left) ? condemned : nil
     end
 
     # Over the size cap (HA-12): no new connection, then every session of
@@ -320,14 +322,28 @@ module Hosting
     # Under the lease: every database an earlier holder of the app's lease
     # made and never published. Their CREATE was sent before this holder
     # raised the fence, so none of them can be published any more.
-    def drop_unpublished!(app_id, lease:, go: nil)
+    def drop_unpublished!(app_id, lease:, time_left: nil)
       prefix = "#{UNPUBLISHED}#{self.class.login(app_id)}_"
       run("SELECT datname FROM pg_database WHERE starts_with(datname, '#{prefix}')").each do |(name)|
         next unless name.match?(/\A#{prefix}\d+\z/) && name != self.class.unpublished(app_id, lease.token)
-        return false unless go.nil? || go.call
-        lease.check!
-        run("DROP DATABASE IF EXISTS #{name} WITH (FORCE)")
+        return false unless bounded_drop!(name, lease, time_left)
       end
+      true
+    end
+
+    # The shortest time a drop is begun with: a second to connect and one
+    # to read (AwsAdapters::DataApi#execute with a timeout).
+    SHORTEST_DROP = 2
+
+    # Under the lease, renewed first, which may itself take time: a
+    # leftover database dropped, given no more than what time_left says
+    # is left when asked after the renewal, and only when that is enough.
+    # Whether it was sent.
+    def bounded_drop!(name, lease, time_left)
+      lease.check!
+      seconds = time_left&.call
+      return false unless seconds.nil? || seconds >= SHORTEST_DROP
+      run("DROP DATABASE IF EXISTS #{name} WITH (FORCE)", timeout: seconds)
       true
     end
 
@@ -363,8 +379,10 @@ module Hosting
       !run("SELECT 1 FROM #{catalog} WHERE #{column} = '#{value}'").empty?
     end
 
-    def run(statement)
-      @sql.execute(statement)
+    # timeout: the seconds the statement may take at most, for a caller
+    # with a deadline; nil for the client's own.
+    def run(statement, timeout: nil)
+      timeout ? @sql.execute(statement, timeout: timeout) : @sql.execute(statement)
     end
   end
 end

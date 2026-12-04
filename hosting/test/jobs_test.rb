@@ -195,4 +195,31 @@ class JobsTest < Minitest::Test
     assert_equal first, @w.lines.find { |line| line["event"] == "database_close_failed" }["app_id"]
     refute_nil @w.store.app(first)["figures"], "the app's figures were still written"
   end
+
+  # HA-20: a removal deletes the app's daily figures. The hourly fold
+  # never writes them again: not for an app it reads removed, and not
+  # for one whose removal ends after the fold read it live.
+  def test_figures_never_bring_back_the_days_of_a_removed_app
+    removed = @w.deploy!["app"]["app_id"]
+    Hosting::Remover.new(@w.deps).run(removed)
+    assert_equal "removed", @w.store.app(removed)["state"]
+    @w.accounts.limits[World::ACCOUNT] = 3
+    racing = @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")["app"]["app_id"]
+    @w.logs.rows["datefloor"] = [removed, racing].map do |app_id|
+      { "app" => app_id, "day" => "2026-12-01 00:00:00.000", "views" => "4", "wakeups" => "1", "errors" => "2" }
+    end
+    store = @w.store
+    deps = @w.deps
+    all_apps = store.method(:all_apps)
+    store.define_singleton_method(:all_apps) do
+      apps = all_apps.call
+      Hosting::Remover.new(deps).run(racing)
+      apps
+    end
+    @jobs.figures
+    store.define_singleton_method(:all_apps, all_apps)
+    assert_equal "removed", @w.store.app(racing)["state"]
+    assert_empty @w.store.days(removed), "the removed app's figures stay deleted"
+    assert_empty @w.store.days(racing), "the app removed while the fold ran too"
+  end
 end

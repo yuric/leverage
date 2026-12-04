@@ -295,9 +295,9 @@ class Interleaving
     end
     database = @world.database
     execute = database.method(:execute)
-    database.define_singleton_method(:execute) do |sql|
+    database.define_singleton_method(:execute) do |sql, **options|
       helper.send(:around, "sql #{sql[0, 60]}") do
-        helper.send(:observe_sql, sql) { execute.call(sql) }
+        helper.send(:observe_sql, sql) { execute.call(sql, **options) }
       end
     end
   end
