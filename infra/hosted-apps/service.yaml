@@ -269,6 +269,7 @@ Resources:
           LAMBDA_CONCURRENCY_QUOTA: !Ref ConcurrencyQuota
           ROUTER_CONCURRENCY: !Ref RouterConcurrency
           CONTROL_CONCURRENCY: !Ref ControlConcurrency
+          SERVICE_BUILD: !Ref ArtifactKey
           RECEIPT_KEYS: !If
             - HasNextKey
             - !Sub
@@ -494,6 +495,7 @@ Resources:
           CLUSTER_ID: !ImportValue LeverageHostingClusterId
           CLUSTER_SECRET_ARN: !ImportValue LeverageHostingClusterSecret
           EDGE_STORE_ARN: !GetAtt EdgeStore.Arn
+          SERVICE_BUILD: !Ref ArtifactKey
           # The hourly sweep starts a stopped removal again and hands an
           # unfinished cleanup to the teardown worker (jobs.rb, sweep).
           TEARDOWN_FUNCTION_NAME: leverage-hosting-teardown

@@ -9,6 +9,30 @@ require_relative "../lib/hosting/aws/services"
 # The thin adapters, against the SDK's stubbed clients: no request leaves
 # the process.
 class AdaptersTest < Minitest::Test
+  # Review of #268, finding 3: the web app places' initialization and
+  # recount read the apps with a strongly consistent scan, so a write
+  # just before it is never missed.
+  def test_the_web_app_scan_is_strongly_consistent
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    Hosting::Store.new(kv).web_apps
+    assert_equal true, client.api_requests.find { |request| request[:operation_name] == :scan }[:params][:consistent_read]
+  end
+
+  # Review of #268, finding 5: a refused claim of a web app place reads
+  # the app and the count in one transaction.
+  def test_get_all_reads_its_items_in_one_transaction
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    client.stub_responses(:transact_get_items, { responses: [{ item: { "pk" => "APP#a", "sk" => "APP", "web_place" => true } }, {}] })
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })
+    items = kv.get_all([[:records, { "pk" => "APP#a", "sk" => "APP" }], [:records, { "pk" => "WEB_APP_PLACES", "sk" => "WEB_APP_PLACES" }]])
+    assert_equal [{ "pk" => "APP#a", "sk" => "APP", "web_place" => true }, nil], items
+    request = client.api_requests.sole
+    assert_equal :transact_get_items, request[:operation_name]
+    assert_equal [{ table_name: "r", key: { "pk" => { s: "APP#a" }, "sk" => { s: "APP" } } },
+                  { table_name: "r", key: { "pk" => { s: "WEB_APP_PLACES" }, "sk" => { s: "WEB_APP_PLACES" } } }],
+                 request[:params][:transact_items].map { |item| item[:get] }
+  end
   def test_conditions_become_condition_expressions
     expression = Hosting::AwsAdapters::Dynamo.update_expression(
       set: { "account_id" => World::ACCOUNT }, add: { "places" => 1 }, remove: [],

@@ -110,7 +110,7 @@ module Hosting
       # (ControlApi#uncounted!): the invocation fails, so the provisioning
       # step's check and the figures function's Errors alarm both see it
       # (infra/hosted-apps/README.md, Web app places).
-      raise "the web app places' count is not initialized" unless counted
+      raise "the web app places' count is not initialized or not mended" unless counted
     end
 
     # A succeeded deploy whose cleanup has not finished this long after it
@@ -201,13 +201,19 @@ module Hosting
     end
 
     # The web app places' count and marks, initialized when they are not
-    # and mended hourly (Store#reconcile_web_places). Returns whether the
-    # count is initialized afterwards.
+    # (or another build last recounted them) and mended hourly
+    # (Store#reconcile_web_places). Returns whether the count is
+    # initialized afterwards with every mark mended: a mend skipped
+    # because its app kept meeting another transaction fails the
+    # invocation too, so the provisioning step's check cannot pass while
+    # one is left.
     def reconcile_web_places
       changes = @store.reconcile_web_places(@deps.now)
-      moved = changes["initialized"] || changes.values_at("taken", "released", "recorded").any?(&:positive?)
+      moved = changes["initialized"] || changes.values_at("taken", "released", "recorded", "recounted").any?(&:positive?)
       @deps.log.call({ "event" => "web_places_reconciled" }.merge(changes)) if moved
-      true
+      return true if changes["skipped"].zero?
+      @deps.log.call({ "event" => "web_places_reconcile_failed", "error" => "skipped", "skipped" => changes["skipped"] })
+      false
     rescue StandardError => e
       @deps.log.call({ "event" => "web_places_reconcile_failed", "error" => e.class.name })
       begin
