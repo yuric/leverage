@@ -122,15 +122,16 @@ module Leverage
         path = File.join(folder, "#{prefix}.dump")
         path = File.join(folder, "#{prefix}-retry.dump") if File.exist?(path)
         partial = "#{path}.#{SecureRandom.hex(4)}#{PARTIAL}"
-        staging = target.with(database: "#{target.database}#{STAGING}#{SecureRandom.hex(4)}")
+        staging = staging_target(target)
         begin
           dump(target, partial, SPAWN)
           File.chmod(0o600, partial)
           restore_into(staging, partial, nil, SPAWN)
+          verified_staging = true
           File.rename(partial, path)
         ensure
           remove_quietly(partial)
-          drop_quietly(staging, SPAWN)
+          drop_quietly(staging, SPAWN) if verified_staging
         end
         ReleasePermit.check!
         migrate!
@@ -270,7 +271,7 @@ module Leverage
       end
 
       tool!(target, spawner, "pg_restore", "--list", file)
-      staging = target.with(database: "#{target.database}#{STAGING}#{SecureRandom.hex(4)}")
+      staging = staging_target(target)
       restore_into(staging, file, workspace_id, spawner, same_schema: stage_runtime)
       if stage_runtime
         # Publish only by renaming. A destination created during replay wins
@@ -280,6 +281,16 @@ module Leverage
         replace_with(target, staging, spawner)
       end
       target
+    end
+
+    # PostgreSQL truncates identifiers to 63 bytes. A suffixed long name
+    # could otherwise expose the destination while it was still being filled.
+    def staging_target(target)
+      raise Refused, "The destination database name exceeds 63 bytes." if target.database.bytesize > 63
+
+      suffix = "#{STAGING}#{SecureRandom.hex(4)}"
+      name = "#{target.database}#{suffix}"
+      target.with(database: name.bytesize <= 63 ? name : "leverage#{suffix}")
     end
 
     # Makes staging from the dump, brings its schema to this version's,

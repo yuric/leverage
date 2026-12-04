@@ -425,15 +425,20 @@ class BackupRestoreTest < CommittingTestCase
   end
 
   test "runtime staging requires the exact migration set and an unused destination" do
-    walk = Walk.new(seed: 608).run
-    file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    source = "#{@scratch}_source"
+    create_database_from_schema(source)
+    walk, file = on_database(source) do
+      walk = Walk.new(seed: 608).run
+      [ walk, File.join(@folder, B.run!(folder: @folder, keep: 14).file_name) ]
+    end
     older = dump_changed_by(file, "DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations)")
     options = { target: target(@scratch), workspace_id: walk.workspace_id, stage_runtime: true }
 
-    error = assert_raises(B::Failed) { B.restore(older, **options) }
-    assert_match(/same schema/, error.message)
+    _out, err, status = bin_restore(@scratch, older, "--stage-runtime")
+    refute status.success?
+    assert_match(/same schema/, err)
     refute database_exists?(@scratch)
-    assert_equal [ "#{@scratch}_earlier" ], restoring_databases
+    assert_equal [ "#{@scratch}_earlier", source ].sort, restoring_databases.sort
 
     _out, err, status = bin_restore(@scratch, file, "--stage-runtime")
     assert status.success?, err
@@ -442,6 +447,38 @@ class BackupRestoreTest < CommittingTestCase
     assert_match(/already exists/, error.message)
     assert_raises(B::Refused) { B.restore(file, **options, replace: true) }
     on_database(@scratch) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
+  end
+
+  test "a long runtime destination is never visible while its dump is being staged" do
+    walk = Walk.new(seed: 609).run
+    file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    long_name = @scratch.ljust(63, "x")
+    saw_destination = false
+    spawner = lambda do |env, argv, **redirects|
+      saw_destination ||= database_exists?(long_name) if argv.first == "pg_restore" && argv.include?("--section=data")
+      B::SPAWN.call(env, argv, **redirects)
+    end
+    capture_io { B.restore(file, target: target(long_name), workspace_id: walk.workspace_id, stage_runtime: true, spawner: spawner) }
+    refute saw_destination
+    on_database(long_name) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
+  end
+
+  test "a database created while runtime staging replays survives publication" do
+    walk = Walk.new(seed: 610).run
+    file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    competitor = nil
+    spawner = lambda do |env, argv, **redirects|
+      competitor = scratch_with_a_task if argv.first == "pg_restore" && argv.include?("--section=post-data")
+      B::SPAWN.call(env, argv, **redirects)
+    end
+
+    error = assert_raises(B::Failed) do
+      capture_io { B.restore(file, target: target(@scratch), workspace_id: walk.workspace_id, stage_runtime: true, spawner: spawner) }
+    end
+    on_database(@scratch) { assert_equal "Changed after the dump", Task.find(competitor.id).title }
+    staged = restoring_databases.excluding(@scratch).sole
+    assert_includes error.message, staged
+    on_database(staged) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
   end
 
   # This version's code cannot replay a log whose schema it has never
@@ -713,13 +750,17 @@ class BackupRestoreTest < CommittingTestCase
   # The schema with one task of its own, at @scratch: the database a
   # restore with --replace would replace.
   def scratch_with_a_task
-    Open3.capture2e(tool_env, "createdb", *tool_args, "--maintenance-db=postgres", @scratch).then do |out, status|
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Scenario.new.task(state: "backlog", title: "Changed after the dump") }
+  end
+
+  def create_database_from_schema(name)
+    Open3.capture2e(tool_env, "createdb", *tool_args, "--maintenance-db=postgres", name).then do |out, status|
       assert status.success?, out
     end
-    out, status = Open3.capture2e(tool_env, "psql", *tool_args, "--dbname", @scratch, "--quiet", "--set",
+    out, status = Open3.capture2e(tool_env, "psql", *tool_args, "--dbname", name, "--quiet", "--set",
       "ON_ERROR_STOP=1", "--file", Rails.root.join("db/structure.sql").to_s)
     assert status.success?, out
-    on_database(@scratch) { Scenario.new.task(state: "backlog", title: "Changed after the dump") }
   end
 
   # Second review: only a Failed dropped the staging database, so an error
