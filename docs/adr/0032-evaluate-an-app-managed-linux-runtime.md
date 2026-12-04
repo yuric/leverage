@@ -177,9 +177,9 @@ digest is refused on the disposable rehearsal target. Include this result in the
 
 Run the signed and notarized public build on clean Apple Silicon Macs
 with macOS 14.x and macOS 26.5.1 (25F80). Record the exact 14.x build.
-Include an 8 GB M1 test configuration.
-The deployment instructions specify no RAM minimum. Confirm the supported
-minimum with the owner. Existing measurements cover only 96 GiB on
+The owner confirmed on December 4 that the public release must support
+an 8 GB M1 Mac. Verify the public candidate on that configuration.
+Existing measurements cover only 96 GiB on
 macOS 26.5.1. Measure the exact beta and each signed candidate on the
 same idle hardware, including Desktop VM overhead, cold/warm launch,
 peak and steady memory/CPU, download, installed size and disk growth.
