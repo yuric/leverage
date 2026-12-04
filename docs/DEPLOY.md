@@ -406,6 +406,27 @@ upgrading the live database. Preserve these files separately from the daily
 rotation. A downgrade facing an unrecognized migration stops. Open a
 compatible release or follow the restore procedure on a separate copy.
 
+Opening an earlier build on a Mac that has run a later one is not a
+supported path for the owner: updates go forward, and a withdrawal is an
+operator action. Known limits when it is done anyway:
+
+- An earlier build knows nothing of `revoked-leases/` or of the hosted
+  session a lease names. It reads the Keychain alone. A Leverage account
+  session that the Keychain kept at Sign out, and that the account
+  service has not revoked, opens the workspace in such a build when it is
+  online. The later build says so on the Sign in screen for as long as
+  that is the case, and tries the revocation again at every launch.
+- An earlier build writes its lease without the hosted session's name.
+  The later build decides such a lease again when it next opens.
+- What an earlier build writes to `subscription-accounts.json` or
+  `subscription.json` after the later build took version 2 in is not
+  taken in again: notes on a failed payment written there are not shown
+  by the later build, and stay in those files. The earlier build shows
+  the notes of the later build only as far as the later build wrote them
+  to `subscription-accounts.json` when it took version 2 in.
+- An earlier build announces a failed payment by its own record, so it
+  can announce one the later build already announced.
+
 ### Opening an existing workspace with a public build
 
 Keep the existing support folder and database. After signing in to the
@@ -422,7 +443,10 @@ You can sign in without signing out first.
 An offline lease kept by an earlier build keeps its remaining time after
 the upgrade: the first launch binds it to the Leverage account session
 stored with it, offline too, unless a sign-out or expiry is still
-recorded on the Mac.
+recorded on the Mac. It is bound only when the Keychain dates that session
+no later than the lease was last used, as every sign-in of an earlier
+build left them. Otherwise, and when the Keychain cannot date the session,
+the first launch needs the internet once, and the remaining time is kept.
 [FR-053](PRD.md#hosted-workspace-access)
 
 The device API uses Linux `CLOCK_BOOTTIME`, which advances during a
@@ -687,8 +711,8 @@ folder under your home folder, are not refused.
 | The daily backups | `<support folder>/backups/leverage-<UTC time>.dump`, folder mode 0700, each file 0600 |
 | The last Needs you item the app announced | `<support folder>/inbox-cursor`, one number, mode 0600 |
 | Where the owner stands with first-run setup | `<support folder>/setup-progress`, one word, mode 0600 |
-| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription-accounts-v3.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016), with the owner's notes on a failed payment, kept per hosted account id and shown only to that signed-in account. An earlier build's `subscription.json` names no account: the public app moves it aside unchanged to `subscription-v1.json` at its start, never deleted, and nothing of it, its notes included, is shown to any account. The version 2 `subscription-accounts.json` of the builds before is read, never written: it is taken in once every set-aside file can be read and decoded, and nothing of it is shown until then. A build rolled back to keeps writing its own file and leaves the version 3 file in place |
-| Sign-outs not yet acknowledged by the device API | `<support folder>/revoked-leases/`, the record of revocations: one empty file per lease, named by the SHA-256 of its local token, `pending` when no lease could be named, and `session-<SHA-256>` or `session-unknown` for a hosted session signed out on this Mac. Any other file there is ignored. While it holds one of its files, or cannot be read, no lease is reopened or renewed |
+| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription-accounts-v3.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016), with the owner's notes on a failed payment, kept per hosted account id and shown only to that signed-in account. An earlier build's `subscription.json` names no account: the public app moves it aside unchanged to `subscription-v1.json` at its start, never deleted, and nothing of it, its notes included, is shown to any account. The version 2 `subscription-accounts.json` of the builds before is moved aside unchanged at the app's start to `subscription-accounts-v2-original.json`, and read from there: it is taken in once every set-aside file can be read and decoded, and nothing of it is shown until then. The entries taken in and shown are then written, alone, to `subscription-accounts.json`, the only time this build writes that path. A build rolled back to keeps writing its own file and leaves the version 3 file in place; see the limits under [Release status and rollback](#release-status-and-rollback). A failed payment kept while the earlier files cannot be read is kept as undecided, and announced, or not, by the first save that can read them |
+| Sign-outs not yet acknowledged by the device API | `<support folder>/revoked-leases/`, the record of revocations: one empty file per lease, named by the SHA-256 of its local token, `pending` when no lease could be named, and `session-<SHA-256>` or `session-unknown` for a hosted session signed out on this Mac. Any other file there is ignored. While it holds one of its files, or cannot be read, no lease is reopened or renewed. A folder that cannot be read revokes nothing: restore its permissions (mode 0700, the owner's) and open the app again, and the offline time left is still there |
 | The API | `http://127.0.0.1:<port>`, the first free port from 47130 to 47139, kept in `API_PORT` in the server folder's `.env` |
 | A Claude or Codex login's settings | `<support folder>/accounts/<credential id>/` |
 | Pending local credential cleanup | `<support folder>/pending-removals/<credential id>`, empty files |

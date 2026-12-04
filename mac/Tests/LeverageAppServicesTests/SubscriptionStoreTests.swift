@@ -539,15 +539,49 @@ struct SubscriptionStoreTests {
         #expect(other.undecidedPayment(account: Self.owner) == nil)
     }
 
-    @Test("a version 2 file whose set-aside files cannot be checked still says what the account held: its payment is known, another is new")
+    @Test("a version 2 file whose set-aside files cannot be checked still says what the account held; a payment it does not hold waits for the set-aside files")
     func uncheckedVersionTwoStillAnswers() throws {
         let folder = try TemporaryFolder(prefix: "leverage-subscription")
         try Self.releasedFile.prefix(40).write(to: folder.path(SubscriptionStore.setAsideName))
         try Self.versionTwo(SubscriptionSnapshot(.paymentDue(Self.ownersDue))).write(to: folder.path(Self.versionTwoFile))
         let store = SubscriptionStore(folder: folder.url)
         #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.ownersDue)), account: Self.owner).news == .known)
-        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.owner).news == .new)
+        #expect(store.undecidedPayment(account: Self.owner) == nil)
+        // The set-aside file may hold this one: unknown until it is read.
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).news == .unknown)
+        try Self.releasedFile.write(to: folder.path(SubscriptionStore.setAsideName))
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).news == .known)
         #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.otherDue)), account: Self.other).news == .new)
+    }
+
+    // The published builds kept the failed payment they announced in
+    // `subscription.json`, for no account. Nothing of it is shown, but the
+    // same payment is not announced a second time after the upgrade.
+    @Test("a failed payment the released build kept is not announced again after the upgrade, though nothing of its file is shown; another payment is")
+    func releasedBuildsPaymentIsNotNew() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        try Self.releasedFile.write(to: folder.path(SubscriptionStore.legacyFileName))
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(store.kept(account: Self.owner) == nil)
+        let kept = try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner)
+        #expect(kept.news == .known)
+        #expect(kept.snapshot.localNotes.isEmpty, "its note is still shown to no account")
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.ownersDue)), account: Self.owner).news == .new,
+                "declined at the same moment, and another payment")
+    }
+
+    @Test("while a set-aside file cannot be read, a failed payment is undecided; read again, it is known or new")
+    func unreadableSetAsideFileIsUndecided() throws {
+        let folder = try TemporaryFolder(prefix: "leverage-subscription")
+        let archive = folder.path(SubscriptionStore.setAsideName)
+        try Self.releasedFile.write(to: archive)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: archive.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path) }
+        let store = SubscriptionStore(folder: folder.url)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).news == .unknown)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.ownersDue)), account: Self.other).news == .unknown)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: archive.path)
+        #expect(try store.keep(SubscriptionSnapshot(.paymentDue(Self.due)), account: Self.owner).news == .known)
         #expect(store.undecidedPayment(account: Self.owner) == nil)
     }
 

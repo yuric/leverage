@@ -702,7 +702,8 @@ units that do not run on the owner's Mac.
   the backups folder.
 - **Owns:** the server folder, the backups folder, the inbox cursor file,
   the setup choice file, `subscription-accounts-v3.json`, the version 2
-  `subscription-accounts.json` it reads, the set-aside
+  `subscription-accounts.json` it moves aside to
+  `subscription-accounts-v2-original.json` and reads there, the set-aside
   `subscription-v1.json`, `logs/app.log` and the owner's session in the
   Keychain.
 - **Depends on:** LeverageKit and Foundation.
@@ -1031,15 +1032,21 @@ and `USER` for Claude.
   them, outside the event log, FR-016, FR-023, kept per hosted account id
   and shown only to that signed-in account; saving a failed payment keeps
   the notes already kept on it for that account),
-  `subscription-accounts.json` (the version 2 file of the builds before,
-  read and never written; it is taken in once every set-aside file can be
-  listed, read and decoded, and until then nothing of it is shown; an
-  entry that is a set-aside snapshot is not shown, and the notes its
-  account wrote on it are kept apart until the service confirms that
-  payment), `subscription-v1.json` (an earlier build's
-  `subscription.json`, set aside unchanged at the public app's start and
-  never deleted; it names no account, so nothing of it is shown to any
-  account, and the subscription service supplies the state again),
+  `subscription-accounts-v2-original.json` (the version 2
+  `subscription-accounts.json` of the builds before, moved aside
+  unchanged at the public app's start and read from there; it is taken in
+  once every set-aside file can be listed, read and decoded, and until
+  then nothing of it is shown; an entry that is a set-aside snapshot is
+  not shown, and the notes its account wrote on it are kept apart until
+  the service answers that same payment, the same in plan, amount,
+  currency and dates), `subscription-accounts.json` (written once, when
+  version 2 is taken in, with the entries shown and nothing else, for an
+  earlier build run again; never read), `subscription-v1.json` (an
+  earlier build's `subscription.json`, set aside unchanged at the public
+  app's start and never deleted; it names no account, so nothing of it is
+  shown to any account, and the subscription service supplies the state
+  again; a failed payment it holds was announced by that build, and is
+  not announced again),
   `revoked-leases/` (the record of revocations, see
   [Hosted workspace access](#hosted-workspace-access)) and `app.lock`. A
   provider's own sign-in lives in
@@ -1084,40 +1091,60 @@ earlier lease. The [offline access requirement](PRD.md#hosted-workspace-access)
 defines how those budgets are spent and renewed.
 
 Three invariants keep a sign-out and an account's workspace to
-themselves, each enforced in one place:
+themselves, each enforced in one place. A fourth keeps the subscription
+file to its accounts, and follows them:
 
 - **The lease names its hosted session.** The lease keeps the SHA-256 of
   the hosted session it was validated with (`hostedSession`), so a
   hosted session of another account is told from the Mac's own data,
   with no network. `HostedAccountAccess.usableLease` is the one check
   before an offline reopen and before a renewal. A lease an earlier build
-  stored names none: `usableLease` binds it once to the hosted session
-  stored with it, and only while the record is readable, holds no
-  revocation and the lease is unmarked. Every earlier build revoked and
-  cleared the stored lease before a sign-in stored a hosted session, so
-  the lease it left was granted to that session, and FR-053's remaining
-  time carries over. Online, a hosted session of another account answers
-  `wrongOwner`, with no offline fallback, and is cleared and revoked.
+  stored names none, and nothing that build stored links the two: the
+  hosted session is opaque, and the lease names only its account. Such a
+  lease is decided once (`decided`), before this build writes it, and
+  only while the record is readable, holds no revocation and the lease is
+  unmarked. Every earlier build revoked and cleared the stored lease
+  before a sign-in stored a hosted session, and wrote the lease after it,
+  so the lease is bound to the hosted session stored beside it when the
+  Keychain dates that session no later than the lease was last seen
+  (`SessionWriteDating`), and FR-053's remaining time carries over.
+  Otherwise the lease is marked `online-required`, which only an online
+  validation replaces. Someone who can already write this user's
+  Keychain items can still pair a hosted session with another account's
+  earlier lease; no later lease can be paired so. Online, a hosted
+  session of another account answers `wrongOwner`, with no offline
+  fallback, and is cleared and revoked.
 - **One record of revocations.** `revoked-leases/` (`RevocationRecord`)
   holds one empty file per local lease whose revocation has begun, named
   by the SHA-256 of its token, `pending` when no lease could be named,
   and `session-<SHA-256>` (or `session-unknown`) for a hosted session
   signed out here, so it holds no secret. Only these names are the
   record; any other file there is ignored. A revocation is recorded
-  exactly when one of its files is written, an expiry as soon as it is
-  observed, before its Keychain write. `HostedAccountAccess.revocation(for:)`
-  answers absent, present or unreadable, and unreadable counts as
-  present: every restore, offline or online, asks it first and renews
-  nothing while it is not absent. A cleanup revokes the stored lease only
-  when a file names it, and removes only the files of what the device API
-  acknowledged; `pending` only when no revocation began meanwhile. A new
-  grant empties the record except the files of revocations still waiting.
-  The Keychain's mark on the lease is still written for earlier builds
-  but is not a record. Sign out settles two halves apart: the lease
-  (recorded, or acknowledged by the device API) and the hosted session
-  (forgotten or recorded here, or revoked by the account service). While
-  either is unsettled the process reopens nothing until a new sign-in,
-  and the Sign in screen says the sign-out was not saved.
+  exactly when one of its files is written, and whatever begins one
+  writes the record first, from what the process holds in memory, before
+  it asks the Keychain anything: an expiry as soon as it is observed, a
+  sign-out before the hosted session is read. A process that ends while
+  the Keychain is still answering leaves the revocation recorded.
+  `HostedAccountAccess.revocation(for:)` answers absent, present or
+  unreadable: every restore, offline or online, asks it first and opens
+  and renews nothing while it is not absent. A record that cannot be read
+  blocks and revokes nothing; the listing is read again by the next
+  restore, so the offline time left is there once it can be read. A
+  cleanup revokes the stored lease only when a file that was read, or the
+  Keychain's mark, names it, and removes only the files of what the
+  device API acknowledged; `pending` only when no revocation began
+  meanwhile. A new grant empties the record except the files of
+  revocations still waiting. The Keychain's mark on the lease is still
+  written for earlier builds but is not a record. Sign out settles two
+  halves apart: the lease (recorded, or acknowledged by the device API)
+  and the hosted session (forgotten by the Keychain, or revoked by the
+  account service). The hosted session's file keeps this build from
+  using a hosted session the Keychain kept, but does not settle that
+  half, since a build before the record reads the Keychain alone: while
+  it is unsettled the Sign in screen says the sign-out was not saved, at
+  later launches too, and each launch forgets and revokes it again.
+  While either half is unsettled the process reopens nothing until a new
+  sign-in.
 - **One gate for the session's sends.** `AppModel` opens a `SessionGate`
   for each signed-in session and binds the session's clients to it: the
   owner's (`OwnerAPI.sending(while:)`), the subscription service's and
@@ -1128,6 +1155,19 @@ themselves, each enforced in one place:
   hosted session's validation, exchange and revocation, and the helper's
   calls with the hosted session it was given at start are not bound to
   the gate; Sign out stops the helper.
+- **The subscription file never shows or promotes data of unknown
+  provenance.** `SubscriptionStore` keeps version 3 per hosted account
+  and moves the files of earlier builds aside at once, so that such a
+  build run again reads none of what this one withholds. One function
+  says whether two failed payments are the same,
+  `SubscriptionPaymentDue.isSamePayment`: the service names no invoice,
+  so it is everything the service says of the payment. Notes follow that
+  payment alone, and a failed payment is announced once: `keep` answers
+  what the account's history holds of it (`PaymentNews`), from version
+  3, the account's entry in version 2 and the set-aside files. While one
+  of those cannot be read the answer is unknown, the question is kept in
+  the file, and the first save that can read them answers it, a note's
+  included; `SubscriptionModel` announces only an answer of new.
 
 Earlier-password proofs run under the workspace lock. Retry timestamps
 use the PostgreSQL clock. The persisted account rows track individual

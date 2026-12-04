@@ -58,10 +58,15 @@ public enum SubscriptionStoreError: Error, Equatable, Sendable {
 /// version 2 was taken in is not taken in (docs/DEPLOY.md).
 ///
 /// A failed payment is announced once (FR-018), so `keep` says what the
-/// account's history holds of it (`PaymentNews`). While version 2 cannot
-/// be read, a failed payment not kept here is neither known nor new: it is
-/// kept with its question (`undecided`), and the first save for that
-/// account that can read version 2, a note's included, answers it.
+/// account's history holds of it (`PaymentNews`): this file, the account's
+/// entry in version 2, and the set-aside files, in which an earlier build
+/// kept the payment it announced. A set-aside file names no account, so
+/// nothing of it is shown, but a payment it holds, the same in everything
+/// the service says of it, was announced on this Mac and is not announced
+/// again. While version 2 or a set-aside file cannot be read, a failed
+/// payment not kept here is neither known nor new: it is kept with its
+/// question (`undecided`), and the first save for that account that can
+/// read them, a note's included, answers it.
 public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
     public static let fileName = "subscription-accounts-v3.json"
     /// The file of the builds that kept one snapshot for no account.
@@ -435,9 +440,9 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
                 if merged == keeping { stillWithheld.append(object) } else { keeping = merged }
             }
             contents.withheld[key] = stillWithheld.isEmpty ? nil : stillWithheld
-            let news = Self.news(
+            let news = news(
                 of: snapshot, heldHere: held, question: question,
-                // With version 2 taken in before this save, this file is all of the history.
+                // With version 2 taken in before this save, this file holds all of it.
                 earlier: read.tookVersionTwo && question == nil ? VersionTwo.History.none : versionTwo?.history(of: key) ?? .none)
             contents.undecided[key] = nil
             if news == .unknown, case .paymentDue(let due) = snapshot.state { contents.undecided[key] = Self.object(due) }
@@ -456,24 +461,44 @@ public final class SubscriptionStore: SubscriptionStoring, @unchecked Sendable {
     /// payment this file keeps as undecided, and `earlier` what version 2
     /// holds of the account.
     ///
-    /// A payment this file holds with no question is known. Otherwise
-    /// version 2 answers: its entry for the account holds the payment
-    /// (known) or does not (new); while it cannot be read the answer is
-    /// unknown, and the question is kept. A question whose version 2 file
-    /// is gone can no longer be answered, and is closed as known, so that
-    /// nothing is announced that an earlier build may have announced.
-    private static func news(
+    /// A payment this file holds with no question is known. Otherwise the
+    /// account's entry in version 2 and the set-aside files answer: one of
+    /// them holds the payment (known), or none does (new); while either
+    /// cannot be read and neither holds it, the answer is unknown, and the
+    /// question is kept. A question whose version 2 file is gone can no
+    /// longer be answered, and is closed as known, so that nothing is
+    /// announced that an earlier build may have announced.
+    private func news(
         of snapshot: SubscriptionSnapshot, heldHere: Bool, question: SubscriptionPaymentDue?, earlier: VersionTwo.History
     ) -> PaymentNews {
         guard case .paymentDue(let due) = snapshot.state else { return .known }
         let asked = question.map(due.isSamePayment) == true
         if heldHere, !asked { return .known }
-        switch earlier {
-        case .entry(let entry): return snapshot.holdsPayment(of: entry) ? .known : .new
-        case .none: return .new
-        case .unreadable: return .unknown
-        case .missing: return asked ? .known : .new
+        if case .entry(let entry) = earlier, snapshot.holdsPayment(of: entry) { return .known }
+        let setAside = setAsideSnapshots()
+        if setAside?.contains(where: snapshot.holdsPayment) == true { return .known }
+        if case .unreadable = earlier { return .unknown }
+        if setAside == nil { return .unknown }
+        if case .missing = earlier, asked { return .known }
+        return .new
+    }
+
+    /// The snapshots of the earlier build's files, set aside or not yet
+    /// moved; nil when the folder cannot be listed or one of them cannot be
+    /// read or decoded.
+    private func setAsideSnapshots() -> [SubscriptionSnapshot]? {
+        guard var names = try? setAsideFiles() else { return nil }
+        if FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.legacyFileName).path) {
+            names.append(Self.legacyFileName)
         }
+        var snapshots: [SubscriptionSnapshot] = []
+        for name in names {
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)),
+                  let snapshot = try? JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: data)
+            else { return nil }
+            snapshots.append(snapshot)
+        }
+        return snapshots
     }
 }
 

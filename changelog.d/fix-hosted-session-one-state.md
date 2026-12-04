@@ -4,14 +4,17 @@
   sign-in: the Mac's offline lease names the session it was granted to. A
   lease kept by an earlier build keeps its remaining offline time.
 - A sign-out or an expired offline lease keeps the workspace closed after
-  a restart, also when the Keychain could not save it or the saved record
-  cannot be read. When a sign-out could not be saved, including a
-  Leverage account session the Mac could not forget, the Sign in screen
-  says so.
+  a restart, also when the Keychain could not save it, when the app quit
+  while the Keychain was answering, or when the saved record cannot be
+  read. A record that cannot be read no longer signs the Mac out of its
+  offline time. When a sign-out could not be saved, including a Leverage
+  account session the Mac could not forget, the Sign in screen says so,
+  at later launches too.
 - After Sign out, no request of the signed-out session starts, billing and
   hosting calls included, while the device sign-out after a locked
   workspace is still sent.
 - Notes on a failed payment that came from an earlier build are no longer
-  shown, notes the owner wrote are kept, a subscription state the Mac
-  could not save is saved again, a failed payment is announced once, and
+  shown, notes the owner wrote are kept and stay with the payment they
+  were written on, a subscription state the Mac could not save is saved
+  again, a failed payment is announced once, also after an update, and
   an earlier build run again no longer hides notes written by this one.
