@@ -693,6 +693,10 @@ class FailureAlarmsTest(unittest.TestCase):
         # A failed hourly mend of the web app places' count (jobs.rb,
         # reconcile_web_places).
         "web_places_reconcile_failed": "/aws/lambda/leverage-hosting-figures",
+        # A deploy found after its switch to serve a version that runs
+        # another image: the earlier version is put back or the route
+        # withdrawn (deployer.rb, stop_serving_wrong_image!).
+        "deploy_wrong_image": "/aws/lambda/leverage-hosting-deploy",
     }
 
     # Every other event the hosting service logs, and why no alarm counts
@@ -737,6 +741,14 @@ class FailureAlarmsTest(unittest.TestCase):
         "live_count_failed": "rescued in the admin API (admin_api.rb, count_one): only the admin users list's Live "
                              "apps count degrades, shown as a dash; no deploy, visitor or owner path depends on it",
         "live_count_late": "as live_count_failed: a count not read in time shows as a dash on the admin users list",
+        "deploy_repair_failed": "the repair of a route to a version that runs another image stays pending; every "
+                                "try that leaves it pending logs deploy_wrong_image again, which is alarmed "
+                                "(deployer.rb, guard_live_image!)",
+        "deploy_image_check_failed": "the check is made again by the receipt step, by every later delivery and, "
+                                     "while the version was never read, by the hourly sweep; a version found "
+                                     "running another image logs deploy_wrong_image, which is alarmed",
+        "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
+                                  "may put back (HA-11, remover.rb, restore_previous!)",
     }
 
     def setUp(self):
@@ -779,6 +791,16 @@ class FailureAlarmsTest(unittest.TestCase):
         self.assertEqual(1, len(metrics))
         [metric] = metrics
         self.assertTrue(any(f"MetricName: {metric}" in a for a in self.alarm_blocks))
+
+    # A pending repair is tried again by a teardown worker the hourly sweep
+    # starts (jobs.rb, image_check_due?), which logs deploy_wrong_image
+    # there; both log groups count into one alarm.
+    def test_a_wrong_image_is_counted_from_the_deploy_and_teardown_workers(self):
+        metrics = {self.metric_of("deploy_wrong_image", f"/aws/lambda/leverage-hosting-{name}")
+                   for name in ("deploy", "teardown")}
+        self.assertEqual(1, len(metrics))
+        [metric] = metrics
+        self.assertEqual(1, len([a for a in self.alarm_blocks if f"MetricName: {metric}" in a]))
 
     def test_every_hosting_function_has_an_errors_alarm(self):
         functions = set(re.findall(r"FunctionName: (leverage-hosting-[a-z-]+)", self.service))

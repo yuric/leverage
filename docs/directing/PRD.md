@@ -171,6 +171,8 @@ transition.
 - **Floor.**
   - A test seeds seats in every FR-121 state and finds each card's state and
     order as FR-121 and FR-123 say.
+    (Proven: `api/test/interfaces/agent_floor_test.rb` "the floor orders every
+    state, carries work and counts enabled seats".)
   - A committed claim shows on the floor within 5 seconds.
   - Reading "Next build task" writes no event and reserves nothing.
     (Proven: `api/test/interfaces/agent_floor_test.rb` "preview applies an
@@ -338,6 +340,9 @@ transition.
     (Proven: `mac/Tests/LeverageAppTests/CommandMenuTests.swift` "Command-K
     and Command-F focus an accepting AppKit editor within 100 ms".)
   - Typing a digit in Other never picks a solution.
+    (Proven: `mac/Tests/LeverageAppTests/CommandMenuOtherFieldTests.swift` "a
+    digit typed while the real Other field has focus picks nothing, and picks
+    once nothing is editing".)
   - Every menu action runs the same command as its button.
 - **Views and labels.**
   - Removing a label removes it from every task, and replay agrees.

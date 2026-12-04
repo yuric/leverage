@@ -126,7 +126,7 @@ module Hosting
       now = @deps.now
       failures = each_swept(-> { @store.all_deploys }) do |deploy|
         deploy = @store.settle_deploy(deploy)
-        next unless cleanup_due?(deploy, now)
+        next unless cleanup_due?(deploy, now) || image_check_due?(deploy, now)
         @deps.functions.invoke_async(@deps.config.teardown_function_name, { "clean_up" => deploy["deploy_id"] })
       end
       remover = Remover.new(@deps)
@@ -153,6 +153,20 @@ module Hosting
     def cleanup_due?(deploy, now)
       return false unless deploy["state"] == "succeeded" && deploy["cleaned_up"] != true && deploy["finished_at"]
       age = now - Time.iso8601(deploy["finished_at"])
+      age > CLEANUP_RETRY_AFTER && age < CLEANUP_DAYS * 86_400
+    end
+
+    # A switched web deploy with no receipt whose version was never read
+    # as running its own image, or whose repair is pending
+    # (Deployer#guard_live_image!): a teardown worker runs the deploy
+    # worker again, which checks it and repairs the route, until the route
+    # is safe. Not while its own worker may still run (WORKER_SECONDS from
+    # its start), and for at most CLEANUP_DAYS.
+    def image_check_due?(deploy, now)
+      return true if deploy[Deployer::REPAIR] == "pending"
+      return false unless deploy["switched"] && deploy["version"] && deploy["state"] != "succeeded"
+      return false if deploy[Deployer::WRONG_IMAGE] || deploy[Deployer::IMAGE_CHECKED] || deploy["started_at"].nil?
+      age = now - Time.iso8601(deploy["started_at"])
       age > CLEANUP_RETRY_AFTER && age < CLEANUP_DAYS * 86_400
     end
 

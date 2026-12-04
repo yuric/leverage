@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check FR-136 or FR-153 against the Mac app and a disposable API database.
+# Check FR-136, FR-153 or FR-124 against the Mac app and a disposable API database.
 set -euo pipefail
 
 case "${1:-}" in
@@ -13,8 +13,13 @@ case "${1:-}" in
         project_prefix=leverage-saved-view-refresh
         export LEVERAGE_E2E_SAVED_VIEW_REFRESH=1
         ;;
+    --floor-refresh)
+        test_filter=AgentFloorRefreshIntegrationTests
+        project_prefix=leverage-floor-refresh
+        export LEVERAGE_E2E_FLOOR_REFRESH=1
+        ;;
     *)
-        printf '%s\n' 'Run without arguments for export erasure or pass --saved-view-refresh.' >&2
+        printf '%s\n' 'Run without arguments for export erasure or pass --saved-view-refresh or --floor-refresh.' >&2
         exit 2
         ;;
 esac

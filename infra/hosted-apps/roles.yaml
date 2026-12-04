@@ -322,6 +322,13 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-records'
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-records/index/*'
                   - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-figures'
+              # The repair of a route to a version that runs another image
+              # finds the deploy an older record names only by its version
+              # (Deployer.legacy_previous_id): the records table alone,
+              # whose items the role may already read one by one.
+              - Effect: Allow
+                Action: dynamodb:Scan
+                Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/leverage-hosting-records'
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource:

@@ -69,7 +69,7 @@ module Hosting
             { put: put }
           elsif (table = write[:update])
             update = { table_name: @tables.fetch(table), key: write.fetch(:key) }
-            update.merge!(self.class.update_expression(set: write.fetch(:set, {}), add: write.fetch(:add, {}), remove: [],
+            update.merge!(self.class.update_expression(set: write.fetch(:set, {}), add: write.fetch(:add, {}), remove: write.fetch(:remove, []),
                                                         condition: write[:condition], key_attrs: Store::KEYS.fetch(table)))
             { update: update }
           else
