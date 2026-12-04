@@ -137,6 +137,18 @@ class StateTableFinishingTest < ActiveSupport::TestCase
       facts: { action_id: action.id })
   end
 
+  # The owner approves a deploy only with its open approval item and the
+  # digest shown (FR-176).
+  def deploy_binding(action)
+    return unless action.kind == "deploy"
+
+    action.update!(image_digest: "a" * 64) if action.image_digest.nil?
+    item = InboxItem.where(workspace_id: action.workspace_id, kind: "approval", state: "open").find { |i| i.facts["action_id"] == action.id }
+    return unless item
+
+    { "item_id" => item.id, "revision" => item.revision, "choice" => "approve", "shown_values" => { "image_digest" => action.image_digest } }
+  end
+
   def non_finishing(state)
     task = @scenario.task(state: state, builder: @builder)
     Action.find_by(task_id: task.id, position: 1) || Action.create!(workspace_id: task.workspace_id, task_id: task.id,
@@ -214,6 +226,7 @@ class StateTableFinishingTest < ActiveSupport::TestCase
         [ { id: action.id }, @owner ]
       end
     when *WORK then [ { id: task.id, aid: action.id }, (Seat.find_by(id: task.builder_seat_id) || @builder) ]
+    when "approve_action" then [ { id: action.id, binding: deploy_binding(action) }.compact, @owner ]
     else [ { id: action.id }, @owner ]
     end
     kind = case caller

@@ -1172,6 +1172,21 @@ extension NeedsYouModelTests {
         expectCall(owner, .stopAction, id: Self.actionID)
     }
 
+    @Test("a deploy's Approve names the item and the digest it shows; another approval sends the action alone")
+    func deployApprovalBinding() throws {
+        let digest = String(repeating: "9", count: 64)
+        var item = InboxItem(
+            id: UUID(), kind: .approval, aboutKind: .task, aboutID: UUID(), choices: [.approve, .stop],
+            facts: ["action_id": .string(Self.actionID.contractString)], openedAt: Date(), openedSeq: 3)
+        #expect(NeedsYouModel.deployApproval(item) == nil, "an item with no revision offers no bound pick")
+        item.revision = 4
+        item.solutions = [InboxSolution(choice: .approve, text: "Approve", shownValues: [:])]
+        #expect(NeedsYouModel.deployApproval(item) == nil, "a publish approval shows no digest")
+        item.solutions = [InboxSolution(choice: .approve, text: "Approve \(digest)", shownValues: ["image_digest": .string(digest)])]
+        #expect(NeedsYouModel.deployApproval(item) == SolutionBinding(
+            itemID: item.id, revision: 4, choice: .approve, shownValues: ["image_digest": .string(digest)]))
+    }
+
     @Test("an action sentence uses its verb once in the approval and unconfirmed item")
     func actionSentence() async {
         let (approval, _, _) = milestoneFive(.approval, description: "Publish the sample page.")

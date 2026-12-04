@@ -7,8 +7,22 @@ module Leverage
 
     module_function
 
+    # An action keeps its row, and its state, where the new contract has
+    # the same kind and description at the same position; any other is
+    # removed and added anew. The task's Deploy a live app (at most one),
+    # open or waived with its teardown unfinished (kept_deploy), keeps its
+    # row wherever the new contract has a deploy, with the
+    # description and position the contract gives it: the hosting service
+    # binds the task's app to that action's id, so a new id would get
+    # binding_mismatch and leave the reserved place with no action to take
+    # it down (hosting-api.md, push grants). Descriptions and positions
+    # live on rows, never in events, so replay is unchanged.
     def create_for(task, inputs)
-      previous = for_task(task).index_by(&:position)
+      existing = for_task(task).to_a
+      deploy = kept_deploy(task, existing, inputs)
+      previous = existing.excluding(deploy).index_by(&:position)
+      # Out of the way of the positions written below (unique per task).
+      deploy&.update!(position: -deploy.position)
       added = []
       removed = []
       inputs.each_with_index do |input, index|
@@ -18,10 +32,26 @@ module Leverage
         next if old && old.kind == fields[:kind] && old.description == fields[:description]
 
         removed << remove_definition(old) if old
-        added << Action.create!(workspace_id: task.workspace_id, task_id: task.id, position: position, **fields).id
+        if deploy && fields[:kind] == HostedApps::DEPLOY
+          deploy.update!(position: position, description: fields[:description])
+        else
+          added << Action.create!(workspace_id: task.workspace_id, task_id: task.id, position: position, **fields).id
+        end
       end
       removed.concat(previous.values.map { |action| remove_definition(action) })
       DefinitionChanges.new(added_ids: added, removed_ids: removed)
+    end
+
+    # The task's Deploy a live app that keeps its row, when the new
+    # contract still has a deploy, or nil: an open one, or a waived one
+    # whose teardown is queued or failed, so its result and Try again still
+    # name it (FR-187).
+    def kept_deploy(task, existing, inputs)
+      return unless Array(inputs).any? { |input| input.to_h.symbolize_keys[:kind] == HostedApps::DEPLOY }
+
+      existing.find do |action|
+        HostedApps.deploy?(action) && (!HostedApps::ENDED.include?(action.state) || HostedApps.teardown_pending?(task, action))
+      end
     end
 
     def for_task(task)
@@ -246,6 +276,7 @@ module Leverage
       action.destroy!.id
     end
 
-    private_class_method :transitions, :eligible, :transition!, :move, :remove_definition, :task_of, :unconfirmed_holds
+    private_class_method :transitions, :eligible, :transition!, :move, :remove_definition, :task_of, :unconfirmed_holds,
+      :kept_deploy
   end
 end
