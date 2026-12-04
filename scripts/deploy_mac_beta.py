@@ -16,8 +16,12 @@ REPO = "yuric/leverage"
 REMOTE = f"https://github.com/{REPO}.git"
 DMG = "Leverage-macOS-arm64.dmg"
 APPCAST = "Leverage-appcast.xml"
+SBOM = "Leverage-macOS-arm64.cdx.json"
+# Staged by the notarizing workflow; this command adds the SBOM, then a stamped release's appcast.
 BASE_ASSETS = {DMG, "SHA256SUMS", "build.json"}
-APPCAST_ASSETS = BASE_ASSETS | {APPCAST}
+FINAL_ASSETS = BASE_ASSETS | {SBOM}
+APPCAST_ASSETS = FINAL_ASSETS | {APPCAST}
+ASSET_SETS = (BASE_ASSETS, FINAL_ASSETS, APPCAST_ASSETS)
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path.home() / "Library/Application Support/LeverageRelease"
 
@@ -214,14 +218,15 @@ def release_assets(release_id, tag, base_hashes):
     if info["id"] != release_id or info["tag_name"] != tag or not info["prerelease"]:
         raise ValueError("The release no longer identifies this beta tag.")
     assets = {a["name"]: a for a in info["assets"]}
-    if len(assets) != len(info["assets"]) or assets.keys() not in (BASE_ASSETS, APPCAST_ASSETS):
+    if len(assets) != len(info["assets"]) or assets.keys() not in ASSET_SETS:
         raise ValueError("Expected the finalized release asset set.")
     result = {}
     for name, item in assets.items():
         if type(item["id"]) is not int or item["id"] <= 0 or item.get("label"):
             raise ValueError(f"{name} has an unexpected asset ID or recovery label.")
         checksum = item.get("digest")
-        if name == APPCAST and item["state"] == "starter" and info["draft"] and item["size"] == 0 and not checksum:
+        if name in (APPCAST, SBOM) and item["state"] == "starter" and info["draft"] and item["size"] == 0 \
+                and not checksum:
             result[name] = (item["id"], None)
             continue
         if item["state"] != "uploaded" or not re.fullmatch(r"sha256:[0-9a-f]{64}", checksum or ""):
@@ -233,9 +238,58 @@ def release_assets(release_id, tag, base_hashes):
     return info["draft"], result
 
 
-def stage_appcast(tag, version, commit, revision, dmg, build, digest, release_id, base_hashes):
-    """Create a missing draft feed, or attest the existing asset on a draft or published beta."""
+def upload_asset(release_id, file, name, content_type):
+    upload_url = f"https://uploads.github.com/repos/{REPO}/releases/{release_id}/assets?name={name}"
+    run("gh", "api", upload_url, "-X", "POST", "--input", str(file),
+        "-H", f"Content-Type: {content_type}", "-H", f"Content-Length: {file.stat().st_size}", "--silent")
+
+
+def publish_sbom(tag, commit, build, digest, release_id, base_hashes, sbom):
+    """Put the kept SBOM of the rehearsed disk image beside it on the draft, or find it there.
+
+    `base_hashes` binds the SBOM asset to the SHA-256 of `sbom`, the record `record_sbom`
+    checked against the disk image's digest: an SBOM already on the release with other
+    bytes stops the release, and is never replaced. The digest is checkpointed only once
+    the SBOM is known to be absent, just before the upload, so a resumed run uploads only
+    those bytes, and may clear only an empty starter asset that an interrupted upload of
+    them left on the draft; a refusal records nothing that would allow a later deletion.
+    A published release without its SBOM stops: a published release is never changed.
+    """
+    checksum = base_hashes[SBOM]
+    identity = dict(commit=commit, tag=tag, build_id=build, sha256=digest, release_id=release_id)
+    earlier = checkpoint(**identity).get("sbom_sha256")
+    if earlier is not None:
+        checkpoint(**identity, sbom_sha256=checksum)  # stops if an earlier run recorded other bytes
     draft, assets = release_assets(release_id, tag, base_hashes)
+    sbom_id, uploaded = assets.get(SBOM, (None, None))
+    if uploaded is not None:
+        return assets
+    if not draft:
+        raise ValueError("Published beta is missing its SBOM.")
+    if sbom_id is not None and earlier != checksum:
+        raise ValueError("No local checkpoint for the interrupted SBOM upload.")
+    if release_assets(release_id, tag, base_hashes) != (True, assets):
+        raise ValueError("The finalized draft changed before the SBOM upload.")
+    checkpoint(**identity, sbom_sha256=checksum)
+    if sbom_id is not None:
+        run("gh", "api", f"repos/{REPO}/releases/assets/{sbom_id}", "-X", "DELETE", "--silent")
+    upload_asset(release_id, sbom, SBOM, "application/json")
+    uploaded_draft, uploaded = release_assets(release_id, tag, {})
+    if not uploaded_draft or uploaded.keys() != FINAL_ASSETS or any(uploaded[n] != assets[n] for n in BASE_ASSETS) \
+            or uploaded[SBOM][1] != checksum:
+        raise ValueError("The SBOM upload did not finish on the same finalized draft.")
+    return uploaded
+
+
+def stage_appcast(tag, version, commit, revision, dmg, build, digest, release_id, base_hashes, verified):
+    """Create a missing draft feed, or attest the existing asset on a draft or published beta.
+
+    `verified` is the ID and digest of every asset publish_sbom left, the SBOM included;
+    nothing is signed or uploaded unless the release still holds exactly those.
+    """
+    draft, assets = release_assets(release_id, tag, base_hashes)
+    if not FINAL_ASSETS <= verified.keys() or assets != verified:
+        raise ValueError("The finalized draft changed before the appcast stage.")
     identity = dict(commit=commit, tag=tag, build_id=build, sha256=digest, release_id=release_id)
     current = checkpoint(**identity)
     feed = dmg.parent / APPCAST
@@ -265,11 +319,9 @@ def stage_appcast(tag, version, commit, revision, dmg, build, digest, release_id
             raise ValueError("The finalized draft changed before the appcast upload.")
         if feed_id is not None:
             run("gh", "api", f"repos/{REPO}/releases/assets/{feed_id}", "-X", "DELETE", "--silent")
-        upload_url = f"https://uploads.github.com/repos/{REPO}/releases/{release_id}/assets?name={APPCAST}"
-        run("gh", "api", upload_url, "-X", "POST", "--input", str(saved),
-            "-H", "Content-Type: application/xml", "-H", f"Content-Length: {saved.stat().st_size}", "--silent")
+        upload_asset(release_id, saved, APPCAST, "application/xml")
         uploaded_draft, uploaded = release_assets(release_id, tag, base_hashes)
-        if not uploaded_draft or any(uploaded[n] != assets[n] for n in BASE_ASSETS) \
+        if not uploaded_draft or any(uploaded[n] != assets[n] for n in FINAL_ASSETS) \
                 or uploaded.get(APPCAST, (None, None))[1] != checksum:
             raise ValueError("The signed appcast upload did not finish on the same finalized draft.")
         assets = uploaded
@@ -354,6 +406,7 @@ def last_verified_step(tag, commit, info, channel_status, state=None):
     | none                        | any                              | any                       | "none"              |
     | asset set not final         | any                              | any                       | "tag created"       |
     | draft, three base files     | any                              | any                       | "installer staged"  |
+    | draft, with the SBOM        | any                              | any                       | "SBOM uploaded"     |
     | draft, with appcast         | any                              | any                       | "appcast uploaded"  |
     | published                   | none matches                     | any                       | "release published" |
     | published                   | matches                          | build withdrawn           | stops (ValueError)  |
@@ -368,11 +421,11 @@ def last_verified_step(tag, commit, info, channel_status, state=None):
     if not info:
         return "none"
     assets = {a["name"]: a for a in info["assets"]}
-    if set(assets) not in (BASE_ASSETS, APPCAST_ASSETS) or len(assets) != len(info["assets"]) or any(
+    if set(assets) not in ASSET_SETS or len(assets) != len(info["assets"]) or any(
             a.get("state", "uploaded") != "uploaded" or not a.get("digest") for a in assets.values()):
         return "tag created"
     if info["isDraft"]:
-        return "appcast uploaded" if APPCAST in assets else "installer staged"
+        return "appcast uploaded" if APPCAST in assets else "SBOM uploaded" if SBOM in assets else "installer staged"
     record = completion_record(tag, commit, info, state)
     if record is None:
         return "release published"
@@ -474,7 +527,7 @@ def resume(tag, version, commit, info, channel):
     # lost its installer, or the whole release, and must free the next run.
     stop_if_withdrawn(tag, status)
     names = {asset["name"] for asset in info["assets"]} if info else set()
-    if names not in (BASE_ASSETS, APPCAST_ASSETS):
+    if names not in ASSET_SETS:
         if info and not info["isDraft"]:
             raise ValueError("Published release is incomplete. Investigate before promoting.")
         run("scripts/stage_mac_installer.sh", tag)
@@ -499,7 +552,8 @@ def resume(tag, version, commit, info, channel):
         rehearsal = rehearsal_receipt(file, build, commit, digest)
         # The source stamp and CAIO's attestation of the embedded build ID, commit
         # and digest have passed: only now is the SBOM kept for this build ID.
-        record_sbom(commit, version, build, file, digest)
+        sbom = record_sbom(commit, version, build, file, digest)
+        base_hashes[SBOM] = hashlib.sha256(sbom.read_bytes()).hexdigest()
         receipt_path = STATE / f"{build}-caio.json"
         receipt_path.write_text(json.dumps(rehearsal, indent=2) + "\n")
         require_main(commit)
@@ -507,13 +561,14 @@ def resume(tag, version, commit, info, channel):
                                   "--json", "databaseId,assets,isDraft,isPrerelease,tagName"))
         if final["tagName"] != tag or not final["isPrerelease"]:
             raise ValueError("Refusing publication of an unexpected release.")
+        # Beside the installer, before the appcast is signed and before publication.
+        assets = publish_sbom(tag, commit, build, digest, final["databaseId"], base_hashes, sbom)
         if revision is None:
-            if {asset["name"] for asset in final["assets"]} != BASE_ASSETS:
+            if assets.keys() != FINAL_ASSETS:
                 raise ValueError("Unexpected or incomplete legacy release assets.")
-            release_assets(final["databaseId"], tag, base_hashes)
         else:
             signed_assets = stage_appcast(tag, version, commit, revision, file, build, digest,
-                                          final["databaseId"], base_hashes)
+                                          final["databaseId"], base_hashes, assets)
         if final["isDraft"]:
             run("gh", "release", "edit", tag, "-R", REPO, "--draft=false", "--prerelease", "--latest=false",
                 "--verify-tag", "--title", f"Leverage {tag} for Apple Silicon",
@@ -524,6 +579,10 @@ def resume(tag, version, commit, info, channel):
         verify_entry_points(commit)
         if revision is not None:
             verify_public_appcast(final["databaseId"], tag, base_hashes, signed_assets)
+        # Every published asset, by ID and digest, the SBOM included, for either kind of
+        # installer: nothing is promoted beside a release that lost or changed one.
+        if release_assets(final["databaseId"], tag, {}) != (False, signed_assets if revision is not None else assets):
+            raise ValueError("The published release differs from the verified assets; not promoted.")
         run(*channel, "promote", *selection)
         public = json.loads(output("scripts/verify_mac_rehearsal.sh", "public", tag, digest))
         urls = {f"https://{host}/download/mac" for host in ("ageoflever.com", "www.ageoflever.com")}
@@ -534,7 +593,8 @@ def resume(tag, version, commit, info, channel):
         (STATE / f"{build}-public.json").write_text(json.dumps(public, indent=2) + "\n")
         # The last read must still be exactly what was verified: every asset, by ID and
         # digest, including the appcast whose signature stage_appcast verified. A legacy
-        # release keeps its three staged files with the digests downloaded and rehearsed.
+        # release keeps its three staged files with the digests downloaded and rehearsed,
+        # and the SBOM with the digest of the kept record.
         draft, verified = release_assets(final["databaseId"], tag, {})
         if draft or (verified != signed_assets if revision is not None else
                      {name: checksum for name, (_, checksum) in verified.items()} != base_hashes):

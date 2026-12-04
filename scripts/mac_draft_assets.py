@@ -14,8 +14,10 @@ DMG = "Leverage-macOS-arm64.dmg"
 SUMS = "SHA256SUMS"
 RECEIPT = "build.json"
 APPCAST = "Leverage-appcast.xml"
+SBOM = "Leverage-macOS-arm64.cdx.json"
 FINAL = {DMG, SUMS, RECEIPT}
-FINAL_WITH_APPCAST = FINAL | {APPCAST}
+# Added by scripts/deploy_mac_beta.py to a finalized draft only, never during notarization.
+LATE = {SBOM: "SBOM", APPCAST: "appcast"}
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 SHA = r"[0-9a-f]{64}"
 
@@ -29,15 +31,15 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def appcast_identity(assets):
-    if APPCAST not in assets:
-        return None
-    require(assets.keys() == FINAL_WITH_APPCAST and not assets[DMG].get("label"),
-            "Unexpected appcast before notarization is finalized")
-    appcast = assets[APPCAST]
-    require(type(appcast["id"]) is int and appcast["id"] > 0
-            and re.fullmatch("sha256:" + SHA, appcast["digest"] or ""), "Invalid appcast identity")
-    return appcast["id"], appcast["digest"]
+def late_identity(assets):
+    """The ID and digest of each asset added after notarization was finalized, by name."""
+    late = {name: assets[name] for name in LATE if name in assets}
+    for name, item in late.items():
+        require(assets.keys() == FINAL | late.keys() and not assets[DMG].get("label"),
+                f"Unexpected {LATE[name]} before notarization is finalized")
+        require(type(item["id"]) is int and item["id"] > 0
+                and re.fullmatch("sha256:" + SHA, item["digest"] or ""), f"Invalid {LATE[name]} identity")
+    return {name: (item["id"], item["digest"]) for name, item in late.items()}
 
 
 class Draft:
@@ -52,9 +54,9 @@ class Draft:
         require(release["draft"] and release["tag_name"] == self.tag
                 and release["prerelease"] == ("-beta." in self.tag), "Incorrect release or no longer a draft")
         assets = {a["name"]: a for a in release["assets"]}
-        require(len(assets) == len(release["assets"]) and assets.keys() <= FINAL_WITH_APPCAST | {SIGNED},
+        require(len(assets) == len(release["assets"]) and assets.keys() <= FINAL | LATE.keys() | {SIGNED},
                 "Duplicate or unexpected draft assets")
-        appcast_identity(assets)
+        late_identity(assets)
         # GitHub can retain an empty "starter" asset after an interrupted upload.
         # Only the serialized workflow may clean up its own failed final upload.
         starters = [a for a in assets.values() if a["state"] == "starter"]
@@ -109,8 +111,8 @@ def receipt(data, tag, source, sha):
 
 def stage(draft, tag, source, candidate, mode, folder):
     assets = draft.inspect(candidate if mode != "verify" else None)
-    original_appcast = appcast_identity(assets)
-    expected_final = FINAL_WITH_APPCAST if original_appcast else FINAL
+    original_late = late_identity(assets)
+    expected_final = FINAL | original_late.keys()
 
     def checked_input(current):
         if SIGNED in current:
@@ -169,10 +171,13 @@ def stage(draft, tag, source, candidate, mode, folder):
     # Re-read by immutable release and asset IDs before removing anything. The
     # workflow's concurrency group serializes every writer of the final set.
     final = draft.inspect()
-    require(appcast_identity(final) == original_appcast, "Final appcast changed during staging")
+    final_late = late_identity(final)
+    for name, identity in original_late.items():
+        require(final_late.get(name) == identity, f"Final {LATE[name]} changed during staging")
+    require(final_late.keys() == original_late.keys(), "Final asset set changed during staging")
     checked_input(final)
-    if original_appcast:
-        draft.read(final[APPCAST])
+    for name in original_late:
+        draft.read(final[name])
     require(FINAL <= final.keys() and final[DMG]["id"] == disk["id"] and final[DMG]["digest"] == disk["digest"]
             and (final[DMG].get("label") or "") == label
             and json.loads(draft.read(final[RECEIPT])) == data and draft.read(final[SUMS]) == sidecars[SUMS],
