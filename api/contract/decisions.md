@@ -477,6 +477,32 @@ Where two inventories chose differently, the decision names the conflict.
   call, and every later report with a spend above zero in that project
   was refused. Alternatives: a lower ceiling, or one set in workspace
   settings; or a total that saturates instead of refusing.
+- **DB-58** `[shape]` Awaiting the owner (question 45 in
+  `docs/IMPLEMENTATION.md`; pull request #203 is held until it is
+  answered). `mention.attempt_ended` gains the ending `failed` as
+  version 2, not in place: the public beta-3 build wrote version 1, and a
+  released version is never edited (README, Versioning). Version 1 stays
+  registered for the logs that hold it, and every golden trace moved to
+  version 2. The seat that holds the attempt writes `failed` through the
+  agent command `fail_mention`, only while the attempt is open; the
+  mention returns to waiting with `rearm_required` true, as after a
+  timeout. Cost stays on `report_mention_cost`, which may arrive after
+  the attempt ends. Once a server writes a `failed` ending, an earlier
+  beta cannot read that database's log. Alternatives: an optional ending
+  on `report_mention_cost`, which would give a spend report a second
+  meaning; or no new ending, leaving the 10-minute timer as the only end.
+- **DB-59** `[shape]` `CreateTaskRequest` gains the optional
+  `attempt_id`, sent only with `mention_id` (422 `invalid` alone).
+  `create_task` checks, under the workspace lock, that the named attempt
+  is the mention's open one, and refuses `invalid_state` otherwise: a
+  proposal of attempt A that reaches the API after Ask again started
+  attempt B never uses B's task request (FR-128, question 45). The
+  attempt's own key already kept A from creating twice; it did not keep
+  A from creating once in B's place. Omitted, the request is checked
+  against whichever attempt is open, as before, so an older client keeps
+  today's behaviour. The reference runner and the join instructions send
+  it. Alternatives: a required field, which would refuse every older
+  client's task request; or the attempt in the path, a second operation.
 
 ## State machine (SM)
 

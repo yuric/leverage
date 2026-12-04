@@ -52,7 +52,7 @@ class CreateTaskContractTest < Minitest::Test
     shape = schemas.fetch("CreateTaskRequest")
     assert_equal false, shape["additionalProperties"]
     assert_equal %w[criteria title], shape.fetch("required").sort
-    assert_equal %w[criteria details label_names mention_id priority project_id tags title work_reference], shape.fetch("properties").keys.sort
+    assert_equal %w[attempt_id criteria details label_names mention_id priority project_id tags title work_reference], shape.fetch("properties").keys.sort
     %w[actions state minimum_strength_rank budget_cap].each { |field| refute shape["properties"].key?(field), field }
     assert_equal 1, shape.dig("properties", "criteria", "minItems")
     assert_equal 24_002, shape.dig("properties", "details", "maxLength")
@@ -60,6 +60,8 @@ class CreateTaskContractTest < Minitest::Test
     assert validator("CreateTaskRequest").valid?(good)
     refute validator("CreateTaskRequest").valid?(good.merge("actions" => [])), "actions are the owner's"
     refute validator("CreateTaskRequest").valid?(good.merge("criteria" => [])), "a contract has criteria"
+    attempt = { "mention_id" => "00000000-0000-4000-8000-000000000001", "attempt_id" => "00000000-0000-4000-8000-000000000002" }
+    assert validator("CreateTaskRequest").valid?(good.merge(attempt)), "a mention's proposal names its attempt (FR-128)"
   end
 
   def test_the_answer_names_the_task_and_where_it_stands
