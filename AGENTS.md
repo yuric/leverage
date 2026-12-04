@@ -324,10 +324,13 @@ research, and the following code and checks.
   scripts), the marketing page and deployment tests, and the subscription
   preview's mock model tests, on every pull request, except that a pull
   request that changes only documents no code reads skips the API, Swift,
-  account and hosting tests (`ci_code_changed.py` decides). On Linux the
-  end-to-end runs (`e2e_core_loop.sh`, `e2e_handoff.sh`, `e2e_rule_checks.sh`,
+  account, hosting and Linux lane tests (`ci_code_changed.py` decides). On
+  Linux a pull request also builds the end-to-end lane, runs the kit and
+  runner lane tests and the self-tests of the end-to-end, developer-check,
+  secret scan, `.env`, speed report and made-up provider scripts. On Linux
+  the end-to-end runs (`e2e_core_loop.sh`, `e2e_handoff.sh`, `e2e_rule_checks.sh`,
   `e2e_questions_approvals.sh`, `e2e_credentials.sh`, `e2e_tokens.sh`), the
-  restore drill and the made-up provider check run on every push to `main`
+  restore drill and the full made-up provider check run on every push to `main`
   and on `workflow_dispatch`, not on pull requests. Every commit on `main`
   gets a run that no later merge cancels;
   `.github/workflows/docs.yml`: the Markdown, link, PRD, rules, changelog
@@ -457,8 +460,12 @@ owner has read it.
 
 ## Checks
 
-These run on every pull request and must pass. Run them locally before you
-report work as done:
+These run on every pull request and must pass, except that a pull request
+that changes only documents no code reads skips the code jobs, among them
+the Linux lanes and script self-tests (`ci_code_changed.py` decides). The
+end-to-end scripts, the restore drill, the speed run and the full made-up
+provider check are not in this list and run only on `main`. Run them locally
+before you report work as done:
 
 ```bash
 npx --yes markdownlint-cli2@0.24.2 "**/*.md"               # Markdown lint, CI's version
