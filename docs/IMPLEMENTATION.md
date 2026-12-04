@@ -255,7 +255,11 @@ rule of a token provider, and every opencode reply file, is `invented`
   volume before target writes. Public packaging and installed-beta cutover
   remain open. A [production static-site push](beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
   used a separate Mac client to verify the approved manifest in ECR.
-  Shipping-helper integration and hosting-side refusal checks remain open. A separate offline web-app
+  A [private helper rehearsal](beta-setup/runtime-evaluation.md#a-tasks-own-files-in-the-private-helper-december-4-2026)
+  built a submitted static site, pushed the approved manifest and verified
+  the live files and signed receipt. The owner’s
+  read of the helper PR is pending. Hosting-side refusal checks and the
+  public release check on an 8 GB M1 remain open. A separate offline web-app
   build passed its health and artifact checks. The owner’s read of
   [#317](https://github.com/yuric/leverage/pull/317) is pending. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
   returned a verified static-site archive to the Mac. The repository approval fixture

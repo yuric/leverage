@@ -487,6 +487,60 @@ Production grant refusal before approval, cross-repository denial, a
 different digest at deployment, the shipping helper and the public Mac
 without Docker remain unverified.
 
+## A task’s own files in the private helper, December 4, 2026
+
+On the 96 GB development Mac, the release-compiled helper had the same
+Developer ID team as beta.6. A private compile flag selected its image
+backend. The helper polled the disposable workspace and took the
+`snapshot_work` and `build_image` requests. The workspace services came
+from beta.6 and ran in developer Docker. Two stand-in seats submitted
+and reviewed a static site made for this task.
+
+A separate verifier recomputed the frozen snapshot’s hash. The signed
+beta.6 review responses returned the task folder as the top-level work
+reference. For this run the reviewer compared the files at that path
+with the frozen copy before passing the review. The helper built from
+the frozen copy. Its worker ran in a two-CPU, 2 GiB Linux guest without
+host mounts. The BuildKit service and its children had IP access denied.
+The helper supplied the generated Dockerfile, requested Linux ARM64 and
+retained the manifest under its SHA-256 digest:
+
+```text
+sha256:447702107592225471a3ae7da416647396f97311d553aeb879af4c2cc8dd9713
+```
+
+The verifier hashed the manifest, config and layer and compared all three
+files in the image with the task’s files: the page, its nested SVG and
+the app manifest. The environment marker stayed out of the snapshot.
+A second dotfile reached the snapshot and stayed out of the image.
+The owner’s pending approval showed the helper’s digest. At that point
+the server had completed two helper requests and queued no deploy.
+
+After owner approval, production hosting granted access to the disposable
+task’s ECR repository. The helper pushed the image. An initial observer
+check tried to read a layer with the push credential and stopped the
+request before deployment. The operator corrected the check to fetch the
+manifest, which that grant permits. The ordinary Retry deploy reused the
+approval and obtained a fresh grant. The registry’s 476 manifest bytes
+matched the verified local manifest byte for byte.
+
+Hosting deployed that digest and returned a signed receipt. The workspace
+accepted it and marked the task Done. An independent OpenSSL check
+verified the signature with the published receipt key and matched the
+workspace, task, action, digest and address. The site remained private.
+After a normal web sign-in, the owner opened it through its gate and
+verified all three served files against the originals. The earlier
+push-only reservation was retained.
+
+The review claim and briefing refresh now return the same work reference
+as the briefing itself. HTTP tests cover the frozen snapshot, a waived
+snapshot and an ordinary task. The beta.6 workspace used in the live run
+predates that correction.
+
+The public beta still uses Docker. The installed-app migration,
+background services, web-app task build and qualification on a clean
+8 GB M1 remain open. [Private build procedure](../../scripts/runtime-prototype/builder/README.md#build-a-task-snapshot-with-the-helper).
+
 ## Private offline web-app build, December 4, 2026
 
 A second signed private builder used the same read-only ARM64 Ubuntu

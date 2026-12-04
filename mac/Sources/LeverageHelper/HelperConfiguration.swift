@@ -21,6 +21,11 @@ struct HelperSettings: Sendable {
     /// shipped helper, which refuses the override at startup.
     var providerAPIBase: URL?
 
+    #if LEVERAGE_MANAGED_IMAGE_REHEARSAL
+    /// The private build takes its pinned image tools beside the helper.
+    var managedImageToolsFolder: URL? = nil
+    #endif
+
     var home: String { environment[EnvironmentKeys.home] ?? NSHomeDirectory() }
     /// `<support folder>/logs`, where each run's output goes (CL-29).
     var logsFolder: URL { supportFolder.appendingPathComponent("logs", isDirectory: true) }
@@ -77,13 +82,22 @@ struct HelperConfiguration: Sendable, CustomStringConvertible, CustomDebugString
             own[EnvironmentKeys.hostingURL] = nil
             own[EnvironmentKeys.dockerPath] = nil
         }
-        settings = HelperSettings(
+        let common = HelperSettings(
             apiBaseURL: apiBaseURL,
             supportFolder: URL(fileURLWithPath: support, isDirectory: true),
             runnerPath: runner,
             toolDir: value(EnvironmentKeys.toolDir),
             environment: own,
             providerAPIBase: providerHTTP.loopbackOverride)
+        #if LEVERAGE_MANAGED_IMAGE_REHEARSAL
+        var diagnostic = common
+        if !publicRelease {
+            diagnostic.managedImageToolsFolder = URL(fileURLWithPath: executablePath).deletingLastPathComponent()
+        }
+        settings = diagnostic
+        #else
+        settings = common
+        #endif
     }
 
     var description: String {

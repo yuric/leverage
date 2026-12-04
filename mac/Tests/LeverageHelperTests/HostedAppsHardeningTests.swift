@@ -221,7 +221,7 @@ struct HostedDockerLoginTests {
     func concurrentPushes() async throws {
         let hosted = try HostedRig()
         let (_, digest) = try await hosted.snapshotAndBuild()
-        let docker = hosted.hosted.docker
+        let docker = hosted.hosted.imageTool
         func grant(_ name: String) -> PushGrant {
             PushGrant(
                 grantID: "grant_" + String(repeating: name, count: 26), imageDigest: digest, newApp: false,

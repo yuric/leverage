@@ -91,5 +91,39 @@ It asks the service to deploy both an absent image and a second manifest
 that really exists. The registry's disposable basic credential covers
 that registry. The [production push](../../../docs/beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
 was verified separately by a standalone Mac client on a disposable
-account. The shipping helper, hosting-side refusal checks and the
-production deploy receipt remain unverified.
+account. The [task rehearsal](../../../docs/beta-setup/runtime-evaluation.md#a-tasks-own-files-in-the-private-helper-december-4-2026)
+later exercised the helper and received a production deploy receipt.
+Hosting-side refusal checks remain open.
+
+## Build a task snapshot with the helper
+
+The private helper uses the ordinary snapshot, review, owner approval and
+deploy requests. It can build a static site from the submitted task folder
+through a BuildKit Unix socket. A normal Mac build uses its usual backend.
+The rehearsal build command on the Apple Silicon development Mac is:
+
+```bash
+LEVERAGE_ONLY=helper swift build --package-path mac -c release \
+  --product LeverageHelper -Xswiftc -DLEVERAGE_MANAGED_IMAGE_REHEARSAL
+```
+
+Stage the helper beside the extracted Darwin ARM64 `buildctl` and
+`crane` executables in a private directory. Verify the upstream
+archives against these SHA-256 hashes before extracting them:
+
+| Release archive | SHA-256 |
+| --- | --- |
+| BuildKit v0.35.1 Darwin ARM64 | `69a84f3d350caa927b398a8ff65130b02b28e72e80d083893dea17606682df86` |
+| BuildKit v0.35.1 Linux ARM64 | `46c7d1799250bd8b31266ed718715ab9d3464bad0455d5bfbe48e2eeb92ca965` |
+| crane v0.22.1 Darwin ARM64 | `2231fc8df8806d20d680ff1225db44e095a55dd6ac1ae8eced4faf4b278b78fb` |
+
+Use an isolated disposable Linux worker with no host mounts. Deny the
+worker network access. Forward its BuildKit Unix socket to
+`hosted/buildkit.sock` under the helper’s private support directory.
+Check it with `buildctl --addr unix:///absolute/path/to/buildkit.sock
+debug workers`. Keep registry credentials on the Mac. Start the helper
+for the disposable workspace. Submit the task’s static-site folder for
+review and approve its displayed image digest. Approval authorizes the
+helper to push the retained image and start its deployment. Record the
+digest independently from the registry and compare the live files with
+the task files through the owner’s normal sign-in.
