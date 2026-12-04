@@ -39,6 +39,9 @@ jobs:
           LEVERAGE_TEST_PATIENCE: "4"
         run: |
           python3 -I scripts/runtime-prototype/candidate/test-package.py
+          xcrun swiftc -framework Virtualization scripts/runtime-prototype/hosted/RehearsalBridge.swift \
+            scripts/runtime-prototype/candidate/tests/main.swift -o "$RUNNER_TEMP/test-workspace-relay"
+          "$RUNNER_TEMP/test-workspace-relay"
           xcrun swiftc -typecheck -target arm64-apple-macos14.0 -framework Virtualization \
             -DLEVERAGE_GUEST_REHEARSAL -DLEVERAGE_MANAGED_CANDIDATE \
             scripts/runtime-prototype/signed/main.swift scripts/runtime-prototype/hosted/RehearsalBridge.swift

@@ -40,7 +40,8 @@ The normal hosted sign-in and workspace grant checks still apply.
 
 The VM has no NIC. Rails reaches its fixed hosted account authority over
 a virtio socket. The API listens through the guest bridge on a loopback
-port in the Mac app's normal workspace range. The sweep uses the restricted
+port in the Mac app's normal workspace range. It keeps the connection open
+through the API’s 30-second idle polls. The sweep uses the restricted
 database role. The daily backup writes to the separate `backups` folder
 under the candidate's support directory.
 

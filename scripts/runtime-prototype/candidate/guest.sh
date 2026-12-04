@@ -93,17 +93,22 @@ while kill -0 "$bridge" 2>/dev/null; do
   sleep 1
 done
 wait "$bridge"
-phase shutdown
-for service in backup sweep api db; do
-  signal=SIGTERM
-  if [[ "$service" == db ]]; then signal=SIGINT; fi
-  "${ctr[@]}" tasks kill --signal "$signal" "$service"
-  for ((i=0; i<25; i++)); do
-    containers=$("${ctr[@]}" containers list -q)
-    if ! grep -Fxq "$service" <<<"$containers"; then break; fi
+# Stop clients together. Puma can still be finishing a 30-second API
+# poll after the bridge closes; let it drain before stopping PostgreSQL.
+wait_for_removal() {
+  local limit=$1 pattern=$2 names i
+  for ((i=0; i<limit; i++)); do
+    names=$("${ctr[@]}" containers list -q)
+    if ! grep -Eq "$pattern" <<<"$names"; then return 0; fi
     sleep 1
   done
-  ! grep -Fxq "$service" <<<"$containers" || exit 1
-done
+  return 1
+}
+phase shutdown-workers
+for service in backup sweep api; do "${ctr[@]}" tasks kill --signal SIGTERM "$service"; done
+wait_for_removal 60 '^(backup|sweep|api)$'
+phase shutdown-database
+"${ctr[@]}" tasks kill --signal SIGINT db
+wait_for_removal 30 '^db$'
 test ! -e "$state/db/postmaster.pid"
 echo LEVERAGE_PROBE_OK >/dev/hvc0

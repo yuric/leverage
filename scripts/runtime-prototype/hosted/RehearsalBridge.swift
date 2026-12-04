@@ -91,8 +91,11 @@ final class RehearsalBridge: NSObject, VZVirtioSocketListenerDelegate {
     }
 
     private static func relay(_ tcp: Int32, _ connection: VZVirtioSocketConnection) {
-        defer { close(tcp); withExtendedLifetime(connection) {} }
-        let link = connection.fileDescriptor
+        withExtendedLifetime(connection) { relay(tcp, connection.fileDescriptor) }
+    }
+
+    static func relay(_ tcp: Int32, _ link: Int32) {
+        defer { close(tcp) }
         for fd in [tcp, link] {
             guard fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK) == 0 else { return }
             var yes: Int32 = 1
@@ -104,7 +107,11 @@ final class RehearsalBridge: NSObject, VZVirtioSocketListenerDelegate {
                      pollfd(fd: link, events: Int16(POLLIN), revents: 0)]
         var buffer = [UInt8](repeating: 0, count: 32768)
         while peers.contains(where: { $0.fd >= 0 }) {
-            guard Darwin.poll(&peers, 2, 30000) > 0 else { return }
+            // The workspace can hold GET /next for 30 seconds. Its Mac
+            // clients allow another 15 seconds for the HTTP response.
+            let result = Darwin.poll(&peers, 2, 60_000)
+            if result < 0 && errno == EINTR { continue }
+            guard result > 0 else { return }
             for i in peers.indices where peers[i].revents != 0 {
                 let target = i == 0 ? link : tcp
                 let count = Darwin.read(peers[i].fd, &buffer, buffer.count)
