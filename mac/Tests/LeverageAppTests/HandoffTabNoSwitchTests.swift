@@ -186,10 +186,13 @@ struct HandoffTabNoSwitchTests {
                 if owner.calls.contains(where: { $0.operation == .reorderCredentials }) { break scan }
             }
         }
+        // The rows move at once, before the server is asked, so the wait is
+        // for the server's call too: the fake records the call before it runs
+        // the scripted answer that notes the order.
+        let moved = [Fixtures.secondLoginID, Fixtures.loginID]
         try #require(
-            await ShellFixtures.eventually { model.rows.map(\.name) == [names[1], names[0]] },
-            "the move control moved nothing: \(model.rows.map(\.name))")
-        #expect(asked.value == [Fixtures.secondLoginID, Fixtures.loginID], "\(asked.value)")
+            await ShellFixtures.eventually { model.rows.map(\.name) == [names[1], names[0]] && asked.value == moved },
+            "the move control moved nothing: \(model.rows.map(\.name)), the server was asked for \(asked.value)")
         #expect(Set(owner.calls.map(\.operation)) == [.reorderCredentials], "\(owner.calls.map(\.operation))")
     }
 

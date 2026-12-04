@@ -12,6 +12,7 @@ class World
   ACTION = "00000000-0000-4000-8000-000000000301".freeze
   DIGEST = ("5d1e3f2a" * 8).freeze
   OTHER_DIGEST = ("a1b2c3d4" * 8).freeze
+  THIRD_DIGEST = ("c0ffee12" * 8).freeze
   WEB_ROLE = "arn:aws:iam::111111111111:role/leverage-accounts-production-web".freeze
   WORKER_ROLE = "arn:aws:iam::111111111111:role/leverage-accounts-production-worker".freeze
   ROUTER_SECRET = "made-up-router-secret".freeze
@@ -34,7 +35,7 @@ class World
     @lines = []
     @kv = Fakes::KV.new
     @edge = Fakes::Edge.new(@journal)
-    @store = Hosting::Store.new(@kv, edge: @edge, log: ->(line) { @lines << line })
+    @store = Hosting::Store.new(@kv, edge: @edge, log: ->(line) { @lines << line }, clock: -> { @time })
     @accounts = Fakes::Accounts.new
     @accounts.sessions[TOKEN] = { "account_id" => ACCOUNT, "verified" => true, "locked" => false }
     @accounts.sessions[OTHER_TOKEN] = { "account_id" => OTHER_ACCOUNT, "verified" => true, "locked" => false }
@@ -163,6 +164,8 @@ class World
         Hosting::Remover.new(@deps).run(payload["remove_app"])
       elsif payload["remove_deploy"]
         Hosting::Remover.new(@deps).run_deploy_removal(payload["remove_deploy"])
+      elsif payload["clean_up"]
+        Hosting::Deployer.new(@deps).run(payload["clean_up"])
       else
         Hosting::Teardown.new(@deps).run(payload["teardown_account"])
       end

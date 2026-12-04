@@ -104,6 +104,34 @@ module Hosting
         @store.update_app(app_id, set: set)
       end
       reconcile_edge
+      sweep
+    end
+
+    # A succeeded deploy whose cleanup has not finished this long after it
+    # succeeded, the deploy worker's timeout, is cleaned up by a teardown
+    # worker, for at most CLEANUP_DAYS.
+    CLEANUP_RETRY_AFTER = 900
+    CLEANUP_DAYS = 7
+
+    # The hourly sweep, after the edge's mend: ends what no call or worker
+    # is left to end. A deploy with no worker left is failed
+    # (Store#settle_deploy); a succeeded deploy whose cleanup did not
+    # finish (Deployer#clean_up!) is handed to a teardown worker, which
+    # runs the deploy worker's cleanup; and a removal of an app or of one
+    # deploy whose worker stopped is started again (Remover). One item's
+    # failure is logged and the rest go on; the sweep then raises, so the
+    # figures function's Errors alarm counts it.
+    def sweep
+      now = @deps.now
+      failures = each_swept(-> { @store.all_deploys }) do |deploy|
+        deploy = @store.settle_deploy(deploy)
+        next unless cleanup_due?(deploy, now)
+        @deps.functions.invoke_async(@deps.config.teardown_function_name, { "clean_up" => deploy["deploy_id"] })
+      end
+      remover = Remover.new(@deps)
+      failures += each_swept(-> { @store.removing_apps }) { |app| remover.start(app) }
+      failures += each_swept(-> { @store.running_deploy_removals }) { |grant| remover.start_deploy_removal(grant) }
+      raise "the sweep failed for #{failures} items" if failures.positive?
     end
 
     # Budget's stop (gate 1, HA-13): "Stop new apps only". An SNS message
@@ -120,6 +148,27 @@ module Hosting
     end
 
     private
+
+    def cleanup_due?(deploy, now)
+      return false unless deploy["state"] == "succeeded" && deploy["cleaned_up"] != true && deploy["finished_at"]
+      age = now - Time.iso8601(deploy["finished_at"])
+      age > CLEANUP_RETRY_AFTER && age < CLEANUP_DAYS * 86_400
+    end
+
+    # Returns the number of failures, each logged: the items' read, or
+    # each item whose block raised.
+    def each_swept(items)
+      items.call.count do |item|
+        yield item
+        false
+      rescue StandardError => e
+        @deps.log.call({ "event" => "sweep_failed", "pk" => item["pk"], "error" => e.class.name })
+        true
+      end
+    rescue StandardError => e
+      @deps.log.call({ "event" => "sweep_failed", "error" => e.class.name })
+      1
+    end
 
     # The edge's copy of the name table, mended hourly (EdgeSites).
     def reconcile_edge

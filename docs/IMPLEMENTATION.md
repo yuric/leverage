@@ -2995,6 +2995,25 @@ skeleton's pull request description, as rule AR-004 asks.
     safe, because nothing in the dump tells which tokens were revoked later.
 
 <!-- markdownlint-disable-next-line MD029 -->
+49. **How long a Hosted apps deploy may take, and how soon a stopped one
+    ends.** The PRD sets no limit. Chosen in
+    [#224](https://github.com/yuric/leverage/pull/224), the smallest
+    reversible option: no deploy step up to the switch begins 15 minutes
+    after the deploy started, the helper follows a deploy or a removal for
+    17 minutes, and a deploy whose step began 16 minutes ago is failed on
+    its owner's read. When nobody calls, the hourly figures run is the
+    automatic recovery: it fails such a deploy, and starts again a removal
+    or a cleanup whose worker stopped, so these can take up to about an
+    hour and a quarter to end. A grant for a digest whose image is being
+    deleted is refused and retried until the deletion ends, or for at
+    most 16 minutes when its worker stopped. Each app keeps the version
+    a redeploy replaced, with its image and files, until the next
+    redeploy, so a Waive after the Mac refused a receipt can put it back;
+    a Waive that cannot put an earlier version back leaves the app live.
+    The owner can choose other limits, or a schedule of its own for the
+    sweep.
+
+<!-- markdownlint-disable-next-line MD029 -->
 50. **What the Subscription page says in a build with no subscription
     service.** The PRD fixes no text; [the billing
     handoff](subscription/billing-handoff.md#what-the-mac-does) says only
@@ -3006,6 +3025,20 @@ skeleton's pull request description, as rule AR-004 asks.
     Two options:
     - **Keep the sentence** (chosen, smallest to reverse).
     - **Keep the failure message** for every build, as before this change.
+
+<!-- markdownlint-disable-next-line MD029 -->
+52. **How long a Hosted apps grant is kept, and when a deploy's switch
+    may still land.** The PRD sets neither. Chosen in the hosting lifecycle
+    follow-ups, the smallest reversible options: a grant keeps no expiry
+    from its issue, like the deploy record it may name, so a Waive finds it
+    however late, also one whose push failed; a Waive naming a grant the
+    app does not know is refused `404 grant_not_found`
+    ([hosting-api.md](hosted-apps/hosting-api.md#remove-app)). The Mac
+    helper treats it as any final refusal. A deploy's switch is not sent
+    after minute 15, but a switch sent in time whose answer was lost may
+    commit a little later and is read back, so minute 15 is a submission
+    deadline, not a hard cutoff. The owner can choose an expiry for grants
+    that started nothing, or a hard cutoff with a margin before minute 15.
 
 ## Waiting for the owner
 

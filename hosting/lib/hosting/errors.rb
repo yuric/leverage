@@ -16,8 +16,16 @@ module Hosting
     end
   end
 
-  # A conditional write whose condition did not hold.
-  class ConditionFailed < StandardError; end
+  # A conditional write whose condition did not hold. failed: in a
+  # transaction, the places of the writes whose condition failed.
+  class ConditionFailed < StandardError
+    attr_reader :failed
+
+    def initialize(message = "the condition did not hold", failed: [])
+      @failed = failed
+      super(message)
+    end
+  end
 
   # A transaction that met another on the same items: worth trying again.
   class Busy < StandardError; end
@@ -29,6 +37,20 @@ module Hosting
 
   # An invoke the router or the deployer stopped waiting for.
   class InvokeTimeout < StandardError; end
+
+  # An invoke Lambda refused for want of concurrency: it never ran. A kind
+  # of InvokeTimeout, as the router answers both alike (HA-17); the deploy
+  # worker logs which it was (Deployer#unpack_site).
+  class InvokeThrottled < InvokeTimeout; end
+
+  # A deploy's switch that would have begun after the deploy's deadline
+  # (Deployer::DEADLINE): nothing was written (Store#switch!).
+  class PastDeadline < StandardError; end
+
+  # A second delivery of the deploy worker that met the first one's
+  # publication (Deployer#record_version): it stops without touching the
+  # deploy, which the first delivery goes on with.
+  class DuplicateWorker < StandardError; end
 
   # A deploy step that cannot go on; code is a failure code of the deploy
   # object.
