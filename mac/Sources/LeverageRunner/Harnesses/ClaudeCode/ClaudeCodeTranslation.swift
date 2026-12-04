@@ -9,6 +9,8 @@ import LeverageKit
 /// --permission-mode <mode> --strict-mcp-config --setting-sources user`.
 /// The check adds `--tools ""` (probe); a review runs `dontAsk` and a build
 /// `acceptEdits` (help), each with `--model` and `--effort` when set (help).
+/// A build with earlier runs' transcripts adds `--add-dir <folder>` (help),
+/// so that it may read them (FR-201).
 /// `--strict-mcp-config` takes no value and `--setting-sources user` is a
 /// value its help lists (WP11's step 0): with `CLAUDE_CONFIG_DIR` on the
 /// account folder Leverage made, the work folder's own settings, hooks and
@@ -46,6 +48,12 @@ struct ClaudeCodeTranslation: IsolatedHarnessTranslation {
             "--strict-mcp-config", "--setting-sources", "user",
         ]
         if input.purpose == .check { arguments += ["--tools", ""] }
+        // Earlier runs' transcripts, in a folder outside the work folder,
+        // which a build may read (FR-201); `--add-dir` gives the tool that
+        // folder besides its own (help).
+        if input.purpose == .build {
+            for folder in input.readableFolders { arguments += ["--add-dir", folder] }
+        }
         return arguments
             + HarnessTranslations.flags(model: ("--model", input.model), effort: ("--effort", input.effort))
     }
@@ -55,6 +63,24 @@ struct ClaudeCodeTranslation: IsolatedHarnessTranslation {
         if HarnessTranslations.flag(result["is_error"]) != false { throw ToolFailure.reportedError }
         guard let text = result["result"] as? String else { throw ToolFailure.unreadableOutput }
         return ToolAnswer(text: text, usage: HarnessTranslations.usage(result["usage"]))
+    }
+
+    /// The transcript of a run (FR-200): `--output-format json` prints one
+    /// result object, whose `session_id` is the thread id and whose `result`
+    /// is the agent's final answer, or, with `is_error`, the tool's own
+    /// error text, kept as a note. The tool calls and their results are not
+    /// in that output, so they are not in the transcript.
+    func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript {
+        let objects = ReplyReading.jsonObjects(in: String(decoding: standardOutput, as: UTF8.self))
+        guard let result = objects.last(where: { $0["type"] as? String == "result" }) ?? objects.last else {
+            return .unreadable
+        }
+        var transcript = HarnessTranscript(threadID: HarnessTranslations.string(result["session_id"]))
+        if let text = HarnessTranslations.string(result["result"]) {
+            transcript.entries.append(HarnessTranslations.flag(result["is_error"]) == true
+                ? .init(.note, "The tool reported an error: \(text)") : .init(.agent, text))
+        }
+        return transcript
     }
 
     // MARK: Limit and sign-out

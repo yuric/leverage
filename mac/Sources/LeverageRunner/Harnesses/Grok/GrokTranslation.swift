@@ -59,6 +59,16 @@ struct GrokTranslation: IsolatedHarnessTranslation {
         return ToolAnswer(text: text, usage: .none)
     }
 
+    /// The transcript of a run (FR-200): the plain text it prints is one
+    /// agent entry. It names no thread id and shows no tool call apart
+    /// from the text. Output that is not UTF-8, or is empty, gives nothing.
+    func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript {
+        guard let text = String(data: standardOutput, encoding: .utf8),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return .unreadable }
+        return HarnessTranscript(entries: [.init(.agent, text)])
+    }
+
     // MARK: Limit and sign-out
 
     var testedToolVersions: [String] { [] }

@@ -186,6 +186,16 @@ struct ClientPathsTests {
             _ = try await $0.agent.releaseTask(
                 taskID: F.task, reason: .unableToContinue, key: F.key("release_task"))
         },
+        "get_task_runs": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.agent.taskRuns(taskID: F.task)
+        },
+        "get_task_run_transcript": ClientCall(path: ["id": F.id(F.task), "rid": F.id(F.request)]) {
+            _ = try await $0.agent.taskRunTranscript(taskID: F.task, runID: F.request)
+        },
+        "record_transcript": ClientCall(path: ["id": F.id(F.task)]) {
+            _ = try await $0.agent.recordTranscript(
+                taskID: F.task, F.example(RecordTranscriptRequest.self), key: F.key("record_transcript"))
+        },
         "claim_next_review": ClientCall {
             _ = try await $0.agent.claimNextReview(key: F.key("claim_next_review"))
         },

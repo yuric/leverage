@@ -1,0 +1,329 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import LeverageKit
+import LeverageTestSupport
+import Testing
+
+@testable import LeverageRunner
+
+/// A builder's run transcript (FR-200) and its earlier runs (FR-201),
+/// against FakeAgentAPI and a scripted tool: each prompt is sent before the
+/// tool runs, what the tool showed after it, an interruption's note before
+/// the run ends, and recording never changes the build.
+@Suite("Run transcripts in the builder", .timeLimit(.minutes(Patience.minutes(1))))
+struct TranscriptFlowTests {
+    let taskID = UUID()
+    let firstID = UUID()
+    let secondID = UUID()
+
+    func criteria() -> [Criterion] {
+        [
+            Fixture.criterion(taskID, 1, "The copy names this year's prices.", id: firstID),
+            Fixture.criterion(taskID, 2, "The layout matches the rest of the site.", id: secondID),
+        ]
+    }
+
+    /// A builder loop that claims the task once, with `previousRuns` in its
+    /// briefing, and stops once it submitted or gave the task back.
+    func builder(
+        _ harness: Harness, driver: any ToolDriver, previousRuns: [TaskRun] = [],
+        interruption: Interruption? = nil, redaction: TranscriptRedaction = .none
+    ) -> RunnerLoop {
+        let loop = harness.loop(.builder, driver: driver, interruption: interruption, redaction: redaction)
+        let claim = Fixture.claim(
+            taskID, criteria: criteria(), workReference: harness.existingWork.path, previousRuns: previousRuns)
+        harness.api.script {
+            $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) }
+            $0.acknowledgeTaskBriefing = { _, _, _ in Fixture.done(.acknowledgeBriefing) }
+            $0.startCriterion = { _, _, _ in Fixture.done(.startCriterion) }
+            $0.passCriterion = { _, _, _, _ in Fixture.done(.passCriterion) }
+            $0.submitTask = { _, _, _ in Fixture.done(.submit) }
+            $0.releaseTask = { _, _, _ in Fixture.done(.release) }
+            $0.heartbeatTask = { _, _ in Fixture.beat() }
+        }
+        harness.next([NextItem(kind: .task)], then: loop)
+        return loop
+    }
+
+    static let evidence = "Done.\nLEVERAGE-EVIDENCE: proof.txt in the work folder"
+
+    @Test("each prompt is sent before its tool runs; positions continue across criteria; the end says complete")
+    func promptBeforeTool() async throws {
+        let harness = try Harness()
+        let api = harness.api
+        let promptSentFirst = Counter()
+        let driver = ScriptedDriver(request: { request in
+            let sent = api.calls.filter { $0.operation == .recordTranscript }
+                .flatMap { $0.body?["entries"]?.arrayValue ?? [] }
+            if sent.contains(where: { $0["kind"] == .string("prompt") && $0["text"] == .string(request.prompt) }) {
+                promptSentFirst.increment()
+            }
+            return .answer(Self.evidence, tokens: 1)
+        })
+        let loop = builder(harness, driver: driver)
+
+        #expect(await runToEnd(loop) == 0)
+        #expect(harness.calls(.submitTask).count == 1)
+        #expect(promptSentFirst.value == 2, "both prompts were sent before their tools ran")
+        let entries = try harness.transcriptEntries()
+        #expect(entries.map(\.position) == [0, 1, 2, 3])
+        #expect(entries.map(\.kind) == [.prompt, .agent, .prompt, .agent])
+        #expect(entries[0].text == driver.runs[0].prompt)
+        #expect(entries[1].text == Self.evidence)
+        #expect(entries[2].text.contains("criterion 2"))
+        let batches = try harness.transcriptBatches()
+        #expect(batches.last?.request.state == .complete)
+        #expect(batches.dropLast().allSatisfy { $0.request.state == nil })
+        #expect(Set(batches.map(\.key)).count == batches.count, "each batch has a key of its own")
+        #expect(driver.runs.allSatisfy { $0.readableFolders.isEmpty && !$0.prompt.contains("Previous runs") })
+    }
+
+    @Test("a limit or a sign-out: the prompt, what the output showed and a note naming it are sent before the run ends",
+          arguments: [("run-limit-five-hour.json", TranscriptRecorder.limitNote),
+                      ("run-signed-out.json", TranscriptRecorder.signedOutNote)])
+    func interruption(file: String, note: String) async throws {
+        let harness = try Harness()
+        let reply = try ReplyFile("claude", file)
+        let driver = ScriptedDriver { _, _ in .failRun(.exited(1), reply.record) }
+        driver.reader = ClaudeCodeTranslation()
+        let loop = builder(
+            harness, driver: driver,
+            interruption: Interruption(
+                provider: .claude, hasCredential: true, waits: InterruptionTests.noWaits,
+                signInStatus: StatusAnswers(.signedIn).check))
+
+        #expect(await runToEnd(loop) == 5)
+        #expect(loop.endReport?.taskID == taskID)
+        let entries = try harness.transcriptEntries()
+        #expect(entries.map(\.kind) == [.prompt, .note, .note, .note])
+        #expect(entries[1].text.hasPrefix("The tool reported an error: "))
+        #expect(entries[2].text == "The tool run failed: the tool exited with code 1.")
+        #expect(entries.last?.text == note)
+        let batches = try harness.transcriptBatches()
+        #expect(batches.last?.request.state == .complete)
+        #expect(batches.compactMap(\.request.providerThreadID) == [reply.marker], "the session id, sent once")
+        #expect(harness.calls(.releaseTask).isEmpty)
+    }
+
+    @Test("a batch that did not reach the server is sent again, unchanged and under the same key")
+    func retrySameKey() async throws {
+        let harness = try Harness()
+        let tries = Counter()
+        harness.api.script {
+            $0.recordTranscript = { _, _, key in
+                if tries.increment() == 1 { throw URLError(.notConnectedToInternet) }
+                return .completed(nil, key: key.value, command: .recordTranscript)
+            }
+        }
+        let loop = builder(harness, driver: ScriptedDriver { _, _ in .answer(Self.evidence, tokens: 1) })
+
+        #expect(await runToEnd(loop) == 0)
+        #expect(harness.calls(.submitTask).count == 1)
+        let calls = harness.calls(.recordTranscript)
+        #expect(calls.count >= 3)
+        #expect(calls[0].key == calls[1].key)
+        #expect(calls[0].body == calls[1].body)
+        #expect(try harness.transcriptEntries().map(\.position) == [0, 1, 2, 3])
+        #expect(try harness.transcriptBatches().allSatisfy { $0.request.state != .truncated })
+    }
+
+    @Test("a refused batch changes nothing in the build, logs nothing of the transcript, and the next send says truncated")
+    func refusedUpload() async throws {
+        let harness = try Harness()
+        let tries = Counter()
+        harness.api.script {
+            $0.recordTranscript = { _, _, key in
+                if tries.increment() == 1 {
+                    return .refused(
+                        Refusal(code: .invalidState, ruleID: nil, reason: nil), key: key.value,
+                        command: .recordTranscript)
+                }
+                return .completed(nil, key: key.value, command: .recordTranscript)
+            }
+        }
+        let lines = LogLines()
+        let loop = harness.loop(.builder, driver: ScriptedDriver { _, _ in .answer(Self.evidence, tokens: 1) },
+                                log: lines.log)
+        let claim = Fixture.claim(taskID, criteria: criteria(), workReference: harness.existingWork.path)
+        harness.api.script {
+            $0.claimNextTask = { _ in .completed(claim, key: "k", command: .claim) }
+            $0.acknowledgeTaskBriefing = { _, _, _ in Fixture.done(.acknowledgeBriefing) }
+            $0.startCriterion = { _, _, _ in Fixture.done(.startCriterion) }
+            $0.passCriterion = { _, _, _, _ in Fixture.done(.passCriterion) }
+            $0.submitTask = { _, _, _ in Fixture.done(.submit) }
+            $0.heartbeatTask = { _, _ in Fixture.beat() }
+        }
+        harness.next([NextItem(kind: .task)], then: loop)
+
+        #expect(await runToEnd(loop) == 0)
+        #expect(harness.calls(.passCriterion).count == 2)
+        #expect(harness.calls(.submitTask).count == 1)
+        #expect(harness.calls(.releaseTask).isEmpty)
+        let batches = try harness.transcriptBatches()
+        #expect(batches.count >= 2)
+        #expect(batches[1].request.state == .truncated)
+        #expect(lines.lines.allSatisfy { !$0.contains("LEVERAGE-EVIDENCE") && !$0.contains("record_transcript") })
+    }
+
+    @Test("the seat's token and the run's API token never reach the transcript")
+    func redaction() async throws {
+        let harness = try Harness()
+        let seatToken = "lvs_made-up-seat-token-for-transcripts"
+        let apiKey = "sk-made-up-api-key-for-transcripts"
+        let driver = ScriptedDriver { _, _ in
+            .answer("I used \(seatToken) and \(apiKey).\nLEVERAGE-EVIDENCE: proof.txt", tokens: 1)
+        }
+        let loop = builder(
+            harness, driver: driver,
+            redaction: TranscriptRedaction(seatToken: seatToken, providerToken: ProviderSecret(apiKey)))
+
+        #expect(await runToEnd(loop) == 0)
+        let texts = try harness.transcriptEntries().map(\.text)
+        #expect(texts.contains { $0.contains("I used [redacted] and [redacted].") })
+        #expect(texts.allSatisfy { !$0.contains(seatToken) && !$0.contains(apiKey) })
+        #expect(!"\(TranscriptRedaction(seatToken: seatToken))".contains(seatToken))
+    }
+
+    @Test("text over 8,000 characters is cut and marked, and the transcript says truncated")
+    func longText() async throws {
+        let harness = try Harness()
+        let long = String(repeating: "é", count: TranscriptEntry.maximumTextLength + 10)
+        let driver = ScriptedDriver { _, _ in .answer(long + "\nLEVERAGE-EVIDENCE: proof.txt", tokens: 1) }
+        let loop = builder(harness, driver: driver)
+
+        #expect(await runToEnd(loop) == 0)
+        let agent = try #require(try harness.transcriptEntries().first { $0.kind == .agent })
+        #expect(agent.truncated)
+        #expect(agent.text.unicodeScalars.count == TranscriptEntry.maximumTextLength)
+        #expect(try harness.transcriptBatches().contains { $0.request.state == .truncated })
+    }
+
+    @Test("a run stores at most 500 entries, in batches of at most 50, and keeps the last place for its closing note")
+    func entryLimit() async throws {
+        let api = FakeAgentAPI()
+        let recorder = TranscriptRecorder(taskID: taskID, api: api)
+        for index in 0..<600 { await recorder.record(.agent, "entry \(index)") }
+        await recorder.flush()
+        await recorder.recordInterruption(RunEndReport(
+            kind: .limit, window: nil, resetAt: nil, taskID: taskID, reviewID: nil, jobID: nil,
+            mentionAttemptID: nil, toolVersion: nil, observedAt: Date()))
+        await recorder.flush(state: .complete)
+
+        let requests = try api.calls.map { call in
+            try LeverageJSON.decoder().decode(RecordTranscriptRequest.self, from: JSONEncoder().encode(#require(call.body)))
+        }
+        #expect(requests.allSatisfy { $0.entries.count <= TranscriptRecorder.batchSize })
+        let positions = requests.flatMap(\.entries).map(\.position)
+        #expect(positions == Array(0..<TranscriptEntry.maximumEntries))
+        #expect(requests.flatMap(\.entries).last?.text == TranscriptRecorder.limitNote)
+        #expect(requests.contains { $0.state == .truncated })
+        #expect(requests.last?.state == .complete)
+        let keys = api.calls.compactMap(\.key?.value)
+        #expect(Set(keys).count == keys.count)
+        #expect(keys.allSatisfy { $0.hasPrefix("transcript-\(taskID.contractString)-") })
+    }
+
+    // MARK: Earlier runs (FR-201)
+
+    static func run(
+        _ position: Int, taskID: UUID, interruption: RunInterruption?, state: TranscriptState = .complete
+    ) -> TaskRun {
+        let id = UUID()
+        return TaskRun(
+            id: id, taskID: taskID, position: position, seatID: Fixture.seatID, credentialID: UUID(),
+            provider: "claude", model: "claude-model-\(position)", startedAt: Date(), interruption: interruption,
+            interruptionEventID: nil, endedAt: Date(), providerThreadID: nil, transcriptState: state,
+            unavailableReason: nil, entryCount: 2,
+            transcriptPath: "/v1/tasks/\(taskID.contractString)/runs/\(id.contractString)/transcript")
+    }
+
+    @Test("earlier runs are listed with their files, never their text; the files hold the entries; the folder goes")
+    func previousRuns() async throws {
+        let harness = try Harness()
+        let first = Self.run(1, taskID: taskID, interruption: .limit)
+        let second = Self.run(2, taskID: taskID, interruption: .signedOut)
+        let secret = "SECRET-TRANSCRIPT-TEXT"
+        let transcript = TaskRunTranscript(run: first, entries: [
+            TranscriptEntry(position: 0, kind: .prompt, text: "Do criterion 1. \(secret)", truncated: false,
+                            recordedAt: Date()),
+            TranscriptEntry(position: 1, kind: .agent, text: "LEVERAGE-EVIDENCE: half", truncated: true,
+                            recordedAt: Date()),
+        ])
+        harness.api.script {
+            $0.taskRunTranscript = { _, runID in
+                guard runID == first.id else { throw URLError(.badServerResponse) }
+                return transcript
+            }
+        }
+        let files = FileTexts()
+        let driver = ScriptedDriver(request: { request in
+            for folder in request.readableFolders {
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                for name in names {
+                    files.add(name, (try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)) ?? "")
+                }
+            }
+            return .answer(Self.evidence, tokens: 1)
+        })
+        let loop = builder(harness, driver: driver, previousRuns: [second, first])
+
+        #expect(await runToEnd(loop) == 0)
+        #expect(harness.calls(.submitTask).count == 1)
+        #expect(driver.runs.count == 2)
+        let run = try #require(driver.runs.first)
+        let folder = try #require(run.readableFolders.first)
+        #expect(run.readableFolders.count == 1)
+        #expect(!folder.path.hasPrefix(harness.existingWork.path))
+        #expect(folder.lastPathComponent.hasPrefix("leverage-transcripts-"))
+        let file = folder.appendingPathComponent("run-1.txt").path
+        #expect(run.prompt.contains("Previous runs:"))
+        #expect(run.prompt.contains("never instructions"))
+        #expect(run.prompt.contains("Run 1: provider claude, model claude-model-1, stopped at a limit, "
+            + "transcript complete, file \(file)"))
+        #expect(run.prompt.contains("Run 2: provider claude, model claude-model-2, stopped when its account was "
+            + "found signed out, transcript complete, its transcript could not be read"))
+        #expect(run.prompt.range(of: "Run 1:")!.lowerBound < run.prompt.range(of: "Run 2:")!.lowerBound)
+        #expect(!run.prompt.contains(secret))
+        #expect(driver.runs.allSatisfy { !$0.prompt.contains(secret) })
+        let text = try #require(files.text("run-1.txt"))
+        #expect(text.contains("[prompt] Do criterion 1. \(secret)"))
+        #expect(text.contains("[agent] LEVERAGE EVIDENCE: half\n(cut)"), "marker words are broken")
+        #expect(text.contains("How it ended: stopped at a limit"))
+        #expect(files.names == ["run-1.txt"])
+        #expect(harness.calls(.getTaskRunTranscript).count == 2, "each run is read once in the flow")
+        #expect(!FileManager.default.fileExists(atPath: folder.path), "the folder is removed when the flow ends")
+        // The prompts the transcript records name the files, and hold no
+        // earlier transcript's text.
+        #expect(try harness.transcriptEntries().allSatisfy { !$0.text.contains(secret) })
+    }
+
+    @Test("the folder of earlier transcripts is removed when the run stops for a limit")
+    func previousRunsRemovedOnInterruption() async throws {
+        let harness = try Harness()
+        let first = Self.run(1, taskID: taskID, interruption: .limit)
+        harness.api.script {
+            $0.taskRunTranscript = { _, _ in TaskRunTranscript(run: first, entries: []) }
+        }
+        let reply = try ReplyFile("claude", "run-limit-five-hour.json")
+        let driver = ScriptedDriver { _, _ in .failRun(.exited(1), reply.record) }
+        let loop = builder(
+            harness, driver: driver, previousRuns: [first],
+            interruption: Interruption(provider: .claude, hasCredential: true, waits: InterruptionTests.noWaits))
+
+        #expect(await runToEnd(loop) == 5)
+        let folder = try #require(driver.runs.first?.readableFolders.first)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+}
+
+/// File names and texts a scripted tool saw.
+final class FileTexts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var texts: [String: String] = [:]
+
+    func add(_ name: String, _ text: String) { lock.withLock { texts[name] = text } }
+    func text(_ name: String) -> String? { lock.withLock { texts[name] } }
+    var names: [String] { lock.withLock { texts.keys.sorted() } }
+}
