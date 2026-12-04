@@ -3255,6 +3255,28 @@ skeleton's pull request description, as rule AR-004 asks.
     until then. Proposed PRD sentence, not added: "A public build that
     has not yet read the subscription limits nothing until it has."
 
+<!-- markdownlint-disable-next-line MD029 -->
+59. **Let it through once on a check that stopped Deploy a live app.**
+    The PRD's Outward actions section says of a stopped action: "When a
+    failed rule check stopped the action, the item also offers to
+    override that check once, which is the owner approving the action."
+    FR-176 says only the owner approves Deploy a live app, and that
+    approving binds the image digest shown.
+    [#298](https://github.com/yuric/leverage/pull/298) reads FR-176 as
+    taking precedence for a deploy. *Chosen meanwhile:* Let it through
+    once clears only the gate. The deploy is requested again
+    (`action.requested`, by `override_check`) and holds the task with
+    `owner_approval`, so the owner still approves it with the digest
+    shown. The owner may confirm this, or restore the one-step override,
+    which would then need to show and bind the digest itself.
+
+    Also noticed in that change, not fixed: the 120-second timer
+    (`hosted_request_timeout`) runs a `remove_app` request only while its
+    task is in Finishing, Done or Cancelled. A teardown queued while a
+    waived deploy's task is in Backlog, Ready, Working or In review is
+    never timed out there, so no Live app change failed item with Try
+    again opens if the helper falls silent.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
