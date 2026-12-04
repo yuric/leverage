@@ -9,6 +9,8 @@ module Hosting
     MEMORY = 512
     TIMEOUT = 60
     RESERVED_CONCURRENCY = 2
+    # What Lambda keeps unreserved of the account's quota (Config.web_app_places).
+    LAMBDA_UNRESERVED = 100
     # The database URL's TLS setting. The cluster refuses a connection
     # without TLS. Web apps are npm apps, and node-postgres reads
     # sslmode=require as a full certificate check against Node's own store,

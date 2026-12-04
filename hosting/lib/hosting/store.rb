@@ -12,6 +12,8 @@ module Hosting
     KEYS = { names: %w[name], records: %w[pk sk], figures: %w[app_id day] }.freeze
     PLACE_HOLDING = %w[reserved live].freeze
     STOP = { "pk" => "STOP", "sk" => "STOP" }.freeze
+    # The count of web app places promised (create_app).
+    WEB_APP_PLACES = { "pk" => "WEB_APP_PLACES", "sk" => "WEB_APP_PLACES" }.freeze
 
     # edge: the key value store CloudFront's viewer function reads
     # (EdgeSites), or nil where a function never writes a name entry.
@@ -117,27 +119,53 @@ module Hosting
     # A new app (HA-18, HA-26): its place under the limit, its name, its
     # task's binding and the app itself, in one transaction, so no failure
     # or timeout leaves a place taken, a name claimed or a task bound
-    # without the app. Returns :created, or why it was refused:
-    # :task_bound (another call made the task's app), :limit (no place
-    # left, or the account may not take one) or :name_taken.
-    def create_app(app, name_entry, limit:)
+    # without the app. A web app also takes one of the service's web app
+    # places (web_places, Config#web_app_places) in the same transaction,
+    # and is marked as holding it ("web_place"), so the count of promised
+    # places is never read apart from the write that changes it. Returns
+    # :created, or why it was refused: :task_bound (another call made the
+    # task's app), :limit (no place left, or the account may not take
+    # one), :web_places_full (no web app place left) or :name_taken.
+    def create_app(app, name_entry, limit:, web_places: 0)
       return :limit unless limit.positive?
 
+      web = app["stack"] == "web_app"
+      return :web_places_full if web && !web_places.positive?
+
       account_id = app["account_id"]
-      @kv.write_all([
-                     { update: :records, **place_write(account_id, limit) },
-                     { put: :names, item: name_entry, condition: { absent: true } },
-                     { put: :records, item: task_key(account_id, app["workspace_id"], app["task_id"]).merge("app_id" => app["app_id"]),
-                       condition: { absent: true } },
-                     { put: :records, item: app.merge(app_key(app["app_id"]), "gsi1pk" => "ACCOUNT##{account_id}",
-                                                                              "gsi1sk" => "APP##{app["app_id"]}") }
-                   ])
+      app = app.merge("web_place" => true) if web
+      writes = [
+        { update: :records, **place_write(account_id, limit) },
+        { put: :names, item: name_entry, condition: { absent: true } },
+        { put: :records, item: task_key(account_id, app["workspace_id"], app["task_id"]).merge("app_id" => app["app_id"]),
+          condition: { absent: true } },
+        { put: :records, item: app.merge(app_key(app["app_id"]), "gsi1pk" => "ACCOUNT##{account_id}",
+                                                                 "gsi1sk" => "APP##{app["app_id"]}") }
+      ]
+      writes << { update: :records, key: WEB_APP_PLACES, add: { "places" => 1 }, condition: { below: { "places" => web_places } } } if web
+      @kv.write_all(writes)
       :created
     rescue ConditionFailed => e
       return :task_bound if e.failed.include?(2)
       return :limit if e.failed.include?(0)
+      return :web_places_full if e.failed.include?(4)
       return :name_taken if e.failed.include?(1)
       raise
+    end
+
+    # The web app places promised: one for each web app made and not yet
+    # removed.
+    def web_app_places_taken
+      @kv.get(:records, WEB_APP_PLACES).to_h.fetch("places", 0)
+    end
+
+    # A removed web app's place, given back once: only by the call that
+    # clears the app's mark, so a second removal run gives nothing back.
+    def release_web_place(app_id)
+      update_app(app_id, remove: ["web_place"], condition: { equals: { "web_place" => true } })
+      @kv.update(:records, WEB_APP_PLACES, add: { "places" => -1 }, condition: { exists: true })
+    rescue ConditionFailed
+      nil
     end
 
     def update_app(app_id, set: {}, remove: [], condition: nil)

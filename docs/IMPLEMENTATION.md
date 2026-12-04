@@ -2975,6 +2975,20 @@ skeleton's pull request description, as rule AR-004 asks.
     deadline, not a hard cutoff. The owner can choose an expiry for grants
     that started nothing, or a hard cutoff with a margin before minute 15.
 
+<!-- markdownlint-disable-next-line MD029 -->
+53. **How a new web app is refused when the Lambda quota's places are
+    all promised (tracker D110, F9).** The PRD names no refusal for it.
+    Chosen, the smallest reversible options: the push grant is refused
+    `403 web_app_places_full`, like `app_limit_reached`, so the Mac helper
+    stops without retrying and the Live app card says the hosting turned
+    the upload down, as for any refused grant; the places come from the
+    service stack's `ConcurrencyQuota`, which has no default, and a
+    service without it makes no web app; only web apps made from this
+    change on are counted, since none runs yet
+    ([hosting-api.md](hosted-apps/hosting-api.md#request-a-push-grant)).
+    The owner can choose a status the helper retries, a Live app card
+    line of its own for the code, or a default number of places.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
