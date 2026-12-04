@@ -353,8 +353,8 @@ struct RequestLoopTests {
         return sends.value
     }
 
-    @Test("a server error is sent again, and any other status is final", arguments: [
-        (503, 2), (500, 2), (502, 2), (400, 1), (404, 1), (409, 1), (422, 1),
+    @Test("a status the API answers a request it will not take with is final, and any other is sent again", arguments: [
+        (503, 2), (500, 2), (502, 2), (423, 2), (429, 2), (400, 1), (401, 1), (404, 1), (409, 1), (422, 1),
     ])
     func statusDecidesWhetherToSendAgain(status: Int, sends: Int) async throws {
         let count = try await runOneRequest(
@@ -418,22 +418,69 @@ struct RequestLoopTests {
         #expect(Set(calls.compactMap { $0.path["id"] }) == [change.id.contractString])
     }
 
-    @Test("a kept result the server then refuses is handed back, and not sent again")
-    func keptResultRefused() async throws {
+    /// An answer to a result's send, in the shapes the transport gives
+    /// them (`HTTPTransport.command`): a decoded outcome for 200, 202 and
+    /// 409, a `TransportError` for a status whose body names its code, the
+    /// bare status otherwise, and the network's own error.
+    enum Answer: String, Sendable, CaseIterable {
+        case serviceUnavailable, workspaceLocked, lockedRefusal, pending, bare503, bare423, bare429, invalidBody, network
+        case invalidState, forbidden, malformed, invalid, keyReused, notFound, unauthenticated, bare409, bare404
+
+        /// The answers that say the server will never take the result.
+        static let final: [Answer] = [
+            .invalidState, .forbidden, .malformed, .invalid, .keyReused, .notFound, .unauthenticated, .bare409, .bare404,
+        ]
+        static let passing: [Answer] = allCases.filter { !final.contains($0) }
+
+        func give(_ key: IdempotencyKey) throws -> PlainOutcome {
+            func refusal(_ code: RefusalCode) -> PlainOutcome {
+                .refused(Refusal(code: code, ruleID: nil, reason: nil), key: key.value, command: .reportRequestResult)
+            }
+            func transport(_ code: TransportErrorCode) -> TransportError { TransportError(code: code, message: "made up") }
+            switch self {
+            case .serviceUnavailable: throw transport(.serviceUnavailable)
+            case .workspaceLocked: throw transport(.workspaceLocked)
+            case .lockedRefusal: return refusal(.workspaceLocked)
+            case .pending: return .pending(key: key.value, command: .reportRequestResult)
+            case .bare503: throw LeverageClientError.unexpectedStatus(503)
+            case .bare423: throw LeverageClientError.unexpectedStatus(423)
+            case .bare429: throw LeverageClientError.unexpectedStatus(429)
+            case .invalidBody: throw LeverageClientError.invalidBody
+            case .network: throw URLError(.cannotConnectToHost)
+            case .invalidState: return refusal(.invalidState)
+            case .forbidden: return refusal(.forbidden)
+            case .malformed: throw transport(.malformed)
+            case .invalid: throw transport(.invalid)
+            case .keyReused: throw transport(.keyReused)
+            case .notFound: throw transport(.notFound)
+            case .unauthenticated: throw transport(.unauthenticated)
+            case .bare409: throw LeverageClientError.unexpectedStatus(409)
+            case .bare404: throw LeverageClientError.unexpectedStatus(404)
+            }
+        }
+    }
+
+    /// Runs one Share request whose result is answered `first` for
+    /// `times` sends and `then` after; gives the sends made and how often
+    /// the result was handed back.
+    private func changeSends(
+        _ first: Answer, times: Int, then: Answer? = nil, kind: HelperRequestKind = .setShare
+    ) async throws -> (sends: Int, back: Int, keys: Int) {
         let rig = try HelperRig()
-        let change = helperRequest(.setShare, params: HelperRequestParams(taskID: UUID(), actionID: UUID()))
+        let change = helperRequest(kind, params: HelperRequestParams(taskID: UUID(), actionID: UUID()))
         let queue = Queue([.success(change)])
         let sends = Locked(0)
         let back = Locked(0)
         rig.api.script {
             $0.next = { _ in try await queue.next() }
-            $0.reportRequestResult = { _, _, _ in
+            $0.reportRequestResult = { _, _, key in
                 let number = sends.update { count -> Int in
                     count += 1
                     return count
                 }
-                if number <= RequestLoop.reportAttempts { throw URLError(.cannotConnectToHost) }
-                throw LeverageClientError.unexpectedStatus(409)
+                if number <= times { return try first.give(key) }
+                if let then { return try then.give(key) }
+                return .completed(.object([:]), key: key.value, command: .reportRequestResult)
             }
         }
         var timings = fastTimings
@@ -442,11 +489,80 @@ struct RequestLoopTests {
             api: rig.api, timings: timings, log: quietLog, onUnaccepted: { _, _ in back.update { $0 += 1 } },
             handle: { _ in HelperRequestResult(outcome: .finished, checks: [], toolVersion: nil) })
         let running = Task { await loop.run() }
-        #expect(await eventually { back.value == 1 })
+        #expect(await eventually { Answer.final.contains(first) ? back.value == 1 : sends.value > times })
+        try await Task.sleep(for: .milliseconds(250))
+        running.cancel()
+        _ = await running.value
+        return (sends.value, back.value, Set(rig.calls(.reportRequestResult).compactMap(\.key)).count)
+    }
+
+    @Test("an exhausted workspace-lock window keeps the result until polling succeeds")
+    func workspaceLockEndsDeliveryWindow() async throws {
+        let rig = try HelperRig()
+        let request = helperRequest(.setShare, params: HelperRequestParams(taskID: UUID(), actionID: UUID()))
+        let queue = Queue([.success(request)])
+        let gate = Gate()
+        rig.api.script {
+            $0.next = { _ in
+                if queue.pollCount > 0 { await gate.wait() }
+                return try await queue.next()
+            }
+            $0.reportRequestResult = { _, _, _ in throw TransportError(code: .workspaceLocked, message: "locked") }
+        }
+        let loop = RequestLoop(api: rig.api, timings: fastTimings, log: quietLog) { _ in Self.finished }
+        let running = Task { await loop.run() }
+        #expect(await eventually { loop.kept.all.contains { $0.request.id == request.id } })
+        #expect(results(rig.api) == [request.id.contractString])
+        running.cancel()
+        gate.release()
+        _ = await running.value
+    }
+
+    @Test("a kept result the server then refuses is handed back, and not sent again")
+    func keptResultRefused() async throws {
+        // A valid 409: the transport gives the decoded refusal, it throws nothing.
+        let ended = try await changeSends(.network, times: RequestLoop.reportAttempts, then: .invalidState)
+        #expect(ended.sends == RequestLoop.reportAttempts + 1 && ended.back == 1)
+    }
+
+    // First review of the follow-ups, findings 2 and 6. One rule: a Share
+    // or removal result is dropped only on an answer that says the server
+    // will never take it. Every other answer keeps it under its key.
+    @Test("a Share or removal result outlasts every answer that is not final, however long it goes on", arguments: Answer.passing)
+    func changeResultOutlasts(answer: Answer) async throws {
+        let lost = answer == .workspaceLocked ? 2 : RequestLoop.reportAttempts + 5
+        let ended = try await changeSends(answer, times: lost)
+        #expect(ended.sends == lost + 1, "sent until taken, then no more")
+        #expect(ended.back == 0, "never given up on")
+        #expect(ended.keys == 1, "every send carries the result's one key")
+    }
+
+    @Test("a Share or removal result is dropped at the first answer that says the server will never take it", arguments: Answer.final)
+    func changeResultDropped(answer: Answer) async throws {
+        let ended = try await changeSends(answer, times: 1)
+        #expect(ended.sends == 1 && ended.back == 1)
+    }
+
+    @Test("a 409 the transport decoded is a refusal, for any kind of request: the result is handed back once")
+    func refusedOutcomeIsHandedBack() async throws {
+        let rig = try HelperRig()
+        let request = helperRequest(.runAddChecks, credential: UUID())
+        let queue = Queue([.success(request)])
+        rig.api.script {
+            $0.next = { _ in try await queue.next() }
+            $0.reportRequestResult = { _, _, key in try Answer.invalidState.give(key) }
+        }
+        let back = HandedBack()
+        let loop = RequestLoop(api: rig.api, timings: fastTimings, log: quietLog, onUnaccepted: back.record) { _ in
+            Self.finished
+        }
+        let running = Task { await loop.run() }
+        #expect(await eventually { back.all == [request.id] })
         try await Task.sleep(for: .milliseconds(200))
         running.cancel()
         _ = await running.value
-        #expect(sends.value == RequestLoop.reportAttempts + 1 && back.value == 1)
+        #expect(back.all == [request.id])
+        #expect(results(rig.api).count == 1)
     }
 
     @Test("the pause between sends of one result grows but is never more than 2 seconds (CL-31)")

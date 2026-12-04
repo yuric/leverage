@@ -151,14 +151,21 @@ final class TaskPageModel {
     /// The Live app card of a task with Deploy a live app (FR-181).
     let liveApp: LiveAppCardModel
 
+    /// How long an open page waits before it reads again by itself while
+    /// a Share or a Remove app of its live app is being made
+    /// (`readAgainWhilePending`).
+    @ObservationIgnored private let pendingRead: Duration
+    @ObservationIgnored private var pendingReader: Task<Void, Never>?
+
     /// `hosting` reads the task's live app with the Mac's hosted session;
     /// nil where there is none, and the card then shows no address.
     init(
         taskID: UUID, api: any OwnerAPI, noteRead: @escaping @MainActor (Int) -> Void, clock: ResetClock = .system,
-        editOnOpen: Bool = false, hosting: (any HostingAPI)? = nil,
+        editOnOpen: Bool = false, hosting: (any HostingAPI)? = nil, pendingRead: Duration = .seconds(5),
         copy: @escaping @MainActor (String) -> Void = { _ in }, openURL: @escaping @MainActor (URL) -> Void = { _ in }
     ) {
         self.taskID = taskID
+        self.pendingRead = pendingRead
         self.api = api
         self.noteRead = noteRead
         self.clock = clock
@@ -572,10 +579,12 @@ final class TaskPageModel {
             accounts = readAccounts
             accountNames = readAccounts.mapValues(\.name)
             page = read
+            readAgainWhilePending()
             prefillIfUntouched(from: read)
             state = .loaded
             noteRead(position)
             await liveApp.update(page: read)
+            guard mine == generation else { return }
             if editOnOpen {
                 editOnOpen = false
                 beginEditing()
@@ -589,7 +598,31 @@ final class TaskPageModel {
         } catch let error as TransportError where error.code == .notFound {
             if mine == generation { state = .notFound }
         } catch {
-            if mine == generation { state = .failed(ShellCopy.sentence(for: error)) }
+            if mine == generation {
+                state = .failed(ShellCopy.sentence(for: error))
+                readAgainWhilePending()
+            }
+        }
+    }
+
+    /// A change of the live app can end with no event to read again for:
+    /// the removal of an earlier deploy that left the app there writes
+    /// none, and the events tail skips empty batches. So while the page
+    /// is open (`attach`) and its last read shows a change being made, it
+    /// reads once more after `pendingRead`, and so on until a read shows
+    /// none. A read that fails keeps the last page, and with it the wait.
+    private func readAgainWhilePending() {
+        pendingReader?.cancel()
+        pendingReader = nil
+        guard subscription != nil, let card = page?.liveApp,
+              card.pending != nil || card.awaitingChangeAcknowledgment else { return }
+        pendingReader = Task { [weak self, pendingRead] in
+            try? await Task.sleep(for: pendingRead)
+            guard !Task.isCancelled, let self else { return }
+            // This task is done waiting: the read it starts must not
+            // cancel it.
+            self.pendingReader = nil
+            await self.load()
         }
     }
 
@@ -606,17 +639,20 @@ final class TaskPageModel {
         prefilling = false
     }
 
-    /// Reads again each time the events tail delivers a batch.
+    /// Reads again each time the events tail delivers a batch, and by
+    /// itself while a change of the live app is being made.
     func attach(to feed: EventFeed) {
         subscription?.cancel()
         subscription = feed.subscribe { [weak self] _ in
             Task { await self?.load() }
         }
+        readAgainWhilePending()
     }
 
     func detach() {
         subscription?.cancel()
         subscription = nil
+        readAgainWhilePending()
     }
 
     // MARK: commands

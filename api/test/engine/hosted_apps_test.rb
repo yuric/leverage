@@ -465,7 +465,8 @@ class HostedAppsTest < ActiveSupport::TestCase
     before = last_seq
     assert finish(request("set_share"), "failed").completed?
     assert_equal %w[inbox.opened job.queued], events_since(before).map(&:type)
-    assert_equal [ { "action_id" => @action.id, "change" => "share_on" } ], change_items.map(&:facts)
+    assert_equal [ { "action_id" => @action.id, "change" => "share_on", "request_id" => request("set_share", state: "failed").id } ],
+      change_items.map(&:facts)
     assert_equal [ "live", false, nil ], card.values_at(:step, :shared, :pending)
 
     assert apply("remove_app", @owner, { "id" => @action.id }).completed?
@@ -560,7 +561,7 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "the card follows the deploy from its snapshot to the owner's approval" do
     at(:submitted)
     assert_equal({ action_id: @action.id, workspace_id: @workspace_id, step: "snapshot", helper_step: nil, cause: nil, address: nil,
-                   shared: false, share_unconfirmed: false, pending: nil, share_offered: false, make_private_offered: false,
+                   shared: false, share_unconfirmed: false, pending: nil, awaiting_change_acknowledgment: false, share_offered: false, make_private_offered: false,
                    remove_offered: false }, card.except(:revision))
     assert apply("report_request_progress", @helper, { "id" => request("snapshot_work").id, "step" => "snapshot" }).completed?
     assert_equal "snapshot", card[:helper_step]
@@ -613,7 +614,7 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal [ "app", nil ], opened.values_at(:actor_kind, :actor_id), "written as the timer"
     assert_equal "failed", share.reload.state
     share_failure = change_items.sole
-    assert_equal({ "action_id" => @action.id, "change" => "share_on" }, share_failure.facts)
+    assert_equal({ "action_id" => @action.id, "change" => "share_on", "request_id" => share.id }, share_failure.facts)
     share_job = assert_change_job_queued(share_failure, opened, queued)
     assert_equal [ "live", false, nil ], card.values_at(:step, :shared, :pending)
     assert_equal [], timer.result.fetch("timed_out_request_ids"), "it times out once"
@@ -1882,7 +1883,7 @@ class HostedAppsTest < ActiveSupport::TestCase
   # (scope deploy, its grant) that leaves the app live took nothing of a
   # later deploy's. Its result says what it left (app_left), and the
   # request names the grant it took down.
-  def earlier_grant_removed_after_a_later_receipt(app_left)
+  def earlier_grant_removal_pending_after_a_later_receipt
     removal_offered_for_an_unrecorded_app
     assert apply("remove_app", @owner, { "id" => @action.id }).completed?
     removal = request("remove_app")
@@ -1894,11 +1895,27 @@ class HostedAppsTest < ActiveSupport::TestCase
       assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t2") }).completed?
     end
     assert_equal "live", card[:step]
+    removal
+  end
+
+  def earlier_grant_removed_after_a_later_receipt(app_left)
+    removal = earlier_grant_removal_pending_after_a_later_receipt
     result = { "outcome" => "finished", "checks" => [], "app_found" => true }
     result["app_left"] = app_left if app_left
     before = last_seq
     assert apply("report_request_result", @helper, { "id" => removal.id, "result" => result }).completed?
     events_since(before).map(&:type)
+  end
+
+  test "a failed Share on the live grant preserves an earlier grant's failed removal item" do
+    removal = earlier_grant_removal_pending_after_a_later_receipt
+    assert finish(removal, "failed").completed?
+    failed_removal = change_items.sole
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    share = request("set_share")
+    assert finish(share, "failed").completed?
+    assert_equal [ removal.id, share.id ].sort, change_items.map { |i| i.facts["request_id"] }.sort
+    assert_equal "open", failed_removal.reload.state
   end
 
   test "an earlier grant's removal that left the app live, reported after a later grant's receipt, leaves the app manageable" do
@@ -1935,6 +1952,119 @@ class HostedAppsTest < ActiveSupport::TestCase
   # Finding 3: Cancel asks again for a waived deploy's failed teardown
   # without waiting for the earlier request's word. When that word comes
   # late, the newer teardown has settled the app.
+  # First review of the follow-ups, finding 1 (FR-180, FR-187): a Live app
+  # change failed item for a removal names the helper request that failed
+  # (facts request_id), and through it the grant that removal takes down.
+  # The removal of an earlier grant answers only the items of that grant:
+  # the failed teardown of the deploy the card shows keeps its item, and
+  # with it Try again, in whichever order the two results arrive.
+  def two_grants_being_removed
+    removal_offered_for_an_unrecorded_app
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    older = request("remove_app")
+    assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
+    asked = request("deploy_app")
+    assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "grant_id" => "grant-t2" }).completed?
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    newer = HelperRequest.where(workspace_id: @workspace_id, kind: "remove_app").where.not(id: older.id).sole
+    assert_equal [ %w[deploy grant-t1], %w[deploy grant-t2] ], [ older, newer ].map { |r| r.params.values_at("scope", "grant_id") }
+    [ older, newer ]
+  end
+
+  def left_reserved(request)
+    result = { "outcome" => "finished", "checks" => [], "app_found" => true, "app_left" => "reserved" }
+    apply("report_request_result", @helper, { "id" => request.id, "result" => result })
+  end
+
+  def assert_try_again_for(request)
+    item = change_items.sole
+    assert_equal [ request.id, "remove", %w[try_again open_task other] ], [ item.facts["request_id"], item.facts["change"], item.choices ]
+    assert_equal "teardown_failed", H.app_guard(@action.reload)
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    assert_equal "grant-t2", request("remove_app").params["grant_id"]
+  end
+
+  test "an earlier grant's removal reported done after the newer grant's teardown failed leaves that failure and Try again" do
+    older, newer = two_grants_being_removed
+    assert finish(newer, "failed").completed?
+    failed = change_items.sole
+    before = last_seq
+    assert left_reserved(older).completed?
+    assert_equal [], events_since(before).map(&:type) & %w[inbox.resolved app.removed]
+    assert_equal failed.id, change_items.sole.id
+    assert_try_again_for(newer)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "an earlier grant's removal reported done before the newer grant's teardown failed leaves that failure and Try again" do
+    older, newer = two_grants_being_removed
+    assert left_reserved(older).completed?
+    assert_empty change_items
+    assert finish(newer, "failed").completed?
+    assert_try_again_for(newer)
+  end
+
+  test "an earlier grant's failed removal neither replaces nor is replaced by the newer grant's failure" do
+    older, newer = two_grants_being_removed
+    assert finish(newer, "failed").completed?
+    assert finish(older, "failed").completed?
+    assert_equal [ newer.id, older.id ], change_items.order(:opened_at, :id).map { |item| item.facts["request_id"] }
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    again = request("remove_app")
+    assert_equal "grant-t2", again.params["grant_id"]
+    assert finish(again, "failed").completed?
+    assert_equal [ older.id, again.id ].sort, change_items.map { |item| item.facts["request_id"] }.sort, "its own grant's item only"
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    assert finish(request("remove_app")).completed?
+    assert_empty change_items, "the app removed answers every item"
+  end
+
+  test "bound teardown retries queue each selected grant and settle only resources removed" do
+    older, newer = two_grants_being_removed
+    assert finish(older, "failed").completed?
+    assert finish(newer, "failed").completed?
+    [ newer, older ].each do |failed|
+      item = change_items.find { |candidate| candidate.facts["request_id"] == failed.id }
+      binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "try_again", "shown_values" => {} }
+      assert apply("remove_app", @owner, { "id" => @action.id, "binding" => binding }).completed?
+      retry_request = request("remove_app")
+      assert_equal failed.params.values_at("scope", "grant_id"), retry_request.params.values_at("scope", "grant_id")
+      if failed == newer
+        assert left_reserved(retry_request).completed?
+        assert_equal [ older.id ], change_items.map { |remaining| remaining.facts["request_id"] }
+      else
+        assert finish(retry_request).completed?
+        assert_empty change_items
+      end
+    end
+  end
+
+  test "a late result can clear the final acknowledgment without an event" do
+    older, newer = two_grants_being_removed
+    taken = Leverage::Transitions::MarkRead.helper_request(older)
+    assert apply("report_request_progress", @helper, { "id" => taken.id, "step" => "remove" }).completed?
+    silent(taken)
+    timer
+    assert finish(newer, "failed").completed?
+    assert_equal [ nil, true, false ], card.values_at(:pending, :awaiting_change_acknowledgment, :remove_offered)
+    assert finish(older, "failed").completed?
+    assert_equal [ nil, false, true ], card.values_at(:pending, :awaiting_change_acknowledgment, :remove_offered)
+  end
+
+  test "an earlier grant's removal reported done answers its own earlier failure only" do
+    older, newer = two_grants_being_removed
+    taken = Leverage::Transitions::MarkRead.helper_request(older)
+    assert apply("report_request_progress", @helper, { "id" => taken.id, "step" => "remove" }).completed?
+    assert finish(newer, "failed").completed?
+    silent(taken)
+    assert_equal [ taken.id ], timer.result.fetch("timed_out_request_ids")
+    assert_equal [ newer.id, older.id ], change_items.order(:opened_at, :id).map { |item| item.facts["request_id"] }
+    before = last_seq
+    assert left_reserved(older).completed?
+    assert_equal %w[inbox.resolved], events_since(before).map(&:type) & %w[inbox.resolved inbox.opened app.removed]
+    assert_try_again_for(newer)
+  end
+
   def superseded_teardown
     waived_in_review
     first = Leverage::Transitions::MarkRead.helper_request(request("remove_app"))

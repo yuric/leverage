@@ -778,7 +778,7 @@ struct HostedApps: Sendable {
                 }
                 // Pending: asked again under the same key until it ends.
             } catch {
-                if !RequestLoop.isWorthSendingAgain(error) || Task.isCancelled
+                if !RequestLoop.isWorthSendingAgain(error) || RequestLoop.exhaustedWorkspaceLockRetry(error) || Task.isCancelled
                     || attempt == RequestLoop.reportAttempts {
                     log.warning("\(name) could not be sent")
                     return .unsent

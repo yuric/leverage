@@ -125,41 +125,81 @@ struct RequestLoop: Sendable {
     private enum Sent { case taken, refused, unsent }
 
     /// Sends a request's result under one key, again with the same key
-    /// while the network or the server fails (a lost result would leave the
-    /// request picked up and unfinished), pausing at most 2 seconds between
-    /// sends (CL-31), until it is accepted, refused, the helper stops, or
-    /// `reportAttempts` sends have failed. A send the network failed may
-    /// still have reached the server, so `unsent` means "not known to be
-    /// taken".
+    /// after every answer that is not final (`isFinal`: a lost result
+    /// would leave the request picked up and unfinished), pausing at most
+    /// 2 seconds between sends (CL-31), until it is taken, finally
+    /// refused, the helper stops, or `reportAttempts` sends have failed.
+    /// A send the network failed may still have reached the server, so
+    /// `unsent` means "not known to be taken".
     private func report(_ result: HelperRequestResult, of request: HelperRequest, key: IdempotencyKey) async -> Sent {
         var pause = timings.pauseAfterError
         for attempt in 1...Self.reportAttempts {
+            let refusal: any Error
             do {
-                _ = try await api.reportRequestResult(requestID: request.id, result, key: key)
+                // A 409 the transport decoded is returned, not thrown.
+                let outcome = try await api.reportRequestResult(requestID: request.id, result, key: key)
+                _ = try outcome.completedResult()
                 return .taken
             } catch {
-                if !Self.isWorthSendingAgain(error) {
-                    log.warning("the result of request \(request.id.contractString) was not accepted")
-                    return .refused
-                }
-                if Task.isCancelled || attempt == Self.reportAttempts {
-                    log.warning("the result of request \(request.id.contractString) could not be sent")
-                    return .unsent
-                }
-                try? await Task.sleep(for: pause)
-                pause = min(pause * 2, .seconds(2))
+                refusal = error
             }
+            if Self.isFinal(refusal) {
+                log.warning("the result of request \(request.id.contractString) was not accepted")
+                return .refused
+            }
+            if Self.exhaustedWorkspaceLockRetry(refusal) || Task.isCancelled || attempt == Self.reportAttempts {
+                log.warning("the result of request \(request.id.contractString) could not be sent")
+                return .unsent
+            }
+            try? await Task.sleep(for: pause)
+            pause = min(pause * 2, .seconds(2))
         }
         return .unsent
     }
 
-    /// A failure the same send may get past: the network, or the server
-    /// answering 5xx. An answer the server gave (a refusal, 4xx) is final.
-    static func isWorthSendingAgain(_ error: any Error) -> Bool {
-        if error is URLError { return true }
-        if case LeverageClientError.unexpectedStatus(let status)? = error as? LeverageClientError { return status >= 500 }
-        return false
+    /// The statuses the API answers a request it will not take with: 400
+    /// (malformed), 401 (the token ended), 404 (no such request), 409 (a
+    /// refusal) and 422 (invalid, or the key was used for another body).
+    static let finalStatuses: Set<Int> = [400, 401, 404, 409, 422]
+
+    /// Whether an answer to a command says the server will never take it,
+    /// however often it is sent. These, by name, and nothing else:
+    ///
+    /// - a transport error `malformed`, `invalid`, `key_reused`,
+    ///   `not_found` or `unauthenticated`;
+    /// - a refusal (409) with any code but `workspace_locked`, which ends
+    ///   when the workspace is opened again;
+    /// - one of `finalStatuses` with a body the client could not read.
+    ///
+    /// Every other answer may pass, and the same send may then be taken:
+    /// the network's failure, `service_unavailable` (503),
+    /// `workspace_locked` (423), a command still pending, any 5xx and any
+    /// status or body the contract does not have. A transport code or a
+    /// refusal code added later is not final until it is named here.
+    static func isFinal(_ error: any Error) -> Bool {
+        if let transport = error as? TransportError {
+            switch transport.code {
+            case .malformed, .invalid, .keyReused, .notFound, .unauthenticated: return true
+            case .serviceUnavailable, .workspaceLocked, .deviceSessionExpired, .accountMismatch,
+                 .localPasswordRequired, .localPasswordRateLimited:
+                return false
+            }
+        }
+        switch error as? LeverageClientError {
+        case .refused(let refusal)?: return refusal.code != .workspaceLocked
+        case .unexpectedStatus(let status)?: return finalStatuses.contains(status)
+        default: return false
+        }
     }
+
+    /// HelperClient already waited through its full retry window for this response.
+    static func exhaustedWorkspaceLockRetry(_ error: any Error) -> Bool {
+        (error as? TransportError)?.code == .workspaceLocked
+    }
+
+    /// Whether the same send may get past the failure: every answer that
+    /// is not final.
+    static func isWorthSendingAgain(_ error: any Error) -> Bool { !isFinal(error) }
 
     /// A `401`, with its transport body or without one.
     static func isUnauthorized(_ error: any Error) -> Bool {

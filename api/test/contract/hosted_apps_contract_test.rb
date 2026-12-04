@@ -508,7 +508,7 @@ class HostedAppsContractTest < Minitest::Test
     page = schemas.fetch("TaskPage")
     assert_includes page.fetch("required"), "live_app"
     card = schemas.fetch("LiveApp")
-    assert_equal %w[action_id address cause helper_step make_private_offered pending remove_offered revision share_offered
+    assert_equal %w[action_id address awaiting_change_acknowledgment cause helper_step make_private_offered pending remove_offered revision share_offered
                     share_unconfirmed shared step workspace_id],
       card.fetch("required").sort, "the card offers what the server would accept (gate 11), from the revision it names"
     # Every card command can send back the revision its button was drawn

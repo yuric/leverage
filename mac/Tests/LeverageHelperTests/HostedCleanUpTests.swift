@@ -255,7 +255,7 @@ struct HostedUnreadableCleanUpTests {
         // The note can be read again: it lists what the removed app had.
         // The helper was started again in between.
         try FileManager.default.removeItem(at: hosted.cleanUpMarker)
-        try JSONEncoder().encode(HostedApps.CleanUpList(snapshots: [hash, "older"], images: [tag]))
+        try JSONEncoder().encode(HostedApps.CleanUpList(snapshots: [hash.uppercased(), "older"], images: [tag]))
             .write(to: hosted.cleanUpMarker)
         try FileManager.default.createDirectory(
             at: hosted.snapshotsFolder.appendingPathComponent("older"), withIntermediateDirectories: true)
@@ -289,7 +289,7 @@ struct HostedUnreadableCleanUpTests {
         let (hash, digest) = try await hosted.snapshotAndBuild()
         let tag = DockerTool.localTag(taskID: hosted.task, digest: digest)
         try FileManager.default.createDirectory(at: hosted.hosted.cleanUpFolder, withIntermediateDirectories: true)
-        try JSONEncoder().encode(HostedApps.CleanUpList(snapshots: [hash, "older"], images: [tag]))
+        try JSONEncoder().encode(HostedApps.CleanUpList(snapshots: [hash.uppercased(), "older"], images: [tag]))
             .write(to: hosted.cleanUpMarker)
         try FileManager.default.createDirectory(
             at: hosted.snapshotsFolder.appendingPathComponent("older"), withIntermediateDirectories: true)
@@ -321,6 +321,7 @@ struct HostedUnreadableCleanUpTests {
         try write("ours\n", to: hosted.snapshotsFolder.appendingPathComponent("older/file.txt"))
         try FileManager.default.createDirectory(at: hosted.hosted.cleanUpFolder, withIntermediateDirectories: true)
         let notes = [
+            HostedApps.CleanUpList(snapshots: [hash.uppercased(), "older"], images: [], keptSnapshots: [hash]),
             HostedApps.CleanUpList(snapshots: [hash, "older"], images: [], keptSnapshots: [hash]),
             HostedApps.CleanUpList(snapshots: ["older"], images: [tag], keptImages: [tag]),
             HostedApps.CleanUpList(snapshots: ["older", hash], images: [], keptImages: [hash]),
@@ -598,7 +599,13 @@ struct HostedSnapshotLinkTests {
         }
         #expect(throws: WorkSnapshot.Failure.copyFailed) { try snapshots.take(work: work, taskID: task) }
         #expect(swapped.value, "the copy was replaced")
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["aside"], "nothing stands under the hash")
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        let replacement = folder.appendingPathComponent(try #require(names.first { $0.hasPrefix(".taking-") }))
+        if kind == "folder" {
+            #expect(try String(contentsOf: replacement.appendingPathComponent("index.html"), encoding: .utf8) == "<p>other</p>\n")
+        }
+        #expect(names.count == 2 && names.contains("aside"))
+        WorkSnapshot.remove(replacement)
         #expect(intact(other))
         WorkSnapshot.remove(aside)
         // The same with a snapshot of the same bytes already there: it is

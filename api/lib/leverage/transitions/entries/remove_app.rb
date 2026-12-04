@@ -33,6 +33,11 @@ module Leverage
         def refusals(ctx)
           guards = HostedApps.app_guards(@action)
           @guard = guards.last
+          if @guard == "teardown_failed"
+            scopes = HostedApps.failed_teardown_scopes(@action, item_id: ctx.request.params.dig("binding", "item_id"))
+            @teardown = scopes.find { |candidate| candidate[:grant_id] == @action.grant_id } || scopes.first
+            return [ Refusal.new(code: "invalid_state", reason: "The failed removal's request is unavailable.") ] unless @teardown
+          end
           [ state_refusal(@task.state, guards) || HostedApps.change_refusal(ctx, @task, @action) ].compact
         end
 
@@ -40,7 +45,7 @@ module Leverage
           if @guard == "app_unrecorded"
             HostedApps.queue_removal(ctx, @task, @action, scope: "deploy", grant_id: @action.grant_id)
           elsif @guard == "teardown_failed"
-            HostedApps.queue_removal(ctx, @task, @action, **HostedApps.teardown_scope(@action))
+            HostedApps.queue_removal(ctx, @task, @action, **@teardown)
           else
             HostedApps.queue_removal(ctx, @task, @action, scope: "app")
           end

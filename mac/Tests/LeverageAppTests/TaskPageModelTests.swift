@@ -1262,6 +1262,66 @@ struct TaskPageModelTests {
         model.detach()
         feed.stop()
     }
+
+    private func taskReads(_ owner: FakeOwnerAPI) -> Int { owner.calls.count { $0.operation == .getTask } }
+
+    /// A feed that never delivers a batch: an idle workspace.
+    private func idleFeed(_ owner: FakeOwnerAPI) -> EventFeed {
+        owner.script {
+            $0.events = { _, _, _ in
+                while true { try await Task.sleep(for: .milliseconds(5)) }
+            }
+        }
+        return EventFeed(owner: owner, waitSeconds: 25, retryDelay: .milliseconds(5))
+    }
+
+    // First review of the follow-ups, finding 5: an earlier grant's
+    // removal can finish with no event at all, and the feed skips empty
+    // batches.
+    @Test("an open page reads again by itself while a live app change is being made, in an idle workspace")
+    func readsAgainWhilePending() async {
+        let shared = Locked(LiveAppFixtures.live(pending: .remove))
+        let owner = ownerShowing(shared)
+        let feed = idleFeed(owner)
+        let model = TaskPageModel(
+            taskID: LiveAppFixtures.taskID, api: owner, noteRead: { feed.noteRead(asOfSeq: $0) }, pendingRead: .milliseconds(10))
+        model.attach(to: feed)
+        await model.load()
+        #expect(model.liveApp.card?.details?.pending == .remove)
+        #expect(model.liveApp.card?.buttons == [.open, .copyLink])
+
+        shared.value = LiveAppFixtures.live(awaitingChangeAcknowledgment: true, shareOffered: false, removeOffered: false)
+        #expect(await ShellFixtures.eventually { model.liveApp.card?.details?.pending == nil })
+        #expect(model.liveApp.card?.buttons.contains(.removeApp) == false)
+        shared.value = LiveAppFixtures.live()
+        #expect(await ShellFixtures.eventually { model.liveApp.card?.buttons.contains(.removeApp) == true })
+
+        // With nothing being made, nothing reads again.
+        let reads = taskReads(owner)
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(taskReads(owner) == reads)
+        model.detach()
+        feed.stop()
+    }
+
+    @Test("a page that is closed, or was never opened, does not read again while a change is being made")
+    func pendingReadStopsWithThePage() async {
+        let owner = ownerShowing(Locked(LiveAppFixtures.live(pending: .shareOn)))
+        let feed = idleFeed(owner)
+        let model = TaskPageModel(taskID: LiveAppFixtures.taskID, api: owner, noteRead: { _ in }, pendingRead: .milliseconds(10))
+        await model.load()
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(taskReads(owner) == 1, "never opened")
+
+        model.attach(to: feed)
+        #expect(await ShellFixtures.eventually { taskReads(owner) > 2 }, "opened after its first read")
+        model.detach()
+        try? await Task.sleep(for: .milliseconds(40))
+        let reads = taskReads(owner)
+        try? await Task.sleep(for: .milliseconds(80))
+        #expect(taskReads(owner) == reads, "closed")
+        feed.stop()
+    }
 }
 
 @MainActor

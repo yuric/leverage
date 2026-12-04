@@ -304,6 +304,8 @@ public struct LiveApp: Codable, Equatable, Sendable {
     /// or nil (FR-187). An older server, which sends none, and a change this
     /// version does not know both read as nil.
     public let pending: Pending?
+    /// A timed-out change still awaits the helper's word that it stopped.
+    public let awaitingChangeAcknowledgment: Bool
     /// Whether the card offers Share on or Share off: the server says so from
     /// the checks Set app share makes, and the Mac adds no rule (FR-181). An
     /// older server, which sends none, reads as false.
@@ -331,7 +333,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
     public init(
         actionID: UUID, workspaceID: UUID, step: Step, helperStep: HostedRequestProgress.Step? = nil,
         cause: String? = nil, address: String? = nil, shared: Bool = false, shareUnconfirmed: Bool = false,
-        pending: Pending? = nil, shareOffered: Bool = false, makePrivateOffered: Bool = false,
+        pending: Pending? = nil, awaitingChangeAcknowledgment: Bool = false, shareOffered: Bool = false, makePrivateOffered: Bool = false,
         removeOffered: Bool = false, revision: Int? = nil
     ) {
         self.shareUnconfirmed = shareUnconfirmed
@@ -345,12 +347,14 @@ public struct LiveApp: Codable, Equatable, Sendable {
         self.address = address
         self.shared = shared
         self.pending = pending
+        self.awaitingChangeAcknowledgment = awaitingChangeAcknowledgment
         self.shareOffered = shareOffered
         self.removeOffered = removeOffered
     }
 
     enum CodingKeys: String, CodingKey {
         case step, cause, address, shared, pending, revision
+        case awaitingChangeAcknowledgment = "awaiting_change_acknowledgment"
         case shareOffered = "share_offered"
         case shareUnconfirmed = "share_unconfirmed"
         case makePrivateOffered = "make_private_offered"
@@ -371,6 +375,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
         address = try container.decodeIfPresent(String.self, forKey: .address)
         shared = try container.decodeIfPresent(Bool.self, forKey: .shared) ?? false
         pending = (try container.decodeIfPresent(String.self, forKey: .pending)).flatMap(Pending.init(rawValue:))
+        awaitingChangeAcknowledgment = try container.decodeIfPresent(Bool.self, forKey: .awaitingChangeAcknowledgment) ?? false
         shareOffered = try container.decodeIfPresent(Bool.self, forKey: .shareOffered) ?? false
         removeOffered = try container.decodeIfPresent(Bool.self, forKey: .removeOffered) ?? false
         shareUnconfirmed = try container.decodeIfPresent(Bool.self, forKey: .shareUnconfirmed) ?? false
@@ -389,6 +394,7 @@ public struct LiveApp: Codable, Equatable, Sendable {
         try container.encode(address, forKey: .address)
         try container.encode(shared, forKey: .shared)
         try container.encode(pending, forKey: .pending)
+        try container.encode(awaitingChangeAcknowledgment, forKey: .awaitingChangeAcknowledgment)
         try container.encode(shareOffered, forKey: .shareOffered)
         try container.encode(removeOffered, forKey: .removeOffered)
         try container.encode(shareUnconfirmed, forKey: .shareUnconfirmed)

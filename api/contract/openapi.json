@@ -30386,6 +30386,10 @@
             ],
             "description": "The change the owner asked for that the helper has not yet reported (its set_share or remove_app request is unfinished): the card shows it as changing until the result arrives (FR-187). Null otherwise."
           },
+          "awaiting_change_acknowledgment": {
+            "type": "boolean",
+            "description": "Whether a timed-out change the helper took up still awaits its acknowledgment. The open card reads again while this or pending holds (FR-187)."
+          },
           "share_offered": {
             "type": "boolean",
             "description": "Whether the card offers the Share toggle, which asks for the opposite of shared: Set app share would accept it now (its task state and live_app guards; on a cancelled task only Share off, so never for a private app there), and no change is pending or waiting for the helper's word that it stopped (FR-181, FR-187). The card adds no rule of its own."
@@ -30410,6 +30414,7 @@
           "shared",
           "share_unconfirmed",
           "pending",
+          "awaiting_change_acknowledgment",
           "share_offered",
           "make_private_offered",
           "remove_offered"
@@ -30426,6 +30431,7 @@
             "shared": false,
             "share_unconfirmed": true,
             "pending": "share_on",
+            "awaiting_change_acknowledgment": false,
             "share_offered": false,
             "make_private_offered": false,
             "remove_offered": false

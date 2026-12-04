@@ -70,8 +70,13 @@ extension HostedApps {
         /// damaged, and which half is wrong cannot be told: nothing is
         /// deleted on its strength, the kept artifact least of all.
         var conflicts: Bool {
-            let kept = Set((keptSnapshots ?? []) + (keptImages ?? []))
-            return ((snapshots ?? []) + (images ?? [])).contains(where: kept.contains)
+            let kept = (keptSnapshots ?? []) + (keptImages ?? [])
+            return ((snapshots ?? []) + (images ?? [])).contains(where: Self.matchesAny(kept))
+        }
+
+        static func matchesAny(_ names: [String]) -> (String) -> Bool {
+            let folded = Set(names.map { $0.lowercased() })
+            return { folded.contains($0.lowercased()) }
         }
 
         static func isName(_ name: String) -> Bool { !name.isEmpty && !name.utf8.contains(0) }
@@ -200,17 +205,22 @@ extension HostedApps {
         if !spared.isEmpty {
             // Kept while the note could not be read: the list has them
             // from here on, and is noted before their file goes.
-            list.snapshots?.removeAll(where: spared.contains)
+            list.snapshots?.removeAll(where: CleanUpList.matchesAny(spared))
             list.images?.removeAll(where: spared.contains)
             list.keptSnapshots = Self.adding(spared, to: list.keptSnapshots)
             list.keptImages = Self.adding(spared, to: list.keptImages)
         }
         if list.snapshots == nil, let names = snapshots.names(taskID: taskID) {
-            list.snapshots = names.filter { !(list.keptSnapshots ?? []).contains($0) }
+            let isKept = CleanUpList.matchesAny(list.keptSnapshots ?? [])
+            list.snapshots = names.filter { !isKept($0) }
         }
         // The images are listed once, the first time Docker answers.
         if list.images == nil, let tags = await docker.listImages(taskID: taskID) {
             list.images = tags.filter { !(list.keptImages ?? []).contains($0) }
+        }
+        guard list.isValid else {
+            log.warning("conflicting or invalid clean-up names; the clean-up stays pending")
+            return
         }
         // Noted before anything is deleted, so a helper that stops here
         // knows what was the removed app's.
@@ -258,7 +268,7 @@ extension HostedApps {
                 at: cleanUpFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             return (try? Data(names.joined(separator: "\n").utf8).write(to: keptNote(taskID), options: .atomic)) != nil
         case .list(var list):
-            list.snapshots?.removeAll(where: snapshots.contains)
+            list.snapshots?.removeAll(where: CleanUpList.matchesAny(snapshots))
             list.images?.removeAll(where: images.contains)
             list.keptSnapshots = Self.adding(snapshots, to: list.keptSnapshots)
             list.keptImages = Self.adding(images, to: list.keptImages)

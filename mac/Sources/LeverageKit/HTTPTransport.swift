@@ -182,9 +182,13 @@ public struct HTTPTransport: Sendable {
         case 409: expected = .refused
         default: throw failure(status: status, data: data)
         }
-        let outcome = try decode(CommandOutcome<Result>.self, from: data)
-        guard outcome.outcome == expected else { throw LeverageClientError.invalidBody }
-        return outcome
+        do {
+            let outcome = try decode(CommandOutcome<Result>.self, from: data)
+            guard outcome.outcome == expected else { throw LeverageClientError.invalidBody }
+            return outcome
+        } catch where status == 409 {
+            throw LeverageClientError.unexpectedStatus(status)
+        }
     }
 
     /// The URL of an operation with its path parameters filled in.

@@ -226,13 +226,13 @@ struct WorkSnapshot: Sendable {
         guard let held = makeTaskFolder(taskID: taskID) else { throw .copyFailed }
         let stagingName = ".taking-\(UUID().uuidString.lowercased())"
         let hash: String
-        let staged: OpenFolder
+        guard let staged = held.folder.makeFolder(stagingName) else { throw .copyFailed }
+        defer { held.remove(stagingName, matching: staged) }
         do {
-            staged = try Self.copyTree(from: source, to: stagingName, in: held.folder, limits: limits)
+            try TreeCopy(limits: limits).contents(of: source, into: staged)
             try Self.makeReadOnly(staged)
             hash = try Self.hash(staged)
         } catch {
-            held.remove(stagingName)
             throw error == .tooLarge ? .tooLarge : .copyFailed
         }
         afterHash?(stagingName)
@@ -240,16 +240,16 @@ struct WorkSnapshot: Sendable {
         // made, or the snapshot already there when it has the same hash.
         let hashed: OpenFolder
         let fresh: Bool
-        if let present = held.folder.child(hash), (try? Self.hash(present)) == hash {
-            held.remove(stagingName)
+        guard held.folder.child(stagingName)?.isSame(as: staged) == true else {
+            throw .copyFailed
+        }
+        guard isInPlace(held, taskID: taskID) else { throw .copyFailed }
+        if let present = held.folder.child(hash) {
+            guard try Self.hash(present) == hash else { throw .copyFailed }
             hashed = present
             fresh = false
         } else {
-            held.remove(hash)
-            guard held.rename(stagingName, to: hash) else {
-                held.remove(stagingName)
-                throw .copyFailed
-            }
+            guard held.rename(stagingName, to: hash) else { throw .copyFailed }
             hashed = staged
             fresh = true
         }
@@ -260,10 +260,7 @@ struct WorkSnapshot: Sendable {
         // the same object (device and inode) with what is held open.
         guard isInPlace(held, taskID: taskID), let published = held.folder.child(hash),
               published.isSame(as: hashed) else {
-            // Nothing is known of what is there now: it is not ours to
-            // report, and what this take made is removed.
-            if fresh { held.remove(hash) }
-            held.remove(stagingName)
+            if fresh { held.remove(hash, matching: staged) }
             throw .copyFailed
         }
         return (hash, location(taskID: taskID, hash: hash), fresh)
@@ -333,6 +330,17 @@ struct WorkSnapshot: Sendable {
 
         /// Removes the entry `name` with all in it, never through a link.
         func remove(_ name: String) { folder.removeEntry(name) }
+
+        /// Empty only the directory held open by this take. Never reopen
+        /// a name for recursive removal after checking its identity.
+        func remove(_ name: String, matching owned: OpenFolder) {
+            guard folder.child(name)?.isSame(as: owned) == true else { return }
+            fchmod(owned.descriptor, 0o700)
+            for entry in owned.names() ?? [] { owned.removeEntry(entry) }
+            if folder.child(name)?.isSame(as: owned) == true {
+                unlinkat(folder.descriptor, name, AT_REMOVEDIR)
+            }
+        }
 
         func rename(_ name: String, to other: String) -> Bool {
             guard WorkSnapshot.isEntryName(name), WorkSnapshot.isEntryName(other) else { return false }
@@ -596,10 +604,14 @@ struct WorkSnapshot: Sendable {
         @discardableResult
         func folder(_ source: OpenFolder, to name: String, in parent: OpenFolder) throws(Failure) -> OpenFolder {
             guard let made = parent.makeFolder(name) else { throw .copyFailed }
-            try source.forEachName { (name: String) throws(Failure) in
-                try entry(name, in: source, to: made)
-            }
+            try contents(of: source, into: made)
             return made
+        }
+
+        func contents(of source: OpenFolder, into destination: OpenFolder) throws(Failure) {
+            try source.forEachName { (name: String) throws(Failure) in
+                try entry(name, in: source, to: destination)
+            }
         }
 
         private func entry(_ name: String, in source: OpenFolder, to destination: OpenFolder) throws(Failure) {
