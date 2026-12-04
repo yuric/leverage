@@ -158,7 +158,8 @@ descriptor says `has_image_tool` (Codex and Antigravity, one real run
 each); an agent that connects by HTTP calls declares it itself. A gallery
 task can carry a deploy
 action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
-local folder, after review it builds an arm64 image, and after the owner
+local folder. The reviewer checks the frozen files against their recorded hash.
+After review the helper builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
 service and records a signed receipt; the task page's Live app card shows
 the app, Share and Remove app. Everything is tested against stand-ins,

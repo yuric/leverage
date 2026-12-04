@@ -103,6 +103,66 @@ struct ReviewerFlowTests {
         #expect(prompt.contains("copy.txt") && prompt.contains("https://example.test/layout"))
     }
 
+    @Test("Only the held task’s sealed snapshot can become the reviewer’s working folder",
+          arguments: ["valid", "other task", "other hash", "unbound", "writable root", "writable file",
+                      "changed contents", "linked task", "outside link", "mutable reference", "safe link"])
+    func frozenFolder(_ variant: String) async throws {
+        let harness = try Harness()
+        let driver = ScriptedDriver { _, _ in
+            .answer("LEVERAGE-CRITERION 1: PASS\nLEVERAGE-CRITERION 2: PASS", tokens: 5)
+        }
+        let loop = reviewer(harness, driver: driver)
+        // Hash of a helper snapshot containing only page.txt with the bytes "frozen".
+        var hash = "ee3acdc8b0a870b67e71c44d207dbbbe55976281423037332870fceaf6d00de2"
+        let linkTarget = variant == "safe link" ? "page.txt" : harness.existingWork.path
+        let hasLink = ["outside link", "safe link"].contains(variant)
+        if hasLink {
+            var archive = SnapshotArchive()
+            archive.append(path: "link", entry: .link(target: linkTarget))
+            archive.append(path: "page.txt", entry: .file(executable: false, digest: SHA256Hasher.hex(Data("frozen".utf8))))
+            hash = archive.digest
+        }
+        let folderTask = variant == "other task" ? UUID() : taskID
+        let task = try harness.folder.folder("support/snapshots/\(folderTask.contractString)")
+        let snapshot = task.appendingPathComponent(hash, isDirectory: true)
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: false)
+        let file = snapshot.appendingPathComponent("page.txt")
+        try Data((variant == "changed contents" ? "edited" : "frozen").utf8).write(to: file)
+        if hasLink {
+            try FileManager.default.createSymbolicLink(atPath: snapshot.appendingPathComponent("link").path,
+                                                       withDestinationPath: linkTarget)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: variant == "writable file" ? 0o600 : 0o400],
+                                              ofItemAtPath: file.path)
+        try FileManager.default.setAttributes([.posixPermissions: variant == "writable root" ? 0o700 : 0o500],
+                                              ofItemAtPath: snapshot.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: snapshot.path) }
+        if variant == "linked task" {
+            let moved = harness.folder.path("other-task-tree")
+            try FileManager.default.moveItem(at: task, to: moved)
+            try FileManager.default.createSymbolicLink(at: task, withDestinationURL: moved)
+        }
+        let reference = variant == "mutable reference" ? harness.existingWork.path : snapshot.path
+        let fixture = Fixture.reviewClaim(reviewID, taskID: taskID, criteria: criteria, workReference: reference)
+        var wire = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(fixture)) as? [String: Any])
+        var briefing = try #require(wire["briefing"] as? [String: Any])
+        if variant != "unbound" {
+            briefing["review_snapshot_hash"] = variant == "other hash" ? String(repeating: "0", count: 64) : hash
+        }
+        wire["briefing"] = briefing
+        let claim = try JSONDecoder().decode(ReviewClaim.self, from: JSONSerialization.data(withJSONObject: wire))
+        harness.api.script { $0.claimNextReview = { _ in .completed(claim, key: "k", command: .claimReview) } }
+        harness.next([NextItem(kind: .review)], then: loop)
+        #expect(await runToEnd(loop) == 0)
+        if variant == "valid" || variant == "safe link" {
+            #expect(driver.runs.map(\.folder.path) == [snapshot.path])
+            #expect(harness.calls(.giveVerdict).count == 1)
+        } else {
+            #expect(driver.runs.isEmpty && harness.calls(.giveVerdict).isEmpty)
+            #expect(harness.calls(.releaseReview).count == 1)
+        }
+    }
+
     @Test("every criterion passing is a passed verdict with no failed criteria")
     func passes() async throws {
         let harness = try Harness()
