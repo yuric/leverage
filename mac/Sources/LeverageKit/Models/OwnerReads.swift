@@ -270,6 +270,9 @@ public struct TaskPage: Codable, Equatable, Sendable {
     /// The Live app card's facts, or nil for a task with no Deploy a live
     /// app or from a server that predates them (FR-181).
     public let liveApp: LiveApp?
+    /// The task's runs, oldest first (FR-204). An older server omits them.
+    public var runs: [TaskRun] { storedRuns ?? [] }
+    private let storedRuns: [TaskRun]?
 
     public init(
         task: TaskSummary, criteria: [Criterion] = [], actions: [Action] = [], questions: [Question] = [],
@@ -279,9 +282,11 @@ public struct TaskPage: Codable, Equatable, Sendable {
         steps: [TaskStepRow] = [], lifetimeSeconds: Double = 0, asOf: Date = Date(timeIntervalSince1970: 0),
         ruleChecks: [RuleCheckRow] = [], pending: PendingState? = nil, draft: DraftState = .none,
         anyActionStarted: Bool = false, comments: [TaskComment] = [], liveApp: LiveApp? = nil,
-        mentions: [OwnerMentionStatus] = [], delegation: TaskDelegation? = nil, labels: [WorkspaceLabel] = []
+        mentions: [OwnerMentionStatus] = [], delegation: TaskDelegation? = nil, labels: [WorkspaceLabel] = [],
+        runs: [TaskRun] = []
     ) {
         self.task = task
+        self.storedRuns = runs
         self.storedLabels = labels
         self.criteria = criteria
         self.actions = actions
@@ -316,6 +321,7 @@ public struct TaskPage: Codable, Equatable, Sendable {
         case inverseTags = "inverse_tags"
         case task, criteria, actions, questions, holds, reviews, events, names, steps, pending, draft
         case liveApp = "live_app"
+        case storedRuns = "runs"
         case storedComments = "comments"
         case storedMentions = "mentions"
         case lifetimeSeconds = "lifetime_seconds"

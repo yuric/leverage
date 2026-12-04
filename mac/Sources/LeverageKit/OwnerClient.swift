@@ -77,6 +77,11 @@ public struct OwnerClient: OwnerAPI, HelperTokenIssuing {
         try await transport.read(.getTask, path: ["id": id.contractString])
     }
 
+    public func taskRunTranscript(taskID: UUID, runID: UUID) async throws -> TaskRunTranscript {
+        try await transport.read(
+            .getOwnerTaskRunTranscript, path: ["id": taskID.contractString, "rid": runID.contractString])
+    }
+
     public func seats() async throws -> SeatsList {
         try await transport.read(.listSeats)
     }
