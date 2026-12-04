@@ -3075,7 +3075,7 @@ skeleton's pull request description, as rule AR-004 asks.
       again from a newer checkout".
 
 <!-- markdownlint-disable-next-line MD029 -->
-55. **What the Mac does when the subscription service refuses the hosted
+56. **What the Mac does when the subscription service refuses the hosted
     session.** The PRD does not say. Before this change the Mac kept
     showing the saved plan, as for a network failure, and stayed signed
     in. Chosen on the owner's behalf, recommended and reversible: the
