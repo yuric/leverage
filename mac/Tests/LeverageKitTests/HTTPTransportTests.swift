@@ -106,6 +106,52 @@ struct HTTPTransportTests {
         #expect(requests.allSatisfy { $0.header("Idempotency-Key") == key.value })
     }
 
+    @Test("a command asks before each attempt whether it may still send; refused in the pause, it sends no more")
+    func mayStillSendBindsEachAttempt() async throws {
+        let host = "may-still-send-\(UUID()).test"
+        let transport = HTTPTransport(
+            baseURL: URL(string: "http://\(host):3000")!, token: Self.token,
+            session: StubURLProtocol.session(host: host, answers: [.failure(.networkConnectionLost)]),
+            retry: RetryPolicy(attempts: 3, pause: .seconds(2)))
+        let allowed = Locked(true)
+        let asked = Locked(0)
+        let sending = Task {
+            try await HTTPTransport.$mayStillSend.withValue({
+                asked.update { $0 += 1 }
+                return allowed.value
+            }) {
+                _ = try await transport.command(.signOutOwner, JSONValue.self, key: IdempotencyKey())
+            }
+        }
+        // The first attempt failed and the transport waits to send again:
+        // what it was bound to ends now.
+        #expect(await eventually { StubURLProtocol.requests(host: host).count == 1 })
+        allowed.value = false
+        await #expect(throws: URLError.self, "the last attempt's failure") { try await sending.value }
+        #expect(StubURLProtocol.requests(host: host).count == 1)
+        #expect(asked.value == 2)
+
+        // Refused before the first attempt, nothing is sent.
+        let none = "may-not-send-\(UUID()).test"
+        let refused = HTTPTransport(
+            baseURL: URL(string: "http://\(none):3000")!, token: Self.token,
+            session: StubURLProtocol.session(host: none, answers: [Self.completedHeartbeat]))
+        await #expect(throws: HTTPTransport.SendNotAllowed()) {
+            try await HTTPTransport.$mayStillSend.withValue({ false }) {
+                _ = try await refused.command(.signOutOwner, JSONValue.self, key: IdempotencyKey())
+            }
+        }
+        #expect(StubURLProtocol.requests(host: none).isEmpty)
+    }
+
+    private func eventually(_ condition: @escaping @Sendable () -> Bool) async -> Bool {
+        for _ in 0..<400 {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return condition()
+    }
+
     @Test("a command gives up after the policy's attempts with the network's error")
     func retryGivesUp() async throws {
         let transport = transport("giveup.test", answers: [.failure(.cannotConnectToHost)])

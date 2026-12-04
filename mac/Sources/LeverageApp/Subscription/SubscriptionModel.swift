@@ -101,10 +101,12 @@ final class SubscriptionModel {
     /// session it was asked in is still the app's, and was not refused.
     var isCurrent: Bool { !sessionEnded && sessionIsCurrent() }
 
-    /// Keeps `snapshot` for this model's account; nothing without one.
-    private func keep(_ snapshot: SubscriptionSnapshot) throws {
-        guard let account else { return }
-        try store.save(snapshot, account: account)
+    /// Keeps `snapshot` for this model's account, and answers what was
+    /// kept: with the notes already kept on the same failed payment. Nothing
+    /// is kept without an account.
+    private func keep(_ snapshot: SubscriptionSnapshot) throws -> SubscriptionSnapshot {
+        guard let account else { return snapshot }
+        return try store.save(snapshot, account: account)
     }
 
     /// The plan the owner has now, if any.
@@ -166,8 +168,7 @@ final class SubscriptionModel {
         }
         var updated = snapshot
         updated.localNotes.append(InboxNote(id: UUID(), inboxItemID: Self.itemID, text: text, createdAt: clock.now()))
-        try keep(updated)
-        snapshot = updated
+        snapshot = try keep(updated)
     }
     var needsYouRows: [NeedsYouRow] { needsYouRow.map { [$0] } ?? [] }
 
@@ -280,42 +281,36 @@ final class SubscriptionModel {
     }
 
     /// Shows a subscription the service answered with, from a read, a plan
-    /// change or a cancel, and keeps it on this Mac for its account. A failed
-    /// payment that was not already kept is announced once. An answer that
-    /// arrives after the session ended is dropped.
+    /// change or a cancel, and keeps it on this Mac for its account: the
+    /// first answer always, as it makes the subscription known, and any
+    /// later one that changes it. Keeping it gives back the owner's notes
+    /// already kept on the same failed payment, also ones this model could
+    /// not read when it was made. A failed payment that was not already
+    /// kept is announced once. An answer that arrives after the session
+    /// ended is dropped.
     func adopt(_ answer: SubscriptionSnapshot) async {
         guard isCurrent else { return }
         answers += 1
+        let wasKnown = known
         known = true
         let previousSnapshot = snapshot
         let previous = previousSnapshot.state
         let read = answer.state
         var updated = answer
         updated.localNotes = []
-        var announced = false
-        if case .paymentDue(let due) = read {
-            // An earlier build, run while this workspace was linked to this
-            // account, kept this very payment with the owner's notes: they
-            // are this account's, and it was announced then. Notes added
-            // there during a rollback join the ones kept here, each once,
-            // by note id.
-            let earlier = account.map { store.legacyNotes(for: due, account: $0) } ?? []
-            if Self.newFailure(due, after: previous) {
-                updated.localNotes = earlier
-                announced = !earlier.isEmpty
-            } else {
-                let kept = Set(previousSnapshot.localNotes.map(\.id))
-                updated.localNotes = previousSnapshot.localNotes + earlier.filter { !kept.contains($0.id) }
-            }
+        if case .paymentDue(let due) = read, !Self.newFailure(due, after: previous) {
+            updated.localNotes = previousSnapshot.localNotes
         }
-        snapshot = updated
-        if updated != previousSnapshot {
+        if updated != previousSnapshot || !wasKnown {
             do {
-                try keep(updated)
+                updated = try keep(updated)
             } catch {
                 log.warning("the subscription could not be kept on this Mac: \(error.localizedDescription)")
             }
         }
+        snapshot = updated
+        // Notes kept on this payment mean it was kept, and announced, before.
+        let announced = !updated.localNotes.isEmpty
         if case .paymentDue(let due) = read, previous != read, Self.newFailure(due, after: previous), !announced,
            let row = needsYouRow {
             await notifier.post(OwnerNotification(itemID: row.id, title: row.heading, body: row.body))

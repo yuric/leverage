@@ -61,7 +61,7 @@ struct SidebarUpdateTests {
         if !publicRelease { #expect(await model.refreshUpdate() == update) }
         #expect(model.availableUpdate == update)
 
-        let sidebar = SidePane(context: context, settingsAreOpen: false, signOut: model.signOut)
+        let sidebar = SidePane(context: context, settingsAreOpen: false, signOut: { await model.signOut() })
             .environment(model)
             // The read-only accessibility value has a writable SwiftUI test seam.
             .environment(\._accessibilityReduceMotion, true)
