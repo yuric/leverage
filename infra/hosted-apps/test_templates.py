@@ -686,6 +686,17 @@ class FailureAlarmsTest(unittest.TestCase):
         # unpacker was throttled or never answered (deployer.rb,
         # unpack_failed); neither shows in the unpacker's own Errors.
         "site_unpack_failed": "/aws/lambda/leverage-hosting-deploy",
+        # A new web app refused because every web app place is promised
+        # (control_api.rb, refuse_web_app!): admission is full before any
+        # Lambda reservation shows it.
+        "web_app_places_full": "/aws/lambda/leverage-hosting-control",
+        # A failed hourly mend of the web app places' count (jobs.rb,
+        # reconcile_web_places).
+        "web_places_reconcile_failed": "/aws/lambda/leverage-hosting-figures",
+        # A deploy found after its switch to serve a version that runs
+        # another image: the earlier version is put back or the route
+        # withdrawn (deployer.rb, stop_serving_wrong_image!).
+        "deploy_wrong_image": "/aws/lambda/leverage-hosting-deploy",
     }
 
     # Every other event the hosting service logs, and why no alarm counts
@@ -695,6 +706,7 @@ class FailureAlarmsTest(unittest.TestCase):
         "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
+        "web_places_reconciled": "not a failure: the hourly mend's changes to the web app places' count",
         "edge_publish_failed": "the hourly reconcile, whose failure is alarmed, publishes the entry's target; until "
                                "then a new site is served through the router, and a redeployed one may still be "
                                "served from the previous version's prefix (README, Alarms)",
@@ -729,6 +741,14 @@ class FailureAlarmsTest(unittest.TestCase):
         "live_count_failed": "rescued in the admin API (admin_api.rb, count_one): only the admin users list's Live "
                              "apps count degrades, shown as a dash; no deploy, visitor or owner path depends on it",
         "live_count_late": "as live_count_failed: a count not read in time shows as a dash on the admin users list",
+        "deploy_repair_failed": "the repair of a route to a version that runs another image stays pending; every "
+                                "try that leaves it pending logs deploy_wrong_image again, which is alarmed "
+                                "(deployer.rb, guard_live_image!)",
+        "deploy_image_check_failed": "the check is made again by the receipt step, by every later delivery and, "
+                                     "while the version was never read, by the hourly sweep; a version found "
+                                     "running another image logs deploy_wrong_image, which is alarmed",
+        "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
+                                  "may put back (HA-11, remover.rb, restore_previous!)",
     }
 
     def setUp(self):
@@ -771,6 +791,16 @@ class FailureAlarmsTest(unittest.TestCase):
         self.assertEqual(1, len(metrics))
         [metric] = metrics
         self.assertTrue(any(f"MetricName: {metric}" in a for a in self.alarm_blocks))
+
+    # A pending repair is tried again by a teardown worker the hourly sweep
+    # starts (jobs.rb, image_check_due?), which logs deploy_wrong_image
+    # there; both log groups count into one alarm.
+    def test_a_wrong_image_is_counted_from_the_deploy_and_teardown_workers(self):
+        metrics = {self.metric_of("deploy_wrong_image", f"/aws/lambda/leverage-hosting-{name}")
+                   for name in ("deploy", "teardown")}
+        self.assertEqual(1, len(metrics))
+        [metric] = metrics
+        self.assertEqual(1, len([a for a in self.alarm_blocks if f"MetricName: {metric}" in a]))
 
     def test_every_hosting_function_has_an_errors_alarm(self):
         functions = set(re.findall(r"FunctionName: (leverage-hosting-[a-z-]+)", self.service))
@@ -1080,10 +1110,22 @@ if call == "cloudformation create-change-set":
     if ("--use-previous-template" in named) == bool(body):
         done("stand-in aws: the previous template or a template body, one of them", 252)
     if body:
-        read_file(body)
+        import re
+        text = read_file(body)
         state["templates"].append(body)
         if "RouterKeySlot" in given:
             done("stand-in aws: Parameters: [RouterKeySlot] do not exist in the template", 254)
+        # A parameter of the new template with no default needs a value:
+        # one given, or the stack's own when it had it.
+        section = re.search(r"^Parameters:\n(.*?)^(?=\S)", text, re.S | re.M).group(1)
+        required = []
+        for block in re.split(r"^(?=  \w+:\n)", section, flags=re.M):
+            name = re.match(r"  (\w+):\n", block)
+            if name and not re.search(r"^    Default: ", block, re.M):
+                required.append(name.group(1))
+        missing = [k for k in required if k not in given]
+        if missing:
+            done("stand-in aws: Parameters: " + str(missing) + " must have values", 254)
     elif set(given) != set(state["parameters"]):
         done("stand-in aws: Parameters must name every parameter of the stack", 254)
     if any(p.get("UsePreviousValue") and k not in state["parameters"] for k, p in given.items()):
@@ -1364,8 +1406,13 @@ class RouterKeyChangeTest(unittest.TestCase):
 
     def legacy(self, slot):
         """A stack made with key slots: no version carries a label yet."""
+        # With every parameter service.yaml requires that the legacy stack
+        # had, so the stand-in's check of required values bites only on new ones.
         state = self.state(parameters={"AppsDomain": "apps.example", "ArtifactKey": LEGACY_ARTIFACT, "RouterKeySlot": slot,
-                                       "OriginSecret": origin_of(OLD_KEY if slot == "a" else B_KEY)})
+                                       "OriginSecret": origin_of(OLD_KEY if slot == "a" else B_KEY),
+                                       "ArtifactBucket": "made-up-artifacts", "CertificateArn": "arn:made-up:certificate",
+                                       "AbuseAddress": "abuse@example.test", "CurrentReceiptKey": "1",
+                                       "HostingTokenKeys": "[]"})
         state["secrets"]["leverage-hosting/router"]["stages"][OLD_VERSION] = ["AWSCURRENT"]
         return state
 
@@ -1378,10 +1425,12 @@ class RouterKeyChangeTest(unittest.TestCase):
             with self.subTest(slot=slot):
                 start = self.legacy(slot)
                 self.matches(start)
-                run, after = self.run_script(start, "--migrate", "--artifact-key", NEW_ARTIFACT)
+                run, after = self.run_script(start, "--migrate", "--artifact-key", NEW_ARTIFACT,
+                                             "--concurrency-quota", "1000")
                 self.assertEqual(0, run.returncode, run.stderr)
                 [update] = after["updates"]
                 self.assertEqual(NEW_ARTIFACT, update["ArtifactKey"], "the package that reads RouterKeyVersion")
+                self.assertEqual("1000", update["ConcurrencyQuota"], "the service stack's new required parameter")
                 self.assertNotIn("RouterKeySlot", update)
                 self.assertEqual(origin_of(key), update["OriginSecret"])
                 self.assertEqual(str(HERE / "service.yaml"), after["templates"][0][len("file://"):])
@@ -1401,6 +1450,25 @@ class RouterKeyChangeTest(unittest.TestCase):
                 self.assertEqual([after["parameters"]["RouterKeyVersion"]], self.labelled(after))
                 self.assertEqual([], after["unprotected"])
                 self.matches(after)
+
+    # The template a migration submits needs ConcurrencyQuota, which a
+    # legacy stack does not have: without it the run stops before writing
+    # any secret, and with a value of another form too.
+    def test_migrate_needs_the_quota_when_the_stack_has_none(self):
+        for extra in ([], ["--concurrency-quota", "many"], ["--concurrency-quota", "0"]):
+            with self.subTest(extra=extra):
+                run, after = self.run_script(self.legacy("b"), "--migrate", "--artifact-key", NEW_ARTIFACT, *extra)
+                self.assertNotEqual(0, run.returncode)
+                self.assertFalse(set(WRITES) & set(after["commands"]), run.stderr)
+                self.assertEqual([], after["updates"])
+
+    # A stack that has it keeps its value when none is given.
+    def test_migrate_keeps_a_quota_the_stack_has(self):
+        state = self.legacy("a")
+        state["parameters"]["ConcurrencyQuota"] = "2200"
+        run, after = self.run_script(state, "--migrate", "--artifact-key", NEW_ARTIFACT)
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual("2200", after["updates"][0]["ConcurrencyQuota"])
 
     def test_migrate_needs_the_new_package(self):
         for arguments in (["--migrate"], ["--migrate", "--artifact-key", ""], ["--migrate", "--artifact-key"]):
@@ -1936,6 +2004,48 @@ class MarksOutliveTheirFunctionsTest(unittest.TestCase):
         # And a removal waits it out within one run.
         self.assertLess(use, self.constant("remover.rb", "UNPACK_PATIENCE"))
 
+
+
+class WebAppPlacesCapTest(unittest.TestCase):
+    """The control API refuses a new web app when the places the quota
+    leaves are all promised (hosting/lib/hosting/config.rb,
+    Config.web_app_places): the service stack gives it the quota and its
+    own reservations, and the code counts places as the alarms do."""
+
+    LIB = HERE.parent.parent / "hosting" / "lib" / "hosting"
+
+    def setUp(self):
+        self.service = (HERE / "service.yaml").read_text()
+
+    def environment(self, function):
+        block = resource_block(self.service, function)
+        start = block.index("        Variables:")
+        variables = {}
+        for line in block[start + 1:]:
+            match = re.match(r"^          ([A-Z_]+): (.*)$", line)
+            if not match:
+                break
+            variables[match.group(1)] = match.group(2).strip()
+        return variables
+
+    def test_the_service_stack_takes_the_quota_with_no_default(self):
+        self.assertNotIn("Default:", parameter_block(self.service, "ConcurrencyQuota"))
+
+    def test_the_control_function_gets_the_quota_and_the_reservations(self):
+        self.assertEqual(
+            {"LAMBDA_CONCURRENCY_QUOTA": "!Ref ConcurrencyQuota", "ROUTER_CONCURRENCY": "!Ref RouterConcurrency",
+             "CONTROL_CONCURRENCY": "!Ref ControlConcurrency"},
+            {k: v for k, v in self.environment("Control").items() if "CONCURRENCY" in k})
+        config = (self.LIB / "config.rb").read_text()
+        for name in ["LAMBDA_CONCURRENCY_QUOTA", "ROUTER_CONCURRENCY", "CONTROL_CONCURRENCY"]:
+            self.assertIn(f'"{name}"', config)
+
+    def test_the_code_counts_places_as_the_alarms_do(self):
+        deployer = (self.LIB / "deployer.rb").read_text()
+        reserved = int(re.search(r"^\s+RESERVED_CONCURRENCY = (\d+)$", deployer, re.MULTILINE).group(1))
+        unreserved = int(re.search(r"^\s+LAMBDA_UNRESERVED = (\d+)$", deployer, re.MULTILINE).group(1))
+        alarms = (HERE / "alarms.yaml").read_text()
+        self.assertIn(f"(${{ConcurrencyQuota}} - {unreserved} - ${{ServiceReservedConcurrency}}) * {1 / reserved}", alarms)
 
 
 class DynamoPermissionsTest(unittest.TestCase):

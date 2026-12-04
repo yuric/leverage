@@ -3055,6 +3055,86 @@ skeleton's pull request description, as rule AR-004 asks.
     deadline, not a hard cutoff. The owner can choose an expiry for grants
     that started nothing, or a hard cutoff with a margin before minute 15.
 
+<!-- markdownlint-disable-next-line MD029 -->
+53. **Whether the hosting service refuses a new web app when the Lambda
+    quota's places are all promised (tracker D110, F9). Awaiting the
+    owner.** HA-18 is the per-account limit: the live apps limit of one
+    account, set on the admin page. It says nothing about the service's
+    capacity across accounts. Refusing an account that is below its own
+    limit, because other accounts hold the service's places, is new
+    behaviour that no accepted requirement covers, and it awaits the owner's
+    acceptance. The pull request that builds it (#268) is held until the
+    owner decides; it keeps the refusal because without it the service
+    promises Lambda capacity it does not have, and the hosting service is
+    not deployed. The proposed requirement: "The hosting service counts a
+    place for each web app from its first push grant until it is taken down,
+    or until its first grant is found never to have completed, against the
+    places the apps account's Lambda quota leaves, and refuses a push grant
+    for a new web app with `web_app_places_full` when none is left." The
+    alternative: no service-wide refusal. A new web app past capacity is
+    admitted, its deploy fails `function_failed` at its function step, as on
+    `main`, and the operator relies on the places alarms
+    (`leverage-hosting-app-places-near-cap` and
+    `leverage-hosting-app-places-full`) to raise the quota in time. Chosen
+    in that pull request, if the requirement is accepted, the smallest
+    reversible options: the refusal is `403`, like `app_limit_reached`, so
+    the Mac helper stops without retrying and the Live app card says the
+    hosting turned the upload down; the service stack's `ConcurrencyQuota`
+    has no default, and a service without it makes no web app; admission
+    stays closed until the count is initialized, which the service's
+    provisioning does before it takes traffic ([infra
+    README](../infra/hosted-apps/README.md#web-app-places)).
+
+<!-- markdownlint-disable-next-line MD029 -->
+55. **Build provenance for the Mac release.** Each beta release now
+    carries its disk image's SBOM as an asset
+    ([Deployment](DEPLOY.md#packaging-a-mac-release)), but no signed
+    provenance. The app is built and Developer ID signed on the release Mac
+    by `scripts/build_mac_release.sh --local-candidate`; the
+    `stage-mac-installer.yml` job only notarizes and staples it. What the
+    release calls attested today is CAIO's unsigned rehearsal receipt of
+    the build ID, commit and digest, kept on the release Mac. `gh` can only
+    download and verify GitHub artifact attestations, not create them, and
+    each option below needs something AR-004 asks to declare:
+    - **A GitHub attestation from the notarizing job** with
+      `actions/attest-build-provenance`, `id-token: write` and
+      `attestations: write`. It would attest the stapled disk image, but
+      name the workflow as its builder, not the release Mac.
+    - **A provenance statement signed on the release Mac** with a new key
+      kept beside the signing identity, and its public key published. It
+      would name the real builder, at the cost of one more key to guard.
+    - **Leave it** while the Developer ID signature, notarization and the
+      SBOM bound to the disk image's digest are what is published.
+
+    *Chosen meanwhile:* the last; nothing was added. Reusing the Sparkle
+    update key was ruled out, as it would give that key a second purpose.
+    *Recommendation:* the first, as it needs no new key and the attestation
+    is checked with `gh attestation verify`, stating in the release notes
+    that it covers notarization and stapling, not the build.
+
+<!-- markdownlint-disable-next-line MD029 -->
+54. **Should a source build refuse a schema it does not know?** A public
+    build runs `Leverage::Backup.prepare_public_upgrade!` before its API
+    starts and refuses a database holding a migration it does not have
+    ([When the new build opens](DEPLOY.md#when-the-new-build-opens)). A
+    source build runs no such check, so an earlier source build starts
+    its API on a database a later build migrated. The public-build
+    refusal is required by
+    [the first public release](first-public-release.md#updating-a-mac-that-already-has-leverage)
+    ("Refuse an incompatible newer schema"); nothing requires it of a
+    source build, and the app's only text for it says to install a
+    compatible release from Finder, with the release help link, which
+    does not fit a build made from source. The open decision is whether
+    source builds get the same check, and with what text. *Chosen
+    meanwhile:* each source build tags its API image anew
+    ([Building the app](DEPLOY.md#building-the-app)), so no later build
+    replaces the image an earlier one names, and a source build still
+    checks no schema. Two options:
+    - **Leave source builds unchecked** (chosen, smallest to reverse).
+    - **Apply the public check to source builds too**, with a requirement
+      and owner-facing text for a source build, such as "Build Leverage
+      again from a newer checkout".
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
@@ -3078,6 +3158,7 @@ run is also listed here until the owner has read it.
 | [Marketing beta owner alerts (#102)](https://github.com/yuric/leverage/pull/102), merged, and [ADR 0025](adr/0025-route-marketing-beta-requests-to-owner-intake.md) | Read the beta intake change and the ADR. |
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
 | [A failed mention reply ends at once (#203)](https://github.com/yuric/leverage/pull/203) | Held unmerged for [question 45](#questions-for-the-owner): whether the seat may end a failed reply attempt at once. Merging it is one-way for any database that then writes a `failed` ending. |
+| [ADR 0034](adr/0034-each-source-build-tags-its-own-api-image.md), Proposed | Claude proposed it in a delegated run as the successor to one sentence of ADR 0004, the version tag of a source build's API image. [#270](https://github.com/yuric/leverage/pull/270) changed the tag before the ADR was accepted. Accept it (and mark ADR 0004 superseded in part), or reject it and return source builds to the version tag. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |

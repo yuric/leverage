@@ -171,7 +171,17 @@ transition.
 - **Floor.**
   - A test seeds seats in every FR-121 state and finds each card's state and
     order as FR-121 and FR-123 say.
+    (Proven: `api/test/interfaces/agent_floor_test.rb` "the floor orders every
+    state, carries work and counts enabled seats".)
   - A committed claim shows on the floor within 5 seconds.
+    (Proven against the real API:
+    `mac/Tests/LeverageAppTests/AgentFloorRefreshIntegrationTests.swift` "FR-124
+    a committed claim and the FR-050 connection boundary reach the open floor
+    within 5 seconds" shows the seat Working on the claimed task within 5
+    seconds of the claim's response, and Not connected within 5 seconds of
+    FR-050's window closing. It is run on a Mac by
+    `scripts/e2e_workspace_export_erasure.sh --floor-refresh`, not by CI;
+    three runs on 2026-12-04 took about 1.9 s.)
   - Reading "Next build task" writes no event and reserves nothing.
     (Proven: `api/test/interfaces/agent_floor_test.rb` "preview applies an
     unswept lease including seat-bound holds and pending submit without
@@ -338,7 +348,15 @@ transition.
     (Proven: `mac/Tests/LeverageAppTests/CommandMenuTests.swift` "Command-K
     and Command-F focus an accepting AppKit editor within 100 ms".)
   - Typing a digit in Other never picks a solution.
+    (Proven: `mac/Tests/LeverageAppTests/CommandMenuOtherFieldTests.swift` "a
+    digit typed while the real Other field has focus picks nothing, and picks
+    once nothing is editing".)
   - Every menu action runs the same command as its button.
+    (Partly proven: `mac/Tests/LeverageAppTests/CommandMenuItemOptionTests.swift`
+    "the menu entry and the card button send the same operation, path, body and
+    binding" for a numbered option of six items: a question, an access request
+    (both options), a task budget, the round limit and a project budget. Other
+    menu actions are not covered.)
 - **Views and labels.**
   - Removing a label removes it from every task, and replay agrees.
     (Proven: `api/test/interfaces/label_view_calls_test.rb` "labels sort by

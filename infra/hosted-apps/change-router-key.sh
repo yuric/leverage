@@ -35,7 +35,7 @@
 #
 #   change-router-key.sh                      a new key
 #   change-router-key.sh --to <version ID>    back to an earlier version
-#   change-router-key.sh --migrate --artifact-key <key>
+#   change-router-key.sh --migrate --artifact-key <key> [--concurrency-quota <n>]
 #
 # --migrate moves a stack that has RouterKeySlot to RouterKeyVersion with
 # the key the router uses now, from slot a or slot b, the service.yaml
@@ -44,16 +44,30 @@
 # of leverage-hosting/router that becomes its AWSCURRENT, which is what the
 # earlier router reads, so the router finds the right key at every moment
 # of the update. OriginSecret and every other parameter keep their values.
+# service.yaml requires ConcurrencyQuota, the apps account's granted Lambda
+# concurrency quota (README, Web app places): a stack without it needs
+# --concurrency-quota, checked before anything is written.
 set -euo pipefail
 : "${AWS_PROFILE:?Set AWS_PROFILE to the AWS CLI profile of the apps account}"
-usage() { echo "usage: change-router-key.sh [--to <version ID> | --migrate --artifact-key <key>]" >&2; exit 2; }
-mode=change target='' artifact=''
+usage() {
+  echo "usage: change-router-key.sh [--to <version ID> | --migrate --artifact-key <key> [--concurrency-quota <n>]]" >&2
+  exit 2
+}
+mode=change target='' artifact='' quota=''
 case "${1:-}" in
   "") [[ $# -eq 0 ]] || usage ;;
   --to) [[ $# -eq 2 ]] || usage; mode=to; target=$2 ;;
-  --migrate) [[ $# -eq 3 && $2 == --artifact-key && -n $3 ]] || usage; mode=migrate; artifact=$3 ;;
+  --migrate)
+    [[ ($# -eq 3 || $# -eq 5) && $2 == --artifact-key && -n $3 ]] || usage
+    mode=migrate artifact=$3
+    if [[ $# -eq 5 ]]; then
+      [[ $4 == --concurrency-quota ]] || usage
+      quota=$5
+    fi
+    ;;
   *) usage ;;
 esac
+[[ -z $quota || $quota =~ ^[1-9][0-9]{0,6}$ ]] || { echo "not a concurrency quota: $quota" >&2; exit 2; }
 version_form='^[0-9A-Za-z-]{32,64}$'
 [[ $mode != to || $target =~ $version_form ]] || { echo "not a version ID: $target" >&2; exit 2; }
 [[ $mode != migrate || $artifact =~ ^[0-9A-Za-z._/-]+$ ]] || { echo "not an artifact key: $artifact" >&2; exit 2; }
@@ -114,18 +128,21 @@ release() {
 
 # One update of the service stack, every parameter not named keeping its
 # value: update <expected current> <expected previous> <expected slot>
-# <new current> <new previous> [origin secret] [template] [artifact key].
+# <new current> <new previous> [origin secret] [template] [artifact key]
+# [concurrency quota].
 # Only --migrate passes a template, which drops RouterKeySlot.
 update() {
   local expected="$1|$2|$3" name template="${7:-}"
   name="router-key-$(date +%s)-$$"
   rm -f parameters.json
-  CURRENT="$4" PREVIOUS="$5" ORIGIN="${6:-}" MIGRATE="$template" ARTIFACT="${8:-}" python3 -I -c 'import json, os
+  CURRENT="$4" PREVIOUS="$5" ORIGIN="${6:-}" MIGRATE="$template" ARTIFACT="${8:-}" QUOTA="${9:-}" python3 -I -c 'import json, os
 change = {"RouterKeyVersion": os.environ["CURRENT"], "PreviousRouterKeyVersion": os.environ["PREVIOUS"]}
 if os.environ["ORIGIN"]:
     change["OriginSecret"] = os.environ["ORIGIN"]
 if os.environ["ARTIFACT"]:
     change["ArtifactKey"] = os.environ["ARTIFACT"]
+if os.environ["QUOTA"]:
+    change["ConcurrencyQuota"] = os.environ["QUOTA"]
 drop = {"RouterKeySlot"} if os.environ["MIGRATE"] else set()
 keys = [p["ParameterKey"] for p in json.load(open("stack.json"))["Stacks"][0]["Parameters"]]
 params = [{"ParameterKey": k, "ParameterValue": change[k]} if k in change else {"ParameterKey": k, "UsePreviousValue": True}
@@ -175,6 +192,12 @@ esac
 
 if [[ $mode == migrate ]]; then
   [[ -z $current && -n $slot ]] || { echo "the service stack has no RouterKeySlot to move from; stop" >&2; exit 1; }
+  if [[ -z $quota ]] && ! python3 -I -c 'import json
+keys = [p["ParameterKey"] for p in json.load(open("stack.json"))["Stacks"][0].get("Parameters", [])]
+raise SystemExit(0 if "ConcurrencyQuota" in keys else 1)'; then
+    echo "the service stack has no ConcurrencyQuota: pass --concurrency-quota <the granted quota>; stop" >&2
+    exit 1
+  fi
   if [[ $slot == a ]]; then
     key_of "$secret"
     version=$(<version.txt)
@@ -188,7 +211,7 @@ if [[ $mode == migrate ]]; then
       --client-request-token "$version" --version-stages AWSCURRENT "$(label_of "$version")" \
       --output text --query VersionId >/dev/null
   fi
-  update "" "" "$slot" "$version" "" "" "$service_template" "$artifact"
+  update "" "" "$slot" "$version" "" "" "$service_template" "$artifact" "$quota"
   echo "moved from slot $slot to version $current; now update the roles stack, then the data stack"
   exit 0
 fi

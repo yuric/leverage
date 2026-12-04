@@ -266,12 +266,26 @@ Response `201 Created`:
   digest (HA-7); another image pushed with the credentials runs nowhere.
 - `new_app` is true when this grant made the app and its place. The
   place, the name, the task's binding and the app are one write, so a
-  call that fails takes no place and claims no name. The repository is
-  made on every grant, so one a failed call left unmade is made by the
-  next. Each making is recorded first, only while the app is not being
-  removed, and a removal deletes the repository once more after every
-  recorded making has ended (90 seconds at most), so a grant never leaves
-  a repository behind a removal.
+  call that fails takes no place and claims no name. A new `web_app`
+  also takes one of the service's web app places in that write: a count
+  of the web apps made and not yet removed, which the write raises only
+  while it is below the places the Lambda quota leaves ([Web app
+  places](../../infra/hosted-apps/README.md#web-app-places)), so two
+  calls at once cannot both take the last one and no quota is read live.
+  A refused write is read again, and the call is refused `403
+  web_app_places_full` only when the count it reads has no place left;
+  with room it is tried again. The app's removal gives the place back
+  once, in the write that marks it removed; an app whose route was
+  withdrawn keeps its place until then. A place whose app's first grant
+  never completed is given back an hour after the app was made, while
+  the app still has no grant; a later grant for its task takes a place
+  again first, under the places, and is refused `403
+  web_app_places_full` when none is left. A `static_site` takes none.
+  The repository is made on every grant, so one a failed call left
+  unmade is made by the next. Each making is recorded first, only while
+  the app is not being removed, and a removal deletes the repository
+  once more after every recorded making has ended (90 seconds at most),
+  so a grant never leaves a repository behind a removal.
 - The grant becomes the app's newest in one write that also checks the
   app is not being removed, its account is not locked or deleted, and no
   deletion of the digest's image can still land.
@@ -281,7 +295,17 @@ stop holds, for a new app and for a redeploy of an app already there
 alike, with no app made and no place taken (HA-13, HA-21); `403
 app_limit_reached` when the task has
 no app yet and the account's apps holding a place already reach its live
-apps limit (HA-18); `409 binding_mismatch`; `409 stack_changed`; `409
+apps limit (HA-18); `403 web_app_places_full` when the task has no app
+yet, the manifest's stack is `web_app` and every web app place is taken,
+with no app made and no place taken (a redeploy of an app already there
+takes no new place); `503 unavailable` with `Retry-After: 1` when other
+new web apps' writes kept meeting this one's on the places' count, and
+`503 unavailable` with `Retry-After: 60` when a web app's place would
+be taken before the places' count is initialized (the service's
+provisioning does it before the service takes traffic,
+[Web app places](../../infra/hosted-apps/README.md#web-app-places));
+`409
+binding_mismatch`; `409 stack_changed`; `409
 app_removed` when the task's app was taken down, whose name is never
 reused, so the task cannot deploy again, also when its removal began
 during the call; `403 account_locked` or `403 account_deleted` when the
@@ -412,10 +436,31 @@ reports to the server at least every 30 seconds.
   before signing, also for a deploy tried again after its switch: a
   digest other than the deploy's fails it `function_failed`, "the
   published version runs another image", and no receipt is signed. At
-  the function step nothing has switched yet; at `receipt` the app stays
-  live on that version without a receipt, as for any receipt that could
-  not be stored, and a Waive puts the earlier version back. So a receipt
-  never names an image the app does not run. The binding
+  the function step nothing has switched yet. A switched deploy that has
+  no receipt and still owns the app's route is read again on every run of
+  its worker, before anything else, so a newer grant or a Waive that stops
+  its receipt does not skip the check. When it runs another image, the
+  deploy records that, whatever the app serves by then, and repairs the
+  route while the app is still live on it. The version it replaced is put
+  back as a Waive puts it back, only when that version's deploy is known,
+  was never found running another image, was not waived, and its version
+  is still there and runs its approved digest. The app stays `live` on it,
+  its address serves that version again, and the app object's
+  `live_image_digest` and `deployed_at` are that deploy's. Otherwise the
+  route is withdrawn: the app goes back to `reserved` with no live image,
+  its address answers 404 "No app here", and the owner's next deploy, or
+  Remove app, goes on from there. A Waive of a deploy of such an app
+  still takes only what that deploy made when an earlier deploy had gone
+  live. An app a later deploy switched meanwhile is left as it is. Once
+  the route no longer names the rejected version, the version is
+  deleted, and a router that still holds the old route reads it again at
+  once. A repair that fails stays pending; the deploy's later deliveries
+  and the hourly sweep try it again until the route is safe. Either way
+  the deploy fails `function_failed`. The helper reports that as
+  `hosting_unreachable`, so the task's Live app card shows the deploy as
+  failed, with Try again and Waive, not the version that answers. So no
+  receipt names an image the app does not run, and no version that runs
+  another image goes on serving (HA-7). The binding
   is tested against stubbed and in-memory Lambda, not on AWS.
 
 - `receipt` is null until `state` is `succeeded`, and then
@@ -601,14 +646,21 @@ Request:
   login, images and files, in that order, and its place is released. The
   name is kept, retired.
 - With a `grant_id`, only what that grant's deploy made goes. When the app
-  is `reserved` (no deploy ever went live), that is the whole app, and its
-  place is released. When an earlier version is live, it is only the
+  is `reserved` and no deploy ever went live, that is the whole app, and
+  its place is released. An app whose route was withdrawn because a
+  version ran another image (The deploy object) is `reserved` too, but
+  when an earlier deploy had gone live, only the waived deploy's own goes,
+  and the function and database stay. When an earlier version is live, it is only the
   version that deploy published, and its image if no live version uses
   it; the live version, its route and its database stay. When that
   deploy failed after its `switch` and so is what is live, and the app was
   live before it, the route and the app go back to the version that was
-  live before, only while no later deploy has switched, and then the
-  failed version goes as above; the earlier version and its database stay.
+  live before, only while no later deploy has switched, that version's
+  deploy was never found running another image and was not waived, and
+  its version still runs its approved digest, and then the failed version
+  goes as above; the earlier version and its database stay. When that
+  version may not go back, the route is withdrawn instead, as in The
+  deploy object, and the failed version goes all the same.
   This holds also for a deploy that `succeeded` whose receipt the Mac
   refused: the version it replaced is kept until the next deploy's
   cleanup. The route and the app's live version go back in one write.
@@ -651,8 +703,8 @@ Response `202 Accepted` while the removal runs, `200 OK` once it is done:
 ```
 
 `removal.state` is `running` or `done`; `scope` is `app` or `deploy`. For
-scope `deploy` the app object shows the app as it is left, `live` or
-`removed`.
+scope `deploy` the app object shows the app as it is left, `live`,
+`reserved` (its route withdrawn) or `removed`.
 
 Refusals, besides the session's: `404 not_found` when the task has no app;
 `404 grant_not_found` when the task has an app but `grant_id` names no
@@ -1236,6 +1288,7 @@ ending in `/`.
 | 403 | `account_locked` | The account is disabled (HA-23) |
 | 403 | `account_deleted` | The account is being torn down or was (HA-24) |
 | 403 | `app_limit_reached` | A new app over the account's live apps limit (HA-18) |
+| 403 | `web_app_places_full` | A new web app while every web app place the Lambda quota leaves is taken |
 | 403 | `budget_reached` | A push grant or a new deploy while the budget's stop holds, at the apps account's cost bar (HA-13, HA-21) |
 | 404 | `not_found` | No such grant, deploy, app or account for this caller |
 | 404 | `grant_not_found` | Remove app with a `grant_id` that names no grant of the task's app, which is there |

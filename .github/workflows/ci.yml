@@ -261,6 +261,8 @@ jobs:
         working-directory: .
         env:
           LEVERAGE_PUBLIC_RELEASE: "1"
+          # No image is built here, so the bundle names one by hand.
+          API_IMAGE_TAG: ci-bundle-only
         run: |
           scripts/build_app.sh --no-image --scratch-path "$RUNNER_TEMP/leverage-public" \
             --output-dir "$RUNNER_TEMP/leverage-updater-bundle"
@@ -284,6 +286,8 @@ jobs:
         run: python3 -I scripts/test_app_compose.py
       - name: Build the app bundle
         working-directory: .
+        env:
+          API_IMAGE_TAG: ci-bundle-only
         run: scripts/build_app.sh --no-image
       - name: Check the bundle's Info.plist and signature
         working-directory: .

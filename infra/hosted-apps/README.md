@@ -81,7 +81,7 @@ fixed, so the roles stack can name them before they exist.
    leaves room for both reservations and the 100 unreserved. The quota
    granted caps the number of web apps: see
    [Web app places](#web-app-places). Record the granted figure; the
-   alarms stack's `ConcurrencyQuota` takes it.
+   service stack's and the alarms stack's `ConcurrencyQuota` take it.
 5. For now the apps domain is `ageoflever.com`, by the owner's decision of
    2026-12-03: apps live at `<name>.ageoflever.com`, and no domain is
    bought or submitted to the Public Suffix List, which is deferred, not
@@ -130,12 +130,33 @@ fixed, so the roles stack can name them before they exist.
     `NextReceiptKey=2`, the certificate ARN, the abuse address of HA-27,
     `HostingTokenKeys` (the account service's hosting token public key
     entry, from `bin/rails hosting_tokens:generate_key`, see
-    [infra/accounts/README.md](../accounts/README.md#hosting-tokens))
+    [infra/accounts/README.md](../accounts/README.md#hosting-tokens)),
+    `ConcurrencyQuota` (the quota granted in step 4),
     `RouterKeyVersion` and the origin header, from a parameters file in the
     folder [Router key](#router-key) makes; remove the folder afterwards.
     Test an app host through the distribution's
     `cloudfront.net` name with a `Host` header, then update with
-    `Publish=true` and `HostedZoneId`. Then wire the account service to
+    `Publish=true` and `HostedZoneId`. Before the account service or any
+    Mac is directed to this service, and again after every upgrade of
+    the service stack, initialize the web app places' count: until it is
+    initialized every new web app's grant is answered `503 unavailable`
+    with `Retry-After: 60`, and the Mac helper gives up after a few
+    seconds ([Web app places](#web-app-places)). Invoke the figures
+    function and check both that the invocation reported no error and
+    that the count is initialized:
+
+    ```bash
+    aws lambda invoke --function-name leverage-hosting-figures \
+      --query FunctionError --output text out.json   # must print None
+    aws dynamodb get-item --table-name leverage-hosting-records \
+      --key '{"pk":{"S":"WEB_APP_PLACES"},"sk":{"S":"WEB_APP_PLACES"}}' \
+      --consistent-read --query Item.initialized.BOOL  # must print true
+    ```
+
+    A figures invocation fails while the count is not initialized
+    (`out.json` names the error, and the function's log has
+    `web_places_reconcile_failed`); invoke it again until both checks
+    pass. Then wire the account service to
     the admin API by steps 2 and 3 of
     [Hosted apps in infra/accounts/README.md](../accounts/README.md#hosted-apps),
     not by hand. Its IAM administrator updates the IAM bootstrap stack
@@ -347,7 +368,8 @@ with the key the router uses now, whichever slot holds it:
 
 ```sh
 AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh \
-  --migrate --artifact-key <key of the package built from this commit>
+  --migrate --artifact-key <key of the package built from this commit> \
+  --concurrency-quota <the granted quota of step 4>
 ```
 
 First build the hosting service's package from the same commit as the
@@ -356,6 +378,10 @@ script and upload it to the artifact bucket under a new key, as in step
 its current version and does not know `RouterKeyVersion`, so the move
 must also replace the router's code: `--migrate` refuses to run without
 `--artifact-key`, and never keeps the stack's earlier `ArtifactKey`.
+`service.yaml` requires `ConcurrencyQuota` ([Web app places](#web-app-places)):
+a stack that does not have it yet stops the run, before anything is
+written, unless `--concurrency-quota` gives it; a stack that has it keeps
+its value when the option is left out.
 
 1. It reads `RouterKeySlot`. For slot `a`, the version is the current
    version of `leverage-hosting/router`. For slot `b`, it copies the
@@ -626,6 +652,9 @@ metric filters into the `Leverage/Hosting` namespace and alarms on them:
 | `leverage-hosting-edge-reconcile-failures` | `"event": "edge_reconcile_failed"`: the hourly repair of the edge failed, so a site no longer shared may still be served from the edge | `/aws/lambda/leverage-hosting-figures` |
 | `leverage-hosting-deploy-binding-mismatches` | `"event": "deploy_binding_mismatch"`: a deploy that did not match its grant, failed as `internal` | `/aws/lambda/leverage-hosting-deploy` |
 | `leverage-hosting-site-unpack-failures` | `"event": "site_unpack_failed"`, with the deploy and a `reason` of `throttled` or `no_answer`: a static deploy failed as `function_failed` because the site unpacker was throttled or its answer never came | `/aws/lambda/leverage-hosting-deploy` |
+| `leverage-hosting-web-app-places-full` | `"event": "web_app_places_full"`, with the `places`: a new web app was refused because every promised place is taken ([Web app places](#web-app-places)) | `/aws/lambda/leverage-hosting-control` |
+| `leverage-hosting-web-places-reconcile-failures` | `"event": "web_places_reconcile_failed"`: the initialization or the hourly mend of the web app places' count failed; while the count is not initialized the figures invocation fails too | `/aws/lambda/leverage-hosting-figures` |
+| `leverage-hosting-deploy-wrong-image` | `"event": "deploy_wrong_image"`, with the deploy, the app and an `outcome` of `restored`, `withdrawn`, `changed` or `pending`: a switched deploy was found serving a version that runs another image, and again on every try of a repair still pending ([hosting-api.md](../../docs/hosted-apps/hosting-api.md#the-deploy-object)) | `/aws/lambda/leverage-hosting-deploy`, `/aws/lambda/leverage-hosting-teardown` |
 
 The other lines the hosting service logs raise no alarm, each for a
 reason. `test_templates.py` fails when a new event name is logged that
@@ -682,29 +711,101 @@ control API reserve `RouterConcurrency` and `ControlConcurrency`, 60 by
 default. The number of web apps is therefore (quota - 100 - 60) / 2: none
 at the default quota of 10, 420 at 1,000, 1,020 at 2,200.
 
-At the cap a new web app's deploy fails at its function step, and the
-hosting service gives no answer of its own for the cap. The Live app card
-on the Mac says "Leverage's hosting couldn't be reached", the cause it
-gives every `function_failed` (`HostedDeploy.failureCause` in
-`mac/Sources/LeverageKit/HostingClient.swift`). The code itself is in the
-helper's log line "the deploy of task … failed: function_failed" and in
-the deploy record's `failure` in `leverage-hosting-records`. The deploy
-worker's `deploy_error` line names the `step`, `function`, and the error's
-class, not the code. The app
-keeps its place and its function. Apps that are no longer used keep their
-places; nothing expires them.
+Two counts of places differ, and the runbook below keeps them apart:
+
+- **Promised places** are the control API's own count. The service
+  stack's `ConcurrencyQuota`, `RouterConcurrency` and `ControlConcurrency`
+  reach the control function, which takes the places as that formula's
+  whole number (`Config.web_app_places` in
+  `hosting/lib/hosting/config.rb`; none when the quota is not set). A new
+  web app's first grant raises a count item in `leverage-hosting-records`
+  (`WEB_APP_PLACES`) in the same transaction that makes the app and marks
+  it as holding a place (`web_place`), only while the count is below the
+  places. The app's removal lowers it in the same transaction that marks
+  the app removed and gives the account's place back. Past the places the
+  grant is refused `403 web_app_places_full` with nothing made
+  ([hosting-api.md](../../docs/hosted-apps/hosting-api.md#request-a-push-grant)),
+  and the control API logs `web_app_places_full`, which
+  `leverage-hosting-web-app-places-full` alarms on. The Mac helper stops
+  such a deploy as it stops every refused grant: the Live app card says
+  "Leverage's hosting turned the upload down".
+- **Lambda reservations** begin only at a web app's first deploy, when the
+  deploy worker reserves its 2. The places alarms below read them, so
+  while promised apps have not deployed yet, admission can be full and
+  those alarms still show room.
+
+A web app holds a place from its making until its removal ends and its
+function and database are gone, whatever its route: one whose route was
+withdrawn because it ran another image keeps its place. The one
+exception is a reserved web app whose first grant never completed (its
+repository or credentials failed, and nothing asked again): one hour
+after it was made, while it still has no grant, it holds none.
+
+Every write that moves the count requires the count item to be marked
+initialized, so admission fails closed until it is: a new web app's
+grant, or one that takes back a place, is answered `503 unavailable`
+with `Retry-After: 60` and nothing made. The figures initialize it. They
+make the item, not initialized, and mark each web app as holding a place
+or not, each in a transaction that also checks the item is still not
+initialized, so only they write marks meanwhile. Then they write the
+number of web apps marked as holding a place together with the
+initialized mark, only while the item is still not initialized. A
+removal that ends meanwhile keeps its mark, so it is counted, and the
+next mend gives its place back. A pass stopped by a transaction conflict
+or a failure leaves the item not initialized and makes the invocation
+fail; the next pass begins again and rewrites only the marks that are
+still wrong. Step 11 of [Provisioning order](#provisioning-order)
+initializes the count before the service takes traffic, so a running
+service never answers this `503` in normal operation. A write of the
+count refused while the item was not initialized, or full, is read
+again: the claim is tried again while the read shows room, and refused
+`web_app_places_full` only when it shows none.
+
+The hourly figures mend the promised count from the app records, each app
+in a conditional transaction of its own, so an app made, granted or
+removed meanwhile keeps what its own write gave it:
+
+- a web app that holds a place and is not marked as holding one is
+  marked and counted: one a build that kept no count made, or one such a
+  build granted or deployed after its place was given back (after a
+  rollback and an upgrade);
+- a web app marked as holding a place that holds none (removed by such a
+  build, or a reservation whose first grant never completed) gives its
+  place back, only while it is still as read: a grant that completes
+  meanwhile keeps the place;
+- an unmarked web app that holds none (an abandoned reservation such a
+  build made) is marked as holding none, with the count left as it is: it
+  never raised it.
+
+A later grant for the task of an app that holds no place takes one under
+the places, as a new web app does; a grant or a live route a build
+without the count gave it is counted beyond them.
+
+A failed mend logs `web_places_reconcile_failed`, which
+`leverage-hosting-web-places-reconcile-failures` alarms on.
+
+The count is of web apps this service made, not a live reading of the
+quota: a quota lowered below what is promised, or concurrency reserved
+outside this service, can still leave a new web app's deploy failing
+`function_failed` at its function step, which the places alarms report.
+Apps that are no longer used keep their places; nothing expires them.
 
 - `leverage-hosting-app-places-near-cap` fires at 80 percent of the places
-  taken, and `leverage-hosting-app-places-full` when none is left. Both
-  compute the reservations as Lambda's `ClaimedAccountConcurrency` less
-  `UnreservedConcurrentExecutions`, against `ConcurrencyQuota`. A quota
-  that leaves no place at all, because the service stack's reservations
-  take all of it above the 100 unreserved, sets off both.
+  reserved in Lambda, and `leverage-hosting-app-places-full` when none is
+  left. Both compute the reservations as Lambda's
+  `ClaimedAccountConcurrency` less `UnreservedConcurrentExecutions`,
+  against `ConcurrencyQuota`. A quota that leaves no place at all, because
+  the service stack's reservations take all of it above the 100
+  unreserved, sets off both.
 - `leverage-hosting-concurrency-near-quota` fires at 90 percent of the
   quota claimed, reservations included.
-- When either places alarm fires: request a higher quota (step 4), then
-  update the alarms stack's `ConcurrencyQuota`; until then, take down apps
-  that are no longer used through the admin page.
+- When `leverage-hosting-web-app-places-full` fires, every promised place
+  is taken, whatever Lambda shows: read the count item `WEB_APP_PLACES`
+  in `leverage-hosting-records` and compare it with the places.
+- When any places alarm fires: request a higher quota (step 4), then
+  update the alarms stack's and the service stack's `ConcurrencyQuota`;
+  until then, take down apps that are no longer used through the admin
+  page.
 
 ## The shared cluster's connections
 
