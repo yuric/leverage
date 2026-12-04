@@ -65,9 +65,12 @@ module Hosting
 
       # The image digest a published version runs, as Lambda resolved it
       # (Code.ResolvedImageUri, the repository@sha256:digest it pulled).
+      # A version Lambda does not have raises VersionNotFound.
       def image_digest(name, version)
         uri = @client.get_function(function_name: name, qualifier: version).code&.resolved_image_uri
         uri&.split("@sha256:", 2)&.last
+      rescue ::Aws::Lambda::Errors::ResourceNotFoundException => e
+        raise VersionNotFound, e.class.name
       end
 
       # The function's versions whose description is the one given: a
@@ -103,6 +106,9 @@ module Hosting
         { payload: response.payload.read, function_error: response.function_error }
       rescue ::Aws::Lambda::Errors::TooManyRequestsException => e
         raise InvokeThrottled, e.class.name
+      rescue ::Aws::Lambda::Errors::ResourceNotFoundException => e
+        # A version deleted since the caller read its route.
+        raise VersionNotFound, e.class.name
       rescue Seahorse::Client::NetworkingError, Net::ReadTimeout => e
         raise InvokeTimeout, e.class.name
       end
