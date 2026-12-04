@@ -719,3 +719,42 @@ probe exit status. The checker deletes the single-boot guest disk. The earlier e
 labels. The API and board model verified the task title at that stage.
 [ADR 0032](../adr/0032-evaluate-an-app-managed-linux-runtime.md) lists
 the complete remaining evaluation and release requirements.
+
+## Signed beta.6 migration and reverse restore, December 4, 2026
+
+An M3 Ultra running macOS 26.5.1 (25F80) used the signed beta.6 API
+image on both sides. The build ID was
+`4043797e-f0a1-49aa-8996-4e72a3229076` and the image configuration
+digest was `sha256:97ebce62cefbd2b3818c6f33b3ec88e50fc830748b2003ed4e40bfc8bc1bec13`.
+The destination ran ARM64 Ubuntu 24.04 in an Apple Virtualization guest.
+The source was a disposable hosted workspace with one task, one comment,
+one verified login and one interrupted login. Its backup held 18 events
+and 42 migrations. With the source stopped and its volume retained,
+a fresh Docker-free Linux guest restored the dump. The compared workspace,
+task, comment, credential, event and migration rows matched. Replay passed.
+
+After fresh hosted sign-in, an HTTP client added a second comment through
+the guest API.
+With the guest writers stopped, a fresh backup contained 19 events.
+A separate rollback volume refused a truncated archive, then restored
+the intact archive after guest shutdown. Both comments, credential states
+and all 19 events matched the guest snapshot. Replay and audit passed.
+The four beta.6 services restarted on the recovery volume. An HTTP
+client read the board after another hosted sign-in.
+After stopping the rollback copy, the unmodified signed beta.6 app was
+launched against the retired project. It detected its original volume
+and refused startup because its database password was held separately.
+No original or rollback container started, and the guest stayed stopped.
+The evidence came from the board read, row comparison and event replay.
+Seat and scheduled-job continuity were outside this fixture.
+
+This exercised the released restore command on an isolated Mac fixture.
+The [new staging command](../DEPLOY.md#staging-a-runtime-change-in-a-developer-rehearsal)
+was exercised separately in Rails
+production mode in a disposable PostgreSQL cluster. It refused the beta.6
+dump with 42 migrations. An independent copy was upgraded to the current
+43 migrations and backed up. Staging that dump restored both comments and
+all 19 events, cleared the copied backup history and passed replay and
+audit. A second staging attempt refused the occupied destination. The installed
+app still needs automated writer fencing across crashes, cutover selection
+and a rehearsal through its normal launch path before public rollout.

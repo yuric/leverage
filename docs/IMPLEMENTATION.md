@@ -238,6 +238,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   [homepage publish](https://github.com/yuric/leverage/actions/runs/47362219169).
   Monitoring remains a prerequisite for invitations.
 - **Docker-free Mac runtime** is a separate milestone from beta onboarding.
+  The [signed beta.6 round trip](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
+  recovered a guest-side comment on a separate rollback volume. The owner’s
+  read of [#316](https://github.com/yuric/leverage/pull/316) is pending.
   The [beta setup brief](beta-setup/PRD.md#verification-and-delivery-order)
   records the owner's decision that developers and CI may use Docker to
   prepare release artifacts. [#177](https://github.com/yuric/leverage/pull/177)

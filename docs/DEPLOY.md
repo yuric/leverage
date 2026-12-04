@@ -1318,6 +1318,59 @@ Keychain Access, or that folder in the Finder. The workspace mark is the
 Keychain item's comment and, for a folder, its `.leverage-workspace` file;
 reading a mark in Keychain Access has not been checked on an installation.
 
+## Staging a runtime change in a developer rehearsal
+
+The installed beta has
+no automatic cutover. Use a separate disposable cluster and backup
+folder for each direction. Keep the original volume, its backup files
+and environment intact. Stop the writers and compare the final dump's
+workspace ID, event count and highest sequence with the source while its
+writers are stopped. During the beta.6 rehearsal the original database
+password was held separately, so the released app refused to start it.
+
+Start only PostgreSQL in the fresh destination. The backup service and
+the runtime that will open the database must use the same build and
+migration set. Set the backup service's `DATABASE_URL` to its connection
+in this new cluster, with the destination database name as the URL path.
+The standard production name is `leverage_production`. Verify that name
+is unused before running `bin/restore /backups/<file> --stage-runtime`.
+The command validates a temporary copy and publishes it by rename.
+If another database takes the name, inspect both copies and keep the
+runtime stopped. On success check the event sequence and run
+`bin/rails leverage:verify_log` using the opening runtime's configuration.
+Start its daily backup in the new folder and verify the first dump.
+
+For a developer Compose recovery project, set `recovery_dir` to a fresh
+project directory with its own Compose file, environment and backup
+folder. Set `recovery_project` to a new project name and `dump_name` to
+the verified backup in that folder. Select a supporting same-schema
+image in the recovery environment. With the standard `POSTGRES_USER`
+of `leverage`, PostgreSQL creates the `leverage` database at first start.
+The stock Compose file supplies a database URL without a path or query.
+The example below appends the database name once and runs both commands
+with that exact connection. Leave the API stopped so
+`leverage_production` stays unused. If that name
+already exists, choose a fresh recovery project and volume.
+
+```bash
+recovery() {
+  docker compose --project-directory "$recovery_dir" -f "$recovery_dir/compose.yaml" \
+    -p "$recovery_project" "$@"
+}
+recovery up -d --wait db
+recovery run --rm --no-deps backup sh -ec '
+  export DATABASE_URL="${DATABASE_URL%/}/leverage_production"
+  bin/restore "$1" --stage-runtime
+  exec bin/rails leverage:verify_log
+' sh "/backups/$dump_name"
+```
+
+For the reverse rehearsal, stop guest writers, take a fresh target dump,
+and repeat in a dedicated recovery Compose project with a new volume.
+Only the recovery project opens that restored database. The original
+beta project stays fenced. The [beta.6 data rehearsal](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
+used the released image's stock restore. Beta.6 predates the staging flag.
+
 ## Running the server without the app
 
 This is the developer's path, from the repository root. The API and the
