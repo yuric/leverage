@@ -180,9 +180,22 @@ public final class HostedAccountAccess {
 
     /// Keep an unusable record until loopback acknowledges the lock. A failed call
     /// is retried on the next launch or sign-in, including after the native bearer ended.
+    /// The active lease's token is queued from memory before any Keychain
+    /// read, so a read that fails still revokes it; the lease is then marked
+    /// from the stored record, or from the one in memory when it cannot be read.
     public func beginRevocation() {
         generation = UUID()
-        guard var lease = try? loadLease() else { return }
+        if let active = latestObservation { pendingTokens.insert(active.localToken) }
+        let stored: HostedWorkspaceLease?
+        do {
+            stored = try loadLease()
+        } catch {
+            guard var active = latestObservation, active.pendingRevocation != true else { return }
+            active.pendingRevocation = true
+            try? save(active)
+            return
+        }
+        guard var lease = stored else { return }
         pendingTokens.insert(lease.localToken)
         guard lease.pendingRevocation != true else { return }
         lease.pendingRevocation = true
@@ -210,11 +223,20 @@ public final class HostedAccountAccess {
 
     public typealias Revoker = @MainActor (String) async throws -> Void
 
+    /// Revokes every queued token, and the stored one marked for revocation.
+    /// A token stays queued until the device API acknowledges it; a stored
+    /// record that cannot be read does not hold back the queued ones.
     public func finishRevocation(using revoke: Revoker) async throws {
-        if let pending = try loadLease(), pending.pendingRevocation == true {
-            pendingTokens.insert(pending.localToken)
+        var readFailure: (any Error)?
+        do {
+            if let pending = try loadLease(), pending.pendingRevocation == true {
+                pendingTokens.insert(pending.localToken)
+            }
+        } catch {
+            readFailure = error
         }
         for token in pendingTokens { try await revokeKnown(token, using: revoke) }
+        if let readFailure { throw readFailure }
     }
 
     private func revokeKnown(_ token: String, using revoke: Revoker) async throws {

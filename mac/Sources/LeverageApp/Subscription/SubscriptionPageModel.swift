@@ -154,18 +154,30 @@ final class SubscriptionPageModel {
     @ObservationIgnored private var waitingCheckout: SubscriptionCheckout?
     @ObservationIgnored private var receiptReads = 0
     @ObservationIgnored private let log = Log(component: "subscription")
-    @ObservationIgnored private let service: any SubscriptionServiceClient
+    @ObservationIgnored private let base: any SubscriptionServiceClient
     @ObservationIgnored private let openURL: @MainActor (URL) -> Bool
     @ObservationIgnored private let pollInterval: Duration
 
+    /// A refusal of the hosted session by any of the page's calls reaches
+    /// `subscription.signedOut()`, as one of its own reads does. Each action
+    /// is bound to the session it starts in (`session()`).
     init(
         subscription: SubscriptionModel, service: any SubscriptionServiceClient,
         openURL: @escaping @MainActor (URL) -> Bool, pollInterval: Duration = .seconds(3)
     ) {
         self.subscription = subscription
-        self.service = service
+        base = service
         self.openURL = openURL
         self.pollInterval = pollInterval
+    }
+
+    /// The service for one action, bound to this page's session as it is
+    /// now, so a call sent later carries that session's bearer and never
+    /// another sign-in's. A session that ended sends nothing: the action
+    /// stops as if cancelled.
+    private func session() throws -> any SubscriptionServiceClient {
+        guard subscription.isCurrent else { throw CancellationError() }
+        return SignedOutWatch(base: base.bound()) { [weak subscription] in subscription?.signedOut() }
     }
 
     var content: SubscriptionPageContent {
@@ -184,7 +196,7 @@ final class SubscriptionPageModel {
     /// This build has no subscription service (every build but the public
     /// one), which is not the service being unreachable: the page says so
     /// and offers no Try again.
-    var hasNoService: Bool { !service.isAvailable }
+    var hasNoService: Bool { !base.isAvailable }
 
     /// Reads the plans, each time the page opens and on Try again. A read
     /// that fails leaves the list the Mac had.
@@ -240,7 +252,9 @@ final class SubscriptionPageModel {
         clearFailure()
         let fromWaiting = if case .waiting = sheet { true } else { false }
         do {
-            let checkout = try await service.openCheckout(for: plan)
+            let checkout = try await session().openCheckout(for: plan)
+            // A session that ended meanwhile opens no page in the browser.
+            guard subscription.isCurrent else { return }
             sheet = .waiting(plan)
             if checkout != waitingCheckout { checkoutPaid = false }
             waitingCheckout = checkout
@@ -279,7 +293,7 @@ final class SubscriptionPageModel {
         }
         let outcome: SubscriptionCheckoutStatus
         do {
-            outcome = try await service.cancelCheckout(checkout)
+            outcome = try await session().cancelCheckout(checkout)
         } catch {
             // A payment shown meanwhile has moved the sheet on: nothing is
             // left for Try again to cancel.
@@ -361,7 +375,7 @@ final class SubscriptionPageModel {
     private func checkoutEnded(_ checkout: SubscriptionCheckout?) async -> Bool {
         guard let checkout, checkout.attempt != nil || checkout.expiresAt != nil else { return false }
         do {
-            switch try await service.checkoutStatus(of: checkout) {
+            switch try await session().checkoutStatus(of: checkout) {
             case .expired: return true
             case .complete:
                 if waitingCheckout == checkout { checkoutPaid = true }
@@ -398,8 +412,8 @@ final class SubscriptionPageModel {
         receiptReads += 1
         let read = receiptReads
         do {
-            let list = try await service.receipts()
-            guard read == receiptReads else { return }
+            let list = try await session().receipts()
+            guard read == receiptReads, subscription.isCurrent else { return }
             receipts = .loaded(list.sorted { $0.paidOn > $1.paidOn })
         } catch {
             guard read == receiptReads, !(error is CancellationError) else { return }
@@ -413,6 +427,7 @@ final class SubscriptionPageModel {
 
     private func openPage(_ url: URL) {
         clearFailure()
+        guard subscription.isCurrent else { return }
         if !openURL(url) { fail(.browserFailed, retry: .page(url)) }
     }
 
@@ -431,7 +446,7 @@ final class SubscriptionPageModel {
     /// in price is on the next payment (FR-014).
     func changePlan(to plan: SubscriptionPlan) async {
         guard plan != subscription.currentPlan else { return }
-        await manage(.changePlan(plan)) { [service] in try await service.changePlan(to: plan) }
+        await manage(.changePlan(plan)) { try await $0.changePlan(to: plan) }
     }
 
     func askToCancel() {
@@ -442,20 +457,24 @@ final class SubscriptionPageModel {
     /// Confirming cancels the subscription at the end of the paid period
     /// (FR-015).
     func confirmCancel() async {
-        await manage(.cancelSubscription) { [service] in try await service.cancelSubscription() }
+        await manage(.cancelSubscription) { try await $0.cancelSubscription() }
     }
 
     /// Makes a plan change or a cancel, shows and keeps the subscription the
     /// service answers with, and closes the sheet. When the service finds no
     /// subscription to change, the sheet closes and the subscription is read
     /// again.
-    private func manage(_ call: Call, _ perform: @Sendable () async throws -> SubscriptionSnapshot) async {
+    private func manage(
+        _ call: Call, _ perform: @Sendable (any SubscriptionServiceClient) async throws -> SubscriptionSnapshot
+    ) async {
         guard !isWorking else { return }
         isWorking = true
         defer { isWorking = false }
         clearFailure()
         do {
-            let answer = try await perform()
+            let answer = try await perform(try session())
+            // A session that ended meanwhile keeps and shows nothing.
+            guard subscription.isCurrent else { return }
             await subscription.adopt(answer)
             sheet = nil
         } catch SubscriptionServiceError.nothingToManage {
@@ -481,7 +500,9 @@ final class SubscriptionPageModel {
         defer { isWorking = false }
         clearFailure()
         do {
-            let url = try await service.openPortal(flow)
+            let url = try await session().openPortal(flow)
+            // A session that ended meanwhile opens no page in the browser.
+            guard subscription.isCurrent else { return false }
             guard openURL(url) else {
                 fail(.browserFailed, retry: .portal(flow))
                 return false
@@ -523,5 +544,54 @@ final class SubscriptionPageModel {
         failure = copy
         let retryable: Set<SubscriptionCopy> = [.stripeFailed, .unreachable, .invalidResponse, .browserFailed]
         failedCall = retryable.contains(copy) ? call : nil
+    }
+}
+
+/// A `SubscriptionServiceClient` that lets every call through unchanged and
+/// tells `onSignedOut` when one is refused as signed out, as `SessionGuard`
+/// does for the local API. The error is still thrown to the caller.
+private struct SignedOutWatch: SubscriptionServiceClient {
+    let base: any SubscriptionServiceClient
+    let onSignedOut: @MainActor @Sendable () -> Void
+
+    private func watched<T: Sendable>(_ call: () async throws -> T) async throws -> T {
+        do {
+            return try await call()
+        } catch SubscriptionServiceError.signedOut {
+            await onSignedOut()
+            throw SubscriptionServiceError.signedOut
+        }
+    }
+
+    var isAvailable: Bool { base.isAvailable }
+
+    func subscription() async throws -> SubscriptionSnapshot { try await watched { try await base.subscription() } }
+
+    func plans() async throws -> SubscriptionPlanList { try await watched { try await base.plans() } }
+
+    func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout {
+        try await watched { try await base.openCheckout(for: plan) }
+    }
+
+    func cancelCheckout(_ checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus {
+        try await watched { try await base.cancelCheckout(checkout) }
+    }
+
+    func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
+        try await watched { try await base.checkoutStatus(of: checkout) }
+    }
+
+    func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {
+        try await watched { try await base.openPortal(flow) }
+    }
+
+    func receipts() async throws -> [SubscriptionReceipt] { try await watched { try await base.receipts() } }
+
+    func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot {
+        try await watched { try await base.changePlan(to: plan) }
+    }
+
+    func cancelSubscription() async throws -> SubscriptionSnapshot {
+        try await watched { try await base.cancelSubscription() }
     }
 }

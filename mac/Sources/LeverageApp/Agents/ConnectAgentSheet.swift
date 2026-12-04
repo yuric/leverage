@@ -18,7 +18,8 @@ struct ConnectAgentSheet: View {
                 api: context.owner, copy: { Pasteboard.copySecret($0) }, onConnected: connected,
                 preferredLoginID: SetupChecklistHelp.preferredLoginID(context.setup),
                 preferredName: SetupChecklistHelp.preferredAgentName(context.setup), binding: binding,
-                planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() })
+                planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() },
+                sessionIsCurrent: { [subscription = context.subscription] in subscription.isCurrent })
         }
         ConnectAgentForm(
             model: model,
