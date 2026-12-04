@@ -818,14 +818,15 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
       OKActions: [!Ref Topic]
-  # Fewer than 2 reservable executions left: the next new web app's deploy
-  # fails at its function step with function_failed (README, Web app
-  # places).
+  # Fewer than 2 reservable executions left: the control API refuses new
+  # web apps once its own count reaches the places, and a deploy whose
+  # reservation Lambda refuses fails at its function step with
+  # function_failed (README, Web app places).
   AppPlacesFull:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: leverage-hosting-app-places-full
-      AlarmDescription: No web app place is left; each new web app fails with function_failed until places are freed or the quota is raised (README, Web app places).
+      AlarmDescription: No web app place is left; new web apps are refused or fail with function_failed until places are freed or the quota is raised (README, Web app places).
       Metrics:
         - Id: left
           Expression: !Sub '(${ConcurrencyQuota} - 100 - (claimed - unreserved)) * 0.5'

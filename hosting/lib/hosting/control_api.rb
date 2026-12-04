@@ -203,12 +203,13 @@ module Hosting
         }
         name_entry = { "name" => name, "app_id" => app_id, "account_id" => account_id, "account_state" => "active",
                        "state" => "reserved", "stack" => manifest["stack"], "shared" => false, "gate_generation" => 1 }
-        outcome = @store.create_app(app, name_entry, limit: limit)
+        outcome = @store.create_app(app, name_entry, limit: limit, web_places: @deps.config.web_app_places.to_i)
         return app.merge("new" => true) if outcome == :created
         # Another call made the task's app first, whatever else was refused.
         existing = @store.app_for_task(account_id, workspace_id, task_id)
         return existing.merge("new" => false) if existing
         raise Error.new(403, "app_limit_reached") if outcome == :limit
+        raise Error.new(403, "web_app_places_full") if outcome == :web_places_full
       end
       raise Error.new(500, "internal", "no free name")
     end

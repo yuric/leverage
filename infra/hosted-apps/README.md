@@ -81,7 +81,7 @@ fixed, so the roles stack can name them before they exist.
    leaves room for both reservations and the 100 unreserved. The quota
    granted caps the number of web apps: see
    [Web app places](#web-app-places). Record the granted figure; the
-   alarms stack's `ConcurrencyQuota` takes it.
+   service stack's and the alarms stack's `ConcurrencyQuota` take it.
 5. For now the apps domain is `ageoflever.com`, by the owner's decision of
    2026-12-03: apps live at `<name>.ageoflever.com`, and no domain is
    bought or submitted to the Public Suffix List, which is deferred, not
@@ -130,7 +130,8 @@ fixed, so the roles stack can name them before they exist.
     `NextReceiptKey=2`, the certificate ARN, the abuse address of HA-27,
     `HostingTokenKeys` (the account service's hosting token public key
     entry, from `bin/rails hosting_tokens:generate_key`, see
-    [infra/accounts/README.md](../accounts/README.md#hosting-tokens))
+    [infra/accounts/README.md](../accounts/README.md#hosting-tokens)),
+    `ConcurrencyQuota` (the quota granted in step 4),
     `RouterKeyVersion` and the origin header, from a parameters file in the
     folder [Router key](#router-key) makes; remove the folder afterwards.
     Test an app host through the distribution's
@@ -682,17 +683,25 @@ control API reserve `RouterConcurrency` and `ControlConcurrency`, 60 by
 default. The number of web apps is therefore (quota - 100 - 60) / 2: none
 at the default quota of 10, 420 at 1,000, 1,020 at 2,200.
 
-At the cap a new web app's deploy fails at its function step, and the
-hosting service gives no answer of its own for the cap. The Live app card
-on the Mac says "Leverage's hosting couldn't be reached", the cause it
-gives every `function_failed` (`HostedDeploy.failureCause` in
-`mac/Sources/LeverageKit/HostingClient.swift`). The code itself is in the
-helper's log line "the deploy of task … failed: function_failed" and in
-the deploy record's `failure` in `leverage-hosting-records`. The deploy
-worker's `deploy_error` line names the `step`, `function`, and the error's
-class, not the code. The app
-keeps its place and its function. Apps that are no longer used keep their
-places; nothing expires them.
+The control API counts the places it has promised. The service stack's
+`ConcurrencyQuota`, `RouterConcurrency` and `ControlConcurrency` reach
+the control function, which takes the places as that formula's whole
+number (`Config.web_app_places` in `hosting/lib/hosting/config.rb`; none
+when the quota is not set). A new web app's grant raises a count item in
+`leverage-hosting-records` (`WEB_APP_PLACES`) in the same write that
+makes the app, only while the count is below the places, and the app's
+removal lowers it once. Past the places the grant is refused `403
+web_app_places_full` with nothing made
+([hosting-api.md](../../docs/hosted-apps/hosting-api.md#request-a-push-grant)).
+The Mac helper stops such a deploy as it stops every refused grant: the
+Live app card says "Leverage's hosting turned the upload down"; the code
+is in the helper's log line "no push grant for task …".
+
+The count is of web apps this service made, not a live reading of the
+quota: a quota lowered below what is promised, or concurrency reserved
+outside this service, can still leave a new web app's deploy failing
+`function_failed` at its function step, which the alarms below report.
+Apps that are no longer used keep their places; nothing expires them.
 
 - `leverage-hosting-app-places-near-cap` fires at 80 percent of the places
   taken, and `leverage-hosting-app-places-full` when none is left. Both
@@ -703,8 +712,9 @@ places; nothing expires them.
 - `leverage-hosting-concurrency-near-quota` fires at 90 percent of the
   quota claimed, reservations included.
 - When either places alarm fires: request a higher quota (step 4), then
-  update the alarms stack's `ConcurrencyQuota`; until then, take down apps
-  that are no longer used through the admin page.
+  update the alarms stack's and the service stack's `ConcurrencyQuota`;
+  until then, take down apps that are no longer used through the admin
+  page.
 
 ## The shared cluster's connections
 
