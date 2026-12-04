@@ -74,7 +74,11 @@ module Hosting
       day_rows = @deps.logs.query(now - (FIGURE_DAYS * 86_400), now,
                                   "filter ispresent(app) | stats sum(view) as views, sum(woke) as wakeups, " \
                                   "sum(error) as errors by app, datefloor(@timestamp, 1d) as day")
+      apps = @store.all_apps
+      known = apps.to_set { |app| app["app_id"] }
       day_rows.each do |row|
+        # Only for an app this release may work on (Store#workable_rows).
+        next unless known.include?(row["app"])
         @store.put_day(row["app"], row["day"].to_s[0, 10], { "views" => row["views"].to_i, "wake_ups" => row["wakeups"].to_i,
                                                              "server_errors" => row["errors"].to_i })
       end
@@ -87,7 +91,7 @@ module Hosting
       limits = cluster&.limits
       sessions = cluster&.session_counts
 
-      @store.all_apps.each do |app|
+      apps.each do |app|
         next unless %w[live reserved].include?(app["state"])
         app_id = app["app_id"]
         since = (now.utc.to_date - 6).iso8601
@@ -315,7 +319,14 @@ module Hosting
     # database with it; one that lost the lease is fenced out once this
     # one holds it, so what it made can no longer be published.
     def reap_database_leftovers(database)
-      database.leftover_apps.first(REAP_APPS).each do |app_id|
+      reaped = 0
+      database.leftover_apps.each do |app_id|
+        break if reaped == REAP_APPS
+        # Only an app this release may work on counts toward the pass's
+        # few: one it may not (another format, or no record) would
+        # otherwise keep its place in every pass and the others waiting.
+        next unless workable?(app_id)
+        reaped += 1
         DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0) { |lease| database.drop_leftovers!(app_id, lease: lease) }
         @deps.log.call({ "event" => "database_leftovers_dropped", "app_id" => app_id })
       rescue DatabaseLease::Held
@@ -325,6 +336,12 @@ module Hosting
       end
     rescue StandardError => e
       @deps.log.call({ "event" => "database_close_failed", "error" => e.class.name })
+    end
+
+    def workable?(app_id)
+      !@store.app(app_id).nil?
+    rescue UnsupportedFormat
+      false
     end
 
     def awake?

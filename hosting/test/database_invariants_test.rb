@@ -451,6 +451,78 @@ class DatabaseInvariantsTest < Minitest::Test
     assert_equal 0, @w.database.open_sessions[login(app_id)]
   end
 
+  # --- The fourth review ------------------------------------------------------
+
+  # Finding 1. Grant A's deploy makes the database and fails its health
+  # check. Grant B's deploy reuses it, goes live and stores data; A is
+  # waived, which keeps the database B uses. Two later deploys without a
+  # database succeed, and their cleanup retires B's version, so no
+  # version that may serve holds a DATABASE_URL any more. A failed deploy
+  # that never asked for a database is then waived. The data B stored is
+  # the app's (HA-12): no Waive drops it, and a later deploy with a
+  # database reads it.
+  def test_a_database_a_live_deploy_used_survives_every_later_waive
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    failing_versions(app_id, %w[1 5])
+    assert_equal "health_check_failed", run_deploy(a["deploy_id"]).dig("failure", "code")
+    @w.time += 1100
+    assert_equal "succeeded", @w.deploy!(digest: World::OTHER_DIGEST)["state"]
+    @w.database.rows[login(app_id)] << "what B's version stored"
+    waive(a_grant["grant_id"])
+    @w.run_teardown_worker
+    assert_equal "done", @w.store.grant(a_grant["grant_id"])["removal"]
+
+    2.times do |n|
+      @w.time += 3600
+      assert_equal "succeeded", @w.deploy!(digest: [World::THIRD_DIGEST, World::DIGEST][n], manifest: NO_DATABASE)["state"]
+      @w.time += 3600
+      Hosting::Jobs.new(@w.deps).sweep
+      @w.run_teardown_worker
+    end
+    app = @w.store.app(app_id)
+    assert_empty Hosting::DatabaseUse.urls(@w.deps, app), "no version that may serve holds a DATABASE_URL"
+
+    @w.time += 3600
+    failed = @w.deploy!(digest: World::OTHER_DIGEST, manifest: NO_DATABASE)
+    assert_equal "health_check_failed", failed.dig("failure", "code")
+    waive(failed["grant_id"])
+    @w.run_teardown_worker
+    assert_equal "done", @w.store.grant(failed["grant_id"])["removal"]
+    assert_equal ["what B's version stored"], @w.database.rows[login(app_id)], "B's data is still there"
+
+    @w.time += 3600
+    assert_equal "succeeded", @w.deploy!(digest: World::THIRD_DIGEST)["state"]
+    assert live_version_connects?(app_id)
+    assert_equal ["what B's version stored"], @w.database.rows[login(app_id)], "a later deploy with a database reads it"
+  end
+
+  # Fourth review, finding 4. A new app, never live, with two failed
+  # deploys. Both are waived before either removal has run, so each
+  # Waive finds the other grant still there and takes its deploy only.
+  # When the last of the two removals ends, no grant has a part in the
+  # app any more: the whole app goes, its function, database and place.
+  def test_two_overlapping_waives_on_a_reserved_app_take_the_whole_app
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    failing_versions(app_id, %w[1 2])
+    assert_equal "health_check_failed", run_deploy(a["deploy_id"]).dig("failure", "code")
+    @w.time += 1100
+    b = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "health_check_failed", b.dig("failure", "code")
+    places = @w.store.web_app_places_taken
+
+    assert_equal "deploy", waive(a_grant["grant_id"]).last.dig("removal", "scope")
+    assert_equal "deploy", waive(b["grant_id"]).last.dig("removal", "scope")
+    3.times { @w.run_teardown_worker }
+    assert_equal %w[done done], [a_grant, b].map { |grant| @w.store.grant(grant["grant_id"])["removal"] }
+    assert_equal "removed", @w.store.app(app_id)["state"]
+    refute @w.functions.function_exists?(Hosting::Deployer.function_name(app_id))
+    assert_empty @w.database.databases
+    assert_empty @w.database.roles
+    assert_equal places - 1, @w.store.web_app_places_taken
+  end
+
   # Lambda cannot read a version's environment for a while (the
   # adapter's EnvironmentUnreadable).
   def unreadable_environments
@@ -517,33 +589,89 @@ class DatabaseInvariantsTest < Minitest::Test
       assert @w.functions.function_exists?(Hosting::Deployer.function_name(app_id))
     end
   end
-  # Third review, finding 5: the scheduled jobs read every app at once.
-  # After a rollback, an app a newer release made (another format) is one
-  # of them: the jobs neither invoke it nor write to it, the account's
-  # apps are refused as the app itself is, and the web app places are not
-  # recounted over it, so the figures fail and admission stays closed.
-  def test_the_scheduled_jobs_leave_an_app_of_another_format_alone
-    app_id = @w.deploy!["app"]["app_id"]
-    @w.kv.update(:records, app_key(app_id), set: { "format" => Hosting::Store::FORMAT + 1 })
-    row = @w.kv.get(:records, app_key(app_id))
-    jobs = Hosting::Jobs.new(@w.deps)
+  # Third review, finding 5, and fourth review, findings 2 and 3: the
+  # scheduled jobs read every row at once. After a rollback, an app a
+  # newer release made (another format) is among them, with a deploy no
+  # worker is left for, a Waive's removal that stopped, and lines in the
+  # router's log. No job invokes it, writes to its record, fails its
+  # deploy, starts its removal again or writes its daily figures. The
+  # web app places cannot be recounted over it, so the count is closed:
+  # a new web app is answered 503 until a recount succeeds.
+  OTHER_TASK = "00000000-0000-4000-8000-000000000402".freeze
+  OTHER_ACTION = "00000000-0000-4000-8000-000000000401".freeze
+
+  def test_the_scheduled_jobs_leave_an_app_of_another_format_and_its_rows_alone
+    app_id = @w.deploy!(manifest: NO_DATABASE)["app"]["app_id"]
+    failing_versions(app_id, ["2"])
+    failed = @w.deploy!(digest: World::OTHER_DIGEST)
+    waive(failed["grant_id"]) # its removal is running, its worker never ran
+    _, queued = started_deploy(World::THIRD_DIGEST) # no worker will run it
     @w.functions.async.clear
-    @w.time += 3600
+    @w.accounts.limits[World::ACCOUNT] = 3
+    @w.kv.update(:records, app_key(app_id), set: { "format" => Hosting::Store::FORMAT + 1 })
+    @w.logs.rows["datefloor"] = [{ "app" => app_id, "day" => "2026-12-01 00:00:00.000", "views" => "4", "wakeups" => "1", "errors" => "2" }]
+    rows = lambda do
+      [app_key(app_id), { "pk" => "DEPLOY##{queued["deploy_id"]}", "sk" => "DEPLOY" },
+       { "pk" => "GRANT##{failed["grant_id"]}", "sk" => "GRANT" }].map { |key| @w.kv.get(:records, key) }
+    end
+    before = rows.call
+    assert_equal %w[queued running], [before[1]["state"], before[2]["removal"]]
+    jobs = Hosting::Jobs.new(@w.deps)
+    @w.time += 7200
     oversized!(app_id)
 
     assert_equal 0, jobs.warm
-    assert_empty @w.functions.async
     assert_raises(RuntimeError) { jobs.figures }
     jobs.database_guard
     jobs.sweep
-    assert_equal row, @w.kv.get(:records, app_key(app_id)), "nothing was written to the app"
+    assert_equal before, rows.call, "nothing was written to the app, its deploy or its grant"
+    assert_empty @w.kv.query(:figures, index: nil, key: { "app_id" => app_id }), "no daily figures were written"
+    assert_empty @w.functions.async, "nothing was invoked or started again"
     assert_equal Hosting::AppDatabase::CONNECTION_LIMIT, @w.database.roles[login(app_id)][:limit]
-    assert_empty @w.functions.async
     assert_raises(Hosting::UnsupportedFormat) { @w.store.apps_for_account(World::ACCOUNT) }
     assert_includes @w.lines, { "event" => "app_format_unsupported", "app_id" => app_id }
 
-    @w.kv.update(:records, app_key(app_id), set: { "state" => "removing", "removal_started_at" => "2026-01-01T00:00:00Z" })
-    jobs.sweep
-    assert_empty @w.functions.async, "its removal is not started again"
+    refute @w.store.web_places_initialized?, "the count is closed"
+    status, body = @w.grant(task: OTHER_TASK, action: OTHER_ACTION)
+    assert_equal [503, "unavailable"], [status, body.dig("error", "code")]
+
+    # The record is this format again (the newer release is back, or the
+    # operator dealt with the row): the next figures recount, and admit.
+    @w.kv.update(:records, app_key(app_id), set: { "format" => Hosting::Store::FORMAT })
+    oversized!(app_id, over: false)
+    jobs.figures
+    assert @w.store.web_places_initialized?
+    assert_equal 201, @w.grant(task: OTHER_TASK, action: OTHER_ACTION).first
+  end
+
+  # Fourth review, finding 3: the stack of a record of another format is
+  # not read either. One whose stack this release cannot read still
+  # closes the count.
+  def test_a_record_of_another_format_closes_the_count_whatever_its_stack_says
+    app_id = @w.deploy!["app"]["app_id"]
+    @w.kv.update(:records, app_key(app_id), set: { "format" => Hosting::Store::FORMAT + 1, "stack" => "made-up-newer-stack" })
+    assert_raises(RuntimeError) { Hosting::Jobs.new(@w.deps).figures }
+    refute @w.store.web_places_initialized?
+  end
+
+  # Fourth review, finding 5: the guard reaps the leftovers of five apps
+  # a pass. Apps it may not work on (another format) do not count toward
+  # the five, so they never keep a sixth app's leftovers waiting.
+  def test_leftovers_of_unsupported_apps_do_not_starve_another_apps
+    stuck = ("b".."z").first(Hosting::Jobs::REAP_APPS).map do |letter|
+      id = "aaaaaaaaaaa#{letter}"
+      @w.kv.put(:records, app_key(id).merge("app_id" => id, "state" => "reserved", "format" => Hosting::Store::FORMAT + 1))
+      @w.database.execute("CREATE DATABASE making_app_#{id}_1 ALLOW_CONNECTIONS false")
+      "making_app_#{id}_1"
+    end
+    grant, started = started_deploy(World::DIGEST)
+    app_id = grant["app"]["app_id"]
+    die_at(/\ACREATE DATABASE/, :after) { run_deploy(started["deploy_id"]) }
+    left = @w.database.databases.keys.grep(/\Amaking_#{login(app_id)}_/)
+    refute_empty left
+    @w.time += 1100
+    Hosting::Jobs.new(@w.deps).database_guard
+    assert_empty @w.database.databases.keys.grep(/\Amaking_#{login(app_id)}_/), "the sixth app's leftover is reaped"
+    assert_equal stuck, @w.database.databases.keys.grep(/\Amaking_app_aaaaaaaaaa/), "the unsupported apps' are left"
   end
 end

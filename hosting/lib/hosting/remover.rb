@@ -360,6 +360,22 @@ module Hosting
         delete_image!(app, grant)
       end
       finish_deploy_removal!(grant, deploy)
+      take_app_with_its_last_grant(grant_id)
+    end
+
+    # The choice remove_deploy made, made again now that this Waive's
+    # removal is done: two Waives of an app that never went live, each
+    # begun while the other grant still had its part in the app, both
+    # took their deploy only. Once the last of them is done, no grant
+    # has a part in the app any more, and the whole app goes, as it does
+    # when the second Waive begins after the first has ended. Written
+    # only while the app is still as read (start).
+    def take_app_with_its_last_grant(grant_id)
+      app = @store.app(@store.grant(grant_id)["app_id"])
+      return unless app["state"] == "reserved" && app[Store::LIVE_BEFORE] != true && !others_use?(app, grant_id)
+      start(app, as_read: app)
+    rescue Changed
+      nil
     end
 
     # The Waive's removal is done only under the app's database lease
@@ -402,7 +418,10 @@ module Hosting
     # grant made beside a login another grant made goes, and that login
     # stays while its grant is not waived. The login goes only once no
     # database is left. What a grant not waived made is never dropped
-    # here.
+    # here. And nothing is dropped once a deploy whose version uses the
+    # database has gone live (Store::DATABASE_ADOPTED): what the app's
+    # users stored is the app's, whoever made the database and whether
+    # or not any version still uses it, and goes only with the app.
     def settle_database!(lease, grant_id)
       app = lease.app
       app_id = app["app_id"]
@@ -411,8 +430,11 @@ module Hosting
       made = Store::MAKERS.keys.to_h { |resource| [resource, app[Store::MAKERS.fetch(resource)]] }
                           .select { |_resource, maker| maker && (maker == grant_id || waived?(maker)) }
       return if made.empty?
-      if DatabaseUse.used?(@deps, app, grant_id)
-        @deps.log.call({ "event" => "waived_database_kept", "grant_id" => grant_id, "app_id" => app_id, "reason" => "in_use" })
+      reason = if app[Store::DATABASE_ADOPTED] == true then "adopted"
+               elsif DatabaseUse.used?(@deps, app, grant_id) then "in_use"
+               end
+      if reason
+        @deps.log.call({ "event" => "waived_database_kept", "grant_id" => grant_id, "app_id" => app_id, "reason" => reason })
         return
       end
       if made.key?(:database)

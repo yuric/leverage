@@ -358,7 +358,9 @@ module Fakes
     # login => { inherit:, set: (the administrator's membership),
     # verifier:, limit: }. databases: name => owner.
     # open_sessions: login => how many sessions it holds (session!).
-    attr_reader :statements, :sent, :roles, :databases, :sizes, :fences, :open_sessions
+    # rows: database name => what a test's app wrote in it; they follow a
+    # rename and go with the database.
+    attr_reader :statements, :sent, :roles, :databases, :sizes, :fences, :open_sessions, :rows
     attr_accessor :fail_on
 
     def initialize(journal)
@@ -370,6 +372,7 @@ module Fakes
       @sizes = {}
       @fences = {}
       @open_sessions = Hash.new(0)
+      @rows = Hash.new { |rows, name| rows[name] = [] }
       @fail_on = nil
       # Databases that allow no connection (ALLOW_CONNECTIONS false).
       @sealed = Set.new
@@ -508,6 +511,7 @@ module Fakes
         @databases[to] = @databases.delete(name)
         @sealed << to if @sealed.delete?(name)
         @sizes[to] = @sizes.delete(name) if @sizes.key?(name)
+        @rows[to] = @rows.delete(name) if @rows.key?(name)
         []
       when /\AALTER DATABASE (\w+) OWNER TO (\w+)\z/
         name, owner = Regexp.last_match.captures
@@ -521,6 +525,7 @@ module Fakes
         @databases.delete(name)
         @sealed.delete(name)
         @sizes.delete(name)
+        @rows.delete(name)
         @open_sessions.delete(name.delete_prefix("dropping_"))
         []
       when /\ADROP ROLE IF EXISTS (\w+)/

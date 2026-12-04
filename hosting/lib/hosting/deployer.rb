@@ -491,6 +491,12 @@ module Hosting
     # the transaction itself, not only before the step: a worker that
     # entered the switch just before it does not commit after it
     # (Store#switch!, PastDeadline), however long its reads took.
+    # Written with the switch: a version that uses the database is live,
+    # so the database is the app's from now on (Store::DATABASE_ADOPTED).
+    def adopted
+      @manifest["stack"] == "web_app" && @manifest["database"] == true ? { Store::DATABASE_ADOPTED => true } : {}
+    end
+
     def step_switch
       static = @manifest["stack"] == "static_site"
       target = static ? @deploy["site_prefix"] : @deploy["version"]
@@ -504,7 +510,7 @@ module Hosting
                                      "live_site_prefix" => static ? target : nil, "live_digest" => digest,
                                      "live_deploy_id" => @deploy["deploy_id"], "deployed_at" => Time3339.format(@deps.now),
                                      "manifest" => @manifest
-                                   }, replaced: replaced(@app), live_deploy_id: @app["live_deploy_id"])
+                                   }.merge(adopted), replaced: replaced(@app), live_deploy_id: @app["live_deploy_id"])
           return
         rescue ConditionFailed
           read = @app["live_deploy_id"]

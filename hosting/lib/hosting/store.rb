@@ -54,6 +54,15 @@ module Hosting
     # deploy of it, is done before it has passed (Remover#landed!).
     DATABASE_MAKING_UNTIL = "database_making_until".freeze
 
+    # The app's attribute that says a deploy whose version uses the
+    # database has gone live (Deployer#step_switch writes it in the
+    # switch's own transaction). From then on the database and its login
+    # hold what the app's users stored: they are the app's, whichever
+    # grant's deploy made them, and no Waive drops them, also once no
+    # version uses them any more (a later deploy without a database; HA-12).
+    # Only the removal of the whole app does. Never removed.
+    DATABASE_ADOPTED = "database_adopted".freeze
+
     # The format of an app record, written when the app is made. The
     # first deployment of the hosting service is ADR 0035's code or later,
     # and no earlier release may run on its tables: a record with no
@@ -182,15 +191,27 @@ module Hosting
                           timeout: timeout)
     end
 
-    # Every app this release may work on (FORMAT), for the scheduled
-    # jobs. A record of another format (a newer release made it, and the
-    # service was rolled back) is left out and logged, so no job invokes,
-    # sweeps or writes to it, and the jobs still do the others' work.
+    # Every row of the records table that belongs to an app this
+    # release may work on (FORMAT), and the IDs of the apps it may not:
+    # the one way a job reads rows in bulk (all_apps, all_deploys,
+    # running_deploy_removals, web_apps). The format is read before
+    # anything else of a record. An app of another format (a newer
+    # release made it, and the service was rolled back) is logged, and
+    # every row of it, its deploys and grants included, is left out, so
+    # no job invokes, settles, sweeps or writes to anything of it, and
+    # the jobs still do the others' work.
+    def workable_rows(consistent: false)
+      rows = @kv.scan(:records, consistent: consistent)
+      unsupported = rows.select { |item| item["sk"] == "APP" && item["format"] != FORMAT }.map { |app| app["app_id"] }
+      unsupported.each { |app_id| @log.call({ "event" => "app_format_unsupported", "app_id" => app_id }) }
+      return [rows, unsupported] if unsupported.empty?
+      [rows.reject { |item| unsupported.include?(item["app_id"]) || unsupported.include?(item["pk"].to_s.delete_prefix("APP#")) },
+       unsupported]
+    end
+
+    # Every app this release may work on, for the scheduled jobs.
     def all_apps
-      apps = @kv.scan(:records).select { |item| item["sk"] == "APP" }
-      supported, others = apps.partition { |app| app["format"] == FORMAT }
-      others.each { |app| @log.call({ "event" => "app_format_unsupported", "app_id" => app["app_id"] }) }
-      supported
+      workable_rows.first.select { |item| item["sk"] == "APP" }
     end
 
     # A scheduled job's write of what it computed for an app (the hourly
@@ -415,14 +436,29 @@ module Hosting
     end
 
     # A strongly consistent scan: the initialization and the recount must
-    # not miss an app written just before them. A web app of another
-    # format is refused (UnsupportedFormat): its place can be neither
-    # judged nor marked, so the count is not initialized or recounted over
-    # it, the figures fail, and admission stays closed while the count is
-    # another deployment's.
+    # not miss an app written just before them. An app of another format
+    # is refused (UnsupportedFormat), whatever its stack says, which this
+    # release cannot read: whether it holds a place can be neither judged
+    # nor marked. The count is then closed (close_web_places), so no new
+    # web app is admitted on a count that leaves it out, until a pass
+    # counts every app again; the figures fail meanwhile.
     def web_apps
-      @kv.scan(:records, consistent: true).select { |item| item["sk"] == "APP" && item["stack"] == "web_app" }
-         .each { |app| Store.supported!(app) }
+      rows, unsupported = workable_rows(consistent: true)
+      unless unsupported.empty?
+        close_web_places
+        raise UnsupportedFormat, "apps #{unsupported.join(", ")} are of another format; the web app places are not counted"
+      end
+      rows.select { |item| item["sk"] == "APP" && item["stack"] == "web_app" }
+    end
+
+    # Closes an initialized count: every move of it, and so every new web
+    # app, is refused until the next initialization (initialize_web_places)
+    # has counted every app.
+    def close_web_places
+      @kv.update(:records, WEB_APP_PLACES, set: { "initialized" => false }, add: { "moves" => 1 },
+                                           condition: { exists: true, equals: { "initialized" => true } })
+    rescue ConditionFailed
+      nil
     end
 
     # The write of an app's mark, only while the app is as read. Each
@@ -1066,7 +1102,7 @@ module Hosting
 
     # Grants whose Waive's removal is running, for the hourly sweep.
     def running_deploy_removals
-      @kv.scan(:records).select { |item| item["sk"] == "GRANT" && item["removal"] == "running" }
+      workable_rows.first.select { |item| item["sk"] == "GRANT" && item["removal"] == "running" }
     end
 
     # A newer grant supersedes every earlier one of the app, in one
@@ -1169,9 +1205,10 @@ module Hosting
       stale?(deploy) ? fail_stale(deploy) : deploy
     end
 
-    # Every deploy record, for the hourly sweep.
+    # Every deploy record of an app this release may work on, for the
+    # hourly sweep.
     def all_deploys
-      @kv.scan(:records).select { |item| item["sk"] == "DEPLOY" }
+      workable_rows.first.select { |item| item["sk"] == "DEPLOY" }
     end
 
     # condition: in the store's condition language; the deploy worker's
