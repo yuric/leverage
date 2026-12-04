@@ -22,6 +22,9 @@ enum LiveAppGone: Equatable, Sendable {
 struct LiveAppDetails: Equatable, Sendable {
     var address: URL?
     var shared: Bool
+    /// The last Share change ended with no recorded success, and no hosting
+    /// read says the app is shared: the card says it cannot tell (FR-187).
+    var shareUnconfirmed: Bool = false
     var databaseFull: Bool
     /// A Share on, Share off or Remove app the helper has not yet reported (FR-187).
     var pending: LiveApp.Pending? = nil
@@ -47,7 +50,10 @@ enum LiveAppState: Equatable, Sendable {
 
 /// The card's buttons, in the order the card shows them.
 enum LiveAppButton: CaseIterable, Hashable, Sendable {
-    case approveDeploy, stop, waive, tryAgain, returnForRework, open, copyLink, shareOn, shareOff, removeApp
+    case approveDeploy, stop, waive, tryAgain, returnForRework, open, copyLink, shareOn, shareOff
+    /// Share off, offered beside the toggle when it does not already offer it (FR-187).
+    case makePrivate
+    case removeApp
 }
 
 /// One line of the checklist.
@@ -80,11 +86,14 @@ struct LiveAppCard: Equatable, Sendable {
     let state: LiveAppState
     /// Whether the stopped action's Needs you item offers Return for rework.
     let offersReturnForRework: Bool
-    /// Whether Share is on, from `live_app`; it picks Share on or Share off.
+    /// Whether Share is on: `live_app` says so, or the hosting service's
+    /// read of the live app does, which is shown even when the task page has
+    /// no record of it (FR-187). It picks Share on or Share off.
     let shared: Bool
-    /// Whether the server offers Share on or Share off, and Remove app: the
-    /// card adds no rule of its own to either (FR-181).
+    /// Whether the server offers Share on or Share off, Make private, and
+    /// Remove app: the card adds no rule of its own to any (FR-181).
     let shareOffered: Bool
+    var makePrivateOffered: Bool = false
     let removeOffered: Bool
     /// The Needs you item each button answers, at the revision read, so the
     /// server refuses a click on a card whose item has since closed or moved
@@ -103,7 +112,8 @@ struct LiveAppCard: Equatable, Sendable {
     /// The card for `page`, or nil when the read has no `live_app`. The
     /// server folds the action, its holds' causes, the receipt and the
     /// owner's Share and Remove app choices into it; `app`, the hosting
-    /// service's read, only says whether the database is full.
+    /// service's read, says whether the database is full and, when it says
+    /// the live app is shared, that it is (FR-187).
     static func make(page: TaskPage, app: HostedApp?) -> LiveAppCard? {
         guard let live = page.liveApp else { return nil }
         let rework = page.inboxItems.contains {
@@ -113,9 +123,18 @@ struct LiveAppCard: Equatable, Sendable {
         let state = state(of: live, in: page, app: app)
         return LiveAppCard(
             taskID: page.task.id, actionID: live.actionID, state: state,
-            offersReturnForRework: rework, shared: live.shared,
-            shareOffered: live.shareOffered, removeOffered: live.removeOffered,
+            offersReturnForRework: rework, shared: shared(live, app: app),
+            shareOffered: live.shareOffered, makePrivateOffered: live.makePrivateOffered,
+            removeOffered: live.removeOffered,
             bindings: bindings(of: live, state: state, in: page), revision: live.revision)
+    }
+
+    /// Whether the app is shared: the task page's record, or a hosting read
+    /// of the live app that says it is. A lost result can leave the page
+    /// saying private while the app is public, never the reverse shown as
+    /// private (FR-187).
+    static func shared(_ live: LiveApp, app: HostedApp?) -> Bool {
+        live.shared || (app?.state == .live && app?.shared == true)
     }
 
     /// The binding of each button that answers an open Needs you item, in one place.
@@ -184,9 +203,10 @@ struct LiveAppCard: Equatable, Sendable {
             return .working(step: step(helperStep: live.helperStep), since: since(.actionStarted), deployStarted: true)
         case .live:
             let full = app?.state == .live && app?.databaseFull == true
+            let hosted = app?.state == .live && app?.shared == true
             return .live(LiveAppDetails(
-                address: live.address.flatMap(URL.init(string:)), shared: live.shared, databaseFull: full,
-                pending: live.pending))
+                address: live.address.flatMap(URL.init(string:)), shared: shared(live, app: app),
+                shareUnconfirmed: live.shareUnconfirmed && !hosted, databaseFull: full, pending: live.pending))
         case .failed:
             let holds = Set(page.holds.filter { $0.closedAt == nil }.map(\.reason))
             if holds.contains(.snapshotFailed) {
@@ -276,6 +296,8 @@ struct LiveAppCard: Equatable, Sendable {
                 LiveAppCopy.databaseFull.text
             } else if details.address == nil {
                 LiveAppCopy.liveNoDetails.text
+            } else if details.shareUnconfirmed {
+                LiveAppCopy.liveUnconfirmed.text
             } else {
                 (details.shared ? LiveAppCopy.liveShared : .livePrivate).text
             }
@@ -312,13 +334,15 @@ struct LiveAppCard: Equatable, Sendable {
     /// What the QR code holds: the app's address, when it is known.
     var qrText: String? { address?.absoluteString }
 
-    /// The choices FR-181 gives each state. Share on, Share off and Remove
-    /// app are offered exactly when the server says so (`share_offered`,
-    /// `remove_offered`); no state, step, cause or pending change adds or
-    /// hides them here.
+    /// The choices FR-181 gives each state. Share on, Share off, Make
+    /// private and Remove app are offered exactly when the server says so
+    /// (`share_offered`, `make_private_offered`, `remove_offered`); no state,
+    /// step, cause or pending change adds or hides them here. Make private
+    /// sends what Share off sends, so it is left out beside a Share off.
     var buttons: [LiveAppButton] {
         var buttons = otherButtons
         if shareOffered { buttons.append(shared ? .shareOff : .shareOn) }
+        if makePrivateOffered, !buttons.contains(.shareOff) { buttons.append(.makePrivate) }
         if removeOffered { buttons.append(.removeApp) }
         return buttons
     }
@@ -453,6 +477,7 @@ enum LiveAppWords {
         case .open: LiveAppCopy.open.text
         case .copyLink: (shared ? LiveAppCopy.copyLink : .copy).text
         case .shareOn, .shareOff: LiveAppCopy.share.text
+        case .makePrivate: LiveAppCopy.makePrivate.text
         case .removeApp: LiveAppCopy.removeApp.text
         }
     }
@@ -467,6 +492,7 @@ enum LiveAppWords {
         case .open: LiveAppCopy.openHint.text
         case .copyLink: LiveAppCopy.copyHint.text
         case .shareOn, .shareOff: (shared ? LiveAppCopy.shareIsOn : .shareIsOff).text
+        case .makePrivate: LiveAppCopy.makePrivateHint.text
         case .removeApp: LiveAppCopy.removeAppHint.text
         }
     }

@@ -128,7 +128,7 @@ struct HostedPendingCleanUpTests {
         try FileManager.default.createDirectory(at: hosted.hosted.cleanUpFolder, withIntermediateDirectories: true)
         try JSONEncoder().encode(HostedApps.CleanUpList(snapshots: [], images: nil)).write(to: hosted.cleanUpMarker)
         // The replacement's build ends before any retry lists the images.
-        hosted.hosted.spare(taskID: hosted.task, images: [tag])
+        #expect(hosted.hosted.spare(taskID: hosted.task, images: [tag]))
         #expect(try hosted.cleanUpList().keptImages == [tag])
         await hosted.anotherRequest()
         #expect(hosted.localImages().contains(tag), "kept")
@@ -237,29 +237,147 @@ struct HostedUnreadableCleanUpTests {
         #expect(!FileManager.default.fileExists(atPath: hosted.cleanUpMarker.path))
     }
 
-    @Test("a clean-up note that cannot be read is neither begun anew nor dropped, and spares what is made meanwhile")
+    @Test("a clean-up note that cannot be read is neither begun anew nor dropped, and what is made meanwhile is kept on disk")
     func unreadableNote() async throws {
         let hosted = try HostedRig()
         let (hash, digest) = try await hosted.snapshotAndBuild()
+        let tag = DockerTool.localTag(taskID: hosted.task, digest: digest)
         // A folder where the note goes: it is there, and cannot be read.
         try FileManager.default.createDirectory(at: hosted.cleanUpMarker, withIntermediateDirectories: true)
         #expect(hosted.hosted.pendingCleanUp(hosted.task) == .unreadable)
-        hosted.hosted.spare(
-            taskID: hosted.task, snapshots: [hash], images: [DockerTool.localTag(taskID: hosted.task, digest: digest)])
-        await hosted.anotherRequest()
+        // The same work is submitted and built again meanwhile.
+        let replacement = UUID()
+        #expect(try await hosted.resubmit(as: replacement) == hash)
+        #expect(await hosted.build(as: replacement, hash: hash))
+        #expect(FileManager.default.fileExists(atPath: hosted.hosted.keptNote(hosted.task).path), "kept on disk")
         #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent(hash)), "nothing is taken")
         #expect(FileManager.default.fileExists(atPath: hosted.cleanUpMarker.path))
         // The note can be read again: it lists what the removed app had.
+        // The helper was started again in between.
         try FileManager.default.removeItem(at: hosted.cleanUpMarker)
-        let tag = DockerTool.localTag(taskID: hosted.task, digest: digest)
         try JSONEncoder().encode(HostedApps.CleanUpList(snapshots: [hash, "older"], images: [tag]))
             .write(to: hosted.cleanUpMarker)
         try FileManager.default.createDirectory(
             at: hosted.snapshotsFolder.appendingPathComponent("older"), withIntermediateDirectories: true)
-        await hosted.anotherRequest()
-        #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent(hash)), "spared meanwhile")
+        let restarted = HostedApps(
+            api: hosted.rig.api, hosting: hosted.service.client(), settings: hosted.rig.settings, timings: fastHosted,
+            log: quietLog)
+        _ = await restarted.handle(hosted.request(.setShare, shared: true))
+        #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent(hash)), "kept through the restart")
         #expect(!FileManager.default.fileExists(atPath: hosted.snapshotsFolder.appendingPathComponent("older").path))
         #expect(hosted.localImages().contains(tag))
         #expect(!FileManager.default.fileExists(atPath: hosted.cleanUpMarker.path))
+        #expect(!FileManager.default.fileExists(atPath: hosted.hosted.keptNote(hosted.task).path))
+    }
+
+    @Test("a snapshot that cannot be kept from a pending clean-up on disk is not reported to the server")
+    func undurableSpareIsNotReported() async throws {
+        let hosted = try HostedRig()
+        try FileManager.default.createDirectory(at: hosted.cleanUpMarker, withIntermediateDirectories: true)
+        // Nor can the names be written beside the note.
+        try FileManager.default.createDirectory(
+            at: hosted.hosted.keptNote(hosted.task).appendingPathComponent("x"), withIntermediateDirectories: true)
+        #expect(!(await hosted.hosted.perform(hosted.request(.snapshotWork))))
+        #expect(hosted.rig.calls(.recordWorkSnapshot).isEmpty, "the server records nothing a restart could lose")
+        #expect(hosted.body(.reportSnapshotFailed, as: ReportSnapshotFailedRequest.self)?.cause == .copyFailed)
+        #expect(hosted.hosted.snapshots.names(taskID: hosted.task) == [], "the copy is not left behind")
+    }
+
+    @Test("an empty or malformed clean-up note deletes nothing and stays", arguments: ["", "{", "[]", #"{"snapshots": 3}"#])
+    func malformedNote(text: String) async throws {
+        let hosted = try HostedRig()
+        let (hash, _) = try await hosted.snapshotAndBuild()
+        let images = hosted.localImages()
+        try FileManager.default.createDirectory(at: hosted.hosted.cleanUpFolder, withIntermediateDirectories: true)
+        try write(text, to: hosted.cleanUpMarker)
+        #expect(hosted.hosted.pendingCleanUp(hosted.task) == .unreadable)
+        await hosted.anotherRequest()
+        #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent(hash)))
+        #expect(hosted.localImages() == images)
+        #expect(FileManager.default.fileExists(atPath: hosted.cleanUpMarker.path), "it stays pending")
+    }
+}
+
+@Suite("Hosted apps: nothing is listed or deleted through a link (FR-187)")
+struct HostedSnapshotLinkTests {
+    /// A folder that is none of the helper's, with a folder and a file in it.
+    func unrelated(_ rig: HelperRig) throws -> URL {
+        let folder = rig.support.appendingPathComponent("unrelated-\(UUID().uuidString)", isDirectory: true)
+        try write("mine\n", to: folder.appendingPathComponent("keep/file.txt"))
+        try write("mine too\n", to: folder.appendingPathComponent("top.txt"))
+        return folder
+    }
+
+    func intact(_ folder: URL) -> Bool {
+        (try? String(contentsOf: folder.appendingPathComponent("keep/file.txt"), encoding: .utf8)) == "mine\n"
+            && FileManager.default.fileExists(atPath: folder.appendingPathComponent("top.txt").path)
+    }
+
+    @Test("a task folder that is a link is not listed, emptied or snapshotted into")
+    func linkedTaskFolder() throws {
+        let rig = try HelperRig(prefix: "hosted-links")
+        let snapshots = WorkSnapshot(supportFolder: rig.support)
+        let task = UUID()
+        let other = try unrelated(rig)
+        try FileManager.default.createDirectory(at: snapshots.root, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: snapshots.folder(taskID: task), withDestinationURL: other)
+        #expect(snapshots.taskFolder(taskID: task) == .unsafe)
+        #expect(snapshots.names(taskID: task) == nil)
+        #expect(snapshots.remove(names: ["keep", "top.txt"], taskID: task) == ["keep", "top.txt"])
+        snapshots.keepOnly(taskID: task, hash: "none")
+        #expect(snapshots.realLocation(taskID: task, hash: "keep") == nil)
+        #expect(intact(other))
+    }
+
+    @Test("a snapshot root that is a link is not used")
+    func linkedRoot() throws {
+        let rig = try HelperRig(prefix: "hosted-links")
+        let snapshots = WorkSnapshot(supportFolder: rig.support)
+        let task = UUID()
+        let other = try unrelated(rig)
+        try FileManager.default.createDirectory(
+            at: other.appendingPathComponent(task.contractString + "/keep"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: snapshots.root, withDestinationURL: other)
+        #expect(snapshots.taskFolder(taskID: task) == .unsafe)
+        #expect(snapshots.remove(names: ["keep"], taskID: task) == ["keep"])
+        #expect(FileManager.default.fileExists(atPath: other.appendingPathComponent(task.contractString + "/keep").path))
+    }
+
+    @Test("a link among a task's snapshots is unlinked, and what it leads to stays")
+    func linkedEntry() throws {
+        let rig = try HelperRig(prefix: "hosted-links")
+        let snapshots = WorkSnapshot(supportFolder: rig.support)
+        let task = UUID()
+        let other = try unrelated(rig)
+        let folder = snapshots.folder(taskID: task)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("linked"), withDestinationURL: other)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: other.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: other.path) }
+        #expect(snapshots.remove(names: ["linked"], taskID: task) == [])
+        #expect(intact(other))
+        let mode = try FileManager.default.attributesOfItem(atPath: other.path)[.posixPermissions] as? Int
+        #expect(mode == 0o500, "its permissions are not touched either")
+    }
+
+    @Test("Remove app and its clean-up leave a folder reached through a link in place of the task's snapshots")
+    func removeAppThroughALink() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        let other = try unrelated(hosted.rig)
+        // The task's snapshots are swapped for a link to that folder.
+        let folder = hosted.snapshotsFolder
+        let aside = folder.deletingLastPathComponent().appendingPathComponent("aside-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: folder, to: aside)
+        try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: other)
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))?.outcome == .finished)
+        await hosted.anotherRequest()
+        #expect(intact(other), "nothing behind the link is removed")
+        #expect(FileManager.default.fileExists(atPath: hosted.cleanUpMarker.path), "the clean-up stays pending")
+        // A snapshot or a build of the task does not go through it either.
+        #expect(!(await hosted.hosted.perform(hosted.request(.snapshotWork))))
+        #expect(intact(other))
+        #expect((try FileManager.default.contentsOfDirectory(atPath: other.path)).sorted() == ["keep", "top.txt"])
     }
 }

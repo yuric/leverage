@@ -398,6 +398,26 @@ module Leverage
       pending.nil? && accepts?("set_app_share", task, action) && (shared || task.state != "cancelled")
     end
 
+    # FR-187: whether the app's sharing is not known. The last Share the
+    # owner asked for did not end in a recorded success: it failed, the
+    # timer ended it, or the helper still makes it. The hosting service
+    # may have made that change all the same (a result lost after Share
+    # on), so what the log says the app is (shared?) is not confirmed.
+    def share_unconfirmed?(task, action)
+      last = requests(task, SET_SHARE).where("params->>'action_id' = ?", action.id).order(:requested_at, :id).last
+      live_app?(action) && last.present? && last.state != "finished"
+    end
+
+    # The card's Make private: Share off whatever the card shows, offered
+    # wherever Set app share is accepted (Finishing, Done, Cancelled) while
+    # the sharing is not confirmed, and on a cancelled task's app whenever
+    # the toggle is not, so a cancelled task's app can always be made
+    # private, also when the hosting service says it is shared and the log
+    # does not.
+    def make_private_offered?(task, action, shared:, pending:, unconfirmed:)
+      pending.nil? && accepts?("set_app_share", task, action) && (unconfirmed || (task.state == "cancelled" && !shared))
+    end
+
     def remove_offered?(task, action, pending:) = pending.nil? && accepts?("remove_app", task, action)
 
     # --- what Set app share and Remove app refuse beyond the state table ------
@@ -412,43 +432,19 @@ module Leverage
     # never Share on (docs/IMPLEMENTATION.md, question 60).
     NO_SHARE_ON_CANCELLED = "This task is cancelled, so its app can't be shared. Share off and Remove app still " \
                             "work.".freeze
-    # FR-178, FR-187: the Live app card of v0.1.0-beta.3 to v0.1.0-beta.6
-    # sends Remove app with the action alone. After the action has offered
-    # the removal of one deploy's grant, such a request may confirm that
-    # offer, and is never widened to the whole app with its database.
-    REMOVAL_UNSEEN = "Remove app would now remove the whole app with its database, and this request does not say " \
-                     "which card it was chosen on, so nothing was done. Update the Leverage app, then choose Remove " \
-                     "app again.".freeze
-
-    # The refusal of a Set app share or Remove app the state table accepts
-    # (guard is the live_app guard it answered to), or nil. Read under the
-    # workspace lock every command takes, so of two requests at once the
-    # second sees the first's helper request. One place for both commands,
-    # and what the card offers follows it (share_offered?, remove_offered?).
-    def change_refusal(ctx, task, action, guard)
+    # The refusal of a Set app share or Remove app the state table
+    # accepts, or nil. Read under the workspace lock every command takes,
+    # so of two requests at once the second sees the first's helper
+    # request. One place for both commands, and what the card offers
+    # follows it (share_offered?, make_private_offered?, remove_offered?).
+    def change_refusal(ctx, task, action)
       request = ctx.request
       reason = if pending_change(task, action)
         CHANGE_PENDING
       elsif request.command == "set_app_share" && request.params["shared"] == true && task.state == "cancelled"
         NO_SHARE_ON_CANCELLED
-      elsif request.command == "remove_app" && guard == "app_live" && request.params["live_app_revision"].nil? &&
-          offered_grant_removal?(action)
-        REMOVAL_UNSEEN
       end
       reason && Transitions::Refusal.new(code: "invalid_state", reason: reason)
-    end
-
-    # Whether Remove app has at any time meant the removal of one deploy's
-    # grant for the action (app_unrecorded): a deploy_failed hold opened on
-    # it after a Start action. A hold opened before the first start (a
-    # deploy_app request that fell silent before its grant) offered none.
-    def offered_grant_removal?(action)
-      first = starts(action).first
-      return false unless first
-
-      holds = Hold.where(workspace_id: action.workspace_id, task_id: action.task_id, reason: "deploy_failed",
-        action_id: action.id).select(:id)
-      Event.where(workspace_id: action.workspace_id, type: "hold.opened", subject_id: holds).where("seq > ?", first.seq).exists?
     end
 
     # FR-180: a deploy that ends (Waive, Cancel) asks the helper to take
@@ -674,13 +670,20 @@ module Leverage
     # answers, the Share a toggle changes). The card therefore names the
     # revision it was drawn from: the seq of the last event about the
     # deploy, its own and its holds' (a start, a receipt, a share, a
-    # removal, a hold opened or closed). A card command that sends it back
-    # (live_app_revision) is refused invalid_state with this reason when
-    # the deploy has moved on since; one that sends none, as an earlier Mac
-    # does, is checked against the state now. One place for every card
-    # command (CARD_COMMANDS), before the command's own checks.
+    # removal, a hold opened or closed). An owner's card command on a task
+    # with Deploy a live app must say what it was drawn from: the card
+    # (live_app_revision), refused invalid_state with CARD_CHANGED when the
+    # deploy has moved on since, or the Needs you item it answers
+    # (binding, which SolutionBinding checks against the open item, its
+    # revision and the values listed). One that names neither is refused
+    # with CARD_UNSEEN and does nothing: no released Mac has had a live
+    # app (no hosting service was deployed before this check), so nothing
+    # is checked "against the state now". One place for every card command
+    # (CARD_COMMANDS), before the command's own checks.
     CARD_CHANGED = "The Live app card changed after you chose this, so nothing was done. Look at the card again " \
                    "and choose.".freeze
+    CARD_UNSEEN = "This request does not say which Live app card it was chosen on, so nothing was done. Update the " \
+                  "Leverage app, then choose again.".freeze
     CARD_COMMANDS = { "approve_action" => :action, "stop_action" => :action, "waive_action" => :action,
                       "retry_build" => :action, "retry_deploy" => :action, "set_app_share" => :action,
                       "remove_app" => :action, "retry_snapshot" => :task, "return_for_rework" => :task }.freeze
@@ -693,18 +696,21 @@ module Leverage
 
     def card_refusal(ctx)
       request = ctx.request
-      shown = request.params["live_app_revision"]
       target = CARD_COMMANDS[request.command]
-      return if shown.nil? || target.nil?
+      return unless target && ctx.workspace
 
       action = if target == :action
         Action.find_by(workspace_id: ctx.workspace.id, id: request.params["id"])
       else
         Action.find_by(workspace_id: ctx.workspace.id, task_id: request.params["id"], kind: DEPLOY)
       end
-      return if action && deploy?(action) && card_revision(action) == shown
-
-      Transitions::Refusal.new(code: "invalid_state", reason: CARD_CHANGED)
+      shown = request.params["live_app_revision"]
+      reason = if shown.nil?
+        CARD_UNSEEN if deploy?(action) && request.caller_kind == "owner" && request.params["binding"].blank?
+      elsif !(deploy?(action) && card_revision(action) == shown)
+        CARD_CHANGED
+      end
+      reason && Transitions::Refusal.new(code: "invalid_state", reason: reason)
     end
 
     STEPS = { "contracted" => "snapshot", "awaiting_build" => "build", "requested" => "waiting_for_approval",
@@ -722,10 +728,12 @@ module Leverage
         .order(:opened_at, :id).to_a.find { |open| open.action_id == action.id || open.action_id.nil? && open.reason == "snapshot_failed" }
       pending = pending_change(task, action)
       shared = shared?(action)
+      unconfirmed = share_unconfirmed?(task, action)
       { action_id: action.id, workspace_id: task.workspace_id, revision: card_revision(action), step: card_step(task, action, hold),
         helper_step: helper_step(task, action), cause: hold && cause_of(hold),
-        address: action.app_address, shared: shared, pending: pending,
+        address: action.app_address, shared: shared, share_unconfirmed: unconfirmed, pending: pending,
         share_offered: share_offered?(task, action, shared: shared, pending: pending),
+        make_private_offered: make_private_offered?(task, action, shared: shared, pending: pending, unconfirmed: unconfirmed),
         remove_offered: remove_offered?(task, action, pending: pending) }
     end
 

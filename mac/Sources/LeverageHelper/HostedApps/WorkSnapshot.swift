@@ -159,6 +159,8 @@ struct WorkSnapshot: Sendable {
         do {
             try manager.createDirectory(
                 at: taskFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            // Never through a link put where the task's folder goes.
+            guard case .real = self.taskFolder(taskID: taskID) else { throw Failure.copyFailed }
             try Self.copyTree(from: source, to: staging, limits: limits)
             try Self.makeReadOnly(staging)
         } catch {
@@ -187,37 +189,85 @@ struct WorkSnapshot: Sendable {
         return (hash, final, true)
     }
 
-    /// The names in the task's snapshot folder: each snapshot's hash, and
-    /// any half-made copy. Empty when the task has no folder; nil when the
-    /// folder is there, or may be, and could not be read, so that a caller
-    /// never takes "not read" for "nothing there".
-    func names(taskID: UUID) -> [String]? {
-        let path = folder(taskID: taskID).path
+    /// What is at the task's place under the snapshot root. Links are
+    /// never followed there: a root or a task folder that is a link, or
+    /// anything but a folder, or that resolves outside the root, is
+    /// `unsafe`, and nothing is listed, made or deleted through it.
+    enum TaskFolder: Equatable {
+        /// Nothing there: the task has no snapshot.
+        case absent
+        /// A real folder directly under the real snapshot root.
+        case real(URL)
+        /// Not a folder of ours, or one that could not be looked at.
+        case unsafe
+    }
+
+    func taskFolder(taskID: UUID) -> TaskFolder {
+        let folder = folder(taskID: taskID)
+        for path in [root.path, folder.path] {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return errno == ENOENT ? .absent : .unsafe }
+            guard info.st_mode & S_IFMT == S_IFDIR else { return .unsafe }
+        }
+        guard let rootPath = Self.resolved(root.path), let folderPath = Self.resolved(folder.path),
+              folderPath == rootPath + "/" + taskID.contractString else { return .unsafe }
+        return .real(folder)
+    }
+
+    /// The path with every link in it followed, or nil.
+    static func resolved(_ path: String) -> String? {
+        guard let pointer = realpath(path, nil) else { return nil }
+        defer { free(pointer) }
+        return String(cString: pointer)
+    }
+
+    /// Where the snapshot with this hash is when it is a real folder in
+    /// the task's real folder; nil otherwise, as for one that is missing.
+    func realLocation(taskID: UUID, hash: String) -> URL? {
+        guard case .real = taskFolder(taskID: taskID) else { return nil }
+        let location = location(taskID: taskID, hash: hash)
         var info = stat()
-        guard lstat(path, &info) == 0 else { return errno == ENOENT ? [] : nil }
-        return (try? FileManager.default.contentsOfDirectory(atPath: path))?.sorted()
+        guard lstat(location.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        return location
+    }
+
+    /// The names in the task's snapshot folder: each snapshot's hash, and
+    /// any half-made copy. Empty when the task has no folder; nil when
+    /// what is there is not a folder of ours or could not be read, so
+    /// that a caller never takes "not read" for "nothing there".
+    func names(taskID: UUID) -> [String]? {
+        switch taskFolder(taskID: taskID) {
+        case .absent: return []
+        case .unsafe: return nil
+        case .real(let folder): return (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.sorted()
+        }
     }
 
     /// Removes the named entries of the task's snapshot folder and no
     /// other, then the folder itself once it is empty. Answers the names
     /// still there, read from the folder afterwards: all of them when it
-    /// cannot be read, since none is then known to be gone. A snapshot or
-    /// copy made after the names were listed stays.
+    /// is not a folder of ours or cannot be read, since nothing is then
+    /// deleted or known to be gone. A snapshot or copy made after the
+    /// names were listed stays.
     func remove(names: [String], taskID: UUID) -> [String] {
-        let taskFolder = folder(taskID: taskID)
-        for name in names where !name.isEmpty && !name.contains("/") && name != "." && name != ".." {
-            Self.remove(taskFolder.appendingPathComponent(name, isDirectory: true))
+        switch taskFolder(taskID: taskID) {
+        case .absent: return []
+        case .unsafe: return names
+        case .real(let taskFolder):
+            for name in names where !name.isEmpty && !name.contains("/") && name != "." && name != ".." {
+                Self.remove(taskFolder.appendingPathComponent(name, isDirectory: true))
+            }
+            guard let rest = self.names(taskID: taskID) else { return names }
+            if rest.isEmpty { rmdir(taskFolder.path) }
+            return names.filter(rest.contains)
         }
-        guard let rest = self.names(taskID: taskID) else { return names }
-        if rest.isEmpty { try? FileManager.default.removeItem(at: taskFolder) }
-        return names.filter(rest.contains)
     }
 
     /// Removes the task's snapshots but the one with `hash`, the one the
     /// server recorded. A copy another take is still making (`.taking-`)
     /// is left to that take.
     func keepOnly(taskID: UUID, hash: String) {
-        let taskFolder = folder(taskID: taskID)
+        guard case .real(let taskFolder) = taskFolder(taskID: taskID) else { return }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: taskFolder.path)) ?? []
         for name in names where name != hash && !name.hasPrefix(".taking-") {
             Self.remove(taskFolder.appendingPathComponent(name, isDirectory: true))
@@ -432,9 +482,16 @@ struct WorkSnapshot: Sendable {
 
     /// Removes a snapshot or a half-made copy, giving write permission back
     /// to its folders first.
+    /// A link is unlinked and never followed: nothing it leads to is
+    /// listed, changed or removed.
     static func remove(_ folder: URL) {
         let manager = FileManager.default
-        guard manager.fileExists(atPath: folder.path) else { return }
+        var info = stat()
+        guard lstat(folder.path, &info) == 0 else { return }
+        guard info.st_mode & S_IFMT == S_IFDIR else {
+            unlink(folder.path)
+            return
+        }
         try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         if let all = try? entries(folder, all: true) {
             for entry in all where entry.kind == .folder {

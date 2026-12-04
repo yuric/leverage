@@ -12,7 +12,7 @@ module Leverage
       # the task is cancelled (share_on_cancelled_task), where Share off is
       # still accepted: HostedApps.change_refusal.
       #
-      # Params: id (the action), shared, live_app_revision (optional).
+      # Params: id (the action), shared, live_app_revision.
       class SetAppShare < Entry
         def load(ctx)
           @params = ctx.request.params
@@ -22,7 +22,7 @@ module Leverage
 
         def refusals(ctx)
           guards = HostedApps.app_guards(@action)
-          [ state_refusal(@task.state, guards) || HostedApps.change_refusal(ctx, @task, @action, guards.last) ].compact
+          [ state_refusal(@task.state, guards) || HostedApps.change_refusal(ctx, @task, @action) ].compact
         end
 
         def perform(ctx)

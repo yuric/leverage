@@ -30268,7 +30268,7 @@
       "LiveAppRevision": {
         "type": "integer",
         "minimum": 0,
-        "description": "The revision of the Live app card a button was drawn from: the LiveApp's revision, sent back by a command of the card (approve_action, stop_action, waive_action, retry_build, retry_deploy, retry_snapshot, set_app_share, remove_app, return_for_rework). Refused invalid_state, with a reason that says to look at the card again, when the deploy has an event since, so a command whose effect is decided when it runs (Remove app's scope, the build or deploy a Try again or a Waive answers, a Share) never acts on a state newer than the card showed (FR-176, FR-181, FR-187). Optional: a command without it, as an earlier Mac sends, is checked against the state now."
+        "description": "The revision of the Live app card a button was drawn from: the LiveApp's revision, sent back by a command of the card (approve_action, stop_action, waive_action, retry_build, retry_deploy, retry_snapshot, set_app_share, remove_app, return_for_rework). Refused invalid_state, with a reason that says to look at the card again, when the deploy has an event since, so a command whose effect is decided when it runs (Remove app's scope, the build or deploy a Try again or a Waive answers, a Share) never acts on a state newer than the card showed (FR-176, FR-181, FR-187). An owner's card command on Deploy a live app must carry it or a Needs you binding, which names the item and revision instead: with neither, it is refused invalid_state with a reason that says to update the app, and nothing is queued. The helper's own Stop and commands on other kinds of action carry none."
       },
       "LiveApp": {
         "type": "object",
@@ -30356,6 +30356,10 @@
             "type": "boolean",
             "description": "Whether the last app.share_set since the receipt turned Share on."
           },
+          "share_unconfirmed": {
+            "type": "boolean",
+            "description": "Whether the last Share change the owner asked for on this live app ended with no recorded success: its set_share request failed, was ended by the timer, or is still unfinished. The hosting service may have made the change all the same, so shared is not confirmed and the card says so (FR-187). False once a later Share change is reported made."
+          },
           "pending": {
             "type": [
               "string",
@@ -30373,6 +30377,10 @@
             "type": "boolean",
             "description": "Whether the card offers the Share toggle, which asks for the opposite of shared: Set app share would accept it now (its task state and live_app guards; on a cancelled task only Share off, so never for a private app there), and no change is pending (FR-181, FR-187). The card adds no rule of its own."
           },
+          "make_private_offered": {
+            "type": "boolean",
+            "description": "Whether the card offers Make private, which sends Set app share with shared false whatever shared says: Set app share would accept it now, no change is pending, and either share_unconfirmed is true or the task is cancelled and its app is not recorded as shared (so a cancelled task's app can always be made private, though its toggle is not offered). The card leaves it out beside a toggle that already asks for Share off (FR-187)."
+          },
           "remove_offered": {
             "type": "boolean",
             "description": "Whether the card offers Remove app: Remove app would be accepted now (a live app, an app a deploy whose receipt failed created, or a teardown after Waive or Cancel that failed), and no change is pending (FR-181, FR-187). The card adds no rule of its own."
@@ -30387,8 +30395,10 @@
           "cause",
           "address",
           "shared",
+          "share_unconfirmed",
           "pending",
           "share_offered",
+          "make_private_offered",
           "remove_offered"
         ],
         "examples": [
@@ -30401,8 +30411,10 @@
             "cause": null,
             "address": "https://pocket-to-do-7k2q.apps.example",
             "shared": false,
+            "share_unconfirmed": true,
             "pending": "share_on",
             "share_offered": false,
+            "make_private_offered": false,
             "remove_offered": false
           }
         ]

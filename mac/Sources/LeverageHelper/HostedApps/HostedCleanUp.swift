@@ -15,6 +15,11 @@ import LeverageKit
 /// whose image the same tag, keeps both. Every step runs in the task's
 /// turn (`HostedTasks`), and a retry reads its note again in that turn: a
 /// clean-up another request finished meanwhile is not begun again.
+///
+/// Nothing is deleted on the strength of a note that cannot be read or
+/// does not parse: that clean-up stays pending and is reported in the log
+/// at every hosted request. What a later deploy makes meanwhile is
+/// written beside it (`<task id>.kept`) before the server is told of it.
 extension HostedApps {
     /// `<support folder>/hosted/clean-up`: a file per task whose clean-up
     /// is not done yet, kept until it is.
@@ -45,14 +50,6 @@ extension HostedApps {
         func get(_ task: UUID) -> CleanUpList? { lock.withLock { lists[task] } }
         func set(_ task: UUID, _ list: CleanUpList?) { lock.withLock { lists[task] = list } }
 
-        /// Names made for a later deploy while the task's note could not
-        /// be read, until a clean-up that can read it takes them over.
-        private var sparedNames: [UUID: Set<String>] = [:]
-        func spare(_ task: UUID, _ names: [String]) {
-            lock.withLock { sparedNames[task, default: []].formUnion(names) }
-        }
-
-        func takeSpared(_ task: UUID) -> Set<String> { lock.withLock { sparedNames.removeValue(forKey: task) ?? [] } }
     }
 
     /// What is known of a task's pending clean-up.
@@ -60,15 +57,13 @@ extension HostedApps {
         /// None: never begun, or finished.
         case none
         case list(CleanUpList)
-        /// A note is there, or may be, and could not be read.
+        /// A note is there, or may be, and could not be read, or does not
+        /// parse (an empty one too): it gives no leave to delete anything.
         case unreadable
     }
 
     /// The task's pending clean-up: the list this helper kept when the
-    /// note could not be written, else the note's. A note that is empty or
-    /// does not parse is one an earlier helper left, which listed nothing:
-    /// it is treated as a clean-up with nothing listed yet, so what the
-    /// task holds is listed and removed, as that helper did.
+    /// note could not be written, else the note's.
     func pendingCleanUp(_ taskID: UUID) -> PendingCleanUp {
         if let kept = cleanUpLists.get(taskID) { return .list(kept) }
         let data: Data
@@ -77,7 +72,18 @@ extension HostedApps {
         } catch {
             return Self.isNoSuchFile(error) ? .none : .unreadable
         }
-        return .list((try? JSONDecoder().decode(CleanUpList.self, from: data)) ?? CleanUpList())
+        guard let list = try? JSONDecoder().decode(CleanUpList.self, from: data) else { return .unreadable }
+        return .list(list)
+    }
+
+    /// `<task id>.kept`, beside the note: the names a later deploy made
+    /// while the note could not be read, one a line. A clean-up that can
+    /// read its note takes them over.
+    func keptNote(_ taskID: UUID) -> URL { cleanUpFolder.appendingPathComponent(taskID.contractString + ".kept") }
+
+    private func keptNames(_ taskID: UUID) -> [String] {
+        guard let text = try? String(contentsOf: keptNote(taskID), encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").map(String.init)
     }
 
     static func isNoSuchFile(_ error: any Error) -> Bool {
@@ -89,9 +95,11 @@ extension HostedApps {
     }
 
     /// Notes the list on disk, in one move, or keeps it in this helper when
-    /// that fails. (A note that could be written once and then not again
-    /// stays as it was on disk; this helper goes by its own copy.)
-    private func noteCleanUp(_ taskID: UUID, _ list: CleanUpList) {
+    /// that fails; true when it is on disk. (A note that could be written
+    /// once and then not again stays as it was on disk; this helper goes
+    /// by its own copy, and `spare` reports that as not durable.)
+    @discardableResult
+    private func noteCleanUp(_ taskID: UUID, _ list: CleanUpList) -> Bool {
         try? FileManager.default.createDirectory(
             at: cleanUpFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let noted = (try? JSONEncoder().encode(list)).flatMap {
@@ -102,13 +110,14 @@ extension HostedApps {
             log.warning(
                 "the clean-up of task \(taskID.contractString) could not be noted on disk; this helper keeps it")
         }
+        return noted
     }
 
     /// Begins the clean-up of a task whose app a removal just found gone,
     /// in the task's turn: everything the task holds now was that app's,
     /// whatever an earlier pending clean-up had listed or spared.
     func cleanUp(taskID: UUID) async {
-        _ = cleanUpLists.takeSpared(taskID)
+        try? FileManager.default.removeItem(at: keptNote(taskID))
         await runCleanUp(taskID, CleanUpList())
     }
 
@@ -131,10 +140,10 @@ extension HostedApps {
     private func runCleanUp(_ taskID: UUID, _ pending: CleanUpList) async {
         var list = pending
         await tasks.cleanUpPending(taskID)
-        let spared = cleanUpLists.takeSpared(taskID).sorted()
+        let spared = keptNames(taskID)
         if !spared.isEmpty {
-            // Spared while the note could not be read: the list has them
-            // from here on.
+            // Kept while the note could not be read: the list has them
+            // from here on, and is noted before their file goes.
             list.snapshots?.removeAll(where: spared.contains)
             list.images?.removeAll(where: spared.contains)
             list.keptSnapshots = Self.adding(spared, to: list.keptSnapshots)
@@ -149,7 +158,7 @@ extension HostedApps {
         }
         // Noted before anything is deleted, so a helper that stops here
         // knows what was the removed app's.
-        noteCleanUp(taskID, list)
+        if noteCleanUp(taskID, list) { try? FileManager.default.removeItem(at: keptNote(taskID)) }
         if let owned = list.snapshots {
             list.snapshots = snapshots.remove(names: owned, taskID: taskID)
         }
@@ -165,6 +174,7 @@ extension HostedApps {
             return
         }
         let note = cleanUpNote(taskID)
+        try? FileManager.default.removeItem(at: keptNote(taskID))
         try? FileManager.default.removeItem(at: note)
         if FileManager.default.fileExists(atPath: note.path) {
             // The note could not be removed: it says nothing is left.
@@ -176,20 +186,28 @@ extension HostedApps {
 
     /// Takes snapshots and image tags a hosted request of the task just
     /// made, or found and took over, out of the task's pending clean-up,
-    /// for good, in the task's turn. Without one pending this does nothing.
-    func spare(taskID: UUID, snapshots: [String] = [], images: [String] = []) {
+    /// for good, in the task's turn. True when that is on disk, or no
+    /// clean-up is pending: only then may the server be told of what was
+    /// made, so a helper started again never deletes what the server
+    /// recorded.
+    func spare(taskID: UUID, snapshots: [String] = [], images: [String] = []) -> Bool {
         switch pendingCleanUp(taskID) {
         case .none:
-            return
+            return true
         case .unreadable:
-            // The note cannot be changed now: this helper remembers.
-            cleanUpLists.spare(taskID, snapshots + images)
+            // The note cannot be read or changed: the names go beside it.
+            let names = Self.adding(snapshots + images, to: keptNames(taskID))
+            try? FileManager.default.createDirectory(
+                at: cleanUpFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            return (try? Data(names.joined(separator: "\n").utf8).write(to: keptNote(taskID), options: .atomic)) != nil
         case .list(var list):
             list.snapshots?.removeAll(where: snapshots.contains)
             list.images?.removeAll(where: images.contains)
             list.keptSnapshots = Self.adding(snapshots, to: list.keptSnapshots)
             list.keptImages = Self.adding(images, to: list.keptImages)
-            noteCleanUp(taskID, list)
+            // Kept in this helper alone it is durable only when no older
+            // note is on disk for a helper started again to read.
+            return noteCleanUp(taskID, list) || !FileManager.default.fileExists(atPath: cleanUpNote(taskID).path)
         }
     }
 

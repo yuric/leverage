@@ -161,7 +161,7 @@ final class LiveAppCardModel {
             let selection = binding.flatMap { binding in page.map { ReworkSelection(page: $0, binding: binding) } }
                 ?? ReworkSelection(criteria: page?.criteria.filter { $0.kind == .build } ?? [], selected: [])
             rework = Rework(taskID: card.taskID, binding: binding, revision: revision, selection: selection)
-        case .shareOn, .shareOff:
+        case .shareOn, .shareOff, .makePrivate:
             let shared = button == .shareOn
             await run(slot("share-\(action)-\(shared)")) {
                 try await self.api.setAppShare(actionID: action, shared: shared, liveAppRevision: revision, key: $0)

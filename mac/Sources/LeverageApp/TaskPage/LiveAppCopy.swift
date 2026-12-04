@@ -29,6 +29,8 @@ enum LiveAppCopy: OwnerFacingCopy {
     case goneRemoved, goneWaived, goneCancelled, unknownStep
     // A Share or Remove app the helper has not yet reported (FR-187).
     case makingShared, makingPrivate, removing
+    // A Share change that ended with no confirmed result (FR-187).
+    case liveUnconfirmed, makePrivate, makePrivateHint
 
     // The buttons, and what VoiceOver reads for each.
     case approveDeploy, stop, waive, tryAgain, returnForRework, open, copy, copyLink, share, removeApp
@@ -104,6 +106,9 @@ enum LiveAppCopy: OwnerFacingCopy {
         case .makingShared: "Making it shared…"
         case .makingPrivate: "Making it private…"
         case .removing: "Removing the app…"
+        case .liveUnconfirmed: "Online. Leverage couldn't confirm who can open it. Make it private to be sure."
+        case .makePrivate: "Make private"
+        case .makePrivateHint: "Make the app private, so only you can open it"
 
         case .approveDeploy: "Approve deploy"
         case .stop: "Stop"

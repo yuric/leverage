@@ -26,8 +26,19 @@ class HostedAppsTest < ActiveSupport::TestCase
     @builder = Seat.find_by!(workspace_id: @workspace_id, role: "builder")
   end
 
-  def apply(command, caller, params = {})
+  # An owner's card command names the card it was drawn from, as the Mac
+  # sends it: the card as it is now, unless the test names a revision or a
+  # binding itself. unseen: sends neither.
+  def apply(command, caller, params = {}, unseen: false)
     kind = { User => "owner", ::Helper => "helper", Seat => "seat" }[caller&.class]
+    if kind == "owner" && H::CARD_COMMANDS.key?(command) && !unseen && !params.key?("live_app_revision") && !params.key?("binding")
+      deploy = if H::CARD_COMMANDS.fetch(command) == :action
+        Action.find_by(workspace_id: @workspace_id, id: params["id"], kind: "deploy")
+      else
+        Action.find_by(workspace_id: @workspace_id, task_id: params["id"], kind: "deploy")
+      end
+      params = params.merge("live_app_revision" => H.card_revision(deploy)) if deploy
+    end
     T.apply(T::Request.new(command: command, workspace_id: @workspace_id, caller_kind: kind, caller_id: caller&.id,
       key: ("key-#{SecureRandom.hex(6)}" if caller), request_hash: (SecureRandom.hex(32) if caller), params: params))
   end
@@ -549,7 +560,8 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "the card follows the deploy from its snapshot to the owner's approval" do
     at(:submitted)
     assert_equal({ action_id: @action.id, workspace_id: @workspace_id, step: "snapshot", helper_step: nil, cause: nil, address: nil,
-                   shared: false, pending: nil, share_offered: false, remove_offered: false }, card.except(:revision))
+                   shared: false, share_unconfirmed: false, pending: nil, share_offered: false, make_private_offered: false,
+                   remove_offered: false }, card.except(:revision))
     assert apply("report_request_progress", @helper, { "id" => request("snapshot_work").id, "step" => "snapshot" }).completed?
     assert_equal "snapshot", card[:helper_step]
   end
@@ -1519,10 +1531,6 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal "approved", @action.reload.state
   end
 
-  test "a card command naming no revision is checked against the state now, as an earlier Mac sends it" do
-    at(:done)
-    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
-  end
 
   # Finding 3: a card button names the Needs you item it answers, and a
   # binding for an item a retry already answered is refused, wherever the
@@ -1625,7 +1633,7 @@ class HostedAppsTest < ActiveSupport::TestCase
     share_off = shared_then_cancelled_with_share_off_asked
     assert finish(share_off, "failed").completed?
     assert_equal [ true, true, true ], card.values_at(:shared, :share_offered, :remove_offered)
-    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?, "as an earlier Mac sends it"
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
     assert finish(request("set_share")).completed?
     assert_equal false, card[:shared]
   end
@@ -1664,67 +1672,132 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal "removed", card[:step]
   end
 
-  # Fifth round, finding 2 (FR-178, FR-187): the Live app card of
-  # v0.1.0-beta.3 to v0.1.0-beta.6 sends Remove app with the action alone.
-  # Once the action has offered the removal of one deploy's grant, such a
-  # request may be the confirmation of that offer, so it never takes the
-  # whole app: it is refused with a reason that says to update the app.
-  test "Remove app naming no card, after a receipt landed on a deploy that offered its grant's removal, is refused" do
-    shown = removal_offered_for_an_unrecorded_app
-    with_hosting_key do
-      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t1") }).completed?
-    end
-    assert_equal "live", card[:step]
-    outcome = apply("remove_app", @owner, { "id" => @action.id })
-    assert_equal [ "invalid_state", H::REMOVAL_UNSEEN ], [ refused(outcome), outcome.refusal&.reason ]
-    assert_nil request("remove_app"), "nothing is queued: the database of the app stays"
-    stale = apply("remove_app", @owner, { "id" => @action.id, "live_app_revision" => shown })
-    assert_equal [ "invalid_state", H::CARD_CHANGED ], [ refused(stale), stale.refusal&.reason ]
-    assert apply("remove_app", @owner, { "id" => @action.id, "live_app_revision" => card[:revision] }).completed?
-    assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
+  # Decision R (FR-181): an owner's card command says what it was drawn
+  # from, the card's revision or the Needs you item it answers. One that
+  # names neither is refused with a reason that says to update the app,
+  # and does nothing, whatever the state: nothing is decided "against the
+  # state now".
+  UNSEEN = {
+    "approve_action" => [ :image, {} ], "stop_action" => [ :image, {} ], "waive_action" => [ :started, {} ],
+    "retry_build" => [ :review_passed, {} ], "retry_deploy" => [ :started, {} ],
+    "set_app_share" => [ :done, { "shared" => true } ], "remove_app" => [ :done, {} ],
+    "retry_snapshot" => [ :submitted, {} ], "return_for_rework" => [ :image, { "criterion_ids" => [] } ]
+  }.freeze
+
+  test "every card command has a case naming no card" do
+    assert_equal H::CARD_COMMANDS.keys.sort, UNSEEN.keys.sort
   end
 
-  test "Remove app naming no card stays refused after a retried deploy went live, and through a failed removal" do
+  UNSEEN.each do |command, (point, params)|
+    test "#{command} that names neither a card nor an item is refused, and nothing is written or queued" do
+      at(point)
+      id = H::CARD_COMMANDS.fetch(command) == :task ? @task.id : @action.id
+      before = [ last_seq, HelperRequest.where(workspace_id: @workspace_id).count ]
+      outcome = apply(command, @owner, { "id" => id }.merge(params), unseen: true)
+      assert_equal [ "invalid_state", H::CARD_UNSEEN ], [ refused(outcome), outcome.refusal&.reason ]
+      assert_equal before, [ last_seq, HelperRequest.where(workspace_id: @workspace_id).count ]
+    end
+  end
+
+  test "Remove app naming no card is refused whatever it would remove: a failed receipt's grant, then the live app" do
     removal_offered_for_an_unrecorded_app
+    outcome = apply("remove_app", @owner, { "id" => @action.id }, unseen: true)
+    assert_equal H::CARD_UNSEEN, outcome.refusal&.reason
     assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
     asked = request("deploy_app")
     assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "grant_id" => "grant-t2" }).completed?
     with_hosting_key do
-      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t2") }).completed?
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t2", digest: HASH) }).completed?
     end
-    assert_equal H::REMOVAL_UNSEEN, apply("remove_app", @owner, { "id" => @action.id }).refusal&.reason
+    assert card[:remove_offered], "a second deploy's receipt failed too"
+    assert_equal H::CARD_UNSEEN, apply("remove_app", @owner, { "id" => @action.id }, unseen: true).refusal&.reason
+    assert_nil request("remove_app"), "no grant is removed on a request that names no card"
     assert apply("remove_app", @owner, { "id" => @action.id, "live_app_revision" => card[:revision] }).completed?
-    assert finish(request("remove_app"), "failed").completed?
-    assert_equal H::REMOVAL_UNSEEN, apply("remove_app", @owner, { "id" => @action.id }).refusal&.reason
-    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?, "Share names what it asks for"
+    assert_equal [ "deploy", "grant-t2" ], request("remove_app").params.values_at("scope", "grant_id")
   end
 
-  test "Remove app naming no card still removes the grant of a deploy whose receipt failed, as it was offered" do
-    removal_offered_for_an_unrecorded_app
-    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
-    assert_equal [ "deploy", "grant-t1" ], request("remove_app").params.values_at("scope", "grant_id")
+  test "a Needs you choice needs no card revision: it is bound to its open item, and refused once that item moved on" do
+    at(:review_passed)
+    build = request("build_image")
+    assert apply("report_build_unavailable", @helper, { "id" => @action.id, "helper_request_id" => build.id,
+                                                      "cause" => "docker_not_running" }).completed?
+    item = InboxItem.find_by!(workspace_id: @workspace_id, kind: "build_unavailable", state: "open")
+    bound = { "item_id" => item.id, "revision" => item.revision, "choice" => "try_again", "shown_values" => {} }
+    assert apply("retry_build", @owner, { "id" => @action.id, "binding" => bound }).completed?
+    assert_equal "invalid_state", refused(apply("retry_build", @owner, { "id" => @action.id, "binding" => bound }))
   end
 
-  test "Remove app naming no card removes a live app that was only ever offered whole, as an earlier Mac sends it" do
-    at(:done)
-    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
-    assert_equal [ "app", nil ], request("remove_app").params.values_at("scope", "grant_id")
+  test "a helper's own Stop and a card command on another kind of action name no card" do
+    at(:image)
+    other = Action.create!(workspace_id: @workspace_id, task_id: @task.id, position: 2, kind: "publish", description: "Publish",
+      state: "requested")
+    outcome = apply("waive_action", @owner, { "id" => other.id }, unseen: true)
+    assert_not_equal H::CARD_UNSEEN, outcome.refusal&.reason
   end
 
-  test "a deploy held before it started never offered its grant's removal, so an earlier Mac still removes the app" do
-    at(:approved)
-    silent(request("deploy_app"))
+  # Sixth round, finding 3 (FR-187): the hosting service may make a Share
+  # on whose result never reaches the server. The log then says private
+  # while the app is public. Whenever the last Share did not end in a
+  # recorded success the card says the sharing is not confirmed and offers
+  # Make private, in every state the app can be live in.
+  def share_on_result_lost
+    live_in_finishing
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    request("set_share")
+  end
+
+  test "a Share on whose result was lost before a Cancel leaves Make private on the card, and it makes the app private" do
+    share_on = share_on_result_lost
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    silent(share_on)
+    assert_equal [ share_on.id ], timer.result.fetch("timed_out_request_ids")
+    shown = card
+    assert_equal [ "live", false, true ], shown.values_at(:step, :shared, :share_unconfirmed), "the log says private, unconfirmed"
+    assert_equal [ false, true, true ], shown.values_at(:share_offered, :make_private_offered, :remove_offered)
+    on = apply("set_app_share", @owner, { "id" => @action.id, "shared" => true })
+    assert_equal H::NO_SHARE_ON_CANCELLED, on.refusal&.reason, "a cancelled task's app is never made more public"
+
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    off = request("set_share")
+    assert_equal [ "share_off", false, false ], card.values_at(:pending, :share_offered, :make_private_offered)
+    assert finish(off, "failed").completed?
+    assert_equal [ true, true ], card.values_at(:share_unconfirmed, :make_private_offered), "a failed Make private is offered again"
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    assert finish(request("set_share")).completed?
+    assert_equal({ "shared" => false }, Event.where(workspace_id: @workspace_id, type: "app.share_set").last.payload)
+    assert_equal [ false, false, false ], card.values_at(:shared, :share_unconfirmed, :share_offered)
+    assert_empty change_items
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a Share on that failed or timed out in Finishing or Done leaves Make private beside the toggle" do
+    share_on = share_on_result_lost
+    assert finish(share_on, "failed").completed?
+    assert_equal [ false, true, true, true ], card.values_at(:shared, :share_unconfirmed, :share_offered, :make_private_offered)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    assert finish(request("set_share")).completed?
+    assert_equal [ false, false, true, false ], card.values_at(:shared, :share_unconfirmed, :share_offered, :make_private_offered)
+  end
+
+  test "a late Share on reported done after its timeout confirms the sharing" do
+    share_on = share_on_result_lost
+    silent(share_on)
     assert_equal 1, timer.result.fetch("timed_out_request_ids").size
-    assert held("deploy_failed")
-    refute card[:remove_offered]
-    assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
-    asked = request("deploy_app")
-    assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => asked.id, "grant_id" => "grant-t1" }).completed?
-    with_hosting_key do
-      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-t1") }).completed?
-    end
-    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
-    assert_equal "app", request("remove_app").params["scope"]
+    assert card[:share_unconfirmed]
+    assert finish(share_on).completed?
+    assert_equal [ true, false, false ], card.values_at(:shared, :share_unconfirmed, :make_private_offered)
+  end
+
+  test "a card with no Share asked for is confirmed and offers no Make private" do
+    at(:done)
+    assert_equal [ false, false ], card.values_at(:share_unconfirmed, :make_private_offered)
+  end
+
+  test "a cancelled task's private app always offers Make private" do
+    live_in_finishing
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    assert_equal [ false, false, false, true ], card.values_at(:shared, :share_unconfirmed, :share_offered, :make_private_offered)
   end
 
   # Fifth round, finding 5 (FR-181, FR-187): asking for a change writes no
@@ -1741,10 +1814,8 @@ class HostedAppsTest < ActiveSupport::TestCase
       assert apply(command, @owner, { "id" => @action.id, "live_app_revision" => shown }.merge(params)).completed?
       assert_equal shown, card[:revision], "asking writes no event"
       command, params = CHANGES.fetch(second)
-      [ { "live_app_revision" => shown }, {} ].each do |revision|
-        outcome = apply(command, @owner, { "id" => @action.id }.merge(params, revision))
-        assert_equal [ "invalid_state", H::CHANGE_PENDING ], [ refused(outcome), outcome.refusal&.reason ]
-      end
+      outcome = apply(command, @owner, { "id" => @action.id, "live_app_revision" => shown }.merge(params))
+      assert_equal [ "invalid_state", H::CHANGE_PENDING ], [ refused(outcome), outcome.refusal&.reason ]
       assert_equal 1, HelperRequest.where(workspace_id: @workspace_id, kind: H::CHANGE_KINDS, state: H::UNFINISHED).count
       assert_equal first, card[:pending]
     end

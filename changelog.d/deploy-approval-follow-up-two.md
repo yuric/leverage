@@ -15,9 +15,6 @@
   hosting service had and took down is refused, with a reason, since that
   deploy could never run; add a new task instead. A deploy whose teardown
   found no app can be added again.
-- Approve deploy and Stop sent without the image shown, as the Live app
-  card of v0.1.0-beta.3 to v0.1.0-beta.6 sends them, are refused with a
-  reason that points to Needs you, where they still work.
 - The Live app card's Remove app and Return for rework send the item they
   were clicked for, even if the card changes while you confirm, and
   Return for rework asks which criteria to reopen, as Needs you does.
@@ -36,10 +33,18 @@
   there.
 - A second Share or Remove app asked for while the helper still makes
   one is refused, so two windows cannot queue two changes of one app.
-- Remove app sent by v0.1.0-beta.3 to v0.1.0-beta.6 is refused on a live
-  app whose deploy once failed after it started, instead of possibly
-  removing the whole app on a confirmation that offered less. Update the
-  app to remove such an app.
+- A Live app card command that does not say which card it was chosen on,
+  as v0.1.0-beta.3 to v0.1.0-beta.6 send them, is refused with a reason
+  that says to update the app. Choices in Needs you still work.
+- When a Share change ends without a confirmed result, the Live app card
+  says it could not confirm who can open the app and offers Make private,
+  also on a cancelled task. If the hosting service says the app is
+  shared, the card shows it as shared.
+- The helper never follows a link when it lists or deletes snapshots: a
+  snapshot folder that is a link is refused, and a link inside one is
+  removed without touching what it points to.
+- A clean-up note the helper cannot read deletes nothing; the clean-up
+  stays pending and is reported.
 - The helper's clean-up after an app is removed records what it has
   already deleted and what a later deploy made, so a deploy added again
   with unchanged work keeps its snapshot and image, and a folder it could

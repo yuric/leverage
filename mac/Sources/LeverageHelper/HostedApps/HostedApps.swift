@@ -231,7 +231,17 @@ struct HostedApps: Sendable {
         }
         // A clean-up still pending from an app removed earlier no longer
         // owns a snapshot of this name: this request made it, or found it.
-        spare(taskID: taskID, snapshots: [taken.hash])
+        // That is on disk before the server hears of the snapshot.
+        guard spare(taskID: taskID, snapshots: [taken.hash]) else {
+            log.warning("the snapshot of task \(taskID.contractString) could not be kept from a pending clean-up")
+            if taken.fresh { WorkSnapshot.remove(taken.path) }
+            await send("report_snapshot_failed") { key in
+                try await api.reportSnapshotFailed(
+                    taskID: taskID, ReportSnapshotFailedRequest(helperRequestID: request.id, cause: .copyFailed),
+                    key: key)
+            }
+            return false
+        }
         log.info("work snapshot of task \(taskID.contractString) taken")
         let sent = await sendCommand("record_work_snapshot") { key in
             try await api.recordWorkSnapshot(
@@ -293,15 +303,13 @@ struct HostedApps: Sendable {
             log.warning("the app of task \(taskID.contractString) was removed; no image is built")
             return false
         }
-        let snapshot = snapshots.location(taskID: taskID, hash: recorded)
-        let manifest: HostedManifest
-        do {
-            manifest = try AppManifest.read(snapshot: snapshot)
-        } catch {
-            // A missing snapshot is a changed one; a snapshot without a
-            // good manifest is the manifest's fault.
-            let cause: DeployStopCause = WorkSnapshot.isFolder(snapshot) ? .manifestInvalid : .snapshotChanged
-            return await stop(request, actionID, cause)
+        // A missing snapshot, or one reached through a link, is a changed
+        // one; a snapshot without a good manifest is the manifest's fault.
+        guard let snapshot = snapshots.realLocation(taskID: taskID, hash: recorded) else {
+            return await stop(request, actionID, .snapshotChanged)
+        }
+        guard let manifest = try? AppManifest.read(snapshot: snapshot) else {
+            return await stop(request, actionID, .manifestInvalid)
         }
         // The re-hash that binds the image to the reviewed bytes (FR-174).
         let current = try? await withHeartbeat(request, .build) { try WorkSnapshot.hash(snapshot) }
@@ -323,9 +331,12 @@ struct HostedApps: Sendable {
         }
         // Nor the tags this build made, the same as an earlier build's
         // when the work is unchanged.
-        spare(taskID: taskID, images: [
+        guard spare(taskID: taskID, images: [
             DockerTool.localTag(taskID: taskID, digest: digest), DockerTool.buildingTag(taskID: taskID),
-        ])
+        ]) else {
+            log.warning("the image of task \(taskID.contractString) could not be kept from a pending clean-up")
+            return await stop(request, actionID, .buildFailed)
+        }
         log.info("image of task \(taskID.contractString) built")
         return await send("record_image_digest") { key in
             try await api.recordImageDigest(
@@ -344,8 +355,8 @@ struct HostedApps: Sendable {
     /// fails `AppManifest.read`'s checks is `manifest_invalid`.
     func approvedManifest(_ request: HelperRequest, taskID: UUID) -> ApprovedManifest {
         guard let hash = request.params.snapshotHash else { return .refused(.manifestInvalid) }
-        let snapshot = snapshots.location(taskID: taskID, hash: hash)
-        guard WorkSnapshot.isFolder(snapshot), (try? WorkSnapshot.hash(snapshot)) == hash else {
+        guard let snapshot = snapshots.realLocation(taskID: taskID, hash: hash),
+              (try? WorkSnapshot.hash(snapshot)) == hash else {
             return .refused(.snapshotChanged)
         }
         guard let manifest = try? AppManifest.read(snapshot: snapshot) else { return .refused(.manifestInvalid) }

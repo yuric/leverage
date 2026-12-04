@@ -338,7 +338,7 @@ struct LiveAppCardTests {
         let words = LiveAppButton.allCases.map { LiveAppWords.label($0, shared: false) }
         #expect(words == [
             "Approve deploy", "Stop", "Waive", "Try again", "Return for rework", "Open", "Copy", "Share", "Share",
-            "Remove app",
+            "Make private", "Remove app",
         ])
         #expect(LiveAppWords.label(.copyLink, shared: true) == "Copy link")
         for button in LiveAppButton.allCases {
@@ -455,6 +455,64 @@ struct LiveAppCardTests {
         await sharedModel.perform(.shareOff)
         #expect(sharedOwner.calls.last?.body
             == .object(["shared": .bool(false), "live_app_revision": .number(Double(Fixtures.revision))]))
+    }
+
+    @Test("a Share change with no confirmed result says so and offers Make private, which sends Share off (FR-187)")
+    func shareUnconfirmed() async throws {
+        let page = Fixtures.live(shareUnconfirmed: true, makePrivateOffered: true, state: .finishing)
+        let (model, owner, _, _, _) = await loaded(page)
+        #expect(model.card?.headline == LiveAppCopy.liveUnconfirmed.text)
+        #expect(model.card?.buttons == [.open, .copyLink, .shareOn, .makePrivate, .removeApp])
+        await model.perform(.makePrivate)
+        let call = try #require(owner.calls.last)
+        #expect(call.operation == .setAppShare)
+        #expect(call.body == .object(["shared": .bool(false), "live_app_revision": .number(Double(Fixtures.revision))]))
+        // The toggle already offers Share off: no second button for the same command.
+        let on = card(Fixtures.live(shared: true, shareUnconfirmed: true, makePrivateOffered: true))
+        #expect(on?.buttons == [.open, .copyLink, .shareOff, .removeApp])
+        #expect(on?.headline == LiveAppCopy.liveUnconfirmed.text)
+    }
+
+    @Test("a cancelled task's app offers Make private and never Share on (FR-187)")
+    func cancelledMakePrivate() async throws {
+        let page = Fixtures.live(
+            shareOffered: false, removeOffered: true, shareUnconfirmed: true, makePrivateOffered: true,
+            state: .cancelled)
+        let (model, owner, _, _, _) = await loaded(page)
+        #expect(model.card?.buttons == [.open, .copyLink, .makePrivate, .removeApp])
+        await model.perform(.shareOn)
+        #expect(owner.calls.isEmpty)
+        await model.perform(.makePrivate)
+        #expect(owner.calls.last?.operation == .setAppShare)
+    }
+
+    @Test("Make private is sent only when the server offers it")
+    func makePrivateNotOffered() async {
+        let (model, owner, _, _, _) = await loaded(Fixtures.live())
+        #expect(model.card?.buttons.contains(.makePrivate) == false)
+        await model.perform(.makePrivate)
+        #expect(owner.calls.isEmpty)
+    }
+
+    @Test("a hosting read that says the app is shared is what the card shows, whatever the task page says (FR-187)")
+    func hostingSaysShared() {
+        // The helper's result was lost: the page says private, hosting says shared.
+        let lost = Fixtures.live(shareUnconfirmed: true, makePrivateOffered: true)
+        let shown = card(lost, app: Fixtures.app(shared: true))
+        #expect(shown?.shared == true && shown?.details?.shared == true)
+        #expect(shown?.headline == LiveAppCopy.liveShared.text)
+        #expect(shown?.buttons == [.open, .copyLink, .shareOff, .removeApp])
+        // Cancelled: the server offers no toggle, and Make private stays.
+        let cancelled = Fixtures.live(
+            shareOffered: false, removeOffered: true, shareUnconfirmed: true, makePrivateOffered: true,
+            state: .cancelled)
+        let after = card(cancelled, app: Fixtures.app(shared: true))
+        #expect(after?.headline == LiveAppCopy.liveShared.text)
+        #expect(after?.buttons == [.open, .copyLink, .makePrivate, .removeApp])
+        // A read of an app that is not live says nothing about sharing.
+        #expect(card(Fixtures.live(), app: Fixtures.app(.removing, shared: true))?.shared == false)
+        // A hosting read that says private does not hide a Share on the page records.
+        #expect(card(Fixtures.live(shared: true), app: Fixtures.app(shared: false))?.shared == true)
     }
 
     @Test("Remove app asks first and sends nothing; once confirmed it sends Remove app")
@@ -622,8 +680,9 @@ struct LiveAppCardTests {
         return Fixtures.page(
             LiveApp(
                 actionID: live.actionID, workspaceID: live.workspaceID, step: live.step, helperStep: live.helperStep,
-                cause: live.cause, address: live.address, shared: live.shared, pending: live.pending,
-                shareOffered: live.shareOffered, removeOffered: live.removeOffered, revision: revision),
+                cause: live.cause, address: live.address, shared: live.shared,
+                shareUnconfirmed: live.shareUnconfirmed, pending: live.pending, shareOffered: live.shareOffered,
+                makePrivateOffered: live.makePrivateOffered, removeOffered: live.removeOffered, revision: revision),
             action: page.actions.first, state: page.task.state, holds: page.holds, items: page.inboxItems,
             events: Array(page.events.dropFirst()), started: page.anyActionStarted, criteria: page.criteria)
     }

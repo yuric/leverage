@@ -508,7 +508,8 @@ class HostedAppsContractTest < Minitest::Test
     page = schemas.fetch("TaskPage")
     assert_includes page.fetch("required"), "live_app"
     card = schemas.fetch("LiveApp")
-    assert_equal %w[action_id address cause helper_step pending remove_offered revision share_offered shared step workspace_id],
+    assert_equal %w[action_id address cause helper_step make_private_offered pending remove_offered revision share_offered
+                    share_unconfirmed shared step workspace_id],
       card.fetch("required").sort, "the card offers what the server would accept (gate 11), from the revision it names"
     # Every card command can send back the revision its button was drawn
     # from, and the server checks it in one place (HostedApps.card_refusal).
@@ -547,7 +548,7 @@ class HostedAppsContractTest < Minitest::Test
     commands = machine.fetch("commands").to_h { |entry| [ entry.fetch("command"), entry.fetch("refusal_guards", []) ] }
     conditions = machine.fetch("guard_conditions").map { |guard| guard.fetch("guard") }
     { "set_app_share" => %w[app_change_pending share_on_cancelled_task],
-      "remove_app" => %w[app_change_pending whole_app_removal_unseen] }.each do |command, guards|
+      "remove_app" => %w[app_change_pending] }.each do |command, guards|
       guards.each do |guard|
         assert_includes commands.fetch(command), { "when" => guard, "refusal" => "invalid_state" }, command
         assert_includes conditions, guard

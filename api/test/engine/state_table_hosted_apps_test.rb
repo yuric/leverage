@@ -220,6 +220,9 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
   def request
     command = @kase.command
     params = params_for(command)
+    # An owner's card command names the card it was drawn from (FR-181).
+    deploy = Action.find_by(task_id: @task.id, kind: "deploy")
+    params = params.merge("live_app_revision" => H.card_revision(deploy)) if deploy && OWNER_COMMANDS.include?(command)
     caller = if command == "hosted_request_timeout" then nil
     elsif OWNER_COMMANDS.include?(command) then @owner
     else @helper

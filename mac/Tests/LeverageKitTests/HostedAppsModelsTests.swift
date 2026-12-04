@@ -97,6 +97,11 @@ struct HostedAppsModelsTests {
         }
         let older = try read("")
         #expect(!older.shareOffered && !older.removeOffered)
+        let lost = try read(", \"share_unconfirmed\": true, \"make_private_offered\": true")
+        #expect(lost.shareUnconfirmed && lost.makePrivateOffered)
+        #expect(!older.shareUnconfirmed && !older.makePrivateOffered)
+        let kept = try LeverageJSON.decoder().decode(LiveApp.self, from: LeverageJSON.encoder().encode(lost))
+        #expect(kept.shareUnconfirmed && kept.makePrivateOffered)
         let written = try LeverageJSON.encoder().encode(LiveApp(
             actionID: UUID(), workspaceID: UUID(), step: .live, shareOffered: true, removeOffered: true))
         let back = try LeverageJSON.decoder().decode(LiveApp.self, from: written)

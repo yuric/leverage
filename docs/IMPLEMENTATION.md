@@ -3331,6 +3331,18 @@ skeleton's pull request description, as rule AR-004 asks.
     live app down. A Share on asked for before the Cancel that the helper
     still makes is recorded as before.
 
+<!-- markdownlint-disable-next-line MD029 -->
+61. **Make private on the owner's Live app card.** A Share on whose
+    result is lost can leave an app public while the task page says
+    private. Chosen in [#302](https://github.com/yuric/leverage/pull/302):
+    while the last Share change has no confirmed result the card says so
+    and offers Make private, which runs Set app share with Share off,
+    also on a cancelled task. FR-187 says so. The label is the one the
+    admin page uses for its own action (FR-093), which also keeps the
+    owner from sharing; the owner's Make private does not. Not chosen:
+    another label, or reading the hosting service from the API to settle
+    the sharing.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged

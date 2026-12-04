@@ -2124,9 +2124,9 @@ deploy". Each contract file is widened in place.
   `HostedApps::CARD_COMMANDS`) and refuses `invalid_state`, with a
   `reason` that says to look at the card again, when the deploy has an
   event since: a receipt that lands while the owner confirms Remove app
-  never turns the removal of one deploy's grant into the whole app's. A
-  command without it, as an earlier Mac or Needs you sends, is checked
-  against the state now; Needs you answers through item bindings.
+  never turns the removal of one deploy's grant into the whole app's.
+  Needs you answers through item bindings, which name the item, its
+  revision, the choice and the values shown, and carry no card revision.
 - **A cancelled task's app can be made private or removed (FR-187).**
   `[shape]` Cancel leaves an app a receipt recorded online (it takes down
   only what a started deploy created), and a Share or Remove app asked for
@@ -2147,19 +2147,30 @@ deploy". Each contract file is widened in place.
   read under the workspace lock every command takes
   (`HostedApps.change_refusal`). The teardown a Waive or a Cancel queues
   is not an owner's change and is queued regardless.
-- **A removal that names no card never widens (FR-178, FR-187).**
-  `[shape]` The Live app card of v0.1.0-beta.3 to v0.1.0-beta.6 sends
-  Remove app with the action alone, so the revision check cannot protect
-  its confirmation. Remove app with no `live_app_revision` on a live app
-  is refused `invalid_state` (`whole_app_removal_unseen`), with a `reason`
-  that says to update the app, when a `deploy_failed` hold was ever
-  opened on the action after a Start action: Remove app then meant the
-  removal of that deploy's grant, and the request may be the confirmation
-  of that offer. It stays refused for that action afterwards, since
-  nothing says when the confirmation was drawn. A live app whose deploy
-  never offered a grant's removal is still removed whole by those
-  releases, and a deploy whose receipt failed is still removed by its
-  grant.
+- **A card command names its card or its item (FR-181, FR-187).**
+  `[shape]` No hosting service has been deployed, so no released Mac has
+  had a live app, and nothing is kept for a card command that names no
+  card. An owner's command in `HostedApps::CARD_COMMANDS` on a Deploy a
+  live app (Approve, Stop, Waive, Try again, Return for rework, Set app
+  share, Remove app) must carry `live_app_revision` or a Needs you
+  `binding`. With neither it is refused `invalid_state`, with a `reason`
+  that says to update the app, and nothing is written or queued. The
+  helper's Stop and commands on other kinds of action carry none. This
+  replaces the earlier rule that refused only a revisionless Remove app on
+  an app whose deploy had once offered a grant's removal.
+- **A Share with no confirmed result leaves Make private (FR-187).**
+  `[shape]` The helper's result of a Share on can be lost after the
+  hosting service made it; the request then fails or times out and the log
+  still says private. `live_app` gains `share_unconfirmed`, true while the
+  last `set_share` request of a live app is not finished, and
+  `make_private_offered`: Set app share would be accepted, no change is
+  pending, and the sharing is unconfirmed or the task is cancelled with an
+  app not recorded as shared. Make private sends Set app share with
+  `shared` false, which the state table already accepts in Finishing, Done
+  and Cancelled; a cancelled task still never accepts Share on. The Mac
+  shows the app as shared when the hosting service's read says so,
+  whatever the page records. A later Share change reported made, or a late
+  report of the lost one, confirms the sharing again.
 - **Letting a deploy's failed gate through asks for the owner's approval
   (FR-176).** `[reading]` L200 makes an override of the check that
   stopped an action the owner approving it. For Deploy a live app, which
