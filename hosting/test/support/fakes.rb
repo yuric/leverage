@@ -336,24 +336,52 @@ module Fakes
   # Answers the hosting service's statements as PostgreSQL would, for the
   # few the hosting service reads.
   class Database
-    attr_reader :statements, :roles, :databases, :sizes
+    FENCED = /\ADO \$fence\$ BEGIN INSERT INTO leverage_database_fences AS f VALUES \('(\w+)', (\d+)\) .*? END IF; (.*); END \$fence\$\z/m
+
+    # statements: what ran, a fenced statement as its inner statement;
+    # sent: every statement as sent. fences: each login's fence.
+    attr_reader :statements, :sent, :roles, :databases, :sizes, :fences
     attr_accessor :fail_on
 
     def initialize(journal)
       @journal = journal
       @statements = []
+      @sent = []
       @roles = {}
+      # name => the login that owns it.
       @databases = {}
       @sizes = {}
+      @fences = {}
       @fail_on = nil
+    end
+
+    # The inner statement of a fenced one, or the statement.
+    def self.inner(sql)
+      sql[FENCED, 3] || sql
     end
 
     # Refuses what Aurora PostgreSQL 17 refuses its administrator, a member
     # of rds_superuser that is not a superuser (spike item 4): a database
-    # owned by a login it may not SET ROLE to, dropping a database whose
-    # owner's rights it does not inherit, and NOSUPERUSER or NOREPLICATION
-    # in ALTER ROLE.
+    # owned by a login it may not SET ROLE to, dropping or renaming a
+    # database whose owner's rights it does not inherit, and NOSUPERUSER or
+    # NOREPLICATION in ALTER ROLE. A fenced statement (AppDatabase.fenced)
+    # runs only while the login's fence is at most its token, which it
+    # then raises to, all or nothing.
     def execute(sql)
+      @sent << sql
+      fenced = FENCED.match(sql)
+      return statement(sql) unless fenced
+      login, token, inner = fenced.captures
+      token = Integer(token)
+      raise "ERROR: leverage_fenced" if @fences[login] && @fences[login] > token
+      result = inner == "NULL" ? [] : statement(inner)
+      @fences[login] = token
+      result
+    end
+
+    private
+
+    def statement(sql)
       @journal << [:sql, sql]
       @statements << sql
       raise "made-up database failure" if fail_on && sql.include?(fail_on)
@@ -362,27 +390,41 @@ module Fakes
       when /\ASELECT 1 FROM pg_database WHERE datname = '(\w+)'\z/ then @databases.key?(Regexp.last_match(1)) ? [[1]] : []
       # A role's value is the administrator's membership in it.
       when /\ACREATE ROLE (\w+) /
+        raise "role \"#{Regexp.last_match(1)}\" already exists" if @roles.key?(Regexp.last_match(1))
         @roles[Regexp.last_match(1)] = {}
         []
       when /\AALTER ROLE \w+ WITH .*\b(NOSUPERUSER|NOREPLICATION)\b/ then raise "permission denied to alter role"
+      when /\AALTER ROLE (\w+) /
+        raise "role \"#{Regexp.last_match(1)}\" does not exist" unless @roles.key?(Regexp.last_match(1))
+        []
       when /\AGRANT (\w+) TO CURRENT_USER WITH INHERIT (TRUE|FALSE), SET (TRUE|FALSE)\z/
         login, inherit, set = Regexp.last_match.captures
         raise "role \"#{login}\" does not exist" unless @roles.key?(login)
         @roles[login] = { inherit: inherit == "TRUE", set: set == "TRUE" }
         []
       when /\ACREATE DATABASE (\w+) OWNER (\w+)\z/
-        raise "must be able to SET ROLE \"#{Regexp.last_match(2)}\"" unless @roles.dig(Regexp.last_match(2), :set)
-        @databases[Regexp.last_match(1)] = true
+        name, owner = Regexp.last_match.captures
+        raise "role \"#{owner}\" does not exist" unless @roles.key?(owner)
+        raise "must be able to SET ROLE \"#{owner}\"" unless @roles.dig(owner, :set)
+        raise "database \"#{name}\" already exists" if @databases.key?(name)
+        @databases[name] = owner
         []
-      # Each app database is owned by the login of the same name.
+      when /\AALTER DATABASE (\w+) RENAME TO (\w+)\z/
+        name, to = Regexp.last_match.captures
+        raise "database \"#{name}\" does not exist" unless @databases.key?(name)
+        raise "must be owner of database #{name}" unless @roles.dig(@databases[name], :inherit)
+        raise "database \"#{to}\" already exists" if @databases.key?(to)
+        @databases[to] = @databases.delete(name)
+        []
       when /\ADROP DATABASE IF EXISTS (\w+)/
         name = Regexp.last_match(1)
-        raise "must be owner of database #{name}" if @databases.key?(name) && !@roles.dig(name, :inherit)
+        raise "must be owner of database #{name}" if @databases.key?(name) && !@roles.dig(@databases[name], :inherit)
         @databases.delete(name)
         []
       when /\ADROP ROLE IF EXISTS (\w+)/
-        raise "role \"#{Regexp.last_match(1)}\" cannot be dropped" if @databases.key?(Regexp.last_match(1))
-        @roles.delete(Regexp.last_match(1))
+        login = Regexp.last_match(1)
+        raise "role \"#{login}\" cannot be dropped" if @databases.value?(login)
+        @roles.delete(login)
         []
       when /pg_database_size/ then @sizes.map { |name, bytes| [name, bytes] }
       else []

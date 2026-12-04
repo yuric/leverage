@@ -1129,51 +1129,75 @@ customer app, run on the disposable verification deployment
   (`aws rds-data execute-statement`, database `postgres`) as the
   administrator, `leverage_admin`, in this order: a first deploy, a second
   deploy of the same app, the size read and a teardown. `<login>` is
-  `app_` and the app ID, and `<verifier>` a SCRAM-SHA-256 verifier of a
-  made-up password. As first written this item failed on Aurora
-  PostgreSQL 17 at `CREATE DATABASE`, `DROP DATABASE` and the second
-  `ALTER ROLE` (the spike); these are the statements after the fix, and
+  `app_` and the app ID, `<verifier>` a SCRAM-SHA-256 verifier of a
+  made-up password, and `<token>` the app's database lease token, 1 for
+  the first deploy and one more for each operation after it. As first
+  written this item failed on Aurora PostgreSQL 17 at `CREATE DATABASE`,
+  `DROP DATABASE` and the second `ALTER ROLE` (the spike). The statements
+  below also carry the fence of
+  [ADR 0035](../../docs/adr/0035-one-fenced-lease-per-app-database.md),
+  which no Aurora run has tried yet: a line `FENCED <statement>` is sent
+  as this one PL/pgSQL block, a plain `SELECT` in it written `PERFORM`:
+
+  ```text
+  DO $fence$ BEGIN INSERT INTO leverage_database_fences AS f VALUES ('<login>', <token>) ON CONFLICT (login) DO UPDATE SET token = EXCLUDED.token WHERE f.token <= EXCLUDED.token; IF NOT FOUND THEN RAISE EXCEPTION 'leverage_fenced'; END IF; <statement>; END $fence$
+  ```
+
   `hosting/test/app_database_test.rb` checks that the code runs exactly
-  them. Pass: every statement succeeds. Record which settings the login
+  them. Pass: every statement succeeds. Then send one fenced statement
+  again with a `<token>` one lower than the last: Pass: it fails with
+  `leverage_fenced` and changes nothing. Record which settings the login
   can override in its own session.
 
   ```sql
   -- first deploy
+  CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
+  FENCED NULL
   SELECT 1 FROM pg_roles WHERE rolname = '<login>'
-  CREATE ROLE <login> WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<verifier>'
-  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  SELECT 1 FROM pg_database WHERE datname = '<login>'
+  FENCED CREATE ROLE <login> WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<verifier>'
+  FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
   SELECT 1 FROM pg_database WHERE datname = '<login>'
   CREATE DATABASE <login> OWNER <login>
-  REVOKE ALL ON DATABASE <login> FROM PUBLIC
-  REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
-  REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
-  ALTER ROLE <login> SET idle_session_timeout = '60s'
-  ALTER ROLE <login> SET statement_timeout = '25s'
-  ALTER ROLE <login> SET temp_file_limit = '256MB'
-  GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
-  ALTER DATABASE <login> RESET default_transaction_read_only
-  ALTER ROLE <login> CONNECTION LIMIT 5
+  FENCED REVOKE ALL ON DATABASE <login> FROM PUBLIC
+  FENCED REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
+  FENCED REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
+  FENCED ALTER ROLE <login> SET idle_session_timeout = '60s'
+  FENCED ALTER ROLE <login> SET statement_timeout = '25s'
+  FENCED ALTER ROLE <login> SET temp_file_limit = '256MB'
+  FENCED GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
+  FENCED ALTER DATABASE <login> RESET default_transaction_read_only
+  FENCED ALTER ROLE <login> CONNECTION LIMIT 5
   -- second deploy: the login and its database exist
+  CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
+  FENCED NULL
   SELECT 1 FROM pg_roles WHERE rolname = '<login>'
-  ALTER ROLE <login> WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '<verifier>'
-  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  FENCED ALTER ROLE <login> WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '<verifier>'
+  FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
   SELECT 1 FROM pg_database WHERE datname = '<login>'
-  REVOKE ALL ON DATABASE <login> FROM PUBLIC
-  REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
-  REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
-  ALTER ROLE <login> SET idle_session_timeout = '60s'
-  ALTER ROLE <login> SET statement_timeout = '25s'
-  ALTER ROLE <login> SET temp_file_limit = '256MB'
-  GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
-  ALTER DATABASE <login> RESET default_transaction_read_only
-  ALTER ROLE <login> CONNECTION LIMIT 5
+  FENCED REVOKE ALL ON DATABASE <login> FROM PUBLIC
+  FENCED REVOKE CONNECT ON DATABASE postgres FROM PUBLIC
+  FENCED REVOKE CONNECT ON DATABASE template1 FROM PUBLIC
+  FENCED ALTER ROLE <login> SET idle_session_timeout = '60s'
+  FENCED ALTER ROLE <login> SET statement_timeout = '25s'
+  FENCED ALTER ROLE <login> SET temp_file_limit = '256MB'
+  FENCED GRANT CONNECT, CREATE, TEMPORARY ON DATABASE <login> TO <login>
+  FENCED ALTER DATABASE <login> RESET default_transaction_read_only
+  FENCED ALTER ROLE <login> CONNECTION LIMIT 5
   -- the size read (hourly figures)
   SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname LIKE 'app\_%'
   -- teardown
+  CREATE TABLE IF NOT EXISTS leverage_database_fences (login name PRIMARY KEY, token bigint NOT NULL)
+  FENCED NULL
+  SELECT 1 FROM pg_database WHERE datname = 'dropping_<login>'
   SELECT 1 FROM pg_roles WHERE rolname = '<login>'
-  GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
-  DROP DATABASE IF EXISTS <login> WITH (FORCE)
-  DROP ROLE IF EXISTS <login>
+  FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE
+  SELECT 1 FROM pg_database WHERE datname = '<login>'
+  FENCED ALTER ROLE <login> CONNECTION LIMIT 0
+  FENCED PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '<login>'
+  FENCED ALTER DATABASE <login> RENAME TO dropping_<login>
+  DROP DATABASE IF EXISTS dropping_<login> WITH (FORCE)
+  FENCED DROP ROLE IF EXISTS <login>
   ```
 
 - [ ] 5. From an app: HTTPS out, a public DNS lookup, an AWS API call, a
@@ -1378,7 +1402,15 @@ deploy, the verification deployment included.
 ## Rollback and teardown
 
 - Roll back the service by updating it with the previous `ArtifactKey`.
-  A failed service stack update rolls back on its own.
+  A failed service stack update rolls back on its own. Either way the
+  control function gets a new revision, so admission of new web apps
+  closes until the count is recounted: invoke the figures function and
+  check the count as in step 11 of
+  [Provisioning order](#provisioning-order), with the `build` it shows
+  the control function's revision or, for an artifact from before that
+  (#291's), its `SERVICE_BUILD`, the artifact's key, which the stack
+  still sets for it and which is never a revision. Roll back only to an
+  artifact that keeps the count: an earlier one admits without it.
 - Stateful resources are retained when their stack is deleted: the
   tables, the bucket, the router's log group, the secrets, the cluster and
   its writer, and the receipt keys and their aliases. The cluster also has

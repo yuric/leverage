@@ -186,7 +186,7 @@ class DatabaseInterleavingTest < Minitest::Test
     world.deploy!(digest: World::OTHER_DIGEST, manifest: NO_DATABASE)
     world.kv.update(:records, { "pk" => "APP##{app_id}", "sk" => "APP" },
                     set: { "database_grant_id" => a["grant_id"] },
-                    remove: %w[database_owner_confirmed database_creator])
+                    remove: %w[database_maker database_owner_confirmed database_creator])
     il = Interleaving.new(world)
     il.made(Hosting::AppDatabase.login(app_id), Actor.new(:deploy, a["grant_id"]))
     failing_version(world, app_id, "3")

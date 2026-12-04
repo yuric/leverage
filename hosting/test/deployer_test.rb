@@ -278,7 +278,7 @@ class DeployerTest < Minitest::Test
       _, grant = @w.grant
       app_id = grant["app"]["app_id"]
       @w.database.define_singleton_method(:execute) do |sql|
-        interrupt.call(app_id) if sql.start_with?("CREATE ROLE")
+        interrupt.call(app_id) if Fakes::Database.inner(sql).start_with?("CREATE ROLE")
         Fakes::Database.instance_method(:execute).bind_call(self, sql)
       end
       deploy = run_deploy(grant)
@@ -301,7 +301,7 @@ class DeployerTest < Minitest::Test
     end
 
     def execute_statement(sql:, **)
-      if @resume_on&.match?(sql)
+      if @resume_on&.match?(Fakes::Database.inner(sql))
         @resume_on = nil
         raise Aws::RDSDataService::Errors::DatabaseResumingException.new(nil, "resuming")
       end
@@ -352,12 +352,12 @@ class DeployerTest < Minitest::Test
         failed_once = false
         fake.define_singleton_method(:execute) do |sql|
           # The deploy's CREATE DATABASE lands between the removal's two drops.
-          if drop_role_fails && !failed_once && sql == "DROP ROLE IF EXISTS #{login}"
+          if drop_role_fails && !failed_once && Fakes::Database.inner(sql) == "DROP ROLE IF EXISTS #{login}"
             failed_once = true
-            databases[login] = true
+            databases[login] = login
           end
           result = Fakes::Database.instance_method(:execute).bind_call(self, sql)
-          teardown.call if after&.match?(sql)
+          teardown.call if after&.match?(Fakes::Database.inner(sql))
           result
         end
         w.deps.database = Hosting::AwsAdapters::DataApi.new(

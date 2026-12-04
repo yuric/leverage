@@ -464,8 +464,10 @@ reports to the server at least every 30 seconds.
   still takes only what that deploy made when an earlier deploy had gone
   live. An app a later deploy switched meanwhile is left as it is. Once
   the route no longer names the rejected version, the version is
-  deleted, and a router that still holds the old route reads it again at
-  once. A version that was to go back but runs another image is recorded
+  deleted. The router reads a route to a function version again before
+  every call ([The router](#the-router)), so a withdrawn route is not
+  served while the deletion fails, and a call that read it just before
+  and finds the version deleted reads it again at once. A version that was to go back but runs another image is recorded
   the same way on its own deploy, `succeeded` or not, and deleted once no
   route names it, so a router that still holds a route to it from before
   the switch reads the route again at once too. A switched version that
@@ -680,18 +682,20 @@ Request:
   version ran another image (The deploy object) is `reserved` too, but
   when an earlier deploy had gone live, only the waived deploy's own goes,
   and the function and database stay. The app records which grant's
-  deploy is making its database and which its function, before the
-  first operation, and which grant owns each once it is made, with a
-  mark that the ownership is confirmed. A grant recorded without that
-  mark (the first release recorded it before making anything) is a
-  making still to settle, not an owner. The next deploy that needs one
-  finds a making that stopped, adopts what it left (its own grant then
-  owns it) or clears the record when nothing was made, only while its
-  grant is still the app's newest and the deploy that was making it
-  has no worker left; a deploy that cannot settle it, or whose own
-  making another deploy settled meanwhile, fails `database_failed` or
-  `function_failed`. When another grant owns either, or may be making it, only the
-  waived deploy's own goes too, so a Waive of a grant that made nothing
+  deploy is making its function, before the first operation, and which
+  grant owns it once it is made, with a mark that the ownership is
+  confirmed. A grant recorded without that mark (the first release
+  recorded it before making anything) is a making still to settle, not
+  an owner. The next deploy that needs the function finds a making that
+  stopped, adopts what it left (its own grant then owns it) or clears
+  the record when nothing was made, only while its grant is still the
+  app's newest and the deploy that was making it has no worker left; a
+  deploy that cannot settle it, or whose own making another deploy
+  settled meanwhile, fails `function_failed`. The database and login
+  have a maker instead, recorded under the app's database lease
+  ([The app's database](#the-apps-database)). When another grant owns
+  the function or may be making it, or another grant is the database's
+  maker, only the waived deploy's own goes too, so a Waive of a grant that made nothing
   (its push failed, or its making failed) takes nothing of the app's,
   and the app keeps its place.
   The whole app's removal begins only while those records are still as
@@ -705,13 +709,12 @@ Request:
   its version still runs its approved digest, and then the failed version
   goes as above; the earlier version and its database stay. The
   database and login the waived grant itself made go too, also when its
-  deploy failed after making them and before confirming them, when the
-  app is `live` on another deploy whose manifest has no database, the
-  waived grant is still the app's newest and its deploy's worker has
-  ended; no deploy makes the database while that drop runs. A drop
-  tried again (its worker stopped) first checks all of that again, and
-  drops nothing once another deploy has made or used the database
-  since. When that
+  deploy failed after making them and before hardening them, when the
+  app is `live` on another deploy whose manifest has no database and the
+  waived grant is still the app's newest. The Waive decides that, and
+  drops them, under the app's database lease, and records its removal
+  `done` in the same write that checks the lease is still its own
+  ([The app's database](#the-apps-database)). When that
   version may not go back, the route is withdrawn instead, as in The
   deploy object, and the failed version goes all the same.
   This holds also for a deploy that `succeeded` whose receipt the Mac
@@ -773,6 +776,53 @@ repeat. A removal still running 15 minutes after its worker was started
 (the worker's timeout) is started again by the next call, which the helper
 makes for 17 minutes, or by the hourly sweep, so one whose worker failed
 every attempt does not stay `removing`.
+
+### The app's database
+
+An app's database and login (`app_<app_id>`) are made, changed and
+dropped only under the app's database lease, one per app
+([ADR 0035](../adr/0035-one-fenced-lease-per-app-database.md)). Its
+holders are a deploy's `database` step, the settling of a Waive and the
+removal of the whole app.
+
+- The lease is taken by a conditional write of the app record that only
+  succeeds when no other holder's time is left, and it adds one to the
+  app's fence, which becomes the holder's token. It is held for 120
+  seconds, longer than any one statement may wait for a paused cluster
+  (60 seconds), and renewed by the same condition before every
+  statement. A holder whose renewal fails stops and runs nothing more.
+  A holder waits up to 125 seconds for a lease another holds; then a
+  deploy fails `database_failed` and a removal stays `running`.
+- The cluster checks the token too. The first statement of every holder
+  raises the login's fence, in the table `leverage_database_fences` in
+  the administrator's `postgres` database, to its token. Every statement
+  that changes the login or its database runs in one PL/pgSQL block
+  that raises the fence to the token and fails `leverage_fenced`,
+  changing nothing, when it is already higher. So a holder that paused
+  past its time, even inside a statement, cannot change anything once a
+  newer holder has begun. This needs no extension.
+- `CREATE DATABASE` and `DROP DATABASE` cannot run inside a block. A
+  database is made only for a login that is already there, under a name
+  that is still free, and is never dropped under the app's name: it is
+  renamed for dropping (`dropping_app_<app_id>`) in a fenced block and
+  then dropped under that name, which only a drop gives. A database left
+  under that name by a drop that stopped goes at the next drop or Waive.
+- The app records the grant whose deploy made the database and login
+  (its maker), under the lease, before the first statement that makes
+  them, and only when it found neither there. A deploy that finds
+  either there uses it and records nothing. What earlier releases
+  recorded about the database never proves a maker: a Waive of a grant
+  they name keeps the database and logs `waived_database_kept`, reason
+  `maker_unproven`; one whose grant made a database another deploy uses
+  keeps it with reason `in_use`. The database goes with the app.
+- A Waive records its removal `done` only under the lease, in the write
+  that checks the lease is still its own, after it revoked the grant and
+  failed the deploy, so no worker of the waived deploy can make anything
+  afterwards: one that had the lease before is fenced, and one that
+  takes it after finds the deploy failed.
+
+What is not yet proven on Aurora is in
+[the spike's item 4](../../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist).
 
 ## Account service calls
 
@@ -1181,6 +1231,16 @@ or late one, or one for another host answers `404` with code
 The router answers every request to `https://<name>.<apps domain>`,
 behind CloudFront (HA-13). This part is the interface browsers and the
 account service see.
+
+The router keeps an app's name entry for at most 60 seconds (HA-15),
+except a route to a version of the app's function: that it reads again,
+with a strongly consistent read, before every call. So once a route is
+withdrawn (a version found running another image, The deploy object),
+Share is turned off or the account is locked, no request that reads the
+entry afterwards calls that version or passes without the gate, whether
+or not the version's deletion went through. A request that read the
+entry just before may still reach it. A refusal and a static site's
+route are kept up to the 60 seconds.
 
 ### The gate
 

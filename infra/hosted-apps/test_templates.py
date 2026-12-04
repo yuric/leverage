@@ -503,8 +503,18 @@ def code_item_4():
     """The same statements as the hosting test pins them on the code."""
     text = (HERE.parent.parent / "hosting" / "test" / "app_database_test.rb").read_text()
     body = text.split("SPIKE_ITEM_4 = <<~SQL.lines.map(&:chomp)\n", 1)[1].split("\n  SQL\n", 1)[0]
-    # The heredoc reads a doubled backslash as one.
-    return [line.strip().replace("\\\\", "\\") for line in body.splitlines() if line.strip()]
+    # The heredoc reads a doubled backslash as one. A fenced statement is
+    # written FENCED and its inner statement, as the README lists it.
+    lines = [line.strip().replace("\\\\", "\\") for line in body.splitlines() if line.strip()]
+    return [re.sub(r"\A#\{FENCE\} (.*); END \$fence\$\Z", r"FENCED \1", line) for line in lines]
+
+
+def code_fence():
+    """The fence the hosting test pins on the code, with <statement> for
+    the inner statement."""
+    text = (HERE.parent.parent / "hosting" / "test" / "app_database_test.rb").read_text()
+    parts = re.search(r'FENCE = "(.*?)" \\\n\s+"(.*?)"\.freeze', text)
+    return parts.group(1) + parts.group(2) + " <statement>; END $fence$"
 
 
 class SpikeItem4Test(unittest.TestCase):
@@ -515,8 +525,16 @@ class SpikeItem4Test(unittest.TestCase):
     def test_the_readme_lists_the_statements_the_code_runs(self):
         code = code_item_4()
         self.assertGreater(len(code), 20)
-        self.assertIn("GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE", code)
+        self.assertIn("FENCED GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE", code)
         self.assertEqual(code, readme_item_4())
+
+    # FENCED in the list stands for the fence the code wraps it in, as the
+    # README gives it once (ADR 0035).
+    def test_the_readme_gives_the_fence_the_code_runs(self):
+        lines, start = readme_item(4)
+        _, following = readme_item(5)
+        item = "\n".join(lines[start:following])
+        self.assertIn(code_fence(), [line.strip() for line in item.splitlines()])
 
     # Ticking the item once it passes must not break the check.
     def test_the_item_is_found_ticked_or_not(self):
@@ -753,9 +771,15 @@ class FailureAlarmsTest(unittest.TestCase):
                                      "while the version was never read, by the hourly sweep; a version found "
                                      "running another image logs deploy_wrong_image, which is alarmed",
         "waived_database_dropped": "not a failure: a Waive removed the database and login its own grant made, "
-                                   "which nothing kept uses (HA-11, remover.rb, drop_waived_database!)",
-        "waived_database_kept": "not a failure: a Waive's drop tried again found the database another deploy's "
-                                "or in use, and correctly dropped nothing (HA-11, remover.rb, take_database_drop!)",
+                                   "which nothing kept uses (HA-11, remover.rb, settle_database!)",
+        "waived_database_kept": "not a failure, deliberately not alarmed: under the database lease a Waive kept "
+                                "a database its grant made that another deploy uses (reason in_use), or one only "
+                                "an earlier release's record names, whose maker cannot be proven (reason "
+                                "maker_unproven); keeping data is the safe side, the app's removal drops it, and "
+                                "its size is in the hourly figures (ADR 0035, remover.rb, settle_database!)",
+        "database_lease_unreleased": "not a failure: the release of an app's database lease failed after its "
+                                     "operation finished; the lease lapses on its own after DatabaseLease::SECONDS "
+                                     "(ADR 0035, database_lease.rb)",
         "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
                                   "may put back (HA-11, remover.rb, restore_previous!)",
     }
@@ -2062,9 +2086,19 @@ class WebAppPlacesCapTest(unittest.TestCase):
             with self.subTest(function=function):
                 environment = self.environment(function)
                 self.assertEqual("leverage-hosting-control", environment.get("CONTROL_FUNCTION_NAME"))
-                self.assertNotIn("SERVICE_BUILD", environment, "the artifact's key alone is no deployment")
+                # Review of #295, finding 4: the artifact before this one
+                # follows SERVICE_BUILD alone; the key is never a revision,
+                # so a rollback to it recounts before admitting. This
+                # artifact never reads it.
+                self.assertEqual("!Ref ArtifactKey", environment.get("SERVICE_BUILD"))
         handlers = (self.LIB.parent.parent / "handlers.rb").read_text()
         self.assertIn('ENV["CONTROL_FUNCTION_NAME"]', handlers)
+        self.assertNotIn('ENV["SERVICE_BUILD"]', handlers)
+        readme = (HERE / "README.md").read_text()
+        rollback = readme[readme.index("## Rollback and teardown"):]
+        rollback = " ".join(rollback[:rollback.index("\n- Stateful")].split())
+        self.assertIn("invoke the figures function", rollback)
+        self.assertIn("`SERVICE_BUILD`", rollback)
         self.assertIn("Generation.new", handlers)
         roles = (HERE / "roles.yaml").read_text()
         control = "function:leverage-hosting-control'"

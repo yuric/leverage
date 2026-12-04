@@ -718,6 +718,26 @@ class WebAppPlacesTest < Minitest::Test
     assert_equal [403, "web_app_places_full"], refusal(@w.grant(task: THIRD_TASK))
   end
 
+  # Finding 4 of the review of #295: a rollback to the artifact before
+  # the control function's revision was followed (#291's) builds its
+  # stores with the String SERVICE_BUILD, the artifact's key, which the
+  # service stack still sets. No revision is ever an artifact's key, so
+  # that artifact finds the count recounted under another deployment and
+  # admits nothing until its own figures recount it.
+  def test_a_rollback_to_the_artifact_that_followed_its_key_recounts_before_admitting
+    @w.deps.config.web_app_places = 2
+    follow_the_control_functions_revision("rev-a-1")
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal 201, @w.grant.first
+    @w.deps.store = Hosting::Store.new(@w.kv, edge: @w.edge, log: ->(line) { @w.lines << line }, clock: -> { @w.time },
+                                              build: "hosting/made-up-earlier-artifact.zip")
+    @w.instance_variable_set(:@control, nil)
+    assert_equal [503, "unavailable"], refusal(@w.grant(task: OTHER_TASK)), "admission is closed after the rollback"
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [1, true, "hosting/made-up-earlier-artifact.zip"], counter.values_at("places", "initialized", "build")
+    assert_equal 201, @w.grant(task: OTHER_TASK).first
+  end
+
   # Finding 7: once the count is initialized, a recount whose scan fails
   # still makes the figures invocation fail, so the provisioning step's
   # check and the Errors alarm see it.
