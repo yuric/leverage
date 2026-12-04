@@ -42,18 +42,25 @@ class EdgeSitesTest < Minitest::Test
     assert_empty @w.edge.entries
   end
 
+  # A redeploy keeps the files it replaced (for a Waive); the next one
+  # deletes them, after the edge has moved.
   def test_a_redeploy_moves_the_published_prefix_before_the_old_files_go
     app = static_app
     share(true)
     first = prefix_of(app)
-    @w.journal.clear
     @w.deploy!(manifest: STATIC, digest: World::OTHER_DIGEST)
     second = prefix_of(app)
     refute_equal first, second
     assert_equal({ app["name"] => second }, @w.edge.entries)
-    moved = @w.journal.index([:edge_put, app["name"], second])
+    refute_includes @w.journal, [:delete_prefix, first]
+    @w.journal.clear
+    @w.deploy!(manifest: STATIC, digest: World::THIRD_DIGEST)
+    third = prefix_of(app)
+    assert_equal({ app["name"] => third }, @w.edge.entries)
+    moved = @w.journal.index([:edge_put, app["name"], third])
     deleted = @w.journal.index([:delete_prefix, first])
     assert moved && deleted && moved < deleted, "the edge moves before the old files are deleted"
+    refute_includes @w.journal, [:delete_prefix, second]
   end
 
   def test_make_private_lock_and_take_down_withdraw_the_site
@@ -106,28 +113,23 @@ class EdgeSitesTest < Minitest::Test
   end
 
   # A Share on that publishes the live prefix can race a redeploy that
-  # switches it: when Share's publish of the old prefix lands after the
-  # redeploy's publish of the new one, Share reads the entry again and
-  # publishes the new prefix, so no stale target stays at the edge.
+  # switches it: Share's write of the old prefix passed its fence, and the
+  # redeploy published the new one before that write landed. The write
+  # fails on the store's changed ETag, its next attempt's fence finds the
+  # entry moved, and Share publishes the new prefix: the old one never
+  # lands.
   def test_a_share_whose_old_prefix_lands_after_a_redeploy_switch_publishes_the_new_one
     app = static_app
     first = prefix_of(app)
     world = @w
-    put = @w.edge.method(:put)
-    raced = false
-    @w.edge.define_singleton_method(:put) do |name, prefix|
-      unless raced
-        raced = true
-        world.deploy!(manifest: STATIC, digest: World::OTHER_DIGEST)
-      end
-      put.call(name, prefix)
-    end
+    @w.edge.before_write = -> { world.deploy!(manifest: STATIC, digest: World::OTHER_DIGEST) }
     assert_equal 200, share(true).first
+    assert_nil @w.edge.before_write, "the write was held in flight"
     second = prefix_of(app)
     refute_equal first, second
     assert_equal second, @w.store.name(app["name"])["target"]
     puts_of = @w.journal.select { |step| step[0] == :edge_put }
-    assert_equal [second, first, second], puts_of.map(&:last), "the old prefix landed last, then the new one again"
+    refute_includes puts_of.map(&:last), first, "the old prefix never lands"
     assert_equal({ app["name"] => second }, @w.edge.entries)
   end
 

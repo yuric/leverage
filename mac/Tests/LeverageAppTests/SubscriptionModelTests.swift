@@ -73,6 +73,79 @@ struct SubscriptionModelTests {
         #expect(store.saves.value.isEmpty)
     }
 
+    @Test("a cold launch with nothing kept shows No subscription, and a failed first read keeps that and saves nothing")
+    func coldLaunch() async {
+        let service = FakeSubscriptionService()
+        service.answer.value = .failure(URLError(.notConnectedToInternet))
+        let (model, store) = makeModel(service: service)
+        #expect(model.state == .none)
+        #expect(model.rowLine == SubscriptionLine(text: "No subscription", isProblem: false))
+        #expect(model.needsYouRow == nil)
+        #expect(await model.refresh() == false)
+        #expect(model.state == .none)
+        #expect(store.saves.value.isEmpty)
+    }
+
+    @Test("a warm launch shows what the last run kept, and the first read replaces it")
+    func warmLaunch() async {
+        let first = FakeSubscriptionService()
+        first.answer(.active(plan: .plus, renewsOn: Self.day("2027-02-15")), paymentMethod: nil)
+        let (before, store) = makeModel(service: first)
+        await before.refresh()
+        let second = FakeSubscriptionService()
+        second.answer(.active(plan: .pro, renewsOn: Self.day("2027-03-15")))
+        let (after, _) = makeModel(service: second, store: store)
+        #expect(after.state == .active(plan: .plus, renewsOn: Self.day("2027-02-15")), "before any read")
+        #expect(second.reads.value == 0)
+        await after.refresh()
+        #expect(after.state == .active(plan: .pro, renewsOn: Self.day("2027-03-15")))
+    }
+
+    @Test("an offline launch keeps showing the kept state, a failed payment's item included, and announces nothing")
+    func offlineLaunch() async {
+        let service = FakeSubscriptionService()
+        service.answer.value = .failure(URLError(.notConnectedToInternet))
+        let notifier = FakeNotifier()
+        let (model, store) = makeModel(stored: .paymentDue(Self.declined), service: service, notifier: notifier)
+        #expect(await model.refresh() == false)
+        #expect(model.paymentDue == Self.declined)
+        #expect(model.needsYouRows.count == 1)
+        #expect(model.rowLine == SubscriptionLine(text: "Card declined", isProblem: true))
+        #expect(store.saves.value.isEmpty)
+        #expect(notifier.posted.value.isEmpty)
+    }
+
+    @Test("a failed read after a good one keeps the good state")
+    func failedReadAfterGoodRead() async {
+        let service = FakeSubscriptionService()
+        service.answer(.active(plan: .plus, renewsOn: Self.day("2027-02-15")), paymentMethod: nil)
+        let (model, store) = makeModel(service: service)
+        await model.refresh()
+        service.answer.value = .failure(SubscriptionServiceError.unreachable)
+        #expect(await model.refresh() == false)
+        #expect(model.state == .active(plan: .plus, renewsOn: Self.day("2027-02-15")))
+        #expect(store.stored.value.state == model.state)
+    }
+
+    @Test("an answer of no subscription replaces the kept state, payment method and notes")
+    func noSubscriptionAnswerReplacesAll() async {
+        let card = SubscriptionPaymentMethod(kind: .card, brand: "visa", last4: "4242", expMonth: 12, expYear: 2030)
+        let service = FakeSubscriptionService()
+        var kept = SubscriptionSnapshot(.paymentDue(Self.declined), paymentMethod: card)
+        kept.localNotes = [InboxNote(
+            id: UUID(), inboxItemID: SubscriptionModel.itemID, text: "made-up note", createdAt: Self.day("2027-01-20"))]
+        let store = FakeSubscriptionStore(stored: kept)
+        let (model, _) = makeModel(service: service, store: store)
+        #expect(model.snapshot.localNotes.count == 1, "the note is kept before the read")
+        service.answer(.none)
+        await model.refresh()
+        #expect(model.state == .none)
+        #expect(model.paymentMethod == nil)
+        #expect(model.snapshot.localNotes.isEmpty)
+        #expect(model.needsYouRow == nil)
+        #expect(store.stored.value == SubscriptionSnapshot.none)
+    }
+
     @Test("a state that cannot be kept still shows")
     func failedSaveStillShows() async {
         let service = FakeSubscriptionService()

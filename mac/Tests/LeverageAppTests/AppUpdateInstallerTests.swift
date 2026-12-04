@@ -531,3 +531,27 @@ extension AppUpdateInstallerTests {
     }
 }
 #endif
+
+#if LEVERAGE_PUBLIC_RELEASE && canImport(Sparkle)
+@MainActor
+extension AppUpdateInstallerTests {
+    @Test("OB-34 the updater's failure alert holds the spotlight only while it shows, including when cancelled",
+          arguments: [true, false])
+    func failureAlertHoldsTheSpotlight(choosesDownload: Bool) {
+        let setup = SetupModel(
+            api: FakeOwnerAPI(), store: FakeSetupProgressStore(stored: .skipped), noteRead: { _ in })
+        let driver = FailureDriver(hostBundle: .main, delegate: nil)
+        driver.setup = { setup }
+        var openWhileShown: [Bool] = []
+        driver.alertRunner = { _ in
+            openWhileShown.append(setup.isSheetOpen)
+            return choosesDownload
+        }
+        var acknowledged = 0
+        driver.presentFailure(.downloadNotOpened, acknowledgement: { acknowledged += 1 })
+        #expect(openWhileShown == [true])
+        #expect(acknowledged == 1)
+        #expect(!setup.isSheetOpen, "nothing holds the spotlight once the alert is answered")
+    }
+}
+#endif

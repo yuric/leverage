@@ -1676,31 +1676,231 @@ Version 1 is done when every line below is shown to hold.
 
 - [ ] A task added through the form reaches Done through a builder seat and a reviewer seat that the app started from the owner's connected logins, with no manual database change and no terminal.
 - [ ] Every command in that run that has a row in the lifecycle table wrote the events the table names for it, plus only the rule check, job, hold, Needs you, `credential.switched` and `action.lease_granted` events this PRD requires alongside them, and the replay test passes on its log.
+  (Proven for a run whose task the stand-in end-to-end test adds through the
+  owner's API calls, not through the form, with the shipped rules off:
+  `mac/Tests/LeverageEndToEndTests/EndToEndTests.swift` "a builder and a
+  reviewer the helper started take a task to Done through one failed review",
+  with `scripts/e2e_core_loop.sh` running `leverage:verify_log` over its
+  database; `api/test/engine/log_audit_test.rb` "an event the command's
+  row does not allow is found" and "a command that wrote fewer events than
+  its row names is found"; `api/test/integration/core_loop_test.rb` "trace 09
+  runs over HTTP through the three interfaces, and its log replays and passes
+  the audit".)
 - [ ] The task page shows steps that sum to the task's lifetime to within one second.
+  (Proven: `api/test/interfaces/task_page_test.rb` "the steps are the task's
+  step rows in order, they touch end to end, the open one is measured to
+  as_of, and they sum to the lifetime exactly";
+  `api/test/engine/step_partition_test.rb` "each task's steps touch end to
+  end and sum to its lifetime", over random walks;
+  `mac/Tests/LeverageAppTests/TaskPageStepTimesTests.swift` "each case's
+  rows, Before it left Ideas and Total are exactly as the server's split and
+  the rules say".)
 - [ ] Every line of Acceptance criteria for Credentials holds. The line on a Claude reset grant is shown only if a test account with a reset grant exists.
 - [ ] Each of the Claude, Codex, Gemini and Grok logins can be added and verified through the pop-up.
 - [x] One task reaches Done with its builder connected through the MCP server.
 - [ ] A run whose login hits a limit after work is saved continues on another login of the same provider, with its passed criteria and evidence intact.
+  (Proven: `mac/Tests/LeverageEndToEndTests/HandoffEndToEndTests.swift` "a
+  limit on the builder's login hands the task to the next login of the same
+  provider (L901)", run by `scripts/e2e_handoff.sh`, which asserts that the
+  build prompts after the limit ran in the second login's settings folder
+  only, with the saved-work check of
+  `mac/Tests/LeverageEndToEndTests/HandoffHarness.swift`, which compares the
+  passed criterion's evidence ids, kind and value and its file.)
 - [ ] The same run continues on a credential of another provider when that is the next one in the handoff order.
+  (Proven with stand-in tools, not a real provider's:
+  `mac/Tests/LeverageEndToEndTests/HandoffEndToEndTests.swift` "a limit on the
+  builder's login hands the task to a login of another provider, with its
+  model (L902)", where a Codex login's limit moves the builder to a Claude
+  login that was next in the default order, `credential.switched` carrying
+  that login's model and the stand-in Claude runs naming it, with the
+  saved-work check of
+  `HandoffHarness.swift` (one claim, by the same builder seat);
+  `mac/Tests/LeverageEndToEndTests/HandoffOrderNoticeCeilingEndToEndTests.swift`
+  "Team, Gemini, Claude: the run goes on with Gemini" and "Team, Claude,
+  Gemini: the run goes on with Claude", which add the same four logins in the
+  same order, let the owner's reorder command set two different handoff
+  orders, and assert one `credential.switched`, to the first eligible
+  login below Team in the owner's order, with the passed-over login's tool
+  never running a build prompt. Run by `scripts/e2e_handoff.sh`, which runs
+  each test through `scripts/swift_test_complete.py`, so a run that exits 0
+  before every test ran fails. Not proven: a run on real
+  providers' tools.)
 - [ ] A login found signed out during a run hands off to the next available credential. With none available, the task is held with `credential_signed_out`, a Needs you item asks the owner to sign in again, and the work continues once a login is verified.
+  (Proven: `mac/Tests/LeverageEndToEndTests/HandoffEndToEndTests.swift` "a
+  signed-out login hands the task to the next login (L903, first half)" and
+  "a signed-out login with no other login holds the task until Sign in again
+  (L903, second half)", run by `scripts/e2e_handoff.sh`.)
 - [ ] One account reaches its limit while the next one in the order is signed out: the task is held, the Mac app notifies the owner, and after the owner signs in again the work continues with its passed criteria and evidence intact.
+  (Proven in two parts, with stand-in tools. The hold and the continuation:
+  `mac/Tests/LeverageEndToEndTests/HandoffEndToEndTests.swift` "a limit while
+  the next login is signed out holds the task until Sign in again on that
+  login (L904)" asserts, in order, `credential.limit_reached`, the
+  `credential_signed_out` hold, the opening of the `account_signed_out` item
+  naming the next login, `credential.verified`, the hold closing,
+  `credential.switched` to that login, and the task reaching Done, with the
+  saved-work check of `HandoffHarness.swift` (the passed criterion's
+  evidence ids, kind, value and file). The notification:
+  `HandoffOrderNoticeCeilingEndToEndTests.swift` "the item the run opens
+  names Two and is captured open; the wait stays within the owner's ceiling"
+  reads the open item as the app's watcher does, and
+  `mac/Tests/LeverageAppTests/HandoffCaptureRenderTests.swift` "the item
+  opening while the app runs is posted once, naming the signed-out account
+  and the task" feeds that capture to the app's own `InboxWatcher` and
+  asserts one posted notification, titled "Two is signed out", whose body
+  names the task; `scripts/e2e_handoff.sh` runs it on a Mac and
+  `scripts/render_handoff_captures.sh` runs it in CI's macOS job. Not
+  proven: that macOS delivers the notification, because the app's notifier is
+  a stand-in, and what the owner sees on screen.)
 - [ ] In each of the four interrupted runs above, the recovery time is recorded and is no longer than the recovery time ceiling, and the app tells the owner what happened in plain language.
+  (Proven for each of the four runs, with stand-in tools, against a ceiling
+  of 600 seconds that the tests set through the Workspace settings command,
+  below the 900-second ceiling decided under Open decisions. In
+  `HandoffEndToEndTests.swift` "a limit on the builder's login hands the task
+  to the next login of the same provider (L901)", "a signed-out login hands
+  the task to the next login (L903, first half)" and "a signed-out login with
+  no other login holds the task until Sign in again (L903, second half)", and
+  in `HandoffOrderNoticeCeilingEndToEndTests.swift` "Team, Gemini, Claude:
+  the run goes on with Gemini", "Team, Claude, Gemini: the run goes on with
+  Claude" (a handoff to another provider) and "the item the run opens names
+  Two and is captured open; the wait stays within the owner's ceiling" (a
+  limit while the next login is signed out), `checkCeilingAndCapture`
+  asserts that the task page has one recovery time, closed, and no longer
+  than the ceiling, and `checkHandoff` that it starts at the interruption's
+  event and ends at the switch or the continuing seat's first event;
+  `scripts/e2e_handoff.sh` also runs `leverage:recovery_times` over each run
+  and rejects output that carries the literal "(default)" marker, which
+  `api/test/engine/recovery_time_test.rb` "DEFAULT_CEILING_SECONDS is the bar
+  only while the workspace has no ceiling" shows appears only while the
+  workspace has no ceiling; the script does not compare the reported ceiling
+  with 600 seconds.
+  `mac/Tests/LeverageAppTests/HandoffCaptureRenderTests.swift` "the task's
+  Activity tells the interruption and the return in plain language, from the
+  run's log" renders each run's captured task page with the app's
+  `TaskPageModel` and asserts the Activity lines, for example "One was signed
+  out, so Builder stopped. Back at work at once." (the account's name first),
+  "Back at work after N minutes." for a wait, and, after a handoff, "Builder
+  moved from One to Two and went on from the saved work." The two other limit runs of
+  `HandoffEndToEndTests.swift`, "a limit on the builder's login hands the
+  task to a login of another provider, with its model (L902)" and "a limit
+  while the next login is signed out holds the task until Sign in again on
+  that login (L904)", are checked against the 900-second working bar only.
+  Not proven: any run on real providers' tools, and how the Activity looks
+  on screen.)
 - [ ] With the acceptance-criteria rule on, no call can move a task without criteria into Ready. With it off, the same call succeeds.
+  (Proven for a contract with the review criterion and no build criterion,
+  the case the shipped rule checks, moved by an ordinary Complete contract or
+  planner draft with no override; an override is the line below's:
+  `api/test/integration/rule_checks_test.rb` "L907: with the
+  acceptance-criteria rule on the owner's contract with no build criterion
+  stays in Backlog; off, it is Ready" and "L907: with the acceptance-criteria
+  rule on a planner's draft with no build criterion stays in Backlog; off, it
+  is Ready".)
 - [ ] A model-checked rule blocks a submit. The reason reaches the builder and the check's attempts show queue time and run time.
+  (Proven: `api/test/integration/blocked_check_timings_test.rb` "a failed
+  model check of a submit shows each attempt's queue and run time, and its
+  reason reaches the builder".)
 - [ ] Stopping the orchestrator seat the app runs, while no General seat counts for the orchestrator, opens one workspace-level Needs you item within 120 seconds. Starting it again queues the waiting checks without any click.
+  (Proven:
+  `mac/Tests/LeverageEndToEndTests/RuleChecksAgentsEndToEndTests.swift` "a
+  stopped orchestrator opens one workspace item, and starting it again lets
+  the check through", run by `scripts/e2e_rule_checks.sh`;
+  `api/test/engine/role_presence_test.rb` "the 120-second bound of L909 holds
+  when a General seat stops polling" and "a General seat holding a task or a
+  review does not count however recently it polled";
+  `api/test/engine/check_error_item_test.rb` "the log attributes a retry to
+  orchestrator recovery before an offline item opens", for the errored check
+  queued again with `check.queued` and `job.queued`.)
 - [ ] An override on a failed check is recorded with who, when and why, and lets the task proceed: for a refused submit, claim or move to Ready, on the seat's next request.
+  (Proven: `api/test/integration/rule_checks_test.rb` "L910: an override of
+  a failed acceptance-criteria check lets the next Complete contract move the
+  task to Ready" and "trace 17 runs over HTTP: a submit refused, let through
+  once and resent (L910), the re-run limit and a warn rule";
+  `api/test/integration/override_claim_completion_test.rb` "L910: a claim a
+  failed check refused is let through by the owner's override and completes
+  on the seat's next request".)
 - [ ] Editing a rule creates a new version. Earlier checks still show the version they ran against.
+  (Proven: `api/test/integration/rule_version_checks_test.rb` "a check made
+  before the owner saves a rule keeps version 1 on the task page, and the
+  next check runs on version 2"; `api/test/engine/entries/save_rule_test.rb`
+  "it writes rule.changed for version 2 and the earlier check keeps version 1
+  (trace 17, command 16; L911)".)
 - [ ] A reviewer from any provider that has built the task is refused while the provider rule is on, including a provider the work reached by handoff.
+  (Proven: `api/test/engine/rules/provider_rule_test.rb` "a reviewer whose
+  account is of a provider the work reached by handoff is not allowed
+  (L912)"; `api/test/integration/rule_checks_test.rb` "trace 19 runs over
+  HTTP: the provider rule's skips and no review offered (RD-12, L912), L913,
+  offline and back", whose refused reviewer of the provider reached by
+  handoff `api/test/contract/traces_test.rb` asserts.)
 - [ ] A reviewer whose credential hits a limit never continues on a credential of a provider that has built the task.
+  (Proven while the provider rule is on and covers the task, as Candidates
+  states; with the rule off, a review may continue on such a credential:
+  `api/test/engine/rules/provider_rule_test.rb` "a limited reviewer's
+  candidate of a built provider is passed over and one of another provider is
+  taken (L913)"; `api/test/engine/candidates_test.rb` "rule 3 with a gating
+  world: a reviewer's limit with no candidate the world allows below releases
+  the review (L913)"; `api/test/integration/rule_checks_test.rb` "trace 19
+  runs over HTTP: the provider rule's skips and no review offered (RD-12,
+  L912), L913, offline and back".)
 - [ ] A command sent after a lease's due time is refused before the sweep runs. The steps show waiting in Ready from the due time.
+  (Proven: `api/test/engine/golden_traces_test.rb` "trace
+  10-leases-no-rules runs whole and writes exactly its events and steps";
+  `api/test/engine/timers_test.rb` "test 7: a call after the due time is
+  refused lease_expired, and the expiry commits at the due time";
+  `api/test/engine/steps_test.rb` "trace 10's events yield exactly its
+  steps, and the task's steps sum to its lifetime".)
 - [x] A reviewer whose runner is stopped loses the review, and another reviewer claims it.
+  (Proven: `mac/Tests/LeverageEndToEndTests/EndToEndTests.swift` "a stopped
+  reviewer releases its review and a second reviewer passes it", run by
+  `scripts/e2e_core_loop.sh`; `api/test/engine/entries/claim_review_test.rb`
+  "a review whose lease is past its due time is claimed by another reviewer,
+  after the lease ends".)
 - [x] A task with an outward action cannot have it approved before its review passes, and is not Done until the action is reported done or waived.
+  (Proven: `api/test/integration/questions_approvals_test.rb` "a form action
+  survives both contract requests and reaches Done after review and
+  approval"; `api/test/engine/golden_traces_test.rb` "trace
+  22-finishing-edges runs whole and writes exactly its events and steps",
+  for the waived action.)
 - [x] A builder whose lease expires after an approval leaves the task held with a Needs you item, and no other seat can claim it.
+  (Proven: `api/test/integration/questions_approvals_test.rb` "an expired
+  Finishing lease opens Unconfirmed action and a second builder cannot
+  claim" and "a run reported stopped leaves the approved action and its
+  lease until expiry".)
 - [x] Every outward action the orchestrator approved appears under Decided for you.
+  (Proven: `api/test/integration/decided_for_you_test.rb` "both actions the
+  orchestrator approved are listed with the seat that decided, the task page
+  keeps each approval's reason, and the owner's approval is not listed";
+  `api/test/interfaces/decisions_read_test.rb` "the read
+  lists only decisions and orchestrator approvals of its workspace, newest
+  first".)
 - [ ] Cancelling a task with a pending check withdraws the check, and the holder's next call is refused with `task_cancelled`.
+  (Proven: `api/test/engine/cancelled_provisional_holder_test.rb`
+  "cancelling a task under a provisional claim: the claim reads
+  task_cancelled and the seat's next call is refused task_cancelled" and
+  "cancel under the provisional claim: every call is refused task_cancelled
+  and GET /v1/next tells the claim's outcome";
+  `api/test/integration/rule_checks_test.rb` "trace 18 runs over HTTP: the
+  claim gate, the done gate, and each ending's code read by its requester
+  (rule 11, L919)", for a pending review verdict.)
 - [ ] Repeating each agent call with the same key writes no second event.
+  (Proven for a repeat by the same caller while its key is kept, at least 7
+  days as Idempotency states: `api/test/interfaces/idempotency_test.rb` "every
+  served operation that changes something has a case, and the one exception
+  is IN-9's" and each operation's "a repeat of the key answers the first
+  outcome and writes nothing"; `api/test/engine/entries/command_key_retention_test.rb`
+  "commands and sweep runs older than 7 days go; younger ones stay; no event is
+  written".)
 - [ ] No seat can read or change anything outside what the Roles table allows.
+  (Proven: `api/test/interfaces/roles_matrix_test.rb`, whose generated cases
+  refuse every agent operation a role does not list, and another seat's work
+  for each scoped one it lists;
+  `api/test/interfaces/caller_interfaces_test.rb`, whose generated cases
+  "only the …'s token gets past sign-in" send every served operation the
+  other interfaces' tokens and no token, and assert 401 with nothing
+  written.)
 - [x] A database restore from backup passes the replay test.
+  (Proven: `api/test/integration/backup_restore_test.rb` "a dump of trace
+  09's log restores into a new database where the replay and the audit pass
+  and the rows are the same"; `scripts/restore_drill.sh`.)
 - [ ] The speed targets are met, or the measured numbers replace them in this PRD.
 - [ ] Each shipped rule that a model judges passes its eval suite at the pass bar set for each supported model.
 - [x] The check that compares this PRD's fixed lists with the contract's registry passes.

@@ -55,9 +55,13 @@ class AdminPlansTest < ActionDispatch::IntegrationTest
     assert_select "select[disabled] option", "No subscription"
     row = subscribe
     auth = confirmation("none")
-    stub_stripe(:post, "/subscriptions/sub_test_1", subscription_object(cancel_at_period_end: true))
+    cancel = stub_request(:post, "#{StripeStub::API}/subscriptions/sub_test_1")
+      .with { |request| stripe_form(request).values_at("cancel_at_period_end") == ["true"] && !stripe_form(request).key?("items") }
+      .to_return(stripe_json(subscription_object(cancel_at_period_end: true)))
     admin_patch @path, plan: "none", confirmation: auth
     assert_response :redirect
+    assert_requested cancel, times: 1
+    assert_requested :post, %r{/subscriptions/}, times: 1
     assert row.reload.cancel_at_period_end?
     get "/admin/users/#{@target.id}"
     assert_select "select[disabled] option", "Plus, ending"

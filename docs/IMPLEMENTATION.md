@@ -2910,6 +2910,70 @@ skeleton's pull request description, as rule AR-004 asks.
       rules](PRD.md#shipped-rules)): today a Claude login and a working
       Claude API token complete the step, although no agent on either may
       review the other's work.
+<!-- markdownlint-disable-next-line MD029 -->
+47. **What a restore does to the bearer tokens in the dump.** A dump holds
+    every owner session, agent token and helper token as they were, and
+    cannot know which were ended after it: a restore brought back the token
+    of an agent removed since (tracker O20) and a source build's owner
+    session signed out since, and the app then started every agent that
+    had been running (O23). Chosen, as the reversible answer: `bin/restore`
+    ends them all in the restored database. Every owner session is deleted,
+    as Sign out deletes one, so the owner signs in again; every agent's
+    token is cleared, no agent is wanted running and no restart the dump
+    had queued is kept, so an agent that connects on its own is removed
+    and connected again, and an agent the app runs waits for the owner's
+    Start; the helper's token is replaced,
+    and the app issues it a new one at its start. No event is written and
+    the log replays as before ([Restoring](DEPLOY.md#restoring)). The
+    alternative is to keep what the dump holds and have the maintainer end
+    the revoked ones by hand, as DEPLOY.md said before; no narrower rule is
+    safe, because nothing in the dump tells which tokens were revoked later.
+
+<!-- markdownlint-disable-next-line MD029 -->
+49. **How long a Hosted apps deploy may take, and how soon a stopped one
+    ends.** The PRD sets no limit. Chosen in
+    [#224](https://github.com/yuric/leverage/pull/224), the smallest
+    reversible option: no deploy step up to the switch begins 15 minutes
+    after the deploy started, the helper follows a deploy or a removal for
+    17 minutes, and a deploy whose step began 16 minutes ago is failed on
+    its owner's read. When nobody calls, the hourly figures run is the
+    automatic recovery: it fails such a deploy, and starts again a removal
+    or a cleanup whose worker stopped, so these can take up to about an
+    hour and a quarter to end. A grant for a digest whose image is being
+    deleted is refused and retried until the deletion ends, or for at
+    most 16 minutes when its worker stopped. Each app keeps the version
+    a redeploy replaced, with its image and files, until the next
+    redeploy, so a Waive after the Mac refused a receipt can put it back;
+    a Waive that cannot put an earlier version back leaves the app live.
+    The owner can choose other limits, or a schedule of its own for the
+    sweep.
+
+<!-- markdownlint-disable-next-line MD029 -->
+50. **What the Subscription page says in a build with no subscription
+    service.** The PRD fixes no text; [the billing
+    handoff](subscription/billing-handoff.md#what-the-mac-does) says only
+    that such builds "say subscriptions are not available". The page no
+    longer shows the failure line "The plans could not be read" with Try
+    again, which reads as an error. It shows one sentence and no button:
+    "This build of Leverage has no subscriptions." A service that is
+    configured but cannot be reached keeps the failure line and Try again.
+    Two options:
+    - **Keep the sentence** (chosen, smallest to reverse).
+    - **Keep the failure message** for every build, as before this change.
+
+<!-- markdownlint-disable-next-line MD029 -->
+52. **How long a Hosted apps grant is kept, and when a deploy's switch
+    may still land.** The PRD sets neither. Chosen in the hosting lifecycle
+    follow-ups, the smallest reversible options: a grant keeps no expiry
+    from its issue, like the deploy record it may name, so a Waive finds it
+    however late, also one whose push failed; a Waive naming a grant the
+    app does not know is refused `404 grant_not_found`
+    ([hosting-api.md](hosted-apps/hosting-api.md#remove-app)). The Mac
+    helper treats it as any final refusal. A deploy's switch is not sent
+    after minute 15, but a switch sent in time whose answer was lost may
+    commit a little later and is read back, so minute 15 is a submission
+    deadline, not a hard cutoff. The owner can choose an expiry for grants
+    that started nothing, or a hard cutoff with a margin before minute 15.
 
 ## Waiting for the owner
 
