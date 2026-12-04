@@ -258,6 +258,26 @@ module Hosting
       sync_written(app["name"], old)
     end
 
+    # A deploy found, after its switch, to serve a version that runs
+    # another image, with no verified version to put back
+    # (Deployer#stop_serving_wrong_image!): the route is withdrawn and the
+    # app goes back to reserved with no live fields, in one transaction,
+    # only while the app is live on this deploy, so a later deploy's switch
+    # is never undone. The router then answers the name as no app (HA-7:
+    # nothing but an approved digest runs). ConditionFailed otherwise.
+    def withdraw_route!(app, deploy)
+      old = name(app["name"])
+      @kv.write_all([
+                     { update: :names, key: { "name" => app["name"] }, set: { "state" => "reserved" },
+                       condition: { equals: { "app_id" => app["app_id"], "state" => "live" } } },
+                     { update: :records, key: app_key(app["app_id"]), set: {
+                       "state" => "reserved", "live_version" => nil, "live_site_prefix" => nil, "live_digest" => nil,
+                       "live_deploy_id" => nil, "deployed_at" => nil
+                     }, condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } } }
+                   ])
+      sync_written(app["name"], old)
+    end
+
     # Makes the edge match the entry as it is now, as a write of it would.
     # held: the edge may hold the name whatever the entry says (the hourly
     # mend found it there), so a name not to be published is withdrawn,

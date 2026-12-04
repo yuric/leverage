@@ -572,7 +572,45 @@ module Hosting
 
     def check_version_image!
       ran = @deps.functions.image_digest(function_name, @deploy["version"])
-      raise DeployFailure.new("function_failed", IMAGE_MISMATCH) unless ran == digest
+      return if ran == digest
+      stop_serving_wrong_image! if @deploy["switched"]
+      raise DeployFailure.new("function_failed", IMAGE_MISMATCH)
+    end
+
+    # A deploy that switched onto a version running another image must not
+    # leave it serving (HA-7). While the app is still live on this deploy,
+    # the version it replaced goes back, as a Waive puts it back
+    # (Store#restore!), once its own image is read and is its approved
+    # digest; with none, or one retired or wrong, the route is withdrawn
+    # (Store#withdraw_route!). An app a later deploy switched is that
+    # deploy's, and nothing is changed.
+    def stop_serving_wrong_image!
+      app = @store.app(app_id)
+      return unless app["state"] == "live" && app["live_deploy_id"] == @deploy["deploy_id"]
+      outcome = "withdrawn"
+      begin
+        if previous_verified?
+          @store.restore!(app, @deploy)
+          outcome = "restored"
+        else
+          @store.withdraw_route!(app, @deploy)
+        end
+      rescue ConditionFailed
+        # A retired previous version, or the app changed meanwhile.
+        begin
+          @store.withdraw_route!(@store.app(app_id), @deploy)
+        rescue ConditionFailed
+          outcome = "changed"
+        end
+      end
+      @deps.log.call({ "event" => "deploy_wrong_image", "deploy_id" => @deploy["deploy_id"], "app_id" => app_id,
+                       "outcome" => outcome })
+    end
+
+    def previous_verified?
+      previous = @deploy["previous_version"]
+      return false if previous.nil? || @deploy["previous_retired"] || @deploy["previous_digest"].nil?
+      @deps.functions.image_digest(function_name, previous) == @deploy["previous_digest"]
     end
 
     PUBLISH_CONFLICT = "another deploy changed the function before its version was published".freeze

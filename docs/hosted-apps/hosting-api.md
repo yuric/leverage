@@ -412,10 +412,18 @@ reports to the server at least every 30 seconds.
   before signing, also for a deploy tried again after its switch: a
   digest other than the deploy's fails it `function_failed`, "the
   published version runs another image", and no receipt is signed. At
-  the function step nothing has switched yet; at `receipt` the app stays
-  live on that version without a receipt, as for any receipt that could
-  not be stored, and a Waive puts the earlier version back. So a receipt
-  never names an image the app does not run. The binding
+  the function step nothing has switched yet. At `receipt` the deploy has
+  switched, so before it fails, while the app is still live on it, the
+  version it replaced is put back as a Waive puts it back, once that
+  version's own image is read and is its approved digest: the app stays
+  `live` on it, and the Live app card shows the earlier deploy. With no
+  such version (a first deploy, one already deleted, or one that runs
+  another image too) the route is withdrawn instead: the app goes back to
+  `reserved` with no live image, its address answers 404 "No app here",
+  and the owner's next deploy, or Remove app, goes on from there. An app
+  a later deploy switched meanwhile is left as it is. So no receipt names
+  an image the app does not run, and no version that runs another image
+  goes on serving (HA-7). The binding
   is tested against stubbed and in-memory Lambda, not on AWS.
 
 - `receipt` is null until `state` is `succeeded`, and then

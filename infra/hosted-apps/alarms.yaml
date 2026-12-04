@@ -315,6 +315,17 @@ Resources:
       FilterPattern: '{ $.event = "site_unpack_failed" }'
       MetricTransformations:
         - {MetricNamespace: Leverage/Hosting, MetricName: SiteUnpackFailures, MetricValue: '1', Unit: Count}
+  # A deploy that had switched was found to serve a version running
+  # another image: the earlier version was put back or the route
+  # withdrawn, and the deploy failed function_failed.
+  DeployWrongImageMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-deploy
+      FilterName: leverage-hosting-deploy-wrong-image
+      FilterPattern: '{ $.event = "deploy_wrong_image" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: DeployWrongImage, MetricValue: '1', Unit: Count}
   # A database over the size cap that could not be closed, by the hourly
   # figures or by the guard; both count into one metric.
   FiguresCloseFailuresMetric:
@@ -451,6 +462,21 @@ Resources:
       AlarmDescription: A static deploy failed because the site unpacker was throttled or never answered; site_unpack_failed names the deploy and the reason.
       Namespace: Leverage/Hosting
       MetricName: SiteUnpackFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  DeployWrongImage:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: DeployWrongImageMetric
+    Properties:
+      AlarmName: leverage-hosting-deploy-wrong-image
+      AlarmDescription: A switched deploy was found serving a version that runs another image; deploy_wrong_image names the deploy and whether the earlier version was put back or the route withdrawn.
+      Namespace: Leverage/Hosting
+      MetricName: DeployWrongImage
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1

@@ -686,6 +686,10 @@ class FailureAlarmsTest(unittest.TestCase):
         # unpacker was throttled or never answered (deployer.rb,
         # unpack_failed); neither shows in the unpacker's own Errors.
         "site_unpack_failed": "/aws/lambda/leverage-hosting-deploy",
+        # A deploy found after its switch to serve a version that runs
+        # another image: the earlier version is put back or the route
+        # withdrawn (deployer.rb, stop_serving_wrong_image!).
+        "deploy_wrong_image": "/aws/lambda/leverage-hosting-deploy",
     }
 
     # Every other event the hosting service logs, and why no alarm counts
