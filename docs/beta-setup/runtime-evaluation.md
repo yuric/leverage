@@ -852,17 +852,27 @@ before-upgrade backup and upgraded the same volume to 43 migrations.
 All four services ran and the workspace retained 18 events. After the
 app quit, the source command fenced and exported that volume.
 The candidate's restore verified the archive and event high-water mark.
-Handoff refused a different SHA-256 digest and accepted the staged one.
+In the receipt-based rehearsal, PostgreSQL refused connections from the
+database owner until the source named the exact verified destination.
+Wrong cluster, database and build receipts were refused for the same
+source export. Repeating staging after losing the receipt returned the
+same stage ID. Repeating enablement after handoff reopened the same
+database without restoring it again.
 
 This run used disposable Compose projects for the target and recovery
 databases. The target recorded a second comment through the transitions
 engine. Reverse restore recovered the comment and 19 events on a third
 volume, with replay and audit passing. While all four recovery services
 were active, the signed beta.6 and beta.7 apps each reopened the original
-support folder and refused to start the retired project. A separate run
-killed the source command immediately after PostgreSQL stopped and before
-its container was removed. Retrying completed the fence. Cancellation
-restored the environment and the original database reopened with 19 events.
+support folder and refused to start the retired project. A separate interruption test used the 19-event recovery
+volume as its source. It killed the source command immediately after
+PostgreSQL stopped and before its container was removed. Retrying
+completed the fence. Cancellation restored the environment and that
+volume reopened with 19 events. The original 18-event volume stayed
+retired. An earlier Rails test used a mismatched, cached image and was
+repeated on the checkout-built image. The final project inventory in
+the earlier rehearsal was checked separately after correcting its
+project filter.
 
 Import through the signed managed guest launcher, a shared Docker engine
 restart, post-write recovery through the app and the clean-hardware gates

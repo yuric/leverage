@@ -1373,11 +1373,21 @@ used the released image's stock restore. Beta.6 predates the staging flag.
 
 ## Preparing an installed beta workspace for a candidate runtime
 
-Use the source command on the owner's Mac for an explicit, same-schema
-candidate cutover. Quit Leverage and leave the beta's original Docker
-engine running. The project and its database must still exist. The
-standard installation uses the support folder and project shown below.
-Use the original values for an isolated installation.
+This operator procedure requires the source checkout and Python on the
+Mac. Keep the installed beta's original Docker engine and volume available
+through cancellation or handoff. Quit the installed app. Start only
+PostgreSQL on the destination, with a new volume and separate backup
+folder. Set the candidate restore service's explicit, unused database
+name as in the staging procedure above. Obtain its profile and save the
+output as `target.json` on the Mac.
+
+```bash
+bin/restore --target-profile
+```
+
+The profile names the cluster, database, build and required migration
+fingerprint. Use the original support folder and Compose project. The
+standard installation uses the values below.
 
 ```bash
 support="$HOME/Library/Application Support/leverage"
@@ -1385,53 +1395,63 @@ project=leverage-app
 cutover() {
   python3 -I scripts/beta_runtime_cutover.py "$@" --support "$support" --project "$project"
 }
-cutover prepare
+cutover prepare --target-profile target.json
 ```
 
-The command takes the installed app's lock, checks the local engine,
-Compose container ownership and database volume, stops and removes the
-writers, runs replay and audit, then streams a PostgreSQL custom-format
-dump. It compares each workspace's event count and last sequence before
-and after export. It holds the original server environment in the private
-`runtime-cutover` folder under Application Support and leaves a directory
-at `server/.env`. The beta's retained volume and missing password fence
-its ordinary startup. It also removes the database container so Docker
-cannot restart it. The original volume and backups stay on the Mac.
+Prepare takes the app's lock and checks the local engine, project,
+mounted volume, connected containers, installed images and source schema
+before stopping writers. For a beta.6 workspace and a 43-migration
+candidate, open beta.7 normally to verify its pre-upgrade backup and
+migrate the original volume first. After stopping the writers, the
+command runs replay and audit and makes a PostgreSQL custom dump. It
+checks each workspace's event count and last sequence. It parks the
+original environment in the private `runtime-cutover` folder and leaves
+a directory at `server/.env`. Older beta apps report missing database
+passwords. Leave the fence in place. The source command removes the
+database container and retains the volume and all existing backups.
 
-If interrupted, run `prepare` again. A source that could still reopen
-requires a fresh dump. If Docker is unavailable, restart the original
-engine and retry. With only a dated backup, use a separate read-only
-staging copy and defer handoff. Inspect `runtime-cutover/state.json` for
-the phase, source identity, archive SHA-256 and per-workspace watermarks.
-Before handoff, `cutover cancel` restores the original environment.
-Reopen the installed beta to resume services on its original volume.
+After an interruption, repeat `prepare` with the same profile before
+opening the beta. A source that could have reopened requires a fresh
+export. If Docker is unavailable, restart the original engine and retry.
+A dated backup permits read-only inspection. Keep the operator journal,
+`source.dump` and the parked `original.env` in place. Before handoff,
+`cutover cancel` restores the environment. The old beta can then reopen
+its original volume. A cancelled generation cannot enable its target.
 
-On a destination with only PostgreSQL running, mount **only** copies of
-`source.dump` and the fenced `state.json` read-only. Keep
-`original.env` private on the Mac. Use the destination's own configuration,
-new data volume and independent backup folder. Supply its explicit unused
-database name as in the staging procedure above.
+Copy **only** `source.dump` and the fenced `state.json` to a read-only
+mount for the destination. Keep `original.env` on the Mac. Give the
+restore service a separate writable folder to return its receipt.
 
 ```bash
-bin/restore /migration/source.dump --stage-runtime --source-checkpoint /migration/state.json
+bin/restore /migration/source.dump --stage-runtime \
+  --source-checkpoint /migration/state.json --stage-receipt /out/receipt.json
 ```
 
-The candidate verifies the archive digest, exact migration set, replay,
-audit and all source watermarks before it publishes the database.
-Record the SHA-256 of that staged archive. Keep all target writers stopped
-until the Mac completes the handoff for the same digest.
+After replay, audit, digest and watermark checks, the candidate stores a
+unique stage ID on the database and closes it to every PostgreSQL
+connection before publishing its name. The returned receipt binds the
+archive and export generation to this database, cluster and build.
+If receipt delivery fails, rerun the same stage to recover the held
+database's receipt. Return the receipt to the Mac and run the handoff.
 
 ```bash
-cutover handoff --staged-sha256 "$staged_sha256"
+cutover handoff --stage-receipt receipt.json
 ```
 
-Handoff rechecks the source fence, archive and original volume. It records
-that the target may accept writes before returning success. `cancel` then
-refuses to reopen the source, including after an interrupted target launch.
-If the candidate needs recovery after handoff, retain both volumes, freeze
-all target writers, export the latest target data and follow the reverse
-restore procedure above. A public launcher that imports this database,
-checks server identity and enables the target writers is still pending.
+This rechecks the original source fence, stores the verified destination
+and disables cancellation. Copy the **updated** `state.json` to the
+destination. The only step that opens the staged database is:
+
+```bash
+bin/restore --enable-handoff /migration/state.json
+```
+
+A lost handoff or enablement response can be retried with the same
+receipt or checkpoint. Once enabled, start the destination services.
+After handoff, recover using a fresh export of the target with its
+writers stopped and a verified reverse restore on a separate compatible
+volume. Preserve all original volumes. The public app does not yet
+perform this handoff or reverse restore.
 
 ## Running the server without the app
 

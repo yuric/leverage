@@ -1,5 +1,5 @@
 require "digest"
-require "json"
+require_relative "runtime_handoff"
 require "open3"
 require "pg"
 
@@ -261,18 +261,24 @@ module Leverage
     # step fails; returns the target restored. workspace_id limits the
     # replay test to one workspace (tests); the maintainer's restore checks
     # them all.
-    def restore(file, replace: false, stage_runtime: false, source_checkpoint: nil, target: nil, workspace_id: nil, spawner: SPAWN)
+    def restore(file, replace: false, stage_runtime: false, source_checkpoint: nil, stage_receipt: nil, target: nil, workspace_id: nil, spawner: SPAWN)
       target ||= Target.current
       raise Failed, "There is no dump at #{file}." unless File.file?(file) && File.readable?(file)
 
-      if source_checkpoint
-        raise Refused, "A source checkpoint requires --stage-runtime." unless stage_runtime
+      if source_checkpoint || stage_receipt
+        raise Refused, "Runtime handoff needs a checkpoint, receipt path and --stage-runtime." unless source_checkpoint && stage_receipt && stage_runtime
 
-        watermarks = frozen_watermarks(file, source_checkpoint)
+        handoff = RuntimeHandoff.new(source_checkpoint, target, phase: "fenced")
+        handoff.verify_archive!(file)
       end
       if stage_runtime
         raise Refused, "--stage-runtime cannot replace a database." if replace
-        raise Refused, "The destination database #{target.database} already exists." if database_exists?(target)
+        if database_exists?(target)
+          raise Refused, "The destination database #{target.database} already exists." unless handoff
+
+          handoff.write_receipt!(stage_receipt)
+          return target
+        end
       elsif holds_events?(target) && !replace
         raise Refused, "The database #{target.database} holds events. Nothing was changed. " \
                        "To replace it with the dump, run bin/restore again with --replace."
@@ -280,31 +286,17 @@ module Leverage
 
       tool!(target, spawner, "pg_restore", "--list", file)
       staging = staging_target(target)
-      restore_into(staging, file, workspace_id, spawner, stage_runtime: stage_runtime, watermarks: watermarks)
+      restore_into(staging, file, workspace_id, spawner, stage_runtime: stage_runtime, watermarks: handoff&.watermarks)
       if stage_runtime
         # Publish only by renaming. A destination created during replay wins
         # the race and the verified staging database remains recoverable.
+        handoff&.hold!(staging)
         rename_database(target, from: staging.database, stage_runtime: true)
+        handoff&.write_receipt!(stage_receipt)
       else
         replace_with(target, staging, spawner)
       end
       target
-    end
-
-    # The source command records this checkpoint under the installed beta's
-    # app lock. Reading it here verifies a copy; it cannot grant write ownership.
-    def frozen_watermarks(archive, checkpoint)
-      record = JSON.parse(File.read(checkpoint))
-      unless record.is_a?(Hash) && record["version"] == 1 && %w[fenced handed-off].include?(record["phase"])
-        raise Refused, "The source fence has no completed checkpoint."
-      end
-      raise Refused, "The source archive digest differs from its checkpoint." unless Digest::SHA256.file(archive).hexdigest == record["sha256"]
-      marks = record["workspaces"]
-      raise Refused, "Missing source workspace watermarks." unless marks.is_a?(Array) && marks.any?
-
-      marks
-    rescue SystemCallError, JSON::ParserError
-      raise Refused, "The source checkpoint or archive could not be read."
     end
 
     # PostgreSQL truncates identifiers to 63 bytes. A suffixed long name

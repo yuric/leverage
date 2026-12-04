@@ -254,8 +254,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   task written through the target API. Rollback reopened the original
   volume before target writes. The [installed beta source
   command](DEPLOY.md#preparing-an-installed-beta-workspace-for-a-candidate-runtime)
-  prepares a fenced archive, can cancel before handoff and binds handoff
-  to the archive staged by the candidate. A [signed beta.6 to beta.7
+  prepares a fenced archive and allows cancellation before handoff. The
+  candidate blocks database connections until its build and cluster
+  receive the source acknowledgement for that staged database. A [signed beta.6 to beta.7
   upgrade](beta-setup/runtime-evaluation.md#installed-beta-source-handoff-december-4-2026)
   retained 18 events before handoff and recovered a new comment on a
   separate Compose volume. Public target enablement and post-write recovery
