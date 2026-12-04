@@ -279,6 +279,8 @@ research, and the following code and checks.
   as `prompt_frame_sha256`, and a run made with another frame is stale and
   counts as not meeting the bar until rerun (`EvalFrameTests`,
   `scripts/check_evals.py`, `scripts/eval_rule.sh`);
+- `scripts/runtime-prototype/builder/`: a signed, offline static-site builder
+  rehearsal with a separate local approval and registry check;
 - `compose.yaml` (the API, the sweep, the daily backup and PostgreSQL in
   Docker containers on the owner's Mac, the one environment in
   [docs/DEPLOY.md](docs/DEPLOY.md)), `compose.test.yaml` (lets Docker pick
