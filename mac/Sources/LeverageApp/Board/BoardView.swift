@@ -250,9 +250,8 @@ struct BoardContent: View {
             BoardLanes(lanes: lanes,
                        open: open, selected: navigator.selectedBoardTaskID)
                 // ScrollViewReader clamps the last card against the outer frame.
-                // Leave room for the vertical scroller in the actual clip view.
-                .padding(.trailing, NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
-                .padding(.bottom, 8)
+                // Leave space for both scrollers so the full card fits in the clip.
+                .padding([.trailing, .bottom], NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
         }
     }
 

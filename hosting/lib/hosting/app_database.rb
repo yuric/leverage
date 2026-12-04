@@ -88,6 +88,13 @@ module Hosting
       end
     end
 
+    # Whether any of the app's login or database is there: a making of
+    # them that stopped part way is one to adopt (Deployer#own_resource!).
+    def present?(app_id)
+      login = self.class.login(app_id)
+      exists?("pg_roles", "rolname", login) || exists?("pg_database", "datname", login)
+    end
+
     def drop!(app_id)
       login = self.class.login(app_id)
       administer!(login) if exists?("pg_roles", "rolname", login)

@@ -693,6 +693,9 @@ class FailureAlarmsTest(unittest.TestCase):
         # A failed hourly mend of the web app places' count (jobs.rb,
         # reconcile_web_places).
         "web_places_reconcile_failed": "/aws/lambda/leverage-hosting-figures",
+        # The hourly recount found the count apart from its marks and
+        # repaired it (store.rb, recount_web_places).
+        "web_places_count_mismatch": "/aws/lambda/leverage-hosting-figures",
         # A deploy found after its switch to serve a version that runs
         # another image: the earlier version is put back or the route
         # withdrawn (deployer.rb, stop_serving_wrong_image!).
@@ -707,6 +710,8 @@ class FailureAlarmsTest(unittest.TestCase):
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
         "web_places_reconciled": "not a failure: the hourly mend's changes to the web app places' count",
+        "web_place_mend_skipped": "the figures invocation then logs web_places_reconcile_failed, which is alarmed, "
+                                  "and fails (jobs.rb, reconcile_web_places)",
         "edge_publish_failed": "the hourly reconcile, whose failure is alarmed, publishes the entry's target; until "
                                "then a new site is served through the router, and a redeployed one may still be "
                                "served from the previous version's prefix (README, Alarms)",
@@ -747,6 +752,8 @@ class FailureAlarmsTest(unittest.TestCase):
         "deploy_image_check_failed": "the check is made again by the receipt step, by every later delivery and, "
                                      "while the version was never read, by the hourly sweep; a version found "
                                      "running another image logs deploy_wrong_image, which is alarmed",
+        "waived_database_dropped": "not a failure: a Waive removed the database and login its own grant made, "
+                                   "which nothing kept uses (HA-11, remover.rb, drop_waived_database!)",
         "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
                                   "may put back (HA-11, remover.rb, restore_previous!)",
     }
@@ -2040,6 +2047,16 @@ class WebAppPlacesCapTest(unittest.TestCase):
         for name in ["LAMBDA_CONCURRENCY_QUOTA", "ROUTER_CONCURRENCY", "CONTROL_CONCURRENCY"]:
             self.assertIn(f'"{name}"', config)
 
+    # Review of #268, finding 3: the functions that admit web apps and
+    # recount their places know the release they run as, the package's
+    # key, new for each release, so an upgrade closes admission until a
+    # recount under it (store.rb, initialize_web_places).
+    def test_the_control_and_figures_functions_know_their_release(self):
+        for function in ("Control", "Figures"):
+            with self.subTest(function=function):
+                self.assertEqual("!Ref ArtifactKey", self.environment(function).get("SERVICE_BUILD"))
+        self.assertIn('ENV["SERVICE_BUILD"]', (self.LIB.parent.parent / "handlers.rb").read_text())
+
     def test_the_code_counts_places_as_the_alarms_do(self):
         deployer = (self.LIB / "deployer.rb").read_text()
         reserved = int(re.search(r"^\s+RESERVED_CONCURRENCY = (\d+)$", deployer, re.MULTILINE).group(1))
@@ -2062,6 +2079,8 @@ class DynamoPermissionsTest(unittest.TestCase):
         "scan": {"dynamodb:Scan"}, "put": {"dynamodb:PutItem"}, "update": {"dynamodb:UpdateItem"},
         "update_checked": {"dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"},
         "delete": {"dynamodb:DeleteItem"},
+        # TransactGetItems is authorized as GetItem on each item it reads.
+        "get_all": {"dynamodb:GetItem"},
     }
     WRITE_ALL = {"put:": "dynamodb:PutItem", "update:": "dynamodb:UpdateItem", "check:": "dynamodb:ConditionCheckItem"}
     # The Remover methods the control API calls (control_api.rb, remove),

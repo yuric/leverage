@@ -497,10 +497,20 @@ struct AddCredentialModelTests {
         let original = installRequestID
         let submissions = Locked(0)
         let replacementReads = Locked(0)
+        // A follow gives up on this clock, which moves only when the original
+        // install is read: each read of it ends the follow that made it, and
+        // no follow of the replacement ends. On
+        // the wall clock a parallel run that keeps the main actor busy for
+        // `giveUpAfter` ended the replacement's follow before its answer.
+        let origin = ContinuousClock.now
+        let elapsed = Locked(Duration.zero)
         api.script { answers in
             let addStatus = answers.helperRequest
             answers.helperRequest = { id, wait, after in
-                if id == original { return status.value }
+                if id == original {
+                    elapsed.update { $0 += giveUpAfter }
+                    return status.value
+                }
                 if id == replacement {
                     let first = replacementReads.update { $0 += 1; return $0 == 1 }
                     return first ? Fixtures.request(id, kind: .installTool, state: .queued)
@@ -516,7 +526,7 @@ struct AddCredentialModelTests {
         let model = AddCredentialModel(
             api: api, credentialID: credentialID, onAdded: {}, timing: .init(
                 waitSeconds: 1, idleDelay: .milliseconds(2), retryDelay: .milliseconds(1),
-                giveUpAfter: giveUpAfter), helper: FakeAppRuntime().helper)
+                giveUpAfter: giveUpAfter, now: { origin + elapsed.value }), helper: FakeAppRuntime().helper)
         await start(model)
         await model.signIn()
         await model.install()
