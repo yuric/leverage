@@ -37,33 +37,53 @@ struct LiveTests {
         #endif
     }
 
-    @Test("private rehearsal inputs do not select a different runtime in ordinary builds")
+    #if canImport(LeverageAppServices)
+    @Test("the compiled runtime decides whether private inputs can open a second support folder")
     @MainActor func privateGuestComposition() async throws {
-        guard Live.servicesAreBuilt else { return }
         let folder = try TemporaryFolder(prefix: "leverage-private-guest")
         defer { folder.remove() }
         let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         let environment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory",
-                           "LEVERAGE_PRIVATE_REHEARSAL_INPUTS": folder.url.path]
-        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+                           "LEVERAGE_PRIVATE_REHEARSAL_INPUTS": folder.url.path, "LEVERAGE_PRIVATE_AX_REQUIRED": "1"]
         #if LEVERAGE_GUEST_REHEARSAL
+        let ordinaryLock = folder.path("app.lock")
+        let original = Data("existing ordinary workspace lock".utf8)
+        try original.write(to: ordinaryLock)
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
+        #expect(try Data(contentsOf: ordinaryLock) == original)
+        #expect(FileManager.default.fileExists(atPath: folder.path("private-workspace-rehearsal/app.lock").path))
         let gate = try #require(runtime.releaseGate)
         #expect(await gate.check(offlineDeadline: { nil }) == .allowed)
         let record = try Data(contentsOf: folder.url.appendingPathComponent("private-workspace-rehearsal/fixture-release-status/status.json"))
         let decoded = try #require(JSONSerialization.jsonObject(with: record) as? [String: Any])
         #expect(decoded["build_id"] as? String == RehearsalServer.syntheticBuild)
         #expect(runtime.server is RehearsalServer)
+        #expect(await runtime.server.state() == .notStarted)
         #expect(!FileManager.default.fileExists(atPath: folder.url.appendingPathComponent("server/release-status/status.json").path))
         #expect(throws: LiveError.self) { try Live.make(settings: settings, environment: [:], home: folder.url) }
-        #elseif canImport(LeverageAppServices)
+        #else
+        let ordinaryEnvironment = [EnvironmentKeys.supportDir: folder.url.path, EnvironmentKeys.sessionStore: "memory"]
+        var ordinary: (any AppRuntime)? = try Live.make(settings: settings, environment: ordinaryEnvironment, home: folder.url)
+        withExtendedLifetime(ordinary) {
+            #expect(throws: LiveError.heldByAnotherCopy(processID: getpid())) {
+                _ = try Live.make(settings: settings, environment: environment, home: folder.url)
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: folder.path("private-workspace-rehearsal").path))
+        ordinary = nil
+        let runtime = try Live.make(settings: settings, environment: environment, home: folder.url)
         #expect(String(reflecting: type(of: runtime.server)) == "LeverageAppServices.ServerSupervisor")
-        #if !LEVERAGE_PUBLIC_RELEASE
+        #if LEVERAGE_PUBLIC_RELEASE
+        #expect(runtime.releaseGate != nil)
+        #expect(runtime.hostedAccount != nil)
+        #else
         #expect(runtime.releaseGate == nil)
         #expect(runtime.hostedAccount == nil)
         #endif
-        #endif
         #expect(await runtime.server.state() == .notStarted)
+        #endif
     }
+    #endif
 
     /// A subscription file as a public build leaves it: a failed payment and
     /// an owner's note, which stay on this Mac (FR-023).
