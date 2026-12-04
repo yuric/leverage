@@ -220,6 +220,7 @@ module Hosting
         return existing.merge("new" => false) if existing
         raise Error.new(403, "app_limit_reached") if outcome == :limit
         refuse_web_app! if outcome == :web_places_full
+        uncounted! if outcome == :uncounted
       end
       raise Error.new(500, "internal", "no free name")
     end
@@ -241,8 +242,17 @@ module Hosting
     # (Store#take_web_place). Returns the app as it now is.
     def hold_web_place!(app)
       return app if app["web_place"] == true || %w[removing removed].include?(app["state"])
-      refuse_web_app! if busy_tried { @store.take_web_place(app, web_app_places) } == :full
+      outcome = busy_tried { @store.take_web_place(app, web_app_places) }
+      refuse_web_app! if outcome == :full
+      uncounted! if outcome == :uncounted
       @store.app(app["app_id"])
+    end
+
+    # Admission fails closed until the count item exists: the hourly
+    # figures make it from the app records (Store#reconcile_web_places),
+    # and the service's provisioning runs them once (infra README).
+    def uncounted!
+      raise Error.new(503, "unavailable", "the web app places are not counted yet", headers: { "retry-after" => UNAVAILABLE_RETRY })
     end
 
     # Every new web app's write raises the one count item, so two at once

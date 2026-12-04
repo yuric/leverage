@@ -175,7 +175,8 @@ module Hosting
     # (Store#reconcile_web_places).
     def reconcile_web_places
       changes = @store.reconcile_web_places(@deps.now)
-      @deps.log.call({ "event" => "web_places_reconciled" }.merge(changes)) if changes.values.any?(&:positive?)
+      moved = changes["created"] || changes.values_at("taken", "released").any?(&:positive?)
+      @deps.log.call({ "event" => "web_places_reconciled" }.merge(changes)) if moved
     rescue StandardError => e
       @deps.log.call({ "event" => "web_places_reconcile_failed", "error" => e.class.name })
     end

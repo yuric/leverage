@@ -296,7 +296,11 @@ apps limit (HA-18); `403 web_app_places_full` when the task has no app
 yet, the manifest's stack is `web_app` and every web app place is taken,
 with no app made and no place taken (a redeploy of an app already there
 takes no new place); `503 unavailable` with `Retry-After: 1` when other
-new web apps' writes kept meeting this one's on the places' count; `409
+new web apps' writes kept meeting this one's on the places' count, and
+`503 unavailable` with `Retry-After: 60` when a web app's place would
+be taken before the places' count exists (the hourly figures make it,
+[Web app places](../../infra/hosted-apps/README.md#web-app-places));
+`409
 binding_mismatch`; `409 stack_changed`; `409
 app_removed` when the task's app was taken down, whose name is never
 reused, so the task cannot deploy again, also when its removal began

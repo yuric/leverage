@@ -179,6 +179,79 @@ class WebAppPlacesTest < Minitest::Test
     assert_equal [1, true], [promised, @w.store.app(app_id)["web_place"]]
   end
 
+  # Review of #268, finding 2: the first grant completes after the hourly
+  # mend read the apps and before its release is written. The release's
+  # condition names the grant's absence, so it is refused and the place
+  # stays with the granted app.
+  def test_a_grant_completing_between_the_scan_and_the_release_keeps_its_place
+    registry = @w.registry
+    registry.define_singleton_method(:ensure_repository) { |_app_id| raise "made-up registry failure" }
+    assert_equal 500, @w.grant.first
+    registry.singleton_class.remove_method(:ensure_repository)
+    @w.time += Hosting::Store::ABANDONED_AFTER + 1
+    kv = @w.kv
+    world = @w
+    original_scan = kv.method(:scan)
+    granted = nil
+    kv.define_singleton_method(:scan) do |table|
+      snapshot = original_scan.call(table)
+      granted ||= world.grant.first if table == :records
+      snapshot
+    end
+    @w.store.reconcile_web_places(@w.time)
+    assert_equal 201, granted
+    assert_equal [1, true], [promised, @w.store.app(app_id)["web_place"]]
+    refute_nil @w.store.app(app_id)["latest_grant_id"]
+  end
+
+  # Review of #268, finding 7: two retries of a released app's grant read
+  # it at once, and the first takes the last place. The second's write is
+  # refused, but its app now holds the place, so it goes on.
+  def test_two_retries_racing_for_the_last_place_both_go_on
+    registry = @w.registry
+    registry.define_singleton_method(:ensure_repository) { |_app_id| raise "made-up registry failure" }
+    @w.grant
+    registry.singleton_class.remove_method(:ensure_repository)
+    @w.time += Hosting::Store::ABANDONED_AFTER + 1
+    @w.store.reconcile_web_places(@w.time)
+    stale = @w.store.app(app_id)
+    assert_equal [false, 0], [stale["web_place"], promised]
+    assert_equal :taken, @w.store.take_web_place(stale, 1)
+    assert_equal :taken, @w.store.take_web_place(stale, 1), "the second retry finds its app holding the place"
+    assert_equal 1, promised
+  end
+
+  # Review of #268, finding 3: until the count exists, admission fails
+  # closed with 503 unavailable; the hourly figures make it from the app
+  # records, and the grant then goes through.
+  def test_the_first_grant_before_the_count_exists_is_answered_unavailable
+    @w.kv.delete(:records, Hosting::Store::WEB_APP_PLACES)
+    status, body = @w.grant
+    assert_equal [503, "unavailable"], [status, body["error"]["code"]]
+    assert_nil @w.store.app_for_task(World::ACCOUNT, World::WORKSPACE, World::TASK)
+    assert_nil @w.kv.get(:records, Hosting::Store::WEB_APP_PLACES)
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal 0, promised
+    refute_nil @w.kv.get(:records, Hosting::Store::WEB_APP_PLACES)
+    assert_equal 201, @w.grant.first
+    assert_equal 1, promised
+  end
+
+  # A removal that finishes while the count is absent keeps its mark, so
+  # the count made from the marks includes it, and the same mend gives
+  # it back.
+  def test_a_removal_while_the_count_is_absent_is_given_back_once_it_exists
+    @w.deploy!
+    @w.kv.delete(:records, Hosting::Store::WEB_APP_PLACES)
+    remove!
+    @w.run_teardown_worker
+    assert_equal ["removed", true], @w.store.app(app_id).values_at("state", "web_place")
+    assert_equal 0, @w.store.account(World::ACCOUNT)["places"]
+    Hosting::Jobs.new(@w.deps).figures
+    assert_equal [0, false], [promised, @w.store.app(app_id)["web_place"]]
+    assert_equal 201, @w.grant(task: OTHER_TASK).first
+  end
+
   # Review finding 3: a web app made by a build that kept no count (an
   # upgrade, or a rollback) holds a place all the same, and the hourly
   # figures count it.

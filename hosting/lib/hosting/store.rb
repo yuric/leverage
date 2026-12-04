@@ -125,7 +125,9 @@ module Hosting
     # places is never read apart from the write that changes it. Returns
     # :created, or why it was refused: :task_bound (another call made the
     # task's app), :limit (no place left, or the account may not take
-    # one), :web_places_full (no web app place left) or :name_taken.
+    # one), :web_places_full (no web app place left), :uncounted (the
+    # count item does not exist yet, reconcile_web_places makes it) or
+    # :name_taken.
     def create_app(app, name_entry, limit:, web_places: 0)
       return :limit unless limit.positive?
 
@@ -142,13 +144,13 @@ module Hosting
         { put: :records, item: app.merge(app_key(app["app_id"]), "gsi1pk" => "ACCOUNT##{account_id}",
                                                                  "gsi1sk" => "APP##{app["app_id"]}") }
       ]
-      writes << { update: :records, key: WEB_APP_PLACES, add: { "places" => 1 }, condition: { below: { "places" => web_places } } } if web
+      writes << counter_write(1, below: web_places) if web
       @kv.write_all(writes)
       :created
     rescue ConditionFailed => e
       return :task_bound if e.failed.include?(2)
       return :limit if e.failed.include?(0)
-      return :web_places_full if e.failed.include?(4)
+      return (web_places_counted? ? :web_places_full : :uncounted) if e.failed.include?(4)
       return :name_taken if e.failed.include?(1)
       raise
     end
@@ -159,14 +161,30 @@ module Hosting
       @kv.get(:records, WEB_APP_PLACES).to_h.fetch("places", 0)
     end
 
+    def web_places_counted?
+      !@kv.get(:records, WEB_APP_PLACES).nil?
+    end
+
+    # A move of the count, only while its item exists: an ADD on an absent
+    # item would make one that counts only this move. Until the item is
+    # made (reconcile_web_places) every move is refused, and admission
+    # fails closed.
+    def counter_write(change, below: nil)
+      condition = { exists: true }
+      condition[:below] = { "places" => below } if below
+      { update: :records, key: WEB_APP_PLACES, add: { "places" => change }, condition: condition }
+    end
+
     # The end of an app's removal (Remover#run): the app becomes removed,
     # its account's place comes back and, while it holds one, its web app
     # place too, in one transaction, only while the app is still removing
     # with the mark it was read with. A lost answer leaves all of it or
     # none, so a retry that finds the app removed has nothing to give back,
-    # and one that finds it removing gives back what is still held.
-    def finish_removal(app, removed_at:)
-      web = app["web_place"] == true
+    # and one that finds it removing gives back what is still held. While
+    # the count item does not exist the app keeps its mark, so the count
+    # made from the marks includes it and the hourly mend gives it back.
+    def finish_removal(app, removed_at:, counted: true)
+      web = counted && app["web_place"] == true
       set = { "state" => "removed", "shared" => false, "removed_at" => removed_at }
       set["web_place"] = false if web
       writes = [
@@ -174,8 +192,11 @@ module Hosting
           condition: { equals: { "state" => "removing", "web_place" => app["web_place"] } } },
         { update: :records, key: account_key(app["account_id"]), add: { "places" => -1 } }
       ]
-      writes << { update: :records, key: WEB_APP_PLACES, add: { "places" => -1 } } if web
+      writes << counter_write(-1) if web
       @kv.write_all(writes)
+    rescue ConditionFailed => e
+      raise unless web && e.failed == [2] && !web_places_counted?
+      finish_removal(app, removed_at: removed_at, counted: false)
     end
 
     # A reserved app's first grant may never have completed (its
@@ -192,26 +213,46 @@ module Hosting
     # up with, and an app made, granted or removed meanwhile keeps what
     # its own write gave it. A web app not removed holds a place, except a
     # reserved one whose first grant never completed (no grant, made
-    # ABANDONED_AFTER ago); a removed one holds none. Returns the counts
-    # of places taken and given back.
+    # ABANDONED_AFTER ago); a removed one holds none.
+    #
+    # When the count item does not exist (a new service, or one upgraded
+    # from a build that kept none) it is made first, only while still
+    # absent, from the apps that hold a place by their mark. No mark moves
+    # while it is absent: every write that moves one also moves the count
+    # and is refused, except a removal's, which keeps its mark. Returns the
+    # counts of places taken and given back, and whether the item was made.
     def reconcile_web_places(now)
+      apps = all_apps.select { |app| app["stack"] == "web_app" }
+      created = create_web_places_count(apps)
       taken = released = 0
-      all_apps.each do |app|
-        next unless app["stack"] == "web_app"
+      apps.each do |app|
         change = web_place_change(app, now)
         next unless change
         begin
+          # Each attribute is named, absent ones too: a grant that completes
+          # after the scan gives the app a latest_grant_id, and the release
+          # must then be refused (equals with nil is attribute_not_exists).
           @kv.write_all([
                           { update: :records, key: app_key(app["app_id"]), set: { "web_place" => change.positive? },
-                            condition: { equals: app.slice("state", "latest_grant_id").merge("web_place" => app["web_place"]) } },
-                          { update: :records, key: WEB_APP_PLACES, add: { "places" => change } }
+                            condition: { equals: { "state" => app["state"], "latest_grant_id" => app["latest_grant_id"],
+                                                   "web_place" => app["web_place"] } } },
+                          counter_write(change)
                         ])
           change.positive? ? taken += 1 : released += 1
         rescue ConditionFailed, Busy
           nil
         end
       end
-      { "taken" => taken, "released" => released }
+      { "taken" => taken, "released" => released, "created" => created }
+    end
+
+    def create_web_places_count(apps)
+      return false if web_places_counted?
+      places = apps.count { |app| app["web_place"] == true }
+      @kv.put(:records, WEB_APP_PLACES.merge("places" => places), condition: { absent: true })
+      true
+    rescue ConditionFailed
+      false
     end
 
     # +1, -1 or nil for one web app (reconcile_web_places).
@@ -231,12 +272,16 @@ module Hosting
     # back (false), and beyond them for an app a build that kept no count
     # made (no mark), which holds its reservation already. Only while the
     # app is not being removed and still has the mark read. Returns
-    # :taken, :full, or :changed when the app changed meanwhile.
+    # :taken; :full; :uncounted while the count item does not exist; or
+    # :changed when the app changed meanwhile. A write refused because
+    # another call (a retry of the same grant) took the place first finds
+    # the app holding it, and is :taken too.
     def take_web_place(app, places)
-      counter = { update: :records, key: WEB_APP_PLACES, add: { "places" => 1 } }
       if app["web_place"] == false
         return :full unless places.positive?
-        counter[:condition] = { below: { "places" => places } }
+        counter = counter_write(1, below: places)
+      else
+        counter = counter_write(1)
       end
       @kv.write_all([
                       { update: :records, key: app_key(app["app_id"]), set: { "web_place" => true },
@@ -245,6 +290,9 @@ module Hosting
                     ])
       :taken
     rescue ConditionFailed => e
+      now = self.app(app["app_id"])
+      return :taken if now && now["web_place"] == true && !%w[removing removed].include?(now["state"])
+      return :uncounted unless web_places_counted?
       e.failed.include?(1) ? :full : :changed
     end
 

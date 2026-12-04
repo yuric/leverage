@@ -136,7 +136,11 @@ fixed, so the roles stack can name them before they exist.
     folder [Router key](#router-key) makes; remove the folder afterwards.
     Test an app host through the distribution's
     `cloudfront.net` name with a `Host` header, then update with
-    `Publish=true` and `HostedZoneId`. Then wire the account service to
+    `Publish=true` and `HostedZoneId`. Once, invoke the figures function
+    (`aws lambda invoke --function-name leverage-hosting-figures out.json`)
+    so that it makes the web app places' count item: until it exists,
+    every new web app's grant is answered `503 unavailable`
+    ([Web app places](#web-app-places)). Then wire the account service to
     the admin API by steps 2 and 3 of
     [Hosted apps in infra/accounts/README.md](../accounts/README.md#hosted-apps),
     not by hand. Its IAM administrator updates the IAM bootstrap stack
@@ -712,6 +716,16 @@ Two counts of places differ, and the runbook below keeps them apart:
   deploy worker reserves its 2. The places alarms below read them, so
   while promised apps have not deployed yet, admission can be full and
   those alarms still show room.
+
+Every write that moves the count requires its item to exist, so
+admission fails closed until it does: a new web app's grant, or one that
+takes back a place, is answered `503 unavailable` with nothing made. The
+figures make the item, only while it is still absent, from the web apps
+marked as holding a place; a removal that finishes meanwhile keeps its
+mark, so it is counted and then given back. Step 11 of
+[Provisioning order](#provisioning-order) invokes the figures once; on a
+service upgraded from a build that kept no count, the next hourly run, or
+the same invoke, makes it.
 
 The hourly figures mend the promised count from the app records, each app
 in a conditional transaction of its own, so an app made, granted or
