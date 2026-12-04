@@ -21,7 +21,9 @@ class StateTableAccountsTest < ActiveSupport::TestCase
   QUEUE = { "job.queued" => "qualifying_solution_item_opened" }.freeze
   WITHDRAW = { "job.withdrawn" => "live_solution_job_for_item" }.freeze
   CONDITIONAL = {
-    "issue_helper_token" => { "review.released" => "seat_holds_review" }.merge(WITHDRAW),
+    # inbox.opened: HostedAppsTest, "a new helper token fails an outstanding share_on ...".
+    "issue_helper_token" => { "review.released" => "seat_holds_review", "inbox.opened" => "share_change_unfinished" }
+      .merge(WITHDRAW, QUEUE),
     "connect_seat" => QUEUE.merge(WITHDRAW),
     "stop_seat" => WITHDRAW,
     "remove_seat" => { "task.released" => "seat_holds_working_task", "review.released" => "seat_holds_review",

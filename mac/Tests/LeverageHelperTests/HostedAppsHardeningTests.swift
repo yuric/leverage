@@ -588,7 +588,7 @@ struct HostedRemovalCleanUpTests {
     func leftoversBeat() async throws {
         let hosted = try HostedRig()
         let note = hosted.hosted.cleanUpFolder.appendingPathComponent(UUID().contractString)
-        try write(#"{"snapshots": []}"#, to: note)
+        try write(#"{"format": 1, "snapshots": []}"#, to: note)
         try hosted.scenario(#"{"wait": {"image": 0.6}}"#)
         let request = hosted.request(.setShare, shared: true)
         _ = await hosted.hosted.handle(request)

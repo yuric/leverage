@@ -568,6 +568,8 @@
     "app_unrecorded",
     "teardown_failed",
     "app_change_pending",
+    "app_change_unacknowledged",
+    "share_change_unfinished",
     "share_on_cancelled_task",
     "deploy_not_open",
     "work_reference_not_a_folder",

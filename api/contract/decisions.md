@@ -1990,10 +1990,12 @@ deploy". Each contract file is widened in place.
   result) is accepted once: the request becomes finished, `app.share_set`
   or `app.removed` is written and the Live app change failed item the
   timeout opened resolves, so the log follows what the hosting service
-  did. It is refused `invalid_state` once the owner has asked for a newer
-  Share or Remove app of the action, whose own result decides what the
-  app is. A late `failed` result changes nothing and is refused
-  `invalid_state`; the owner tries the change again from the card.
+  did. Once the owner has asked for a newer Share or Remove app of the
+  action, whose own result decides what the app is, a late `finished`
+  writes nothing. Any other late result of such a request, a `failed` one
+  included, is kept on the request as the helper's word that it stopped,
+  once, and writes nothing; the owner tries the change again from the
+  card.
 - **Try again on a failed teardown (gate 10, FR-180, FR-187).** `[shape]`
   The `live_app` family gains `teardown_failed`: the deploy was waived or
   its task cancelled after Start action, an open Live app change failed
@@ -2171,6 +2173,32 @@ deploy". Each contract file is widened in place.
   shows the app as shared when the hosting service's read says so,
   whatever the page records. A later Share change reported made, or a late
   report of the lost one, confirms the sharing again.
+- **An older Share never lands after a newer one (FR-187).** `[shape]`
+  The hosting service takes a Share from any request, in the order they
+  arrive, so a Share on the timer ended could reach it after a later Make
+  private. Three things keep the order on this side. The helper works a
+  `set_share` request in the task's turn and, as the last step before
+  each call to the hosting service, reports the request's progress: only
+  a completed report lets the call go out, and `report_request_progress`
+  refuses one for a request that has ended. The server refuses Set app
+  share and Remove app (`app_change_unacknowledged`, `invalid_state` with
+  a `reason`) while a change of the action that the timer ended after a
+  helper took it up has no result from that helper, and the card offers
+  neither until then; the helper's late result, or a new helper token,
+  which ends the old helper's calls, is that word
+  (`HostedApps.change_unacknowledged?`). A request no helper took up has
+  no worker and needs none. Chosen over leaving a taken-up request to
+  wait for its helper with no timer, which FR-187 rules out. After a
+  Share the helper reads the app from the hosting service and reports the
+  request failed when the read does not show what was asked. What is
+  left: a call the hosting service receives or applies after the helper
+  gave up on it; closing that needs a per-app change sequence on the
+  hosting service.
+- **A Share a new helper token fails is a failed change (FR-187).**
+  `[shape]` `issue_helper_token` fails every unfinished request. For a
+  `set_share` request it now goes through `HostedApps.record_change`, so
+  Live app change failed opens, naming the change
+  (`share_change_unfinished` on the command's row).
 - **Letting a deploy's failed gate through asks for the owner's approval
   (FR-176).** `[reading]` L200 makes an override of the check that
   stopped an action the owner approving it. For Deploy a live app, which

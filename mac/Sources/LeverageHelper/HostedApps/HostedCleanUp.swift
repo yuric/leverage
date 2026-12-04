@@ -34,7 +34,15 @@ extension HostedApps {
     /// them; either is then listed at the first chance, less
     /// `keptSnapshots` and `keptImages`: what a later deploy of the task
     /// made since, which is never removed.
+    ///
+    /// A note says which format it is in (`format`, 1). One that does not,
+    /// or names another, is no list: every other field is optional, so
+    /// without it any JSON object would read as "nothing listed yet" and
+    /// begin an inventory of everything the task holds.
     struct CleanUpList: Codable, Equatable, Sendable {
+        static let currentFormat = 1
+
+        var format = CleanUpList.currentFormat
         var snapshots: [String]?
         var images: [String]?
         var keptSnapshots: [String]?
@@ -72,7 +80,8 @@ extension HostedApps {
         } catch {
             return Self.isNoSuchFile(error) ? .none : .unreadable
         }
-        guard let list = try? JSONDecoder().decode(CleanUpList.self, from: data) else { return .unreadable }
+        guard let list = try? JSONDecoder().decode(CleanUpList.self, from: data),
+              list.format == CleanUpList.currentFormat else { return .unreadable }
         return .list(list)
     }
 
@@ -81,9 +90,25 @@ extension HostedApps {
     /// read its note takes them over.
     func keptNote(_ taskID: UUID) -> URL { cleanUpFolder.appendingPathComponent(taskID.contractString + ".kept") }
 
-    private func keptNames(_ taskID: UUID) -> [String] {
-        guard let text = try? String(contentsOf: keptNote(taskID), encoding: .utf8) else { return [] }
-        return text.split(separator: "\n").map(String.init)
+    /// The names kept beside the note: none when there is no such file,
+    /// nil when one is there, or may be, and cannot be read. Unread is
+    /// never taken for none: a clean-up waits rather than delete what a
+    /// later deploy made.
+    func keptNames(_ taskID: UUID) -> [String]? {
+        do {
+            let text = try String(contentsOf: keptNote(taskID), encoding: .utf8)
+            return text.split(separator: "\n").map(String.init)
+        } catch {
+            return Self.isNoSuchFile(error) || Self.isNotInAFolder(error) ? [] : nil
+        }
+    }
+
+    /// The path's parent is no folder (a file where `clean-up/` goes), so
+    /// nothing can be at the path.
+    static func isNotInAFolder(_ error: any Error) -> Bool {
+        let error = error as NSError
+        let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError
+        return [error, underlying].contains { $0?.domain == NSPOSIXErrorDomain && $0?.code == Int(ENOTDIR) }
     }
 
     static func isNoSuchFile(_ error: any Error) -> Bool {
@@ -140,7 +165,10 @@ extension HostedApps {
     private func runCleanUp(_ taskID: UUID, _ pending: CleanUpList) async {
         var list = pending
         await tasks.cleanUpPending(taskID)
-        let spared = keptNames(taskID)
+        guard let spared = keptNames(taskID) else {
+            log.warning("the names kept from the clean-up of task \(taskID.contractString) could not be read; it is tried again later")
+            return
+        }
         if !spared.isEmpty {
             // Kept while the note could not be read: the list has them
             // from here on, and is noted before their file goes.
@@ -196,7 +224,8 @@ extension HostedApps {
             return true
         case .unreadable:
             // The note cannot be read or changed: the names go beside it.
-            let names = Self.adding(snapshots + images, to: keptNames(taskID))
+            guard let kept = keptNames(taskID) else { return false }
+            let names = Self.adding(snapshots + images, to: kept)
             try? FileManager.default.createDirectory(
                 at: cleanUpFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             return (try? Data(names.joined(separator: "\n").utf8).write(to: keptNote(taskID), options: .atomic)) != nil

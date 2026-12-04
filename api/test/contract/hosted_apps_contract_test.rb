@@ -547,8 +547,8 @@ class HostedAppsContractTest < Minitest::Test
     assert_equal({ "set_app_share" => %w[cancelled done finishing], "remove_app" => %w[cancelled done finishing] }, accepted)
     commands = machine.fetch("commands").to_h { |entry| [ entry.fetch("command"), entry.fetch("refusal_guards", []) ] }
     conditions = machine.fetch("guard_conditions").map { |guard| guard.fetch("guard") }
-    { "set_app_share" => %w[app_change_pending share_on_cancelled_task],
-      "remove_app" => %w[app_change_pending] }.each do |command, guards|
+    { "set_app_share" => %w[app_change_pending app_change_unacknowledged share_on_cancelled_task],
+      "remove_app" => %w[app_change_pending app_change_unacknowledged] }.each do |command, guards|
       guards.each do |guard|
         assert_includes commands.fetch(command), { "when" => guard, "refusal" => "invalid_state" }, command
         assert_includes conditions, guard

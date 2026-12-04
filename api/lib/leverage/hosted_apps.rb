@@ -395,8 +395,11 @@ module Leverage
     # server would accept it from this card. Neither while a change is
     # being made; on a cancelled task no Share on.
     def share_offered?(task, action, shared:, pending:)
-      pending.nil? && accepts?("set_app_share", task, action) && (shared || task.state != "cancelled")
+      changeable?(action, pending) && accepts?("set_app_share", task, action) && (shared || task.state != "cancelled")
     end
+
+    # No change is being made, and none the timer ended may still be.
+    def changeable?(action, pending) = pending.nil? && !change_unacknowledged?(action)
 
     # FR-187: whether the app's sharing is not known. The last Share the
     # owner asked for did not end in a recorded success: it failed, the
@@ -415,10 +418,11 @@ module Leverage
     # private, also when the hosting service says it is shared and the log
     # does not.
     def make_private_offered?(task, action, shared:, pending:, unconfirmed:)
-      pending.nil? && accepts?("set_app_share", task, action) && (unconfirmed || (task.state == "cancelled" && !shared))
+      changeable?(action, pending) && accepts?("set_app_share", task, action) &&
+        (unconfirmed || (task.state == "cancelled" && !shared))
     end
 
-    def remove_offered?(task, action, pending:) = pending.nil? && accepts?("remove_app", task, action)
+    def remove_offered?(task, action, pending:) = changeable?(action, pending) && accepts?("remove_app", task, action)
 
     # --- what Set app share and Remove app refuse beyond the state table ------
 
@@ -432,6 +436,29 @@ module Leverage
     # never Share on (docs/IMPLEMENTATION.md, question 60).
     NO_SHARE_ON_CANCELLED = "This task is cancelled, so its app can't be shared. Share off and Remove app still " \
                             "work.".freeze
+    # FR-187: the timer ended a change a helper had taken up, and that
+    # helper has not said its work on it stopped. It may still be about to
+    # ask the hosting service for it, so no other change is queued behind
+    # it: a Share on must not land after a later Make private.
+    CHANGE_UNACKNOWLEDGED = "The helper has not yet said that the earlier change stopped, so nothing was done. Keep " \
+                            "Leverage open on this Mac, then look at the card again.".freeze
+    # A change of the action the timer ended (failed, no result) after a
+    # helper took it up, with no word from that helper since. The helper's
+    # late result, done or failed, or a new helper token, which ends the
+    # old helper's calls, acknowledges it (acknowledge_changes). A request
+    # no helper took up has no worker and needs no word.
+    def change_unacknowledged?(action)
+      HelperRequest.where(workspace_id: action.workspace_id, kind: CHANGE_KINDS, state: "failed", result: nil)
+        .where.not(finished_at: nil).where.not(picked_up_at: nil).where("params->>'action_id' = ?", action.id).exists?
+    end
+
+    # A new helper token: no earlier helper can report or be told anything
+    # more, so every change the timer ended is acknowledged with result.
+    def acknowledge_changes(ctx, result)
+      HelperRequest.where(workspace_id: ctx.workspace.id, kind: CHANGE_KINDS, state: "failed", result: nil)
+        .where.not(finished_at: nil).where.not(picked_up_at: nil).update_all(result: result, updated_at: ctx.at)
+    end
+
     # The refusal of a Set app share or Remove app the state table
     # accepts, or nil. Read under the workspace lock every command takes,
     # so of two requests at once the second sees the first's helper
@@ -441,6 +468,8 @@ module Leverage
       request = ctx.request
       reason = if pending_change(task, action)
         CHANGE_PENDING
+      elsif change_unacknowledged?(action)
+        CHANGE_UNACKNOWLEDGED
       elsif request.command == "set_app_share" && request.params["shared"] == true && task.state == "cancelled"
         NO_SHARE_ON_CANCELLED
       end
@@ -562,14 +591,17 @@ module Leverage
     end
 
     # The helper may still make a change after the timer ended its request
-    # (M7). Its late done is accepted, once, so the log follows what the
-    # hosting service did: the request the timer ended, while no newer
-    # Share or Remove app of the action was asked for, whose own result then
-    # decides what the app is. A late failure changes nothing.
-    def late_change_accepted?(request)
-      CHANGE_KINDS.include?(request.kind) && request.state == "failed" && request.result.nil? &&
-        request.finished_at.present? && !newer_change?(request)
+    # (M7). Its late result is taken, once: it says the helper's work on
+    # the request has stopped (change_unacknowledged?). A late done is
+    # also recorded, so the log follows what the hosting service did,
+    # while no newer Share or Remove app of the action was asked for, whose
+    # own result then decides what the app is (late_change_accepted?). A
+    # late failure, or a done with a newer change, changes nothing else.
+    def late_change?(request)
+      CHANGE_KINDS.include?(request.kind) && request.state == "failed" && request.result.nil? && request.finished_at.present?
     end
+
+    def late_change_accepted?(request) = late_change?(request) && !newer_change?(request)
 
     def newer_change?(request)
       HelperRequest.where(workspace_id: request.workspace_id, kind: CHANGE_KINDS).where.not(id: request.id)

@@ -234,7 +234,7 @@ struct HostedApps: Sendable {
         // That is on disk before the server hears of the snapshot.
         guard spare(taskID: taskID, snapshots: [taken.hash]) else {
             log.warning("the snapshot of task \(taskID.contractString) could not be kept from a pending clean-up")
-            if taken.fresh { WorkSnapshot.remove(taken.path) }
+            if taken.fresh { _ = snapshots.remove(names: [taken.hash], taskID: taskID) }
             await send("report_snapshot_failed") { key in
                 try await api.reportSnapshotFailed(
                     taskID: taskID, ReportSnapshotFailedRequest(helperRequestID: request.id, cause: .copyFailed),
@@ -257,7 +257,7 @@ struct HostedApps: Sendable {
         case .refused where taken.fresh:
             // Refused for good, and made by this request: it is no snapshot
             // the server recorded. One the take found already there may be.
-            WorkSnapshot.remove(taken.path)
+            _ = snapshots.remove(names: [taken.hash], taskID: taskID)
         case .refused, .unsent:
             // Not answered: the server may have recorded it, so it stays.
             break
@@ -534,22 +534,53 @@ struct HostedApps: Sendable {
 
     // MARK: - set_share and remove_app (FR-180, FR-187)
 
+    /// Sets Share, in the task's turn. The hosting service takes a Share
+    /// from any request, in whatever order they arrive, so an older one
+    /// must never be sent after a newer: the last thing before each call
+    /// is the server's word that this request is still the one being made
+    /// (it refuses the progress of one the timer ended, or a new helper
+    /// token replaced), and the turn is held from that word to the call's
+    /// end, so no other request of the task is worked in between. What the
+    /// service then holds is read back, and a Share it does not show is
+    /// reported failed: the card says the sharing is not confirmed.
     func setShare(_ request: HelperRequest) async -> Bool {
         let params = request.params
         guard let hosting, let actionID = params.actionID, let taskID = params.taskID,
               let workspaceID = params.workspaceID, let shared = params.shared else { return false }
+        await tasks.begin(taskID)
+        let made: Bool
         do {
-            _ = try await withHeartbeat(request, .share) {
-                try await callHosting {
-                    try await hosting.setShare(
+            made = try await withHeartbeat(request, .share) {
+                _ = try await callHosting {
+                    guard await stillWanted(request, .share) else { throw NoLongerWanted() }
+                    return try await hosting.setShare(
                         workspaceID: workspaceID, taskID: taskID, actionID: actionID, shared: shared)
                 }
+                let app = try await callHosting { try await hosting.readApp(workspaceID: workspaceID, taskID: taskID) }
+                return app.shared == shared
             }
-            return true
+            if !made { log.warning("Share for task \(taskID.contractString) is not what was asked for after the change") }
+        } catch is NoLongerWanted {
+            log.warning("Share for task \(taskID.contractString) is no longer wanted; nothing was changed")
+            made = false
         } catch {
             log.warning("Share was not changed for task \(taskID.contractString): \(Self.describe(error))")
-            return false
+            made = false
         }
+        await tasks.end(taskID)
+        return made
+    }
+
+    /// A request the server no longer counts as being made.
+    struct NoLongerWanted: Error {}
+
+    /// Whether the server, asked now, still takes the request's progress:
+    /// only a completed report says so. A refusal, or no answer, does not.
+    func stillWanted(_ request: HelperRequest, _ step: HostedRequestProgress.Step) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        let outcome = try? await api.reportHostedProgress(
+            requestID: request.id, HostedRequestProgress(step: step), key: IdempotencyKey())
+        return outcome?.outcome == .completed
     }
 
     /// The grant whose deploy alone a removal takes down (scope deploy): for

@@ -283,7 +283,42 @@ struct HostedUnreadableCleanUpTests {
         #expect(hosted.hosted.snapshots.names(taskID: hosted.task) == [], "the copy is not left behind")
     }
 
-    @Test("an empty or malformed clean-up note deletes nothing and stays", arguments: ["", "{", "[]", #"{"snapshots": 3}"#])
+    @Test("the names kept beside a note, when they cannot be read, put the clean-up off; it is done once they can")
+    func unreadableKeptNames() async throws {
+        let hosted = try HostedRig()
+        let (hash, digest) = try await hosted.snapshotAndBuild()
+        let tag = DockerTool.localTag(taskID: hosted.task, digest: digest)
+        try FileManager.default.createDirectory(at: hosted.hosted.cleanUpFolder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(HostedApps.CleanUpList(snapshots: [hash, "older"], images: [tag]))
+            .write(to: hosted.cleanUpMarker)
+        try FileManager.default.createDirectory(
+            at: hosted.snapshotsFolder.appendingPathComponent("older"), withIntermediateDirectories: true)
+        // The names a later deploy kept are there and cannot be read.
+        let kept = hosted.hosted.keptNote(hosted.task)
+        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        #expect(hosted.hosted.keptNames(hosted.task) == nil)
+        await hosted.anotherRequest()
+        #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent(hash)), "nothing is deleted meanwhile")
+        #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent("older")))
+        #expect(hosted.localImages().contains(tag))
+        #expect(FileManager.default.fileExists(atPath: hosted.cleanUpMarker.path), "it stays pending")
+        // They can be read again: the replacement's snapshot and image stay.
+        try FileManager.default.removeItem(at: kept)
+        try write([hash, tag].joined(separator: "\n"), to: kept)
+        await hosted.anotherRequest()
+        #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent(hash)))
+        #expect(!FileManager.default.fileExists(atPath: hosted.snapshotsFolder.appendingPathComponent("older").path))
+        #expect(hosted.localImages().contains(tag))
+        #expect(!FileManager.default.fileExists(atPath: hosted.cleanUpMarker.path))
+        #expect(hosted.hosted.keptNames(hosted.task) == [], "no file is no names")
+    }
+
+    @Test(
+        "an empty or malformed clean-up note, or one that names no format or another, deletes nothing and stays",
+        arguments: [
+            "", "{", "[]", #"{"snapshots": 3}"#, "{}", #"{"other": 1}"#, #"{"snapshots": []}"#,
+            #"{"format": 2, "snapshots": [], "images": []}"#, #"{"format": "1"}"#,
+        ])
     func malformedNote(text: String) async throws {
         let hosted = try HostedRig()
         let (hash, _) = try await hosted.snapshotAndBuild()
@@ -321,7 +356,7 @@ struct HostedSnapshotLinkTests {
         let other = try unrelated(rig)
         try FileManager.default.createDirectory(at: snapshots.root, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: snapshots.folder(taskID: task), withDestinationURL: other)
-        #expect(snapshots.taskFolder(taskID: task) == .unsafe)
+        #expect(snapshots.taskFolder(taskID: task).isUnsafe)
         #expect(snapshots.names(taskID: task) == nil)
         #expect(snapshots.remove(names: ["keep", "top.txt"], taskID: task) == ["keep", "top.txt"])
         snapshots.keepOnly(taskID: task, hash: "none")
@@ -338,9 +373,67 @@ struct HostedSnapshotLinkTests {
         try FileManager.default.createDirectory(
             at: other.appendingPathComponent(task.contractString + "/keep"), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: snapshots.root, withDestinationURL: other)
-        #expect(snapshots.taskFolder(taskID: task) == .unsafe)
+        #expect(snapshots.taskFolder(taskID: task).isUnsafe)
         #expect(snapshots.remove(names: ["keep"], taskID: task) == ["keep"])
         #expect(FileManager.default.fileExists(atPath: other.appendingPathComponent(task.contractString + "/keep").path))
+    }
+
+    /// A task folder with one read-only snapshot `keep`, and a `WorkSnapshot`
+    /// that puts a link to `other` in the task folder's place once it has
+    /// opened it: the swap between the check and the deletion.
+    func swapped(_ rig: HelperRig, task: UUID, for other: URL) throws -> WorkSnapshot {
+        var snapshots = WorkSnapshot(supportFolder: rig.support)
+        let folder = snapshots.folder(taskID: task)
+        try write("ours\n", to: folder.appendingPathComponent("keep/file.txt"))
+        try write("ours\n", to: folder.appendingPathComponent("top.txt"))
+        let aside = rig.support.appendingPathComponent("aside-\(UUID().uuidString)", isDirectory: true)
+        snapshots.afterOpen = {
+            guard (try? FileManager.default.moveItem(at: folder, to: aside)) != nil else { return }
+            try? FileManager.default.createSymbolicLink(at: folder, withDestinationURL: other)
+        }
+        return snapshots
+    }
+
+    @Test("a task folder replaced by a link after it was opened: removing its snapshots leaves what the link leads to")
+    func swappedBeforeRemove() throws {
+        let rig = try HelperRig(prefix: "hosted-links")
+        let task = UUID()
+        let other = try unrelated(rig)
+        let snapshots = try swapped(rig, task: task, for: other)
+        #expect(snapshots.remove(names: ["keep", "top.txt"], taskID: task) == [], "the folder it opened is emptied")
+        #expect(intact(other))
+        #expect(FileManager.default.fileExists(atPath: snapshots.folder(taskID: task).path), "the link is not removed as the folder")
+    }
+
+    @Test("a task folder replaced by a link after it was opened: keeping one snapshot and listing leave the link's alone")
+    func swappedBeforeKeepOnly() throws {
+        let rig = try HelperRig(prefix: "hosted-links")
+        let task = UUID()
+        let other = try unrelated(rig)
+        let snapshots = try swapped(rig, task: task, for: other)
+        snapshots.keepOnly(taskID: task, hash: "none")
+        #expect(intact(other))
+        let second = try HelperRig(prefix: "hosted-links")
+        let listed = try swapped(second, task: task, for: try unrelated(second))
+        #expect(listed.names(taskID: task) == ["keep", "top.txt"], "the names are the opened folder's, not the link's")
+        #expect(listed.names(taskID: task) == nil, "and the link put there is no folder of ours")
+    }
+
+    @Test("a snapshot folder replaced by a link while it is removed is not followed")
+    func swappedInside() throws {
+        let rig = try HelperRig(prefix: "hosted-links")
+        var snapshots = WorkSnapshot(supportFolder: rig.support)
+        let task = UUID()
+        let other = try unrelated(rig)
+        let folder = snapshots.folder(taskID: task)
+        try write("ours\n", to: folder.appendingPathComponent("snap/inner/file.txt"))
+        let snap = folder.appendingPathComponent("snap")
+        snapshots.afterOpen = {
+            try? FileManager.default.removeItem(at: snap)
+            try? FileManager.default.createSymbolicLink(at: snap, withDestinationURL: other)
+        }
+        #expect(snapshots.remove(names: ["snap"], taskID: task) == [])
+        #expect(intact(other))
     }
 
     @Test("a link among a task's snapshots is unlinked, and what it leads to stays")

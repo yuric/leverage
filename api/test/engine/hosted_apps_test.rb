@@ -685,23 +685,116 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
   end
 
-  test "a late failure after the timeout changes nothing" do
+  test "a late failure after the timeout is the helper's word that it stopped, once, and changes nothing else" do
     share, item = timed_out("set_app_share", { "shared" => true }, "set_share")
     before = last_seq
-    assert_equal "invalid_state", refused(finish(share, "failed"))
+    assert finish(share, "failed").completed?
     assert_equal [], events_since(before).map(&:type)
-    assert_equal [ "failed", nil, "open" ], [ share.reload.state, share.result, item.reload.state ]
+    assert_equal [ "failed", "failed", "open" ], [ share.reload.state, share.result["outcome"], item.reload.state ]
     assert_equal [ "live", false ], card.values_at(:step, :shared)
+    assert_equal "invalid_state", refused(finish(share, "failed")), "a result is taken once"
+    assert_equal "invalid_state", refused(finish(share))
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
   end
 
-  test "a late result is refused once the owner has asked for another change of the app" do
+  # Sixth round, finding 2 (FR-187): the timer ends a change a helper had
+  # taken up while that helper may still be about to ask the hosting
+  # service for it. No other change is queued until the helper says it
+  # stopped, so a Share on never lands after a later Make private.
+  def taken_up_and_timed_out(shared)
+    at(:done)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => shared }).completed?
+    asked = request("set_share")
+    asked.update_columns(state: "picked_up", picked_up_at: Time.current)
+    silent(asked)
+    assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
+    asked
+  end
+
+  def assert_no_change_until_acknowledged
+    assert_equal [ false, false, false, true ], card.values_at(:share_offered, :make_private_offered, :remove_offered, :share_unconfirmed)
+    [ [ "set_app_share", { "shared" => false } ], [ "set_app_share", { "shared" => true } ], [ "remove_app", {} ] ].each do |command, params|
+      before = [ last_seq, HelperRequest.where(workspace_id: @workspace_id).count ]
+      outcome = apply(command, @owner, { "id" => @action.id }.merge(params))
+      assert_equal [ "invalid_state", H::CHANGE_UNACKNOWLEDGED ], [ refused(outcome), outcome.refusal&.reason ], command
+      assert_equal before, [ last_seq, HelperRequest.where(workspace_id: @workspace_id).count ], "#{command} queues nothing"
+    end
+  end
+
+  test "Make private waits for the helper's word on a timed-out Share on: it stopped, then Make private" do
+    share_on = taken_up_and_timed_out(true)
+    assert_no_change_until_acknowledged
+    assert finish(share_on, "failed").completed?
+    assert_equal [ true, true, true ], card.values_at(:share_offered, :make_private_offered, :remove_offered)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    assert finish(request("set_share")).completed?
+    assert_equal "invalid_state", refused(finish(share_on)), "the earlier Share on has had its one result"
+    assert_equal [ false, false ], card.values_at(:shared, :share_unconfirmed)
+    assert_equal({ "shared" => false }, Event.where(workspace_id: @workspace_id, type: "app.share_set").last.payload)
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "Make private waits for the helper's word on a timed-out Share on: it was made, then Make private" do
+    share_on = taken_up_and_timed_out(true)
+    assert_no_change_until_acknowledged
+    assert finish(share_on).completed?
+    assert_equal [ true, false, true ], card.values_at(:shared, :share_unconfirmed, :share_offered), "the late Share on is recorded"
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    assert finish(request("set_share")).completed?
+    assert_equal [ false, false ], card.values_at(:shared, :share_unconfirmed)
+    assert_equal [ true, false ], Event.where(workspace_id: @workspace_id, type: "app.share_set").order(:seq).last(2).map { |e| e.payload["shared"] }
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a new helper token is the word that a timed-out change stopped" do
+    share_on = taken_up_and_timed_out(true)
+    assert_no_change_until_acknowledged
+    assert apply("issue_helper_token", @owner, { "name" => "Made-up helper" }).completed?
+    assert_equal "failed", share_on.reload.result["outcome"]
+    assert_equal [ true, true, true ], card.values_at(:share_offered, :make_private_offered, :remove_offered)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+  end
+
+  test "a change no helper took up needs no word after its timeout" do
+    _share, _item = timed_out("set_app_share", { "shared" => true }, "set_share")
+    assert_equal [ true, true, true ], card.values_at(:share_offered, :make_private_offered, :remove_offered)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+  end
+
+  # Sixth round, finding 5 (FR-187): a Share the earlier helper did not
+  # finish fails at the new helper's token, and that is a failed change.
+  { "share_on" => true, "share_off" => false }.each do |change, shared|
+    test "a new helper token fails an outstanding #{change} and opens Live app change failed" do
+      at(:done)
+      if change == "share_off"
+        assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+        assert finish(request("set_share")).completed?
+      end
+      assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => shared }).completed?
+      asked = request("set_share")
+      asked.update_columns(state: "picked_up", picked_up_at: Time.current)
+      before = last_seq
+      assert apply("issue_helper_token", @owner, { "name" => "Made-up helper" }).completed?
+      assert_equal [ "failed", "failed" ], [ asked.reload.state, asked.result["outcome"] ]
+      item = change_items.sole
+      assert_equal [ change, %w[open_task other] ], [ item.facts["change"], item.choices ]
+      assert_includes events_since(before).map(&:type), "inbox.opened"
+      assert_equal [ nil, true, true ], card.values_at(:pending, :share_unconfirmed, :make_private_offered)
+      assert_empty Leverage::Replay.diff(@workspace_id)
+      assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+    end
+  end
+
+  test "a late done records nothing once the owner has asked for another change of the app" do
     share, item = timed_out("set_app_share", { "shared" => true }, "set_share")
     assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
     newer = request("set_share")
     before = last_seq
-    assert_equal "invalid_state", refused(finish(share)), "the newer change decides what the app is"
-    assert_equal [], events_since(before).map(&:type)
-    assert_equal "open", item.reload.state
+    assert finish(share).completed?, "taken as the helper's word that it stopped"
+    assert_equal [], events_since(before).map(&:type), "the newer change decides what the app is"
+    assert_equal [ "failed", "open" ], [ share.reload.state, item.reload.state ]
     assert finish(newer).completed?
     assert_equal [ false, "resolved" ], [ card[:shared], item.reload.state ]
   end

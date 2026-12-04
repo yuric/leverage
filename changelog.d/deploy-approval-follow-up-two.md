@@ -49,3 +49,15 @@
   already deleted and what a later deploy made, so a deploy added again
   with unchanged work keeps its snapshot and image, and a folder it could
   not read is tried again instead of being left.
+- A Share that timed out can no longer be made after a later Make
+  private: the helper asks the server whether a Share is still wanted
+  just before making it, and a new change waits until the helper has said
+  the earlier one stopped.
+- After a Share the helper checks what the hosting service holds, and
+  reports the change failed when it is not what was asked.
+- A Share left unfinished when the helper starts again opens Live app
+  change failed instead of failing without a word.
+- The helper's snapshot clean-up works on the folder it opened, so a
+  folder swapped for a link meanwhile is never followed.
+- The Live app card drops an earlier read that said the app was shared
+  once a newer Share result is recorded.

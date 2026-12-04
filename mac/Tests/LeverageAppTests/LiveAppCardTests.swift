@@ -979,6 +979,29 @@ struct LiveAppCardTests {
         #expect(model.card?.details?.databaseFull == false)
     }
 
+    @Test("a hosting read that said shared is not kept past a newer result of the deploy (FR-187)")
+    func staleSharedRead() async {
+        // The page says private, the hosting service shared: a lost result.
+        let lost = Fixtures.live(shareUnconfirmed: true, makePrivateOffered: true)
+        let (model, _, hosting, _, _) = await loaded(lost, app: .success(Fixtures.app(shared: true, databaseFull: true)))
+        #expect(model.card?.shared == true)
+        // Unreachable, the card unchanged: what was read is kept.
+        hosting?.answer.value = .failure(.unreachable)
+        await model.update(page: lost)
+        #expect(model.card?.shared == true)
+        // A Share off is confirmed since, a newer revision of the card: the
+        // earlier read no longer says the app is shared.
+        let confirmed = Self.revised(Fixtures.live(), to: Fixtures.revision + 1)
+        await model.update(page: confirmed)
+        #expect(model.card?.shared == false)
+        #expect(model.card?.buttons == [.open, .copyLink, .shareOn, .removeApp])
+        #expect(model.card?.details?.databaseFull == true, "the rest of the read is kept while the service cannot be reached")
+        // A read made at this revision counts again.
+        hosting?.answer.value = .success(Fixtures.app(shared: true))
+        await model.update(page: confirmed)
+        #expect(model.card?.shared == true)
+    }
+
     @Test("the task page builds the card from its read")
     func onTaskPage() async {
         let owner = FakeOwnerAPI()

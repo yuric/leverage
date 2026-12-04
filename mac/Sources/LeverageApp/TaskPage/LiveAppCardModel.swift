@@ -60,6 +60,9 @@ final class LiveAppCardModel {
     @ObservationIgnored private let openURL: @MainActor (URL) -> Void
     @ObservationIgnored private var page: TaskPage?
     @ObservationIgnored private var app: HostedApp?
+    /// The card revision `app` was read at: its sharing counts for that
+    /// revision only, since a Share result recorded later is newer (FR-187).
+    @ObservationIgnored private var appRevision: Int?
 
     /// What a key is kept for: a command that answers a Needs you item,
     /// whole, as Needs you keys it, or a plain command whose name says its
@@ -88,10 +91,18 @@ final class LiveAppCardModel {
     /// first when the deploy can have made one.
     func update(page: TaskPage) async {
         self.page = page
+        if let known = app, appRevision != page.liveApp?.revision {
+            // The deploy has a newer event, a confirmed Share among them:
+            // an earlier read no longer says who can open the app.
+            app = HostedApp(
+                appID: known.appID, name: known.name, address: known.address, state: known.state, shared: false,
+                databaseFull: known.databaseFull, liveImageDigest: known.liveImageDigest, deployedAt: known.deployedAt)
+        }
         show(LiveAppCard.make(page: page, app: app))
         guard let live = page.liveApp, live.step == .live, let hosting else { return }
         do {
             app = try await hosting.readApp(workspaceID: live.workspaceID, taskID: page.task.id)
+            appRevision = live.revision
         } catch HostingError.unreachable {
             // Keep what was known: the hosting service may be waking.
         } catch {
