@@ -131,8 +131,11 @@ struct SavedViewsFlowTests {
                 && model.views.first?.count == 1
         })
         count.value = 0
-        _ = await ShellFixtures.eventually(timeout: .seconds(3)) { model.selected?.view.count == 0 }
-        #expect(model.views.first?.count == 0)
+        // The list's count and the selected view's read are two reads: wait
+        // for both, not only the one that answers first.
+        #expect(await ShellFixtures.eventually(timeout: .seconds(3)) {
+            model.selected?.view.count == 0 && model.views.first?.count == 0
+        })
         #expect(model.selected?.tasks.isEmpty == true)
         #expect(feed.revision == 1)
         #expect(SavedViewsModel.refreshEvery <= .seconds(60))

@@ -50,17 +50,27 @@ enum ShellFixtures {
     /// wait that never holds ends near its timeout.
     static let extraLooks = 50
 
+    /// The most of one look's time that `eventually` counts, before the
+    /// run's patience. A look asks for 10 milliseconds; anything past this
+    /// is the main actor serving someone else.
+    static let lookAllowance = Duration.milliseconds(50)
+
     /// Waits until `condition` holds; returns whether it did. It stops when
-    /// `timeout` times the run's patience has passed and `extraLooks` more
-    /// looks have been taken, or at twice that time (at least a second, so the
-    /// extra looks fit), whichever is first.
+    /// `timeout` times the run's patience has been counted and `extraLooks`
+    /// more looks have been taken, or when twice that time has been counted
+    /// (at least a second, so the extra looks fit), whichever is first.
     ///
     /// Every app test runs on the main actor, and with the tests in
-    /// parallel a sibling's drawing or fixture work can keep the main actor
-    /// for seconds. Time spent that way is not the code under test being
-    /// slow, so the clock alone could end the wait before the code under
-    /// test had a turn; each extra look gives it one. (This is a diagnosis
-    /// from local parallel runs; CI runs the lane serially.)
+    /// parallel the main actor is the run's bottleneck: siblings' drawing,
+    /// text recognition and fixture work queue on it, so one look can come
+    /// back seconds after it asked to. That time is the main actor serving
+    /// others, not the code under test being slow, and the code under test
+    /// waits in the same queue. So a look counts its time only up to
+    /// `lookAllowance` (times the patience): the wait lasts as many turns
+    /// of the main actor as it would on an idle one, however long the queue
+    /// makes them. With the main actor free a look takes its 10
+    /// milliseconds, and the wait ends on the clock as before. (This is a
+    /// diagnosis from local parallel runs; CI runs the lane serially.)
     ///
     /// `now` and `sleep` are a test-only seam for the helper's own test; the
     /// defaults are the real clock and `Task.sleep`.
@@ -72,15 +82,18 @@ enum ShellFixtures {
         _ condition: @MainActor () -> Bool
     ) async -> Bool {
         let patient = Patience.scaled(timeout)
-        let start = clock()
-        let deadline = start + patient
-        let hardStop = start + max(patient * 2, .seconds(1))
+        let allowance = Patience.scaled(lookAllowance)
+        let hardStop = max(patient * 2, .seconds(1))
+        var counted = Duration.zero
+        var last = clock()
         var extra = extraLooks
         while true {
             if condition() { return true }
             let now = clock()
-            if now >= hardStop { break }
-            if now >= deadline {
+            counted += min(now - last, allowance)
+            last = now
+            if counted >= hardStop { break }
+            if counted >= patient {
                 if extra == 0 { break }
                 extra -= 1
             }

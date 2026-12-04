@@ -250,10 +250,14 @@ struct ActivityModelTests {
 }
 
 private extension ShellFixtures {
+    /// Holds a fake's answer until the test opens its gate, or until the
+    /// reader is cancelled. It has no clock of its own: in a parallel run
+    /// the test can spend longer than any fixed time on the main actor's
+    /// queue before it opens the gate, and an answer given up early is a
+    /// failure the test never asked for. The test's own waits end it, and
+    /// cancelling the reader (the test's `defer`) ends the hold.
     static func waitForActivity(_ condition: @Sendable () -> Bool) async throws {
-        let deadline = ContinuousClock.now + Patience.scaled(.seconds(20))
         while !condition() {
-            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
             try await Task.sleep(for: .milliseconds(10))
         }
     }
