@@ -239,6 +239,21 @@ other disk image:
 `scripts/build_mac_release.sh` writes no SBOM: its disk image is not the
 file that is released.
 
+The kept SBOM is also a release asset, `Leverage-macOS-arm64.cdx.json`,
+beside the installer. While the release is still a draft, and before a
+stamped release's appcast is signed, the command records the SBOM's
+SHA-256 in `in-flight.json` and uploads the kept file. It then reads the
+release back, and the asset's GitHub digest must be that SHA-256, with the
+other assets unchanged, or the release stops unpublished. Every later read
+of the release, up to the completion record, binds the asset to that
+digest, so the published SBOM names the SHA-256 of the installer beside
+it. A rerun that finds the SBOM on the release uploads nothing; if its
+bytes differ, the release stops and the asset is never replaced. A rerun
+whose checkpoint records another SBOM digest stops before any upload. An
+interrupted upload's empty asset is cleared only when the checkpoint
+records this SBOM's digest. A published release without its SBOM stops
+unchanged and is not promoted.
+
 The SBOM lists only what the installer ships or builds from. It lists the
 gems Bundler installs in the linux/arm64 API image: from the locked gems in
 `DEPENDENCIES`, the variant of each gem for that platform and the gems that
@@ -246,9 +261,10 @@ variant depends on, with their checksums. Gemfile groups are not applied,
 because the lock file does not record them. It also lists the images that
 `api/Dockerfile`'s `FROM` lines and `compose.yaml`'s services name by
 digest, and the pinned Sparkle revision. The hosted accounts and hosting
-services are not in it. The SBOM is not yet a release asset, and it omits
-what a build pulls in without a pin. Build provenance attestation is not
-done.
+services are not in it. It omits what a build pulls in without a pin.
+Build provenance attestation is not done: the app is built and signed on
+the release Mac, not in GitHub Actions, and the options wait for the owner
+([question 53](IMPLEMENTATION.md#questions-for-the-owner)).
 
 The generator reads only these forms, and refuses anything else. A refusal
 stops a new release at the check before its tag and its build, before
