@@ -207,6 +207,17 @@ struct HTTPTransportTests {
         #expect(requests.first?.body == requests.last?.body)
     }
 
+    @Test("an unreadable helper command refusal preserves its HTTP status")
+    func malformedHelperRefusal() async throws {
+        let host = "helper-malformed-refusal.test"
+        let session = StubURLProtocol.session(host: host, answers: [.init(status: 409, json: "{}")])
+        let client = HelperClient(baseURL: URL(string: "http://\(host):3000")!, helperToken: Self.token, session: session)
+        let result = HelperRequestResult(outcome: .finished, checks: [], toolVersion: nil)
+        await #expect(throws: LeverageClientError.unexpectedStatus(409)) {
+            _ = try await client.reportRequestResult(requestID: UUID(), result, key: IdempotencyKey())
+        }
+    }
+
     @Test("a read is not retried: its caller asks again")
     func readNotRetried() async throws {
         let transport = transport("readonce.test", answers: [.failure(.networkConnectionLost)])

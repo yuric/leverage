@@ -140,9 +140,9 @@ struct LiveAppCard: Equatable, Sendable {
     /// The binding of each button that answers an open Needs you item, in one place.
     static func bindings(of live: LiveApp, state: LiveAppState, in page: TaskPage) -> [LiveAppButton: SolutionBinding] {
         let action = live.actionID
-        func binding(_ kind: NeedsYouItem, _ choice: InboxChoice, byAction: Bool = true) -> SolutionBinding? {
+        func binding(_ kind: NeedsYouItem, _ choice: InboxChoice, byAction: Bool = true, itemID: UUID? = nil) -> SolutionBinding? {
             guard let item = page.inboxItems.last(where: {
-                $0.kind == kind && $0.state == .open && (!byAction || $0.actionID == action)
+                $0.kind == kind && $0.state == .open && (!byAction || $0.actionID == action) && (itemID == nil || $0.id == itemID)
             }), let revision = item.revision, item.choices.contains(choice) else { return nil }
             let shown = item.solutions?.first(where: { $0.choice == choice })?.shownValues ?? [:]
             return SolutionBinding(itemID: item.id, revision: revision, choice: choice, shownValues: shown)
@@ -169,8 +169,14 @@ struct LiveAppCard: Equatable, Sendable {
             found[.returnForRework] = binding(.stoppedAction, .returnForRework)
         default: break
         }
-        // Try again of a failed teardown is Remove app.
-        found[.removeApp] = binding(.appChangeFailed, .tryAgain)
+        // An older server opened at most one teardown item. Multiple
+        // failures are bound to the explicit selection in the card read.
+        let removals = page.inboxItems.filter {
+            $0.kind == .appChangeFailed && $0.state == .open && $0.actionID == action && $0.choices.contains(.tryAgain)
+        }
+        if let target = live.removeRetryItemID ?? (removals.count == 1 ? removals.first?.id : nil) {
+            found[.removeApp] = binding(.appChangeFailed, .tryAgain, itemID: target)
+        }
         return found.compactMapValues { $0 }
     }
 

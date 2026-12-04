@@ -124,7 +124,7 @@ final class StandInHostingService: @unchecked Sendable {
         }
     }
     /// The hosting service no longer has any grant record, as after their
-    /// 30 days: a removal that names one is refused `404 not_found`.
+    /// 30 days: a removal that names one is refused `404 grant_not_found`.
     func forgetGrants() { lock.withLock { grants.removeAll() } }
     /// The newest grant of the task.
     func newestGrant(task: UUID) -> String? { lock.withLock { newestGrant[task.contractString] } }
@@ -177,8 +177,16 @@ final class StandInHostingService: @unchecked Sendable {
         return StubURLProtocol.Answer(status: status, body: data, headers: ["Content-Type": "application/json"])
     }
 
+    /// The refusals answered so far, as "status code".
+    private var refusals: [String] = []
+    /// How many times the stand-in answered this refusal.
+    func answers(status: Int, code: String) -> Int {
+        lock.withLock { refusals.filter { $0 == "\(status) \(code)" }.count }
+    }
+
     private func error(_ status: Int, _ code: String) -> StubURLProtocol.Answer {
-        json(status, ["error": ["code": code, "message": "stand-in"]])
+        refusals.append("\(status) \(code)")
+        return json(status, ["error": ["code": code, "message": "stand-in"]])
     }
 
     private func encoded<Value: Encodable>(_ value: Value) -> Any {
@@ -400,14 +408,15 @@ final class StandInHostingService: @unchecked Sendable {
         return json(200, ["app": encoded(changed)])
     }
 
-    /// hosting-api.md, Remove app: a `grant_id` the service has no record
-    /// of for the task is `404 not_found`, whatever the app; one whose
+    /// hosting-api.md, Remove app: a task with no app is `404 not_found`;
+    /// a `grant_id` that names no grant of the task's app, which is there,
+    /// is `404 grant_not_found` (`Hosting::ControlApi#remove`); one whose
     /// deploy is not the live version, while another is, takes down that
     /// deploy only and leaves the app live.
     private func remove(_ task: String, _ body: [String: JSONValue]) -> StubURLProtocol.Answer {
         guard let app = apps[task] else { return error(404, "not_found") }
         if let grant = string(body, "grant_id") {
-            guard grants[grant]?.task == task else { return error(404, "not_found") }
+            guard grants[grant]?.task == task else { return error(404, "grant_not_found") }
             if app.state == .live, liveGrant[task] != grant {
                 return json(200, ["removal": ["state": "done", "scope": "deploy"], "app": encoded(app)])
             }

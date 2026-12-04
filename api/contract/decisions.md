@@ -1994,8 +1994,17 @@ deploy". Each contract file is widened in place.
   action, whose own result decides what the app is, a late `finished`
   writes nothing. Any other late result of such a request, a `failed` one
   included, is kept on the request as the helper's word that it stopped,
-  once, and writes nothing; the owner tries the change again from the
-  card.
+  once. What it writes depends on whether the card was waiting for that
+  word. It was, when the helper had taken the request up
+  (`app_change_unacknowledged`, below) and no newer Share or Remove app
+  of the action has been asked for since: then the Live app change failed
+  item the timeout opened resolves and a new one opens in its place, so
+  an open card reads again and offers the change. It was not, when no
+  helper had taken the request up, or a newer change was asked for (Cancel
+  asks again for a waived deploy's failed teardown without waiting): then
+  nothing is written, and the newer change's own result and item stand.
+  A new helper token is the same word for every such request, with the
+  same two cases (`HostedApps.acknowledge_change`).
 - **Try again on a failed teardown (gate 10, FR-180, FR-187).** `[shape]`
   The `live_app` family gains `teardown_failed`: the deploy was waived or
   its task cancelled after Start action, an open Live app change failed
@@ -2186,7 +2195,9 @@ deploy". Each contract file is widened in place.
   helper took it up has no result from that helper, and the card offers
   neither until then; the helper's late result, or a new helper token,
   which ends the old helper's calls, is that word
-  (`HostedApps.change_unacknowledged?`). A request no helper took up has
+  (`HostedApps.change_unacknowledged?`). The card exposes this wait as
+  `awaiting_change_acknowledgment`. While it or `pending` holds, the
+  open task page reads again even when no event arrives. A request no helper took up has
   no worker and needs none. Chosen over leaving a taken-up request to
   wait for its helper with no timer, which FR-187 rules out. After a
   Share the helper reads the app from the hosting service and reports the
@@ -2214,6 +2225,43 @@ deploy". Each contract file is widened in place.
   events are what an open task page reads again for. A deploy's
   `reserved_place?` still goes by `picked_up_at`: there a pickup the
   helper never learned of only asks for a removal that finds nothing.
+- **A removal that took down an earlier deploy only (FR-187).** `[shape]`
+  A `remove_app` request of scope deploy names the grant it takes down.
+  The helper's result carries `app_left`, the state the hosting service
+  reported the app in once the removal was done (`reserved`, `live` or
+  `removed`; absent when it has no app of the task, and from an earlier
+  helper). When the action has started again under another grant since
+  and the app was left reserved or live, the removal took nothing of the
+  deploy the card shows: no `app.removed` is written, in whichever order
+  the later grant's receipt and this result arrive, and only the open
+  Live app change failed items of that grant's removal resolve
+  (`HostedApps.superseded_removal?`), also when the result is late and
+  a newer change was asked for since (`HostedApps.acknowledge_change`).
+  In every other case a finished removal records `app.removed` as
+  before, a result that does not say what was left included.
+- **A Live app change failed item names its request (FR-180, FR-187).**
+  `[shape]` The item's facts carry `request_id`, the helper request that
+  failed, and a removal's item is bound through it to the grant that
+  removal takes down (`HostedApps.failed_removal_scope`). The word on one
+  grant's removal, done or failed, never resolves or replaces the item
+  of another grant's failed removal (`HostedApps.replaced_by?`): the
+  failed teardown of the deploy a Cancel ended keeps its item, and with
+  it Try again, while an earlier grant's removal reports. A failed Share
+  likewise leaves a grant-specific removal item open. A bound Try again
+  uses the scope and grant of its item’s request. The card's
+  `remove_retry_item_id` selects the current grant's failure when several
+  are open. A scoped removal settles its grant. It settles every item
+  when the helper confirms that no app exists or the app was removed.
+  Earlier helpers can report `app_found: true` without the resulting
+  state. Their scoped success still records the historical `app.removed`
+  event and leaves the other grants' teardown items open.
+  The stored facts of an earlier item lack `request_id`. Its teardown
+  uses the action's grant for both the retry and settlement.
+  Cancel queues each outstanding teardown before closing its items,
+  counting a pending removal for the same scope and grant. Distinct
+  grant removals queued by the same Cancel can each report a late result.
+  A late success after a newer change settles its own timeout. A late
+  failure after a sibling has confirmed the app gone opens nothing.
 - **A Share a new helper token fails is a failed change (FR-187).**
   `[shape]` `issue_helper_token` fails every unfinished request. For a
   `set_share` request it now goes through `HostedApps.record_change`, so

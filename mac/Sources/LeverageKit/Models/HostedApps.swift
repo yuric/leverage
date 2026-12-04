@@ -304,6 +304,8 @@ public struct LiveApp: Codable, Equatable, Sendable {
     /// or nil (FR-187). An older server, which sends none, and a change this
     /// version does not know both read as nil.
     public let pending: Pending?
+    /// A timed-out change still awaits the helper's word that it stopped.
+    public let awaitingChangeAcknowledgment: Bool
     /// Whether the card offers Share on or Share off: the server says so from
     /// the checks Set app share makes, and the Mac adds no rule (FR-181). An
     /// older server, which sends none, reads as false.
@@ -315,6 +317,8 @@ public struct LiveApp: Codable, Equatable, Sendable {
     /// Whether the card offers Remove app, from the checks Remove app makes
     /// (FR-181). An older server, which sends none, reads as false.
     public let removeOffered: Bool
+    /// The failed teardown the server selected for Remove app.
+    public let removeRetryItemID: UUID?
     /// The seq of the last event about the deploy, its own and its holds'.
     /// Each card command sends it back as `live_app_revision`, so the server
     /// refuses a click on a card that has since changed (FR-176, FR-187).
@@ -331,8 +335,8 @@ public struct LiveApp: Codable, Equatable, Sendable {
     public init(
         actionID: UUID, workspaceID: UUID, step: Step, helperStep: HostedRequestProgress.Step? = nil,
         cause: String? = nil, address: String? = nil, shared: Bool = false, shareUnconfirmed: Bool = false,
-        pending: Pending? = nil, shareOffered: Bool = false, makePrivateOffered: Bool = false,
-        removeOffered: Bool = false, revision: Int? = nil
+        pending: Pending? = nil, awaitingChangeAcknowledgment: Bool = false, shareOffered: Bool = false, makePrivateOffered: Bool = false,
+        removeOffered: Bool = false, removeRetryItemID: UUID? = nil, revision: Int? = nil
     ) {
         self.shareUnconfirmed = shareUnconfirmed
         self.makePrivateOffered = makePrivateOffered
@@ -345,16 +349,20 @@ public struct LiveApp: Codable, Equatable, Sendable {
         self.address = address
         self.shared = shared
         self.pending = pending
+        self.awaitingChangeAcknowledgment = awaitingChangeAcknowledgment
         self.shareOffered = shareOffered
         self.removeOffered = removeOffered
+        self.removeRetryItemID = removeRetryItemID
     }
 
     enum CodingKeys: String, CodingKey {
         case step, cause, address, shared, pending, revision
+        case awaitingChangeAcknowledgment = "awaiting_change_acknowledgment"
         case shareOffered = "share_offered"
         case shareUnconfirmed = "share_unconfirmed"
         case makePrivateOffered = "make_private_offered"
         case removeOffered = "remove_offered"
+        case removeRetryItemID = "remove_retry_item_id"
         case actionID = "action_id"
         case workspaceID = "workspace_id"
         case helperStep = "helper_step"
@@ -371,7 +379,9 @@ public struct LiveApp: Codable, Equatable, Sendable {
         address = try container.decodeIfPresent(String.self, forKey: .address)
         shared = try container.decodeIfPresent(Bool.self, forKey: .shared) ?? false
         pending = (try container.decodeIfPresent(String.self, forKey: .pending)).flatMap(Pending.init(rawValue:))
+        awaitingChangeAcknowledgment = try container.decodeIfPresent(Bool.self, forKey: .awaitingChangeAcknowledgment) ?? false
         shareOffered = try container.decodeIfPresent(Bool.self, forKey: .shareOffered) ?? false
+        removeRetryItemID = try container.decodeIfPresent(UUID.self, forKey: .removeRetryItemID)
         removeOffered = try container.decodeIfPresent(Bool.self, forKey: .removeOffered) ?? false
         shareUnconfirmed = try container.decodeIfPresent(Bool.self, forKey: .shareUnconfirmed) ?? false
         makePrivateOffered = try container.decodeIfPresent(Bool.self, forKey: .makePrivateOffered) ?? false
@@ -389,8 +399,10 @@ public struct LiveApp: Codable, Equatable, Sendable {
         try container.encode(address, forKey: .address)
         try container.encode(shared, forKey: .shared)
         try container.encode(pending, forKey: .pending)
+        try container.encode(awaitingChangeAcknowledgment, forKey: .awaitingChangeAcknowledgment)
         try container.encode(shareOffered, forKey: .shareOffered)
         try container.encode(removeOffered, forKey: .removeOffered)
+        try container.encode(removeRetryItemID, forKey: .removeRetryItemID)
         try container.encode(shareUnconfirmed, forKey: .shareUnconfirmed)
         try container.encode(makePrivateOffered, forKey: .makePrivateOffered)
     }

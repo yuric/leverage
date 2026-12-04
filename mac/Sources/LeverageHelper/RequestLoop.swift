@@ -27,6 +27,8 @@ struct RequestLoop: Sendable {
     /// the helper stopped, or given up on. What the request saved on this
     /// Mac can then be undone.
     let onUnaccepted: Unaccepted
+    /// The results kept to be sent when polling answers again (`isKept`).
+    let kept = KeptResults()
 
     typealias Unaccepted = @Sendable (HelperRequest, HelperRequestResult) async -> Void
 
@@ -65,60 +67,139 @@ struct RequestLoop: Sendable {
                 try? await Task.sleep(for: timings.pauseAfterError)
                 continue
             }
+            // The server answers again: what could not be sent goes now.
+            resendKept()
             guard let request = next.request else { continue }
             running.start(request) {
                 guard !Task.isCancelled else { return }
                 log.info("doing \(request.kind.rawValue) request \(request.id.contractString)")
                 guard let result = await handle(request) else { return }
-                guard !Task.isCancelled, await report(result, of: request) else {
-                    await onUnaccepted(request, result)
-                    return
-                }
+                await deliver(KeptResults.Entry(request: request, result: result, key: IdempotencyKey()))
             }
         }
         return .cancelled
     }
 
-    /// How many times one result is sent before the helper gives up on it.
-    static let reportAttempts = 30
+    /// Whether a result of this kind is kept once its sends are used up,
+    /// to be sent when polling answers again. The change a Share or a
+    /// removal made on the hosting service stands whether or not the
+    /// server heard of it, and the server waits for the helper's word on a
+    /// change it knows the helper took up (FR-187): thrown away, the card
+    /// would wait until a new helper token. Any other result is given up
+    /// on, and what its request saved on this Mac is undone.
+    static func isKept(_ kind: HelperRequestKind) -> Bool { kind == .setShare || kind == .removeApp }
 
-    /// Sends a request's result under one key, again with the same key
-    /// while the network or the server fails (a lost result would leave the
-    /// request picked up and unfinished), pausing at most 2 seconds between
-    /// sends (CL-31), until it is accepted, refused, the helper stops, or
-    /// `reportAttempts` sends have failed. True when the server took it.
-    /// A send the network failed may still have reached the server, so
-    /// false means "not known to be taken".
-    private func report(_ result: HelperRequestResult, of request: HelperRequest) async -> Bool {
-        let key = IdempotencyKey()
-        var pause = timings.pauseAfterError
-        for attempt in 1...Self.reportAttempts {
-            do {
-                _ = try await api.reportRequestResult(requestID: request.id, result, key: key)
-                return true
-            } catch {
-                if !Self.isWorthSendingAgain(error) {
-                    log.warning("the result of request \(request.id.contractString) was not accepted")
-                    return false
-                }
-                if Task.isCancelled || attempt == Self.reportAttempts {
-                    log.warning("the result of request \(request.id.contractString) could not be sent")
-                    return false
-                }
-                try? await Task.sleep(for: pause)
-                pause = min(pause * 2, .seconds(2))
+    /// Sends a result; one that could not be sent is kept when its kind is
+    /// (`isKept`) and the helper is not stopping, and handed back otherwise,
+    /// as one the server refused is.
+    private func deliver(_ entry: KeptResults.Entry) async {
+        let sent: Sent = Task.isCancelled ? .unsent : await report(entry.result, of: entry.request, key: entry.key)
+        switch sent {
+        case .taken:
+            return
+        case .unsent where Self.isKept(entry.request.kind) && !Task.isCancelled:
+            log.warning("the result of request \(entry.request.id.contractString) is kept to be sent again")
+            kept.put(entry)
+        case .unsent, .refused:
+            await onUnaccepted(entry.request, entry.result)
+        }
+    }
+
+    /// Sends each kept result again, under the key it was first sent with.
+    /// One whose request is still being worked stays kept for the next
+    /// poll (`RunningRequests.start` runs nothing for it).
+    private func resendKept() {
+        for waiting in kept.all {
+            running.start(waiting.request) {
+                guard let entry = kept.take(waiting.request.id) else { return }
+                await deliver(entry)
             }
         }
-        return false
     }
 
-    /// A failure the same send may get past: the network, or the server
-    /// answering 5xx. An answer the server gave (a refusal, 4xx) is final.
-    static func isWorthSendingAgain(_ error: any Error) -> Bool {
-        if error is URLError { return true }
-        if case LeverageClientError.unexpectedStatus(let status)? = error as? LeverageClientError { return status >= 500 }
-        return false
+    /// How many times one result is sent before the helper gives up on it,
+    /// or keeps it for when polling answers again (`isKept`).
+    static let reportAttempts = 30
+
+    /// How a result's sends ended.
+    private enum Sent { case taken, refused, unsent }
+
+    /// Sends a request's result under one key, again with the same key
+    /// after every answer that is not final (`isFinal`: a lost result
+    /// would leave the request picked up and unfinished), pausing at most
+    /// 2 seconds between sends (CL-31), until it is taken, finally
+    /// refused, the helper stops, or `reportAttempts` sends have failed.
+    /// A send the network failed may still have reached the server, so
+    /// `unsent` means "not known to be taken".
+    private func report(_ result: HelperRequestResult, of request: HelperRequest, key: IdempotencyKey) async -> Sent {
+        var pause = timings.pauseAfterError
+        for attempt in 1...Self.reportAttempts {
+            let refusal: any Error
+            do {
+                // A 409 the transport decoded is returned, not thrown.
+                let outcome = try await api.reportRequestResult(requestID: request.id, result, key: key)
+                _ = try outcome.completedResult()
+                return .taken
+            } catch {
+                refusal = error
+            }
+            if Self.isFinal(refusal) {
+                log.warning("the result of request \(request.id.contractString) was not accepted")
+                return .refused
+            }
+            if Self.exhaustedWorkspaceLockRetry(refusal) || Task.isCancelled || attempt == Self.reportAttempts {
+                log.warning("the result of request \(request.id.contractString) could not be sent")
+                return .unsent
+            }
+            try? await Task.sleep(for: pause)
+            pause = min(pause * 2, .seconds(2))
+        }
+        return .unsent
     }
+
+    /// The statuses the API answers a request it will not take with: 400
+    /// (malformed), 401 (the token ended), 404 (no such request), 409 (a
+    /// refusal) and 422 (invalid, or the key was used for another body).
+    static let finalStatuses: Set<Int> = [400, 401, 404, 409, 422]
+
+    /// Whether an answer to a command says the server will never take it,
+    /// however often it is sent. These, by name, and nothing else:
+    ///
+    /// - a transport error `malformed`, `invalid`, `key_reused`,
+    ///   `not_found` or `unauthenticated`;
+    /// - a refusal (409) with any code but `workspace_locked`, which ends
+    ///   when the workspace is opened again;
+    /// - one of `finalStatuses` with a body the client could not read.
+    ///
+    /// Every other answer may pass, and the same send may then be taken:
+    /// the network's failure, `service_unavailable` (503),
+    /// `workspace_locked` (423), a command still pending, any 5xx and any
+    /// status or body the contract does not have. A transport code or a
+    /// refusal code added later is not final until it is named here.
+    static func isFinal(_ error: any Error) -> Bool {
+        if let transport = error as? TransportError {
+            switch transport.code {
+            case .malformed, .invalid, .keyReused, .notFound, .unauthenticated: return true
+            case .serviceUnavailable, .workspaceLocked, .deviceSessionExpired, .accountMismatch,
+                 .localPasswordRequired, .localPasswordRateLimited:
+                return false
+            }
+        }
+        switch error as? LeverageClientError {
+        case .refused(let refusal)?: return refusal.code != .workspaceLocked
+        case .unexpectedStatus(let status)?: return finalStatuses.contains(status)
+        default: return false
+        }
+    }
+
+    /// HelperClient already waited through its full retry window for this response.
+    static func exhaustedWorkspaceLockRetry(_ error: any Error) -> Bool {
+        (error as? TransportError)?.code == .workspaceLocked
+    }
+
+    /// Whether the same send may get past the failure: every answer that
+    /// is not final.
+    static func isWorthSendingAgain(_ error: any Error) -> Bool { !isFinal(error) }
 
     /// A `401`, with its transport body or without one.
     static func isUnauthorized(_ error: any Error) -> Bool {
@@ -126,6 +207,25 @@ struct RequestLoop: Sendable {
         if case LeverageClientError.unexpectedStatus(401)? = error as? LeverageClientError { return true }
         return false
     }
+}
+
+/// The results that could not be sent and are kept, by request, each with
+/// the key it was first sent under, so the server takes it once however
+/// often it is sent. Kept in this helper only: a helper started again has
+/// a new token, at which the server ends every earlier request itself.
+final class KeptResults: @unchecked Sendable {
+    struct Entry: Sendable {
+        let request: HelperRequest
+        let result: HelperRequestResult
+        let key: IdempotencyKey
+    }
+
+    private let lock = NSLock()
+    private var entries: [UUID: Entry] = [:]
+
+    func put(_ entry: Entry) { lock.withLock { entries[entry.request.id] = entry } }
+    func take(_ id: UUID) -> Entry? { lock.withLock { entries.removeValue(forKey: id) } }
+    var all: [Entry] { lock.withLock { Array(entries.values) } }
 }
 
 /// The requests being done, by id, so a request handed out again while it

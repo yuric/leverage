@@ -901,6 +901,25 @@ struct LiveAppCardTests {
         }
     }
 
+    @Test("Remove app confirms the teardown named by the card in either failure order")
+    func removeAppUsesPreferredTeardown() async throws {
+        let current = Fixtures.held(.appChangeFailed, choices: [.tryAgain, .openTask, .other])
+        let earlier = Fixtures.held(.appChangeFailed, choices: [.tryAgain, .openTask, .other])
+        let original = Fixtures.liveApp(.waived, removeOffered: true)
+        let data = try JSONEncoder().encode(original)
+        var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        fields["remove_retry_item_id"] = current.id.contractString
+        let live = try JSONDecoder().decode(LiveApp.self, from: JSONSerialization.data(withJSONObject: fields))
+        let expected = Fixtures.page(live, items: [current])
+        for items in [[current, earlier], [earlier, current]] {
+            let page = Fixtures.page(live, action: Fixtures.action(.waived), state: .done, items: items)
+            let (model, owner, _, _, _) = await loaded(page)
+            await model.perform(.removeApp)
+            await model.confirmRemove()
+            #expect(owner.calls.last?.body == Self.itemBody(expected, .appChangeFailed, "try_again"))
+        }
+    }
+
     /// The binding a card waiting for approval sends for `choice`.
     static func bindingBody(
         _ item: InboxItem, revision: Int, digest: String, choice: String, liveAppRevision: Int = Fixtures.revision

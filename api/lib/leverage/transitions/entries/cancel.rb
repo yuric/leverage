@@ -39,9 +39,7 @@ module Leverage
           PendingTransitions.cancel(ctx, pending, "task_cancelled") if pending
           withdraw_work(ctx)
           HostedApps.withdraw(ctx, @task)
-          deploy = HostedApps.open_deploy(@task)
-          HostedApps.tear_down(ctx, @task, deploy) if deploy
-          HostedApps.tear_down_again(ctx, @task)
+          HostedApps.cancel_teardowns(ctx, @task)
           Leases.end_lease(ctx, @task)
           Review.where(workspace_id: @task.workspace_id, task_id: @task.id, verdict: nil).find_each do |review|
             Leases.end_lease(ctx, review)

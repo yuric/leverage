@@ -77,6 +77,10 @@ struct WorkSnapshot: Sendable {
     /// deleted in it: the tests change the folder's path here. Nil outside
     /// tests.
     var afterOpen: (@Sendable () -> Void)?
+    /// Called by `take` once its copy is hashed, before it is published,
+    /// with the copy's name in the task's folder: the tests replace the
+    /// entry here. Nil outside tests.
+    var afterHash: (@Sendable (String) -> Void)?
 
     var root: URL { supportFolder.appendingPathComponent("snapshots", isDirectory: true) }
 
@@ -222,30 +226,54 @@ struct WorkSnapshot: Sendable {
         guard let held = makeTaskFolder(taskID: taskID) else { throw .copyFailed }
         let stagingName = ".taking-\(UUID().uuidString.lowercased())"
         let hash: String
+        guard let staged = held.folder.makeFolder(stagingName) else { throw .copyFailed }
+        defer { held.remove(stagingName, matching: staged) }
         do {
-            let staged = try Self.copyTree(from: source, to: stagingName, in: held.folder, limits: limits)
+            try TreeCopy(limits: limits).contents(of: source, into: staged)
             try Self.makeReadOnly(staged)
             hash = try Self.hash(staged)
         } catch {
-            held.remove(stagingName)
             throw error == .tooLarge ? .tooLarge : .copyFailed
         }
+        afterHash?(stagingName)
+        // The folder whose bytes were hashed, kept open: the copy just
+        // made, or the snapshot already there when it has the same hash.
+        let hashed: OpenFolder
         let fresh: Bool
-        if let present = held.folder.child(hash), (try? Self.hash(present)) == hash {
-            held.remove(stagingName)
+        guard held.folder.child(stagingName)?.isSame(as: staged) == true else {
+            throw .copyFailed
+        }
+        guard isInPlace(held, taskID: taskID) else { throw .copyFailed }
+        if let present = held.folder.child(hash) {
+            if (try? Self.hash(present)) == hash {
+                hashed = present
+            } else {
+                // Repair the recorded path atomically. Set aside the
+                // damaged directory until the server records the repair
+                // and keepOnly retires the obsolete copies.
+                let displaced = ".damaged-\(UUID().uuidString.lowercased())"
+                guard held.exchange(stagingName, with: hash),
+                      held.folder.child(stagingName)?.isSame(as: present) == true,
+                      held.rename(stagingName, to: displaced),
+                      held.folder.child(displaced)?.isSame(as: present) == true else { throw .copyFailed }
+                hashed = staged
+            }
+            // A prior submission may already refer to this path. Keep
+            // the repaired copy there even if this submission is refused.
             fresh = false
         } else {
-            held.remove(hash)
-            guard held.rename(stagingName, to: hash) else {
-                held.remove(stagingName)
-                throw .copyFailed
-            }
+            guard held.rename(stagingName, to: hash) else { throw .copyFailed }
+            hashed = staged
             fresh = true
         }
-        // The path answered names the folder the copy is in only while the
-        // task's folder is still where it was opened.
-        guard isInPlace(held, taskID: taskID) else {
-            if fresh { held.remove(hash) }
+        // The path answered must lead to the very folder that was hashed.
+        // A rename goes by name, so an entry put in the copy's place after
+        // it was hashed would be published under its hash; and the task's
+        // folder must still be where it was opened. Each is compared as
+        // the same object (device and inode) with what is held open.
+        guard isInPlace(held, taskID: taskID), let published = held.folder.child(hash),
+              published.isSame(as: hashed) else {
+            if fresh { held.remove(hash, matching: staged) }
             throw .copyFailed
         }
         return (hash, location(taskID: taskID, hash: hash), fresh)
@@ -316,9 +344,35 @@ struct WorkSnapshot: Sendable {
         /// Removes the entry `name` with all in it, never through a link.
         func remove(_ name: String) { folder.removeEntry(name) }
 
+        /// Empty only the directory held open by this take. Never reopen
+        /// a name for recursive removal after checking its identity.
+        func remove(_ name: String, matching owned: OpenFolder) {
+            guard folder.child(name)?.isSame(as: owned) == true else { return }
+            fchmod(owned.descriptor, 0o700)
+            for entry in owned.names() ?? [] { owned.removeEntry(entry) }
+            if folder.child(name)?.isSame(as: owned) == true {
+                unlinkat(folder.descriptor, name, AT_REMOVEDIR)
+            }
+        }
+
         func rename(_ name: String, to other: String) -> Bool {
             guard WorkSnapshot.isEntryName(name), WorkSnapshot.isEntryName(other) else { return false }
-            return renameat(folder.descriptor, name, folder.descriptor, other) == 0
+            #if canImport(Darwin)
+            return renameatx_np(folder.descriptor, name, folder.descriptor, other, UInt32(RENAME_EXCL)) == 0
+            #else
+            return Darwinish.renameat2?(folder.descriptor, name, folder.descriptor, other, 1 /* RENAME_NOREPLACE */) == 0
+            #endif
+        }
+
+        /// Swaps two entries without deleting either, including if a
+        /// name changes hands during publication.
+        func exchange(_ name: String, with other: String) -> Bool {
+            guard WorkSnapshot.isEntryName(name), WorkSnapshot.isEntryName(other) else { return false }
+            #if canImport(Darwin)
+            return renameatx_np(folder.descriptor, name, folder.descriptor, other, UInt32(RENAME_SWAP)) == 0
+            #else
+            return Darwinish.renameat2?(folder.descriptor, name, folder.descriptor, other, 2 /* RENAME_EXCHANGE */) == 0
+            #endif
         }
 
         /// Removes the task's folder itself from the root when it is empty.
@@ -578,10 +632,14 @@ struct WorkSnapshot: Sendable {
         @discardableResult
         func folder(_ source: OpenFolder, to name: String, in parent: OpenFolder) throws(Failure) -> OpenFolder {
             guard let made = parent.makeFolder(name) else { throw .copyFailed }
-            try source.forEachName { (name: String) throws(Failure) in
-                try entry(name, in: source, to: made)
-            }
+            try contents(of: source, into: made)
             return made
+        }
+
+        func contents(of source: OpenFolder, into destination: OpenFolder) throws(Failure) {
+            try source.forEachName { (name: String) throws(Failure) in
+                try entry(name, in: source, to: destination)
+            }
         }
 
         private func entry(_ name: String, in source: OpenFolder, to destination: OpenFolder) throws(Failure) {
@@ -680,6 +738,12 @@ struct WorkSnapshot: Sendable {
 /// The C library's `open`, `read` and `write`, named apart from the methods
 /// above that share their names.
 private enum Darwinish {
+    #if canImport(Glibc)
+    // Swift's Glibc overlay omits the GNU renameat2 declaration.
+    typealias RenameAt2 = @convention(c) (Int32, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, UInt32) -> Int32
+    static let renameat2: RenameAt2? = dlsym(nil, "renameat2").map { unsafeBitCast($0, to: RenameAt2.self) }
+    #endif
+
     static func open(_ path: String, _ flags: Int32, _ mode: mode_t = 0) -> Int32 {
         #if canImport(Darwin)
         Darwin.open(path, flags, mode)

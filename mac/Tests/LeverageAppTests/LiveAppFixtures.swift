@@ -95,13 +95,14 @@ enum LiveAppFixtures {
 
     static func liveApp(
         _ step: LiveApp.Step, helperStep: HostedRequestProgress.Step? = nil, cause: String? = nil,
-        address: String? = nil, shared: Bool = false, pending: LiveApp.Pending? = nil,
+        address: String? = nil, shared: Bool = false, pending: LiveApp.Pending? = nil, awaitingChangeAcknowledgment: Bool = false,
         shareOffered: Bool = false, removeOffered: Bool = false, revision: Int? = revision,
         shareUnconfirmed: Bool = false, makePrivateOffered: Bool = false
     ) -> LiveApp {
         LiveApp(
             actionID: actionID, workspaceID: workspaceID, step: step, helperStep: helperStep, cause: cause,
             address: address, shared: shared, shareUnconfirmed: shareUnconfirmed, pending: pending,
+            awaitingChangeAcknowledgment: awaitingChangeAcknowledgment,
             shareOffered: shareOffered, makePrivateOffered: makePrivateOffered,
             removeOffered: removeOffered, revision: revision)
     }
@@ -232,13 +233,13 @@ enum LiveAppFixtures {
     /// The server offers Share and Remove app on a live app with no change pending,
     /// unless a test says what the server said.
     static func live(
-        address: String? = address, shared: Bool = false, pending: LiveApp.Pending? = nil,
+        address: String? = address, shared: Bool = false, pending: LiveApp.Pending? = nil, awaitingChangeAcknowledgment: Bool = false,
         shareOffered: Bool? = nil, removeOffered: Bool? = nil,
         shareUnconfirmed: Bool = false, makePrivateOffered: Bool = false, state: TaskState = .done
     ) -> TaskPage {
         page(
             liveApp(
-                .live, address: address, shared: shared, pending: pending,
+                .live, address: address, shared: shared, pending: pending, awaitingChangeAcknowledgment: awaitingChangeAcknowledgment,
                 shareOffered: shareOffered ?? (pending == nil), removeOffered: removeOffered ?? (pending == nil),
                 shareUnconfirmed: shareUnconfirmed, makePrivateOffered: makePrivateOffered),
             action: action(.done), state: state,

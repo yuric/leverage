@@ -19869,6 +19869,19 @@
               "null"
             ],
             "description": "For a finished remove_app: true when the hosting service had an app of the task to take down, false when it answered that the task has none (404 not_found); absent or null otherwise, and from an earlier helper. Kept on the request row, never in an event. Only true is evidence that the hosting service binds the task's app to an action, which refuses adding Deploy a live app again (FR-180, docs/IMPLEMENTATION.md question 57)."
+          },
+          "app_left": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "reserved",
+              "live",
+              "removed",
+              null
+            ],
+            "description": "For a finished remove_app: the state the hosting service reports the task's app in once the removal is done; absent or null when it has no app of the task, otherwise, and from an earlier helper. Kept on the request row, never in an event. A removal of one deploy (scope deploy) that left the app reserved or live, reported once the action has started again under another grant, took down the earlier deploy only and records no app.removed (FR-187)."
           }
         },
         "required": [
@@ -30373,6 +30386,10 @@
             ],
             "description": "The change the owner asked for that the helper has not yet reported (its set_share or remove_app request is unfinished): the card shows it as changing until the result arrives (FR-187). Null otherwise."
           },
+          "awaiting_change_acknowledgment": {
+            "type": "boolean",
+            "description": "Whether a timed-out change the helper took up still awaits its acknowledgment. The open card reads again while this or pending holds (FR-187)."
+          },
           "share_offered": {
             "type": "boolean",
             "description": "Whether the card offers the Share toggle, which asks for the opposite of shared: Set app share would accept it now (its task state and live_app guards; on a cancelled task only Share off, so never for a private app there), and no change is pending or waiting for the helper's word that it stopped (FR-181, FR-187). The card adds no rule of its own."
@@ -30380,6 +30397,11 @@
           "make_private_offered": {
             "type": "boolean",
             "description": "Whether the card offers Make private, which sends Set app share with shared false whatever shared says: Set app share would accept it now, no change is pending, and either share_unconfirmed is true or the task is cancelled and its app is not recorded as shared (so a cancelled task's app can always be made private, though its toggle is not offered). The card leaves it out beside a toggle that already asks for Share off (FR-187)."
+          },
+          "remove_retry_item_id": {
+            "type": ["string", "null"],
+            "format": "uuid",
+            "description": "The failed teardown item the card's Remove app retries. It prefers the current grant when more than one has failed. Null for an ordinary removal."
           },
           "remove_offered": {
             "type": "boolean",
@@ -30397,9 +30419,11 @@
           "shared",
           "share_unconfirmed",
           "pending",
+          "awaiting_change_acknowledgment",
           "share_offered",
           "make_private_offered",
-          "remove_offered"
+          "remove_offered",
+          "remove_retry_item_id"
         ],
         "examples": [
           {
@@ -30413,9 +30437,11 @@
             "shared": false,
             "share_unconfirmed": true,
             "pending": "share_on",
+            "awaiting_change_acknowledgment": false,
             "share_offered": false,
             "make_private_offered": false,
-            "remove_offered": false
+            "remove_offered": false,
+            "remove_retry_item_id": null
           }
         ]
       },

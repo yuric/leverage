@@ -473,11 +473,35 @@ module Leverage
     # stopped, kept as the request's result. When the card was waiting for
     # it, Live app change failed opens again in place of the timer's: the
     # card offers the change again from here, and those events are what
-    # an open card in an otherwise idle workspace reads it again for.
+    # an open card in an otherwise idle workspace reads it again for. Not
+    # when a newer change of the action was asked for since (Cancel asks
+    # for a waived deploy's failed teardown again without waiting): that
+    # one's own result says what the app is, and its item, if it failed,
+    # is the one that offers Try again. A late done that reaches here has
+    # such a newer change. A scoped removal still settles its own timeout.
+    # If a sibling already settled the timeout, no failure reopens it.
     def acknowledge_change(ctx, request, result)
-      waited_for = request.progress.any?
       request.update!(result: result, updated_at: ctx.at)
-      record_change(ctx, request, finished: false) if waited_for
+      task, action = change_target(request)
+      return unless action
+
+      # A newer change decides the app's state. The late helper can still
+      # settle its own timeout, including an older helper that gave no
+      # app_left. A sibling's confirmed removal may have settled it first.
+      items = change_items(action).select do |item|
+        if item.facts["request_id"]
+          item.facts["request_id"] == request.id
+        elsif request.kind == REMOVE_APP
+          failed_removal_scope(item, action) == removal_scope(request)
+        else
+          item.facts["change"] == change_of(request)
+        end
+      end
+      if result["outcome"] == "finished" && request.kind == REMOVE_APP
+        items.each { |item| resolve_change_item(ctx, task, item, nil) }
+      elsif request.progress.any? && !newer_change?(request) && items.any?
+        record_change(ctx, request, finished: false)
+      end
     end
 
     # The refusal of a Set app share or Remove app the state table
@@ -503,14 +527,21 @@ module Leverage
       queue_removal(ctx, task, action, **removal) if removal
     end
 
-    # Cancel resolves the task's Needs you items, the Live app change
-    # failed item of a waived deploy's failed teardown among them, which
-    # alone offers Try again (gate 10). So Cancel asks for that teardown
-    # again first; if it fails again, its new item offers Try again on the
-    # cancelled task (FR-180, FR-187).
-    def tear_down_again(ctx, task)
-      action = Actions.for_task(task).find_by(kind: DEPLOY, state: "waived")
-      queue_removal(ctx, task, action, **teardown_scope(action)) if action && failed_teardown?(action)
+    # Cancel resolves every open item. Before that, cover the deploy it
+    # revokes and each outstanding failed teardown. A recorded live app
+    # stays online on Cancel; only an earlier grant can still need teardown.
+    def cancel_teardowns(ctx, task)
+      action = Actions.for_task(task).find_by(kind: DEPLOY)
+      return unless action
+
+      scopes = failed_teardowns(action).map(&:last)
+      if live_app?(action)
+        scopes.select! { |scope| scope[:scope] == "deploy" && scope[:grant_id] != action.grant_id }
+      end
+      removal = teardown_of(task, action)
+      scopes << removal if removal
+      queued = unfinished(task, REMOVE_APP, action: action).map { |r| removal_scope(r) }
+      (scopes.uniq - queued).each { |scope| queue_removal(ctx, task, action, **scope) }
     end
 
     # The removal a deploy that ends now needs, or nil. A started one: only
@@ -545,6 +576,36 @@ module Leverage
       action.grant_id.present? ? { scope: "deploy", grant_id: action.grant_id } : { scope: "app" }
     end
 
+    # Legacy items predate request_id and used the action's grant. New
+    # items retain the exact request that the selected solution retries.
+    def failed_teardowns(action)
+      change_items(action).filter_map do |item|
+        scope = failed_removal_scope(item, action)
+        [ item, scope ] if scope
+      end
+    end
+
+    def failed_removal_scope(item, action)
+      return unless item.facts["change"] == "remove"
+      return teardown_scope(action) unless item.facts["request_id"]
+
+      removal = removal_request(item)
+      removal_scope(removal) if removal && removal.params["action_id"] == action.id
+    end
+
+    def removal_scope(request)
+      { scope: request.params.fetch("scope"), grant_id: request.params["grant_id"] }.compact
+    end
+
+    # The card and its revision-only command use the same target. A bound
+    # Needs you solution always selects the item the owner picked.
+    def teardown_retry(action, item_id: nil)
+      failures = failed_teardowns(action)
+      return failures.find { |item, _scope| item.id == item_id } if item_id
+
+      failures.find { |_item, scope| scope[:grant_id] == action.grant_id } || failures.first
+    end
+
     # --- Set app share and Remove app results (FR-187) -----------------------
 
     CHANGE_FAILED = "app_change_failed".freeze
@@ -564,30 +625,85 @@ module Leverage
     end
 
     # The helper's result of a set_share or remove_app request: done writes
-    # app.share_set or app.removed, as the app, and resolves the App change
-    # failed item it answers; failed opens that item, naming the change, in
-    # place of an earlier open one for the action.
+    # app.share_set or app.removed, as the app, and resolves the Live app
+    # change failed items it answers; failed opens that item, naming the
+    # change and the request (facts request_id), in place of the open ones
+    # it follows (replaced_by?). An item for a removal is bound through
+    # its request to the grant that removal takes down, so the word on
+    # one grant's removal never answers another grant's failed teardown,
+    # which alone offers Try again (failed_teardown?).
     def record_change(ctx, request, finished:)
-      task = Task.find_by(workspace_id: request.workspace_id, id: request.params["task_id"])
-      action = task && Action.find_by(workspace_id: request.workspace_id, id: request.params["action_id"], task_id: task.id)
+      task, action = change_target(request)
       return unless action
 
       change = change_of(request)
       open = change_items(action)
       if finished
-        event = if change == "remove"
-          ctx.emit("app.removed", task: task, subject: action, payload: {}, **as_caller(ctx))
-        else
+        event = if change != "remove"
           ctx.emit("app.share_set", task: task, subject: action, payload: { shared: change == "share_on" }, **as_caller(ctx))
+        elsif !superseded_removal?(request, action)
+          ctx.emit("app.removed", task: task, subject: action, payload: {}, **as_caller(ctx))
         end
-        open = open.select { |item| change == "remove" || SHARE_CHANGES.include?(item.facts["change"]) }
-        open.each { |item| resolve_change_item(ctx, task, item, event) }
+        answered = if change != "remove"
+          open.select { |item| SHARE_CHANGES.include?(item.facts["change"]) }
+        elsif request.params["scope"] == "app" || request.result["app_left"] == "removed" || request.result["app_found"] == false
+          open
+        else
+          open.select { |item| failed_removal_scope(item, action) == removal_scope(request) }
+        end
+        answered.each { |item| resolve_change_item(ctx, task, item, event) }
       else
-        open.each { |item| resolve_change_item(ctx, task, item, nil) }
+        open.select { |item| replaced_by?(item, request, action) }.each { |item| resolve_change_item(ctx, task, item, nil) }
         item = InboxItem.create!(workspace_id: task.workspace_id, kind: CHANGE_FAILED, about_kind: "task", about_id: task.id,
-          facts: { "action_id" => action.id, "change" => change }, opened_at: ctx.at, choices: change_choices(request, action))
+          facts: { "action_id" => action.id, "change" => change, "request_id" => request.id }, opened_at: ctx.at,
+          choices: change_choices(request, action))
         ctx.emit("inbox.opened", task: task, subject: item, payload: { kind: CHANGE_FAILED }, **as_caller(ctx))
       end
+    end
+
+    # The task and the action a set_share or remove_app request names.
+    def change_target(request)
+      task = Task.find_by(workspace_id: request.workspace_id, id: request.params["task_id"])
+      [ task, task && Action.find_by(workspace_id: request.workspace_id, id: request.params["action_id"], task_id: task.id) ]
+    end
+
+    # The request a removal failure names. Historical items have no reference.
+    def removal_request(item)
+      id = item.facts["request_id"]
+      HelperRequest.find_by(workspace_id: item.workspace_id, id: id, kind: REMOVE_APP) if id && item.facts["change"] == "remove"
+    end
+
+    # A newer failure for the action takes the place of an open item,
+    # except that a grant's removal item stays open through failures of
+    # Share or another grant's removal: neither addresses that teardown.
+    def replaced_by?(item, request, action)
+      bound = failed_removal_scope(item, action)&.fetch(:grant_id, nil)
+      return true unless bound
+      return false unless request.kind == REMOVE_APP
+
+      grant = request.params["grant_id"].presence
+      grant.nil? || bound == grant
+    end
+
+    # A removal of one deploy (scope deploy) names the grant it takes
+    # down. When the action has started again since, under another grant,
+    # and the helper reports that the removal left the app there
+    # (app_left live or reserved, from the hosting service's answer), it
+    # took down the earlier deploy only: the app the card shows, the later
+    # grant's, is not removed, whichever of that grant's receipt and this
+    # result arrives first (FR-187). A result that does not say what was
+    # left (an earlier helper's) is read as before.
+    APP_LEFT = %w[live reserved].freeze
+
+    def scoped_app_left?(request)
+      request.kind == REMOVE_APP && request.params["scope"] == "deploy" && APP_LEFT.include?(request.result&.fetch("app_left", nil))
+    end
+
+    def superseded_removal?(request, action)
+      return false unless scoped_app_left?(request)
+
+      grant = request.params["grant_id"]
+      grant.present? && action.grant_id.present? && grant != action.grant_id
     end
 
     # A teardown that a Waive or a Cancel queued (the action no longer
@@ -626,8 +742,18 @@ module Leverage
     def late_change_accepted?(request) = late_change?(request) && !newer_change?(request)
 
     def newer_change?(request)
-      HelperRequest.where(workspace_id: request.workspace_id, kind: CHANGE_KINDS).where.not(id: request.id)
-        .where("params->>'action_id' = ?", request.params["action_id"]).where(requested_at: request.requested_at..).exists?
+      peers = HelperRequest.where(workspace_id: request.workspace_id, kind: CHANGE_KINDS).where.not(id: request.id)
+        .where("params->>'action_id' = ?", request.params["action_id"])
+      return true if peers.where("requested_at > ?", request.requested_at).exists?
+
+      # Cancel queues its grant retries together, at one instant. Distinct
+      # grants in that batch do not supersede one another.
+      simultaneous = peers.where(requested_at: request.requested_at)
+      if request.kind == REMOVE_APP && request.params["scope"] == "deploy"
+        simultaneous = simultaneous.where("kind <> ? OR params->>'scope' IS DISTINCT FROM 'deploy' OR params->>'grant_id' = ?",
+          REMOVE_APP, request.params["grant_id"])
+      end
+      simultaneous.exists?
     end
 
     def change_items(action)
@@ -783,12 +909,14 @@ module Leverage
       pending = pending_change(task, action)
       shared = shared?(action)
       unconfirmed = share_unconfirmed?(task, action)
+      remove = remove_offered?(task, action, pending: pending)
+      retry_item = teardown_retry(action)&.first if remove && app_guard(action) == "teardown_failed"
       { action_id: action.id, workspace_id: task.workspace_id, revision: card_revision(action), step: card_step(task, action, hold),
         helper_step: helper_step(task, action), cause: hold && cause_of(hold),
-        address: action.app_address, shared: shared, share_unconfirmed: unconfirmed, pending: pending,
+        address: action.app_address, shared: shared, share_unconfirmed: unconfirmed, pending: pending, awaiting_change_acknowledgment: change_unacknowledged?(action),
         share_offered: share_offered?(task, action, shared: shared, pending: pending),
         make_private_offered: make_private_offered?(task, action, shared: shared, pending: pending, unconfirmed: unconfirmed),
-        remove_offered: remove_offered?(task, action, pending: pending) }
+        remove_offered: remove, remove_retry_item_id: retry_item&.id }
     end
 
     def card_step(task, action, hold)
