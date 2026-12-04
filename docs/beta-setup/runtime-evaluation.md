@@ -749,11 +749,12 @@ The evidence came from the board read, row comparison and event replay.
 Seat and scheduled-job continuity were outside this fixture.
 
 This exercised the released restore command on an isolated Mac fixture.
-The [new staging command](../DEPLOY.md) was exercised separately in Rails
+The [new staging command](../DEPLOY.md#staging-a-runtime-change-in-a-developer-rehearsal)
+was exercised separately in Rails
 production mode in a disposable PostgreSQL cluster. It refused the beta.6
 dump with 42 migrations. An independent copy was upgraded to the current
 43 migrations and backed up. Staging that dump restored both comments and
-all 19 events, cleared the source backup history and passed replay and
+all 19 events, cleared the copied backup history and passed replay and
 audit. A second staging attempt refused the occupied destination. The installed
 app still needs automated writer fencing across crashes, cutover selection
 and a rehearsal through its normal launch path before public rollout.

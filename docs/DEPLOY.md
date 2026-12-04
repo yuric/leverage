@@ -1346,7 +1346,10 @@ folder. Set `recovery_project` to a new project name and `dump_name` to
 the verified backup in that folder. Select a supporting same-schema
 image in the recovery environment. With the standard `POSTGRES_USER`
 of `leverage`, PostgreSQL creates the `leverage` database at first start.
-Leave the API stopped so `leverage_production` stays unused. If that name
+The stock Compose file supplies a database URL without a path or query.
+The example below appends the database name once and runs both commands
+with that exact connection. Leave the API stopped so
+`leverage_production` stays unused. If that name
 already exists, choose a fresh recovery project and volume.
 
 ```bash
@@ -1357,9 +1360,9 @@ recovery() {
 recovery up -d --wait db
 recovery run --rm --no-deps backup sh -ec '
   export DATABASE_URL="${DATABASE_URL%/}/leverage_production"
-  exec bin/restore "$1" --stage-runtime
+  bin/restore "$1" --stage-runtime
+  exec bin/rails leverage:verify_log
 ' sh "/backups/$dump_name"
-recovery run --rm --no-deps backup bin/rails leverage:verify_log
 ```
 
 For the reverse rehearsal, stop guest writers, take a fresh target dump,
