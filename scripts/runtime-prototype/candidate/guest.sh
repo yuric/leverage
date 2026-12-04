@@ -38,13 +38,7 @@ fi
 if ! "${ctr[@]}" images list -q | grep -Fx "$api" >/dev/null; then
   "${ctr[@]}" images import --platform linux/arm64 api.tar
 fi
-# containerd can leave metadata after an abrupt host shutdown. Only remove
-# stopped services from this guest's own namespace. PostgreSQL recovers WAL.
-test -z "$("${ctr[@]}" tasks list -q)"
-containers=$("${ctr[@]}" containers list -q)
-for service in db api sweep backup; do
-  if grep -Fxq "$service" <<<"$containers"; then "${ctr[@]}" containers rm "$service"; fi
-done
+/bin/bash clear-stopped-services.sh
 state=/var/lib/leverage-workspace
 if [[ ! -d "$state" ]]; then
   tmp=$(mktemp -d /var/lib/leverage-workspace.XXXXXX)
@@ -95,7 +89,6 @@ unit sweep --env-file "$state/api.env" --mount "$permit" "$api" sweep /rails/bin
 unit backup --env-file "$state/backup.env" --mount "$permit" --mount type=bind,src=/run/leverage-backups,dst=/backups,options=rbind:rw "$api" backup /rails/bin/docker-entrypoint bin/backup
 python3 -I guest-bridge.py --managed &
 bridge=$!
-echo LEVERAGE_REHEARSAL_BRIDGE_READY >/dev/hvc0
 # A failing worker takes down the VM and the next Retry reopens its disk.
 clock_lost=false
 while kill -0 "$bridge" 2>/dev/null; do

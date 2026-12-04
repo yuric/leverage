@@ -6,7 +6,9 @@ account. On first launch it prepares a sparse 8 GiB disk under
 `~/Library/Application Support/Leverage Managed Candidate`. Subsequent
 launches of the same build reopen that disk. Each guest gets two virtual
 CPUs and 2 GiB of memory. Quit stops the helper, the workspace services
-and the guest.
+and the guest. After an unexpected exit, the next launch removes abandoned
+writable container snapshots for its four stopped services and reopens
+the same PostgreSQL directory.
 
 ## Package on the development Mac
 

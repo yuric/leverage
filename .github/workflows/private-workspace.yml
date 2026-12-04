@@ -40,6 +40,8 @@ jobs:
         run: |
           python3 -I scripts/runtime-prototype/candidate/test-package.py
           python3 -I scripts/runtime-prototype/candidate/tests/test_clock.py
+          python3 -I scripts/runtime-prototype/candidate/tests/test_bridge.py
+          python3 -I scripts/runtime-prototype/candidate/tests/test_stopped_services.py
           xcrun swiftc -DLEVERAGE_MANAGED_CANDIDATE -framework Virtualization scripts/runtime-prototype/hosted/RehearsalBridge.swift \
             scripts/runtime-prototype/candidate/tests/main.swift -o "$RUNNER_TEMP/test-workspace-relay"
           "$RUNNER_TEMP/test-workspace-relay"
