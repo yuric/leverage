@@ -10,11 +10,14 @@ fi
 : "${LEVERAGE_SIGNING_IDENTITY:?Select a Developer ID Application identity}"
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 proto="$root/scripts/runtime-prototype"
-hash() { shasum -a 256 <"$1" | cut -d' ' -f1; }
-# This is the masked Ubuntu base from the signed December 3 rehearsal and
-# the archive containing the arm64 manifest of the pinned PostgreSQL release.
-[[ $(hash "$1") == a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2 ]]
-[[ $(hash "$2") == a2a2ec8c8e0742ec6329023dc4640923b0515a4cd2540866ac9c169a724e915b ]]
+verify_hash() {
+  local actual
+  actual=$(shasum -a 256 <"$1" | cut -d' ' -f1)
+  if [[ "$actual" != "$2" ]]; then
+    echo "SHA-256 mismatch for $(basename "$1")" >&2
+    exit 1
+  fi
+}
 mkdir "$4"
 out=$(cd "$4" && pwd)
 stage="$out/stage"
@@ -24,6 +27,14 @@ media="$out/media"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$guest/Contents/MacOS" "$guest/Contents/Resources" "$media/packages"
 cp "$1" "$guest/Contents/Resources/base.raw.gz"
 cp "$2" "$media/postgres.tar"
+# Check the exact staged bytes that the signer will cover. Never read an
+# input path a second time after accepting its digest.
+verify_hash "$guest/Contents/Resources/base.raw.gz" a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2
+verify_hash "$media/postgres.tar" a2a2ec8c8e0742ec6329023dc4640923b0515a4cd2540866ac9c169a724e915b
+if [[ $# == 6 ]]; then
+  cp "$6" "$out/crane.tgz"
+  verify_hash "$out/crane.tgz" 2231fc8df8806d20d680ff1225db44e095a55dd6ac1ae8eced4faf4b278b78fb
+fi
 while read -r digest filename; do
   cp "$3/$filename" "$media/packages/$filename"
 done < "$proto/signed/debian-packages.sha256"
@@ -89,15 +100,14 @@ sign() (umask 022; codesign --force --timestamp --options runtime --sign "$LEVER
 sign --entitlements "$proto/signed/virtualization.plist" "$guest"
 if [[ $# == 6 ]]; then
   team=$(codesign -dv --verbose=4 "$guest" 2>&1 | sed -n 's/^TeamIdentifier=//p')
-  [[ "$team" =~ ^[A-Z0-9]{10}$ ]]
+  [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "Invalid Developer ID signing team" >&2; exit 1; }
   worker="$app/Contents/Helpers/Leverage Image Builder.app"
   ditto "$5" "$worker"
   worker_req="identifier \"local.leverage.image-builder\" and anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team\""
   codesign --verify --strict --deep -R="$worker_req" "$worker"
-  [[ $(hash "$6") == 2231fc8df8806d20d680ff1225db44e095a55dd6ac1ae8eced4faf4b278b78fb ]]
   # Extract only these two regular files from the pinned archive. The helper
   # expects the signed pusher next to its own executable.
-  python3 -I - "$6" "$app/Contents" <<'PYCRANE'
+  python3 -I - "$out/crane.tgz" "$app/Contents" <<'PYCRANE'
 from pathlib import Path
 import sys
 import tarfile
@@ -114,6 +124,13 @@ PYCRANE
 fi
 for product in LeverageHelper LeverageRunner LeverageMCP; do sign "$app/Contents/MacOS/$product"; done
 sign "$app"
+# Signatures cover the bundle's bytes, not the Unix permissions Finder's
+# installing account leaves for a second Mac user. Check nested apps too.
+unreadable=$(find "$app" \( -type d ! -perm -0005 -o -type f ! -perm -0004 -o -type f -perm -0100 ! -perm -0001 \) -print -quit)
+if [[ -n "$unreadable" ]]; then
+  echo "Installed bundle is unreadable to another Mac account: $unreadable" >&2
+  exit 1
+fi
 req='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 codesign --verify --deep --strict -R="$req" "$app"
 codesign --display --entitlements - --xml "$guest" 2>/dev/null |
