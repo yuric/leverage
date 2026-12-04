@@ -1074,6 +1074,109 @@ class LifecycleTest < Minitest::Test
     assert_equal [202, "running"], [status, body["removal"]["state"]]
   end
 
+  # B's first Waive reads, from its snapshot, that A can be put back, and
+  # pauses before it revokes B. A's Waive then retires A, and B's second
+  # Waive answers done with B kept live. The first, resumed, must not
+  # revoke B on its stale decision: its revocation is refused, it reads
+  # again and agrees, done, with B still live and its grant not revoked.
+  def test_a_waive_paused_after_its_decision_never_revokes_a_deploy_another_waive_kept
+    first = @w.deploy!
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    store = @w.store
+    snapshot = store.method(:waive_snapshot)
+    request = Fiber.new { waive(second["grant_id"]) }
+    paused = false
+    store.define_singleton_method(:waive_snapshot) do |*args|
+      read = snapshot.call(*args)
+      if !paused && Fiber.current == request
+        paused = true
+        Fiber.yield(:paused)
+      end
+      read
+    end
+    assert_equal :paused, request.resume
+    waive(first["grant_id"])
+    @w.run_teardown_worker
+    assert @w.store.deploy(second["deploy_id"])["previous_retired"]
+    @w.functions.async.clear
+    status, body = waive(second["grant_id"])
+    assert_equal [200, "done"], [status, body["removal"]["state"]]
+    status, body = request.resume
+    store.define_singleton_method(:waive_snapshot, snapshot)
+    assert_equal [200, "done"], [status, body["removal"]["state"]]
+    assert_nil @w.store.grant(second["grant_id"])["revoked"]
+    assert_equal ["live", second["deploy_id"]], @w.store.app(first["app"]["app_id"]).values_at("state", "live_deploy_id")
+    assert_empty @w.functions.async
+  end
+
+  # A Waive that read its grant with no deploy, of an app that has been
+  # live, while the grant's deploy starts before the revocation: the
+  # revocation is refused, and the Waive goes on as for a grant with that
+  # deploy, failing it, so it is never left queued under a revoked grant.
+  def test_a_waive_that_read_no_deploy_fails_one_started_before_its_revocation
+    @w.deploy!
+    status, grant = @w.grant(digest: World::OTHER_DIGEST)
+    assert_equal 201, status
+    @w.registry.push(grant["app"]["app_id"], World::OTHER_DIGEST, files: { "index.html" => "<h1>hi</h1>" })
+    store = @w.store
+    revoke = store.method(:revoke_grant)
+    world = @w
+    started = nil
+    store.define_singleton_method(:revoke_grant) do |grant_id, **options|
+      started ||= world.call("POST", "/v1/deploys", { "grant_id" => grant_id, "image_digest" => World::OTHER_DIGEST }).last
+      revoke.call(grant_id, **options)
+    end
+    status, body = waive(grant["grant_id"])
+    store.define_singleton_method(:revoke_grant, revoke)
+    assert_equal [202, "deploy"], [status, body["removal"]["scope"]]
+    assert @w.store.grant(grant["grant_id"])["revoked"]
+    assert_equal %w[failed superseded], @w.store.deploy(started["deploy_id"]).then { |d| [d["state"], d.dig("failure", "code")] }
+  end
+
+  # A Waive whose revocation is refused every time, the app changing
+  # under each choice, decides again a bounded number of times and is
+  # then answered 503 with nothing revoked.
+  def test_a_waive_whose_app_keeps_changing_under_its_choice_is_unavailable
+    @w.deploy!
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    store = @w.store
+    tries = 0
+    store.define_singleton_method(:revoke_grant_as_read) do |*|
+      tries += 1
+      raise Hosting::ConditionFailed
+    end
+    status, body = waive(second["grant_id"])
+    store.singleton_class.send(:remove_method, :revoke_grant_as_read)
+    assert_equal [503, "unavailable"], [status, body.dig("error", "code")]
+    assert_equal Hosting::Remover::DECIDE_TRIES, tries
+    assert_nil @w.store.grant(second["grant_id"])["revoked"]
+  end
+
+  # A whole-app removal that begins after the Waive's first look at the
+  # app, but before its snapshot: the snapshot's app is removing, though
+  # it still names the live deploy whose replaced version is retired.
+  # The Waive answers the app's removal, never done with the app
+  # removing.
+  def test_a_waive_that_finds_the_app_removing_in_its_snapshot_answers_the_removal
+    first = @w.deploy!
+    second = @w.deploy!(digest: World::OTHER_DIGEST)
+    waive(first["grant_id"])
+    @w.run_teardown_worker
+    assert @w.store.deploy(second["deploy_id"])["previous_retired"]
+    store = @w.store
+    snapshot = store.method(:waive_snapshot)
+    deps = @w.deps
+    app_id = first["app"]["app_id"]
+    store.define_singleton_method(:waive_snapshot) do |*args|
+      Hosting::Remover.new(deps).start(store.app(app_id))
+      snapshot.call(*args)
+    end
+    status, body = waive(second["grant_id"])
+    store.define_singleton_method(:waive_snapshot, snapshot)
+    assert_equal [202, "running", "app"], [status, body["removal"]["state"], body["removal"]["scope"]]
+    assert_equal "removing", body["app"]["state"]
+  end
+
   # B's Waive revoked its grant and stopped before it recorded its removal
   # running. A's Waive then retires the version B replaced. B's Waive
   # asked again starts B's removal, which a revoked grant owes, rather

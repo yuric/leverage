@@ -249,16 +249,23 @@ module Hosting
       # (finish_deploy_removal!) or another's: the answer is the app's.
       return { scope: "app" } if %w[removing removed].include?(app["state"]) || whole_app?(app, grant["grant_id"])
       deploy = nil
-      if grant["deploy_id"]
-        grant_now, deploy, app_now = @store.waive_snapshot(grant["grant_id"], grant["deploy_id"], app["app_id"])
-        if keeps_answering?(grant_now, deploy, app_now)
-          @deps.log.call({ "event" => "deploy_restore_unknown", "deploy_id" => deploy["deploy_id"] })
-          return { scope: "deploy", done: true, app: app_now }
+      # A grant read with no deploy is revoked only while it still has
+      # none; one that took a deploy since is decided as one with a deploy.
+      if !grant["deploy_id"] && !grant["revoked"]
+        begin
+          @store.revoke_grant(grant["grant_id"], without_deploy: true)
+        rescue ConditionFailed
+          grant = @store.grant(grant["grant_id"])
         end
-        grant = grant_now || grant
+      end
+      if grant["deploy_id"]
+        decided = decide_waive(app, grant)
+        return decided if decided.is_a?(Hash)
+
+        grant, deploy = decided
       end
 
-      revoke!(grant, deploy)
+      fail_unfinished!(deploy)
       start_deploy_removal(@store.grant(grant["grant_id"]))
       # Read in this order: the removal's last write may mark the app
       # removing with the grant's removal done, and then the removal is
@@ -268,11 +275,44 @@ module Hosting
       { scope: "deploy", done: done && app["state"] != "removing", app: app }
     end
 
+    # A Waive's choice, from one snapshot of the grant, its deploy and the
+    # app, and its revocation written only while all three still are as
+    # that snapshot read them (Store#revoke_grant_as_read). Refused, the
+    # choice is made again from a new snapshot, DECIDE_TRIES times in all,
+    # and then Busy (503). So a Waive that paused after its choice never
+    # revokes a deploy that another Waive, deciding from what changed
+    # since, answered as kept. Returns the answer (a Hash) when nothing
+    # is to be removed, else [grant, deploy] with the grant revoked.
+    DECIDE_TRIES = 3
+
+    def decide_waive(app, grant)
+      DECIDE_TRIES.times do
+        grant_now, deploy, app_now = @store.waive_snapshot(grant["grant_id"], grant["deploy_id"], app["app_id"])
+        grant_now ||= grant
+        # A whole-app removal begun since the first look: the answer is
+        # the app's, before any shortcut.
+        return { scope: "app" } if app_now.nil? || %w[removing removed].include?(app_now["state"])
+        if keeps_answering?(grant_now, deploy, app_now)
+          @deps.log.call({ "event" => "deploy_restore_unknown", "deploy_id" => deploy["deploy_id"] })
+          return { scope: "deploy", done: true, app: app_now }
+        end
+        return [grant_now, deploy] if grant_now["revoked"]
+
+        begin
+          @store.revoke_grant_as_read(grant_now, deploy, app_now)
+          return [grant_now.merge("revoked" => true), deploy]
+        rescue ConditionFailed
+          next
+        end
+      end
+      raise Busy, "the app kept changing while the Waive decided"
+    end
+
     # From one snapshot: a Waive not yet begun (its grant not revoked, no
-    # removal recorded) of the deploy the app is live on, whose replaced
-    # version cannot be put back.
+    # removal recorded) of the deploy the live app answers with, whose
+    # replaced version cannot be put back.
     def keeps_answering?(grant, deploy, app)
-      return false unless grant && deploy && app && !grant["revoked"] && grant["removal"].nil?
+      return false unless grant && deploy && app && app["state"] == "live" && !grant["revoked"] && grant["removal"].nil?
       return false unless deploy["deploy_id"] == app["live_deploy_id"]
       replaced = deploy.values_at("previous_version", "previous_digest", "previous_site_prefix").any?
       replaced && (deploy["previous_deploy_id"].nil? || deploy["previous_retired"]) ? true : false
@@ -304,8 +344,8 @@ module Hosting
       !grant.nil? && grant["revoked"] == true && grant["removal"] == "done"
     end
 
-    def revoke!(grant, deploy)
-      @store.revoke_grant(grant["grant_id"]) unless grant["revoked"]
+    # After the revocation: a deploy that has not ended is failed.
+    def fail_unfinished!(deploy)
       return unless deploy && Store::UNFINISHED.include?(deploy["state"])
       @store.fail_deploy(deploy["deploy_id"], set: {
                            "state" => "failed", "failure" => { "code" => "superseded", "message" => "the deploy was waived" },

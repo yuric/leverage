@@ -900,9 +900,10 @@ The first two checks are read only, need `AWS_PROFILE` and
   answer), the owner's 19 spend alerts and no other, the router's and the
   control API's reserved concurrency, the control role's lack of database
   and app rights and its one managed policy, `leverage-hosting-edge-writes`
-  (roles.yaml's `EdgeWrites`), the site unpacker role's actions, the receipt keys'
-  spec, state, signing deny, `leverage:key-id` tag and alias, and the app
-  execution role.
+  (roles.yaml's `EdgeWrites`), whose ARN must be the account's own and
+  whose default version's document must equal the template's, the site
+  unpacker role's actions, the receipt keys' spec, state, signing deny,
+  `leverage:key-id` tag and alias, and the app execution role.
 - `check-receipt-signatures.sh` is the monthly receipt check of
   ADR 0030: it counts the successful `kms:Sign` calls on every receipt key
   in CloudTrail's event history over the last 30 days and the `DEPLOY#`

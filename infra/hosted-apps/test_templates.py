@@ -2222,7 +2222,8 @@ class DynamoPermissionsTest(unittest.TestCase):
     WRITE_ALL = {"put:": "dynamodb:PutItem", "update:": "dynamodb:UpdateItem", "check:": "dynamodb:ConditionCheckItem"}
     # The Remover methods the control API calls (control_api.rb, remove),
     # and theirs.
-    CONTROL_REMOVER = ["start", "restart_due?", "remove_deploy", "revoke!", "start_deploy_removal"]
+    CONTROL_REMOVER = ["start", "restart_due?", "remove_deploy", "decide_waive", "keeps_answering?", "fail_unfinished!",
+                       "start_deploy_removal"]
 
     # Readers of the store that make no call.
     READERS = {"kv", "edge"}

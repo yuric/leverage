@@ -183,7 +183,9 @@ module Hosting
     def read_app(app_id)
       app = app!(app_id, flagged_removed: true)
       figures = app["figures"] || {}
-      days = @store.days(app_id).to_h { |item| [item["day"], item] }
+      # A removed app's days went with it (HA-20); an eventually
+      # consistent read may still return some, so none is read.
+      days = app["state"] == "removed" ? {} : @store.days(app_id).to_h { |item| [item["day"], item] }
       today = @deps.now.utc.to_date
       per_day = (0..13).map { |back| (today - 13 + back).iso8601 }.map { |day| { "date" => day, "views" => days.dig(day, "views").to_i } }
       Http.json(200, {

@@ -81,11 +81,19 @@ module Hosting
       # is live or reserved: a removal deletes the figures (HA-20), and
       # the write is refused once the app is being removed (Store#put_day).
       known = apps.select { |app| %w[live reserved].include?(app["state"]) }.to_set { |app| app["app_id"] }
+      # The days this run wrote, by app, which its summary counts as
+      # written: an eventually consistent read may not see them yet.
+      written = Hash.new { |hash, app_id| hash[app_id] = {} }
       day_rows.each do |row|
         next unless known.include?(row["app"])
+        day = row["day"].to_s[0, 10]
         counts = { "views" => row["views"].to_i, "wake_ups" => row["wakeups"].to_i, "server_errors" => row["errors"].to_i }
-        unless_busy(row["app"], unwritten) { @store.put_day(row["app"], row["day"].to_s[0, 10], counts) }
+        put = unless_busy(row["app"], unwritten) { @store.put_day(row["app"], day, counts) }
+        written[row["app"]][day] = counts.merge("day" => day) if put
       end
+      # An app one of whose days was not written keeps the summary it had:
+      # one as of now would leave that day out.
+      days_unwritten = unwritten.to_set
       week_rows = @deps.logs.query(now - (7 * 86_400), now,
                                    "filter ispresent(app) | stats count_distinct(visitor) as visitors, " \
                                    "max(@timestamp) as last_visit by app")
@@ -99,10 +107,12 @@ module Hosting
         next unless %w[live reserved].include?(app["state"])
         app_id = app["app_id"]
         since = (now.utc.to_date - 6).iso8601
-        last7 = @store.days(app_id).select { |item| item["day"] >= since }
+        stored = @store.days(app_id).to_h { |item| [item["day"], item] }
+        last7 = stored.merge(written.fetch(app_id, {})).values.select { |item| item["day"] >= since }
         row = weekly[app_id] || {}
-        set = {
-          "figures" => {
+        set = {}
+        unless days_unwritten.include?(app_id)
+          set["figures"] = {
             "as_of" => Time3339.format(now),
             "views_7d" => last7.sum { |item| item["views"].to_i },
             "wake_ups_7d" => last7.sum { |item| item["wake_ups"].to_i },
@@ -110,14 +120,14 @@ module Hosting
             "visitors_7d" => row["visitors"].to_i,
             "last_visit_at" => row["last_visit"] ? Time3339.format(Time.parse("#{row["last_visit"]} UTC")) : app.dig("figures", "last_visit_at")
           }
-        }
+        end
         image = app["live_digest"] && @deps.registry.image(app_id, app["live_digest"])
         set["image_size_bytes"] = image[:size_bytes] if image
         if sizes&.key?(app_id)
           set["database_size_bytes"] = sizes[app_id]
           database_limit(app, sizes[app_id], limits[app_id], sessions.fetch(app_id, 0))
         end
-        unless_busy(app_id, unwritten) { @store.update_app_figures(app_id, set) }
+        unless_busy(app_id, unwritten) { @store.update_app_figures(app_id, set) } unless set.empty?
       end
       reconcile_edge
       counted = reconcile_web_places
@@ -370,7 +380,7 @@ module Hosting
         # The time is asked again before each drop, after the lease is
         # renewed: an app may have left several databases, each drop may
         # take as long as the first, and a renewal takes time too.
-        done = DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0) do |lease|
+        done = DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0, time_left: time_left) do |lease|
           database.drop_leftovers!(app_id, lease: lease, time_left: time_left)
         end
         break unless done

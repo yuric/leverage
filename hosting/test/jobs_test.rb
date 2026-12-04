@@ -265,6 +265,24 @@ class JobsTest < Minitest::Test
     assert_equal [app_id, 0, nil], listed.values_at("app_id", "views_7d", "last_visit_at")
   end
 
+  # The admin page's daily views of a removed app an admin made private,
+  # while the figures table's eventually consistent reads still lag the
+  # removal's deletion of its days: none are shown, all time or per day.
+  def test_a_removed_private_app_shows_no_daily_views_through_a_lagging_read
+    app_id = @w.deploy!["app"]["app_id"]
+    today = @w.deps.now.utc.to_date.iso8601
+    assert @w.store.put_day(app_id, today, { "views" => 4, "wake_ups" => 1, "server_errors" => 0 })
+    assert_equal 200, @w.admin_call("POST", "/admin/v1/apps/#{app_id}/make-private", {}).first
+    @w.kv.lag!(:figures)
+    Hosting::Remover.new(@w.deps).run(app_id)
+    refute_empty @w.store.days(app_id), "the lagging read still sees the deleted day"
+    status, body = @w.admin_call("GET", "/admin/v1/apps/#{app_id}")
+    @w.kv.settle!
+    assert_equal [200, "removed"], [status, body["state"]]
+    assert_equal 0, body["figures"]["views_all_time"]
+    assert_equal [0] * 14, body["figures"]["views_per_day"].map { |day| day["views"] }
+  end
+
   # Two apps, and every write of the first one's figures meets another
   # transaction (Busy). The second app's day and summary are written, the
   # sweep still runs, and the invocation fails at the end so its alarm
@@ -279,11 +297,11 @@ class JobsTest < Minitest::Test
     [first, second]
   end
 
-  def busy_for(app_id, times)
+  def busy_for(app_id, times, summary: times)
     kv = @w.kv
     write_all = kv.method(:write_all)
     update = kv.method(:update)
-    left = { day: times, summary: times }
+    left = { day: times, summary: summary }
     kv.define_singleton_method(:write_all) do |writes, **options|
       if writes.any? { |write| write[:put] == :figures && write[:item]["app_id"] == app_id } && left[:day].positive?
         left[:day] -= 1
@@ -318,6 +336,31 @@ class JobsTest < Minitest::Test
     assert_equal 1, @w.store.days(second).length
     refute_nil @w.store.app(second)["figures"]
     assert(@w.lines.any? { |line| line["event"] == "figures_write_busy" && line["app_id"] == first })
+  end
+
+  # The first app's daily row keeps meeting another write, but its
+  # summary write would go through: the summary it had stays, never one
+  # stamped as of now without the day that was not written. The other
+  # app's figures are written, and the run fails at the end.
+  def test_an_app_whose_day_was_not_written_keeps_its_summary
+    first, second = two_apps_for_figures
+    @w.logs.rows["count_distinct"] = [first, second].map { |app_id| { "app" => app_id, "visitors" => "3" } }
+    @w.store.update_app_figures(first, { "figures" => { "as_of" => "2026-11-30T00:00:00Z", "views_7d" => 9, "visitors_7d" => 1 } })
+    restore = busy_for(first, Float::INFINITY, summary: 0)
+    assert_raises(RuntimeError) { @jobs.figures }
+    restore.call
+    assert_equal({ "as_of" => "2026-11-30T00:00:00Z", "views_7d" => 9, "visitors_7d" => 1 }, @w.store.app(first)["figures"])
+    assert_equal [4, 3], @w.store.app(second)["figures"].values_at("views_7d", "visitors_7d")
+  end
+
+  # A summary counts the daily rows the same run just wrote, though an
+  # eventually consistent read of the figures table does not see them yet.
+  def test_a_summary_counts_the_days_its_run_wrote_through_a_lagging_read
+    first, = two_apps_for_figures
+    @w.kv.lag!(:figures)
+    @jobs.figures
+    @w.kv.settle!
+    assert_equal [4, 1, 2], @w.store.app(first)["figures"].values_at("views_7d", "wake_ups_7d", "server_errors_7d")
   end
 
   def test_figures_meeting_a_conflict_that_clears_are_written

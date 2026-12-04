@@ -588,6 +588,19 @@ class AdaptersTest < Minitest::Test
     assert_equal [[1]], data.execute("DROP DATABASE x", timeout: 12)
   end
 
+  # A client that blocks and never answers, on the real monotonic clock:
+  # the statement is cut off at its deadline while the request is still
+  # in flight, not when the client gives up.
+  def test_a_statement_given_a_timeout_cuts_off_a_request_that_blocks
+    blocking = Object.new
+    blocking.define_singleton_method(:execute_statement) { |**| sleep 20 }
+    data = Hosting::AwsAdapters::DataApi.new(client: blocking, cluster_arn: "arn:cluster", secret_arn: "arn:secret",
+                                             client_for_timeout: ->(*) { blocking })
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_raises(Timeout::Error) { data.execute("DROP DATABASE x", timeout: 2) }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  end
+
   # A single write that meets a transaction on its item is Busy, as a
   # cancelled transaction is, so a caller can try it again.
   def test_a_single_write_meeting_a_transaction_is_busy

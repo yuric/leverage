@@ -1073,13 +1073,15 @@ class DatabaseInvariantsTest < Minitest::Test
       world.time += slow if slow && renewals == 2
       renew.call(*args)
     end
+    # The fence's statements are given a timeout too; these are the drops'.
+    drop_timeouts = -> { @w.database.timeouts.select { |sql, _| sql.start_with?("DROP DATABASE") } }
 
     @w.database.execute("CREATE DATABASE making_app_#{id}_998 ALLOW_CONNECTIONS false")
     slow = 8
     Hosting::Jobs.new(@w.deps).database_guard
     assert_empty @w.database.databases.keys.grep(/\Amaking_/)
     assert_equal [["DROP DATABASE IF EXISTS making_app_#{id}_998 WITH (FORCE)", Hosting::Jobs::REAP_END - 8]],
-                 @w.database.timeouts, "the drop is given what is left after the renewal"
+                 drop_timeouts.call, "the drop is given what is left after the renewal"
 
     @w.database.execute("CREATE DATABASE making_app_#{id}_999 ALLOW_CONNECTIONS false")
     @w.database.timeouts.clear
@@ -1088,7 +1090,7 @@ class DatabaseInvariantsTest < Minitest::Test
     @w.time += 60
     Hosting::Jobs.new(@w.deps).database_guard
     assert_equal ["making_app_#{id}_999"], @w.database.databases.keys.grep(/\Amaking_/), "no drop begun past the budget"
-    assert_empty @w.database.timeouts
+    assert_empty drop_timeouts.call
   ensure
     store.define_singleton_method(:renew_database_lease, renew)
   end
@@ -1133,6 +1135,41 @@ class DatabaseInvariantsTest < Minitest::Test
     @w.time += 60
     Hosting::Jobs.new(@w.deps).database_guard
     assert_equal 1, database.databases.keys.grep(/\Amaking_/).length, "the awake read used the budget"
+  end
+
+  # The guard's lease is taken in time, but raising the database's fence
+  # takes past the cut-off: the lease is not renewed, nothing is dropped,
+  # and the fence's statements were themselves given only the time left.
+  def test_the_guard_renews_no_lease_after_a_fence_that_crossed_its_cut_off
+    id = "aaaaaaaaaaab"
+    @w.kv.put(:records, app_key(id).merge("app_id" => id, "state" => "reserved", "format" => Hosting::Store::FORMAT))
+    @w.database.execute("CREATE DATABASE making_app_#{id}_998 ALLOW_CONNECTIONS false")
+    database = @w.database
+    world = @w
+    execute = database.method(:execute)
+    fence_timeouts = []
+    database.define_singleton_method(:execute) do |sql, **options|
+      if sql.include?(Hosting::AppDatabase::FENCES) && !sql.start_with?("CREATE TABLE")
+        fence_timeouts << options[:timeout]
+        world.time += Hosting::Jobs::REAP_END
+      end
+      execute.call(sql, **options)
+    end
+    store = @w.store
+    renew = store.method(:renew_database_lease)
+    renewals = 0
+    store.define_singleton_method(:renew_database_lease) do |*args|
+      renewals += 1
+      renew.call(*args)
+    end
+    Hosting::Jobs.new(@w.deps).database_guard
+    database.define_singleton_method(:execute, execute)
+    store.define_singleton_method(:renew_database_lease, renew)
+    assert_equal 1, fence_timeouts.length
+    assert_operator fence_timeouts.first.to_f, :>=, Hosting::AppDatabase::SHORTEST_DROP
+    assert_operator fence_timeouts.first.to_f, :<=, Hosting::Jobs::REAP_END
+    assert_equal 0, renewals, "no renewal after the fence crossed the cut-off"
+    assert_equal 1, database.databases.keys.grep(/\Amaking_/).length
   end
 
   # Finding 5. Two first deploys on a fresh cluster make the shared
@@ -1295,7 +1332,8 @@ class DatabaseInvariantsTest < Minitest::Test
     remover = Hosting::Remover.new(@w.deps)
     remover.define_singleton_method(:whole_app?) { |*| false } # as it chose before the write
     outcome = remover.remove_deploy(stale, @w.store.grant(last))
-    assert_equal ["deploy", false, "removing"], [outcome[:scope], outcome[:done], outcome[:app]["state"]]
+    # The snapshot finds the app removing: the answer is the app's, never done.
+    assert_equal({ scope: "app" }, outcome)
 
     status, body = waive(last)
     assert_equal [202, "app", "running"], [status, body.dig("removal", "scope"), body.dig("removal", "state")]

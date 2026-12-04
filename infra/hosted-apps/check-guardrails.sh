@@ -136,14 +136,30 @@ role_documents() {
 # The allowed actions and resources of a role's documents, flattened.
 allowed='[.[].Statement[] | select(.Effect == "Allow")
           | {a: (.Action | if type == "array" then . else [.] end), r: (.Resource | if type == "array" then . else [.] end)}]'
+# roles.yaml attaches one managed policy to it, the edge writes (EdgeWrites).
+# The name alone proves nothing: the attachment must be the account's own
+# policy, and its default version must be exactly the template's document.
+edge_arn="arn:aws:iam::$APPS_ACCOUNT_ID:policy/leverage-hosting-edge-writes"
+edge_version=$("${aws_cmd[@]}" iam get-policy --policy-arn "$edge_arn" --query Policy.DefaultVersionId --output text)
+edge_document=$("${aws_cmd[@]}" iam get-policy-version --policy-arn "$edge_arn" --version-id "$edge_version" \
+  --query PolicyVersion.Document)
+check 'control role: only the managed policy leverage-hosting-edge-writes' \
+  "(.attached | length == 1 and .[0].PolicyArn == \"$edge_arn\")
+   and (.document.Statement | if type == \"array\" then . else [.] end) as \$s
+   | (\$s | length) > 0
+   and all(\$s[]; ((keys - [\"Sid\"]) | sort) == [\"Action\", \"Effect\", \"Resource\"]
+        and .Effect == \"Allow\"
+        and ([.Resource | if type == \"array\" then .[] else . end] == [\"arn:aws:cloudfront::$APPS_ACCOUNT_ID:key-value-store/*\"]))
+   and ([\$s[].Action | if type == \"array\" then .[] else . end] | unique | sort)
+       == [\"cloudfront-keyvaluestore:DeleteKey\", \"cloudfront-keyvaluestore:DescribeKeyValueStore\",
+           \"cloudfront-keyvaluestore:ListKeys\", \"cloudfront-keyvaluestore:PutKey\"]" \
+  "$(jq -n \
+    --argjson attached "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name leverage-hosting --query AttachedPolicies)" \
+    --argjson document "$edge_document" '{attached: $attached, document: $document}')"
 check 'control role: no Data API, no database secret, no invoke on app functions' \
   "$allowed | all(.[]; (.a | any(startswith(\"rds-data:\") or . == \"*\") | not)
      and (.r | any(test(\"db-admin|function:app-\")) | not))" \
-  "$(role_documents leverage-hosting)"
-# roles.yaml attaches one managed policy to it, the edge writes (EdgeWrites).
-check 'control role: only the managed policy leverage-hosting-edge-writes' \
-  '[.[].PolicyName] == ["leverage-hosting-edge-writes"]' \
-  "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name leverage-hosting --query AttachedPolicies)"
+  "$(jq -c --argjson d "$edge_document" '. + [$d]' <<<"$(role_documents leverage-hosting)")"
 check 'site unpacker role: only ECR reads and site writes' \
   "$allowed | all(.[]; .a | all(. == \"ecr:BatchGetImage\" or . == \"ecr:GetDownloadUrlForLayer\" or . == \"s3:PutObject\"
      or . == \"logs:CreateLogStream\" or . == \"logs:PutLogEvents\"))" \

@@ -1221,8 +1221,33 @@ module Hosting
     # A Waive's first write: the grant's deploy may no longer switch
     # (switch!) or store a receipt (succeed_deploy), and its image may go
     # (Images).
-    def revoke_grant(grant_id)
-      update_grant(grant_id, set: { "revoked" => true })
+    # without_deploy: only while the grant has no deploy (a Waive that read
+    # none); ConditionFailed otherwise.
+    def revoke_grant(grant_id, without_deploy: false)
+      update_grant(grant_id, set: { "revoked" => true }, condition: without_deploy ? { equals: { "deploy_id" => nil } } : {})
+    end
+
+    # A Waive's revocation of a grant with a deploy, written only while the
+    # grant, its deploy and the app are as the snapshot its choice was made
+    # from read them (Remover#decide_waive): the grant neither revoked nor
+    # further on in its removal, the deploy's record of what it replaced
+    # unchanged, and the app in the same state, live on the same deploy.
+    # ConditionFailed otherwise.
+    def revoke_grant_as_read(grant, deploy, app)
+      writes = [{ update: :records, key: grant_key(grant["grant_id"]), set: { "revoked" => true },
+                  condition: { exists: true, equals: { "revoked" => grant["revoked"], "removal" => grant["removal"] } } },
+                { check: :records, key: app_key(app["app_id"]),
+                  condition: { exists: true, equals: { "format" => FORMAT, "state" => app["state"] }
+                                               .merge(app["live_deploy_id"] ? app.slice("live_deploy_id") : {}) } }]
+      # previous_retired, the one field of the choice a deploy gains after
+      # it went live, is written only as true: absent (nil) is its other
+      # value. An app with no live deploy is checked by its state, which
+      # changes when it goes live.
+      if deploy
+        writes << { check: :records, key: deploy_key(deploy["deploy_id"]),
+                    condition: { exists: true, equals: { "previous_retired" => deploy["previous_retired"] } } }
+      end
+      @kv.write_all(writes)
     end
 
     # Grants whose Waive's removal is running, for the hourly sweep.

@@ -114,9 +114,13 @@ module Hosting
     # Run first by every holder of the lease, before it reads or decides
     # anything: from now on no statement of an earlier holder runs. A
     # holder whose token a newer one already passed is Fenced.
-    def raise_fence!(app_id, token)
-      fence_table!
-      run(self.class.fenced(self.class.login(app_id), token, "NULL"))
+    # time_left: for a holder with a deadline (DatabaseLease.hold), the
+    # seconds it may still spend; each statement is given what it says
+    # when the statement begins, and none begins with too little
+    # (Timeout::Error).
+    def raise_fence!(app_id, token, time_left: nil)
+      fence_table!(timeout: bounded(time_left))
+      run(self.class.fenced(self.class.login(app_id), token, "NULL"), timeout: bounded(time_left))
     rescue StandardError => e
       raise Fenced, e.message if e.message.include?(FENCED)
       raise
@@ -126,8 +130,11 @@ module Hosting
     # comes first. Two holders of different apps' leases that make it at
     # once can meet in PostgreSQL's catalog, and one fails though the
     # table is then there: a failure with the table there is no failure.
-    def fence_table!
-      run(FENCE_TABLE)
+    # A statement cut off at its deadline is a failure.
+    def fence_table!(timeout: nil)
+      run(FENCE_TABLE, timeout: timeout)
+    rescue Timeout::Error
+      raise
     rescue StandardError
       raise unless exists?("pg_tables", "tablename", FENCES)
     end
@@ -331,9 +338,16 @@ module Hosting
       true
     end
 
-    # The shortest time a drop is begun with: a second to connect and one
-    # to read (AwsAdapters::DataApi#execute with a timeout).
+    # The shortest time a drop, or any statement with a deadline, is
+    # begun with: a second to connect and one to read
+    # (AwsAdapters::DataApi#execute with a timeout).
     SHORTEST_DROP = 2
+
+    # Whether seconds are enough to begin a statement with a deadline
+    # (nil: no deadline).
+    def self.enough_time?(seconds)
+      seconds.nil? || seconds >= SHORTEST_DROP
+    end
 
     # Under the lease, renewed first, which may itself take time: a
     # leftover database dropped, given no more than what time_left says
@@ -341,17 +355,12 @@ module Hosting
     # The time is asked before the renewal too, so no lease is renewed
     # for a drop that may no longer begin. Whether it was sent.
     def bounded_drop!(name, lease, time_left)
-      return false unless enough_time?(time_left&.call)
+      return false unless self.class.enough_time?(time_left&.call)
       lease.check!
       seconds = time_left&.call
-      return false unless enough_time?(seconds)
+      return false unless self.class.enough_time?(seconds)
       run("DROP DATABASE IF EXISTS #{name} WITH (FORCE)", timeout: seconds)
       true
-    end
-
-    # nil: no deadline.
-    def enough_time?(seconds)
-      seconds.nil? || seconds >= SHORTEST_DROP
     end
 
     # On PostgreSQL 16 and later a role that is not a superuser makes a
@@ -388,6 +397,15 @@ module Hosting
 
     # timeout: the seconds the statement may take at most, for a caller
     # with a deadline; nil for the client's own.
+    # The timeout of a statement under time_left (nil: none); Timeout::Error
+    # when too little is left to begin it.
+    def bounded(time_left)
+      return nil unless time_left
+      seconds = time_left.call
+      raise Timeout::Error, "no time left to begin the statement" unless self.class.enough_time?(seconds)
+      seconds
+    end
+
     def run(statement, timeout: nil)
       timeout ? @sql.execute(statement, timeout: timeout) : @sql.execute(statement)
     end

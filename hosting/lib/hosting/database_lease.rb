@@ -58,11 +58,21 @@ module Hosting
     # the holder's process has certainly stopped and sends nothing more
     # (a deploy worker's hold of its deploy), for a holder that may make
     # the database (making).
-    def self.hold(deps, app_id, purpose, valid: -> {}, patience: PATIENCE, sends_until: nil)
+    #
+    # time_left: for a holder with a deadline (the minute guard), the
+    # seconds it may still spend, asked before the fence is raised and
+    # again before the first renewal. With less than a bounded statement
+    # needs (AppDatabase::SHORTEST_DROP) either time, nothing is yielded
+    # and nil returned; the fence's statements are given only what is left.
+    def self.hold(deps, app_id, purpose, valid: -> {}, patience: PATIENCE, sends_until: nil, time_left: nil)
       lease = new(deps, app_id, purpose, valid, sends_until)
       lease.take(patience)
       begin
-        AppDatabase.new(deps.database, log: deps.log).raise_fence!(app_id, lease.token)
+        return nil unless AppDatabase.enough_time?(time_left&.call)
+
+        AppDatabase.new(deps.database, log: deps.log).raise_fence!(app_id, lease.token, time_left: time_left)
+        return nil unless AppDatabase.enough_time?(time_left&.call)
+
         lease.check!
         yield lease
       ensure

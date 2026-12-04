@@ -737,11 +737,20 @@ Request:
   put back (a later cleanup deleted it, or the deploy's record does not
   name it), nothing goes and the answer is `200 done` with the app
   `live`. That choice reads the grant, its deploy and the app together,
-  as of one moment: a Waive whose removal has already begun is answered
-  with its removal as recorded instead, and one that revoked its grant
-  and stopped before it recorded its removal is started again, and
-  answered `202 running`. A read that meets another write of them is
-  answered `503 unavailable` with `Retry-After`, changing nothing.
+  as of one moment: an app found `removing` or `removed` there is
+  answered with the app's removal; a Waive whose removal has already
+  begun is answered with its removal as recorded instead, and one that
+  revoked its grant and stopped before it recorded its removal is
+  started again, and answered `202 running`. The revocation is written
+  only while the grant, the deploy's `previous_retired` and the app's
+  state and live deploy are still as that read found them; refused, the
+  Waive reads and chooses again, three times in all. So two Waives of
+  one deploy never answer one `done` with the deploy kept and the other
+  remove it. A grant read with no deploy is revoked only while it still
+  has none; one that took a deploy since is chosen for as above. A read
+  that meets another write of them, or a choice still refused after the
+  third time, is answered `503 unavailable` with `Retry-After`, changing
+  nothing.
   A Waive first revokes the grant and fails a deploy that has not
   ended, so a deploy still queued or running never switches or gets a
   receipt afterwards; the record of a site unpack is written only while the
@@ -851,7 +860,9 @@ making or drop left.
   whether the cluster is awake. It gives each drop only what is left
   until 40 seconds into its run, as a deadline on the whole request: a
   statement still unanswered then is cut off, and an answer that comes
-  after it is not taken. The fence
+  after it is not taken. Taking the lease is held to the same time: the
+  statements that raise the database's fence are given only what is
+  left, and the time is asked again before the first renewal. The fence
   table is shared: a holder whose making of it fails goes on when the
   table is there.
 - A holder writes, under the lease and before it sends `CREATE
@@ -1087,8 +1098,11 @@ Unknown `app_id`: `404 not_found`. A `removed` app answers `404` too: its
 figures went with it (HA-20). The one exception is a `removed` app that
 an admin made private and has not yet allowed: it still holds its account
 ([Allow Share again](#allow-share-again)), so it is read, with no figures,
-until it is allowed. The removal's last write clears the app's 7-day
-summary, and the hourly figures write a summary or a daily row only
+until it is allowed. Its daily rows are not read, so `views_all_time`
+and every `views_per_day` are 0 even while an eventually consistent
+read could still return a deleted row. The removal's last write clears
+the app's 7-day summary, and the hourly figures write a summary or a
+daily row only
 while the app is `live` or `reserved`, so a fold that read the app
 before its removal began writes nothing back. The removal deletes the
 app's daily rows from a strongly consistent read, which sees a row
@@ -1097,7 +1111,10 @@ meets another write of the app is tried again three times, with a
 pause that doubles from 0.2 seconds; one still refused is logged
 (`figures_write_busy`), the fold goes on with the other apps and the
 hourly sweep, and the run then fails, so its alarm fires, and the next
-hour writes it again.
+hour writes it again. An app one of whose daily rows was not written
+keeps the summary it had, with its `as_of`, rather than one as of now
+without that day. A summary counts the daily rows its own run wrote,
+which an eventually consistent read may not return yet.
 
 ### Find an app by host
 
