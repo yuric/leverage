@@ -61,11 +61,22 @@ final class SubscriptionModel {
     @ObservationIgnored let clock: SubscriptionClock
     @ObservationIgnored private let log = Log(component: "subscription")
     @ObservationIgnored private let onSignedOut: @MainActor () -> Void
+    /// The hosted account this model reads and keeps the subscription of;
+    /// nil in a build with no hosted session, which keeps nothing.
+    @ObservationIgnored let account: UUID?
+    @ObservationIgnored private let sessionIsCurrent: @MainActor () -> Bool
+    /// The service refused this model's session: nothing it reads or is
+    /// answered from now on is shown or kept.
+    @ObservationIgnored private(set) var sessionEnded = false
 
-    /// `onSignedOut` is told when the service refuses the hosted session.
+    /// `account` is the signed-in hosted account: only what is kept for it
+    /// is shown. `sessionIsCurrent` says whether the session this model was
+    /// made for is still the app's; an answer that arrives after it ended is
+    /// dropped. `onSignedOut` is told when the service refuses the session.
     init(
         store: any SubscriptionStoring, plansStore: any SubscriptionPlansStoring = InMemorySubscriptionPlansStore(),
         service: any SubscriptionServiceClient, notifier: any Notifying, clock: SubscriptionClock = .system,
+        account: UUID?, sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
         onSignedOut: @escaping @MainActor () -> Void = {}
     ) {
         self.store = store
@@ -74,8 +85,20 @@ final class SubscriptionModel {
         self.service = service
         self.notifier = notifier
         self.clock = clock
+        self.account = account
+        self.sessionIsCurrent = sessionIsCurrent
         self.onSignedOut = onSignedOut
-        snapshot = store.load()
+        snapshot = account.map { store.load(account: $0) } ?? .none
+    }
+
+    /// Whether an answer may still be shown, kept, or open a page: the
+    /// session it was asked in is still the app's, and was not refused.
+    var isCurrent: Bool { !sessionEnded && sessionIsCurrent() }
+
+    /// Keeps `snapshot` for this model's account; nothing without one.
+    private func keep(_ snapshot: SubscriptionSnapshot) throws {
+        guard let account else { return }
+        try store.save(snapshot, account: account)
     }
 
     /// The plan the owner has now, if any.
@@ -100,9 +123,15 @@ final class SubscriptionModel {
     /// plan allows: what Connect and Add token check a count against (FR-193).
     /// When either read fails nothing is limited, so an owner whose
     /// subscription could not be read is never held to No subscription.
-    func entitlementsForCount() async -> PlanEntitlements {
+    /// Nil when the session ended during the check, the service's refusal
+    /// included, even before the app has revoked it: the action that asked
+    /// must stop and send nothing.
+    func entitlementsForCount() async -> PlanEntitlements? {
+        guard isCurrent else { return nil }
         let read = await refresh()
+        guard isCurrent else { return nil }
         let plansRead = await refreshPlans()
+        guard isCurrent else { return nil }
         return read && plansRead ? entitlements : .unlimited
     }
 
@@ -127,7 +156,7 @@ final class SubscriptionModel {
         }
         var updated = snapshot
         updated.localNotes.append(InboxNote(id: UUID(), inboxItemID: Self.itemID, text: text, createdAt: clock.now()))
-        try store.save(updated)
+        try keep(updated)
         snapshot = updated
     }
     var needsYouRows: [NeedsYouRow] { needsYouRow.map { [$0] } ?? [] }
@@ -174,8 +203,8 @@ final class SubscriptionModel {
 
     /// Asks the service for the subscription, shows the answer and keeps it on
     /// this Mac. A read that fails keeps the state the Mac had, except one the
-    /// service refuses as signed out (`signedOut()`). Answers whether the
-    /// read worked.
+    /// service refuses as signed out (`signedOut()`). An answer that arrives
+    /// after the session ended is dropped. Answers whether the read worked.
     @discardableResult
     func refresh() async -> Bool {
         let answer: SubscriptionSnapshot
@@ -188,7 +217,7 @@ final class SubscriptionModel {
             if !(error is CancellationError) { log.warning("the subscription could not be read: \(error.localizedDescription)") }
             return false
         }
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled, isCurrent else { return false }
         await adopt(answer)
         return true
     }
@@ -221,26 +250,26 @@ final class SubscriptionModel {
     }
 
     /// The service refused the hosted session (its 401), or this Mac has
-    /// none: the subscription kept on this Mac is no longer shown as the
-    /// owner's, nor kept for the next sign-in, and the app is told, so it
-    /// ends the session as when the account service refuses it. The plan
-    /// list, which needs no sign-in, is kept.
+    /// none: the subscription is no longer shown, and nothing this model is
+    /// answered afterwards is shown or kept. What is kept on this Mac stays,
+    /// for its account alone, with the owner's payment notes, for when that
+    /// account signs in again. The app is told once, so it ends the session
+    /// as when the account service refuses it. A refusal that arrives after
+    /// the session already ended changes nothing. The plan list, which needs
+    /// no sign-in, is kept.
     func signedOut() {
-        if snapshot != .none {
-            snapshot = .none
-            do {
-                try store.save(.none)
-            } catch {
-                log.warning("the subscription could not be forgotten on this Mac: \(error.localizedDescription)")
-            }
-        }
+        guard isCurrent else { return }
+        sessionEnded = true
+        snapshot = .none
         onSignedOut()
     }
 
     /// Shows a subscription the service answered with, from a read, a plan
-    /// change or a cancel, and keeps it on this Mac. A failed payment that
-    /// was not already kept is announced once.
+    /// change or a cancel, and keeps it on this Mac for its account. A failed
+    /// payment that was not already kept is announced once. An answer that
+    /// arrives after the session ended is dropped.
     func adopt(_ answer: SubscriptionSnapshot) async {
+        guard isCurrent else { return }
         answers += 1
         let previousSnapshot = snapshot
         let previous = previousSnapshot.state
@@ -253,7 +282,7 @@ final class SubscriptionModel {
         snapshot = updated
         if updated != previousSnapshot {
             do {
-                try store.save(updated)
+                try keep(updated)
             } catch {
                 log.warning("the subscription could not be kept on this Mac: \(error.localizedDescription)")
             }

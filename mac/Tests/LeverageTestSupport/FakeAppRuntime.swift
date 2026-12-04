@@ -34,7 +34,9 @@ public final class FakeAppRuntime: AppRuntime, @unchecked Sendable {
     public var setupProgress: any SetupProgressStoring { fakeSetupProgress }
     public var subscriptionStore: any SubscriptionStoring { fakeSubscriptionStore }
     public var subscriptionPlansStore: any SubscriptionPlansStoring { fakeSubscriptionPlansStore }
-    public var subscriptionService: any SubscriptionServiceClient { fakeSubscriptionService }
+    public var subscriptionService: any SubscriptionServiceClient { realSubscriptionService ?? fakeSubscriptionService }
+    /// When set, the subscription service the app is given instead of the fake.
+    public var realSubscriptionService: (any SubscriptionServiceClient)?
     public var hosting: (any HostingAPI)? { fakeHosting }
 }
 

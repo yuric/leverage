@@ -43,6 +43,8 @@ struct SubscriptionPageModelTests {
         let page: SubscriptionPageModel
         /// How many times the service's refusal of the session reached the app.
         let signedOut = Locked(0)
+        /// Whether the session the page was made for is still the app's.
+        let sessionIsCurrent = Locked(true)
 
         let plansStore: FakeSubscriptionPlansStore
 
@@ -54,8 +56,10 @@ struct SubscriptionPageModelTests {
             store = FakeSubscriptionStore(stored: stored)
             plansStore = FakeSubscriptionPlansStore(stored: plans)
             let signedOut = signedOut
+            let sessionIsCurrent = sessionIsCurrent
             subscription = SubscriptionModel(
                 store: store, plansStore: plansStore, service: service, notifier: FakeNotifier(), clock: clock,
+                account: FakeSubscriptionStore.account, sessionIsCurrent: { sessionIsCurrent.value },
                 onSignedOut: { signedOut.value += 1 })
             let opened = opened
             let browserWorks = browserWorks
@@ -166,7 +170,7 @@ struct SubscriptionPageModelTests {
         let plansStore = FakeSubscriptionPlansStore(stored: Fixture.plans)
         let model = SubscriptionModel(
             store: FakeSubscriptionStore(), plansStore: plansStore, service: FakeSubscriptionService(),
-            notifier: FakeNotifier(), clock: Fixture.clock)
+            notifier: FakeNotifier(), clock: Fixture.clock, account: FakeSubscriptionStore.account)
         #expect(model.plans == Fixture.plans)
     }
 
@@ -895,7 +899,7 @@ struct SubscriptionPageModelTests {
         case checkout, portal, changePlan, cancelSubscription, receipts, cancelCheckout
     }
 
-    @Test("an action the service refuses as signed out forgets the kept plan and reaches the app once",
+    @Test("an action the service refuses as signed out hides the kept plan and reaches the app once",
           arguments: SignedOutCall.allCases)
     func signedOutAction(call: SignedOutCall) async throws {
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews), paymentMethod: Self.visa))
@@ -936,8 +940,66 @@ struct SubscriptionPageModelTests {
         #expect(!rig.page.canRetry)
         #expect(rig.subscription.currentPlan == nil)
         #expect(rig.page.content == .choose)
-        #expect(rig.store.stored.value == SubscriptionSnapshot.none)
+        #expect(rig.store.saves.value.isEmpty, "the kept subscription is hidden, not deleted")
+        #expect(rig.store.stored.value.state.plan == .plus)
         #expect(rig.signedOut.value == 1)
+    }
+
+    @Test("a plan change answered after a refusal elsewhere ended the session is neither shown nor kept")
+    func planChangeAfterRefusal() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.gate.value = gate
+        rig.service.planChangeAnswer.value = { SubscriptionSnapshot(.active(plan: $0, renewsOn: Self.renews)) }
+        rig.page.showChangePlan()
+        let change = Task { await rig.page.changePlan(to: .pro) }
+        try #require(await ShellFixtures.eventually { rig.service.planChanges.value == [.pro] })
+        rig.service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        await rig.subscription.refresh()
+        #expect(rig.signedOut.value == 1)
+        release.finish()
+        await change.value
+        #expect(rig.subscription.currentPlan == nil)
+        #expect(rig.store.saves.value.isEmpty)
+        #expect(rig.store.stored.value.state.plan == .plus)
+    }
+
+    @Test("Checkout and the portal answered after the session ended open nothing in the browser")
+    func pagesAfterSessionEnded() async throws {
+        for call in ["checkout", "portal"] {
+            let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+            let (gate, release) = AsyncStream<Void>.makeStream()
+            rig.service.gate.value = gate
+            let task: Task<Void, Never>
+            if call == "checkout" {
+                rig.page.choose(.pro)
+                task = Task { await rig.page.continueToCheckout() }
+                try #require(await ShellFixtures.eventually { rig.service.checkouts.value == [.pro] })
+            } else {
+                task = Task { await rig.page.updatePaymentMethod() }
+                try #require(await ShellFixtures.eventually { rig.service.portals.value.count == 1 })
+            }
+            rig.sessionIsCurrent.value = false
+            release.finish()
+            await task.value
+            #expect(rig.opened.value.isEmpty, "\(call)")
+        }
+    }
+
+    @Test("a plan change answered after the session ended is neither shown nor kept")
+    func planChangeAfterSessionEnded() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.gate.value = gate
+        rig.service.planChangeAnswer.value = { SubscriptionSnapshot(.active(plan: $0, renewsOn: Self.renews)) }
+        rig.page.showChangePlan()
+        let change = Task { await rig.page.changePlan(to: .pro) }
+        try #require(await ShellFixtures.eventually { rig.service.planChanges.value == [.pro] })
+        rig.sessionIsCurrent.value = false
+        release.finish()
+        await change.value
+        #expect(rig.subscription.currentPlan == .plus)
+        #expect(rig.store.saves.value.isEmpty)
     }
 
     @Test("an action that fails for any other reason keeps the plan and reaches nobody")
@@ -1228,12 +1290,8 @@ struct SubscriptionPageModelTests {
     @Test("Needs you's Update payment method opens the Subscription page with the reason when Stripe's page cannot open")
     func needsYouUpdateFails() async throws {
         let rig = ShellRig()
-        rig.scriptSignIn(ownerExists: true)
         rig.runtime.fakeSubscriptionStore.stored.value = SubscriptionSnapshot(.paymentDue(Fixture.declined))
-        try rig.runtime.sessions.save(ShellFixtures.madeUpSessionToken)
-        let model = rig.makeModel()
-        await model.launch()
-        let context = try #require(model.screens)
+        let context = rig.context(subscriptionAccount: FakeSubscriptionStore.account)
         // The fake service has no portal page to give, so no browser opens.
         await context.updateSubscriptionPaymentMethod()
         #expect(rig.runtime.fakeSubscriptionService.portals.value == [.paymentMethodUpdate])

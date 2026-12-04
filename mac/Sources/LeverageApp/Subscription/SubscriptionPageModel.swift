@@ -243,6 +243,8 @@ final class SubscriptionPageModel {
         let fromWaiting = if case .waiting = sheet { true } else { false }
         do {
             let checkout = try await service.openCheckout(for: plan)
+            // A session that ended meanwhile opens no page in the browser.
+            guard subscription.isCurrent else { return }
             sheet = .waiting(plan)
             if checkout != waitingCheckout { checkoutPaid = false }
             waitingCheckout = checkout
@@ -401,7 +403,7 @@ final class SubscriptionPageModel {
         let read = receiptReads
         do {
             let list = try await service.receipts()
-            guard read == receiptReads else { return }
+            guard read == receiptReads, subscription.isCurrent else { return }
             receipts = .loaded(list.sorted { $0.paidOn > $1.paidOn })
         } catch {
             guard read == receiptReads, !(error is CancellationError) else { return }
@@ -415,6 +417,7 @@ final class SubscriptionPageModel {
 
     private func openPage(_ url: URL) {
         clearFailure()
+        guard subscription.isCurrent else { return }
         if !openURL(url) { fail(.browserFailed, retry: .page(url)) }
     }
 
@@ -458,6 +461,8 @@ final class SubscriptionPageModel {
         clearFailure()
         do {
             let answer = try await perform()
+            // A session that ended meanwhile keeps and shows nothing.
+            guard subscription.isCurrent else { return }
             await subscription.adopt(answer)
             sheet = nil
         } catch SubscriptionServiceError.nothingToManage {
@@ -484,6 +489,8 @@ final class SubscriptionPageModel {
         clearFailure()
         do {
             let url = try await service.openPortal(flow)
+            // A session that ended meanwhile opens no page in the browser.
+            guard subscription.isCurrent else { return false }
             guard openURL(url) else {
                 fail(.browserFailed, retry: .portal(flow))
                 return false

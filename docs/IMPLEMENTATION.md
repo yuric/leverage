@@ -3083,17 +3083,24 @@ skeleton's pull request description, as rule AR-004 asks.
     again."}`) is handled as the account service's own refusal of the
     session already is (`HostedAccountAccess.restore` and
     `deleteAccount`): the Keychain session is cleared, this Mac's offline
-    access is revoked whatever time it had left, Sign in shows "Sign in
-    again to open this Mac's workspace.", and the saved subscription is
-    forgotten, so neither the row, the menu, the page nor the next account
-    to sign in sees the old plan. Any other 401, as from a proxy, is not
-    understood and, like a network failure, keeps the saved plan and the
-    session. The alternative: keep the saved plan and the session on a
-    401, as for a network failure, until the account service's own check
-    refuses the session. No new copy. Proposed PRD sentence, not added:
-    "A refusal of the hosted session by the subscription service ends the
-    session on this Mac as a refusal by the account service does, and the
-    saved subscription is no longer shown."
+    access is revoked whatever time it had left, and Sign in shows "Sign in
+    again to open this Mac's workspace." The saved subscription is hidden,
+    not deleted: `subscription.json` (version 2) keeps each snapshot under
+    the hosted account id it was read for, and the Mac shows one only to
+    that signed-in account, so it is hidden while signed out, after any
+    sign-out, and from every other account, and comes back with the
+    owner's payment notes when the same account signs in. A file written
+    before version 2 belongs to no one and is never shown. An answer that
+    arrives after its session ended is dropped, and a plan check that finds
+    the session refused stops the action that asked. Any other 401, as from
+    a proxy, and a Keychain that cannot be read, are not sign-outs: like a
+    network failure they keep the saved plan and the session. The
+    alternative: keep the saved plan and the session on a 401, as for a
+    network failure, until the account service's own check refuses the
+    session. No new copy. Proposed PRD sentence, not added: "A refusal of
+    the hosted session by the subscription service ends the session on
+    this Mac as a refusal by the account service does; the saved
+    subscription is shown only to the hosted account it belongs to."
 
 ## Waiting for the owner
 

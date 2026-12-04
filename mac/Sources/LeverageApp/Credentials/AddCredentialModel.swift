@@ -166,7 +166,7 @@ final class AddCredentialModel {
     @ObservationIgnored private let catalogModels: @Sendable (Provider) -> [CatalogTokenModel]
     /// Reads the plans and the subscription again and answers what the plan
     /// allows; nothing is limited where no check is given.
-    @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements
+    @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements?
     /// The token Adds this app started whose checks have not ended, shared
     /// by every pop-up, and the one-at-a-time count (FR-193).
     @ObservationIgnored private let tokenAdds: UnfinishedTokenAdds
@@ -181,7 +181,7 @@ final class AddCredentialModel {
         tokenModels: @escaping @Sendable (Provider) -> [CatalogTokenModel] = {
             ModelCatalog.tokenEntry(for: $0)?.models ?? []
         },
-        planCheck: @escaping @MainActor () async -> PlanEntitlements = { .unlimited },
+        planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited },
         tokenAdds: UnfinishedTokenAdds? = nil
     ) {
         self.api = api
@@ -419,7 +419,8 @@ final class AddCredentialModel {
     /// failed check, is not counted. A list that cannot be read refuses
     /// nothing: Add says what failed.
     private func refusalByPlan() async -> String? {
-        let plan = await planCheck()
+        // A session that ended during the check refuses: nothing is sent.
+        guard let plan = await planCheck() else { return SubscriptionCopy.signedOut.text }
         guard let limit = plan.limit(.apiTokens) else { return nil }
         // The unfinished Adds are read first: one whose check passes before
         // the list is read is in the list.

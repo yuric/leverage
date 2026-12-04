@@ -403,6 +403,10 @@ final class AppModel {
         activeSessionGeneration = generation
         screens = ScreenContext(
             owner: guarded, feed: feed, health: health, runtime: runtime,
+            // The hosted account the lease was granted to: its subscription
+            // alone is shown. A build with no hosted account shows none kept.
+            subscriptionAccount: runtime.hostedAccount == nil ? nil : hostedLease?.accountID,
+            sessionIsCurrent: { [weak self] in self?.activeSessionGeneration == generation },
             onSubscriptionSignedOut: { [weak self] in self?.subscriptionSignedOut(generation: generation) })
         signIn = nil
         phase = .ready

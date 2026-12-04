@@ -224,7 +224,17 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         _ method: String, path: String, status: Int, body: Data? = nil,
         conflict: SubscriptionServiceError = .invalidResponse, requiresSession: Bool = true, query: [URLQueryItem] = []
     ) async throws -> Data {
-        let stored = (try? sessions.load()).flatMap { $0.isEmpty ? nil : $0 }
+        // A Keychain that cannot be read is not a sign-out: it is told apart
+        // from no session stored, and from the service's refusal, and
+        // nothing is sent. The plan list, which needs no session, is read
+        // without one.
+        let stored: String?
+        do {
+            stored = try sessions.load().flatMap { $0.isEmpty ? nil : $0 }
+        } catch {
+            if requiresSession { throw SubscriptionServiceError.sessionUnreadable }
+            stored = nil
+        }
         if requiresSession, stored == nil { throw SubscriptionServiceError.signedOut }
         var url = origin.appending(path: path)
         if !query.isEmpty { url.append(queryItems: query) }

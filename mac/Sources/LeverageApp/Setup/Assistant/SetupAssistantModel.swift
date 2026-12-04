@@ -116,7 +116,7 @@ final class SetupAssistantModel {
     @ObservationIgnored private let tables: ProviderTables
     /// Reads the plans and the subscription again and answers what the plan
     /// allows; nothing is limited where no check is given.
-    @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements
+    @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements?
     /// Agents connected from this screen, so a retry never sends them again
     /// even when the read after it failed.
     @ObservationIgnored private var connectedHere: Set<UUID> = []
@@ -128,7 +128,7 @@ final class SetupAssistantModel {
     init(
         setup: SetupModel, api: any OwnerAPI, helper: any HelperSupervising, navigator: Navigator,
         timing: FollowTiming = .normal, tables: ProviderTables = .generated,
-        planCheck: @escaping @MainActor () async -> PlanEntitlements = { .unlimited }
+        planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited }
     ) {
         self.setup = setup
         self.planCheck = planCheck
@@ -335,7 +335,12 @@ final class SetupAssistantModel {
         // roster that are not removed, read again before each new agent, so
         // a retried Connect that the server took is counted. A roster that
         // cannot be read refuses nothing.
-        let plan = await planCheck()
+        // A session that ended during the check, as when the subscription
+        // service refused it, sends nothing: the window is going to Sign in.
+        guard let plan = await planCheck() else {
+            isStartingAgents = false
+            return
+        }
         var named: [String] = []
         for row in onRows where !row.isConnected {
             let login = row.credential

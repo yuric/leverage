@@ -1026,7 +1026,8 @@ and `USER` for Claude.
   the last Needs you item the app announced, so that each is announced
   once across restarts), `subscription.json` (mode 0600: the
   subscription's state and payment method summary as the Mac last learned
-  them, outside the event log, FR-016, FR-023) and `app.lock`. A provider's own sign-in lives in
+  them, outside the event log, FR-016, FR-023, kept per hosted account id
+  and shown only to that signed-in account) and `app.lock`. A provider's own sign-in lives in
   that folder or, for a provider with one sign-in for the Mac, where the
   tool keeps it. The bundled helper keeps API tokens in the Keychain as
   described in [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md).

@@ -464,6 +464,30 @@ struct HostedSubscriptionClientTests {
         await #expect(throws: SubscriptionServiceError.invalidResponse) { _ = try await client.cancelSubscription() }
     }
 
+    @Test("a hosted session the Keychain cannot read is not a sign-out, and nothing is sent")
+    func unreadableSession() async throws {
+        let host = "keychain-unreadable.subscription.test"
+        let sessions = FakeSessionStore()
+        sessions.token.value = Self.bearer
+        sessions.failure.value = CocoaError(.fileReadUnknown)
+        let client = HostedSubscriptionClient(
+            sessions: sessions,
+            session: StubURLProtocol.session(host: host, answers: [
+                Self.json(200, #"{"plans":[]}"#),
+            ]),
+            origin: URL(string: "https://\(host)")!)
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.subscription() }
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.openCheckout(for: .plus) }
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.openPortal(nil) }
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.changePlan(to: .pro) }
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.cancelSubscription() }
+        await #expect(throws: SubscriptionServiceError.sessionUnreadable) { _ = try await client.receipts() }
+        #expect(StubURLProtocol.requests(host: host).isEmpty)
+        // The plan list needs no sign-in: it is read without a bearer.
+        _ = try await client.plans()
+        #expect(StubURLProtocol.requests(host: host).map { $0.header("Authorization") } == [nil])
+    }
+
     @Test("with no hosted session no receipt, plan change or cancel is sent")
     func manageNeedsBearer() async throws {
         let host = "manage-unsigned.subscription.test"

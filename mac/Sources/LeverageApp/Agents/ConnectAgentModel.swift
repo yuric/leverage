@@ -119,7 +119,7 @@ final class ConnectAgentModel {
     @ObservationIgnored private let tables: ProviderTables
     /// Reads the plans and the subscription again and answers what the plan
     /// allows; nothing is limited where no check is given.
-    @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements
+    @ObservationIgnored private let planCheck: @MainActor () async -> PlanEntitlements?
     @ObservationIgnored private var sent: (request: ConnectSeatRequest, key: IdempotencyKey)?
     @ObservationIgnored private let generalTestedProviders: [Provider]
     @ObservationIgnored private var finished = false
@@ -136,7 +136,7 @@ final class ConnectAgentModel {
         generalTestedProviders: [Provider] = ContractLists.generalTestedProviders,
         preferredLoginID: UUID? = nil, preferredName: String? = nil, tables: ProviderTables = .generated,
         binding: SolutionBinding? = nil,
-        planCheck: @escaping @MainActor () async -> PlanEntitlements = { .unlimited }
+        planCheck: @escaping @MainActor () async -> PlanEntitlements? = { .unlimited }
     ) {
         self.api = api
         self.tables = tables
@@ -361,7 +361,8 @@ final class ConnectAgentModel {
     /// app-run and connected alike, already reach its count (FR-193). A
     /// roster that cannot be read refuses nothing: Connect says what failed.
     private func refusalByPlan() async -> String? {
-        let plan = await planCheck()
+        // A session that ended during the check refuses: nothing is sent.
+        guard let plan = await planCheck() else { return SubscriptionCopy.signedOut.text }
         guard let limit = plan.limit(.agents) else { return nil }
         guard let seats = try? await api.seats() else { return nil }
         let current = seats.seats.filter { $0.removedAt == nil }.count

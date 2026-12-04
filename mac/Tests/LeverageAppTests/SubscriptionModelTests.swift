@@ -30,9 +30,14 @@ struct SubscriptionModelTests {
     static let declined = SubscriptionPaymentDue(
         plan: .plus, amountCents: 2000, declinedOn: day("2027-01-15"), payBy: day("2027-01-29"))
 
+    /// The made-up hosted account the store keeps `stored` for.
+    static let owner = FakeSubscriptionStore.account
+    static let otherOwner = UUID(uuidString: "0D6E2C1A-7F45-4B8E-9C21-3A5D8E0F1B72")!
+
     func makeModel(
         stored: SubscriptionState = .none, service: FakeSubscriptionService = FakeSubscriptionService(),
-        store: FakeSubscriptionStore? = nil, notifier: FakeNotifier = FakeNotifier(),
+        store: FakeSubscriptionStore? = nil, notifier: FakeNotifier = FakeNotifier(), account: UUID? = owner,
+        sessionIsCurrent: @escaping @MainActor () -> Bool = { true },
         onSignedOut: @escaping @MainActor () -> Void = {}
     ) -> (SubscriptionModel, FakeSubscriptionStore) {
         let store = store ?? FakeSubscriptionStore(stored: stored)
@@ -40,46 +45,108 @@ struct SubscriptionModelTests {
         return (
             SubscriptionModel(
                 store: store, plansStore: plansStore, service: service, notifier: notifier, clock: Self.clock,
-                onSignedOut: onSignedOut),
+                account: account, sessionIsCurrent: sessionIsCurrent, onSignedOut: onSignedOut),
             store)
+    }
+
+    static func noted(_ due: SubscriptionPaymentDue) -> SubscriptionSnapshot {
+        var kept = SubscriptionSnapshot(.paymentDue(due))
+        kept.localNotes = [InboxNote(
+            id: UUID(), inboxItemID: SubscriptionModel.itemID, text: "made-up note", createdAt: day("2027-01-20"))]
+        return kept
+    }
+
+    // MARK: whose subscription is shown
+
+    @Test("what is kept for one hosted account is never shown to another, nor with no account")
+    func keptPerAccount() {
+        let store = FakeSubscriptionStore(stored: Self.noted(Self.declined))
+        let (mine, _) = makeModel(store: store)
+        #expect(mine.paymentDue == Self.declined)
+        #expect(mine.snapshot.localNotes.count == 1)
+        for account in [Self.otherOwner, nil] {
+            let (theirs, _) = makeModel(store: store, account: account)
+            #expect(theirs.state == .none)
+            #expect(theirs.needsYouRows.isEmpty)
+            #expect(theirs.snapshot.localNotes.isEmpty)
+            #expect(theirs.rowLine == SubscriptionLine(text: "No subscription", isProblem: false))
+        }
+    }
+
+    @Test("another account's answer is kept for it alone and leaves the first account's notes")
+    func otherAccountWrites() async {
+        let store = FakeSubscriptionStore(stored: Self.noted(Self.declined))
+        let service = FakeSubscriptionService()
+        service.answer(.active(plan: .pro, renewsOn: Self.day("2027-02-15")))
+        let (theirs, _) = makeModel(service: service, store: store, account: Self.otherOwner)
+        await theirs.refresh()
+        #expect(store.stored.value.state == .paymentDue(Self.declined))
+        #expect(store.stored.value.localNotes.map(\.text) == ["made-up note"])
+        #expect(store.others.value[Self.otherOwner]?.state.plan == .pro)
+        #expect(store.savedAccounts.value == [Self.otherOwner])
+    }
+
+    @Test("a refusal writes nothing, so a store that cannot be written never shows one account's plan to another")
+    func refusalWithUnwritableStore() async {
+        let store = FakeSubscriptionStore(stored: .active(plan: .plus, renewsOn: Self.day("2027-02-15")))
+        store.failure.value = CocoaError(.fileWriteOutOfSpace)
+        let service = FakeSubscriptionService()
+        service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        let (model, _) = makeModel(service: service, store: store)
+        await model.refresh()
+        #expect(model.currentPlan == nil)
+        #expect(store.saves.value.isEmpty)
+        let (next, _) = makeModel(store: store, account: Self.otherOwner)
+        #expect(next.currentPlan == nil)
     }
 
     // MARK: the service refuses the session (401)
 
-    @Test("a read the service refuses as signed out forgets the kept plan, on screen and on this Mac, and says so once")
-    func signedOutReadForgetsPlan() async {
+    @Test("a read the service refuses as signed out hides the kept plan, keeps it on this Mac, and says so once")
+    func signedOutReadHidesPlan() async {
         let service = FakeSubscriptionService()
         service.answer(.active(plan: .plus, renewsOn: Self.day("2027-02-15")))
         let signedOut = Locked(0)
         let (model, store) = makeModel(service: service, onSignedOut: { signedOut.value += 1 })
         #expect(await model.refresh())
         #expect(model.currentPlan == .plus)
+        let saves = store.saves.value.count
         service.answer.value = .failure(SubscriptionServiceError.signedOut)
         #expect(await model.refresh() == false)
         #expect(model.currentPlan == nil)
         #expect(model.state == .none)
         #expect(model.rowLine == SubscriptionLine(text: "No subscription", isProblem: false))
         #expect(model.menuLine == "No subscription")
-        #expect(store.stored.value == SubscriptionSnapshot.none)
+        #expect(store.saves.value.count == saves, "nothing is deleted")
+        #expect(store.stored.value.state.plan == .plus)
         #expect(signedOut.value == 1)
+        #expect(await model.refresh() == false)
+        #expect(signedOut.value == 1, "said once")
     }
 
-    @Test("a refused read forgets a failed payment's item and its notes too")
-    func signedOutReadForgetsPaymentDue() async {
+    @Test("a refused read hides a failed payment's item; its notes stay on this Mac for the same owner")
+    func signedOutReadKeepsNotes() async {
         let service = FakeSubscriptionService()
-        var kept = SubscriptionSnapshot(.paymentDue(Self.declined))
-        kept.localNotes = [InboxNote(
-            id: UUID(), inboxItemID: SubscriptionModel.itemID, text: "made-up note", createdAt: Self.day("2027-01-20"))]
-        let (model, store) = makeModel(service: service, store: FakeSubscriptionStore(stored: kept))
+        let store = FakeSubscriptionStore(stored: Self.noted(Self.declined))
+        let (model, _) = makeModel(service: service, store: store)
         #expect(model.needsYouRows.count == 1)
         service.answer.value = .failure(SubscriptionServiceError.signedOut)
         await model.refresh()
         #expect(model.needsYouRows.isEmpty)
         #expect(model.paymentDue == nil)
-        #expect(store.stored.value == SubscriptionSnapshot.none)
+        #expect(store.saves.value.isEmpty)
+        #expect(store.stored.value.localNotes.map(\.text) == ["made-up note"])
+
+        // The same owner signs in again with that payment still due: the notes come back.
+        service.answer(.paymentDue(Self.declined))
+        let (again, _) = makeModel(service: service, store: store)
+        #expect(again.snapshot.localNotes.map(\.text) == ["made-up note"])
+        await again.refresh()
+        #expect(again.snapshot.localNotes.map(\.text) == ["made-up note"])
+        #expect(again.needsYouRows.count == 1)
     }
 
-    @Test("a plans read the service refuses as signed out forgets the kept plan and says so")
+    @Test("a plans read the service refuses as signed out hides the kept plan and says so")
     func signedOutPlansRead() async {
         let service = FakeSubscriptionService()
         service.plansAnswer.value = .failure(SubscriptionServiceError.signedOut)
@@ -89,15 +156,15 @@ struct SubscriptionModelTests {
             onSignedOut: { signedOut.value += 1 })
         #expect(await model.refreshPlans() == false)
         #expect(model.currentPlan == nil)
-        #expect(store.stored.value == SubscriptionSnapshot.none)
+        #expect(store.saves.value.isEmpty)
         #expect(signedOut.value == 1)
         #expect(model.plans == Self.plans, "the plan list needs no sign-in and is kept")
     }
 
-    @Test("a network failure, an unreachable service or an answer not understood keeps the plan and signs nobody out",
+    @Test("a network failure, an unreachable service, an answer not understood or an unreadable Keychain keeps the plan and signs nobody out",
           arguments: [
               URLError(.notConnectedToInternet) as any Error, SubscriptionServiceError.unreachable,
-              SubscriptionServiceError.invalidResponse,
+              SubscriptionServiceError.invalidResponse, SubscriptionServiceError.sessionUnreadable,
           ])
     func otherFailuresKeepPlan(error: any Error) async {
         let service = FakeSubscriptionService()
@@ -112,6 +179,65 @@ struct SubscriptionModelTests {
         #expect(model.currentPlan == .plus)
         #expect(store.saves.value.isEmpty)
         #expect(signedOut.value == 0)
+        #expect(await model.entitlementsForCount() == .unlimited)
+    }
+
+    // MARK: answers from an earlier session
+
+    @Test("an answer that arrives after the session ended is not shown or kept")
+    func answerAfterSessionEnded() async {
+        let service = FakeSubscriptionService()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        service.readGate.value = gate
+        service.answer(.active(plan: .pro, renewsOn: Self.day("2027-02-15")))
+        let current = Locked(true)
+        let (model, store) = makeModel(
+            stored: .active(plan: .plus, renewsOn: Self.day("2027-02-15")), service: service,
+            sessionIsCurrent: { current.value })
+        let read = Task { await model.refresh() }
+        _ = await ShellFixtures.eventually { service.reads.value == 1 }
+        current.value = false
+        release.finish()
+        #expect(await read.value == false)
+        #expect(model.currentPlan == .plus)
+        #expect(store.saves.value.isEmpty)
+        await model.adopt(SubscriptionSnapshot(.active(plan: .starter, renewsOn: Self.day("2027-02-15"))))
+        #expect(store.saves.value.isEmpty)
+    }
+
+    @Test("a refusal that arrives after the session ended neither hides nor says anything")
+    func refusalAfterSessionEnded() async {
+        let service = FakeSubscriptionService()
+        service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        let signedOut = Locked(0)
+        let (model, store) = makeModel(
+            stored: .active(plan: .plus, renewsOn: Self.day("2027-02-15")), service: service,
+            sessionIsCurrent: { false }, onSignedOut: { signedOut.value += 1 })
+        await model.refresh()
+        #expect(signedOut.value == 0)
+        #expect(store.saves.value.isEmpty)
+    }
+
+    // MARK: the plan check before a count (FR-193)
+
+    @Test("a plan check the service refuses as signed out ends the action, also before the app has signed out")
+    func planCheckSignedOut() async {
+        for refused in ["subscription", "plans"] {
+            let service = FakeSubscriptionService()
+            if refused == "subscription" {
+                service.answer.value = .failure(SubscriptionServiceError.signedOut)
+            } else {
+                service.plansAnswer.value = .failure(SubscriptionServiceError.signedOut)
+            }
+            // onSignedOut does nothing: the app's revocation has not happened yet.
+            let (model, _) = makeModel(service: service)
+            #expect(await model.entitlementsForCount() == nil)
+        }
+        let current = Locked(true)
+        let service = FakeSubscriptionService()
+        let (model, _) = makeModel(service: service, sessionIsCurrent: { current.value })
+        current.value = false
+        #expect(await model.entitlementsForCount() == nil, "a session that ended during the check ends the action")
     }
 
     // MARK: the state on this Mac
@@ -348,12 +474,8 @@ struct SubscriptionModelTests {
     @Test("the Needs you count adds the Subscription item")
     func count() async throws {
         let rig = ShellRig()
-        rig.scriptSignIn(ownerExists: true)
         rig.runtime.fakeSubscriptionStore.stored.value = SubscriptionSnapshot(.paymentDue(Self.declined))
-        try rig.runtime.sessions.save(ShellFixtures.madeUpSessionToken)
-        let model = rig.makeModel()
-        await model.launch()
-        let context = try #require(model.screens)
+        let context = rig.context(subscriptionAccount: FakeSubscriptionStore.account)
         #expect(context.needsYouCount == context.inbox.openCount + 1)
         await context.subscription.refresh()
         #expect(context.needsYouCount == context.inbox.openCount)

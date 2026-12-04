@@ -52,7 +52,7 @@ struct PlanFeaturesAppTests {
     ) -> SubscriptionModel {
         SubscriptionModel(
             store: FakeSubscriptionStore(stored: stored), plansStore: FakeSubscriptionPlansStore(list: list),
-            service: service, notifier: FakeNotifier(), clock: clock)
+            service: service, notifier: FakeNotifier(), clock: clock, account: FakeSubscriptionStore.account)
     }
 
     static let noSubscription = PlanEntitlements.resolve(
@@ -82,7 +82,7 @@ struct PlanFeaturesAppTests {
         #expect(Self.subscription(service: service).entitlements == .unlimited)
         let model = SubscriptionModel(
             store: FakeSubscriptionStore(), plansStore: FakeSubscriptionPlansStore(list: Self.list()),
-            service: NoSubscriptionService(), notifier: FakeNotifier(), clock: Self.clock)
+            service: NoSubscriptionService(), notifier: FakeNotifier(), clock: Self.clock, account: nil)
         #expect(model.entitlements == .unlimited)
     }
 
@@ -113,7 +113,7 @@ struct PlanFeaturesAppTests {
         let resolved = await model.entitlementsForCount()
         #expect(service.reads.value == 1)
         #expect(service.planReads.value == 1)
-        #expect(resolved.limit(.agents) == 8)
+        #expect(resolved?.limit(.agents) == 8)
     }
 
     @Test("a count check whose subscription or plans read fails limits nothing")
@@ -127,7 +127,7 @@ struct PlanFeaturesAppTests {
         service.plansAnswer.value = .failure(URLError(.timedOut))
         #expect(await model.entitlementsForCount() == .unlimited)
         service.plansAnswer.value = .success(Self.list())
-        #expect(await model.entitlementsForCount().limit(.agents) == 3)
+        #expect(await model.entitlementsForCount()?.limit(.agents) == 3)
     }
 
     @Test("while the app runs the subscription and the plans are read again on a timer, every five minutes (FR-197)")
@@ -995,6 +995,65 @@ struct PlanFeaturesAppTests {
         await model.addToken()
         #expect(Fixtures.calls(owner, .addCredential).isEmpty, "cancelled while the count was read")
         #expect(!model.isWorking)
+    }
+
+    // MARK: a session lost during the plan check
+
+    /// A subscription model whose service refuses the hosted session, and
+    /// whose app has not yet revoked it: the sign-out is delayed.
+    static func refusing(_ which: String) -> SubscriptionModel {
+        let service = FakeSubscriptionService()
+        if which == "subscription" {
+            service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        } else {
+            service.plansAnswer.value = .failure(SubscriptionServiceError.signedOut)
+        }
+        return subscription(service: service)
+    }
+
+    @Test("Start agents sends no Connect when the plan check finds the session refused, before revocation",
+          arguments: ["subscription", "plans"])
+    func setupStopsOnRefusal(which: String) async {
+        let owner = Fixtures.owner(
+            seats: Self.seats(count: 0, credential: nil), credentials: SetupFixtures.twoLogins,
+            board: SetupFixtures.board([]))
+        owner.script {
+            $0.connectSeat = { _, key in .completed(SeatConnected(seatID: UUID()), key: key.value, command: .connectSeat) }
+        }
+        let setup = SetupModel(api: owner, store: FakeSetupProgressStore(stored: .notChosen))
+        await setup.load()
+        let subscription = Self.refusing(which)
+        let model = SetupAssistantModel(
+            setup: setup, api: owner, helper: FakeAppRuntime().helper, navigator: Navigator(), timing: .quick,
+            planCheck: { await subscription.entitlementsForCount() })
+        #expect(model.agentRows.filter { !$0.isConnected }.count == 2)
+        await model.startAgents()
+        #expect(Fixtures.calls(owner, .connectSeat).isEmpty)
+        #expect(!model.isStartingAgents)
+    }
+
+    @Test("Connect and Add token send nothing when the plan check finds the session refused")
+    func connectAndTokenStopOnRefusal() async {
+        let owner = connectOwner(seats: Self.seats(count: 0))
+        let connect = ConnectAgentModel(
+            api: owner, copy: { _ in }, onConnected: {},
+            planCheck: { [subscription = Self.refusing("subscription")] in await subscription.entitlementsForCount() })
+        await connect.load()
+        connect.name = "First"
+        await connect.connect()
+        #expect(Fixtures.calls(owner, .connectSeat).isEmpty)
+
+        let tokens = Fixtures.owner(credentials: Fixtures.credentials())
+        let add = AddCredentialModel(
+            api: tokens, credentialID: credentialID, onAdded: {}, timing: .quick, helper: FakeAppRuntime().helper,
+            locale: Locale(identifier: "en_US"),
+            planCheck: { [subscription = Self.refusing("plans")] in await subscription.entitlementsForCount() })
+        await add.load()
+        add.pick(.openrouter)
+        add.name = "Team"
+        add.token = Self.token
+        await add.addToken()
+        #expect(Fixtures.calls(tokens, .addCredential).isEmpty)
     }
 
     // MARK: the setup assistant

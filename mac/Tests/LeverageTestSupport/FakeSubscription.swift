@@ -33,11 +33,20 @@ public final class FakeSubscriptionPlansStore: SubscriptionPlansStoring, @unchec
 }
 
 /// A `SubscriptionStoring` in memory, for tests. A test can start it at a
-/// state, make saving fail, and read what was saved, in order.
+/// state, make saving fail, and read what was saved, in order. `stored` is
+/// what is kept for `account`, the made-up hosted account the tests sign in
+/// with; every other account's is in `others`.
 public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendable {
+    /// The hosted account `stored` belongs to.
+    public static let account = UUID(uuidString: "5B9144B7-3C5F-4425-90E9-11BF3C65521A")!
+
     public let stored: Locked<SubscriptionSnapshot>
-    /// Every snapshot `save` was given, in order, failures included.
+    /// What is kept for accounts other than `account`.
+    public let others = Locked<[UUID: SubscriptionSnapshot]>([:])
+    /// Every snapshot `save` was given, for any account, in order, failures included.
     public let saves = Locked<[SubscriptionSnapshot]>([])
+    /// The account of each of `saves`, in the same order.
+    public let savedAccounts = Locked<[UUID]>([])
     /// When set, `save` throws it and keeps nothing.
     public let failure = Locked<(any Error)?>(nil)
 
@@ -49,12 +58,19 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
         self.init(stored: SubscriptionSnapshot(state))
     }
 
-    public func load() -> SubscriptionSnapshot { stored.value }
+    public func load(account: UUID) -> SubscriptionSnapshot {
+        account == Self.account ? stored.value : others.value[account] ?? .none
+    }
 
-    public func save(_ snapshot: SubscriptionSnapshot) throws {
+    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
         saves.update { $0.append(snapshot) }
+        savedAccounts.update { $0.append(account) }
         if let error = failure.value { throw error }
-        stored.value = snapshot
+        if account == Self.account {
+            stored.value = snapshot
+        } else {
+            others.update { $0[account] = snapshot }
+        }
     }
 }
 

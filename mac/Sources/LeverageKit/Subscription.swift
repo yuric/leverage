@@ -463,10 +463,15 @@ public struct SubscriptionReceipt: Equatable, Identifiable, Sendable {
 
 /// Keeps the subscription's state on this Mac, outside the event log, so the
 /// account row and Needs you can show it before the service answers (FR-023).
+/// Each snapshot belongs to the hosted account it was read for, and is given
+/// back only for that account: signing out, or another account signing in,
+/// hides it without deleting it.
 public protocol SubscriptionStoring: AnyObject, Sendable {
-    /// The stored snapshot; `.none` when none was stored or it cannot be read.
-    func load() -> SubscriptionSnapshot
-    func save(_ snapshot: SubscriptionSnapshot) throws
+    /// The snapshot kept for `account`; `.none` when none was kept for it or
+    /// it cannot be read.
+    func load(account: UUID) -> SubscriptionSnapshot
+    /// Keeps `snapshot` for `account`, leaving every other account's.
+    func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws
 }
 
 /// A Stripe Checkout Session the service opened for a plan (FR-009): the
@@ -509,8 +514,11 @@ public enum SubscriptionServiceError: Error, Equatable, Sendable {
     case notSetUp
     /// The service could not reach Stripe (its JSON 502).
     case stripeFailed
-    /// No hosted session on this Mac, or the service refused it (401).
+    /// No hosted session on this Mac, or the service's own refusal of it (401).
     case signedOut
+    /// The hosted session could not be read from the Keychain. It is not a
+    /// sign-out: nothing is sent and nothing on this Mac changes.
+    case sessionUnreadable
     /// Checkout refused: a subscription has not ended (409).
     case alreadySubscribed
     /// The portal, a plan change or a cancel refused: no subscription to
@@ -611,10 +619,12 @@ public final class InMemorySubscriptionStore: SubscriptionStoring, @unchecked Se
     public static let shared = InMemorySubscriptionStore()
 
     private let lock = NSLock()
-    private var stored = SubscriptionSnapshot.none
+    private var stored: [UUID: SubscriptionSnapshot] = [:]
 
     public init() {}
 
-    public func load() -> SubscriptionSnapshot { lock.withLock { stored } }
-    public func save(_ snapshot: SubscriptionSnapshot) throws { lock.withLock { stored = snapshot } }
+    public func load(account: UUID) -> SubscriptionSnapshot { lock.withLock { stored[account] ?? .none } }
+    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
+        lock.withLock { stored[account] = snapshot }
+    }
 }
