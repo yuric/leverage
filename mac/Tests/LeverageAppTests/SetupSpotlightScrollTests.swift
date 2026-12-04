@@ -111,6 +111,45 @@ struct SetupSpotlightScrollTests {
         try await shell.expectLit("after the sheet")
     }
 
+    @Test("OB-31 the last completed task clears the horizontal scroll bar", arguments: [ViewLayout.board, .list])
+    func lastDoneCardClearsHorizontalScroller(layout: ViewLayout) async throws {
+        let shell = try await MountedShell(layout: layout, legacyScrollers: true)
+        defer { shell.close() }
+        let earlier = (0..<12).map { MountedShell.summary("Earlier finished task \($0)", .done, priority: .high) }
+        // Setup learns which task finished before the board reads the other Done tasks.
+        shell.finishTask()
+        await shell.context.setup.load()
+        try #require(shell.context.setup.facts.doneTask?.id == shell.taskID)
+        shell.board.update { tasks in tasks = earlier + tasks }
+        await shell.context.board.load()
+        await shell.letTheShellRun()
+        if layout == .board {
+            let lane = try #require(shell.context.boardLanes.first { $0.cards.contains { $0.id == shell.taskID } })
+            try #require(lane.cards.count == 13 && lane.cards.last?.id == shell.taskID)
+        } else {
+            try #require(shell.context.boardListGroups.flatMap(\.rows).last?.id.task == shell.taskID)
+        }
+        let document = try #require(shell.lanes.documentView)
+        #expect(document.bounds.height > shell.lanes.contentView.bounds.height)
+        #expect(shell.lanes.bounds.height > shell.lanes.contentView.bounds.height)
+        try await shell.expectLit("last finished task in \(layout)")
+        guard layout == .board else { return }
+
+        // Scrolling back by half a scrollbar covers only the bottom edge.
+        let clip = shell.lanes.contentView
+        let original = clip.bounds.origin
+        let shown = try #require(shell.shown())
+        let gutter = shell.lanes.bounds.height - clip.bounds.height
+        let shift = shown.frame.minY - shell.screenFrame(clip).minY + gutter / 2
+        clip.scroll(to: CGPoint(x: original.x, y: original.y - shift))
+        shell.lanes.reflectScrolledClipView(clip)
+        #expect(await shell.settle { shell.shown().map { !shell.isWhollyVisible($0.frame) } == true })
+        #expect(await shell.settle { shell.drawnNote() == nil })
+        clip.scroll(to: original)
+        shell.lanes.reflectScrolledClipView(clip)
+        try await shell.expectLit("after scrolling back above the horizontal scroller")
+    }
+
     @Test("OB-31 a card partly behind a persistent scroll bar is not lit")
     func aPartlyClippedCardIsNotLit() async throws {
         let shell = try await MountedShell(layout: .board, legacyScrollers: true)
