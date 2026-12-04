@@ -102,9 +102,7 @@ struct ManagedImageTool: HostedImageTool {
 
         let auth = Data((grant.credentials.username + ":" + grant.credentials.password).utf8).base64EncodedString()
         let config = try JSONEncoder().encode(["auths": [grant.registry: ["auth": auth]]])
-        let path = workspace.appendingPathComponent("config.json").path
-        guard FileManager.default.createFile(atPath: path, contents: config, attributes: [.posixPermissions: 0o600])
-        else { throw Failure.unavailable }
+        try HostedOCILayout.write(config, as: "config.json", in: scratch)
 
         let remote = "\(grant.repository):\(DockerTool.pushTag(grant: grant, digest: digest))"
         let pushed = try await run(crane, ["push", workspace.appendingPathComponent("verified").path, remote],

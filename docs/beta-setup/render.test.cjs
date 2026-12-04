@@ -1,0 +1,32 @@
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { test } = require("node:test");
+
+test("in-progress items have a visible label and keep their boxes unchecked", t => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "beta-checklist-"));
+    t.after(() => fs.rmSync(folder, { recursive: true }));
+    for (const name of ["PRD.md", "index.html", "progress.json", "render.cjs"]) {
+        fs.copyFileSync(path.join(__dirname, name), path.join(folder, name));
+    }
+
+    const file = path.join(folder, "progress.json");
+    const progress = JSON.parse(fs.readFileSync(file, "utf8"));
+    progress.inProgress = ["1", "1.1", "1.2", "1.3"];
+    progress.verified = ["2", "2.1"];
+    fs.writeFileSync(file, JSON.stringify(progress));
+    execFileSync(process.execPath, [path.join(folder, "render.cjs")]);
+    const page = fs.readFileSync(path.join(folder, "index.html"), "utf8");
+    const boxes = [...page.matchAll(/<input type="checkbox" disabled data-item="([\d.]+)"[^>]*>/g)];
+    assert.equal(boxes.length, 28);
+    assert.deepEqual(boxes.filter(([box]) => box.endsWith(" checked>")).map(([, id]) => id), progress.verified);
+    assert.deepEqual(
+        [...page.matchAll(/<span class="in-progress" id="progress-([\d.]+)">In progress<\/span>/g)].map(([, id]) => id),
+        progress.inProgress
+    );
+    for (const [box, id] of boxes.filter(([, id]) => progress.inProgress.includes(id))) {
+        assert.ok(box.includes('aria-describedby="progress-' + id + '"'));
+    }
+});

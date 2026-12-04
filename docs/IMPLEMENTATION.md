@@ -256,10 +256,12 @@ rule of a token provider, and every opencode reply file, is `invented`
   remain open. A [production static-site push](beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
   used a separate Mac client to verify the approved manifest in ECR.
   A [private helper rehearsal](beta-setup/runtime-evaluation.md#a-tasks-own-files-in-the-private-helper-december-4-2026)
+  used an operator-run Lima worker from a beta.6 Compose workspace. It
   built a submitted static site, pushed the approved manifest and verified
-  the live files and signed receipt. The owner’s
-  read of the helper PR is pending. Hosting-side refusal checks and the
-  public release check on an 8 GB M1 remain open. A separate offline web-app
+  the live files and signed receipt. Beta.7 still requires Docker.
+  Installed migration and recovery, the shipped helper, hosting-side
+  refusal checks and clean macOS 14.x and 26.5.1 release checks,
+  including a physical 8 GB M1, remain open. A separate offline web-app
   build passed its health and artifact checks. The owner’s read of
   [#317](https://github.com/yuric/leverage/pull/317) is pending. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
   returned a verified static-site archive to the Mac. The repository approval fixture

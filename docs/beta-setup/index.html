@@ -25,9 +25,11 @@ p{margin:.7em 0}article>p:first-of-type{font-size:1.2em;color:var(--muted)}ol{pa
 @media(max-width:760px){main{display:flex;flex-direction:column;gap:1rem}nav{position:static;order:2;max-height:none}article{order:1}}
 @media print{.task input{appearance:auto}nav,header a{display:none}main{display:block;max-width:none;padding:0}body{font-size:11pt}h2{break-after:avoid}a{color:inherit}}
 .status{font-size:.89rem;color:#30564a}header time{font-size:.82rem;color:var(--muted);text-align:center}
+.in-progress{display:inline-block;padding:.13em .55em;border:1px solid #ad792c;border-radius:999px;background:#fff0cb;color:#693c08;font-size:.75rem;font-weight:700;line-height:1.4;letter-spacing:normal;white-space:nowrap}
+.task li .in-progress{display:table;margin-bottom:.4em}
 </style></head>
-<body><header><b>Leverage</b><time datetime="2026-12-04T14:23-07:00">Updated Dec 4, 2:23 PM · Arizona</time><a href="PRD.md">Markdown source</a></header>
-<main><nav aria-label="Requirements"><a href="#start-leverage-without-a-separate-docker-installation">1. Start Leverage without a separate Docker installation</a>
+<body><header><b>Leverage</b><time datetime="2026-12-04T15:03-07:00">Updated Dec 4, 3:03 PM · Arizona</time><a href="PRD.md">Markdown source</a></header>
+<main><nav aria-label="Requirements"><a href="#start-leverage-without-a-separate-docker-installation">1. Start Leverage without a separate Docker installation <span class="in-progress">In progress</span></a>
 <a href="#create-the-leverage-account-inside-the-public-mac-app">2. Create the Leverage account inside the public Mac app</a>
 <a href="#make-provider-install-work-and-explain-failures">3. Make provider Install work and explain failures</a>
 <a href="#retry-the-same-provider-login-name-after-an-interrupted-add">4. Retry the same provider login name after an interrupted Add</a>
@@ -43,19 +45,19 @@ in Credentials names a provider login. The email on the welcome screen
 identifies a hosted Leverage account. Each has its own recovery flow. The <a href="review.md">Fable review record</a>
 records the decisions incorporated from the adversarial review.</p>
 
-<section class="task" aria-labelledby="start-leverage-without-a-separate-docker-installation"><h2 id="start-leverage-without-a-separate-docker-installation"><input type="checkbox" disabled data-item="1" aria-label="1. Start Leverage without a separate Docker installation">1. Start Leverage without a separate Docker installation</h2><p class="status">PR #316 verified migration and rollback through a guest-side write. PR #317 verified a separate fixture push. The signed private helper built the task’s own static site without Docker, pushed the approved image to ECR and deployed it. The workspace accepted the signed receipt and marked the task Done. The live private page, SVG and app manifest each matched the task files byte for byte. The development Mac ran the beta.6 workspace services in Docker. Public packaging, installed-app migration and the clean 8 GB M1 check remain open. Matched resource measurements, installed background services, a web-app task build and hosting refusal checks also remain open.</p>
+<section class="task" aria-labelledby="start-leverage-without-a-separate-docker-installation"><h2 id="start-leverage-without-a-separate-docker-installation"><input type="checkbox" disabled data-item="1" aria-label="1. Start Leverage without a separate Docker installation" aria-describedby="progress-1"><span>1. Start Leverage without a separate Docker installation <span class="in-progress" id="progress-1">In progress</span></span></h2><p class="status">PR #316 verified migration and rollback through a guest-side write. PR #317 verified a separate fixture push. The signed private helper built the task’s own static site through an operator-run worker, pushed it to ECR and deployed it. The workspace accepted the signed receipt. All three live files matched again after the old reservation was removed. The public beta.6 and beta.7 apps still require Docker. The private signed builder has built static and web images and recovered after forced termination. The signed candidate reached Task board through normal sign-in, saved a task and created a backup. PR #320 covers migration and rollback, #323 the bundled builder, and #324 the installed candidate. All three are in Opus review. Opus requested changes on #319, now in progress. Installed migration and recovery for all four source states, background services, matched resource measurements, a web task through the shipped helper, hosting refusal checks and clean signed release tests on macOS 14.x and 26.5.1, including a physical 8 GB M1, remain open.</p>
 <p><strong>Problem.</strong> First launch depends on Docker Desktop. The bundle starts
 PostgreSQL, the Rails API, the timer sweep and daily backup through Compose.
 Deploy a live app also uses Docker to build the image the owner approves.
 Removing the startup check alone would leave the Task board without a server.</p>
 <h3>Subtasks</h3>
 <ol>
-<li><input type="checkbox" disabled data-item="1.1" aria-label="Task 1, subtask 1">Evaluate a signed Apple Silicon bundle containing the existing Ruby,
+<li><input type="checkbox" disabled data-item="1.1" aria-label="Task 1, subtask 1" aria-describedby="progress-1.1"><span class="in-progress" id="progress-1.1">In progress</span>Evaluate a signed Apple Silicon bundle containing the existing Ruby,
 Rails and PostgreSQL services. Measure installed size, first launch,
 peak memory and idle use against the beta on the same Mac. Use those
 measurements as comparison budgets and record any overrun for the owner. Check native gems, service
 startup and shutdown, loopback access and the restricted database role.</li>
-<li><input type="checkbox" disabled data-item="1.2" aria-label="Task 1, subtask 2">Compare an app-managed Linux VM that reuses the release images. Include
+<li><input type="checkbox" disabled data-item="1.2" aria-label="Task 1, subtask 2" aria-describedby="progress-1.2"><span class="in-progress" id="progress-1.2">In progress</span>Compare an app-managed Linux VM that reuses the release images. Include
 guest updates, disk growth, startup and entitlement costs. Evaluate a
 pinned standalone BuildKit worker
 inside the VM for live-app builds, either alongside the workspace
@@ -69,7 +71,7 @@ build boundary, so it needs a separate owner decision.
 Compare how many runtimes each option requires us to maintain. A guided
 Docker Desktop download is the lowest-change fallback. Bundling Desktop
 requires verified redistribution terms and still entails user acceptance.</li>
-<li><input type="checkbox" disabled data-item="1.3" aria-label="Task 1, subtask 3">Rehearse a fresh install, an upgrade of a populated Docker volume and a
+<li><input type="checkbox" disabled data-item="1.3" aria-label="Task 1, subtask 3" aria-describedby="progress-1.3"><span class="in-progress" id="progress-1.3">In progress</span>Rehearse a fresh install, an upgrade of a populated Docker volume and a
 failed migration on disposable data. Use a PostgreSQL dump and restore. If Docker is stopped,
 prompt to start it for export and allow retry. Keep the source volume
 recoverable and exercise rollback before cutover.

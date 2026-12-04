@@ -530,7 +530,42 @@ verified the signature with the published receipt key and matched the
 workspace, task, action, digest and address. The site remained private.
 After a normal web sign-in, the owner opened it through its gate and
 verified all three served files against the originals. The earlier
-push-only reservation was retained.
+push-only reservation was still present when the new task went live. At
+the owner’s request it was subsequently removed through the hosting API.
+The new site continued to serve the same three files.
+
+Both attempts used the same release build from the source subsequently
+committed at `a6d289264977a1f6d8287bce66b62e59091c775b`. The source was
+in the working tree at signing. The build command, worker configuration
+and upstream archives are in the [builder guide](../../scripts/runtime-prototype/builder/README.md#build-a-task-snapshot-with-the-helper).
+The helper and its rehearsal-named copy had identical signed bytes.
+The verified Developer ID team was `G5Y92AUZTW` and the CDHash was
+`f8ad03ba07e2ceb42a7db59adc398fcdd51a9556`.
+
+| Staged executable | SHA-256 on both attempts |
+| --- | --- |
+| LeverageHelper and LeverageHelperJourney | `db764aa5e121297ac9bbe59bbc3a2398dedcaa26defd02bd2ea5dfa425b746e8` |
+| buildctl | `78c984385e3f3497f94226ba43b976abbb90dbff3dd4624ea3a66b9e42e11975` |
+| crane | `712be73700414edb792c9d7dd07315ff6ef1200decd6b2363e4ab834babb302d` |
+
+The diagnostic observer listened on loopback between the helper and the
+production hosting control API. It forwarded the owner's approved
+workspace, task, action and digest with the helper's authorization. It
+held the returned registry credential in memory for the independent
+read before forwarding the deploy request. Its evidence files retained
+the tuple check, digest, sizes and outcome. They contained no passwords
+or bearer tokens. Both grants have expired and the observer has exited.
+The operator corrected only the observer between attempts. The helper
+called the upstream crane executable directly both times.
+
+A separate local API rehearsal exercised the frozen review reference on
+the corrected server. A real Claude reviewer read a synthetic single-page
+app at the path from claim and refresh. It identified the unique page
+title and correctly failed the criterion because entries disappeared
+on reload. The workspace recorded that verdict through the normal API.
+This check used a trace-seeded task with a read-only snapshot fixture.
+The helper suite separately checked that its snapshots refuse writes
+and new files. The production hosting rehearsal used stand-in seats.
 
 The review claim and briefing refresh now return the same work reference
 as the briefing itself. HTTP tests cover the frozen snapshot, a waived

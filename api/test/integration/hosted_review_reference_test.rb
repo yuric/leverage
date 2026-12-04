@@ -15,6 +15,14 @@ class HostedReviewReferenceTest < ActionDispatch::IntegrationTest
     assert_equal [ snapshot, snapshot ], review_references(scenario, task)
   end
 
+  test "a reviewer cannot claim a hosted submission while its snapshot is pending" do
+    scenario, task = hosted_submission(commands: 6)
+    reviewer = Seat.find_by!(workspace_id: task.workspace_id, role: "reviewer")
+    call("claim_next_review", token: scenario.token_for(reviewer), key: new_key)
+    assert_response :conflict
+    assert_equal "not_eligible", response.parsed_body.dig("refusal", "code")
+  end
+
   test "review claim and refresh still return the work folder when a failed snapshot is waived" do
     scenario, task = hosted_submission(commands: 6)
     helper = Helper.find_by!(workspace_id: task.workspace_id)
@@ -61,6 +69,11 @@ class HostedReviewReferenceTest < ActionDispatch::IntegrationTest
     call("get_review_briefing", token: token, ids: { "id" => claim.fetch("review").fetch("id") })
     assert_response :ok
     assert_response_matches_contract
+    if claim.fetch("work_reference") != task.work_reference
+      [ claim, response.parsed_body ].each do |reply|
+        refute_includes reply.fetch("briefing").to_json, task.work_reference
+      end
+    end
     [ claim.fetch("work_reference"), response.parsed_body.fetch("work_reference") ]
   end
 end

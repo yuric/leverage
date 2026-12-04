@@ -106,6 +106,13 @@ struct ManagedImageStorageTests {
         #expect(try await tool.push(taskID: fixture.task, digest: digest, grant: grant, configParent: hosted) == digest)
         #expect(!(try String(contentsOf: marker, encoding: .utf8)).contains(StandInHostingService.registryPassword))
         #expect(try FileManager.default.contentsOfDirectory(atPath: hosted.path) == ["images"])
+        for script in ["exit 1", "if [ \"$1\" = digest ]; then echo sha256:wrong; fi"] {
+            try write("#!/bin/sh\n" + script + "\n", to: fixture.rig.toolDir.appendingPathComponent("crane"), executable: true)
+            await #expect(throws: (any Error).self) {
+                try await tool.push(taskID: fixture.task, digest: digest, grant: grant, configParent: hosted)
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: hosted.path) == ["images"])
+        }
         let tag = DockerTool.localTag(taskID: fixture.task, digest: digest)
         #expect(await tool.listImages(taskID: fixture.task) == [tag])
         #expect(!(await tool.removeImages(tags: [tag], taskID: UUID())))
@@ -113,16 +120,99 @@ struct ManagedImageStorageTests {
         #expect(await tool.listImages(taskID: fixture.task) == [])
     }
 
-    private func writeLayout(to task: URL) throws -> (digest: String, layer: URL) {
+    @Test("BuildKit receives the snapshot and definitions and retains the verified export across repeated builds")
+    func buildsSnapshot() async throws {
+        let fixture = try HostedRig()
+        let tools = fixture.rig.toolDir
+        let support = fixture.rig.support.appendingPathComponent("quote \" and comma,")
+        let hosted = support.appendingPathComponent("hosted")
+        try FileManager.default.createDirectory(at: hosted, withIntermediateDirectories: true)
+        let socket = Process()
+        socket.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        socket.currentDirectoryURL = hosted
+        socket.arguments = ["-c", "import socket; socket.socket(socket.AF_UNIX).bind('buildkit.sock')"]
+        try socket.run()
+        socket.waitUntilExit()
+        try #require(socket.terminationStatus == 0)
+
+        let (digest, _) = try writeLayout(to: tools)
+        let snapshot = tools.appendingPathComponent("snapshot")
+        try write("submitted work", to: snapshot.appendingPathComponent("page"))
+        try write(#"""
+            #!/usr/bin/python3
+            import csv, json, pathlib, shutil, sys
+            here = pathlib.Path(__file__).parent
+            args = sys.argv[1:]
+            if args[-2:] == ["debug", "workers"]:
+                sys.exit(0)
+            def option(key):
+                return args[args.index(key) + 1]
+            assert option("--opt") == "platform=linux/arm64"
+            assert "context=" + str(here / "snapshot") in args
+            definitions = pathlib.Path(next(a[11:] for a in args if a.startswith("dockerfile=")))
+            assert (definitions / "Dockerfile").read_text() == "FROM scratch"
+            assert (definitions / "Dockerfile.dockerignore").read_text() == ".env"
+            kind, archive, target = next(csv.reader([option("--output")]))
+            assert (kind, archive) == ("type=oci", "tar=false") and target.startswith("dest=")
+            digest = "\#(digest)"
+            for path in (here / digest).iterdir():
+                dest = pathlib.Path(target[5:]) / path.name
+                if path.is_dir():
+                    shutil.copytree(path, dest)
+                else:
+                    shutil.copyfile(path, dest)
+            pathlib.Path(option("--metadata-file")).write_text(json.dumps({"containerimage.digest": "sha256:" + digest}))
+            """#, to: tools.appendingPathComponent("buildctl"), executable: true)
+        try write("#!/bin/sh\nexit 1\n", to: tools.appendingPathComponent("crane"), executable: true)
+        let tool = ManagedImageTool(tools: tools, supportFolder: support, timings: .standard)
+        #expect(await tool.unavailable() == nil)
+        for _ in 0..<2 {
+            #expect(try await tool.build(snapshot: snapshot, dockerfile: "FROM scratch", dockerignore: ".env",
+                                         taskID: fixture.task, scratch: hosted.appendingPathComponent("build")) == digest)
+        }
+        #expect(await tool.listImages(taskID: fixture.task) == [DockerTool.localTag(taskID: fixture.task, digest: digest)])
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: hosted.path)) == ["images", "buildkit.sock"])
+    }
+
+    @Test("Only a single, local Linux ARM64 image can be retained",
+          arguments: ["two manifests", "nested index", "attestation", "inline data", "external URLs",
+                      "wrong size", "metadata mismatch", "amd64", "too many layers"])
+    func rejectsInvalidLayout(_ issue: String) throws {
+        let fixture = try HostedRig()
+        let root = fixture.rig.toolDir
+        let (digest, _) = try writeLayout(to: root, architecture: issue == "amd64" ? "amd64" : "arm64",
+                                          layers: issue == "too many layers" ? 129 : 1)
+        let layout = root.appendingPathComponent(digest)
+        let indexPath = layout.appendingPathComponent("index.json")
+        var index = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: indexPath)) as? [String: Any])
+        var entries = try #require(index["manifests"] as? [[String: Any]])
+        switch issue {
+        case "two manifests": entries.append(entries[0])
+        case "nested index": entries[0]["mediaType"] = "application/vnd.oci.image.index.v1+json"
+        case "attestation": entries[0]["mediaType"] = "application/vnd.in-toto+json"
+        case "inline data": entries[0]["data"] = "YQ=="
+        case "external URLs": entries[0]["urls"] = ["https://example.invalid/manifest"]
+        case "wrong size": entries[0]["size"] = 1
+        default: break
+        }
+        index["manifests"] = entries
+        try JSONSerialization.data(withJSONObject: index).write(to: indexPath)
+        let folder = try #require(WorkSnapshot.OpenFolder.openNotLink(layout))
+        let expected = issue == "metadata mismatch" ? String(repeating: "f", count: 64) : digest
+        #expect(throws: (any Error).self) { try HostedOCILayout.verify(folder, digest: expected) }
+    }
+
+    private func writeLayout(to task: URL, architecture: String = "arm64", layers: Int = 1) throws -> (digest: String, layer: URL) {
         let media = "application/vnd.oci.image."
-        let config = #"{"architecture":"arm64","os":"linux"}"#
+        let config = #"{"architecture":"\#(architecture)","os":"linux"}"#
         let layer = "stand-in layer"
         let configDigest = SHA256Hasher.hex(Data(config.utf8))
         let layerDigest = SHA256Hasher.hex(Data(layer.utf8))
+        let layerEntry = #"{"mediaType":"\#(media)layer.v1.tar","digest":"sha256:\#(layerDigest)","size":\#(layer.utf8.count)}"#
         let manifest = """
             {"schemaVersion":2,"mediaType":"\(media)manifest.v1+json",
              "config":{"mediaType":"\(media)config.v1+json","digest":"sha256:\(configDigest)","size":\(config.utf8.count)},
-             "layers":[{"mediaType":"\(media)layer.v1.tar","digest":"sha256:\(layerDigest)","size":\(layer.utf8.count)}]}
+             "layers":[\(Array(repeating: layerEntry, count: layers).joined(separator: ","))]}
             """
         let digest = SHA256Hasher.hex(Data(manifest.utf8))
         let layout = task.appendingPathComponent(digest)

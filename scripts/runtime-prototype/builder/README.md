@@ -113,13 +113,34 @@ archives against these SHA-256 hashes before extracting them:
 
 | Release archive | SHA-256 |
 | --- | --- |
-| BuildKit v0.35.1 Darwin ARM64 | `69a84f3d350caa927b398a8ff65130b02b28e72e80d083893dea17606682df86` |
-| BuildKit v0.35.1 Linux ARM64 | `46c7d1799250bd8b31266ed718715ab9d3464bad0455d5bfbe48e2eeb92ca965` |
-| crane v0.22.1 Darwin ARM64 | `2231fc8df8806d20d680ff1225db44e095a55dd6ac1ae8eced4faf4b278b78fb` |
+| [buildkit-v0.35.1.darwin-arm64.tar.gz](https://github.com/moby/buildkit/releases/download/v0.35.1/buildkit-v0.35.1.darwin-arm64.tar.gz) | `69a84f3d350caa927b398a8ff65130b02b28e72e80d083893dea17606682df86` |
+| [buildkit-v0.35.1.linux-arm64.tar.gz](https://github.com/moby/buildkit/releases/download/v0.35.1/buildkit-v0.35.1.linux-arm64.tar.gz) | `46c7d1799250bd8b31266ed718715ab9d3464bad0455d5bfbe48e2eeb92ca965` |
+| [go-containerregistry_Darwin_arm64.tar.gz](https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Darwin_arm64.tar.gz) | `2231fc8df8806d20d680ff1225db44e095a55dd6ac1ae8eced4faf4b278b78fb` |
 
-Use an isolated disposable Linux worker with no host mounts. Deny the
-worker network access. Forward its BuildKit Unix socket to
-`hosted/buildkit.sock` under the helper’s private support directory.
+The operator used [Lima 2.3.0](https://github.com/lima-vm/lima/blob/v2.3.0/LICENSE)
+with the Apache-2.0 releases of [BuildKit](https://github.com/moby/buildkit/blob/v0.35.1/LICENSE)
+and [crane](https://github.com/google/go-containerregistry/blob/v0.22.1/LICENSE).
+Use the [Ubuntu 24.04 minimal ARM64 image](https://cloud-images.ubuntu.com/minimal/releases/noble/release-20261105/ubuntu-24.04-minimal-cloudimg-arm64.img)
+with SHA-256 `3dc8370d923978d4b610fa7964d1b36ba040eefb43198809ca5bc8ac51777b18`.
+Configure Lima with `vmType: vz`, two CPUs, 2 GiB RAM, an 8 GiB disk,
+`mounts: []`, both containerd modes disabled, and guest port forwarding
+ignored for ports 1–65535. Extract the verified Linux archive's
+`buildkitd` and `buildkit-runc` under a private worker prefix. Expose
+`buildkit-runc` as `runc` on the service PATH. Launch buildkitd under
+`systemd-run --property=IPAddressDeny=any` with these options:
+
+```text
+--addr unix:///run/buildkit/buildkitd.sock --group <guest-login-group>
+--oci-worker=true --oci-worker-snapshotter=overlayfs --containerd-worker=false
+```
+
+The control connection uses Lima's SSH configuration. Add one local Unix
+socket forward from the helper's private `hosted/buildkit.sock` to
+`/run/buildkit/buildkitd.sock` using SSH's `-O forward -L`. The worker's
+systemd unit denies IP for the daemon and its children. The rehearsal
+checked the worker socket and the absence of Docker executables and the
+Docker socket inside the guest. The static definition uses `FROM scratch`
+and needs no base-image pull.
 Check it with `buildctl --addr unix:///absolute/path/to/buildkit.sock
 debug workers`. Keep registry credentials on the Mac. Start the helper
 for the disposable workspace. Submit the task’s static-site folder for
@@ -127,3 +148,34 @@ review and approve its displayed image digest. Approval authorizes the
 helper to push the retained image and start its deployment. Record the
 digest independently from the registry and compare the live files with
 the task files through the owner’s normal sign-in.
+
+### Recovery when a retained image is lost
+
+The private helper checks the retained image again during push, after the
+grant and Start action. A missing or corrupt layout therefore reports
+`push_failed`. Retry deploy can request another grant and start the same
+action again for the missing bytes. A same-digest rebuild also rejects
+a corrupt layout already at that digest. For this diagnostic, preserve
+the task's verified image through the receipt. If it is lost, stop the
+rehearsal. After Start, use Waive and submit a new task for review and
+approval if a replacement is needed.
+
+Keep the managed backend out of public builds until the following
+recovery cases pass through the helper and workspace API.
+
+- Remove the layout, and separately corrupt a layer, after approval and
+  before the first grant. Verify that no grant is requested and no Start
+  is recorded. Return for rework must allow a new build and approval.
+- Repeat after an action has started and the owner requests Retry deploy.
+  FR-180 binds Retry deploy to the same digest and approval and disallows
+  Return for rework after Start. Verify that recovery preserves any earlier
+  live app and requires fresh approval for replacement bytes. A helper
+  stop alone cannot implement this transition. The workspace must
+  distinguish an already-started action from one awaiting its first grant.
+- Interrupt publication of a newly verified layout, then rebuild an image
+  whose digest matches a corrupt retained copy. Verify either successful
+  recovery through fresh approval or a recoverable stop. A restart must
+  never publish unverified bytes or reuse approval for a replacement.
+
+The [runtime decision](../../../docs/adr/0032-evaluate-an-app-managed-linux-runtime.md)
+records the fresh-approval requirement.

@@ -108,7 +108,7 @@ enum HostedOCILayout {
         return try copy(digest, from: source, to: destination, collect: collect, digest: digest, size: descriptor.size)
     }
 
-    private static func write(_ data: Data, as name: String, in folder: Folder) throws {
+    static func write(_ data: Data, as name: String, in folder: Folder) throws {
         let file = try writer(name, in: folder)
         try file.write(contentsOf: data)
         try file.close()
