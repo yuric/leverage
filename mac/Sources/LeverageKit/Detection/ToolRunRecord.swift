@@ -1,9 +1,14 @@
 import Foundation
 
 /// What a detector is given: how one tool run ended and both its outputs
-/// (plan §2.2, HD-5). It is held in memory only and never logged, written or
-/// sent (CL-29): it is not `Codable`, and printing, dumping or interpolating
-/// it shows the exit status and the outputs' sizes, never their text.
+/// (plan §2.2, HD-5). The record itself is held in memory only and never
+/// logged, written or sent (CL-29): it is not `Codable`, and printing,
+/// dumping or interpolating it shows the exit status and the outputs' sizes,
+/// never their text. What the harness's translation reads of a builder
+/// run's standard output (the agent's text, tool calls and results, and
+/// the provider's thread id) is sent to the Leverage server as the run's
+/// transcript, with the seat's token and a run's API key redacted (FR-200,
+/// ADR 0036). Standard error is never sent.
 public struct ToolRunRecord: Equatable, Sendable {
     public let termination: SubprocessTermination
     public let standardOutput: Data

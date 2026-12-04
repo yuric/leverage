@@ -68,6 +68,8 @@ struct BuilderFlow: Sendable {
             try await api.claimNextTask(key: $0)
         }) else { return nil }
         context.log.info("claimed task \(claim.task.id.contractString)")
+        // A claim starts a new run on the task, and its transcript (FR-199).
+        _ = context.transcript(for: claim.task.id, fresh: true)
         // A task past round 0 was sent back by a review: the claim's answer
         // carries no review notes, so the first step reads the briefing,
         // which does (PRD L127, L493).
@@ -87,9 +89,22 @@ struct BuilderFlow: Sendable {
         _ taskID: UUID, start: BriefingResponse?, leaseDue: Date?, acknowledgement: Acknowledgement = .always
     ) async throws -> FlowEnd {
         context.state.hold(.task(taskID))
-        let end = try await Heartbeat.around(.task(taskID), leaseDue: leaseDue, context: context) {
-            try await steps(taskID, start: start, acknowledgement: acknowledgement)
+        let transcript = context.transcript(for: taskID)
+        let end: FlowEnd
+        do {
+            end = try await Heartbeat.around(.task(taskID), leaseDue: leaseDue, context: context) {
+                try await steps(taskID, start: start, acknowledgement: acknowledgement)
+            }
+        } catch {
+            // A stop or an error: the earlier transcripts go, and what was
+            // recorded stays until the next flush, if any.
+            await transcript.endFlow()
+            throw error
         }
+        // What the run recorded is sent before the run ends, an
+        // interruption's note included, while the seat's token still works
+        // (FR-200): `main` prints the report only after the flow returns.
+        await transcript.finish(end)
         if end != .paused { context.state.hold(.nothing) }
         if case .accountStopped(let report) = end { context.state.accountStopped(report) }
         context.state.flowEnded(end, of: .task(taskID))
@@ -132,6 +147,8 @@ struct BuilderFlow: Sendable {
                 case .failed: return try await context.releaseBuilderTask(taskID)
                 }
             }
+            // The earlier runs the builder's briefing lists (FR-201).
+            await context.transcript(for: taskID).setPreviousRuns(current.briefing.previousRuns)
             let step: Step
             if FinishingFlow.hasApprovedWork(current.briefing) {
                 step = try await FinishingFlow(context: context).perform(taskID, current, acknowledge: acknowledge)
@@ -367,13 +384,27 @@ extension FlowContext {
     /// per-run spend ceiling is reported with `run_ceiling_reached`, and the
     /// flow then waits on hold: the server holds the task with `budget` for
     /// the owner to decide (ADR 0024 item 16).
+    ///
+    /// Every run is recorded in the run's transcript (FR-200): the prompt,
+    /// sent before the tool starts, then what its output showed. The prompt
+    /// names the earlier runs' transcript files, when the briefing lists
+    /// any, and the tool may read their folder (FR-201).
     func runBuilderTool(taskID: UUID, prompt: String, folder: URL, retryInPlace: Bool = true) async throws
         -> BuilderRun {
         let toolInterruption = retryInPlace ? interruption : interruption.withoutInPlaceRetries
+        let transcript = transcript(for: taskID)
+        let previous = await transcript.previousRunsMaterial(outsideOf: folder)
+        let request = ToolRunRequest(
+            prompt: prompt + (previous?.section ?? ""), folder: folder, purpose: .build,
+            readableFolders: previous?.readableFolders ?? [])
         do {
             let result = try await toolInterruption.run(for: .task(taskID)) {
                 try Task.checkCancellation()
-                let run = try await driver.execute(prompt: prompt, in: folder, purpose: .build)
+                await transcript.record(.prompt, request.prompt)
+                await transcript.flush()
+                let run = try await driver.execute(request)
+                await transcript.record(run: run, showing: driver.transcript(of: run))
+                await transcript.flush()
                 try Task.checkCancellation()
                 // A token run that failed part way still reports what it paid
                 // for; a login's failed run reports nothing, as before.

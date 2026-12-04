@@ -214,6 +214,12 @@ struct DriverTests {
         #expect(AnswerParser.builder(answer.text) == .evidence("criterion-1.txt in \(setup.work.path)"))
         #expect(answer.usage.tokens == test.tokens)
         #expect(FileManager.default.fileExists(atPath: setup.work.appendingPathComponent("criterion-1.txt").path))
+        // What the run's transcript keeps of the output (FR-200): the
+        // agent's answer, and the thread id where the stand-in names one.
+        let transcript = try #require(answer.transcript)
+        #expect(transcript.entries.contains { $0.kind == .agent && $0.text.contains("LEVERAGE-EVIDENCE") })
+        let thread = ["claude": "standin-session", "codex": "standin-thread", "agy": "standin-conversation"][test.tool]
+        #expect(transcript.threadID == thread)
     }
 
     @Test("a review's answer is read from the tool's output", arguments: cases)
@@ -329,7 +335,12 @@ struct DriverTests {
         try setup.signIn(gemini)
         let answered = try await setup.driver(gemini, timeout: 60).execute(ToolRunRequest(
             prompt: Prompts.ready, folder: setup.work, purpose: .check, timeLimitSeconds: 600))
-        #expect(answered == .answered(ToolAnswer(text: "ready\n", usage: RunUsage(inputTokens: 90, outputTokens: 20))))
+        guard case .answered(let answer) = answered else {
+            Issue.record("expected an answer, got \(answered)")
+            return
+        }
+        #expect(answer.text == "ready\n")
+        #expect(answer.usage == RunUsage(inputTokens: 90, outputTokens: 20))
         #expect(gemini.tokens == 110)
         let argv = try setup.lastCall().argv
         let index = try #require(argv.firstIndex(of: "--print-timeout"))
