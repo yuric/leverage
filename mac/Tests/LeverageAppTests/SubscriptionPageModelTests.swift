@@ -41,6 +41,8 @@ struct SubscriptionPageModelTests {
         let browserWorks = Locked(true)
         let subscription: SubscriptionModel
         let page: SubscriptionPageModel
+        /// How many times the service's refusal of the session reached the app.
+        let signedOut = Locked(0)
 
         let plansStore: FakeSubscriptionPlansStore
 
@@ -51,8 +53,10 @@ struct SubscriptionPageModelTests {
         ) {
             store = FakeSubscriptionStore(stored: stored)
             plansStore = FakeSubscriptionPlansStore(stored: plans)
+            let signedOut = signedOut
             subscription = SubscriptionModel(
-                store: store, plansStore: plansStore, service: service, notifier: FakeNotifier(), clock: clock)
+                store: store, plansStore: plansStore, service: service, notifier: FakeNotifier(), clock: clock,
+                onSignedOut: { signedOut.value += 1 })
             let opened = opened
             let browserWorks = browserWorks
             page = SubscriptionPageModel(
@@ -884,6 +888,67 @@ struct SubscriptionPageModelTests {
         await rig.page.updatePaymentMethod()
         #expect(rig.page.failure == copy)
         #expect(rig.page.canRetry == retry)
+    }
+
+    /// Each of the page's own calls, refused by the service as signed out.
+    enum SignedOutCall: String, CaseIterable, Sendable {
+        case checkout, portal, changePlan, cancelSubscription, receipts, cancelCheckout
+    }
+
+    @Test("an action the service refuses as signed out forgets the kept plan and reaches the app once",
+          arguments: SignedOutCall.allCases)
+    func signedOutAction(call: SignedOutCall) async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews), paymentMethod: Self.visa))
+        #expect(rig.subscription.currentPlan == .plus)
+        switch call {
+        case .checkout:
+            rig.service.checkoutAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+            rig.page.choose(.pro)
+            await rig.page.continueToCheckout()
+            #expect(rig.page.failure == .signedOut)
+        case .portal:
+            rig.service.portalAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+            await rig.page.updatePaymentMethod()
+            #expect(rig.page.failure == .signedOut)
+        case .changePlan:
+            rig.service.planChangeAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+            rig.page.showChangePlan()
+            await rig.page.changePlan(to: .pro)
+            #expect(rig.page.failure == .signedOut)
+        case .cancelSubscription:
+            rig.service.cancelSubscriptionAnswer.value = { throw SubscriptionServiceError.signedOut }
+            rig.page.askToCancel()
+            await rig.page.confirmCancel()
+            #expect(rig.page.failure == .signedOut)
+        case .receipts:
+            rig.service.receiptsAnswer.value = .failure(SubscriptionServiceError.signedOut)
+            await rig.page.loadReceipts()
+        case .cancelCheckout:
+            rig.page.choose(.pro)
+            rig.service.checkoutAnswer.value = {
+                SubscriptionCheckout(url: Self.checkoutPage, plan: $0, attempt: Self.madeUpAttempt)
+            }
+            await rig.page.continueToCheckout()
+            rig.service.cancelFailure.value = SubscriptionServiceError.signedOut
+            await rig.page.cancelCheckout()
+            #expect(rig.page.failure == .signedOut)
+        }
+        #expect(!rig.page.canRetry)
+        #expect(rig.subscription.currentPlan == nil)
+        #expect(rig.page.content == .choose)
+        #expect(rig.store.stored.value == SubscriptionSnapshot.none)
+        #expect(rig.signedOut.value == 1)
+    }
+
+    @Test("an action that fails for any other reason keeps the plan and reaches nobody")
+    func otherActionFailureKeepsPlan() async {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.portalAnswer.value = { _ in throw SubscriptionServiceError.unreachable }
+        await rig.page.updatePaymentMethod()
+        #expect(rig.page.failure == .unreachable)
+        #expect(rig.subscription.currentPlan == .plus)
+        #expect(rig.store.saves.value.isEmpty)
+        #expect(rig.signedOut.value == 0)
     }
 
     @Test("Open checkout again answered already subscribed keeps the waiting sheet through the read and shows the paid plan")

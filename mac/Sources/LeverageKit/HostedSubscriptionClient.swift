@@ -252,7 +252,11 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         let fromService = http.mimeType == "application/json" && Self.hasError(data)
         switch http.statusCode {
         case status: return data
-        case 401: throw SubscriptionServiceError.signedOut
+        // Only the service's own refusal of the session signs out, as with
+        // the account service (`HostedSessionClient`): a 401 a proxy answers
+        // is not understood, and ends nothing.
+        case 401 where Self.problem(in: http, data: data) == Self.sessionRejected:
+            throw SubscriptionServiceError.signedOut
         case 409 where fromService: throw conflict
         case 502 where fromService: throw SubscriptionServiceError.stripeFailed
         case 503 where fromService: throw SubscriptionServiceError.notSetUp
@@ -261,8 +265,18 @@ public struct HostedSubscriptionClient: SubscriptionServiceClient {
         }
     }
 
+    private struct Problem: Decodable { let error: String }
+
+    /// The service's refusal of the hosted session, the account service's words.
+    static let sessionRejected = "Sign in to Leverage again."
+
     private static func hasError(_ data: Data) -> Bool {
-        struct Problem: Decodable { let error: String }
-        return (try? JSONDecoder().decode(Problem.self, from: data)) != nil
+        (try? JSONDecoder().decode(Problem.self, from: data)) != nil
+    }
+
+    /// The service's own JSON error text, if the reply is one.
+    private static func problem(in http: HTTPURLResponse, data: Data) -> String? {
+        guard http.mimeType == "application/json" else { return nil }
+        return (try? JSONDecoder().decode(Problem.self, from: data))?.error
     }
 }

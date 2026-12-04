@@ -32,14 +32,86 @@ struct SubscriptionModelTests {
 
     func makeModel(
         stored: SubscriptionState = .none, service: FakeSubscriptionService = FakeSubscriptionService(),
-        store: FakeSubscriptionStore? = nil, notifier: FakeNotifier = FakeNotifier()
+        store: FakeSubscriptionStore? = nil, notifier: FakeNotifier = FakeNotifier(),
+        onSignedOut: @escaping @MainActor () -> Void = {}
     ) -> (SubscriptionModel, FakeSubscriptionStore) {
         let store = store ?? FakeSubscriptionStore(stored: stored)
         let plansStore = FakeSubscriptionPlansStore(stored: Self.plans)
         return (
             SubscriptionModel(
-                store: store, plansStore: plansStore, service: service, notifier: notifier, clock: Self.clock),
+                store: store, plansStore: plansStore, service: service, notifier: notifier, clock: Self.clock,
+                onSignedOut: onSignedOut),
             store)
+    }
+
+    // MARK: the service refuses the session (401)
+
+    @Test("a read the service refuses as signed out forgets the kept plan, on screen and on this Mac, and says so once")
+    func signedOutReadForgetsPlan() async {
+        let service = FakeSubscriptionService()
+        service.answer(.active(plan: .plus, renewsOn: Self.day("2027-02-15")))
+        let signedOut = Locked(0)
+        let (model, store) = makeModel(service: service, onSignedOut: { signedOut.value += 1 })
+        #expect(await model.refresh())
+        #expect(model.currentPlan == .plus)
+        service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        #expect(await model.refresh() == false)
+        #expect(model.currentPlan == nil)
+        #expect(model.state == .none)
+        #expect(model.rowLine == SubscriptionLine(text: "No subscription", isProblem: false))
+        #expect(model.menuLine == "No subscription")
+        #expect(store.stored.value == SubscriptionSnapshot.none)
+        #expect(signedOut.value == 1)
+    }
+
+    @Test("a refused read forgets a failed payment's item and its notes too")
+    func signedOutReadForgetsPaymentDue() async {
+        let service = FakeSubscriptionService()
+        var kept = SubscriptionSnapshot(.paymentDue(Self.declined))
+        kept.localNotes = [InboxNote(
+            id: UUID(), inboxItemID: SubscriptionModel.itemID, text: "made-up note", createdAt: Self.day("2027-01-20"))]
+        let (model, store) = makeModel(service: service, store: FakeSubscriptionStore(stored: kept))
+        #expect(model.needsYouRows.count == 1)
+        service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        await model.refresh()
+        #expect(model.needsYouRows.isEmpty)
+        #expect(model.paymentDue == nil)
+        #expect(store.stored.value == SubscriptionSnapshot.none)
+    }
+
+    @Test("a plans read the service refuses as signed out forgets the kept plan and says so")
+    func signedOutPlansRead() async {
+        let service = FakeSubscriptionService()
+        service.plansAnswer.value = .failure(SubscriptionServiceError.signedOut)
+        let signedOut = Locked(0)
+        let (model, store) = makeModel(
+            stored: .active(plan: .plus, renewsOn: Self.day("2027-02-15")), service: service,
+            onSignedOut: { signedOut.value += 1 })
+        #expect(await model.refreshPlans() == false)
+        #expect(model.currentPlan == nil)
+        #expect(store.stored.value == SubscriptionSnapshot.none)
+        #expect(signedOut.value == 1)
+        #expect(model.plans == Self.plans, "the plan list needs no sign-in and is kept")
+    }
+
+    @Test("a network failure, an unreachable service or an answer not understood keeps the plan and signs nobody out",
+          arguments: [
+              URLError(.notConnectedToInternet) as any Error, SubscriptionServiceError.unreachable,
+              SubscriptionServiceError.invalidResponse,
+          ])
+    func otherFailuresKeepPlan(error: any Error) async {
+        let service = FakeSubscriptionService()
+        service.answer.value = .failure(error)
+        service.plansAnswer.value = .failure(error)
+        let signedOut = Locked(0)
+        let (model, store) = makeModel(
+            stored: .active(plan: .plus, renewsOn: Self.day("2027-02-15")), service: service,
+            onSignedOut: { signedOut.value += 1 })
+        #expect(await model.refresh() == false)
+        #expect(await model.refreshPlans() == false)
+        #expect(model.currentPlan == .plus)
+        #expect(store.saves.value.isEmpty)
+        #expect(signedOut.value == 0)
     }
 
     // MARK: the state on this Mac

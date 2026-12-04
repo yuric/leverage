@@ -479,8 +479,10 @@ struct HostedSubscriptionClientTests {
     @Test(
         "each refusal of the service is told apart",
         arguments: [
-            (401, true, SubscriptionServiceError.signedOut),
-            (401, false, .signedOut),
+            // Only the service's own rejection of the session signs out; any
+            // other 401, as from a proxy, is not understood, as for the account service.
+            (401, true, SubscriptionServiceError.invalidResponse),
+            (401, false, .invalidResponse),
             (409, true, .alreadySubscribed),
             (502, true, .stripeFailed),
             (503, true, .notSetUp),
@@ -498,6 +500,25 @@ struct HostedSubscriptionClientTests {
             : .init(status: status, json: "<html>Bad gateway</html>", headers: ["Content-Type": "text/html"])
         let client = client(host, answers: [answer])
         await #expect(throws: expected) { _ = try await client.openCheckout(for: .starter) }
+    }
+
+    @Test("the service's own rejection of the session is a sign-out, on every call")
+    func sessionRejected() async throws {
+        let host = "rejected.subscription.test"
+        let rejection = Self.json(401, #"{"error":"Sign in to Leverage again."}"#)
+        let client = client(host, answers: Array(repeating: rejection, count: 9))
+        let checkout = SubscriptionCheckout(
+            url: URL(string: "https://checkout.stripe.com/c/pay/cs_test_plus")!, plan: .plus, attempt: "41")
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.subscription() }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.plans() }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.openCheckout(for: .plus) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.cancelCheckout(checkout) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.checkoutStatus(of: checkout) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.openPortal(nil) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.receipts() }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.changePlan(to: .pro) }
+        await #expect(throws: SubscriptionServiceError.signedOut) { _ = try await client.cancelSubscription() }
+        #expect(StubURLProtocol.requests(host: host).count == 9)
     }
 
     @Test("a 409 from the portal means there is nothing to manage")

@@ -3055,6 +3055,27 @@ skeleton's pull request description, as rule AR-004 asks.
     deadline, not a hard cutoff. The owner can choose an expiry for grants
     that started nothing, or a hard cutoff with a margin before minute 15.
 
+<!-- markdownlint-disable-next-line MD029 -->
+53. **What the Mac does when the subscription service refuses the hosted
+    session.** The PRD does not say. Before this change the Mac kept
+    showing the saved plan, as for a network failure, and stayed signed
+    in. Chosen on the owner's behalf, recommended and reversible: the
+    subscription service's own 401 (`{"error":"Sign in to Leverage
+    again."}`) is handled as the account service's own refusal of the
+    session already is (`HostedAccountAccess.restore` and
+    `deleteAccount`): the Keychain session is cleared, this Mac's offline
+    access is revoked whatever time it had left, Sign in shows "Sign in
+    again to open this Mac's workspace.", and the saved subscription is
+    forgotten, so neither the row, the menu, the page nor the next account
+    to sign in sees the old plan. Any other 401, as from a proxy, is not
+    understood and, like a network failure, keeps the saved plan and the
+    session. The alternative: keep the saved plan and the session on a
+    401, as for a network failure, until the account service's own check
+    refuses the session. No new copy. Proposed PRD sentence, not added:
+    "A refusal of the hosted session by the subscription service ends the
+    session on this Mac as a refusal by the account service does, and the
+    saved subscription is no longer shown."
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged

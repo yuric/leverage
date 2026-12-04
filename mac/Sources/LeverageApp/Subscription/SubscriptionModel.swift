@@ -60,10 +60,13 @@ final class SubscriptionModel {
     @ObservationIgnored private let notifier: any Notifying
     @ObservationIgnored let clock: SubscriptionClock
     @ObservationIgnored private let log = Log(component: "subscription")
+    @ObservationIgnored private let onSignedOut: @MainActor () -> Void
 
+    /// `onSignedOut` is told when the service refuses the hosted session.
     init(
         store: any SubscriptionStoring, plansStore: any SubscriptionPlansStoring = InMemorySubscriptionPlansStore(),
-        service: any SubscriptionServiceClient, notifier: any Notifying, clock: SubscriptionClock = .system
+        service: any SubscriptionServiceClient, notifier: any Notifying, clock: SubscriptionClock = .system,
+        onSignedOut: @escaping @MainActor () -> Void = {}
     ) {
         self.store = store
         self.plansStore = plansStore
@@ -71,6 +74,7 @@ final class SubscriptionModel {
         self.service = service
         self.notifier = notifier
         self.clock = clock
+        self.onSignedOut = onSignedOut
         snapshot = store.load()
     }
 
@@ -169,13 +173,17 @@ final class SubscriptionModel {
     // MARK: reading
 
     /// Asks the service for the subscription, shows the answer and keeps it on
-    /// this Mac. A read that fails keeps the state the Mac had. Answers
-    /// whether the read worked.
+    /// this Mac. A read that fails keeps the state the Mac had, except one the
+    /// service refuses as signed out (`signedOut()`). Answers whether the
+    /// read worked.
     @discardableResult
     func refresh() async -> Bool {
         let answer: SubscriptionSnapshot
         do {
             answer = try await service.subscription()
+        } catch SubscriptionServiceError.signedOut {
+            signedOut()
+            return false
         } catch {
             if !(error is CancellationError) { log.warning("the subscription could not be read: \(error.localizedDescription)") }
             return false
@@ -205,10 +213,28 @@ final class SubscriptionModel {
             if error is CancellationError { return false }
             log.warning("the plans could not be read: \(error.localizedDescription)")
             plansRead = true
+            if error as? SubscriptionServiceError == .signedOut { signedOut() }
             return false
         }
         plansRead = true
         return true
+    }
+
+    /// The service refused the hosted session (its 401), or this Mac has
+    /// none: the subscription kept on this Mac is no longer shown as the
+    /// owner's, nor kept for the next sign-in, and the app is told, so it
+    /// ends the session as when the account service refuses it. The plan
+    /// list, which needs no sign-in, is kept.
+    func signedOut() {
+        if snapshot != .none {
+            snapshot = .none
+            do {
+                try store.save(.none)
+            } catch {
+                log.warning("the subscription could not be forgotten on this Mac: \(error.localizedDescription)")
+            }
+        }
+        onSignedOut()
     }
 
     /// Shows a subscription the service answered with, from a read, a plan

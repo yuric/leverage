@@ -158,12 +158,14 @@ final class SubscriptionPageModel {
     @ObservationIgnored private let openURL: @MainActor (URL) -> Bool
     @ObservationIgnored private let pollInterval: Duration
 
+    /// A refusal of the hosted session by any of the page's calls reaches
+    /// `subscription.signedOut()`, as one of its own reads does.
     init(
         subscription: SubscriptionModel, service: any SubscriptionServiceClient,
         openURL: @escaping @MainActor (URL) -> Bool, pollInterval: Duration = .seconds(3)
     ) {
         self.subscription = subscription
-        self.service = service
+        self.service = SignedOutWatch(base: service) { [weak subscription] in subscription?.signedOut() }
         self.openURL = openURL
         self.pollInterval = pollInterval
     }
@@ -523,5 +525,54 @@ final class SubscriptionPageModel {
         failure = copy
         let retryable: Set<SubscriptionCopy> = [.stripeFailed, .unreachable, .invalidResponse, .browserFailed]
         failedCall = retryable.contains(copy) ? call : nil
+    }
+}
+
+/// A `SubscriptionServiceClient` that lets every call through unchanged and
+/// tells `onSignedOut` when one is refused as signed out, as `SessionGuard`
+/// does for the local API. The error is still thrown to the caller.
+private struct SignedOutWatch: SubscriptionServiceClient {
+    let base: any SubscriptionServiceClient
+    let onSignedOut: @MainActor @Sendable () -> Void
+
+    private func watched<T: Sendable>(_ call: () async throws -> T) async throws -> T {
+        do {
+            return try await call()
+        } catch SubscriptionServiceError.signedOut {
+            await onSignedOut()
+            throw SubscriptionServiceError.signedOut
+        }
+    }
+
+    var isAvailable: Bool { base.isAvailable }
+
+    func subscription() async throws -> SubscriptionSnapshot { try await watched { try await base.subscription() } }
+
+    func plans() async throws -> SubscriptionPlanList { try await watched { try await base.plans() } }
+
+    func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout {
+        try await watched { try await base.openCheckout(for: plan) }
+    }
+
+    func cancelCheckout(_ checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus {
+        try await watched { try await base.cancelCheckout(checkout) }
+    }
+
+    func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
+        try await watched { try await base.checkoutStatus(of: checkout) }
+    }
+
+    func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {
+        try await watched { try await base.openPortal(flow) }
+    }
+
+    func receipts() async throws -> [SubscriptionReceipt] { try await watched { try await base.receipts() } }
+
+    func changePlan(to plan: SubscriptionPlan) async throws -> SubscriptionSnapshot {
+        try await watched { try await base.changePlan(to: plan) }
+    }
+
+    func cancelSubscription() async throws -> SubscriptionSnapshot {
+        try await watched { try await base.cancelSubscription() }
     }
 }
