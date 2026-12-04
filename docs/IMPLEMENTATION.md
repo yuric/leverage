@@ -3173,6 +3173,41 @@ skeleton's pull request description, as rule AR-004 asks.
     this Mac as a refusal by the account service does; the saved
     subscription is shown only to the hosted account it belongs to."
 
+<!-- markdownlint-disable-next-line MD029 -->
+57. **An edit that removes a deploy whose place may be reserved.** The
+    hosting service takes the task's app place at the first push grant
+    and binds it to that deploy's `action_id`. Return for rework keeps
+    the deploy and its place. If Edit contract then drops the deploy, or
+    changes it to another kind, its row is deleted
+    (`task.contract_changed` names it removed). After that, no Waive,
+    Cancel or Remove app can name the place, and a deploy added back is a
+    new action that the hosting service refuses `binding_mismatch`.
+    Editing a deploy's description or place keeps the action
+    ([#286](https://github.com/yuric/leverage/pull/286)). Removing it does
+    not. *Chosen meanwhile:* no change. The recommended fix would keep the
+    old row as revoked and queue the existing `remove_app` teardown, as
+    Cancel does. It needs things the contract lacks:
+    - `action.revoked` and the queued teardown among Edit contract's
+      events in the PRD's command table.
+    - A deploy row that is in no contract, while replay drops an action
+      that `task.contract_changed` names removed.
+    - A new place for a deploy added back. The hosting service never gives
+      a removed app's name out again and refuses that task `409
+      app_removed`.
+
+    Three options:
+    - **Leave it** (chosen). The place stays reserved and counts against
+      the account's live apps limit until an admin removes the app.
+    - **Refuse the edit** `invalid_state` while the deploy may hold a
+      place. Proposed PRD sentence: "Edit contract cannot remove Deploy a
+      live app once the helper has asked for its push grant; Waive or
+      Cancel takes its app down."
+    - **Tear the place down at the edit**, as the recommended fix above
+      describes, with the PRD and contract changes listed. A deploy added
+      back then cannot deploy, because the hosting service refuses it
+      `app_removed`, unless the hosting service may also give a task a
+      new place.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
