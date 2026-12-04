@@ -28,6 +28,13 @@ Resources:
       KeySpec: ECC_NIST_P256
       KeyUsage: SIGN_VERIFY
       PendingWindowInDays: 30
+      # The organization stack's permission guard denies kms:PutKeyPolicy on
+      # a key with this stack's leverage:key-id tag to every role but the
+      # break-glass role, so KMS's check that the creator can change the
+      # policy later fails for the infrastructure role and the key is never
+      # made. The account still administers the key through its policy, and
+      # the break-glass role can change it.
+      BypassPolicyLockoutSafetyCheck: true
       # The organization stack's permission guard keeps every key whose
       # leverage:key-id matches hosting-p256-*, and keeps that tag on it.
       Tags:
