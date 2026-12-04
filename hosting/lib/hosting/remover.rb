@@ -81,16 +81,21 @@ module Hosting
       @store.update_name(app["name"], set: { "state" => "removed", "shared" => false })
       clear(app)
       @store.delete_figures(app_id)
-      begin
-        app = @store.update_app(app_id, set: { "state" => "removed", "shared" => false, "removed_at" => Time3339.format(@deps.now) },
-                                        condition: { equals: { "state" => "removing" } })
-        # Only the call that moved the app to removed gives its place back.
-        @store.release_place(app["account_id"])
-        @store.release_web_place(app_id) if app["web_place"]
-      rescue ConditionFailed
+      # Only the write that moves the app to removed gives its places back,
+      # in the same transaction (Store#finish_removal). One refused because
+      # the app's web place mark changed meanwhile (the hourly mend) is
+      # made again from the app as it now is.
+      2.times do
         app = @store.app(app_id)
+        break unless app["state"] == "removing"
+        begin
+          @store.finish_removal(app, removed_at: Time3339.format(@deps.now))
+          break
+        rescue ConditionFailed
+          next
+        end
       end
-      app
+      @store.app(app_id)
     end
 
     # A removed app, cleared once more if asked.

@@ -686,6 +686,13 @@ class FailureAlarmsTest(unittest.TestCase):
         # unpacker was throttled or never answered (deployer.rb,
         # unpack_failed); neither shows in the unpacker's own Errors.
         "site_unpack_failed": "/aws/lambda/leverage-hosting-deploy",
+        # A new web app refused because every web app place is promised
+        # (control_api.rb, refuse_web_app!): admission is full before any
+        # Lambda reservation shows it.
+        "web_app_places_full": "/aws/lambda/leverage-hosting-control",
+        # A failed hourly mend of the web app places' count (jobs.rb,
+        # reconcile_web_places).
+        "web_places_reconcile_failed": "/aws/lambda/leverage-hosting-figures",
     }
 
     # Every other event the hosting service logs, and why no alarm counts
@@ -695,6 +702,7 @@ class FailureAlarmsTest(unittest.TestCase):
         "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
+        "web_places_reconciled": "not a failure: the hourly mend's changes to the web app places' count",
         "edge_publish_failed": "the hourly reconcile, whose failure is alarmed, publishes the entry's target; until "
                                "then a new site is served through the router, and a redeployed one may still be "
                                "served from the previous version's prefix (README, Alarms)",
@@ -1080,10 +1088,22 @@ if call == "cloudformation create-change-set":
     if ("--use-previous-template" in named) == bool(body):
         done("stand-in aws: the previous template or a template body, one of them", 252)
     if body:
-        read_file(body)
+        import re
+        text = read_file(body)
         state["templates"].append(body)
         if "RouterKeySlot" in given:
             done("stand-in aws: Parameters: [RouterKeySlot] do not exist in the template", 254)
+        # A parameter of the new template with no default needs a value:
+        # one given, or the stack's own when it had it.
+        section = re.search(r"^Parameters:\n(.*?)^(?=\S)", text, re.S | re.M).group(1)
+        required = []
+        for block in re.split(r"^(?=  \w+:\n)", section, flags=re.M):
+            name = re.match(r"  (\w+):\n", block)
+            if name and not re.search(r"^    Default: ", block, re.M):
+                required.append(name.group(1))
+        missing = [k for k in required if k not in given]
+        if missing:
+            done("stand-in aws: Parameters: " + str(missing) + " must have values", 254)
     elif set(given) != set(state["parameters"]):
         done("stand-in aws: Parameters must name every parameter of the stack", 254)
     if any(p.get("UsePreviousValue") and k not in state["parameters"] for k, p in given.items()):
@@ -1364,8 +1384,13 @@ class RouterKeyChangeTest(unittest.TestCase):
 
     def legacy(self, slot):
         """A stack made with key slots: no version carries a label yet."""
+        # With every parameter service.yaml requires that the legacy stack
+        # had, so the stand-in's check of required values bites only on new ones.
         state = self.state(parameters={"AppsDomain": "apps.example", "ArtifactKey": LEGACY_ARTIFACT, "RouterKeySlot": slot,
-                                       "OriginSecret": origin_of(OLD_KEY if slot == "a" else B_KEY)})
+                                       "OriginSecret": origin_of(OLD_KEY if slot == "a" else B_KEY),
+                                       "ArtifactBucket": "made-up-artifacts", "CertificateArn": "arn:made-up:certificate",
+                                       "AbuseAddress": "abuse@example.test", "CurrentReceiptKey": "1",
+                                       "HostingTokenKeys": "[]"})
         state["secrets"]["leverage-hosting/router"]["stages"][OLD_VERSION] = ["AWSCURRENT"]
         return state
 
@@ -1378,10 +1403,12 @@ class RouterKeyChangeTest(unittest.TestCase):
             with self.subTest(slot=slot):
                 start = self.legacy(slot)
                 self.matches(start)
-                run, after = self.run_script(start, "--migrate", "--artifact-key", NEW_ARTIFACT)
+                run, after = self.run_script(start, "--migrate", "--artifact-key", NEW_ARTIFACT,
+                                             "--concurrency-quota", "1000")
                 self.assertEqual(0, run.returncode, run.stderr)
                 [update] = after["updates"]
                 self.assertEqual(NEW_ARTIFACT, update["ArtifactKey"], "the package that reads RouterKeyVersion")
+                self.assertEqual("1000", update["ConcurrencyQuota"], "the service stack's new required parameter")
                 self.assertNotIn("RouterKeySlot", update)
                 self.assertEqual(origin_of(key), update["OriginSecret"])
                 self.assertEqual(str(HERE / "service.yaml"), after["templates"][0][len("file://"):])
@@ -1401,6 +1428,25 @@ class RouterKeyChangeTest(unittest.TestCase):
                 self.assertEqual([after["parameters"]["RouterKeyVersion"]], self.labelled(after))
                 self.assertEqual([], after["unprotected"])
                 self.matches(after)
+
+    # The template a migration submits needs ConcurrencyQuota, which a
+    # legacy stack does not have: without it the run stops before writing
+    # any secret, and with a value of another form too.
+    def test_migrate_needs_the_quota_when_the_stack_has_none(self):
+        for extra in ([], ["--concurrency-quota", "many"], ["--concurrency-quota", "0"]):
+            with self.subTest(extra=extra):
+                run, after = self.run_script(self.legacy("b"), "--migrate", "--artifact-key", NEW_ARTIFACT, *extra)
+                self.assertNotEqual(0, run.returncode)
+                self.assertFalse(set(WRITES) & set(after["commands"]), run.stderr)
+                self.assertEqual([], after["updates"])
+
+    # A stack that has it keeps its value when none is given.
+    def test_migrate_keeps_a_quota_the_stack_has(self):
+        state = self.legacy("a")
+        state["parameters"]["ConcurrencyQuota"] = "2200"
+        run, after = self.run_script(state, "--migrate", "--artifact-key", NEW_ARTIFACT)
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual("2200", after["updates"][0]["ConcurrencyQuota"])
 
     def test_migrate_needs_the_new_package(self):
         for arguments in (["--migrate"], ["--migrate", "--artifact-key", ""], ["--migrate", "--artifact-key"]):

@@ -3,6 +3,9 @@
 - Hosted apps: a new web app is refused at its push grant with
   `403 web_app_places_full` once every web app place the Lambda quota
   leaves is promised, with nothing made, instead of failing its deploy at
-  the function step. The count is kept in the same write that makes the
-  app, and the app's removal gives its place back. The service stack takes
-  the quota as `ConcurrencyQuota`. Tested against stand-ins, not on AWS.
+  the function step. The count changes in the same transaction that makes
+  the app or marks it removed, an hourly mend corrects it from the app
+  records, and a first grant that never completed gives its place back.
+  The service stack takes the quota as `ConcurrencyQuota`, and
+  `change-router-key.sh --migrate` takes it as `--concurrency-quota`.
+  Tested against stand-ins, not on AWS.

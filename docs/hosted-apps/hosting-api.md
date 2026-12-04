@@ -272,8 +272,12 @@ Response `201 Created`:
   is below the places the Lambda quota leaves
   ([Web app places](../../infra/hosted-apps/README.md#web-app-places)),
   so two calls at once cannot both take the last one and no quota is read
-  live. The app's removal gives the place back once. A `static_site`
-  takes none. The repository is
+  live. The app's removal gives the place back once, in the write that
+  marks it removed. A place whose app's first grant never completed is
+  given back an hour after the app was made, while the app still has no
+  grant; a later grant for its task takes a place again first, under the
+  places, and is refused `403 web_app_places_full` when none is left. A
+  `static_site` takes none. The repository is
   made on every grant, so one a failed call left unmade is made by the
   next. Each making is recorded first, only while the app is not being
   removed, and a removal deletes the repository once more after every
@@ -291,7 +295,9 @@ no app yet and the account's apps holding a place already reach its live
 apps limit (HA-18); `403 web_app_places_full` when the task has no app
 yet, the manifest's stack is `web_app` and every web app place is taken,
 with no app made and no place taken (a redeploy of an app already there
-takes no new place); `409 binding_mismatch`; `409 stack_changed`; `409
+takes no new place); `503 unavailable` with `Retry-After: 1` when other
+new web apps' writes kept meeting this one's on the places' count; `409
+binding_mismatch`; `409 stack_changed`; `409
 app_removed` when the task's app was taken down, whose name is never
 reused, so the task cannot deploy again, also when its removal began
 during the call; `403 account_locked` or `403 account_deleted` when the

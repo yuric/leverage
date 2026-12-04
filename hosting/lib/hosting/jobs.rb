@@ -104,6 +104,7 @@ module Hosting
         @store.update_app(app_id, set: set)
       end
       reconcile_edge
+      reconcile_web_places
       sweep
     end
 
@@ -168,6 +169,15 @@ module Hosting
     rescue StandardError => e
       @deps.log.call({ "event" => "sweep_failed", "error" => e.class.name })
       1
+    end
+
+    # The web app places' count and marks, mended hourly
+    # (Store#reconcile_web_places).
+    def reconcile_web_places
+      changes = @store.reconcile_web_places(@deps.now)
+      @deps.log.call({ "event" => "web_places_reconciled" }.merge(changes)) if changes.values.any?(&:positive?)
+    rescue StandardError => e
+      @deps.log.call({ "event" => "web_places_reconcile_failed", "error" => e.class.name })
     end
 
     # The edge's copy of the name table, mended hourly (EdgeSites).

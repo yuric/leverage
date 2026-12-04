@@ -159,13 +159,93 @@ module Hosting
       @kv.get(:records, WEB_APP_PLACES).to_h.fetch("places", 0)
     end
 
-    # A removed web app's place, given back once: only by the call that
-    # clears the app's mark, so a second removal run gives nothing back.
-    def release_web_place(app_id)
-      update_app(app_id, remove: ["web_place"], condition: { equals: { "web_place" => true } })
-      @kv.update(:records, WEB_APP_PLACES, add: { "places" => -1 }, condition: { exists: true })
-    rescue ConditionFailed
-      nil
+    # The end of an app's removal (Remover#run): the app becomes removed,
+    # its account's place comes back and, while it holds one, its web app
+    # place too, in one transaction, only while the app is still removing
+    # with the mark it was read with. A lost answer leaves all of it or
+    # none, so a retry that finds the app removed has nothing to give back,
+    # and one that finds it removing gives back what is still held.
+    def finish_removal(app, removed_at:)
+      web = app["web_place"] == true
+      set = { "state" => "removed", "shared" => false, "removed_at" => removed_at }
+      set["web_place"] = false if web
+      writes = [
+        { update: :records, key: app_key(app["app_id"]), set: set,
+          condition: { equals: { "state" => "removing", "web_place" => app["web_place"] } } },
+        { update: :records, key: account_key(app["account_id"]), add: { "places" => -1 } }
+      ]
+      writes << { update: :records, key: WEB_APP_PLACES, add: { "places" => -1 } } if web
+      @kv.write_all(writes)
+    end
+
+    # A reserved app's first grant may never have completed (its
+    # repository or its credentials failed, and the owner waived the
+    # action, so nothing asks again). Past this long after the app was
+    # made, the grant call has certainly ended (the control function's
+    # timeout is 29 seconds).
+    ABANDONED_AFTER = 3600
+
+    # The hourly mend of the web app places (Jobs#figures): each web app's
+    # mark is made to say whether it holds a place, with the count moved
+    # by the same transaction, each only while the app is still as read.
+    # So a build that kept no count (an upgrade or a rollback) is caught
+    # up with, and an app made, granted or removed meanwhile keeps what
+    # its own write gave it. A web app not removed holds a place, except a
+    # reserved one whose first grant never completed (no grant, made
+    # ABANDONED_AFTER ago); a removed one holds none. Returns the counts
+    # of places taken and given back.
+    def reconcile_web_places(now)
+      taken = released = 0
+      all_apps.each do |app|
+        next unless app["stack"] == "web_app"
+        change = web_place_change(app, now)
+        next unless change
+        begin
+          @kv.write_all([
+                          { update: :records, key: app_key(app["app_id"]), set: { "web_place" => change.positive? },
+                            condition: { equals: app.slice("state", "latest_grant_id").merge("web_place" => app["web_place"]) } },
+                          { update: :records, key: WEB_APP_PLACES, add: { "places" => change } }
+                        ])
+          change.positive? ? taken += 1 : released += 1
+        rescue ConditionFailed, Busy
+          nil
+        end
+      end
+      { "taken" => taken, "released" => released }
+    end
+
+    # +1, -1 or nil for one web app (reconcile_web_places).
+    def web_place_change(app, now)
+      held = app["web_place"] == true
+      abandoned = app["state"] == "reserved" && app["latest_grant_id"].nil? &&
+                  Time.iso8601(app["created_at"]) < now - ABANDONED_AFTER
+      if app["state"] == "removed" || abandoned
+        -1 if held
+      elsif app["web_place"].nil?
+        1
+      end
+    end
+
+    # A web app whose mark says it holds no place takes one again, for a
+    # later grant of its task: under the places when its place was given
+    # back (false), and beyond them for an app a build that kept no count
+    # made (no mark), which holds its reservation already. Only while the
+    # app is not being removed and still has the mark read. Returns
+    # :taken, :full, or :changed when the app changed meanwhile.
+    def take_web_place(app, places)
+      counter = { update: :records, key: WEB_APP_PLACES, add: { "places" => 1 } }
+      if app["web_place"] == false
+        return :full unless places.positive?
+        counter[:condition] = { below: { "places" => places } }
+      end
+      @kv.write_all([
+                      { update: :records, key: app_key(app["app_id"]), set: { "web_place" => true },
+                        condition: { equals: { "web_place" => app["web_place"] }, not_in: { "state" => %w[removing removed] } } },
+                      counter
+                    ])
+      :taken
+    rescue ConditionFailed => e
+      e.failed.include?(1) ? :full : :changed
     end
 
     def update_app(app_id, set: {}, remove: [], condition: nil)
@@ -369,10 +449,15 @@ module Hosting
     # account may deploy, and no deletion of the digest's image may still
     # land (Images). Returns the app; ConditionFailed otherwise, whose
     # failed indexes say which: 0 the app, 1 the image, 2 the account.
-    def take_latest_grant(app_id, grant_id, digest, account_id)
+    # web: a web app's grant also needs the app to hold its web app place,
+    # so a grant and the hourly mend's release of an abandoned place
+    # (reconcile_web_places, which needs no grant) never both land.
+    def take_latest_grant(app_id, grant_id, digest, account_id, web: false)
+      app_condition = { exists: true, not_in: { "state" => %w[removing removed] } }
+      app_condition[:equals] = { "web_place" => true } if web
       @kv.write_all([
                      { update: :records, key: app_key(app_id), set: { "latest_grant_id" => grant_id },
-                       condition: { exists: true, not_in: { "state" => %w[removing removed] } } },
+                       condition: app_condition },
                      { check: :records, key: image_key(app_id, digest), condition: { below: { "deleting_until" => @clock.call.to_i } } },
                      { check: :records, key: account_key(account_id),
                        condition: { not_in: { "state" => %w[disabled tearing_down torn_down] } } }
