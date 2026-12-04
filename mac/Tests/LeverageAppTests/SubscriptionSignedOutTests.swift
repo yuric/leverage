@@ -128,6 +128,36 @@ final class SubscriptionSignedOutTests {
         return try #require(app.screens)
     }
 
+    // MARK: an earlier build's subscription file
+
+    @Test("opening links an earlier build's subscription file to the account the stored lease names, before any sign-in")
+    func earlierBuildLinkedToLease() async throws {
+        let now = Date()
+        let lease = HostedWorkspaceLease(accountID: Self.second, localToken: "made-up-earlier-local", validatedAt: now,
+                                         expiresAt: now.addingTimeInterval(604_800), lastSeen: now)
+        localStore.token.value = String(decoding: try JSONEncoder().encode(lease), as: UTF8.self)
+        // The lease names another account than the session's: the app
+        // returns to Sign in, after the link was taken from the lease.
+        accountStore.token.value = "synthetic-account"
+        let runtime = FakeAppRuntime(hostedAccount: HostedAccountAccess(
+            client: HostedSessionClient(
+                session: StubURLProtocol.session(host: host, scope: UUID()) { [accountHost] request, _ in
+                    accountHost.answer(request)
+                },
+                accountEndpoint: URL(string: "https://\(host)/session")!),
+            sessions: accountStore, leases: localStore))
+        owner.script { $0.signOut = { key in .completed(.object([:]), key: key.value, command: .signOut) } }
+        let app = AppModel(runtime: runtime, makeOwnerAPI: { [owner] _, _ in owner })
+        await app.launch()
+        #expect(runtime.fakeSubscriptionStore.earlierBuildLinks.value == [Self.second])
+    }
+
+    @Test("with no stored lease an earlier build's subscription file is linked to no account")
+    func earlierBuildUnlinked() async throws {
+        let (_, runtime) = try await signedIn()
+        #expect(runtime.fakeSubscriptionStore.earlierBuildLinks.value == [nil])
+    }
+
     // MARK: a refusal signs this Mac out and hides, without deleting
 
     @Test("a refused subscription read returns to Sign in and locks the workspace, as a refused account check does")

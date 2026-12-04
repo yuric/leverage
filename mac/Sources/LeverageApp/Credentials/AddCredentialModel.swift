@@ -435,7 +435,7 @@ final class AddCredentialModel {
         guard let limit = plan.limit(.apiTokens) else { return nil }
         // The unfinished Adds are read first: one whose check passes before
         // the list is read is in the list.
-        let checking = await tokenAdds.unfinished(excluding: credentialID, api: api)
+        let checking = await tokenAdds.unfinished(excluding: credentialID, api: api, isCurrent: sessionIsCurrent)
         guard let list = try? await api.credentials() else { return nil }
         let added = Set(list.credentials.filter { $0.credential.kind == .apiToken }.map(\.credential.id))
         let current = added.union(checking).subtracting([credentialID]).count
@@ -475,6 +475,12 @@ final class AddCredentialModel {
         // Retry sends the same Add under the same key while it is unsettled.
         var addUnsettled = false
         if isToken && tokenCheck == nil {
+            // The pasted token goes to the helper only while the session
+            // that counted it is still the app's.
+            guard sessionIsCurrent() else {
+                planRefusal = SubscriptionCopy.signedOut.text
+                return
+            }
             do {
                 try Task.checkCancellation()
                 try await helper.send(.token(credentialID: credentialID, provider: provider, token: trimmedToken))
@@ -500,15 +506,22 @@ final class AddCredentialModel {
                 addedRequest = request
                 let result: AddCredentialResult
                 if isToken {
-                    // Nothing is sent for a session that ended meanwhile.
-                    guard sessionIsCurrent() else { throw CancellationError() }
                     // A token's Add, once sent, is answered even if the
-                    // pop-up closes, so that its slot is known.
+                    // pop-up closes, so that its slot is known. Nothing is
+                    // sent for a session that ended meanwhile: the session
+                    // is checked in the task, right before the send.
                     let api = self.api
+                    let isCurrent = sessionIsCurrent
                     do {
-                        let outcome = try await Task { try await api.addCredential(request, key: key) }.value
+                        let outcome = try await Task { @MainActor in
+                            guard isCurrent() else { throw AddNotSent() }
+                            return try await api.addCredential(request, key: key)
+                        }.value
                         guard let answered = try outcome.completedResult() else { throw LeverageClientError.invalidBody }
                         result = answered
+                    } catch is AddNotSent {
+                        // Not sent: the reserved slot is given back.
+                        throw CancellationError()
                     } catch {
                         // An Add whose answer does not say whether the server
                         // took it keeps its key and its slot until a count
@@ -591,6 +604,9 @@ final class AddCredentialModel {
             }
         }
     }
+
+    /// An Add token that was not sent, because the session ended.
+    private struct AddNotSent: Error {}
 
     private func returnToName(_ line: String) {
         // A new name or provider after a refused replacement starts a fresh Add.

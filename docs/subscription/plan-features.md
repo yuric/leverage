@@ -34,6 +34,11 @@ setting.
 - A public build that has never read the plans, or whose subscription's
   plan is not in the list it read, applies no feature until it has read
   them.
+- A public build that has not yet heard of the owner's subscription from
+  the service, as on the first launch after an upgrade while offline,
+  applies no feature until it has: an unknown subscription is not No
+  subscription. This is a choice awaiting the owner
+  ([question 58](../IMPLEMENTATION.md#questions-for-the-owner)).
 - Features never stop a run that has started.
 
 ## Defaults

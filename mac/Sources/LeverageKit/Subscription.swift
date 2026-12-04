@@ -467,19 +467,26 @@ public struct SubscriptionReceipt: Equatable, Identifiable, Sendable {
 /// back only for that account: signing out, or another account signing in,
 /// hides it without deleting it.
 public protocol SubscriptionStoring: AnyObject, Sendable {
-    /// The snapshot kept for `account`; `.none` when none was kept for it or
-    /// it cannot be read.
-    func load(account: UUID) -> SubscriptionSnapshot
+    /// The snapshot kept for `account`; nil when this Mac has not yet heard
+    /// from the subscription service for it, or what it kept cannot be read:
+    /// the subscription is then unknown, not No subscription.
+    func kept(account: UUID) -> SubscriptionSnapshot?
     /// Keeps `snapshot` for `account`, leaving every other account's.
     func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws
+    /// Moves aside the file an earlier build kept for no account, if there
+    /// is one, recording `account`, the hosted account this workspace was
+    /// linked to before this build first ran (its lease), as its owner. With
+    /// no such account it has no owner, and nothing of it is ever shown.
+    func setAsideEarlierBuild(linkedTo account: UUID?)
     /// The owner's notes (FR-140) on `due` that an earlier build kept with
-    /// no account, given to `account` only when that very payment is the one
-    /// the earlier build kept and no other account was given them; none
-    /// otherwise.
+    /// no account, from the files whose owner is `account`; none otherwise.
     func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote]
 }
 
 extension SubscriptionStoring {
+    /// The snapshot kept for `account`; `.none` when it is unknown.
+    public func load(account: UUID) -> SubscriptionSnapshot { kept(account: account) ?? .none }
+    public func setAsideEarlierBuild(linkedTo account: UUID?) {}
     public func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote] { [] }
 }
 
@@ -639,7 +646,7 @@ public final class InMemorySubscriptionStore: SubscriptionStoring, @unchecked Se
 
     public init() {}
 
-    public func load(account: UUID) -> SubscriptionSnapshot { lock.withLock { stored[account] ?? .none } }
+    public func kept(account: UUID) -> SubscriptionSnapshot? { lock.withLock { stored[account] } }
     public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
         lock.withLock { stored[account] = snapshot }
     }

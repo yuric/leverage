@@ -155,19 +155,26 @@ final class UnfinishedTokenAdds {
     ///
     /// Read before the credential list: a check that passes in between has
     /// put its token in the list by then, in the same transition.
-    func unfinished(excluding own: UUID, api: any OwnerAPI) async -> Set<UUID> {
+    ///
+    /// `isCurrent` says whether the session the count runs in is still the
+    /// app's. It is asked right before each Add is sent again: once the
+    /// session ended, no Add is sent, and each Add left unsettled holds its
+    /// slot.
+    func unfinished(
+        excluding own: UUID, api: any OwnerAPI, isCurrent: @MainActor () -> Bool = { true }
+    ) async -> Set<UUID> {
         var holding: Set<UUID> = []
         for credentialID in started.keys.sorted(by: { $0.uuidString < $1.uuidString }) where credentialID != own {
-            if await holdsSlot(credentialID, api: api) { holding.insert(credentialID) }
+            if await holdsSlot(credentialID, api: api, isCurrent: isCurrent) { holding.insert(credentialID) }
         }
         return holding
     }
 
-    private func holdsSlot(_ credentialID: UUID, api: any OwnerAPI) async -> Bool {
+    private func holdsSlot(_ credentialID: UUID, api: any OwnerAPI, isCurrent: @MainActor () -> Bool) async -> Bool {
         guard let add = started[credentialID] else { return false }
         if add.sending { return true }
         if add.check == nil {
-            switch await settle(add.unsettled, api: api) {
+            switch await settle(add.unsettled, api: api, isCurrent: isCurrent) {
             case .taken(let check):
                 guard started[credentialID] == add else { return started[credentialID] != nil }
                 started[credentialID] = Started(check: check)
@@ -194,12 +201,18 @@ final class UnfinishedTokenAdds {
     /// Settles each unsettled Add, by sending it again or by reading its
     /// record. Every Add of one credential carries its id, so at most one of
     /// them is taken.
-    private func settle(_ sent: [Unsettled], api: any OwnerAPI) async -> Settled {
+    private func settle(_ sent: [Unsettled], api: any OwnerAPI, isCurrent: @MainActor () -> Bool) async -> Settled {
         var answer = Settled.notTaken
         for add in sent {
-            let settled = now() - add.tokenSentBy < LocalHelperMessage.pastedTokenLifetime
-                ? await sendAgain(add, api: api)
-                : await readRecord(add, api: api)
+            let settled: Settled
+            if now() - add.tokenSentBy >= LocalHelperMessage.pastedTokenLifetime {
+                settled = await readRecord(add, api: api)
+            } else if isCurrent() {
+                settled = await sendAgain(add, api: api)
+            } else {
+                // The session ended: nothing is sent, and the Add stays unsettled.
+                settled = .unknown
+            }
             switch settled {
             case .taken: return settled
             case .notTaken: continue

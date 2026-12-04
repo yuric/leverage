@@ -49,7 +49,8 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
     public let savedAccounts = Locked<[UUID]>([])
     /// When set, `save` throws it and keeps nothing.
     public let failure = Locked<(any Error)?>(nil)
-    /// The snapshot an earlier build kept for no account; its notes are
+    /// The snapshot an earlier build kept for no account, as if this
+    /// workspace was linked to `account` before the upgrade; its notes are
     /// given for the very payment it holds.
     public let legacy = Locked<SubscriptionSnapshot?>(nil)
     /// The accounts and payments `legacyNotes` was asked for, in order.
@@ -63,8 +64,18 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
         self.init(stored: SubscriptionSnapshot(state))
     }
 
-    public func load(account: UUID) -> SubscriptionSnapshot {
-        account == Self.account ? stored.value : others.value[account] ?? .none
+    /// Whether the service was ever heard from for `account`: when false,
+    /// nothing is kept for it and its subscription is unknown.
+    public let heard = Locked(true)
+    /// The accounts `setAsideEarlierBuild` was given, in order.
+    public let earlierBuildLinks = Locked<[UUID?]>([])
+
+    public func kept(account: UUID) -> SubscriptionSnapshot? {
+        account == Self.account ? (heard.value ? stored.value : nil) : others.value[account]
+    }
+
+    public func setAsideEarlierBuild(linkedTo account: UUID?) {
+        earlierBuildLinks.update { $0.append(account) }
     }
 
     public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
@@ -73,6 +84,7 @@ public final class FakeSubscriptionStore: SubscriptionStoring, @unchecked Sendab
         if let error = failure.value { throw error }
         if account == Self.account {
             stored.value = snapshot
+            heard.value = true
         } else {
             others.update { $0[account] = snapshot }
         }
