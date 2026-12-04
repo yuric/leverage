@@ -90,5 +90,6 @@ the issued local grant, the actual registry digest and deployment replay.
 It asks the service to deploy both an absent image and a second manifest
 that really exists. The registry's disposable basic credential covers
 that registry. The [production scoped push](../../../docs/beta-setup/runtime-evaluation.md#production-scoped-static-site-push-december-4-2026)
-was verified separately on a disposable account. Production deployment
-and its receipt remain unverified.
+was verified separately by a standalone Mac client on a disposable
+account. The shipping helper, hosting-side refusal checks and the
+production deploy receipt remain unverified.

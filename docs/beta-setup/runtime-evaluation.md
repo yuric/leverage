@@ -442,15 +442,20 @@ OCI archive. The Mac verified the signed application, the archive graph,
 the two expected site files and the exclusion of the fixture marker.
 The builder ran with the system-only PATH. It exited before the push.
 
-A disposable beta.6 workspace used the hosting service's published receipt
-public keys and ordinary hosted sign-in. Stand-ins prepared the task and
-review. The helper recorded the build digest through its API. Before
-approval the workspace had zero deploy requests. The authenticated owner
-API refused an approval showing another digest. Approving the digest in
-Needs you queued exactly one request for that workspace, task and action.
+The signed builder used its bundled fixture. The beta.6 approval workspace
+ran under developer Docker with a real disposable hosted account and the
+service's published receipt keys. Stand-ins prepared the task and review.
+A script posted the digest to the helper API. Before owner approval the
+workspace had zero deploy requests. A script using the authenticated
+owner API submitted a different shown digest and received a refusal.
+Submitting the displayed digest queued one workspace deploy request.
 
-The production hosting service issued a new repository-scoped grant for
-that request (HTTP 201). A separate Mac process used the grant over TLS
+A separate Mac script read the approved request's workspace, task,
+action and digest, supplied the fixture's static-site manifest and
+requested a push grant from production hosting using the account's
+hosting token. The service returned HTTP 201 and credentials described
+by the hosting protocol as repository-scoped. The script checked the
+assigned repository and digest, then used a pinned crane client over TLS
 to push the retained OCI image. Both the digest fetched by tag and the
 SHA-256 of the manifest fetched by digest matched the approved value:
 
@@ -458,14 +463,21 @@ SHA-256 of the manifest fetched by digest matched the approved value:
 sha256:7304e93715ba5a93fc70342597e33f0b6c15fb2b8a7faea5263bcfb71cb28ce8
 ```
 
-The run ended after registry verification. The disposable repository
-retains the image. No public application or database was deployed.
-Docker hosted the isolated workspace fixture on this development Mac.
-The signed builder and Mac pusher ran independently of Docker. The
-shipping helper, an installed Mac without Docker and a production
-deployment receipt remain separate release checks.
-The workspace approval check did not test whether the hosting service
-independently rejects a request for a grant before approval.
+The task's hosting record was subsequently read back as `reserved`, with
+no live image digest or deployment time. No deploy was requested. Its
+repository retains the rehearsal image for receipt verification. The
+Mac removed the temporary registry credentials and the isolated approval
+workspace, signed out the local owner and revoked the native sessions.
+The service documents a 15-minute hosting token and push grant.
+
+On December 4 the Mac wrote the successful reverse-restore receipt at
+16:51:33 UTC, the static-site build digest at 16:53:57 UTC, and the
+verified production push receipt at 17:04:25 UTC. The migration and
+replay evidence are recorded in [the migration PR](https://github.com/yuric/leverage/pull/316).
+The scripted workspace refusal covered a digest mismatch before approval.
+Production grant refusal before approval, cross-repository denial, a
+different digest at deployment, the shipping helper and the public Mac
+without Docker remain unverified.
 
 ## Private offline web-app build, December 4, 2026
 
