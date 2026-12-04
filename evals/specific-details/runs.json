@@ -94,6 +94,16 @@
       "instruction_sha256": "e9d4a0aeca1826c5c780d624bf801e05335f05b2ff257814c78209ec6cd55983",
       "cases_sha256": "f6276557c4e643642806d827a41df1104aa3f9cb462daa9921ae5467cabc3bdd",
       "reserved": false
+    },
+    {
+      "provider": "claude",
+      "date": "2026-12-04",
+      "tool_runs": 24,
+      "mode": "orchestrator",
+      "role_file_sha256": "d20c8bb868b82b609950c687711ee78a2ae500856e98d489f76be0f5f52ea36b",
+      "instruction_sha256": "e9d4a0aeca1826c5c780d624bf801e05335f05b2ff257814c78209ec6cd55983",
+      "cases_sha256": "f6276557c4e643642806d827a41df1104aa3f9cb462daa9921ae5467cabc3bdd",
+      "reserved": false
     }
   ],
   "changes": []
