@@ -423,7 +423,9 @@ struct HostedReservedAppTests {
     func removingNothing() async throws {
         let hosted = try HostedRig()
         #expect(hosted.service.app(task: hosted.task) == nil)
-        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))?.outcome == .finished)
+        let result = await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))
+        #expect(result?.outcome == .finished)
+        #expect(result?.appFound == false, "no app: nothing binds the task (FR-180)")
         let removals = hosted.service.requests.filter { $0.path.hasSuffix("/app/remove") }
         #expect(removals.count == 1, "asked once: the answer is final")
     }

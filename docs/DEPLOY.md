@@ -130,15 +130,22 @@ and with `LEVERAGE_HOSTING_KEYS` empty, its default, the server accepts no
 deploy receipt, refuses to add Deploy a live app to a task (FR-170), and
 logs a warning naming the variable when it starts.
 
-An API from the same build as the app is the supported pair. When an
-earlier Mac app, v0.1.0-beta.6 or older, talks to a newer API, as with a
-server run from source, its Live app card's Approve deploy and Stop send
-no binding to the image shown, and the API refuses both `invalid_state`
-with a `reason` that says to answer in Needs you instead (FR-176). The
-deploy's approval in Needs you offers Approve deploy and Stop as numbered
-choices, which every Mac sends bound to the item and the digest the API
-lists, so they still work. Its Waive, Try again and Return for rework on
-the card are sent unbound and still accepted.
+An API from the same build as the app is the supported pair. A newer
+API refuses an Approve or Stop of Deploy a live app that does not name
+the image shown, `invalid_state` with a `reason` that says to answer in
+Needs you (FR-176). What an earlier Mac app does with that, by release
+tag:
+
+- v0.1.0-beta.1 and v0.1.0-beta.2 have no Live app card, and their Needs
+  you sends Approve and Stop unbound, so they cannot approve or stop a
+  deploy on a newer API. Update the app.
+- v0.1.0-beta.3 to v0.1.0-beta.6 send Approve deploy and Stop on the
+  Live app card unbound: the API refuses both, and the card shows only the
+  general line for `invalid_state`, not the reason. The deploy's approval
+  in Needs you offers Approve and Stop as numbered choices, which these
+  releases send bound to the item and the digest the API lists, so those
+  work. Their card's Waive, Try again and Return for rework are sent
+  unbound and still accepted.
 
 ## Packaging a Mac release
 

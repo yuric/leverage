@@ -3214,9 +3214,10 @@ skeleton's pull request description, as rule AR-004 asks.
     It needs no new event and no change to the PRD's command table, and
     Cancel still takes the place down. A waived deploy whose teardown is
     done may still be dropped; since the hosting service then refuses any
-    other action of the task, an edit that adds a deploy after one that
-    reached the hosting service was dropped is refused too, with a
-    `reason` that says to add a new task (third review round). The owner
+    other action of the task, an edit that adds a deploy after one whose
+    teardown found an app on the hosting service (the helper's
+    `app_found`) was dropped is refused too, with a `reason` that says
+    to add a new task (third review round, fourth for the evidence). The owner
     still chooses the final semantics from the options below. The recommended fix would keep the
     old row as revoked and queue the existing `remove_app` teardown, as
     Cancel does. It needs things the contract lacks:

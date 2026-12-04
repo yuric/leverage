@@ -95,15 +95,18 @@ enum LiveAppFixtures {
             removeOffered: removeOffered)
     }
 
+    static let criterion = Criterion(
+        id: criterionID, taskID: taskID, position: 1, text: "It saves a to-do", kind: .build, state: .passed)
+
     static func page(
         _ liveApp: LiveApp?, action: OutwardAction? = action(.contracted), state: TaskState = .finishing,
-        holds: [Hold] = [], items: [InboxItem] = [], events: [EventRecord] = [], started: Bool = false
+        holds: [Hold] = [], items: [InboxItem] = [], events: [EventRecord] = [], started: Bool = false,
+        criteria: [Criterion] = [criterion]
     ) -> TaskPage {
         let created = event(.taskCreated, seq: 1, actorKind: .owner, subjectKind: nil, subject: nil)
         return TaskPage(
             task: TaskSummary(id: taskID, title: title, details: "A to-do list for a phone", state: state),
-            criteria: [Criterion(
-                id: criterionID, taskID: taskID, position: 1, text: "It saves a to-do", kind: .build, state: .passed)],
+            criteria: criteria,
             actions: action.map { [$0] } ?? [], holds: holds, inboxItems: items, events: [created] + events,
             reviewerSeatExists: true, asOfSeq: 20, anyActionStarted: started, liveApp: liveApp)
     }

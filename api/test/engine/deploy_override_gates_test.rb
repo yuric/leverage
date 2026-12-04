@@ -69,6 +69,37 @@ class DeployOverrideGatesTest < ActiveSupport::TestCase
     assert_log_accepted
   end
 
+  # A model gate runs as an orchestrator job: until its result the deploy
+  # is requested with no approval item, which the Live app card shows as
+  # checks running, offering neither Approve nor Stop (FR-181).
+  test "an asynchronous gate enabled while the deploy was stopped holds approval until its job passes" do
+    orchestrator = @scenario.orchestrator
+    @from = Event.where(workspace_id: @scenario.workspace_id).maximum(:seq)
+    second = @scenario.rule(hook: "action.requested", kind: "gate", route: "owner")
+    assert_equal :completed, override(@first).outcome
+    assert_equal "requested", @deploy.reload.state
+    assert_nil approval_hold, "no approval while the gate's check runs"
+    assert_empty InboxItem.where(about_id: @task.id, kind: "owner_approval", state: "open")
+    assert_equal "waiting_for_approval", Leverage::HostedApps.card(@task.reload).fetch(:step)
+    job = Job.find_by!(task_id: @task.id, kind: "rule_check", target_id: check_of(second).id)
+    assert_log_accepted
+
+    assert_equal :completed, seat("claim_job", orchestrator, {}).outcome
+    submitted = seat("submit_job_result", orchestrator, { "id" => job.id, "tokens" => 0, "spend" => 0,
+                                                          "result" => { "result" => "passed", "reason" => "Sample result" } })
+    assert_equal :completed, submitted.outcome
+    assert approval_hold, "the gate passed: the owner's approval of the image opens"
+    assert_equal :completed, approve.outcome
+    assert_equal "approved", @deploy.reload.state
+    assert_log_accepted
+  end
+
+  def seat(command, seat, params)
+    Leverage::Transitions.apply(Leverage::Transitions::Request.new(command: command, workspace_id: @scenario.workspace_id,
+      caller_kind: "seat", caller_id: seat.id, key: SecureRandom.uuid,
+      request_hash: Digest::SHA256.hexdigest(params.to_json), params: params))
+  end
+
   test "a passing gate enabled while the deploy was stopped runs, and the approval it leads to passes the log audit" do
     second = app_gate(1)
     assert_equal :completed, override(@first).outcome

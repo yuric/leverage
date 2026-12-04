@@ -406,7 +406,9 @@ struct HostedDeployTests {
         let (_, digest) = try await hosted.snapshotAndBuild()
         #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
         let request = hosted.request(.removeApp, scope: .app)
-        #expect(await hosted.hosted.handle(request)?.outcome == .finished, "Remove app answers a result")
+        let result = await hosted.hosted.handle(request)
+        #expect(result?.outcome == .finished, "Remove app answers a result")
+        #expect(result?.appFound == true, "the hosting service had the app: it was bound (FR-180)")
         let removals = hosted.service.requests.filter { $0.path.hasSuffix("/app/remove") }
         #expect(removals.count == 2)
         #expect(removals.first?.body?["grant_id"] == .null)

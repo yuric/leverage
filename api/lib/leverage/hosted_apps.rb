@@ -111,11 +111,13 @@ module Leverage
       Transitions::Refusal.new(code: "invalid_state", reason: DEPLOY_STILL_BOUND)
     end
 
-    # Whether a deploy of the task ever reached the hosting service: the
-    # helper took up a deploy_app request, which asks for a push grant,
-    # whatever became of the action since.
+    # Whether the hosting service is known to hold a binding of the task:
+    # the helper's result of a removal of the task's app says it found one
+    # (app_found). A pickup alone is no evidence (the helper checks the
+    # manifest before it asks for a push grant), nor is a result from an
+    # earlier helper that does not say.
     def bound_before?(task)
-      requests(task, DEPLOY_APP).where.not(picked_up_at: nil).exists?
+      requests(task, REMOVE_APP).where(state: "finished").where("result->>'app_found' = 'true'").exists?
     end
 
     # FR-176: the owner's Approve and Stop on a deploy name the approval

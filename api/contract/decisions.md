@@ -2040,11 +2040,20 @@ deploy". Each contract file is widened in place.
   waived deploy whose teardown is done may be dropped. The hosting service
   binds a task's app to the action of its first push grant for good and
   refuses any other action of the task (`binding_mismatch`, or
-  `app_removed` once the app is gone), so a deploy added after one that
-  reached the hosting service (the helper took up a `deploy_app` request
-  for it) was dropped could never run: Edit contract and Complete
-  contract adding one are refused `invalid_state` with a `reason` that
-  says to add a new task (`HostedApps.contract_refusal`).
+  `app_removed` once the app is gone), so a deploy added after one whose
+  app the hosting service had was dropped could never run: Edit contract
+  and Complete contract adding one are refused `invalid_state` with a
+  `reason` that says to add a new task (`HostedApps.contract_refusal`).
+  The evidence is the helper's result of the teardown: `app_found` true
+  in `HelperRequestResult`, kept on the request row and in no event,
+  says the hosting service had an app of the task, which binds it. A
+  pickup alone is not (the helper checks the manifest before it asks for
+  a push grant), nor is `app_found` false (the hosting service answered
+  it has no app of the task) or a result from an earlier helper, which
+  does not say: those leave the deploy free to be added again. Where a
+  binding exists without that evidence (an earlier helper's result), the
+  hosting service refuses the added deploy's push grant, which stops it
+  with `push_grant_refused`, as any refused grant does.
 - **A failed teardown is tried again from any state (FR-180, FR-187).**
   `[reading]` A deploy waived in review is kept through Edit contract, so
   its task can be in Backlog, Ready, Working or In review when its
@@ -2080,9 +2089,11 @@ deploy". Each contract file is widened in place.
   next one, which stays requested. An owner's Approve or Stop of a deploy
   with no binding is refused with a `reason` that says to answer in Needs
   you (`HostedApps.unbound_refusal`, one place for both): the Live app
-  card of v0.1.0-beta.6 and earlier sends both unbound, while its Needs
-  you numbered choices send the item and the digest the server lists and
-  still work (docs/DEPLOY.md, Hosted apps).
+  card of v0.1.0-beta.3 to v0.1.0-beta.6 sends both unbound, while its
+  Needs you numbered choices send the item and the digest the server
+  lists and still work; v0.1.0-beta.1 and v0.1.0-beta.2 have no card and
+  send both unbound from Needs you, so they must be updated
+  (docs/DEPLOY.md, Hosted apps).
 - **Every card button names the item it answers (FR-176, FR-181).**
   `[shape]` The Live app card sends the `binding` of the open Needs you
   item each button answers, at the revision read, from the card the

@@ -408,9 +408,7 @@ struct LiveAppCardTests {
                 "item_id": .string(Fixtures.approvalItem.id.contractString), "revision": .number(2),
                 "choice": .string("stop"), "shown_values": .object(["image_digest": .string(Fixtures.digest)]),
             ])]) }),
-            (Fixtures.stopped(.manifestInvalid), .returnForRework, .returnForRework, task,
-             { Self.itemBody($0, .stoppedAction, "return_for_rework",
-                           extra: ["criterion_ids": .array([])]) }),
+            // Return for rework opens its criteria selector first: see reworkOpensTheCriteriaSelector.
             (Fixtures.stopped(.manifestInvalid), .waive, .waiveAction, action,
              { Self.itemBody($0, .stoppedAction, "waive") }),
         ]
@@ -543,16 +541,158 @@ struct LiveAppCardTests {
             "item_id": .string(Fixtures.approvalItem.id.contractString), "revision": .number(2),
             "choice": .string("approve"), "shown_values": .object(["image_digest": .string(Fixtures.digest)]),
         ])]))
+    }
 
-        // A read with no open approval item to name sends nothing and says why.
-        let unboundPage = Fixtures.page(
+    @Test("waiting for approval before its approval item opens says the rules are checking, with no Approve deploy or Stop")
+    func checksRunBeforeApproval() async throws {
+        // The deploy is requested while a rule's check still runs: no approval item yet.
+        let checking = Fixtures.page(
             Fixtures.liveApp(.waitingForApproval), action: Fixtures.action(.requested),
-            holds: [Fixtures.hold(.ownerApproval)], events: Fixtures.waitingForApproval.events)
-        let (unbound, unboundOwner, _, _, _) = await loaded(unboundPage)
-        #expect(unbound.card?.approval == nil)
-        await unbound.perform(.approveDeploy)
-        #expect(unboundOwner.calls.isEmpty)
-        #expect(unbound.failure != nil)
+            holds: [Fixtures.hold(.ownerApproval)], events: Array(Fixtures.waitingForApproval.events.dropFirst()))
+        let (model, owner, _, _, _) = await loaded(checking)
+        #expect(model.card?.approval == nil)
+        #expect(model.card?.buttons == [])
+        #expect(model.card?.headline == "Your rules are checking this deploy before it asks for your approval.")
+        await model.perform(.approveDeploy)
+        await model.perform(.stop)
+        #expect(owner.calls.isEmpty)
+        #expect(model.failure == nil)
+
+        // Once the approval item opens, Approve deploy and Stop are offered as before.
+        await model.update(page: Fixtures.waitingForApproval)
+        #expect(model.card?.buttons == [.approveDeploy, .stop])
+        #expect(model.card?.headline == "Built on this Mac. It goes online when you approve it.")
+    }
+
+    @Test("Remove app confirms only the item it was clicked on: a new item while it asks closes the question")
+    func removeConfirmationKeepsItsItem() async throws {
+        let first = Fixtures.waivedTeardownFailed
+        let (model, owner, _, _, _) = await loaded(first)
+        await model.perform(.removeApp)
+        #expect(model.isConfirmingRemove)
+        // Another read of the same item at the same revision keeps the question,
+        // and the confirmation sends the item it was clicked on.
+        await model.update(page: first)
+        #expect(model.isConfirmingRemove)
+        await model.confirmRemove()
+        #expect(owner.calls.last?.body == Self.itemBody(first, .appChangeFailed, "try_again"))
+
+        // Another client's retry failed meanwhile: a new item, Remove app still offered.
+        await model.perform(.removeApp)
+        let second = Fixtures.waivedTeardownFailed
+        #expect(second.inboxItems[0].id != first.inboxItems[0].id)
+        await model.update(page: second)
+        #expect(model.card?.buttons == [.removeApp])
+        #expect(!model.isConfirmingRemove)
+        await model.confirmRemove()
+        #expect(owner.calls.count == 1)
+
+        // The same item at its next revision closes the question too.
+        await model.perform(.removeApp)
+        var revised = second.inboxItems[0]
+        revised.revision = 2
+        await model.update(page: Fixtures.page(
+            second.liveApp, action: Fixtures.action(.waived), state: .done, items: [revised]))
+        #expect(!model.isConfirmingRemove)
+        await model.confirmRemove()
+        #expect(owner.calls.count == 1)
+    }
+
+    @Test("Return for rework opens Needs you's criteria selector with the recommended criteria, and sends the owner's choice for the item clicked on")
+    func reworkOpensTheCriteriaSelector() async throws {
+        let recommended = Criterion(
+            id: UUID(uuidString: "d6d6d6d6-6666-4666-8666-d6d6d6d6d6d6")!, taskID: Fixtures.taskID, position: 2,
+            text: "It lists the to-dos", kind: .build, state: .open)
+        let review = Criterion(
+            id: UUID(uuidString: "d7d7d7d7-7777-4777-8777-d7d7d7d7d7d7")!, taskID: Fixtures.taskID, position: 3,
+            text: "A reviewer checked it", kind: .review, state: .open)
+        func stopped() -> TaskPage {
+            var item = Fixtures.held(.stoppedAction, choices: [.waive, .returnForRework, .cancel])
+            item.solutions = [
+                InboxSolution(choice: .waive, text: "Waive"),
+                InboxSolution(
+                    choice: .returnForRework, text: "Return for rework",
+                    shownValues: ["criterion_ids": .array([.string(recommended.id.contractString)])], recommended: true),
+                InboxSolution(choice: .cancel, text: "Cancel"),
+            ]
+            return Fixtures.page(
+                Fixtures.liveApp(.failed, cause: DeployStopCause.buildFailed.rawValue), action: Fixtures.action(.stopped),
+                holds: [Fixtures.hold(.actionStopped)], items: [item], events: [Fixtures.event(.actionStopped, seq: 9)],
+                criteria: [Fixtures.criterion, recommended, review])
+        }
+        let page = stopped()
+        let (model, owner, _, _, _) = await loaded(page)
+        let binding = try #require(model.card?.bindings[.returnForRework])
+        await model.perform(.returnForRework)
+        #expect(owner.calls.isEmpty)
+        let rework = try #require(model.rework)
+        #expect(rework.binding == binding)
+        // The selector Needs you opens for the same solution: build criteria, the recommended one chosen.
+        #expect(rework.selection == ReworkSelection(page: page, binding: binding))
+        #expect(rework.selection.criteria.map(\.id) == [Fixtures.criterionID, recommended.id])
+        #expect(rework.selection.selected == [recommended.id])
+
+        // The owner adds a criterion, then confirms.
+        model.rework?.selection.selected.insert(Fixtures.criterionID)
+        await model.confirmRework()
+        #expect(model.rework == nil)
+        let call = try #require(owner.calls.last)
+        #expect(call.operation == .returnForRework)
+        #expect(call.path == ["id": Fixtures.taskID.contractString])
+        let item = page.inboxItems[0]
+        #expect(call.body == .object([
+            "criterion_ids": .array([.string(Fixtures.criterionID.contractString), .string(recommended.id.contractString)]),
+            "binding": .object([
+                "item_id": .string(item.id.contractString), "revision": .number(1), "choice": .string("return_for_rework"),
+                "shown_values": .object(["criterion_ids": .array([.string(recommended.id.contractString)])]),
+            ]),
+        ]))
+
+        // A new item while the selector is open closes it, and nothing more is sent.
+        await model.perform(.returnForRework)
+        #expect(model.rework != nil)
+        await model.update(page: stopped())
+        #expect(model.rework == nil)
+        await model.confirmRework()
+        #expect(owner.calls.count == 1)
+    }
+
+    @Test("a command keeps its key only for the same body: a retry reuses it, the item's next revision gets a new one")
+    func keysFollowTheWholeCommand() async throws {
+        let failed = Fixtures.deployFailed(.pushFailed)
+        let (model, owner, _, _, _) = await loaded(failed)
+        owner.script { $0.submitSolution = { _, _ in throw URLError(.networkConnectionLost) } }
+        await model.perform(.tryAgain)
+        await model.perform(.tryAgain)
+        let kept = try #require(owner.calls.first?.key)
+        #expect(owner.calls.map(\.key) == [kept, kept])
+        var revised = failed.inboxItems[0]
+        revised.revision = 2
+        await model.update(page: Fixtures.page(
+            failed.liveApp, action: Fixtures.action(.started), holds: failed.holds, items: [revised],
+            events: Array(failed.events.dropFirst()), started: true))
+        await model.perform(.tryAgain)
+        let next = try #require(owner.calls.last?.key)
+        #expect(next != kept)
+
+        // Approve deploy and Stop the same way.
+        let (approving, approvingOwner, _, _, _) = await loaded(Fixtures.waitingForApproval)
+        approvingOwner.script { $0.submitSolution = { _, _ in throw URLError(.networkConnectionLost) } }
+        await approving.perform(.approveDeploy)
+        await approving.perform(.approveDeploy)
+        await approving.perform(.stop)
+        let approveKey = try #require(approvingOwner.calls.first?.key)
+        #expect(approvingOwner.calls[1].key == approveKey)
+        #expect(approvingOwner.calls[2].key != approveKey)
+        var nextApproval = Fixtures.approvalItem
+        nextApproval.revision = 3
+        let waiting = Fixtures.waitingForApproval
+        await approving.update(page: Fixtures.page(
+            waiting.liveApp, action: Fixtures.action(.requested), holds: waiting.holds, items: [nextApproval],
+            events: Array(waiting.events.dropFirst())))
+        await approving.perform(.approveDeploy)
+        let revisedKey = try #require(approvingOwner.calls.last?.key)
+        #expect(revisedKey != approveKey)
     }
 
     /// The body of a command that names the page's open `kind` item, at its revision, for `choice`.

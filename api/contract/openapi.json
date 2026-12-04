@@ -19861,6 +19861,13 @@
               "null"
             ],
             "description": "For run_add_checks and verify on a login: the account email the provider's tool reports; else null. Kept on the credential row, never in an event."
+          },
+          "app_found": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For a finished remove_app: true when the hosting service had an app of the task to take down, false when it answered that the task has none (404 not_found); absent or null otherwise, and from an earlier helper. Kept on the request row, never in an event. Only true is evidence that the hosting service binds the task's app to an action, which refuses adding Deploy a live app again (FR-180, docs/IMPLEMENTATION.md question 57)."
           }
         },
         "required": [

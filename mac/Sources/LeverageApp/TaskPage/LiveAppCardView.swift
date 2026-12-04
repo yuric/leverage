@@ -43,6 +43,11 @@ struct LiveAppCardView: View {
                 } message: {
                     Text(LiveAppCopy.removeExplanation.text)
                 }
+                .spotlightSheet(isPresented: Binding(
+                    get: { model.rework != nil }, set: { if !$0 { model.dismissRework() } })
+                ) {
+                    LiveAppReworkSheet(model: model)
+                }
         }
     }
 
@@ -192,5 +197,32 @@ struct LiveAppCardView: View {
         } else {
             base
         }
+    }
+}
+
+/// Return for rework from the card: Needs you's criteria selector for the
+/// same choice, prefilled with the recommended criteria, for the item the
+/// owner clicked on.
+private struct LiveAppReworkSheet: View {
+    @Bindable var model: LiveAppCardModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(LiveAppCopy.returnForRework.text).font(.headline)
+            ReworkCriteriaToggles(selection: Binding(
+                get: { model.rework?.selection ?? ReworkSelection(criteria: [], selected: []) },
+                set: { model.rework?.selection = $0 }))
+            HStack {
+                Spacer()
+                Button(NeedsYouCopy.goBack.text) { model.dismissRework() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel(NeedsYouCopy.goBack.text)
+                Button(LiveAppCopy.returnForRework.text) { Task { await model.confirmRework() } }
+                    .accessibilityLabel(LiveAppCopy.returnForReworkHint.text)
+            }
+        }
+        .disabled(model.isBusy)
+        .padding(20)
+        .frame(width: 420)
     }
 }

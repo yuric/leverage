@@ -263,7 +263,8 @@ struct LiveAppCard: Equatable, Sendable {
         case .snapshotFailed(let cause): LiveAppWords.snapshotFailure(cause)
         case .buildNotPossible(let cause): LiveAppWords.buildUnavailable(cause)
         case .working(let step, _, _): LiveAppWords.doing(step)
-        case .waitingForApproval: LiveAppCopy.waitingForApproval.text
+        // Until a rule's check opens the approval item, there is nothing to approve.
+        case .waitingForApproval: (approval == nil ? LiveAppCopy.checkingBeforeApproval : .waitingForApproval).text
         case .live(let details):
             if let pending = details.pending, details.address != nil {
                 LiveAppWords.changing(pending)
@@ -324,8 +325,9 @@ struct LiveAppCard: Equatable, Sendable {
         case .snapshotFailed, .buildNotPossible, .failedAfterStart: return [.tryAgain, .waive]
         case .working(_, _, let started): return started ? [.waive] : []
         // The deploy holds for the owner's approval, which Waive cannot
-        // answer: Stop does (FR-176, FR-181).
-        case .waitingForApproval: return [.approveDeploy, .stop]
+        // answer: Stop does (FR-176, FR-181). Both answer the approval item,
+        // which opens once the rules' checks of the deploy have finished.
+        case .waitingForApproval: return approval == nil ? [] : [.approveDeploy, .stop]
         case .failedBeforeStart: return (offersReturnForRework ? [.returnForRework] : []) + [.waive]
         // Every live app has its receipt's address; with none, no Open or Copy.
         case .live(let details): return details.address == nil ? [] : [.open, .copyLink]

@@ -1365,12 +1365,23 @@ class HostedAppsTest < ActiveSupport::TestCase
 
   # Finding 4: the hosting service binds a task's app to the action of its
   # first push grant and refuses any other (app_removed, binding_mismatch),
-  # so a deploy added after one that held a place was dropped could never
-  # run. The edit that would add it is refused with a reason.
-  test "a deploy added after a dropped one that held a place on the hosting service is refused" do
+  # so a deploy added after a dropped one whose app the hosting service had
+  # could never run. The helper's removal result says whether there was an
+  # app (app_found); only that evidence refuses the edit, with a reason.
+  def finish_removal(app_found)
+    result = { "outcome" => "finished", "checks" => [] }
+    result["app_found"] = app_found unless app_found.nil?
+    assert apply("report_request_result", @helper, { "id" => request("remove_app").id, "result" => result }).completed?
+  end
+
+  def deploy_dropped(app_found)
     waived_in_review
-    assert finish(request("remove_app")).completed?
+    finish_removal(app_found)
     assert edit_deploy([]).completed?
+  end
+
+  test "a deploy added after a dropped one whose bound app the hosting service removed is refused" do
+    deploy_dropped(true)
     before = last_seq
     outcome = edit_deploy([ { "kind" => "deploy", "description" => "Deploy a live app." } ])
     assert_equal [ "invalid_state", H::DEPLOY_NOT_AGAIN ], [ refused(outcome), outcome.refusal&.reason ]
@@ -1380,6 +1391,21 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert_equal [ "invalid_state", H::DEPLOY_NOT_AGAIN ], [ refused(complete), complete.refusal&.reason ]
     assert with_hosting_key { apply("complete_contract", @owner, edit_params([])) }.completed?, "without the deploy it goes on"
     assert_empty Leverage::Replay.diff(@workspace_id)
+  end
+
+  # The helper took the deploy up but the hosting service never had an app
+  # of the task (the manifest check stopped it before any push grant): the
+  # removal found nothing, so nothing binds the task and a deploy can be
+  # added again. A result from an earlier helper says nothing either way,
+  # which is no evidence of a binding.
+  [ false, nil ].each do |app_found|
+    test "a deploy can be added again after a dropped one whose removal found #{app_found.nil? ? 'an unknown app' : 'no app'}" do
+      deploy_dropped(app_found)
+      outcome = edit_deploy([ { "kind" => "deploy", "description" => "Deploy a live app." } ])
+      assert outcome.completed?, outcome.refusal&.reason
+      assert Action.find_by(task_id: @task.id, kind: "deploy")
+      assert_empty Leverage::Replay.diff(@workspace_id)
+    end
   end
 
   test "a deploy no helper ever took up can be dropped and added again" do

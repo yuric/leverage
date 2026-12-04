@@ -11,9 +11,15 @@
   moved on from is refused instead of acting on the new build.
 - The contract editor shows the server's reason when it refuses an edit,
   such as removing Deploy a live app while its app may still be online.
-- Adding Deploy a live app back to a task whose earlier deploy reached the
-  hosting service is refused, with a reason, since that deploy could
-  never run; add a new task instead.
+- Adding Deploy a live app back to a task whose earlier deploy's app the
+  hosting service had and took down is refused, with a reason, since that
+  deploy could never run; add a new task instead. A deploy whose teardown
+  found no app can be added again.
 - Approve deploy and Stop sent without the image shown, as the Live app
-  card of v0.1.0-beta.6 and earlier sends them, are refused with a reason
-  that points to Needs you, where they still work.
+  card of v0.1.0-beta.3 to v0.1.0-beta.6 sends them, are refused with a
+  reason that points to Needs you, where they still work.
+- The Live app card's Remove app and Return for rework send the item they
+  were clicked for, even if the card changes while you confirm, and
+  Return for rework asks which criteria to reopen, as Needs you does.
+- While your rules still check a deploy, the Live app card says so
+  instead of offering Approve deploy and Stop.

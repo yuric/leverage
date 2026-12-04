@@ -88,26 +88,43 @@ struct HostedApps: Sendable {
 
     /// Does the request; nil for the three that answer themselves.
     func handle(_ request: HelperRequest) async -> HelperRequestResult? {
-        let finished = await perform(request)
+        let (finished, appFound) = await performReporting(request)
         if Self.answersItself(request.kind) { return nil }
-        return HelperRequestResult(outcome: finished ? .finished : .failed, checks: [], toolVersion: nil)
+        return HelperRequestResult(
+            outcome: finished ? .finished : .failed, checks: [], toolVersion: nil, appFound: appFound)
     }
 
     /// Does the request; true when it reached its end (the snapshot, the
     /// digest or the receipt recorded; Share set; the app removed).
     func perform(_ request: HelperRequest) async -> Bool {
+        await performReporting(request).finished
+    }
+
+    /// Whether a removal found an app of the task on the hosting service,
+    /// the only evidence the server takes that the hosting service binds
+    /// the task's app to an action (FR-180): nil when it failed.
+    static func appFound(_ outcome: RemovalOutcome) -> Bool? {
+        guard case .done(let left) = outcome else { return nil }
+        return left != nil
+    }
+
+    /// `perform`, with what a removal found (`appFound`; nil for any other
+    /// kind).
+    private func performReporting(_ request: HelperRequest) async -> (finished: Bool, appFound: Bool?) {
         // Clean-ups left from earlier requests come first, while this one
         // already reports its first step, so they never make it silent.
         if await hasLeftovers() {
             try? await withHeartbeat(request, Self.firstStep(of: request.kind)) { await cleanUpLeftovers() }
         }
         switch request.kind {
-        case .snapshotWork: return await snapshot(request)
-        case .buildImage: return await build(request)
-        case .deployApp: return await deploy(request)
-        case .setShare: return await setShare(request)
-        case .removeApp: return await removeApp(request)
-        default: return false
+        case .snapshotWork: return (await snapshot(request), nil)
+        case .buildImage: return (await build(request), nil)
+        case .deployApp: return (await deploy(request), nil)
+        case .setShare: return (await setShare(request), nil)
+        case .removeApp:
+            let outcome = await removal(request)
+            return (outcome != .failed, Self.appFound(outcome))
+        default: return (false, nil)
         }
     }
 
@@ -521,13 +538,15 @@ struct HostedApps: Sendable {
         request.params.scope == .deploy ? request.params.grantID : nil
     }
 
-    func removeApp(_ request: HelperRequest) async -> Bool {
+    /// Removes what the request names, and how that ended: `.failed` too
+    /// for a request that names too little.
+    func removal(_ request: HelperRequest) async -> RemovalOutcome {
         let params = request.params
         guard let hosting, let actionID = params.actionID, let taskID = params.taskID,
-              let workspaceID = params.workspaceID else { return false }
+              let workspaceID = params.workspaceID else { return .failed }
         if request.params.scope == .deploy, request.params.grantID == nil {
             log.warning("remove request \(request.id.contractString) has scope deploy but names no grant")
-            return false
+            return .failed
         }
         let grantID = Self.removalGrant(of: request)
         let outcome = (try? await withHeartbeat(request, .remove) {
@@ -544,7 +563,7 @@ struct HostedApps: Sendable {
             await tasks.end(taskID)
             return outcome
         }) ?? .failed
-        return outcome != .failed
+        return outcome
     }
 
     /// How a removal ended: failed, or done, with the state the app was
