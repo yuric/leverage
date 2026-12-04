@@ -3056,7 +3056,7 @@ skeleton's pull request description, as rule AR-004 asks.
     that started nothing, or a hard cutoff with a margin before minute 15.
 
 <!-- markdownlint-disable-next-line MD029 -->
-53. **Should a source build refuse a schema it does not know?** A public
+54. **Should a source build refuse a schema it does not know?** A public
     build runs `Leverage::Backup.prepare_public_upgrade!` before its API
     starts and refuses a database holding a migration it does not have
     ([When the new build opens](DEPLOY.md#when-the-new-build-opens)). A
