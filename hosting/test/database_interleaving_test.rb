@@ -60,7 +60,7 @@ class DatabaseInterleavingTest < Minitest::Test
         break unless il.run(actor, operation, pause_at: pause_at, pause_seconds: pause) { second.call(world, context, il) }
         tried += 1
         il.run_teardown_jobs
-        il.check_final
+        il.finish_and_check
         il.violations.uniq.each { |violation| found << "#{violation} (paused #{pause} s before #{il.paused_at})" }
       end
     end
@@ -173,6 +173,24 @@ class DatabaseInterleavingTest < Minitest::Test
     assert_holds explore(setup, first, second)
   end
 
+  # --- the harness itself ----------------------------------------------------
+
+  # Finding 8 of the review of #299: a teardown that always raised left
+  # the earlier live app intact and ran no forbidden statement, so every
+  # interleaving passed with its removal still running. A crash and an
+  # unfinished removal are now violations of their own.
+  def test_the_harness_fails_a_removal_that_crashes
+    world = World.new
+    il = Interleaving.new(world)
+    context = waived_failed_deploy(world, il)
+    # Every database operation fails at its first statement, every time.
+    world.database.fail_on = "CREATE TABLE IF NOT EXISTS #{Hosting::AppDatabase::FENCES}"
+    il.as(Actor.new(:waive, context[:g])) { il.outcome { removal_of(world, context[:g]).call } }
+    il.finish_and_check
+    assert(il.violations.any? { |violation| violation.start_with?("crash: waive") }, il.violations.inspect)
+    assert(il.violations.any? { |violation| violation.start_with?("finished: the removal of grant") }, il.violations.inspect)
+  end
+
   # --- an ownership record no deploy of this release wrote ------------------
 
   # Finding 1 of the review of #295: grant A made the database and went
@@ -195,6 +213,7 @@ class DatabaseInterleavingTest < Minitest::Test
     assert_equal "failed", world.store.deploy(c["deploy_id"])["state"]
     waive(world, c_grant["grant_id"])
     il.run_teardown_jobs
+    il.finish_and_check
     assert_includes world.database.databases.keys, Hosting::AppDatabase.login(app_id), "A's database stays"
     assert_empty il.violations
   end

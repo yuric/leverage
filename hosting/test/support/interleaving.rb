@@ -16,7 +16,14 @@
 #             after a Waive of that grant recorded its removal done;
 #   creator:  a Waive of a grant drops only a database a deploy worker of
 #             that grant made, so at most one grant, its maker, is ever
-#             treated as its owner.
+#             treated as its owner;
+#   crash:    no actor raises anything but RemovalUnfinished, the one
+#             failure a removal leaves for its next run (finding 8 of the
+#             review of #299: a teardown that always raised passed);
+#   finished: once every lease has passed and each unfinished removal has
+#             been run again, as Lambda's retry and the hourly sweep do,
+#             every removal is done and every deploy has ended
+#             (finish_and_check).
 #
 # The pause is taken before the call, so the paused worker resumes
 # straight into it: a check read before the pause and the statement it
@@ -64,21 +71,50 @@ class Interleaving
   # Runs first in a fiber of its own as first_actor, paused before its
   # pause_at-th call; then pause_seconds pass, second runs to completion,
   # and first resumes. Returns false when first finished before that call
-  # (every pause point has been tried). An exception of either is a worker
-  # that failed and is left for Lambda's retry: it is swallowed.
+  # (every pause point has been tried). An exception of either is
+  # recorded (outcome): only RemovalUnfinished is a failure left for
+  # Lambda's retry; anything else is the crash violation.
   def run(first_actor, first, pause_at:, pause_seconds:, &second)
     @pause_at = pause_at
     @fiber = Fiber.new do
-      as(first_actor) { swallow(&first) }
+      as(first_actor) { outcome(&first) }
       :finished
     end
     return false if @fiber.resume == :finished
     @world.time += pause_seconds
-    swallow(&second)
+    outcome(&second)
     nil while @fiber.alive? && @fiber.resume != :finished
     true
   ensure
     @fiber = nil
+  end
+
+  # The removals' retries (Lambda's, then the hourly sweep's): once every
+  # lease and hold has passed, each removal still running is run again,
+  # a few times; then every removal must be done and every deploy ended.
+  RETRIES = 3
+
+  def finish_and_check
+    RETRIES.times do
+      @world.time += 1000
+      running = @world.store.all_apps.select { |app| app["state"] == "removing" }
+      grants = @world.kv.scan(:records).select { |item| item["sk"] == "GRANT" && item["removal"] == "running" }
+      break if running.empty? && grants.empty?
+      running.each { |app| as(Actor.new(:removal, nil)) { outcome { Hosting::TeardownWorker.run(@world.deps, { "remove_app" => app["app_id"] }) } } }
+      grants.each do |grant|
+        as(Actor.new(:waive, grant["grant_id"])) do
+          outcome { Hosting::TeardownWorker.run(@world.deps, { "remove_deploy" => grant["grant_id"] }) }
+        end
+      end
+    end
+    @world.kv.scan(:records).each do |item|
+      violation("finished", "the removal of grant #{item["grant_id"]} is #{item["removal"]}") if item["sk"] == "GRANT" && item["removal"] && item["removal"] != "done"
+      violation("finished", "app #{item["app_id"]} is still removing") if item["sk"] == "APP" && item["state"] == "removing"
+      if item["sk"] == "DEPLOY" && Hosting::Store::UNFINISHED.include?(item["state"])
+        violation("finished", "deploy #{item["deploy_id"]} is #{item["state"]}")
+      end
+    end
+    check_final
   end
 
   # Records that a deploy worker of actor made the login's database before
@@ -98,7 +134,7 @@ class Interleaving
       functions.async.delete(job)
       event = job[1]
       actor = event["remove_deploy"] ? Actor.new(:waive, event["remove_deploy"]) : Actor.new(:removal, nil)
-      as(actor) { swallow { Hosting::TeardownWorker.run(@world.deps, event) } }
+      as(actor) { outcome { Hosting::TeardownWorker.run(@world.deps, event) } }
     end
   end
 
@@ -115,13 +151,18 @@ class Interleaving
     violation("live", "the live version's password does not open the login") unless password && opens?(login, password)
   end
 
-  private
-
-  def swallow
+  # Runs an actor's operation. A removal left unfinished (another
+  # holds the lease, or a worker may still be writing) is the failure
+  # Lambda retries; any other exception is a crash.
+  def outcome
     yield
-  rescue StandardError
+  rescue Hosting::RemovalUnfinished
     nil
+  rescue StandardError => e
+    violation("crash", "#{Interleaving.actor} raised #{e.class}: #{e.message[0, 120]}")
   end
+
+  private
 
   def install
     kv = @world.kv

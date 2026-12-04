@@ -85,10 +85,14 @@ module Hosting
     end
 
     # Run first by every holder of the lease, before it reads or decides
-    # anything: from now on no statement of an earlier holder runs.
+    # anything: from now on no statement of an earlier holder runs. A
+    # holder whose token a newer one already passed is Fenced.
     def raise_fence!(app_id, token)
       run(FENCE_TABLE)
       run(self.class.fenced(self.class.login(app_id), token, "NULL"))
+    rescue StandardError => e
+      raise Fenced, e.message if e.message.include?(FENCED)
+      raise
     end
 
     # The whole script under the lease: the login with this password, its
