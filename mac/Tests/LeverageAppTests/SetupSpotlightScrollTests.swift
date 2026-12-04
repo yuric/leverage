@@ -48,16 +48,18 @@ struct SetupSpotlightScrollTests {
         defer { shell.close() }
 
         // The task reaches Done, and the two reads learn it in the given order.
-        shell.finishTask()
         switch order {
         case .setupFirst:
-            await shell.context.setup.load()
+            shell.finishTaskForSetupOnly()
+            await shell.loadSetup()
             await shell.letTheShellRun()
             // The board still shows the task being built: nothing says it is done.
             #expect(shell.shown().map { !shell.showsDone($0.label) } == true, "\(layout): the board still shows it unfinished")
             #expect(shell.drawnNote() == nil, "\(layout): no note beside a task the board shows unfinished")
+            shell.finishTask()
             await shell.context.board.load()
         case .boardFirst:
+            shell.finishTask()
             await shell.context.board.load()
             await shell.letTheShellRun()
             await shell.context.setup.load()
@@ -166,8 +168,10 @@ struct SetupSpotlightScrollTests {
         let shell = try await MountedShell(layout: layout, width: 1340)
         defer { shell.close() }
 
-        shell.finishTask()
-        await shell.context.setup.load()
+        // Only setup learns the task is done; the board's reads fail from
+        // here on, its timed one included, while it still shows Working.
+        shell.finishTaskForSetupOnly()
+        await shell.loadSetup()
         shell.boardFails.value = true
         await shell.context.board.load()
         #expect(SetupGuide.visibleNote(shell.context.setup, navigator: shell.context.navigator)?.target == .doneTask)
@@ -222,6 +226,9 @@ private final class MountedShell {
     let layout: ViewLayout
     let context: ScreenContext
     let board: Locked<[BoardTask]>
+    /// What every read but setup's own answers while it is set: the board
+    /// before the task finished. See `finishTaskForSetupOnly`.
+    private let boardBeforeSetupLearns: Locked<[BoardTask]?>
     /// While true, the board's read fails.
     let boardFails: Locked<Bool>
     let lanes: NSScrollView
@@ -247,6 +254,8 @@ private final class MountedShell {
         self.size = size
         let taskID = SetupPoints.taskID
         let fails = Locked(false)
+        let beforeSetupLearns = Locked<[BoardTask]?>(nil)
+        boardBeforeSetupLearns = beforeSetupLearns
         self.taskID = taskID
         self.layout = layout
         boardFails = fails
@@ -266,6 +275,9 @@ private final class MountedShell {
             $0.seats = { SetupFixtures.twoAgents }
             $0.board = {
                 if fails.value { throw URLError(.cannotConnectToHost) }
+                if !SetupRead.inProgress, let before = beforeSetupLearns.value {
+                    return SetupFixtures.board(before, asOfSeq: 5)
+                }
                 return SetupFixtures.board(board.value, asOfSeq: 5)
             }
             $0.listProjects = { ProjectsList(projects: projects) }
@@ -341,7 +353,28 @@ private final class MountedShell {
         context.feed.stop()
     }
 
+    /// The task reaches Done, but only setup's own read (`loadSetup`) learns
+    /// it until `finishTask`. The mounted board reads by itself too, on its
+    /// timer and on events; in a parallel run a case can outlast that timer,
+    /// and a read of its own would show the task Done before the step that
+    /// checks the board does not know it yet.
+    func finishTaskForSetupOnly() {
+        boardBeforeSetupLearns.value = board.value
+        finishTasksOnBoard()
+    }
+
+    /// Setup reads where it stands, as its own read.
+    func loadSetup() async {
+        await SetupRead.$inProgress.withValue(true) { await context.setup.load() }
+    }
+
+    /// The task reaches Done, and every read learns it.
     func finishTask() {
+        boardBeforeSetupLearns.value = nil
+        finishTasksOnBoard()
+    }
+
+    private func finishTasksOnBoard() {
         board.update { tasks in
             tasks = tasks.map {
                 $0.task.id == taskID ? Self.summary(Self.title, .done, id: taskID, projectID: projectID) : $0
@@ -490,4 +523,10 @@ private enum ScrollProbe {
 private final class ScrollProbeWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var canBecomeKey: Bool { true }
+}
+
+/// Marks the reads setup makes from `MountedShell.loadSetup`.
+private enum SetupRead {
+    /// Whether the read in progress is setup's own.
+    @TaskLocal static var inProgress = false
 }

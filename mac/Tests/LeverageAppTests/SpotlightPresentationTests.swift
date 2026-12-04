@@ -125,8 +125,11 @@ struct SpotlightPresentationTests {
         return window.attachedSheet != nil
     }
 
+    /// One case at a time: run beside each other, the cases' presenters
+    /// close the popover case's popover before it can be seen (in parallel
+    /// it never showed; one at a time it always does).
     @Test("OB-34 the spotlight steps aside while a presenter of each kind is shown and returns once it closes",
-          arguments: Kind.allCases)
+          .serialized, arguments: Kind.allCases)
     func eachPresenterHidesTheSpotlight(kind: Kind) async throws {
         let context = await checklistContext()
         try #require(context.setup.presentation == .checklist)
