@@ -1,0 +1,7 @@
+<% if Subscription.for(user)&.ongoing? %>
+  <%= link_to "Revoke now", new_admin_user_subscription_revocation_path(user), class: "button" %>
+<% end %>
+<% SubscriptionRevocation.environment.where(user: user).order(created_at: :desc).each do |op| %>
+  <p><%= link_to "Revocation · #{op.status.humanize}", admin_subscription_revocation_path(op) %></p>
+<% end %>
+<%= link_to "Unresolved settlements", admin_subscription_revocations_path %>

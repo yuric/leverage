@@ -1,0 +1,30 @@
+<% content_for :title, "Subscription revocation · Leverage Admin" %>
+<section class="admin-panel confirmation-panel">
+  <h1>Subscription revocation</h1>
+  <p><%= @operation.user&.display_name || "Account deleted" %> · <code><%= @operation.subscription_id %></code></p>
+  <p><%= @operation.revoked_at ? "Access ended #{@operation.revoked_at.utc.to_fs(:db)} UTC." : "Support revocation has not been confirmed." %></p>
+  <h2>Refund · <%= @operation.status.humanize %></h2>
+  <%= render "amount", quote: @replacement || @operation.displayed_quote, finalized: @operation.status == "succeeded" %>
+  <% if @operation.problem %><p role="status"><%= @operation.problem %></p><% end %>
+  <% if @review_problem %><p><%= @review_problem %></p><% end %>
+  <% if @operation.status == "needs_review" && !@replacement && (@operation.quote["review_problem"] || @operation.cleared_at) %>
+    <p>Check this subscription’s invoice items, payments and credits in Stripe.
+      Once the pending items clear, the customer can subscribe again.
+      Choose “Check Stripe again” to verify any corrections against the original payment sources.</p>
+  <% end %>
+  <% if @operation.credit_note_id %><p>Credit note <code><%= @operation.credit_note_id %></code></p><% end %>
+  <% if @operation.refund_id %><p>Refund <code><%= @operation.refund_id %></code></p><% end %>
+  <% if @replacement&.fetch("retry_from", nil) %>
+    <p>The previous cash refund failed. Confirm a replacement of <%= Plan.stripe_amount_text(@replacement.fetch("cash_cents"), @replacement.fetch("currency")) %> to the original payment method. The existing credit note and any balance credit are already recorded.</p>
+  <% end %>
+  <% if @operation.status == "needs_review" && !@operation.revoked_at && @operation.user %>
+    <%= link_to "Review subscription again", new_admin_user_subscription_revocation_path(@operation.user), class: "button" %>
+  <% end %>
+  <% unless @operation.status == "succeeded" %>
+    <%= form_with url: retry_settlement_admin_subscription_revocation_path(@operation), method: :post do |form| %>
+      <% if @confirmation %><%= form.hidden_field :confirmation, value: @confirmation %><% end %>
+      <%= form.button(@replacement ? "Confirm revised settlement" : "Check Stripe again", class: "button") %>
+    <% end %>
+  <% end %>
+  <%= link_to "Unresolved settlements", admin_subscription_revocations_path %>
+</section>

@@ -111,7 +111,7 @@ class User < ApplicationRecord
       outcome = yield
     end
     outcome == :checkout_open ? :billing_unavailable : outcome
-  rescue Stripe::StripeError, Billing::NotConfigured, Billing::Sync::Stale => error
+  rescue Stripe::StripeError, Billing::NotConfigured, Billing::Sync::Stale, Billing::Checkout::Busy => error
     Rails.logger.warn("Account deletion could not expire its Checkout (#{error.class.name})")
     :billing_unavailable
   end

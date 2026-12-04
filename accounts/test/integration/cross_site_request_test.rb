@@ -20,7 +20,8 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
   # The admin page: the browser's session cookie of an admin, the same token
   # and Origin check, and any bearer or JSON request refused.
   ADMIN = [
-    "PATCH /admin/users/:id/change_plan", "PATCH /admin/users/:id/lock", "PATCH /admin/users/:id/unlock",
+    "POST /admin/subscription_revocations/:id/retry_settlement", "POST /admin/users/:user_id/subscription_revocation",
+    "POST /admin/users/:id/change_plan", "PATCH /admin/users/:id/change_plan", "PATCH /admin/users/:id/lock", "PATCH /admin/users/:id/unlock",
     "PUT /admin/users/:id/image", "DELETE /admin/users/:id/image", "PATCH /admin/users/:id", "PUT /admin/users/:id",
     "DELETE /admin/users/:id", "POST /admin/apps/:id/make_private", "POST /admin/apps/:id/allow_share",
     "POST /admin/apps/:id/take_down", "PATCH /admin/settings", "PUT /admin/settings", "POST /admin/plans/:key/move",
@@ -32,7 +33,7 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
     "POST /workspace_grants", "POST /workspace_grants/redeem", "POST /subscription/checkout",
     "DELETE /subscription/checkout", "DELETE /subscription/checkout/:attempt", "POST /subscription/portal",
     "POST /subscription/plan", "POST /subscription/cancel",
-    "POST /hosting_tokens"
+    "POST /subscription/review", "POST /subscription/confirm", "POST /hosting_tokens"
   ].freeze
   # Stripe's events: the Stripe-Signature over the raw body.
   WEBHOOK = ["POST /stripe/webhook"].freeze
@@ -58,7 +59,7 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
 
   def controller_of(entry)
     verb, path = entry.split(" ", 2)
-    path = path.sub(":id", @member.id.to_s).sub(":key", "standard").sub("(/*path)", "/anything")
+    path = path.gsub(/:user_id|:id/, @member.id.to_s).sub(":key", "standard").sub("(/*path)", "/anything")
     method = verb == "ANY" ? "POST" : verb
     controller = Rails.application.routes.recognize_path(path, method: method)[:controller]
     "#{controller.camelize}Controller".constantize
@@ -67,7 +68,7 @@ class CrossSiteRequestTest < ActionDispatch::IntegrationTest
   def request_path(entry)
     verb, path = entry.split(" ", 2)
     [verb == "ANY" ? :post : verb.downcase.to_sym,
-     path.sub(":id", @member.id.to_s).sub(":key", "standard").sub("(/*path)", "/anything")]
+     path.gsub(/:user_id|:id/, @member.id.to_s).sub(":key", "standard").sub("(/*path)", "/anything")]
   end
 
   def assert_still_signed_in

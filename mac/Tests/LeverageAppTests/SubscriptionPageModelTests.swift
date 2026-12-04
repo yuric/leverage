@@ -904,7 +904,7 @@ struct SubscriptionPageModelTests {
 
     /// Each of the page's own calls, refused by the service as signed out.
     enum SignedOutCall: String, CaseIterable, Sendable {
-        case checkout, portal, changePlan, cancelSubscription, receipts, cancelCheckout
+        case checkout, portal, changePlan, cancelSubscription, receipts, cancelCheckout, review, confirm, managementRead
     }
 
     @Test("an action the service refuses as signed out hides the kept plan and reaches the app once",
@@ -932,6 +932,22 @@ struct SubscriptionPageModelTests {
             rig.page.askToCancel()
             await rig.page.confirmCancel()
             #expect(rig.page.failure == .signedOut)
+        case .review:
+            rig.service.reviewAnswer.value = { _, _ in throw SubscriptionServiceError.signedOut }
+            await rig.page.review(.resume)
+            #expect(rig.page.failure == .signedOut)
+        case .confirm:
+            let terms = try Self.resumeReview()
+            rig.service.reviewAnswer.value = { _, _ in terms }
+            await rig.page.review(.resume)
+            rig.service.confirmAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+            await rig.page.confirmReview()
+            #expect(rig.page.failure == .signedOut)
+        case .managementRead:
+            rig.service.answer.value = .failure(SubscriptionServiceError.signedOut)
+            await rig.page.reviewCancellation()
+            #expect(rig.page.failure == .signedOut)
+            #expect(rig.page.sheet == nil)
         case .receipts:
             rig.service.receiptsAnswer.value = .failure(SubscriptionServiceError.signedOut)
             await rig.page.loadReceipts()
@@ -1085,6 +1101,106 @@ struct SubscriptionPageModelTests {
         await rig.page.viewReceipts()
         #expect(rig.service.portals.value == [.paymentMethodUpdate, nil])
         #expect(rig.opened.value == [Self.portalPage, Self.portalPage])
+    }
+
+    @Test("an online ending plan shows its actual price and both actions; ended plans retain billing history")
+    func onlineManagement() throws {
+        func rig(_ json: String) throws -> Rig {
+            Rig(stored: try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(json.utf8)))
+        }
+        let ending = try rig(#"{"status":"cancelled","plan":"plus","ends_on":"2027-02-15T00:00:00Z","management":{"condition":"ending","date":"2027-02-15T00:00:00Z","amount_cents":1400,"currency":"usd","interval":"month","interval_count":1}}"#)
+        #expect(try details(ending).canChangePlan)
+        #expect(try details(ending).planLine == "Plus, $14.00 per month")
+        #expect(ending.page.subscription.snapshot.management?.condition == "ending")
+        let ended = try rig(#"{"status":"none","management":{"condition":"ended"}}"#)
+        #expect(ended.page.receiptsKey != nil && ended.page.content == .choose)
+        let paused = try rig(#"{"status":"none","management":{"condition":"paused","date":"2027-02-15T00:00:00Z"}}"#)
+        #expect(paused.page.restrictedStatus?.contains("Payments paused") == true)
+    }
+
+    @Test("the current price uses Stripe's units even when the plan list uses whole shillings")
+    func onlineManagementAmountUnits() throws {
+        let data = Data(#"{"status":"cancelled","plan":"plus","ends_on":"2027-02-15T00:00:00Z","management":{"condition":"ending","amount_cents":500000,"currency":"ugx","interval":"month","interval_count":1}}"#.utf8)
+        let state = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: data)
+        let plans = [SubscriptionPlanDetails(key: "plus", name: "Plus", amountCents: 6000, currency: "ugx")]
+        let content = SubscriptionPageContent.make(state, plans: plans, clock: Fixture.clock)
+        guard case .subscription(let details) = content else {
+            Issue.record("Expected subscription details")
+            return
+        }
+        #expect(details.planLine == "Plus, UGX\u{A0}5,000 per month")
+    }
+
+    private static func resumeReview() throws -> SubscriptionChangeReview {
+        try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
+            #"{"token":"once","action":"resume","plan":"plus","amount_cents":1400,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-15T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":0,"restarts_renewal":true}"#.utf8))
+    }
+
+    @Test("a management read completed after sign-out cannot open a legacy cancellation sheet")
+    func staleManagementRead() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        rig.service.readGate.value = gate
+        let task = Task { await rig.page.reviewCancellation() }
+        try #require(await ShellFixtures.eventually { rig.service.reads.value == 1 })
+        rig.sessionIsCurrent.value = false
+        release.finish()
+        await task.value
+        #expect(rig.page.sheet == nil)
+        #expect(rig.store.saves.value.isEmpty)
+    }
+
+    @Test("review terms from an ended session are neither shown nor confirmed")
+    func staleReview() async throws {
+        let rig = Rig()
+        let terms = try Self.resumeReview()
+        let current = rig.sessionIsCurrent
+        rig.service.reviewAnswer.value = { _, _ in
+            current.value = false
+            return terms
+        }
+        await rig.page.review(.resume)
+        #expect(rig.page.sheet == nil)
+        await rig.page.confirmReview()
+        #expect(rig.service.confirmations.value.isEmpty)
+    }
+
+    @Test("confirming terms after sign-out sends nothing")
+    func staleConfirmation() async throws {
+        let rig = Rig()
+        let terms = try Self.resumeReview()
+        rig.service.reviewAnswer.value = { _, _ in terms }
+        await rig.page.review(.resume)
+        try #require(rig.page.sheet == .review(terms))
+        rig.sessionIsCurrent.value = false
+        await rig.page.confirmReview()
+        #expect(rig.service.confirmations.value.isEmpty)
+    }
+
+    @Test("an ending plan reviews the actual price and requires confirmation to restart renewal")
+    func reviewResume() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.cancelled(plan: .plus, endsOn: Self.renews)))
+        let review = try Self.resumeReview()
+        rig.service.reviewAnswer.value = { _, _ in review }
+        rig.service.confirmAnswer.value = { _ in SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)) }
+        await rig.page.review(.resume)
+        #expect(rig.page.sheet == .review(review))
+        #expect(rig.service.confirmations.value.isEmpty)
+        rig.page.dismiss()
+        #expect(rig.subscription.state == .cancelled(plan: .plus, endsOn: Self.renews))
+        await rig.page.review(.resume)
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        rig.service.gate.value = gate
+        let confirmation = Task { await rig.page.confirmReview() }
+        try #require(await ShellFixtures.eventually { rig.service.confirmations.value.count == 1 })
+        rig.page.dismiss()
+        #expect(rig.page.sheet == .review(review), "the reviewed terms stay visible while renewal is being confirmed")
+        release.finish()
+        await confirmation.value
+        #expect(rig.service.confirmations.value == ["once"])
+        #expect(rig.subscription.state == .active(plan: .plus, renewsOn: Self.renews))
     }
 
     @Test("Change plan shows the plans with this one marked; another changes the plan in the app and closes (FR-014)")

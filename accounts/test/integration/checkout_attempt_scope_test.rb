@@ -93,7 +93,9 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
 
   test "past its expiry by the service's clock, an attempt still open in the row is read from Stripe by its id, writing nothing" do
     late = attempt(expires_at: 1.minute.ago.change(usec: 0), session: "cs_test_late")
-    retrieve = stub_stripe(:get, "/checkout/sessions/cs_test_late", checkout_object("cs_test_late", status: "expired"))
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    session = checkout_object("cs_test_late", status: "expired").merge(metadata: { leverage_checkout_request: late.public_id })
+    retrieve = stub_stripe(:get, "/checkout/sessions/cs_test_late", session)
     before = rows
 
     assert_equal "expired", read(late.public_id).fetch("status")
@@ -199,7 +201,9 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
   test "a row with no expiry is read by its id: a closed one from the row, an open one from Stripe" do
     closed = attempt(status: "expired", expires_at: nil)
     open = attempt(status: "open", expires_at: nil, session: "cs_test_noexpiry")
-    retrieve = stub_stripe(:get, "/checkout/sessions/cs_test_noexpiry", checkout_object("cs_test_noexpiry", status: "open"))
+    StripeCustomer.create!(user: @user, livemode: false, customer_id: "cus_test_1")
+    session = checkout_object("cs_test_noexpiry").merge(metadata: { leverage_checkout_request: open.public_id })
+    retrieve = stub_stripe(:get, "/checkout/sessions/cs_test_noexpiry", session)
 
     assert_equal({ "id" => closed.public_id, "plan" => "plus", "expires_at" => nil, "status" => "expired" }, read(closed.public_id))
     assert_equal "open", read(open.public_id).fetch("status")
@@ -248,6 +252,37 @@ class CheckoutAttemptScopeTest < ActionDispatch::IntegrationTest
     assert_nil cancel(forged)
     assert_equal "open", row.reload.status
     assert_equal "open", stripe_sessions.created.fetch("cs_test_1").fetch(:status)
+  end
+
+  test "a detached paid session neither confirms a poll nor records a signup through scoped Cancel" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions
+    opened = choose("plus")
+    row = CheckoutAttempt.sole
+    row.update!(expires_at: 1.minute.ago)
+    stripe_sessions.complete("cs_test_1", subscription: "sub_test_1")
+    stripe_sessions.created.fetch("cs_test_1").fetch(:metadata)["leverage_checkout_request"] = SecureRandom.uuid
+
+    assert_nil read(opened.fetch("id"))
+    assert_nil cancel(opened.fetch("id"))
+    assert_equal "open", row.reload.status
+    assert_nil Subscription.for(@user)
+    assert_empty BillingActivity.where(user: @user)
+    assert_not_requested :get, "#{StripeStub::API}/subscriptions/sub_test_1"
+  end
+
+  test "scoped Cancel confirms payment before the subscription ID arrives and preserves the purchase barrier" do
+    stub_stripe(:post, "/customers", customer_object)
+    stripe_sessions
+    opened = choose("plus")
+    stripe_sessions.complete("cs_test_1", subscription: nil)
+
+    assert_equal "complete", cancel(opened.fetch("id")).fetch("status")
+    assert_equal "open", CheckoutAttempt.sole.status
+    assert_equal :subscribed, Billing::Checkout.open(@user, "pro")
+    assert_nil Subscription.for(@user)
+    assert_not_requested :post, %r{/checkout/sessions/cs_test_1/expire}
+    assert_equal ["cs_test_1"], stripe_sessions.created.keys
   end
 
   test "an open row the previous release wrote without an id gets the id its Stripe session carries when Checkout reopens it" do

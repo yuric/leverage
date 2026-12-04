@@ -1,0 +1,9 @@
+<% content_for :title, "Unresolved settlements · Leverage Admin" %>
+<section class="admin-panel">
+  <h1>Unresolved settlements</h1>
+  <% if @operations.empty? %><p>No unresolved settlements.</p><% end %>
+  <ul><% @operations.each do |op| %>
+    <li><%= link_to "#{op.subscription_id} · #{op.status.humanize}", admin_subscription_revocation_path(op) %> ·
+      <%= op.user&.display_name || "Account deleted" %></li>
+  <% end %></ul>
+</section>

@@ -27,9 +27,15 @@ enum SubscriptionCopy: OwnerFacingCopy {
     case receipts, readingReceipts, noReceipts, receiptsNote, viewReceipts, paid, view
     case cancelSubscription, keepSubscription, cancelTitle
     case changePlanTitle, changePlanNote, yourPlan
+    case reviewSupport, resumeSubscription, back, confirmRenewal, confirmPlan, checkoutSettling
+    case equivalentArchivedPrice
+    case grantExplanation, returnToPaid, returnEnding, returnRenewing
+    case refundStatus, amountUnverified, refundDestination, invoiceAdjustment
+    case reviewPrice, renewsAgain, estimatedAdjustment
     case bannerHeading
     // Failures
-    case notSetUp, stripeFailed, unreachable, signedOut, alreadySubscribed, nothingToManage, invalidResponse
+    case portalUnavailableDuringGrant
+    case notSetUp, stripeFailed, unreachable, signedOut, alreadySubscribed, nothingToManage, invalidResponse, reviewUnavailable
     case browserFailed, tryAgain, opening
     // Plan features (FR-189 to FR-197)
     case featureAgents, featureAPITokens, featureHostedApps, featureChat, featureAnalytics, featureImaginarium
@@ -95,13 +101,33 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .changePlanTitle: "Change plan"
         case .changePlanNote: "The difference in price is added to or taken off your next payment."
         case .yourPlan: "Your plan"
+        case .checkoutSettling: "Your previous subscription’s invoice items are being settled. Try Checkout again shortly."
+        case .grantExplanation: "Your complimentary upgrade runs through {date}. To choose another plan before then, first return to your paid plan, {plan}."
+        case .equivalentArchivedPrice: "Stripe archived the original price. This uses a replacement with the same product, price, billing interval and tax treatment."
+        case .returnToPaid: "Return to {plan}"
+        case .returnEnding: "Your complimentary upgrade ends now with no charge or credit. The subscription still ends on {date}."
+        case .returnRenewing: "Your complimentary upgrade ends now with no charge or credit. Your next billing date stays {date}."
+        case .reviewSupport: "Contact support to review this subscription."
+        case .resumeSubscription: "Resume subscription"
+        case .back: "Back"
+        case .confirmRenewal: "Confirm and restart renewal"
+        case .confirmPlan: "Confirm plan change"
+        case .refundStatus: "Refund · {status}"
+        case .amountUnverified: "Amount needs verification."
+        case .refundDestination: "{amount} · {destination}"
+        case .invoiceAdjustment: "Invoice adjustment: {amount}"
+        case .reviewPrice: "{plan}, {price}. Effective {date}."
+        case .renewsAgain: "Automatic renewal restarts. Your next billing date is {date}."
+        case .estimatedAdjustment: "Estimated adjustment on your next invoice: {amount}."
         case .bannerHeading: "Your subscription payment didn't go through."
         case .notSetUp: "Subscriptions aren't available yet. Everything in Leverage keeps working without one."
         case .stripeFailed: "Stripe could not be reached. Try again."
         case .unreachable: "The subscription service could not be reached. Check your connection and try again."
         case .signedOut: "Sign in to Leverage again to manage your subscription."
         case .alreadySubscribed: "You already have a subscription. Change the plan instead."
+        case .portalUnavailableDuringGrant: "The billing portal is unavailable during your complimentary upgrade. Contact support for help."
         case .nothingToManage: "There is no subscription to manage yet."
+        case .reviewUnavailable: "This subscription has changed or the review expired. Review its current status before trying again."
         case .invalidResponse: "The subscription service gave an answer Leverage doesn't understand. Try again later."
         case .browserFailed: "Your browser could not be opened. Try again."
         case .tryAgain: "Try again"
@@ -208,14 +234,19 @@ enum SubscriptionCopy: OwnerFacingCopy {
         return parts.joined(separator: " ")
     }
 
-    /// An amount Stripe reports (a receipt, a payment preview, a declined
-    /// payment) in the minor unit of a lowercase ISO currency: 1500 is
+    /// An amount Stripe reports in the minor unit of a lowercase ISO currency: 1500 is
     /// "¥1,500" in yen and "$15.00" in dollars. Stripe's own units scale it
     /// (`StripeAmountUnits`), never a plan list's, which may be kept from an
     /// older service; nor the locale's display digits (Foundation shows
     /// krona without decimals, yet Stripe bills 5 ISK as 500).
     static func money(cents: Int, currency: String, clock: SubscriptionClock) -> String {
         money(cents: cents, currency: currency, unitsPerMajor: StripeAmountUnits.minorUnitsPerMajor(currency), clock: clock)
+    }
+
+    /// The recurring price Stripe reports for a current or reviewed subscription.
+    static func recurring(_ amount: Int, _ currency: String, _ interval: String, _ count: Int, clock: SubscriptionClock) -> String {
+        let period = count == 1 ? "per \(interval)" : "every \(count) \(interval)s"
+        return "\(money(cents: amount, currency: currency, clock: clock)) \(period)"
     }
 
     /// A plan's price from the list, in the units the list declares for it.
@@ -394,7 +425,10 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .stripeFailed: .stripeFailed
         case .signedOut: .signedOut
         case .alreadySubscribed: .alreadySubscribed
+        case .checkoutSettling: .checkoutSettling
+        case .portalUnavailableDuringGrant: .portalUnavailableDuringGrant
         case .nothingToManage: .nothingToManage
+        case .reviewUnavailable: .reviewUnavailable
         case .unreachable: .unreachable
         // A Keychain that cannot be read is no sign-out: it reads as an
         // answer not understood, and can be tried again.

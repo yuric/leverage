@@ -3,6 +3,7 @@ require_relative "../config/environment"
 
 stopping = false
 %w[TERM INT].each { |signal| Signal.trap(signal) { stopping = true } }
+settlement_worker = Billing::SettlementWorker.start { stopping } if Billing.secret_key
 next_cleanup = Time.current
 next_report = Time.current
 until stopping
@@ -17,6 +18,7 @@ until stopping
     RequestLimit.where("expires_at <= ?", Time.current).delete_all
     UserSession.where("expires_at <= ?", Time.current).delete_all
     StripeEvent.where("created_at <= ?", StripeEvent::RETENTION.ago).delete_all
+    SubscriptionRevocation.prune
     GateCode.prune
     HostingCallNonce.prune
     next_cleanup = 1.hour.from_now
@@ -28,3 +30,4 @@ until stopping
   end
   sleep 1 unless delivered
 end
+settlement_worker&.join

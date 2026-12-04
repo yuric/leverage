@@ -50,18 +50,18 @@ whose apps are running and to take one down.
 | AD-2 | An operator command in the account service makes an existing account an admin from an email address given when the command runs. The address is never stored in the repository, a migration or a seed. |
 | AD-3 | `/admin` and every page and action under it answer only to a signed-in, verified, unlocked admin using the browser session. Anyone else gets 403, or the sign-in page when not signed in. A request with the Mac's session (JSON or bearer) gets 406, as the account deletion page does. |
 | AD-4 | The users page shows the number of accounts and of locked accounts, a case-insensitive prefix search by email, first name or last name, 40 accounts per page, newest first, and one row per account: image, name, email, role, plan, number of live apps, last sign-in and number of sign-ins. Each row has Edit, Lock (or Unlock) and Delete in v1. Apps arrives with hosted apps. |
-| AD-5 | Role can be changed from the row, and plan through its own confirmation (AD-11). The plan list is the offered plans of the Plans page (AD-18) and No plan. |
+| AD-5 | Role can be changed from the row, and plan through its own confirmation (AD-11). The plan list is the offered plans of the Plans page (AD-18) and End at period end. |
 | AD-6 | Apps opens, under the row, the account's apps: name, address, Private or Shared, awake or asleep, views in the last 7 days, last visit, date deployed, Details and Open. |
 | AD-7 | An app's page shows its owner (linking to the profile), its Imaginarium entry and version when it has one, views in the last 7 days and all time, visitors in the last 7 days, wake-ups and server errors in the last 7 days, views per day for 14 days, its address, when it was shared, when and from which task it was deployed, its image digest, size and stack, its database's name and size, and its last visit. It offers Open, Make private, Allow share while an admin's Make private keeps the owner from sharing, and Take down. An admin can open any app, private ones included, and every such open is recorded (AD-17). |
 | AD-8 | Edit opens the account's profile: image, first name, last name, email, Set new password, role, plan, sign-in count and last sign-in, and the account's apps. Save applies every change except the plan at once; each field can also be changed on its own. The plan changes only through its own confirmation (AD-11). |
 | AD-9 | Every account has a default image, drawn from its initials, until one is uploaded. Images are PNG or JPEG up to 5 MB, stored with Active Storage in an S3 bucket of the account service's AWS account, and shown only through an admin route. Use default removes an uploaded image and its stored file. |
 | AD-10 | Setting a new password or a new email ends every session of that account, through the same routine password recovery uses, and a sign-in in flight with the old email cannot outlive it. A verified account stays verified after an email change, and a notice goes to the former address. If the Stripe Customer email update fails, it stays flagged as pending. The update is retried through Retry on the profile, on the next admin save, or by running `accounts:sync_stripe_emails`. |
-| AD-11 | Changing the plan is its own action: after a confirmation that names the plan and its price, it is recorded and then changes the account's ongoing Stripe subscription to that plan's price with Stripe's default proration, as the Subscription page does (FR-014). For an account with no ongoing subscription the plan cannot be changed and shows No subscription. No plan cancels at the end of the paid period (FR-015). |
-| AD-12 | Lock asks for confirmation, then sets `disabled_at` on the account, which ends its sessions and refuses its sign-ins, workspace grants and recovery mail, as `disabled_at` does today. Once hosted apps exist, Lock also turns Share off on the account's apps, so a locked account's apps cannot be opened but are not deleted; Unlock leaves them private. Lock leaves billing as it is, and its confirmation says renewal continues and points to No plan. A Mac signed in to the locked account locks its workspace within 15 minutes while online, and on reconnecting, through its existing hosted session check. Locked rows are shown greyed with a Locked tag. |
+| AD-11 | From a user’s profile, Plans shows the subscription, invoices, payment method and dated changes. An admin can change a renewing plan, grant an upgrade through an existing end date, end renewal at period end, or revoke immediately with a prorated settlement (FR-097). Every mutation requires a confirmation for that account. The [subscription changes](subscription-changes.md) requirements specify the money and access rules. |
+| AD-12 | Lock asks for confirmation, then sets `disabled_at` on the account, which ends its sessions and refuses its sign-ins, workspace grants and recovery mail, as `disabled_at` does today. Once hosted apps exist, Lock also turns Share off on the account's apps, so a locked account's apps cannot be opened but are not deleted; Unlock leaves them private. Lock leaves billing as it is, and its confirmation says renewal continues and points to End at period end. A Mac signed in to the locked account locks its workspace within 15 minutes while online, and on reconnecting, through its existing hosted session check. Locked rows are shown greyed with a Locked tag. |
 | AD-13 | Delete shows the account's email with a Copy button and deletes only when the admin types that email exactly. It deletes the account through the same routine as [FR-086](../PRD.md#hosted-workspace-access), so it is refused, with the same message, while Stripe would still bill the account. Once hosted apps exist it also takes down the account's apps. |
 | AD-14 | The admin page refuses actions that would lock or delete the acting admin's own account or remove their admin role. The admin safeguard on owner self-deletion ([FR-086](../PRD.md#hosted-workspace-access)) refuses only the last verified, unlocked admin and returns `last_admin`. |
 | AD-15 | Each account's sign-ins are counted, and its last sign-in time is kept, from the release that adds this page on. |
-| AD-16 | The Settings page holds the plan features grid ([FR-190](../PRD.md#plan-features-functional-requirements)), whose Hosted apps row sets the live apps limit of each plan and of No subscription. An admin changes it without a code deploy. |
+| AD-16 | The Hosted apps setting on each plan features card in Settings sets the live apps limit for that plan or for No subscription ([FR-190](../PRD.md#plan-features-functional-requirements)). An admin changes it without a code deploy. |
 | AD-17 | Every change an admin makes, and every admin open of an app, is recorded with the acting admin's and the account's IDs, the field and the time. A password or email is never recorded. Records keep no foreign key, so they outlive the deletion of either account; a setting change has no account. |
 | AD-18 | A Plans page lists the subscription plans in the order the app shows them, each with its name, key, monthly price, Offered or Retired, and the number of ongoing subscriptions on it, with Edit and New plan. A plan has a key set once and never changed, a name, a Stripe Price, what it includes (up to eight lines), a support line, a position and Offered. Saving a new Price checks with Stripe that it is an active, licensed, monthly recurring Price and takes the plan's amount and currency from it, so the price shown is what Stripe charges; the Price the plan used before still maps to the plan for existing subscribers. A retired plan is offered to nobody new and keeps its subscribers. The last offered plan cannot be retired, and plans are never deleted. The Mac app reads the plans from the service ([FR-007](../PRD.md#choosing-a-plan-and-paying-functional-requirements)). Every save is recorded (AD-17). Administrators can move rows and preview the offered cards from the list, as specified in the [admin plan catalog](plan-catalog.md). |
 
@@ -115,9 +115,9 @@ Decided in the design review on 1 December 2026.
 | Profile | Stripe email update still pending after a save or Retry | "Stripe didn't answer, so the Stripe email is still pending." |
 | Plan | Ongoing subscription with an unrecognized Price | "Unknown plan", with the control disabled |
 | Plan | Changing | The button reads "Changing plan…" and is disabled |
-| Plan | Stripe failure | "Stripe didn’t answer, so the plan is unchanged. Try again." |
+| Plan | Stripe failure | "Stripe could not confirm the result. Check the subscription and review again." |
 | Image | Rejected | "Use a PNG or JPEG up to 5 MB." The old image stays |
-| Delete | Refused while billed | "Ada still has a running subscription. Choose No plan first, then delete the account." |
+| Delete | Refused while billed | "Ada still has a running subscription. Choose End at period end first, then delete the account." |
 
 ## What ships first
 
@@ -169,7 +169,8 @@ which own the app records and offer the account service an admin API
    the hosted session, restores the workspace, and locks when the account is
    disabled".)
 4. A plan change shows the price first, and Stripe's test mode shows the
-   subscription on the new price; No plan cancels it (AD-11).
+   subscription on the new price. Ending at period end and revoking now
+   have separate confirmations (AD-11).
 5. A locked account cannot sign in and Unlock restores it; Delete stays
    disabled until the email is typed exactly (AD-12, AD-13).
    (Proven: `accounts/test/integration/admin_accounts_test.rb` "lock requires
@@ -230,8 +231,7 @@ which own the app records and offer the account service an admin API
 ## Decisions from eng review
 
 The eng review on 1 December 2026 settled the earlier open questions: a
-plan cannot be started for an account with no subscription (AD-11); plan
-changes prorate as FR-014 does; Delete is refused while Stripe bills
+plan cannot be started for an account with no subscription (AD-11); changes to renewing plans prorate as FR-014 does; Delete is refused while Stripe bills
 (AD-13); Lock reaches the Mac through its existing 15-minute check (AD-12);
 an admin's email change stays verified (AD-10); images use Active Storage on
 S3 (AD-9); and `/admin` asks for the password at sign-in only.

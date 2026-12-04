@@ -98,8 +98,8 @@ The service stack's [alarms](../infra/accounts/README.md#alarms) email the
 operator's `AlarmEmail` when the site answers 5xx, has no healthy web task,
 runs fewer tasks than desired, the mail worker stops reporting or account
 mail keeps failing. Plain `http://` answers only with a 301 to `https://`.
-The same service runs the subscription service: its web task alone holds
-the Stripe API key and webhook signing secret, loaded from Secrets Manager
+The web and refund worker tasks receive the Stripe API key from Secrets
+Manager. Only the web task receives the webhook signing secret
 (see [Billing](../infra/accounts/README.md#billing)). Billing stays off until
 both secrets and the three Price ids are set.
 Profile images are held in the retained S3 bucket described in

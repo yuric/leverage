@@ -208,6 +208,52 @@ struct SubscriptionRenderTests {
         #expect(!text.contains("Cancel subscription"))
     }
 
+    @Test("a classic complimentary tier offers the funded price before an ordinary plan switch")
+    func classicGrant() async throws {
+        let state = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(
+            #"{"status":"cancelled","plan":"pro","ends_on":"2027-02-15T00:00:00Z","management":{"condition":"ending","grant_funded_plan":"plus","grant_ends_at":"2027-02-15T00:00:00Z"}}"#.utf8))
+        let rig = Rig(stored: state)
+        let page = try text(of: SubscriptionContent(model: rig.page, email: nil))
+        #expect(shows(page, ["complimentary upgrade", "Return to Plus", "Resume subscription"]))
+        #expect(!page.contains("Change plan"))
+        let quote = try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
+            #"{"token":"x","action":"return_to_paid","plan":"plus","amount_cents":1400,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-20T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":0,"restarts_renewal":false,"was_ending":true}"#.utf8))
+        rig.service.reviewAnswer.value = { _, _ in quote }
+        await rig.page.review(.returnToPaid)
+        let sheet = try text(of: SubscriptionSheet(model: rig.page, email: nil), width: 480, height: 320)
+        #expect(shows(sheet, ["Return to Plus", "$14.00 per month", "no charge or credit", "still ends on February 15, 2027"]))
+    }
+
+    @Test("an ending subscription and its native review display the current price, end date and explicit renewal consent")
+    func endingReview() async throws {
+        let state = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(
+            #"{"status":"cancelled","plan":"plus","ends_on":"2027-02-15T00:00:00Z","management":{"condition":"ending","amount_cents":1400,"currency":"usd","interval":"month","interval_count":1}}"#.utf8))
+        let rig = Rig(stored: state)
+        let page = try text(of: SubscriptionContent(model: rig.page, email: nil))
+        #expect(shows(page, ["Plus, $14.00 per month", "Resume subscription", "Change plan", "Receipts", "February 15, 2027"]))
+        let review = try JSONDecoder.subscription.decode(SubscriptionChangeReview.self, from: Data(
+            #"{"token":"once","action":"switch","plan":"pro","amount_cents":3000,"currency":"usd","interval":"month","interval_count":1,"effective_at":"2027-01-25T00:00:00Z","period_ends_at":"2027-02-15T00:00:00Z","adjustment_cents":500,"restarts_renewal":true}"#.utf8))
+        rig.service.reviewAnswer.value = { _, _ in review }
+        await rig.page.changePlan(to: .pro)
+        let sheet = try text(of: SubscriptionSheet(model: rig.page, email: nil), width: 480, height: 320)
+        #expect(shows(sheet, ["Pro, $30.00 per month", "January 25, 2027", "Automatic renewal restarts",
+                              "February 15, 2027", "$5.00", "Confirm and restart renewal"]))
+    }
+
+    @Test("the former subscriber sees the refund after revocation and an unverified amount has no dollar figure")
+    func endedRefund() async throws {
+        let state = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: Data(
+            #"{"status":"none","management":{"condition":"ended"}}"#.utf8))
+        let rig = Rig(stored: state)
+        let settlement = try JSONDecoder.subscription.decode(SubscriptionSettlement.self, from: Data(
+            #"{"id":"rev_1","revoked_on":"2027-01-15T10:30:00Z","amount_cents":0,"amount_verified":false,"cash_cents":0,"balance_cents":0,"currency":"usd","destination":"Under review","status":"needs_review"}"#.utf8))
+        rig.service.settlements.value = [settlement]
+        await rig.page.loadReceipts()
+        let page = try text(of: SubscriptionContent(model: rig.page, email: nil), height: 1000)
+        #expect(shows(page, ["Choose a subscription", "Receipts", "Needs Review", "Amount needs verification"]))
+        #expect(!page.contains("$0.00"))
+    }
+
     @Test("the sheets: subscribe, waiting, paid, change plan and cancel (FR-008, FR-010, FR-014, FR-015)")
     func sheets() async throws {
         let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: SubscriptionPageModelTests.renews)))
