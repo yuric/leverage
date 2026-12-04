@@ -359,7 +359,9 @@ timeout).
 
 Refusals, besides the session's: `404 not_found` for a grant of another
 account or none; `409 grant_expired` after the grant's `expires_at`; `409
-grant_superseded`; `409 digest_mismatch`; `403 budget_reached` while the
+grant_superseded`, also for a grant a Waive revoked before it had a
+deploy, whenever the Waive came: the deploy is bound to the grant only
+while the grant is not revoked; `409 digest_mismatch`; `403 budget_reached` while the
 budget's stop holds, even for a grant issued before it; `409
 image_not_found` when the app's repository has no image with the grant's
 digest; `409 app_removed`. A grant that already has its deploy returns it
@@ -860,9 +862,12 @@ making or drop left.
   whether the cluster is awake. It gives each drop only what is left
   until 40 seconds into its run, as a deadline on the whole request: a
   statement still unanswered then is cut off, and an answer that comes
-  after it is not taken. Taking the lease is held to the same time: the
-  statements that raise the database's fence are given only what is
-  left, and the time is asked again before the first renewal. The fence
+  after it is not taken. Taking the lease is held to the same time: no
+  lease is taken with too little left, the statements that raise the
+  database's fence, and the catalog read when making its table fails,
+  are given only what is left, and the time is asked again before the
+  first renewal. So are the catalog reads of the clean-up, none begun
+  with too little left. The fence
   table is shared: a holder whose making of it fails goes on when the
   table is there.
 - A holder writes, under the lease and before it sends `CREATE
@@ -1001,7 +1006,10 @@ Response `200 OK` (FR-092, AD-4):
 ```
 
 Apps `removed` are left out, except one an admin made private and has not
-yet allowed, which still holds the account. An account the hosting
+yet allowed, which still holds the account. The account's index gives the
+apps; each is read again from its record before it is listed, so an app
+just removed is shown as it now is, with no visitor figures, or left out.
+An account the hosting
 service has never seen answers `200` with `account_state` `active` and no
 apps. `awake` is true when the app's last visit was in the 15 minutes
 before the last hourly fold of its figures.
@@ -1114,7 +1122,11 @@ hourly sweep, and the run then fails, so its alarm fires, and the next
 hour writes it again. An app one of whose daily rows was not written
 keeps the summary it had, with its `as_of`, rather than one as of now
 without that day. A summary counts the daily rows its own run wrote,
-which an eventually consistent read may not return yet.
+which an eventually consistent read may not return yet. Each hourly
+fold reads the last 48 hours of router lines by UTC date, and writes no
+row for the oldest date unless the 48 hours begin at its midnight: that
+date is only partly in the window, and the folds of the day after it
+read it whole, so its count is never cut short.
 
 ### Find an app by host
 
@@ -1551,7 +1563,7 @@ ending in `/`.
 | 409 | `binding_mismatch` | The task's app is bound to another `action_id` |
 | 409 | `stack_changed` | The manifest's stack differs from the app's |
 | 409 | `grant_expired` | The grant's `expires_at` has passed |
-| 409 | `grant_superseded` | A newer grant for the app was issued |
+| 409 | `grant_superseded` | A newer grant for the app was issued, or a Waive revoked the grant before its deploy |
 | 409 | `digest_mismatch` | The digest differs from the grant's |
 | 409 | `image_not_found` | The app's repository has no image with the grant's digest |
 | 409 | `app_not_live` | Share on an app not `live` |

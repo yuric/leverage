@@ -60,11 +60,14 @@ module Hosting
     # the database (making).
     #
     # time_left: for a holder with a deadline (the minute guard), the
-    # seconds it may still spend, asked before the fence is raised and
-    # again before the first renewal. With less than a bounded statement
-    # needs (AppDatabase::SHORTEST_DROP) either time, nothing is yielded
-    # and nil returned; the fence's statements are given only what is left.
+    # seconds it may still spend, asked before the lease is taken, before
+    # the fence is raised and again before the first renewal. With less
+    # than a bounded statement needs (AppDatabase::SHORTEST_DROP) any of
+    # those times, nothing is yielded and nil returned (no lease is taken
+    # at the first); the fence's statements are given only what is left.
     def self.hold(deps, app_id, purpose, valid: -> {}, patience: PATIENCE, sends_until: nil, time_left: nil)
+      return nil unless AppDatabase.enough_time?(time_left&.call)
+
       lease = new(deps, app_id, purpose, valid, sends_until)
       lease.take(patience)
       begin

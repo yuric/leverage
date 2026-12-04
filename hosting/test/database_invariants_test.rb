@@ -1172,6 +1172,65 @@ class DatabaseInvariantsTest < Minitest::Test
     assert_equal 1, database.databases.keys.grep(/\Amaking_/).length
   end
 
+  # The guard's clean-up keeps to its deadline end to end: a DROP of the
+  # condemned database that ends with a second left begins no catalog
+  # read of the unpublished ones; and every catalog read it makes, the
+  # fence table's fallback included, is given only the time left.
+  def test_the_guard_bounds_its_catalog_reads_and_begins_none_past_its_cut_off
+    id = "aaaaaaaaaaab"
+    @w.kv.put(:records, app_key(id).merge("app_id" => id, "state" => "reserved", "format" => Hosting::Store::FORMAT))
+    database = @w.database
+    database.execute("CREATE DATABASE dropping_app_#{id}")
+    database.execute("CREATE DATABASE making_app_#{id}_998 ALLOW_CONNECTIONS false")
+    database.execute(Hosting::AppDatabase::FENCE_TABLE)
+    world = @w
+    started = @w.time
+    execute = database.method(:execute)
+    sent = []
+    database.define_singleton_method(:execute) do |sql, **options|
+      # Made by another holder at once: the fence table's fallback reads the catalog.
+      raise "made-up catalog collision" if sql == Hosting::AppDatabase::FENCE_TABLE
+      sent << [sql, options[:timeout]]
+      # The condemned database's drop ends one second before the cut-off.
+      world.time = started + Hosting::Jobs::REAP_END - 1 if sql.start_with?("DROP DATABASE IF EXISTS dropping_")
+      execute.call(sql, **options)
+    end
+    Hosting::Jobs.new(@w.deps).database_guard
+    database.define_singleton_method(:execute, execute)
+    under_lease = sent.drop_while { |sql, _| !sql.include?("pg_tables") }
+    refute_empty under_lease, "the fence table's fallback read the catalog"
+    untimed = under_lease.reject { |_, timeout| timeout }.map(&:first)
+    assert_empty untimed, "every statement under the lease has a timeout"
+    refute(sent.any? { |sql, _| sql.include?("starts_with(datname") }, "no read of the unpublished past the cut-off")
+    assert_equal ["making_app_#{id}_998"], database.databases.keys.grep(/\Amaking_/)
+  end
+
+  # A slow look at whether the app may be worked on crosses the cut-off
+  # before the lease is taken: no lease is taken.
+  def test_the_guard_takes_no_lease_past_its_cut_off
+    id = "aaaaaaaaaaab"
+    @w.kv.put(:records, app_key(id).merge("app_id" => id, "state" => "reserved", "format" => Hosting::Store::FORMAT))
+    @w.database.execute("CREATE DATABASE making_app_#{id}_998 ALLOW_CONNECTIONS false")
+    store = @w.store
+    world = @w
+    started = @w.time
+    app = store.method(:app)
+    take = store.method(:take_database_lease)
+    taken = 0
+    store.define_singleton_method(:app) do |app_id|
+      world.time = started + Hosting::Jobs::REAP_END - 1 if app_id == id
+      app.call(app_id)
+    end
+    store.define_singleton_method(:take_database_lease) do |*args|
+      taken += 1
+      take.call(*args)
+    end
+    Hosting::Jobs.new(@w.deps).database_guard
+    store.define_singleton_method(:app, app)
+    store.define_singleton_method(:take_database_lease, take)
+    assert_equal 0, taken
+  end
+
   # Finding 5. Two first deploys on a fresh cluster make the shared
   # fence table at once, and PostgreSQL fails one of them in its
   # catalog though the table is then there. That deploy goes on.

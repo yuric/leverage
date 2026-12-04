@@ -73,9 +73,15 @@ module Hosting
     def figures
       now = @deps.now
       unwritten = []
-      day_rows = @deps.logs.query(now - (FIGURE_DAYS * 86_400), now,
+      from = now - (FIGURE_DAYS * 86_400)
+      day_rows = @deps.logs.query(from, now,
                                   "filter ispresent(app) | stats sum(view) as views, sum(woke) as wakeups, " \
                                   "sum(error) as errors by app, datefloor(@timestamp, 1d) as day")
+      # The window's oldest UTC date is only partly in it unless the
+      # window begins at its midnight: its count would be short, so it is
+      # not written. An earlier run, the day after it, read it whole.
+      start = from.utc
+      first_whole = (start.to_date + (start == Time.utc(start.year, start.month, start.day) ? 0 : 1)).iso8601
       apps = @store.all_apps
       # Only for an app this release may work on (Store#workable_rows) that
       # is live or reserved: a removal deletes the figures (HA-20), and
@@ -87,6 +93,8 @@ module Hosting
       day_rows.each do |row|
         next unless known.include?(row["app"])
         day = row["day"].to_s[0, 10]
+        next if day < first_whole
+
         counts = { "views" => row["views"].to_i, "wake_ups" => row["wakeups"].to_i, "server_errors" => row["errors"].to_i }
         put = unless_busy(row["app"], unwritten) { @store.put_day(row["app"], day, counts) }
         written[row["app"]][day] = counts.merge("day" => day) if put

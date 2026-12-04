@@ -903,7 +903,9 @@ The first two checks are read only, need `AWS_PROFILE` and
   (roles.yaml's `EdgeWrites`), whose ARN must be the account's own and
   whose default version's document must equal the template's, the site
   unpacker role's actions, the receipt keys' spec, state, signing deny,
-  `leverage:key-id` tag and alias, and the app execution role.
+  `leverage:key-id` tag and alias, and the app execution role. An AWS
+  call that fails, a listing included, fails the check that reads it;
+  it is never read as an empty answer.
 - `check-receipt-signatures.sh` is the monthly receipt check of
   ADR 0030: it counts the successful `kms:Sign` calls on every receipt key
   in CloudTrail's event history over the last 30 days and the `DEPLOY#`

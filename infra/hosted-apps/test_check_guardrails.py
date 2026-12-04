@@ -50,6 +50,9 @@ if key not in state:
     sys.stderr.write("stand-in aws: no answer for " + key + "\n")
     sys.exit(254)
 value = state[key]
+if isinstance(value, dict) and "__fail__" in value:
+    sys.stderr.write("stand-in aws: " + value["__fail__"] + "\n")
+    sys.exit(255)
 if output == "text":
     if value is None:
         print("None")
@@ -88,6 +91,10 @@ EDGE_DOCUMENT = {"Version": "2012-10-17", "Statement": [
      "Action": ["cloudfront-keyvaluestore:DescribeKeyValueStore", "cloudfront-keyvaluestore:PutKey",
                 "cloudfront-keyvaluestore:DeleteKey", "cloudfront-keyvaluestore:ListKeys"],
      "Resource": f"arn:aws:cloudfront::{ACCOUNT}:key-value-store/*"}]}
+
+# A stand-in answer that makes the call fail: a non-zero exit, a message on
+# standard error, nothing on standard output.
+FAILS = {"__fail__": "An error occurred (ThrottlingException)"}
 
 HEALTHY = {
     "sts get-caller-identity": ACCOUNT,
@@ -245,6 +252,29 @@ class CheckGuardrailsTest(unittest.TestCase):
                                          "Threshold": 100.0, "ThresholdType": "ABSOLUTE_VALUE"}]})
         self.assertEqual(1, result.returncode)
         self.assertIn("FAIL  the stop budget publishes once", result.stderr)
+
+    # A failed listing is never an empty one: whichever call fails, the
+    # script stops without "Every guardrail holds."
+    def test_a_failed_listing_of_inline_policies_fails_the_script(self):
+        for role in ("leverage-hosting", "leverage-hosting-site-unpack", "leverage-hosting-app"):
+            with self.subTest(role=role):
+                result = self.run_script({f"iam list-role-policies {role}": FAILS})
+                self.assertNotEqual(0, result.returncode, result.stdout)
+                self.assertNotIn("Every guardrail holds.", result.stdout)
+
+    def test_a_failed_listing_of_the_exports_or_aliases_fails_the_script(self):
+        for key in ("cloudformation list-exports", "kms list-aliases"):
+            with self.subTest(key=key):
+                result = self.run_script({key: FAILS})
+                self.assertNotEqual(0, result.returncode, result.stdout)
+                self.assertNotIn("Every guardrail holds.", result.stdout)
+
+    def test_any_failed_call_fails_the_script(self):
+        for key in HEALTHY:
+            with self.subTest(key=key):
+                result = self.run_script({key: FAILS})
+                self.assertNotEqual(0, result.returncode, result.stdout)
+                self.assertNotIn("Every guardrail holds.", result.stdout)
 
     # The control role holds the edge writes policy roles.yaml attaches to
     # it, and no other managed policy: none, another, or one more fails.

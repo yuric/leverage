@@ -33,3 +33,15 @@
   writes managed policy its template attaches, so it no longer fails a
   correct deployment. It checks that policy's ARN and the document of
   its default version against the template, not only its name.
+- Hosted apps: the hourly figures no longer cut a day's views short. A
+  fold that reads only part of its oldest UTC day leaves that day's
+  count as it was, so a morning's views are no longer lost two days
+  later.
+- Hosted apps: a deploy is no longer started for a grant that was waived
+  before its deploy began, also when the Waive came while the start
+  was checking the image; the start is refused `grant_superseded`.
+- Hosted apps: the admin list of an account's apps shows an app just
+  removed as it now is, with no visitor figures.
+- Hosted apps: the operator's guardrail check fails when an AWS call it
+  reads fails, rather than reading an empty answer as one with nothing
+  forbidden in it.

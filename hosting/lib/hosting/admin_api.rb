@@ -104,7 +104,11 @@ module Hosting
     def list_apps(account_id)
       account = @store.account(account_id)
       held = account["admin_hold"] == true
-      apps = @store.apps_for_account(account_id).reject { |app| app["state"] == "removed" && !flagged?(app) }.map do |app|
+      # The index, read eventually consistent, only says which apps: each
+      # is read again from the table, so one just removed is shown as it
+      # now is, with no visitor figures, or not at all (HA-20).
+      current = @store.apps_for_account(account_id).filter_map { |app| @store.app(app["app_id"]) }
+      apps = current.reject { |app| app["state"] == "removed" && !flagged?(app) }.map do |app|
         figures = app["figures"] || {}
         {
           "app_id" => app["app_id"], "name" => app["name"], "address" => @deps.config.address(app["name"]),

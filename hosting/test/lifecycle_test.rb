@@ -1133,6 +1133,32 @@ class LifecycleTest < Minitest::Test
     assert_equal %w[failed superseded], @w.store.deploy(started["deploy_id"]).then { |d| [d["state"], d.dig("failure", "code")] }
   end
 
+  # The opposite order: a redeploy's start pauses after its image check,
+  # and the Waive revokes the grant, still unbound, meanwhile. The start
+  # then binds nothing and is refused, with no deploy queued for work
+  # already waived.
+  def test_a_start_paused_after_its_image_check_binds_nothing_once_the_grant_is_waived
+    @w.deploy!
+    status, grant = @w.grant(digest: World::OTHER_DIGEST)
+    assert_equal 201, status
+    registry = @w.registry
+    registry.push(grant["app"]["app_id"], World::OTHER_DIGEST, files: { "index.html" => "<h1>hi</h1>" })
+    image = registry.method(:image)
+    test = self
+    waived = nil
+    registry.define_singleton_method(:image) do |*args|
+      waived ||= test.waive(grant["grant_id"])
+      image.call(*args)
+    end
+    @w.functions.async.clear
+    status, body = @w.call("POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::OTHER_DIGEST })
+    registry.define_singleton_method(:image, image)
+    assert_equal 202, waived.first
+    assert_equal [409, "grant_superseded"], [status, body.dig("error", "code")]
+    assert_nil @w.store.grant(grant["grant_id"])["deploy_id"]
+    refute(@w.functions.async.any? { |name, _| name == "leverage-hosting-deploy" })
+  end
+
   # A Waive whose revocation is refused every time, the app changing
   # under each choice, decides again a bounded number of times and is
   # then answered 503 with nothing revoked.

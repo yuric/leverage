@@ -100,19 +100,19 @@ account shares them with the whole Organization.
 | CloudWatch | Logs: ingest, storage and Logs Insights | 0.01 | 0.02 | 0.20 |
 | CloudWatch | Alarms and metric reads | 2.75 | 0.00 | 2.75 |
 | Route 53 | Hosted zone, DNS Firewall lists and queries | 0.50 | 0.00 | 0.51 |
-| DynamoDB | Hourly figures: records scan, each app's days, its writes | 2.67 | 0.01 | 2.74 |
+| DynamoDB | Hourly figures: records scan, each app's days, its writes | 2.67 | 0.00 | 2.72 |
 | DynamoDB | Router: name and visitor salt reads | 0.00 | 0.01 | 0.05 |
 | DynamoDB | Weekly warm: records scan | 0.00 | 0.00 | 0.00 |
 | DynamoDB | Storage: items, their index copies and daily figures | 0.03 | 0.00 | 0.03 |
 | DynamoDB | Hourly scan of the name table for the edge reconcile | 0.00 | 0.00 | 0.00 |
 | EventBridge Scheduler | Guard, figures, warm and salt schedules | 0.04 | 0.00 | 0.04 |
 | Budgets | Stop budget and spend alerts | 0.00 | 0.00 | 0.00 |
-| **Total** | US dollars a month | **25.59** | **36.68** | **65.91** |
+| **Total** | US dollars a month | **25.59** | **36.68** | **65.89** |
 <!-- /cost-model:table -->
 
 1,000 idle apps cost $25.59<!-- fig:idle --> a month,
 under<!-- cmp:idle_bar --> the $800<!-- fig:bar --> bar, and a month with
-10 of them in use $65.91<!-- fig:month -->,
+10 of them in use $65.89<!-- fig:month -->,
 under<!-- cmp:month_bar --> it. The idle month is
 under<!-- cmp:idle_former --> the former $50<!-- fig:former_bar --> bar.
 Answer 10 of the PRD priced the same cases by hand at about
@@ -147,7 +147,7 @@ adapters in `aws/`, is priced or has a stated reason:
 | Figures, hourly: a scan of the records table | DynamoDB reads of every record's bytes, half a unit for each 4 KB |
 | Warm, weekly: a scan of the records table | The same reads, once a week |
 | Figures, hourly: a query of every daily row of each app, before it keeps seven days | DynamoDB reads of all the app's rows, half a unit for each 4 KB, at least half a unit |
-| Figures, hourly: a put of each app's row for each UTC date with views in the last 48 hours, one to three, in a transaction with a check of the app item | DynamoDB transactional writes, apps in use only, twice a standard write's units for the row and for the check by the app item's size; the figures table has no index. Pricing the check as a write is an assumption: AWS says each item of a transaction is read or written twice |
+| Figures, hourly: a put of each app's row for each UTC date with views in the last 48 hours, one to three (the oldest only when the 48 hours begin at its midnight), in a transaction with a check of the app item | DynamoDB transactional writes, apps in use only, twice a standard write's units for the row and for the check by the app item's size; the figures table has no index. Pricing the check as a write is an assumption: AWS says each item of a transaction is read or written twice |
 | Figures, hourly: an update of each app item | DynamoDB writes, a unit for each KB, to the records table and its index |
 | Figures, hourly: ECR `DescribeImages` of each live image | Not charged: the ECR Price List has no request product |
 | Figures, hourly: a scan of the name table | DynamoDB reads, half a unit for each 4 KB |
@@ -199,18 +199,18 @@ $1.00<!-- fig:others_max --> or less (`--sensitivity` prints them all).
 <!-- cost-model:sensitivity -->
 | Assumed input | Value | 1,000 idle apps: at 0.5× | at 2× | 10 of 1,000 in use 12 h a day: at 0.5× | at 2× |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `cluster_window_hours` | 12 hours a day | out of range | 25.59 | out of range | 101.50 |
-| `acu_awake` | 0.75 ACU | out of range | 25.59 | out of range | 99.08 |
-| `requests_per_hour` | 60 requests per app per hour in use | 25.59 | 25.59 | 63.99 | 69.74 |
+| `cluster_window_hours` | 12 hours a day | out of range | 25.59 | out of range | 101.48 |
+| `acu_awake` | 0.75 ACU | out of range | 25.59 | out of range | 99.05 |
+| `requests_per_hour` | 60 requests per app per hour in use | 25.59 | 25.59 | 63.97 | 69.72 |
 <!-- /cost-model:sensitivity -->
 
 If the cluster were awake all day while apps are in use
 (`--set measured_awake_hours_per_day=24`), the month with 10 in use would
-be $101.50<!-- fig:all_day_month -->, each app's traffic unchanged, and one
+be $101.48<!-- fig:all_day_month -->, each app's traffic unchanged, and one
 app in use would still add what it does. At the
 2<!-- fig:acu_cap --> ACU cap all that time
 (`--set measured_awake_hours_per_day=24 --set acu_awake=2`), that month
-would be $211.00<!-- fig:all_day_cap_month -->,
+would be $210.98<!-- fig:all_day_cap_month -->,
 under<!-- cmp:all_day_cap_bar --> the $800<!-- fig:bar --> bar.
 
 One more assumption matters, and halving cannot show it: **the cluster

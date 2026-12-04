@@ -283,6 +283,53 @@ class JobsTest < Minitest::Test
     assert_equal [0] * 14, body["figures"]["views_per_day"].map { |day| day["views"] }
   end
 
+  # The account's app list while the records table's index still lags a
+  # removal: the index gives the apps, and each is read again from the
+  # table before it is shown, so the removed app an admin made private
+  # shows no visitor figures, and one not made private is not listed.
+  def test_the_app_list_shows_a_just_removed_app_as_it_now_is_through_a_lagging_index
+    flagged = @w.deploy!["app"]["app_id"]
+    @w.accounts.limits[World::ACCOUNT] = 3
+    plain = @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")["app"]["app_id"]
+    @w.logs.rows["count_distinct"] = [flagged, plain].map do |app_id|
+      { "app" => app_id, "visitors" => "3", "last_visit" => "2026-12-01 09:30:00.000" }
+    end
+    @jobs.figures
+    assert_equal 200, @w.admin_call("POST", "/admin/v1/apps/#{flagged}/make-private", {}).first
+    @w.kv.lag!(:records)
+    [flagged, plain].each { |app_id| Hosting::Remover.new(@w.deps).run(app_id) }
+    stale = @w.store.apps_for_account(World::ACCOUNT).to_h { |app| [app["app_id"], app["state"]] }
+    assert_equal({ flagged => "live", plain => "live" }, stale, "the index still lags")
+    listed = @w.admin_call("GET", "/admin/v1/accounts/#{World::ACCOUNT}/apps").last["apps"]
+    @w.kv.settle!
+    assert_equal [[flagged, "removed", 0, nil]], listed.map { |app| app.values_at("app_id", "state", "views_7d", "last_visit_at") }
+  end
+
+  # A view on Monday morning and one on Monday afternoon. The fold on
+  # Tuesday morning counts both. The fold at Wednesday noon reads 48
+  # hours back, Monday afternoon on: Monday is only partly in its window,
+  # so it is not written again with one view; the seven-day and
+  # all-time totals stay two.
+  def test_a_day_the_window_covers_only_in_part_keeps_its_whole_count
+    app_id = @w.deploy!["app"]["app_id"]
+    visits = [Time.utc(2026, 11, 30, 8), Time.utc(2026, 11, 30, 14)]
+    @w.logs.define_singleton_method(:query) do |from, to, query|
+      next [] unless query.include?("datefloor")
+
+      visits.select { |at| at.between?(from, to) }.group_by { |at| at.to_date }.map do |day, views|
+        { "app" => app_id, "day" => "#{day.iso8601} 00:00:00.000", "views" => views.length.to_s, "wakeups" => "0", "errors" => "0" }
+      end
+    end
+    @w.time = Time.utc(2026, 12, 1, 10)
+    @jobs.figures
+    assert_equal [["2026-11-30", 2]], @w.store.days(app_id).map { |day| day.values_at("day", "views") }
+    @w.time = Time.utc(2026, 12, 2, 12)
+    @jobs.figures
+    assert_equal [["2026-11-30", 2]], @w.store.days(app_id).map { |day| day.values_at("day", "views") }
+    assert_equal 2, @w.store.app(app_id).dig("figures", "views_7d")
+    assert_equal 2, @w.admin_call("GET", "/admin/v1/apps/#{app_id}").last.dig("figures", "views_all_time")
+  end
+
   # Two apps, and every write of the first one's figures meets another
   # transaction (Busy). The second app's day and summary are written, the
   # sweep still runs, and the invocation fails at the end so its alarm

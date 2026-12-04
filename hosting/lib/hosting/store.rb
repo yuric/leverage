@@ -1330,18 +1330,22 @@ module Hosting
     # One deploy per grant: the grant takes the deploy's ID only if it has
     # none, and the deploy is written in the same transaction, so a grant
     # never names a deploy that is not there. Returns the deploy the grant
-    # is bound to. Grants carry no expiry: a Waive names the grant, however
-    # long after its issuance (hosting-api.md, Remove app).
+    # is bound to, or nil when a Waive revoked the grant before it had
+    # one: a revoked grant takes no deploy (Remover#remove_deploy revokes
+    # a grant with none only while it still has none). Grants carry no
+    # expiry: a Waive names the grant, however long after its issuance
+    # (hosting-api.md, Remove app).
     def bind_deploy(grant_id, deploy)
       @kv.write_all([
                       { update: :records, key: grant_key(grant_id), set: { "deploy_id" => deploy["deploy_id"] },
-                        condition: { exists: true, equals: { "deploy_id" => nil } } },
+                        condition: { exists: true, equals: { "deploy_id" => nil, "revoked" => nil } } },
                       { put: :records, item: deploy.merge(deploy_key(deploy["deploy_id"])),
                         condition: { absent: true } }
                     ])
       deploy
     rescue ConditionFailed
-      deploy(grant(grant_id)["deploy_id"])
+      bound = grant(grant_id)["deploy_id"]
+      bound && deploy(bound)
     end
 
     # A deploy that is queued or running, and whose step started more than

@@ -1163,12 +1163,16 @@ def utc_dates_put(run_hour, first_view_hour=8, last_view_hour=20):
     """Daily rows one hourly figures run puts for an app viewed every minute from 08:00 to 19:59 UTC daily.
 
     The run at `run_hour` on day 2 queries [now - 48 h, now], both ends
-    included, grouped by UTC date (hosting Jobs#figures, datefloor 1d).
+    included, grouped by UTC date (hosting Jobs#figures, datefloor 1d),
+    and puts no row for the oldest date unless the window begins at its
+    midnight: that date is only partly in the window.
     """
     now = 2 * 24 * 60 + run_hour * 60
+    start = now - 48 * 60
+    first_whole = start // (24 * 60) + (0 if start % (24 * 60) == 0 else 1)
     dates = set()
-    for minute in range(now - 48 * 60, now + 1):
-        if first_view_hour * 60 <= minute % (24 * 60) < last_view_hour * 60:
+    for minute in range(start, now + 1):
+        if first_view_hour * 60 <= minute % (24 * 60) < last_view_hour * 60 and minute // (24 * 60) >= first_whole:
             dates.add(minute // (24 * 60))
     return len(dates)
 
@@ -1176,10 +1180,12 @@ def utc_dates_put(run_hour, first_view_hour=8, last_view_hour=20):
 class Review4Finding5ThreeDates(unittest.TestCase):
     """48 hours grouped by UTC date can touch three dates, so a run puts one to three rows an app."""
 
-    def test_an_app_used_08_to_20_utc_puts_three_rows_at_noon_and_2_5_on_average(self):
+    def test_an_app_used_08_to_20_utc_puts_two_rows_at_noon_and_41_24ths_on_average(self):
+        # The oldest date is put only when the window begins at its midnight (00:00 run).
         rows = [utc_dates_put(hour) for hour in range(24)]
-        self.assertEqual(rows, [2] * 8 + [3] * 12 + [2] * 4)
-        self.assertEqual(sum(rows) / 24, 2.5)
+        self.assertEqual(rows, [2] + [1] * 7 + [2] * 16)
+        self.assertEqual(sum(rows), 41)
+        self.assertEqual(utc_dates_put(0, first_view_hour=0), 3)
 
     def test_three_rows_are_in_the_domain_and_priced(self):
         v = model.values(ESTIMATED)
