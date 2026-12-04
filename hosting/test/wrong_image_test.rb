@@ -111,13 +111,19 @@ class WrongImageTest < Minitest::Test
     assert_equal ["withdrawn"], wrong_image_lines.map { |line| line["outcome"] }
   end
 
-  # Finding 2: a repair that meets another transaction (Busy) is recorded
-  # as pending, the alarm's line is logged at once, and the hourly sweep
-  # has a worker try it again until the route is safe.
+  # Finding 2, and the review of #268, finding 1: a restore that meets
+  # another transaction (Busy) leaves the route safe all the same: the
+  # rejected version was withdrawn in the step that recorded the mismatch,
+  # so a visitor at once gets no app and the wrong image is never invoked.
+  # The repair is recorded as pending, the alarm's line is logged at once,
+  # and the hourly sweep has a worker put the earlier version back.
   def test_a_repair_that_fails_is_retried_by_the_sweep
     first = @w.deploy!
     app_id = first["app"]["app_id"]
     _, deploy = switched_redeploy
+    share_live_app
+    app = @w.store.app(app_id)
+    assert_equal 200, visit(app).status, "the router has cached the route to the redeploy"
     run_image(app_id, "2", WRONG_DIGEST)
     store = @w.store
     busy = true
@@ -134,7 +140,12 @@ class WrongImageTest < Minitest::Test
     assert_equal ["failed", "function_failed"], [stored["state"], stored.dig("failure", "code")]
     assert_equal "pending", stored["repair"]
     assert_equal ["pending"], wrong_image_lines.map { |line| line["outcome"] }
-    assert_equal deploy["deploy_id"], @w.store.app(app_id)["live_deploy_id"], "not yet repaired"
+    withdrawn = @w.store.app(app_id)
+    refute_equal deploy["deploy_id"], withdrawn["live_deploy_id"], "the rejected version no longer owns the app"
+    refute_equal "live", @w.store.name(withdrawn["name"])["state"], "nor the route"
+    @w.journal.clear
+    refute function(app_id)[:versions].key?("2"), "the version is deleted, so a router's cached route to it fails"
+    assert_equal 404, visit(withdrawn).status, "a visitor gets no app at once"
 
     @w.time += 3600
     Hosting::Jobs.new(@w.deps).sweep

@@ -17,6 +17,9 @@ module Hosting
     # On a reserved app whose route was withdrawn after an earlier deploy
     # had gone live (withdraw_route!).
     LIVE_BEFORE = "live_before".freeze
+    # On a reserved app whose route was withdrawn from a deploy: that
+    # deploy's ID, until a restore or the next switch (restore!, switch!).
+    WITHDRAWN_BY = "withdrawn_deploy_id".freeze
     # On a web app, the grant whose deploy made its database, and the one
     # whose deploy made its function, each recorded before it was made
     # (claim_resource), so a Waive of another grant never takes them
@@ -482,7 +485,7 @@ module Hosting
       @kv.write_all([
                      { update: :names, key: { "name" => app_name }, set: route,
                        condition: { equals: { "app_id" => app_id }, not_in: { "state" => %w[removed] } } },
-                     { update: :records, key: app_key(app_id), set: app_set,
+                     { update: :records, key: app_key(app_id), set: app_set, remove: [WITHDRAWN_BY],
                        condition: { exists: true, equals: { "latest_grant_id" => deploy["grant_id"], "live_deploy_id" => live_deploy_id },
                                     not_in: { "state" => %w[removing removed] } } },
                      { update: :records, key: deploy_key(deploy["deploy_id"]), set: replaced.merge("switched" => true),
@@ -536,7 +539,12 @@ module Hosting
     # were kept names neither: the manifest is then previous's grant's,
     # the one that deploy ran, and the deploy time, which nothing else
     # recorded, is left absent, unknown (hosting-api.md, The app object).
-    def restore!(app, deploy, previous)
+    #
+    # withdrawn: the deploy's repair withdrew its route first
+    # (Deployer#repair_wrong_image!), so the version goes back only while
+    # the app is still reserved, with no live deploy, from that withdrawal
+    # (WITHDRAWN_BY): a deploy that switched since is never undone.
+    def restore!(app, deploy, previous, withdrawn: false)
       app_id = app["app_id"]
       static = !deploy["previous_site_prefix"].nil?
       route = { "state" => "live", "kind" => static ? "static" : "function",
@@ -545,13 +553,19 @@ module Hosting
       live = { "live_version" => deploy["previous_version"], "live_site_prefix" => deploy["previous_site_prefix"],
                "live_digest" => deploy["previous_digest"], "deployed_at" => deploy["previous_deployed_at"],
                "manifest" => manifest }
+      from = if withdrawn
+               { "state" => "reserved", WITHDRAWN_BY => deploy["deploy_id"], "live_deploy_id" => nil }
+             else
+               { "state" => "live", "live_deploy_id" => deploy["deploy_id"] }
+             end
       old = name(app["name"])
       @kv.write_all([
                      { update: :names, key: { "name" => app["name"] }, set: route,
-                       condition: { equals: { "app_id" => app_id, "state" => "live" } } },
-                     { update: :records, key: app_key(app_id), set: live.compact.merge("live_deploy_id" => previous.fetch("deploy_id")),
-                       remove: live.select { |_, value| value.nil? }.keys,
-                       condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } } },
+                       condition: { equals: { "app_id" => app_id, "state" => from["state"] } } },
+                     { update: :records, key: app_key(app_id),
+                       set: live.compact.merge("state" => "live", "live_deploy_id" => previous.fetch("deploy_id")),
+                       remove: live.select { |_, value| value.nil? }.keys + [WITHDRAWN_BY],
+                       condition: { equals: from } },
                      { check: :records, key: deploy_key(deploy["deploy_id"]), condition: { not_in: { "previous_retired" => [true] } } },
                      { check: :records, key: deploy_key(previous["deploy_id"]),
                        condition: { exists: true, not_in: { "wrong_image" => [true] } } },
@@ -586,21 +600,29 @@ module Hosting
     # was live before already, the app keeps LIVE_BEFORE: the function and
     # database are not this deploy's alone, and a Waive stays scoped to
     # its deploy (HA-11).
-    def withdraw_route!(app, deploy)
+    #
+    # The app records the withdrawn deploy (WITHDRAWN_BY), so that its
+    # repair may put the version before it back afterwards (restore! with
+    # withdrawn). mark: fields of the deploy written in the same
+    # transaction (Deployer#record_and_withdraw!, which records the
+    # mismatch with the withdrawal).
+    def withdraw_route!(app, deploy, mark: nil)
       old = name(app["name"])
       replaced = deploy.values_at("previous_deploy_id", "previous_version", "previous_site_prefix").any?
-      set = { "state" => "reserved" }
+      set = { "state" => "reserved", WITHDRAWN_BY => deploy["deploy_id"] }
       set[LIVE_BEFORE] = true if replaced || app[LIVE_BEFORE]
-      @kv.write_all([
-                     { update: :names, key: { "name" => app["name"] }, set: { "state" => "reserved" },
-                       condition: { equals: { "app_id" => app["app_id"], "state" => "live" } } },
-                     # Removed, not set to null: a null attribute still
-                     # exists, and the next switch asks for no live deploy
-                     # with attribute_not_exists (AwsAdapters::Dynamo).
-                     { update: :records, key: app_key(app["app_id"]), set: set,
-                       remove: %w[live_version live_site_prefix live_digest live_deploy_id deployed_at],
-                       condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } } }
-                   ])
+      writes = [
+        { update: :names, key: { "name" => app["name"] }, set: { "state" => "reserved" },
+          condition: { equals: { "app_id" => app["app_id"], "state" => "live" } } },
+        # Removed, not set to null: a null attribute still exists, and the
+        # next switch asks for no live deploy with attribute_not_exists
+        # (AwsAdapters::Dynamo).
+        { update: :records, key: app_key(app["app_id"]), set: set,
+          remove: %w[live_version live_site_prefix live_digest live_deploy_id deployed_at],
+          condition: { equals: { "state" => "live", "live_deploy_id" => deploy["deploy_id"] } } }
+      ]
+      writes << { update: :records, key: deploy_key(deploy["deploy_id"]), set: mark, condition: { exists: true } } if mark
+      @kv.write_all(writes)
       sync_written(app["name"], old)
     end
 

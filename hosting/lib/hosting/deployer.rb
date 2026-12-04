@@ -693,11 +693,32 @@ module Hosting
     def stop_serving_wrong_image!
       outcome = "pending"
       begin
-        @deploy = @store.update_deploy(@deploy["deploy_id"], set: { WRONG_IMAGE => true, REPAIR => "pending" })
+        record_and_withdraw!
         outcome = repair_wrong_image!
       ensure
         log_wrong_image(outcome)
       end
+    end
+
+    # The mismatch, with its repair pending, and the withdrawal of the
+    # route from the version, in one transaction, only while the app is
+    # still live on this deploy (Store#withdraw_route! with mark): from
+    # that write on, the wrong image no longer serves, whatever the restore
+    # that follows meets. When the app moved on, or the transaction failed,
+    # the mismatch is recorded alone, and the repair withdraws.
+    def record_and_withdraw!
+      mark = { WRONG_IMAGE => true, REPAIR => "pending" }
+      app = @store.app(app_id)
+      if app && app["state"] == "live" && app["live_deploy_id"] == @deploy["deploy_id"]
+        begin
+          @store.withdraw_route!(app, @deploy, mark: mark)
+          @deploy = @deploy.merge(mark)
+          return
+        rescue ConditionFailed, Busy
+          nil
+        end
+      end
+      @deploy = @store.update_deploy(@deploy["deploy_id"], set: mark)
     end
 
     def log_wrong_image(outcome)
@@ -705,23 +726,33 @@ module Hosting
                        "outcome" => outcome })
     end
 
-    # While the app is still live on this deploy, the version it replaced
-    # goes back, as a Waive puts it back (Store#restore!), when
-    # Deployer.restorable_previous allows it; otherwise the route is
-    # withdrawn (Store#withdraw_route!). An app a later deploy switched, or
-    # one being removed, is not this deploy's to change ("changed"). Once
-    # neither the app nor its route names this version, the version is
-    # deleted, so a router that still holds the old route finds it gone
-    # and reads the route again (Router#call), and the repair is no longer
-    # pending. Returns the outcome; "pending" when the repair failed, which
-    # is logged and tried again later.
+    # The route is made safe first: while the app is still live on this
+    # deploy, it is withdrawn (Store#withdraw_route!; record_and_withdraw!
+    # has usually done it already). Once neither the app nor its route
+    # names this version, the version is deleted, so a router that still
+    # holds the old route finds it gone and reads the route again
+    # (Router#call). Then, while the app is still reserved from that
+    # withdrawal, the version this deploy replaced goes back
+    # (Store#restore! with withdrawn), when Deployer.restorable_previous
+    # allows it. An app a later deploy switched, or one being removed, is
+    # not this deploy's to change ("changed"). Returns the outcome;
+    # "pending" when the repair failed (a withdrawal or a restore that met
+    # another transaction), which is logged and tried again by the next
+    # delivery or the hourly sweep. A pending restore leaves the route
+    # withdrawn, never on this version.
     def repair_wrong_image!
       app = @store.app(app_id)
-      outcome = "changed"
-      outcome = restore_or_withdraw!(app) if app["state"] == "live" && app["live_deploy_id"] == @deploy["deploy_id"]
-      app = @store.app(app_id)
-      raise Busy, "the app is still live on the version" if app["state"] == "live" && app["live_deploy_id"] == @deploy["deploy_id"]
+      if live_on_this_deploy?(app)
+        begin
+          @store.withdraw_route!(app, @deploy)
+        rescue ConditionFailed
+          nil
+        end
+        app = @store.app(app_id)
+      end
+      raise Busy, "the app is still live on the version" if live_on_this_deploy?(app)
       delete_rejected_version!(app)
+      outcome = restore_after_withdrawal!(app)
       @deploy = @store.update_deploy(@deploy["deploy_id"], remove: [REPAIR])
       self.class.retire_wrong_previous(@deps, @deploy)
       outcome
@@ -730,22 +761,23 @@ module Hosting
       "pending"
     end
 
-    def restore_or_withdraw!(app)
+    def live_on_this_deploy?(app)
+      app["state"] == "live" && app["live_deploy_id"] == @deploy["deploy_id"]
+    end
+
+    # "restored", "withdrawn" when nothing may go back (or what was to go
+    # back changed meanwhile: retired, waived, found wrong), or "changed"
+    # when the app is no longer reserved from this deploy's withdrawal. A
+    # restore that meets another transaction raises Busy: the repair stays
+    # pending.
+    def restore_after_withdrawal!(app)
+      return "changed" unless app["state"] == "reserved" && app[Store::WITHDRAWN_BY] == @deploy["deploy_id"]
       previous = self.class.restorable_previous(@deps, @deploy)
-      if previous
-        begin
-          @store.restore!(app, @deploy, previous)
-          return "restored"
-        rescue ConditionFailed
-          # What was to go back changed meanwhile (retired, waived, found
-          # wrong), or the app did: read again and withdraw.
-          app = @store.app(app_id)
-        end
-      end
-      @store.withdraw_route!(app, @deploy)
-      "withdrawn"
+      return "withdrawn" unless previous
+      @store.restore!(app, @deploy, previous, withdrawn: true)
+      "restored"
     rescue ConditionFailed
-      "changed"
+      "withdrawn"
     end
 
     # Only once neither the app's record nor its route names the version.
