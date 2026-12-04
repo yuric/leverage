@@ -43,7 +43,7 @@ module Fakes
         if write[:put]
           @tables[write[:put]][key_of(write[:put], write[:item])] = Fakes.copy(write[:item])
         elsif write[:update]
-          update(write[:update], write[:key], set: write.fetch(:set, {}), add: write.fetch(:add, {}))
+          update(write[:update], write[:key], set: write.fetch(:set, {}), add: write.fetch(:add, {}), remove: write.fetch(:remove, []))
         end
       end
       nil
@@ -102,8 +102,12 @@ module Fakes
         case kind
         when :absent then item.nil?
         when :exists then !item.nil?
-        when :equals then arg.all? { |attr, value| (item || {})[attr] == value }
-        when :below then arg.all? { |attr, n| item.nil? || item[attr].nil? || item[attr] < n }
+        # As DynamoDB: nil asks for the attribute to be absent
+        # (attribute_not_exists), and an attribute written as null exists.
+        when :equals then arg.all? { |attr, value| value.nil? ? !(item || {}).key?(attr) : (item || {})[attr] == value }
+        # A null compares as nothing: only an absent attribute or a smaller
+        # number passes.
+        when :below then arg.all? { |attr, n| item.nil? || !item.key?(attr) || (!item[attr].nil? && item[attr] < n) }
         when :not_in then arg.all? { |attr, values| item.nil? || !values.include?(item[attr]) }
         else raise ArgumentError, kind.to_s
         end
@@ -259,8 +263,12 @@ module Fakes
     end
 
     # The image digest a published version runs, as Lambda resolved it.
+    # A function or version that is not there raises, as GetFunction's
+    # ResourceNotFoundException does through the adapter.
     def image_digest(name, version)
-      @functions.dig(name, :versions, version, :image_uri)&.split("@sha256:", 2)&.last
+      config = @functions.dig(name, :versions, version)
+      raise Hosting::VersionNotFound, "#{name}:#{version}" unless config
+      config[:image_uri]&.split("@sha256:", 2)&.last
     end
 
     def reserve_concurrency(name, count)
@@ -268,8 +276,13 @@ module Fakes
       @functions.fetch(name)[:concurrency] = count
     end
 
+    # A version deleted from a function that is there raises, as Invoke's
+    # ResourceNotFoundException does through the adapter.
     def invoke(name, qualifier, payload, timeout:)
       @journal << [:invoke, name, qualifier, timeout]
+      if qualifier && @functions.key?(name) && !@functions[name][:versions].key?(qualifier)
+        raise Hosting::VersionNotFound, "#{name}:#{qualifier}"
+      end
       handler = @handlers.fetch(name) { method(:healthy_app) }
       { payload: handler.call(payload, qualifier, timeout), function_error: nil }
     rescue FunctionError => e
