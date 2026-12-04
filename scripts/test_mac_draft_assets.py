@@ -16,6 +16,8 @@ INPUT = b"one signed input"
 DISK = b"previously notarized bytes"
 APPCAST_NAME = "Leverage-appcast.xml"
 APPCAST = b"immutable signed feed bytes"
+SBOM_NAME = "Leverage-macOS-arm64.cdx.json"
+SBOM = b"the disk image's SBOM"
 HASH = release.digest(INPUT)
 BUILD, APPLE = "b9d94129-889c-46af-809a-fd5b4510030c", "a5ae1fdd-89cf-467e-82f4-8d1d8da6d82a"
 DATA = dict(id=BUILD, version="0.1.0", tag=TAG, source_commit=SOURCE,
@@ -200,6 +202,64 @@ class DraftTests(unittest.TestCase):
         with patch.object(release.subprocess, "check_output", side_effect=[json.dumps(bad), json.dumps(clean)]), patch.object(draft, "delete") as delete:
             self.assertEqual(draft.inspect(HASH), {release.SIGNED: signed})
             delete.assert_called_once_with(starter)
+
+    # The release command adds the SBOM to a finalized draft, before any appcast.
+    def finalized(self, *late):
+        draft = self.legacy_draft()
+        del draft.assets[release.SIGNED]
+        for name in late:
+            draft.insert(name, SBOM if name == SBOM_NAME else APPCAST)
+        return draft
+
+    def test_finalized_sbom_is_verified_by_asset_id_and_preserved(self):
+        for late in ((SBOM_NAME,), (SBOM_NAME, APPCAST_NAME)):
+            with self.subTest(late=late), tempfile.TemporaryDirectory() as tmp:
+                draft = self.finalized(*late)
+                original = copy.deepcopy(draft.assets)
+                with patch.object(draft, "read", wraps=draft.read) as reads:
+                    for mode in ("verify", "prepare", "finish"):
+                        self.assertFalse(self.run_stage(draft, Path(tmp), mode, None))
+                    read = [call.args[0] for call in reads.call_args_list]
+                    for name in late:
+                        self.assertIn(original[name], read)
+                self.assertEqual(draft.assets, original)
+                self.assertEqual(draft.contents[SBOM_NAME], SBOM)
+                self.assertEqual(draft.events, [])
+
+    def test_never_accepts_an_sbom_on_partial_notarization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for partial in (release.SIGNED, release.SUMS, release.RECEIPT, release.DMG, "recovery label"):
+                for mode in ("prepare", "verify"):
+                    with self.subTest(partial=partial, mode=mode):
+                        draft = self.legacy_draft()
+                        if partial != release.SIGNED:
+                            del draft.assets[release.SIGNED]
+                            if partial == "recovery label":
+                                draft.assets[release.DMG]["label"] = "notary recovery marker"
+                            else:
+                                del draft.assets[partial]
+                        draft.insert(SBOM_NAME, SBOM)
+                        with self.assertRaisesRegex(ValueError, "SBOM"):
+                            self.run_stage(draft, Path(tmp), mode, None if mode == "verify" else HASH)
+                        self.assertEqual(draft.events, [])
+
+    def test_will_not_accept_a_replaced_or_mismatched_sbom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for metadata in ("id", "digest", "content", "removed"):
+                with self.subTest(metadata=metadata):
+                    draft = self.finalized(SBOM_NAME)
+                    original = draft.inspect()
+                    changed = draft.inspect()
+                    if metadata == "content":
+                        draft.contents[SBOM_NAME] = b"different bytes"
+                    elif metadata == "removed":
+                        del changed[SBOM_NAME]
+                    else:
+                        changed[SBOM_NAME][metadata] = 23 if metadata == "id" else "sha256:" + "1" * 64
+                    with patch.object(draft, "inspect", side_effect=[original, changed]):
+                        with self.assertRaisesRegex(ValueError, r"SBOM|\.cdx\.json digest mismatch"):
+                            self.run_stage(draft, Path(tmp), "verify", None)
+                    self.assertEqual(draft.events, [])
 
     def test_existing_receipt_and_disk_resume_missing_checksum(self):
         with tempfile.TemporaryDirectory() as tmp:
