@@ -106,9 +106,15 @@ revoked and the guest stopped cleanly. A second app and VM process reopen
 the disk and EFI store, authenticate again, and compare the original task
 UUID, title and complete task history before writing any task. The second
 window must show the same card. Each launch reads the board again before
-signing out. The checker compares their event sequence and task count to
-verify that reopening wrote no tasks. It removes the one large disk and
-leaves its receipt, the small fixture checkpoint and both sets of logs.
+signing out. The checker compares the measured event sequence and task
+count to verify that reopening wrote no tasks. The evidence directory
+keeps the sanitized receipts, task checkpoint and file identities. The
+writable disk, EFI store, lock, per-boot permit files and app support use
+a separate mode-0700 `/private/tmp/lv-private-reopen.*` directory. The
+checker removes it on normal exit or a catchable interruption. A host
+crash or `SIGKILL` can leave that private directory behind. Remove the
+interrupted run's directory after its app and guest processes have
+stopped. The directory contains disposable guest database credentials.
 
 The durable modes are private to this diagnostic. They reuse one locked
 support directory and the guest's private database configuration, with a

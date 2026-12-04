@@ -9,22 +9,23 @@ fi
 source_dir=$(cd "$(dirname "$0")" && pwd)
 mkdir "$4"
 run=$(cd "$4" && pwd -P)
-state="$run/workspace"
-guest="$state/private-workspace-rehearsal/guest"
-# check-app waits for its supervised process group before returning. Keep only
-# the small checkpoint and evidence after the second run or a failed check.
-cleanup() {
-  if [[ -f "$guest/workspace.raw" ]]; then /bin/rm "$guest/workspace.raw"; fi
-}
-trap cleanup EXIT
+# The evidence directory must remain shareable even when a caller is killed.
+# Keep the live disk and all workspace support in private scratch instead.
+scratch=$(mktemp -d /private/tmp/lv-private-reopen.XXXXXX)
+state="$scratch/workspace"
+support="$state/private-workspace-rehearsal"
+guest="$support/guest"
+# check-app waits for its supervised process group before returning.
+trap '/bin/rm -r -- "$scratch"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 "$source_dir/check-app.sh" "$1" "$2" "$3" "$run/seed" seed "$state"
 stat -f '%d %i' "$guest/workspace.raw" "$guest/efi" > "$run/seed.disk-identities"
+cp "$support/fixture.json" "$scratch/seed-fixture.json"
 "$source_dir/check-app.sh" "$1" "$2" "$3" "$run/reopen" reopen "$state"
 stat -f '%d %i' "$guest/workspace.raw" "$guest/efi" > "$run/reopen.disk-identities"
 cmp "$run/seed.disk-identities" "$run/reopen.disk-identities"
-/usr/bin/python3 -I - "$run" <<'PY'
+/usr/bin/python3 -I - "$run" "$scratch/seed-fixture.json" "$support/fixture.json" <<'PY'
 import json
 from pathlib import Path
 import re
@@ -66,12 +67,16 @@ for mode, log in zip(("seed", "reopen"), logs):
     final_boards.append(tuple(map(int, final)))
     allocations.append(int(allocated_kib))
 assert len(set(apps + guests)) == 4 and tasks[0] == tasks[1]
-assert boards[0] == final_boards[0] == boards[1] == final_boards[1]
+seed_sequence, seed_count = final_boards[0]
 sequence, task_count = final_boards[1]
-assert task_count == 1
-new_tasks = task_count - final_boards[0][1]
-task = json.loads((root / "workspace/private-workspace-rehearsal/fixture.json").read_text())["task"]
+new_tasks = task_count - seed_count
+assert boards == final_boards
+assert sequence == seed_sequence and new_tasks == 0 and task_count == 1
+seed, reopened = map(Path, sys.argv[2:])
+task = json.loads(reopened.read_text())["task"]
+assert task == json.loads(seed.read_text())["task"]
 assert task["id"] == tasks[0] and task["title"] == "Private workspace verification task" and task["events"]
+(root / "fixture.json").write_bytes(reopened.read_bytes())
 report = {"app_pids": apps, "guest_pids": guests, "same_disk_and_efi": True, "task_uuid": tasks[0],
           "task_title": task["title"], "prior_task_events": len(task["events"]), "ordinary_quits": 2,
           "postgres_clean_shutdowns": 2, "disk_allocated_kib_before_runs": allocations,

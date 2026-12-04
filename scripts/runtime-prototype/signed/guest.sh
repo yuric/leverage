@@ -146,7 +146,7 @@ if [[ -f guest-bridge.py ]]; then
     signal=SIGTERM
     if [[ "$service" == db ]]; then signal=SIGINT; fi
     "${ctr[@]}" tasks kill --signal "$signal" "$service"
-    for attempt in $(seq 1 25); do
+    for ((attempt = 0; attempt < 25; attempt++)); do
       containers=$("${ctr[@]}" containers list -q)
       if ! grep -Fxq "$service" <<< "$containers"; then break; fi
       sleep 1
