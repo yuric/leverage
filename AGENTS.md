@@ -237,7 +237,8 @@ research, and the following code and checks.
   Prices are set. The public Mac build calls it.
 - `infra/accounts/`: the CloudFormation templates and operator checks for
   the [production account service](infra/accounts/README.md), including
-  its alarms to the operator and the HTTP to HTTPS redirect, checked in CI
+  its signup throttle, account mail feedback and availability alarms to the
+  operator and the HTTP to HTTPS redirect, checked in CI
   by `test_templates.py`.
 - `hosting/`: the hosting service of Hosted apps, Ruby for Lambda, with
   its Minitest tests on in-memory fakes and stubbed AWS clients (run by
