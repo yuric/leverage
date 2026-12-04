@@ -15,9 +15,10 @@ guest="$state/private-workspace-rehearsal/guest"
 # the small checkpoint and evidence after the second run or a failed check.
 cleanup() {
   if [[ -f "$guest/workspace.raw" ]]; then /bin/rm "$guest/workspace.raw"; fi
-  /bin/rm -f "$run/seed/inputs/"{email,password} "$run/reopen/inputs/"{email,password}
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 "$source_dir/check-app.sh" "$1" "$2" "$3" "$run/seed" seed "$state"
 stat -f '%d %i' "$guest/workspace.raw" "$guest/efi" > "$run/seed.disk-identities"
 "$source_dir/check-app.sh" "$1" "$2" "$3" "$run/reopen" reopen "$state"

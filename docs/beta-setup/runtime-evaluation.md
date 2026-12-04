@@ -487,7 +487,7 @@ verified TLS.
 The authenticated board call decoded an empty board with workspace
 sequence 15. The production board model reached its loaded state. This first run used an
 empty board.
-Two separate macOS Accessibility reads of the private app window found
+Two early macOS Accessibility reads of the entire app, menus included, found
 Task board, Add task, Needs you and Activity. The app signed out and its
 issued hosted session was then rejected by the account service. The
 private integration used its own support directory, writable guest disk
@@ -509,8 +509,8 @@ A fresh run from its read-only mount on Mac15,14 (M3 Ultra), macOS
 26.5.1 build 25F80, completed after the build cache was removed. The
 observer saw the rendered Sign in form and a secure field. The driver
 submitted the normal sign-in model, created one synthetic Ideas task
-and verified the same ID and title in the authenticated API read and
-loaded board model at sequence 16. The observer found Task board and
+and verified the same ID and title in the authenticated API response
+(sequence 16) and separately in the loaded board model. The observer found Task board and
 Add task in that same process with the secure field gone. The issued
 session was rejected after sign-out and the guest exited with status 0.
 The debug process took 216 seconds through shutdown. From form
@@ -525,8 +525,9 @@ The fresh private app from packaging source 1794c923 occupied 675,028
 KiB. Its disk image SHA-256 was
 `a7ed09ff9044f081a778d8f36674d028194779d5294539f62919ab7cb9129c24`.
 The same test from a read-only mount took 84 s through clean shutdown.
-The observer saw the secure form and board 28 s apart, with the new
-task present at sequence 16 and the remote session revoked. A separate
+The observer saw the secure form and board labels 28 s apart. The
+authenticated API reported the new task at sequence 16. The remote
+session was revoked. A separate
 session on the same Mac verified the disk image hash and repeated the
 entire mounted flow in 107 s, including session revocation and clean
 shutdown. A separate preparation of the mask on that Mac
@@ -558,8 +559,11 @@ were each refused.
 
 The signed private debug app uses a compiled-in manifest and a one-time
 permit snapshot. The sign-in model uses memory-backed sessions, with no
-subscription or hosting client, and the checker deletes the single-boot
-guest disk. The earlier external observers confirmed the form and board
+subscription or hosting client. The checker launched the executable
+directly. Finder, Gatekeeper, notarization and App Translocation remain
+untested. The guest ran the API and PostgreSQL. Its fixed-destination
+relay closes idle connections after 30 s. Clean shutdown records the
+probe exit status. The checker deletes the single-boot guest disk. The earlier external observers confirmed the form and board
 labels. The API and board model verified the task title at that stage.
 [ADR 0032](../adr/0032-evaluate-an-app-managed-linux-runtime.md) lists
 the complete remaining evaluation and release requirements.

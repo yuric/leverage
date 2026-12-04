@@ -243,10 +243,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   a local test manifest for one synthetic build and
   served a health request to the Mac over virtio.
   A [private Mac app rehearsal](beta-setup/runtime-evaluation.md#mac-task-board-with-the-managed-linux-guest-december-3-2026)
-  then used an authorized disposable account to sign in to that guest
-  and open Task board. The native app revoked its own session on sign-out.
-
-As GitHub showed on 2026-12-02:
+  then used an authorized disposable account to sign in to a hosted
+  variant of that guest and open Task board. The Mac app revoked its
+  own session on sign-out.
   A window observer also saw the synthetic task title in the signed
   guest-backed app. A separate ordinary Quit revoked the disposable
   hosted session before the guest stopped.
@@ -254,6 +253,8 @@ As GitHub showed on 2026-12-02:
   checks the same task and its history across separate guest and app
   processes. Each launch authenticates separately and revokes its own
   hosted session on ordinary Quit. The retained test disk is disposable.
+
+As GitHub showed on 2026-12-02:
 
 - **Hosted apps (milestone 9)** are in this build by the owner's decision
   of 1 December 2026. On 1 December 2026 Claude, as the owner's delegated

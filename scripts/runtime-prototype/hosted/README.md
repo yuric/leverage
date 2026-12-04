@@ -79,7 +79,14 @@ own subdirectory. It keeps fixture state separate from public release
 records. The checker removes the disposable guest disk after the app
 exits. The signed app records the clean package source and nested input hashes.
 The checker records the mounted image, signatures and observer hashes in
-its evidence directory. Quit lets an in-flight sign-in finish and revokes
+its evidence directory. Pass `--quit-after-board` before the app path
+to exercise ordinary AppKit Quit after the visible fixture card. The
+checker requires confirmed revocation and a clean guest exit in both
+modes. If observation times out, it requests AppKit Quit and waits
+before ending the private process group. Only the three status files `provenance`,
+`accessibility-receipt` and `board-receipt` are retained for sharing.
+Inputs, credential links, application logs and the guest disk live in
+a separate temporary directory that the checker removes on exit. Quit lets an in-flight sign-in finish and revokes
 its session before stopping the guest. A timed-out process records that
 revocation could not be confirmed.
 
