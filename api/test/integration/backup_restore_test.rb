@@ -424,6 +424,26 @@ class BackupRestoreTest < CommittingTestCase
     end
   end
 
+  test "runtime staging requires the exact migration set and an unused destination" do
+    walk = Walk.new(seed: 608).run
+    file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    older = dump_changed_by(file, "DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations)")
+    options = { target: target(@scratch), workspace_id: walk.workspace_id, stage_runtime: true }
+
+    error = assert_raises(B::Failed) { B.restore(older, **options) }
+    assert_match(/same schema/, error.message)
+    refute database_exists?(@scratch)
+    assert_equal [ "#{@scratch}_earlier" ], restoring_databases
+
+    _out, err, status = bin_restore(@scratch, file, "--stage-runtime")
+    assert status.success?, err
+    on_database(@scratch) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
+    error = assert_raises(B::Refused) { B.restore(file, **options) }
+    assert_match(/already exists/, error.message)
+    assert_raises(B::Refused) { B.restore(file, **options, replace: true) }
+    on_database(@scratch) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
+  end
+
   # This version's code cannot replay a log whose schema it has never
   # seen, and it has no migration that goes back.
   test "a dump made by a later version is refused, and the database is left as it was" do

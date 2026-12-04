@@ -1132,6 +1132,17 @@ read. `dc`, `clean`, `$support`, `$server` and `$project` are used under
 these names in the rest of this guide.
 
 Then quit `Leverage.app`, so that it does not start the services again.
+For a runtime cutover or reverse restore, stop all writers first. Point the
+backup service at an unused database name in the destination cluster and
+run `bin/restore /backups/<file> --stage-runtime` with a supporting image.
+The dump must contain exactly the migrations in that image. The command
+restores and replays a temporary copy, then renames it to the destination.
+If another database takes the name, both databases survive and the error
+names the verified copy. Inspect both before choosing which to reopen.
+Keep the source stopped and retain its volume and secrets. After a target
+write, make a new target backup and reverse-restore that backup into a
+fresh destination before starting the previous runtime.
+
 Before the restore, check that the dump is of this workspace: the two
 commands must print the same ID.
 

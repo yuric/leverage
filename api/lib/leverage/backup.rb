@@ -257,19 +257,28 @@ module Leverage
     # step fails; returns the target restored. workspace_id limits the
     # replay test to one workspace (tests); the maintainer's restore checks
     # them all.
-    def restore(file, replace: false, target: nil, workspace_id: nil, spawner: SPAWN)
+    def restore(file, replace: false, stage_runtime: false, target: nil, workspace_id: nil, spawner: SPAWN)
       target ||= Target.current
       raise Failed, "There is no dump at #{file}." unless File.file?(file) && File.readable?(file)
 
-      if holds_events?(target) && !replace
+      if stage_runtime
+        raise Refused, "--stage-runtime cannot replace a database." if replace
+        raise Refused, "The staging destination #{target.database} already exists." if database_exists?(target)
+      elsif holds_events?(target) && !replace
         raise Refused, "The database #{target.database} holds events. Nothing was changed. " \
                        "To replace it with the dump, run bin/restore again with --replace."
       end
 
       tool!(target, spawner, "pg_restore", "--list", file)
       staging = target.with(database: "#{target.database}#{STAGING}#{SecureRandom.hex(4)}")
-      restore_into(staging, file, workspace_id, spawner)
-      replace_with(target, staging, spawner)
+      restore_into(staging, file, workspace_id, spawner, same_schema: stage_runtime)
+      if stage_runtime
+        # Publish only by renaming. A destination created during replay wins
+        # the race and the verified staging database remains recoverable.
+        rename_database(target, from: staging.database)
+      else
+        replace_with(target, staging, spawner)
+      end
       target
     end
 
@@ -281,22 +290,23 @@ module Leverage
     # already current, and does nothing once the migration has run. On any
     # failure, of whatever kind, staging is dropped, the target was never
     # touched, and the error is a Failed.
-    def restore_into(staging, file, workspace_id, spawner)
+    def restore_into(staging, file, workspace_id, spawner, same_schema: false)
       tool!(staging, spawner, "createdb", *staging.connection_args, "--maintenance-db=#{MAINTENANCE_DATABASE}",
         staging.database)
+      created = true
       pg_restore!(staging, spawner, file, "pre-data", "data")
       forget_transaction_ids(staging)
       pg_restore!(staging, spawner, file, "post-data")
       connected_to(staging) do
         load_tasks
-        migrate!
+        migrate!(same_schema: same_schema)
         end_bearer_tokens!
         DbGrants.apply(ActiveRecord::Base.lease_connection)
         StepRepair.call unless StepRepair.migrated?
         verify!(workspace_id)
       end
     rescue StandardError => error
-      drop_quietly(staging, spawner)
+      drop_quietly(staging, spawner) if created
       raise if error.is_a?(Failed)
 
       raise Failed, "#{error.class.name}: #{first_line(error.message)}"
@@ -478,17 +488,22 @@ module Leverage
     # have was made by a later one, whose log this code cannot vouch for
     # and whose schema no migration here takes back: it is refused. No
     # schema file is written.
-    def migrate!
+    def migrate!(same_schema: false)
       pool = ActiveRecord::Base.connection_pool
       context = ActiveRecord::MigrationContext.new(Rails.application.paths["db/migrate"].existent,
         pool.schema_migration, pool.internal_metadata)
-      unknown = context.get_all_versions - context.migrations.map(&:version)
+      applied = context.get_all_versions
+      known = context.migrations.map(&:version)
+      if same_schema && applied.sort != known.sort
+        raise Refused, "Runtime migration and rollback require the same schema as the dump."
+      end
+      unknown = applied - known
       unless unknown.empty?
         raise Failed, "the dump was made by a later version of Leverage than this one (it names the " \
                       "migration #{unknown.max}, which this version does not have). Restore it with that version."
       end
 
-      context.migrate
+      context.migrate unless same_schema
       ActiveRecord::Base.descendants.each(&:reset_column_information)
     end
 

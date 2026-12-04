@@ -719,3 +719,25 @@ probe exit status. The checker deletes the single-boot guest disk. The earlier e
 labels. The API and board model verified the task title at that stage.
 [ADR 0032](../adr/0032-evaluate-an-app-managed-linux-runtime.md) lists
 the complete remaining evaluation and release requirements.
+
+## Signed beta.6 migration and reverse restore, December 4, 2026
+
+The Apple Silicon rehearsal used the signed beta.6 API image on both sides.
+The source was a disposable hosted workspace with one task, one comment,
+one verified login and one interrupted login. Its backup held 18 events
+and 42 migrations. With the source stopped and its volume retained,
+a fresh Docker-free Linux guest restored the dump. The compared workspace,
+task, comment, credential, event and migration rows matched. Replay passed.
+
+After fresh hosted sign-in, the guest API accepted a second comment.
+With the guest writers stopped, a fresh backup contained 19 events.
+A separate rollback volume refused a truncated archive, then restored
+the intact archive after guest shutdown. Both comments, credential states
+and all 19 events matched the guest snapshot. Replay and audit passed.
+The four beta.6 services reopened the board after another hosted sign-in.
+
+This exercised the released restore command on an isolated Mac fixture.
+The newer operator command in [Deployment](../DEPLOY.md) separately checks
+migration-set equality and requires an unused destination. The installed
+app still needs automated writer fencing across crashes, cutover selection
+and a rehearsal through its normal launch path before public rollout.

@@ -249,7 +249,9 @@ rule of a token provider, and every opencode reply file, is `invented`
   and audited the original 16 events. The [same-schema migration rehearsal](../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)
   restored a synthetic workspace with two saved tasks and verified a third
   task written through the target API. Rollback reopened the original
-  volume before target writes. Public packaging, installed-beta cutover
+  volume before target writes. The [signed beta.6 round trip](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
+  also recovered a guest-side comment on a separate rollback volume.
+  Public packaging, installed-beta cutover
   and a live-app push under production scoped credentials are among the
   open gates in ADR 0032. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
   returned a verified static-site archive to the Mac. The repository approval fixture
