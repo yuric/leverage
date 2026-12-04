@@ -250,6 +250,10 @@ As GitHub showed on 2026-12-02:
   A window observer also saw the synthetic task title in the signed
   guest-backed app. A separate ordinary Quit revoked the disposable
   hosted session before the guest stopped.
+  The [two-launch rehearsal](../scripts/runtime-prototype/hosted/README.md#verify-a-task-survives-a-private-reopen)
+  checks the same task and its history across separate guest and app
+  processes. Each launch authenticates separately and revokes its own
+  hosted session on ordinary Quit. The retained test disk is disposable.
 
 - **Hosted apps (milestone 9)** are in this build by the owner's decision
   of 1 December 2026. On 1 December 2026 Claude, as the owner's delegated

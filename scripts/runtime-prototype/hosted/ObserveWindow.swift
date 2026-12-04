@@ -6,6 +6,7 @@ guard CommandLine.arguments.count == 3, let pid = Int32(CommandLine.arguments[1]
       let app = NSRunningApplication(processIdentifier: pid),
       app.bundleIdentifier == "local.leverage.privateworkspace-rehearsal" else { exit(2) }
 let phase = CommandLine.arguments[2]
+if phase == "quit" { exit(app.terminate() ? EXIT_SUCCESS : EXIT_FAILURE) }
 guard phase == "form" || phase == "board" else { exit(2) }
 AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
 let root = AXUIElementCreateApplication(pid)

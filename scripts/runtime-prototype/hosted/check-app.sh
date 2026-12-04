@@ -2,8 +2,8 @@
 # Drive and observe one signed rehearsal window with an explicitly authorized account.
 set -euo pipefail
 umask 077
-if [[ "$#" != 4 || ! -d "$1" || ! -f "$2" || ! -f "$3" || -e "$4" ]]; then
-  echo "Usage: $0 PRIVATE_APP PRIVATE_EMAIL_FILE PRIVATE_PASSWORD_FILE NEW_EVIDENCE_DIR" >&2
+if [[ ( "$#" != 4 && "$#" != 6 ) || ! -d "$1" || ! -f "$2" || ! -f "$3" || -e "$4" ]]; then
+  echo "Usage: $0 PRIVATE_APP PRIVATE_EMAIL_FILE PRIVATE_PASSWORD_FILE NEW_EVIDENCE_DIR [seed|reopen PRIVATE_SUPPORT]" >&2
   exit 2
 fi
 : "${LEVERAGE_SIGNING_TEAM:?Select the expected Apple signing team}"
@@ -32,13 +32,21 @@ MOUNT
   shasum -a 256 "$source_dir"/{ObserveWindow.swift,check-app.sh,run-observed-app.py}
   codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^(Identifier|CodeDirectory|CDHash)='
 } > "$run/provenance"
-mkdir "$run"/{home,tmp,support,inputs,tools}
+mkdir "$run"/{home,tmp,inputs,tools}
+mode=${5:-fresh}
+support="$run/support"
+case "$mode" in
+  fresh) [[ "$#" = 4 ]]; mkdir "$support" ;;
+  seed) [[ "$6" = /* && ! -e "$6" ]]; mkdir "$6"; support=$(cd "$6" && pwd -P) ;;
+  reopen) [[ "$6" = /* && -d "$6" && ! -L "$6" ]]; support=$(cd "$6" && pwd -P) ;;
+  *) exit 2 ;;
+esac
 ln -s "$(cd "$(dirname "$2")" && pwd)/$(basename "$2")" "$run/inputs/email"
 ln -s "$(cd "$(dirname "$3")" && pwd)/$(basename "$3")" "$run/inputs/password"
 xcrun swiftc "$source_dir/ObserveWindow.swift" -o "$run/observe"
 start=$SECONDS
 env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$run/home" CFFIXED_USER_HOME="$run/home" TMPDIR="$run/tmp" LANG=en_US.UTF-8 \
-  LEVERAGE_SUPPORT_DIR="$run/support" LEVERAGE_TOOL_DIR="$run/tools" LEVERAGE_NOTIFICATIONS=off LEVERAGE_TOKEN_STORE=memory \
+  LEVERAGE_SUPPORT_DIR="$support" LEVERAGE_PRIVATE_REHEARSAL_MODE="$mode" LEVERAGE_TOOL_DIR="$run/tools" LEVERAGE_NOTIFICATIONS=off LEVERAGE_TOKEN_STORE=memory \
   LEVERAGE_PRIVATE_AX_REQUIRED=1 LEVERAGE_PRIVATE_REHEARSAL_INPUTS="$run/inputs" \
   /usr/bin/python3 -I "$source_dir/run-observed-app.py" "$app/Contents/MacOS/LeverageApp" "$run" > "$run/private.log" 2>&1 &
 supervisor=$!
@@ -64,11 +72,12 @@ observe() {
 }
 result=0
 observe form form-ready form-observed && observe board ready observed || result=1
+if [[ "$mode" != fresh && "$result" = 0 ]]; then "$run/observe" "$child" quit || result=1; fi
 wait "$supervisor" || result=1
 [[ ! -e "$run/deadline" ]] || result=1
 grep -E '^PRIVATE_GUEST|^LEVERAGE_PROBE_(OK|TIMING|DENIED|HOSTED)|^Private app check failed' "$run/private.log" > "$run/board-receipt" || result=1
 printf 'debug_process_through_shutdown_seconds=%s\n' "$((SECONDS-start))" >> "$run/board-receipt"
 cat "$run/board-receipt"
-disk="$run/support/private-workspace-rehearsal/guest/workspace.raw"
-if [[ -f "$disk" ]]; then /bin/rm "$disk"; fi
+disk="$support/private-workspace-rehearsal/guest/workspace.raw"
+if [[ "$mode" == fresh && -f "$disk" ]]; then /bin/rm "$disk"; fi
 exit "$result"
