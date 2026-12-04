@@ -234,21 +234,22 @@ public protocol OwnerAPI: Sendable {
     /// `stop_action`.
     func stopAction(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `waive_action`.
-    func waiveAction(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func waiveAction(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome
     /// `mark_action_done`.
     func markActionDone(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `overturn_approval`.
     func overturnApproval(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
     /// `retry_snapshot`: the id is the task (FR-173).
-    func retrySnapshot(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func retrySnapshot(taskID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome
     /// `retry_build`: the id is the Deploy a live app (FR-175).
-    func retryBuild(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func retryBuild(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome
     /// `retry_deploy`: the same digest under the same approval (FR-180).
-    func retryDeploy(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func retryDeploy(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome
     /// `set_app_share`: Share on or off on a live app (FR-187).
-    func setAppShare(actionID: UUID, shared: Bool, key: IdempotencyKey) async throws -> PlainOutcome
+    func setAppShare(actionID: UUID, shared: Bool, liveAppRevision: Int?, key: IdempotencyKey) async throws
+        -> PlainOutcome
     /// `remove_app`: takes the app, its database and its images down (FR-187).
-    func removeApp(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome
+    func removeApp(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome
     /// `change_workspace_settings`.
     func changeWorkspaceSettings(_ request: ChangeWorkspaceSettingsRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<WorkspaceSettings>
@@ -288,5 +289,33 @@ extension OwnerAPI {
         case .shown(let issued): return issued.helperToken
         case .repeated, nil: return nil
         }
+    }
+}
+
+/// The Live app card's commands without the card's revision, as every
+/// caller other than the card sends them: checked against the state now.
+public extension OwnerAPI {
+    func waiveAction(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await waiveAction(actionID: actionID, liveAppRevision: nil, key: key)
+    }
+
+    func retrySnapshot(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await retrySnapshot(taskID: taskID, liveAppRevision: nil, key: key)
+    }
+
+    func retryBuild(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await retryBuild(actionID: actionID, liveAppRevision: nil, key: key)
+    }
+
+    func retryDeploy(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await retryDeploy(actionID: actionID, liveAppRevision: nil, key: key)
+    }
+
+    func setAppShare(actionID: UUID, shared: Bool, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await setAppShare(actionID: actionID, shared: shared, liveAppRevision: nil, key: key)
+    }
+
+    func removeApp(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await removeApp(actionID: actionID, liveAppRevision: nil, key: key)
     }
 }

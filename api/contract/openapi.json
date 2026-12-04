@@ -5449,7 +5449,7 @@
       "post": {
         "operationId": "override_check",
         "summary": "Overrides one failed or errored check for one task.",
-        "description": "Stores who, when and why. At `action.requested` it approves the action. Overriding the check that stopped an action is the owner approving it: the same command runs approve_action, with its fresh lease rule. Deploy a live app is approved only by the owner for the digest shown (FR-176): overriding the check that stopped it requests it again and holds the task with owner_approval.",
+        "description": "Stores who, when and why. At `action.requested` it approves the action. Overriding the check that stopped an action is the owner approving it: the same command runs approve_action, with its fresh lease rule. Deploy a live app is approved only by the owner for the digest shown (FR-176): overriding the check that stopped it requests it again, runs the gates in force at that request, and holds the task with owner_approval once they clear.",
         "tags": [
           "owner"
         ],
@@ -11098,7 +11098,7 @@
       "post": {
         "operationId": "set_app_share",
         "summary": "Turns Share on or off for a live app.",
-        "description": "The id is the Deploy a live app. Queues a set_share helper request and writes no event: app.share_set is written when the helper reports the change made, and a failure opens Live app change failed. Refused invalid_state while no receipt names an app, or after app.removed (FR-187).",
+        "description": "The id is the Deploy a live app. Queues a set_share helper request and writes no event: app.share_set is written when the helper reports the change made, and a failure opens Live app change failed. Refused invalid_state while no receipt names an app, or after app.removed; with a reason while the helper still makes a change of the app, or has not yet said that one the timer ended has stopped, and when the request does not name the Live app card it was chosen on (live_app_revision); and, once the task is cancelled, for Share on, where Share off is still accepted (FR-181, FR-187).",
         "tags": [
           "owner"
         ],
@@ -11182,7 +11182,7 @@
       "post": {
         "operationId": "remove_app",
         "summary": "Removes a live app.",
-        "description": "The id is the Deploy a live app. Queues a remove_app helper request with scope app, which takes the app, its database and its images down, and writes no event: app.removed is written when the helper reports it done, and a failure opens Live app change failed. For a started deploy held with deploy_failed whose receipt was not accepted, the request has scope deploy and the deploy's grant, and takes down what that deploy created (FR-178). The same teardown is asked for again on a deploy waived or cancelled whose teardown failed, Try again on its Live app change failed item, which stays open until the helper reports it done, in whatever state its task is in (a deploy waived in review is kept through Edit contract); refused while that teardown is being made (FR-180). Refused invalid_state otherwise while no receipt names an app, or after app.removed (FR-187).",
+        "description": "The id is the Deploy a live app. Queues a remove_app helper request with scope app, which takes the app, its database and its images down, and writes no event: app.removed is written when the helper reports it done, and a failure opens Live app change failed. For a started deploy held with deploy_failed whose receipt was not accepted, the request has scope deploy and the deploy's grant, and takes down what that deploy created (FR-178). The same teardown is asked for again on a deploy waived or cancelled whose teardown failed, Try again on its Live app change failed item, which stays open until the helper reports it done, in whatever state its task is in (a deploy waived in review is kept through Edit contract); refused while that teardown is being made (FR-180). Refused invalid_state otherwise while no receipt names an app, or after app.removed; with a reason while the helper still makes a change of the app, or has not yet said that one the timer ended has stopped; and with a reason that says to update the app when the request names neither the Live app card it was chosen on (live_app_revision) nor a Needs you item (binding), whatever it would remove (FR-181, FR-187). A cancelled task's live app is removed as in Finishing and Done.",
         "tags": [
           "owner"
         ],
@@ -13842,7 +13842,7 @@
       "BoundChoiceRequest": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {"binding": {"$ref": "#/components/schemas/SolutionBinding"}},
+        "properties": {"binding": {"$ref": "#/components/schemas/SolutionBinding"}, "live_app_revision": {"$ref": "#/components/schemas/LiveAppRevision"}},
         "required": [],
         "examples": [{}]
       },
@@ -14008,7 +14008,7 @@
       "Refusal": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Why a command was refused. `code` is a registry refusal; `rule_id` and `reason` are set for `blocked_by_rule`. `reason` is also set for `add_task_limit`: which of the agent's Add task limits was met (UX-14). A bound Raise the cap choice refused with `invalid_state` can give its amount requirement in `reason` (FR-137), and Edit contract or Complete contract refused with `invalid_state` for dropping a Deploy a live app still bound to the hosting service says so in `reason` (FR-180).",
+        "description": "Why a command was refused. `code` is a registry refusal; `rule_id` and `reason` are set for `blocked_by_rule`. `reason` is also set for `add_task_limit`: which of the agent's Add task limits was met (UX-14). A bound Raise the cap choice refused with `invalid_state` can give its amount requirement in `reason` (FR-137), and Edit contract or Complete contract refused with `invalid_state` for dropping a Deploy a live app still bound to the hosting service, or for adding one after a deploy that reached the hosting service was dropped, says so in `reason` (FR-180). The owner's Approve or Stop of a Deploy a live app refused with `invalid_state` for naming no binding gives in `reason` where to answer instead (FR-176).",
         "properties": {
           "code": {
             "type": "string",
@@ -17097,7 +17097,8 @@
             },
             "maxItems": 50
           },
-          "binding": {"$ref": "#/components/schemas/SolutionBinding"}
+          "binding": {"$ref": "#/components/schemas/SolutionBinding"},
+          "live_app_revision": {"$ref": "#/components/schemas/LiveAppRevision"}
         },
         "required": [
           "criterion_ids"
@@ -19861,6 +19862,13 @@
               "null"
             ],
             "description": "For run_add_checks and verify on a login: the account email the provider's tool reports; else null. Kept on the credential row, never in an event."
+          },
+          "app_found": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For a finished remove_app: true when the hosting service had an app of the task to take down, false when it answered that the task has none (404 not_found); absent or null otherwise, and from an earlier helper. Kept on the request row, never in an event. Only true is evidence that the hosting service binds the task's app to an action, which refuses adding Deploy a live app again (FR-180, docs/IMPLEMENTATION.md question 57)."
           }
         },
         "required": [
@@ -30257,6 +30265,11 @@
           }
         ]
       },
+      "LiveAppRevision": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "The revision of the Live app card a button was drawn from: the LiveApp's revision, sent back by a command of the card (approve_action, stop_action, waive_action, retry_build, retry_deploy, retry_snapshot, set_app_share, remove_app, return_for_rework). Refused invalid_state, with a reason that says to look at the card again, when the deploy has an event since, so a command whose effect is decided when it runs (Remove app's scope, the build or deploy a Try again or a Waive answers, a Share) never acts on a state newer than the card showed (FR-176, FR-181, FR-187). An owner's card command on Deploy a live app must carry it or a Needs you binding, which names the item and revision instead: with neither, it is refused invalid_state with a reason that says to update the app, and nothing is queued. The helper's own Stop and commands on other kinds of action carry none."
+      },
       "LiveApp": {
         "type": "object",
         "additionalProperties": false,
@@ -30270,6 +30283,11 @@
             "type": "string",
             "format": "uuid",
             "description": "The workspace, which the hosting service's paths name."
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The seq of the last event about the deploy, its own and its holds'. Card commands send it back as live_app_revision."
           },
           "step": {
             "type": "string",
@@ -30338,6 +30356,10 @@
             "type": "boolean",
             "description": "Whether the last app.share_set since the receipt turned Share on."
           },
+          "share_unconfirmed": {
+            "type": "boolean",
+            "description": "Whether the last Share change the owner asked for on this live app ended with no recorded success: its set_share request failed, was ended by the timer, or is still unfinished. The hosting service may have made the change all the same, so shared is not confirmed and the card says so (FR-187). False once a later Share change is reported made."
+          },
           "pending": {
             "type": [
               "string",
@@ -30353,7 +30375,11 @@
           },
           "share_offered": {
             "type": "boolean",
-            "description": "Whether the card offers Share on or Share off: Set app share would be accepted now (its task state and live_app guards), and no change is pending (FR-181, FR-187). The card adds no rule of its own."
+            "description": "Whether the card offers the Share toggle, which asks for the opposite of shared: Set app share would accept it now (its task state and live_app guards; on a cancelled task only Share off, so never for a private app there), and no change is pending or waiting for the helper's word that it stopped (FR-181, FR-187). The card adds no rule of its own."
+          },
+          "make_private_offered": {
+            "type": "boolean",
+            "description": "Whether the card offers Make private, which sends Set app share with shared false whatever shared says: Set app share would accept it now, no change is pending, and either share_unconfirmed is true or the task is cancelled and its app is not recorded as shared (so a cancelled task's app can always be made private, though its toggle is not offered). The card leaves it out beside a toggle that already asks for Share off (FR-187)."
           },
           "remove_offered": {
             "type": "boolean",
@@ -30363,26 +30389,32 @@
         "required": [
           "action_id",
           "workspace_id",
+          "revision",
           "step",
           "helper_step",
           "cause",
           "address",
           "shared",
+          "share_unconfirmed",
           "pending",
           "share_offered",
+          "make_private_offered",
           "remove_offered"
         ],
         "examples": [
           {
             "action_id": "00000000-0000-4000-8000-000000000301",
             "workspace_id": "00000000-0000-4000-8000-000000000303",
+            "revision": 42,
             "step": "live",
             "helper_step": null,
             "cause": null,
             "address": "https://pocket-to-do-7k2q.apps.example",
             "shared": false,
+            "share_unconfirmed": true,
             "pending": "share_on",
             "share_offered": false,
+            "make_private_offered": false,
             "remove_offered": false
           }
         ]
@@ -30625,7 +30657,8 @@
         "properties": {
           "shared": {
             "type": "boolean"
-          }
+          },
+          "live_app_revision": {"$ref": "#/components/schemas/LiveAppRevision"}
         },
         "required": [
           "shared"

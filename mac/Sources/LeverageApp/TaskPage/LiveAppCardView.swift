@@ -33,15 +33,24 @@ struct LiveAppCardView: View {
                 .background(Tokens.Palette.inset, in: RoundedRectangle(cornerRadius: Tokens.Radius.card, style: .continuous))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(LiveAppCopy.title.text)
+                // The dialog hands its buttons the Remove app captured at the
+                // click: its dismissal clears model.removal before the
+                // button's action runs, so the button sends its own copy.
                 .spotlightConfirmationDialog(
                     LiveAppCopy.removeQuestion.text,
                     isPresented: Binding(get: { model.isConfirmingRemove }, set: { if !$0 { model.dismissRemove() } }),
-                    titleVisibility: .visible
-                ) {
-                    Button(LiveAppCopy.removeApp.text, role: .destructive) { Task { await model.confirmRemove() } }
+                    titleVisibility: .visible,
+                    presenting: model.removal
+                ) { removal in
+                    Button(LiveAppCopy.removeApp.text, role: .destructive) { Task { await model.confirmRemove(removal) } }
                     Button(LiveAppCopy.keepApp.text, role: .cancel) { model.dismissRemove() }
-                } message: {
+                } message: { _ in
                     Text(LiveAppCopy.removeExplanation.text)
+                }
+                .spotlightSheet(isPresented: Binding(
+                    get: { model.rework != nil }, set: { if !$0 { model.dismissRework() } })
+                ) {
+                    LiveAppReworkSheet(model: model)
                 }
         }
     }
@@ -77,8 +86,8 @@ struct LiveAppCardView: View {
             } else {
                 buttons(card, shared: card.shared)
             }
-            if let failure = model.failure {
-                Text(verbatim: failure.text)
+            if let failure = model.failureLine {
+                Text(verbatim: failure)
                     .font(.system(size: Tokens.FontSize.small))
                     .foregroundStyle(Tokens.Tone.stop.foreground)
             }
@@ -192,5 +201,32 @@ struct LiveAppCardView: View {
         } else {
             base
         }
+    }
+}
+
+/// Return for rework from the card: Needs you's criteria selector for the
+/// same choice, prefilled with the recommended criteria, for the item the
+/// owner clicked on.
+private struct LiveAppReworkSheet: View {
+    @Bindable var model: LiveAppCardModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(LiveAppCopy.returnForRework.text).font(.headline)
+            ReworkCriteriaToggles(selection: Binding(
+                get: { model.rework?.selection ?? ReworkSelection(criteria: [], selected: []) },
+                set: { model.rework?.selection = $0 }))
+            HStack {
+                Spacer()
+                Button(NeedsYouCopy.goBack.text) { model.dismissRework() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel(NeedsYouCopy.goBack.text)
+                Button(LiveAppCopy.returnForRework.text) { Task { await model.confirmRework() } }
+                    .accessibilityLabel(LiveAppCopy.returnForReworkHint.text)
+            }
+        }
+        .disabled(model.isBusy)
+        .padding(20)
+        .frame(width: 420)
     }
 }

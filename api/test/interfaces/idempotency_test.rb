@@ -237,7 +237,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   test "failed teardown retry binds the action and revision and queues a single scoped teardown over HTTP" do
     task, action = deploy_task("started")
     prepared = owner_call(ids: { "id" => action.id })
-    engine("waive_action", @scenario.owner, { "id" => action.id }, caller_kind: "owner")
+    engine("waive_action", @scenario.owner, { "id" => action.id }.merge(card(action)), caller_kind: "owner")
     teardown = HelperRequest.find_by!(workspace_id: @scenario.workspace_id, kind: "remove_app", state: "queued")
     engine("report_request_result", @scenario.helper, { "id" => teardown.id, "result" => { "outcome" => "failed", "checks" => [] } }, caller_kind: "helper")
     item = InboxItem.find_by!(workspace_id: @scenario.workspace_id, about_id: task.id, kind: "app_change_failed")
@@ -272,7 +272,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   test "live app failure items offer Other on both new and retained reads" do
     app = live_app
     prepared = owner_call(ids: { "id" => app.id })
-    call("remove_app", token: prepared.token, ids: prepared.ids, key: new_key)
+    call("remove_app", token: prepared.token, ids: prepared.ids, key: new_key, body: card(app))
     assert_response :ok
     removal = HelperRequest.find_by!(workspace_id: @scenario.workspace_id, kind: "remove_app", state: "queued")
     engine("report_request_result", @scenario.helper, { "id" => removal.id, "result" => { "outcome" => "failed", "checks" => [] } }, caller_kind: "helper")
@@ -1250,7 +1250,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   def retry_snapshot
     task, action = deploy_task("in_review")
     hosted_hold("snapshot_failed", task, action)
-    owner_call(ids: { "id" => task.id })
+    owner_call(ids: { "id" => task.id }, body: card(action))
   end
 
   def record_image_digest
@@ -1268,7 +1268,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   def retry_build
     task, action = deploy_task("awaiting_build")
     hosted_hold("build_unavailable", task, action)
-    owner_call(ids: { "id" => action.id })
+    owner_call(ids: { "id" => action.id }, body: card(action))
   end
 
   def start_deploy
@@ -1301,7 +1301,7 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
   def retry_deploy
     task, action = deploy_task("started")
     hosted_hold("deploy_failed", task, action)
-    owner_call(ids: { "id" => action.id })
+    owner_call(ids: { "id" => action.id }, body: card(action))
   end
 
   def live_app
@@ -1310,9 +1310,18 @@ class IdempotencyHttpTest < ActionDispatch::IntegrationTest
     action
   end
 
-  def set_app_share = owner_call(ids: { "id" => live_app.id }, body: { "shared" => true })
+  # What a Live app card command names: the card it was chosen on (FR-181).
+  def card(action) = { "live_app_revision" => Leverage::HostedApps.card_revision(action) }
 
-  def remove_app = owner_call(ids: { "id" => live_app.id })
+  def set_app_share
+    app = live_app
+    owner_call(ids: { "id" => app.id }, body: { "shared" => true }.merge(card(app)))
+  end
+
+  def remove_app
+    app = live_app
+    owner_call(ids: { "id" => app.id }, body: card(app))
+  end
 
   def action_call(task)
     Call.new(token: token(builder_seat), ids: { "id" => task.id, "aid" => Action.find_by!(task_id: task.id).id })

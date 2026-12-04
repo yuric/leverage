@@ -393,8 +393,9 @@ extension OwnerClient {
         try await transport.command(.stopAction, path: ["id": actionID.contractString], key: key)
     }
 
-    public func waiveAction(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await transport.command(.waiveAction, path: ["id": actionID.contractString], key: key)
+    public func waiveAction(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(
+            .waiveAction, path: ["id": actionID.contractString], body: Self.liveAppBody(liveAppRevision), key: key)
     }
 
     public func markActionDone(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
@@ -405,25 +406,37 @@ extension OwnerClient {
         try await transport.command(.overturnApproval, path: ["id": actionID.contractString], key: key)
     }
 
-    public func retrySnapshot(taskID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await transport.command(.retrySnapshot, path: ["id": taskID.contractString], key: key)
-    }
-
-    public func retryBuild(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await transport.command(.retryBuild, path: ["id": actionID.contractString], key: key)
-    }
-
-    public func retryDeploy(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await transport.command(.retryDeploy, path: ["id": actionID.contractString], key: key)
-    }
-
-    public func setAppShare(actionID: UUID, shared: Bool, key: IdempotencyKey) async throws -> PlainOutcome {
+    public func retrySnapshot(taskID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
         try await transport.command(
-            .setAppShare, path: ["id": actionID.contractString], body: SetAppShareRequest(shared: shared), key: key)
+            .retrySnapshot, path: ["id": taskID.contractString], body: Self.liveAppBody(liveAppRevision), key: key)
     }
 
-    public func removeApp(actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
-        try await transport.command(.removeApp, path: ["id": actionID.contractString], key: key)
+    public func retryBuild(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(
+            .retryBuild, path: ["id": actionID.contractString], body: Self.liveAppBody(liveAppRevision), key: key)
+    }
+
+    public func retryDeploy(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(
+            .retryDeploy, path: ["id": actionID.contractString], body: Self.liveAppBody(liveAppRevision), key: key)
+    }
+
+    public func setAppShare(actionID: UUID, shared: Bool, liveAppRevision: Int?, key: IdempotencyKey) async throws
+        -> PlainOutcome {
+        try await transport.command(
+            .setAppShare, path: ["id": actionID.contractString],
+            body: SetAppShareRequest(shared: shared, liveAppRevision: liveAppRevision), key: key)
+    }
+
+    /// The body of a Live app card command with no other field: the card's
+    /// revision, or no body at all without one, as before (FR-181).
+    static func liveAppBody(_ revision: Int?) -> LiveAppCommandRequest? {
+        revision.map { LiveAppCommandRequest(liveAppRevision: $0) }
+    }
+
+    public func removeApp(actionID: UUID, liveAppRevision: Int?, key: IdempotencyKey) async throws -> PlainOutcome {
+        try await transport.command(
+            .removeApp, path: ["id": actionID.contractString], body: Self.liveAppBody(liveAppRevision), key: key)
     }
 
     public func changeWorkspaceSettings(_ request: ChangeWorkspaceSettingsRequest, key: IdempotencyKey) async throws

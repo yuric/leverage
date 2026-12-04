@@ -85,11 +85,14 @@ class StateTableFinishingOwnerTest < ActiveSupport::TestCase
   end
 
   def params
-    case @row.command
+    fields = case @row.command
     when "return_for_rework" then { "id" => @task.id, "criterion_ids" => [] }
     when "offer_task_again" then { "id" => @task.id }
     else { "id" => @action.id }
     end
+    # An owner's card command on a deploy names its card (FR-181).
+    named = @action.kind == "deploy" && Leverage::HostedApps::CARD_COMMANDS.key?(@row.command)
+    named ? fields.merge("live_app_revision" => Leverage::HostedApps.card_revision(@action)) : fields
   end
 
   def substitutes

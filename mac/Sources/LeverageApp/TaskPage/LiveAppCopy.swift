@@ -24,11 +24,13 @@ enum LiveAppCopy: OwnerFacingCopy {
     case buildDockerNotRunning, buildDockerNotInstalled, buildDockerUnsupported, buildNoHelper, buildUnknown
 
     // The other states.
-    case waitingForReview, waitingForApproval, digestLabel
+    case waitingForReview, waitingForApproval, checkingBeforeApproval, digestLabel
     case livePrivate, liveShared, liveNoDetails, databaseFull, addressLabel, qrLabel
     case goneRemoved, goneWaived, goneCancelled, unknownStep
     // A Share or Remove app the helper has not yet reported (FR-187).
     case makingShared, makingPrivate, removing
+    // A Share change that ended with no confirmed result (FR-187).
+    case liveUnconfirmed, makePrivate, makePrivateHint
 
     // The buttons, and what VoiceOver reads for each.
     case approveDeploy, stop, waive, tryAgain, returnForRework, open, copy, copyLink, share, removeApp
@@ -89,6 +91,7 @@ enum LiveAppCopy: OwnerFacingCopy {
 
         case .waitingForReview: "It goes online after the work passes its review and you approve the deploy."
         case .waitingForApproval: "Built on this Mac. It goes online when you approve it."
+        case .checkingBeforeApproval: "Your rules are checking this deploy before it asks for your approval."
         case .digestLabel: "Image digest"
         case .livePrivate: "Online. Only you can open it."
         case .liveShared: "Online. Anyone with the link can open it."
@@ -103,6 +106,9 @@ enum LiveAppCopy: OwnerFacingCopy {
         case .makingShared: "Making it shared…"
         case .makingPrivate: "Making it private…"
         case .removing: "Removing the app…"
+        case .liveUnconfirmed: "Online. Leverage couldn't confirm who can open it. Make it private to be sure."
+        case .makePrivate: "Make private"
+        case .makePrivateHint: "Make the app private, so only you can open it"
 
         case .approveDeploy: "Approve deploy"
         case .stop: "Stop"

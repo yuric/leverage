@@ -680,39 +680,46 @@ public final class HostedAccountAccess {
     /// hosted session is forgotten. The caller finishes with
     /// `finishRevocation`.
     private func revokeDeleted(_ account: UUID, localToken: String, bearer: String) {
-        let opened = openSession.opening
-        if opened?.accountID == account { ending() }
+        let opened = openSession.opening.flatMap { $0.accountID == account ? $0 : nil }
+        if opened != nil { ending() }
         deletedAccounts.insert(account)
         var written = record.write(RevocationRecord.accountName(account))
-        written = record.write(RevocationRecord.leaseName(localToken)) && written
         written = record.write(RevocationRecord.sessionName(bearer)) && written
-        if !written { unrecordedRevocation = true }
-        pendingTokens.insert(localToken)
         // The lease stored now: when it cannot be read, the account's
         // file answers for it once it can (`revocation(for:)`).
-        let stored = try? loadLease()
-        let inUse = latestObservation?.accountID == account
-        guard opened?.accountID == account || stored?.accountID == account || inUse else { return }
-        // The hosted sessions of that account: the one the deletion was
-        // sent with, and the one its stored lease was validated with.
-        var theirs: Set<String> = [HostedWorkspaceLease.digest(bearer)]
-        if stored?.accountID == account, let session = stored?.hostedSession { theirs.insert(session) }
-        if let opened, opened.accountID == account { theirs.insert(opened.session) }
-        if inUse, stored?.accountID != account, opened?.accountID != account {
-            // Only a lease no longer stored is that account's: its token
-            // is revoked, and what is stored and open is another's.
-            if let token = latestObservation?.localToken {
-                pendingTokens.insert(token)
-                if !record.write(RevocationRecord.leaseName(token)) { unrecordedRevocation = true }
-            }
-            return
+        var stored = (try? loadLease()).flatMap { $0?.accountID == account ? $0 : nil }
+        let observed = latestObservation.flatMap { $0.accountID == account ? $0 : nil }
+        // A reply to whatever was asked for that account's lease or
+        // opening is of an earlier state.
+        if opened != nil || stored != nil { generation = UUID() }
+        // Each lease is asked on its own whose it is: the one the
+        // deletion was sent with, the one open, the one in use and the
+        // one stored. A lease of another account, restored while the
+        // deletion was on its way, is none of them.
+        var tokens: Set<String> = [localToken]
+        for token in [opened?.localToken, observed?.localToken, stored?.localToken] {
+            if let token { tokens.insert(token) }
         }
-        beginRevocation()
+        for token in tokens {
+            pendingTokens.insert(token)
+            written = record.write(RevocationRecord.leaseName(token)) && written
+        }
+        if !written { unrecordedRevocation = true }
+        if stored != nil, stored?.pendingRevocation != true {
+            stored?.pendingRevocation = true
+            if let stored { try? save(stored) }
+        }
+        // The hosted sessions of that account: the one the deletion was
+        // sent with, the one that was open, and the one its stored lease
+        // was validated with.
+        var theirs: Set<String> = [HostedWorkspaceLease.digest(bearer)]
+        if let session = stored?.hostedSession { theirs.insert(session) }
+        if let opened { theirs.insert(opened.session) }
         switch storedHostedSession() {
         case .success(let kept?) where theirs.contains(HostedWorkspaceLease.digest(kept)):
             if !record.write(RevocationRecord.sessionName(kept)) { unrecordedRevocation = true }
             clearHostedSession()
-        case .failure where opened?.accountID == account:
+        case .failure where opened != nil:
             // Which one is stored cannot be read: the one that was open
             // is asked to go, as the record already says of it.
             if let opened, !record.write(RevocationRecord.sessionName(digest: opened.session)) { unrecordedRevocation = true }

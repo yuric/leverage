@@ -173,17 +173,23 @@ public struct ChangeTaskCapRequest: Encodable, Equatable, Sendable {
 
 public struct ReturnForReworkRequest: Encodable, Equatable, Sendable {
     public let criterionIDs: [UUID]
+    /// The revision of the Live app card the owner clicked, when the Live
+    /// app card sends it (FR-181), or nil.
+    public let liveAppRevision: Int?
 
-    public init(criterionIDs: [UUID]) {
+    public init(criterionIDs: [UUID], liveAppRevision: Int? = nil) {
         self.criterionIDs = criterionIDs
+        self.liveAppRevision = liveAppRevision
     }
 
     enum CodingKeys: String, CodingKey {
         case criterionIDs = "criterion_ids"
+        case liveAppRevision = "live_app_revision"
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIDs(criterionIDs, forKey: .criterionIDs)
+        try container.encodeIfPresent(liveAppRevision, forKey: .liveAppRevision)
     }
 }

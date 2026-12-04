@@ -7,8 +7,12 @@ module Leverage
       # made (report_request_result, HostedApps.record_change). Refused
       # invalid_state for an action that is not Deploy a live app, and while
       # no receipt names its app or after app.removed (the re-review, N10).
+      # Refused invalid_state, with a reason, while the helper still makes a
+      # change of the action (app_change_pending), and for Share on once
+      # the task is cancelled (share_on_cancelled_task), where Share off is
+      # still accepted: HostedApps.change_refusal.
       #
-      # Params: id (the action), shared.
+      # Params: id (the action), shared, live_app_revision.
       class SetAppShare < Entry
         def load(ctx)
           @params = ctx.request.params
@@ -16,8 +20,9 @@ module Leverage
           @task = Task.find_by!(id: @action.task_id, workspace_id: ctx.workspace.id)
         end
 
-        def refusals(_ctx)
-          [ state_refusal(@task.state, HostedApps.app_guards(@action)) ].compact
+        def refusals(ctx)
+          guards = HostedApps.app_guards(@action)
+          [ state_refusal(@task.state, guards) || HostedApps.change_refusal(ctx, @task, @action) ].compact
         end
 
         def perform(ctx)

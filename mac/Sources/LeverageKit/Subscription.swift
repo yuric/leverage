@@ -625,10 +625,12 @@ public struct SubscriptionKept: Equatable, Sendable {
                 known = true
                 undecided = undecided || earlier[index].undecided
                 earlier[index].undecided = false
+                earlier[index].bind(to: due)
                 let have = Set(kept.localNotes.map(\.id))
                 kept.localNotes = earlier[index].notes.filter { !have.contains($0.id) } + kept.localNotes
             }
             earlier.removeAll { $0.payment.isSamePayment(as: due) && !$0.notes.isEmpty }
+            SubscriptionEarlierPayment.mergeBound(&earlier)
         }
         return SubscriptionKept(snapshot: kept, news: known ? .known : .new, undecided: undecided)
     }
@@ -671,6 +673,35 @@ public struct SubscriptionEarlierPayment: Codable, Equatable, Sendable {
 
     private var isBare: Bool { notes.isEmpty && !undecided }
 
+    /// An entry kept before the service named its invoice was matched to
+    /// `payment` by the tolerant comparison. Once the service names that
+    /// payment's invoice, the entry is that invoice's and no other's: it
+    /// takes the payment as the service names it, so that another invoice
+    /// with the same plan, amount and dates never matches it, nor the
+    /// notes it holds.
+    mutating func bind(to payment: SubscriptionPaymentDue) {
+        if self.payment.invoiceID == nil, payment.invoiceID != nil { self.payment = payment }
+    }
+
+    /// Entries bound to one invoice are one entry: the first keeps the
+    /// notes and the question of the others.
+    static func mergeBound(_ earlier: inout [SubscriptionEarlierPayment]) {
+        var first: [String: Int] = [:]
+        var merged: [SubscriptionEarlierPayment] = []
+        for entry in earlier {
+            guard let id = entry.payment.invoiceID else { merged.append(entry); continue }
+            if let index = first[id] {
+                let have = Set(merged[index].notes.map(\.id))
+                merged[index].notes += entry.notes.filter { !have.contains($0.id) }
+                merged[index].undecided = merged[index].undecided || entry.undecided
+            } else {
+                first[id] = merged.count
+                merged.append(entry)
+            }
+        }
+        earlier = merged
+    }
+
     static func add(
         _ payment: SubscriptionPaymentDue, notes: [InboxNote], undecided: Bool = false,
         to earlier: inout [SubscriptionEarlierPayment]
@@ -679,6 +710,8 @@ public struct SubscriptionEarlierPayment: Codable, Equatable, Sendable {
             let have = Set(earlier[index].notes.map(\.id))
             earlier[index].notes += notes.filter { !have.contains($0.id) }
             earlier[index].undecided = earlier[index].undecided || undecided
+            earlier[index].bind(to: payment)
+            mergeBound(&earlier)
         } else {
             earlier.append(SubscriptionEarlierPayment(payment: payment, notes: notes, undecided: undecided))
         }

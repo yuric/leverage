@@ -185,16 +185,9 @@ private struct NumberedSolutionSheet: View {
                         .foregroundStyle(raisingCap && model.solutionCapInvalid ? Tokens.Tone.stop.foreground : .secondary)
                 }
             case .returnForRework:
-                Text(NeedsYouCopy.criteriaToReopen.text)
-                ForEach(model.solutionCriteria, id: \.id) { criterion in
-                    Toggle(criterion.text, isOn: Binding(
-                        get: { model.selectedSolutionCriteria.contains(criterion.id) },
-                        set: { selected in
-                            if selected { model.selectedSolutionCriteria.insert(criterion.id) }
-                            else { model.selectedSolutionCriteria.remove(criterion.id) }
-                        }))
-                        .accessibilityLabel(criterion.text)
-                }
+                ReworkCriteriaToggles(selection: Binding(
+                    get: { ReworkSelection(criteria: model.solutionCriteria, selected: model.selectedSolutionCriteria) },
+                    set: { model.selectedSolutionCriteria = $0.selected }))
             case .markDone, .waive:
                 Text(NeedsYouCopy.chooseAction.text)
                 ForEach(model.selectableActions, id: \.id) { action in

@@ -59,9 +59,10 @@ module Leverage
         end
 
         # A deploy that may hold a reserved place or has a teardown out stays
-        # in the contract (HostedApps.drop_refusal; question 57).
+        # in the contract (question 57), and no deploy is added after one that
+        # reached the hosting service was dropped (HostedApps.contract_refusal).
         def refusals(_ctx)
-          [ state_refusal(@task.state), *(@tags&.refusals), HostedApps.drop_refusal(@task, @params["actions"]) ].compact
+          [ state_refusal(@task.state), *(@tags&.refusals), HostedApps.contract_refusal(@task, @params["actions"]) ].compact
         end
 
         def perform(ctx)

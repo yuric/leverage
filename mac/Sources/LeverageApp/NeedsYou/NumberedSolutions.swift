@@ -25,6 +25,31 @@ extension InboxSolution {
     }
 }
 
+/// The criteria selector of a Return for rework solution: the task's build
+/// criteria, with those the solution recommends selected. Needs you and the
+/// Live app card both open it.
+struct ReworkSelection: Equatable {
+    let criteria: [Criterion]
+    var selected: Set<UUID>
+
+    init(page: TaskPage, binding: SolutionBinding) {
+        criteria = page.criteria.filter { $0.kind == .build }
+        selected = Set(binding.shownValues["criterion_ids"]?.arrayValue?.compactMap {
+            $0.stringValue.flatMap(UUID.init(uuidString:))
+        } ?? [])
+    }
+
+    init(criteria: [Criterion], selected: Set<UUID>) {
+        self.criteria = criteria
+        self.selected = selected
+    }
+
+    /// The selected criteria, in the task's order, as Return for rework sends them.
+    var selectedIDs: [UUID] { criteria.map(\.id).filter(selected.contains) }
+
+    var criterionIDs: JSONValue { .array(selectedIDs.map { .string($0.contractString) }) }
+}
+
 struct OtherSolutionDraft {
     let pick: NumberedPick
     var sourceID: UUID?
@@ -61,10 +86,9 @@ extension NeedsYouModel {
         case .editContract, .completeContract, .returnForRework:
             guard let page = await pageForEditor(pick) else { return }
             if binding.choice == .returnForRework {
-                solutionCriteria = page.criteria.filter { $0.kind == .build }
-                selectedSolutionCriteria = Set(binding.shownValues["criterion_ids"]?.arrayValue?.compactMap {
-                    $0.stringValue.flatMap(UUID.init(uuidString:))
-                } ?? [])
+                let selection = ReworkSelection(page: page, binding: binding)
+                solutionCriteria = selection.criteria
+                selectedSolutionCriteria = selection.selected
             } else {
                 contractEditor = EditContractModel(page: page, api: api, binding: binding) { [weak self] in
                     self?.dismissSolution()
@@ -354,9 +378,8 @@ extension NeedsYouModel {
             let amount = SpendingAmount.parse(enteredText, locale: locale, fractionDigits: 6)
             return command(.changeBudget, item.aboutID, ["budget": amount.map { .number(NSDecimalNumber(decimal: $0).doubleValue) } ?? .null])
         case .returnForRework:
-            return command(.returnForRework, task, ["criterion_ids": .array(
-                solutionCriteria.filter { selectedSolutionCriteria.contains($0.id) }.map { .string($0.id.contractString) }
-            )])
+            return command(.returnForRework, task, ["criterion_ids": ReworkSelection(
+                criteria: solutionCriteria, selected: selectedSolutionCriteria).criterionIDs])
         case .resumeProject: return command(.resumeProject, item.aboutID)
         case .start: return command(.startSeat, item.aboutID)
         case .signInAgain: return command(.signInAgain, NeedsYouWords.credentialID(of: item))

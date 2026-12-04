@@ -343,6 +343,98 @@ assertions passed. The local registry credential had no repository or
 expiry restriction. ECR, production scoped credentials, a pre-approval
 push under that protocol and an actual app deployment remain untested.
 
+## Separate signed static-site builder (December 3, 2026)
+
+A private Developer ID Mac process used Virtualization.framework to boot
+a separate Ubuntu ARM64 guest with BuildKit 0.35.1. The Mac launched the
+process with system utilities on its PATH. The guest had loopback only
+and no host mount, Docker engine or registry credentials. Its signed
+read-only media carried the definitions emitted by the Swift AppManifest
+for a synthetic static site. The guest stopped its build daemon before it
+returned the OCI archive over virtio and powered off.
+
+On the first run the Mac verifier rejected the artifact. The fixture
+snapshot now travels as a POSIX archive so its filenames survive the
+read-only media. On a fresh corrected run the guest verified exactly
+three input filenames, including the excluded file and its synthetic
+marker. The Mac checked one ARM64 manifest and its config and layer
+digests, the two allowed output files, and every uncompressed layer byte
+for the forbidden marker. The archive passed. The 167.63 s cold process
+included base expansion, boot, build, transfer and shutdown. Base
+expansion finished at 3 s, the guest began the build stage at 162 s and
+exported the layout at 163 s. Its digest was
+`sha256:38af3b016639dd4460242135d1c11b148eef579485dd2113367986c94ed4794d`.
+The independent fresh run took 160.79 s and produced a different digest.
+
+`systemd-networkd-wait-online.service` was waiting for a device the
+builder lacks. On the same Mac, masking that unit in a private copy of
+the pinned guest reduced the 160.79 s lifecycle to 49.14 s and 59.36 s
+on fresh writable disks. Both resulting ARM64 artifacts passed the host
+checks. Two builds with the repository's offline image preparer produced
+identical compressed bytes, SHA-256
+`a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2`.
+A fresh run of the signed app built from e2bd4dd0 took 44.80 s. It
+verified the snapshot at 12 s and exported at 14 s. The Mac verified
+`sha256:9ecc890b13d588890ded6eecacd254c464a772b6302dfc03e30ad229016fbaf2`.
+The earlier repository approval fixture then passed all 23 assertions and the
+workspace log replay for that exact archive. A separate session ran the
+same signed package against a fresh disk in 47.89 s and passed all 23
+assertions for
+`sha256:c5637de0bed3b0848e186c3b8fd577a7f18b137f703c232b2c0ff1d0ac8cfefa`.
+
+Both retained apps passed a later strict Developer ID signature check
+for the release team `G5Y92AUZTW`. Their measured identities are below.
+The original run logs do not record per-launch package hashes.
+The corrected unmasked and offline-masked pairs used the respective
+package paths; the independent masked wrapper also verified its signature
+before launch.
+
+| Retained builder | Unmasked | Masked |
+| --- | --- | --- |
+| CDHash | `1477db0299c3aa585c4c951d2d8cde56b7fa66bf` | `13fac272cf428172efd94a4c0efa92ce2a3b60a6` |
+| NativeBuilder SHA-256 | `48de2fcb229b0d6b7d99f37384183bf398ee3561c337456c49e41475e860eb1f` | `e86cad779d113c63e23172512062e36d88dd8ddf599b7bf5248f390eac04ff70` |
+| Compressed base SHA-256 | `6a71ab295ddfa873cc432d430182387b105b2043b33c32d37344c92e3b630263` | `a55c14fe15b399f6828cd0ecabee1fb0d60b9cc874a727e248723d21a4524ed2` |
+| Builder ISO SHA-256 | `3a5a00c8f31b876bcc8712e24b109662d95837ec8e6aef514c40b7a99db32708` | `10c5cea41868fe4bb0621c0f64b5ed34aec7e58de075bd6d778e02d70d172332` |
+
+The 167.63 s, 160.79 s and 47.89 s runs used independent private
+approval wrappers outside the checkout. The 44.80 s run used the
+repository approval fixture. Both retained masked artifacts (44.80 s and 47.89 s) subsequently
+passed the revised repository fixture at 998958c2 with 25 assertions
+and event-log replay apiece. The signed packaging inputs, guest scripts,
+Swift AppManifest, LeverageKit, API and hosting sources are identical
+between e2bd4dd0 and 998958c2. The changes in those input paths
+were confined to builder documentation, host verification, staging and
+the approval fixture. The measured 44.80 s
+includes 30 s after the guest reported export and began shutdown. The
+private guest journal does not establish how that time was divided.
+Each cold run expanded approximately 3.5 GiB into its own writable disk.
+
+With the host and fixture checks revised after independent review, the
+Mac verified each retained archive, rejected the wrong layout before an
+upload, uploaded after the fixture observed the workspace approval and confirmed
+the registry digest. The loopback registry required credentials for a new
+upload (HTTP 401). The workspace refused a helper start before approval.
+The hosting controller refused the absent image, an uploaded alternate and
+another account. The approved digest queued and replay returned the
+same deploy. The preliminary malformed-layout and unchanged-index substitution checks
+used private stand-ins outside the checkout. The trace supplies a
+synthetic snapshot hash. Binding the
+real helper snapshot to the build remains open. Issuance of a hosting grant before approval remains untested. The
+pre-existing, local registry-wide basic credential can push other digests. The pusher checks locally and
+hosting independently checks the deploy digest.
+
+A separate five-minute signed local grant test used an issuer and
+registry configuration outside the checkout. Anonymous and
+other-repository uploads returned 401, the scoped write returned 201
+and GET returned the exact approved manifest bytes. Production grant
+issuance remains untested.
+
+This was a development Mac with Docker installed. It hosted the
+disposable control-plane fixtures separately. The signed direct-VZ build
+was static-site only and independent of the shipping helper. The observed
+durations include first-boot provisioning. [Build and verification
+procedure](../../scripts/runtime-prototype/builder/README.md).
+
 ## Next measurements
 
 Measure the exact beta on the same idle comparison hardware. If the
@@ -421,7 +513,7 @@ background service operation after quit.
 | Bundled MCP: `LEVERAGE_MCP_COMMAND` | The product passes the absolute host `LeverageMCP` executable path into the API; it contains no Docker command. Pass it through replacement configuration and verify the join instructions launch that executable and reach loopback. |
 | Owner/operator runbook: [Deployment](../DEPLOY.md) | Replace Compose status/logs and stop, manual backup, staged restore, catalog maintenance and replay/diagnostics with supported runtime controls. Exercise each replacement on the disposable release. |
 | Release/rehearsal scripts: `build_app.sh`, `check_release_bundle_access.sh`, `caio_release_check.py`, and the Mac release wrappers | Build work may still use Docker on CI. Rehearse the signed artifact with a Docker-free Mac and update its support checks for the new bundle, sole workspace and cleanup. |
-| Development/CI scripts: `e2e_*`, `smoke_app.sh`, `restore_drill.sh`, `speed_run.sh`, `eval_rule.sh`, `real_*`, `made_up_provider_check.py`, and `check_*`/`test_*` fixtures | Retain developer Compose when useful and label it development-only. Audit direct and indirect Docker calls in `mac/`, `scripts/` and the deployment runbook at prototype review. Exercise release-entry smoke, restore, MCP and diagnostics with Docker absent, without treating fixture commands as owner prerequisites. |
+| Development/CI scripts: `e2e_*`, `smoke_app.sh`, `restore_drill.sh`, `speed_run.sh`, `eval_rule.sh`, `real_*`, `made_up_provider_check.py`, `check_*`/`test_*` fixtures, the builder README’s API image build, `builder/approval/rehearse.sh` and the optional offline-preparation tools container | Retain developer Compose when useful and label it development-only. Audit direct and indirect Docker calls in `mac/`, `scripts/` and the deployment runbook at prototype review. Exercise release-entry smoke, restore, MCP and diagnostics with Docker absent, without treating fixture commands as owner prerequisites. |
 
 ## Signed hosted-workspace diagnostic, December 3, 2026
 

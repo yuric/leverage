@@ -59,7 +59,9 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
 
     case kase.command
     when "hosted_request_timeout"
-      kase.from == "in_review" || @guard.any? { |guard| guard.end_with?("request_timed_out") } ? build_snapshot_or_timer(kase) : build_change_timer(kase)
+      change = @guard.intersect?(%w[app_change_timed_out teardown_request_timed_out]) ||
+        %w[backlog ready working done cancelled].include?(kase.from)
+      change ? build_change_timer(kase) : build_snapshot_or_timer(kase)
     when *TASK_COMMANDS then build_snapshot_or_timer(kase)
     when "record_image_digest", "report_build_unavailable", "retry_build" then build_build(kase)
     when "record_deploy_receipt", "report_deploy_failed", "retry_deploy" then build_deploy(kase)
@@ -166,9 +168,16 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
   end
 
   # A set_share or remove_app request the helper fell silent on (gate 9):
-  # a live app's Share in Finishing or Done, the teardown Cancel asked for.
+  # a live app's Share in Finishing or Done, the teardown Cancel asked for,
+  # and before Finishing the teardown of a deploy waived in review, which
+  # Try again asks for again in any of those states (FR-180, FR-187).
   def build_change_timer(kase)
-    if kase.from == "cancelled"
+    if BEFORE_FINISHING.include?(kase.from)
+      @task = @scenario.task(state: kase.from)
+      @action = Action.create!(workspace_id: @task.workspace_id, task_id: @task.id, position: 1, kind: "deploy",
+        description: "Deploy a live app.", state: "waived")
+      @request = queue(H::REMOVE_APP)
+    elsif kase.from == "cancelled"
       @task = @scenario.task(state: "cancelled")
       @action = Action.create!(workspace_id: @task.workspace_id, task_id: @task.id, position: 1, kind: "deploy",
         description: "Deploy a live app.", state: "revoked", grant_id: "made-up-grant")
@@ -211,6 +220,9 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
   def request
     command = @kase.command
     params = params_for(command)
+    # An owner's card command names the card it was drawn from (FR-181).
+    deploy = Action.find_by(task_id: @task.id, kind: "deploy")
+    params = params.merge("live_app_revision" => H.card_revision(deploy)) if deploy && OWNER_COMMANDS.include?(command)
     caller = if command == "hosted_request_timeout" then nil
     elsif OWNER_COMMANDS.include?(command) then @owner
     else @helper
@@ -235,7 +247,8 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
       digest = @guard.include?("snapshot_hash_differs") ? ("ef" * 32) : HASH
       { "id" => id, "helper_request_id" => @request.id, "image_digest" => "12" * 32, "snapshot_hash" => digest }
     when "record_deploy_receipt" then { "id" => id, "receipt" => receipt }
-    when "set_app_share" then { "id" => id, "shared" => true }
+    # A cancelled task's app is only ever made private (FR-187).
+    when "set_app_share" then { "id" => id, "shared" => @kase.from != "cancelled" }
     else { "id" => id }
     end
   end
