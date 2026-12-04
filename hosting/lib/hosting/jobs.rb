@@ -310,6 +310,8 @@ module Hosting
 
     # At most this many apps' leftovers go in one invocation of the guard.
     REAP_APPS = 5
+    # And at most this many are tried, so a pass of failures stays short.
+    REAP_TRIES = 15
 
     # What a stopped making or drop of a database left on the cluster (a
     # sealed database a dead worker's CREATE DATABASE made, or one renamed
@@ -319,15 +321,18 @@ module Hosting
     # database with it; one that lost the lease is fenced out once this
     # one holds it, so what it made can no longer be published.
     def reap_database_leftovers(database)
+      apps = database.leftover_apps
+      return if apps.empty?
       reaped = 0
-      database.leftover_apps.each do |app_id|
+      # Each minute begins one app further on, and only a clean-up that
+      # was carried out counts toward the pass's few: apps whose drop
+      # keeps failing, whose lease is held, or that this release may not
+      # work on never keep the others waiting.
+      apps.rotate((@deps.now.to_i / 60) % apps.length).first(REAP_TRIES).each do |app_id|
         break if reaped == REAP_APPS
-        # Only an app this release may work on counts toward the pass's
-        # few: one it may not (another format, or no record) would
-        # otherwise keep its place in every pass and the others waiting.
         next unless workable?(app_id)
-        reaped += 1
         DatabaseLease.hold(@deps, app_id, "reap #{app_id}", patience: 0) { |lease| database.drop_leftovers!(app_id, lease: lease) }
+        reaped += 1
         @deps.log.call({ "event" => "database_leftovers_dropped", "app_id" => app_id })
       rescue DatabaseLease::Held
         @deps.log.call({ "event" => "database_limit_deferred", "app_id" => app_id })

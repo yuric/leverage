@@ -260,6 +260,69 @@ class DatabaseInterleavingTest < Minitest::Test
     assert_holds explore(method(:reserved_app_with_two_makers), first, second)
   end
 
+  # Fifth review of #299, findings 1 and 2 (ADR 0035, item 5): the same
+  # Waive, which drops the database B made, and a new grant's deploy that
+  # goes live, each paused anywhere across the other, for a deploy that
+  # uses the database and for one that does not. Either the Waive's mark
+  # is written first, and the deploy does not switch while it is there,
+  # or the switch is, and the Waive drops nothing (the invariant "been
+  # live"). The deploy succeeds or fails for a reason to deploy again.
+  def deploy_and_waive_on_a_reserved_app(manifest, paused)
+    setup = lambda do |world, il|
+      context = reserved_app_with_two_makers(world, il)
+      grant, started = started_deploy(world, World::THIRD_DIGEST, manifest: manifest)
+      context.merge(h: grant, h_deploy: started)
+    end
+    deploy = ->(world, c) { -> { deploy_worker(world, c[:h_deploy]) } }
+    first, second =
+      if paused == :deploy
+        [->(world, c, _il) { [Actor.new(:deploy, c[:h]["grant_id"]), deploy.call(world, c)] },
+         ->(world, c, il) { il.as(Actor.new(:waive, c[:g])) { removal_of(world, c[:g]).call } }]
+      else
+        [->(world, c, _il) { [Actor.new(:waive, c[:g]), removal_of(world, c[:g])] },
+         ->(world, c, il) { il.as(Actor.new(:deploy, c[:h]["grant_id"])) { deploy.call(world, c).call } }]
+      end
+    check = lambda do |world, c|
+      app = world.store.app(c[:app_id])
+      ended = world.store.deploy(c[:h_deploy]["deploy_id"])
+      problems = []
+      problems << "kept: the Waive took the app (#{app["state"]})" if %w[removing removed].include?(app["state"])
+      problems << "kept: the Waive's mark is left" if app[Hosting::Store::WAIVE_DROPPING]
+      unless ended["state"] == "succeeded" || %w[internal database_failed].include?(ended.dig("failure", "code"))
+        problems << "kept: the deploy ended #{ended["state"]} #{ended.dig("failure", "code")}"
+      end
+      if app["state"] == "live" && manifest["database"] && !world.database.databases.key?(Hosting::AppDatabase.login(c[:app_id]))
+        problems << "kept: the live app's database is gone"
+      end
+      problems + credential_failure(world)
+    end
+    assert_holds explore(setup, first, second, check: check)
+  end
+
+  def test_a_deploy_with_a_database_paused_across_a_waive_on_a_reserved_app
+    deploy_and_waive_on_a_reserved_app(World::WEB_APP, :deploy)
+  end
+
+  def test_a_deploy_without_a_database_paused_across_a_waive_on_a_reserved_app
+    deploy_and_waive_on_a_reserved_app(NO_DATABASE, :deploy)
+  end
+
+  def test_a_waive_on_a_reserved_app_paused_across_a_deploy_without_a_database
+    deploy_and_waive_on_a_reserved_app(NO_DATABASE, :waive)
+  end
+
+  # That Waive's removal stopped anywhere and run again; a new deploy
+  # then goes live.
+  def test_a_waive_on_a_reserved_app_stopped_anywhere
+    operation = ->(world, c, _il) { [Actor.new(:waive, c[:g]), removal_of(world, c[:g])] }
+    recover = lambda do |world, c, il|
+      il.as(Actor.new(:waive, c[:g])) { il.outcome { removal_of(world, c[:g]).call } }
+      il.finish_and_check
+      goes_live(world, il, World::THIRD_DIGEST)
+    end
+    assert_holds explore_crashes(method(:reserved_app_with_two_makers), operation, recover)
+  end
+
   # Third review of #299, finding 1: a new app, never live. Grant A's
   # deploy made the function, the login and the database and failed its
   # health check. Grant B's deploy, which reuses them, is paused anywhere
@@ -450,6 +513,7 @@ class DatabaseInterleavingTest < Minitest::Test
     end
     first = ->(world, c, _il) { [Actor.new(:deploy, c[:a]["grant_id"]), -> { deploy_worker(world, c[:a_deploy]) }] }
     second = lambda do |world, c, il|
+      il.removal_asked(c[:a]["app"]["app_id"])
       world.admin_call("POST", "/admin/v1/apps/#{c[:a]["app"]["app_id"]}/take-down", {})
       il.run_teardown_jobs
     end
@@ -485,7 +549,9 @@ class DatabaseInterleavingTest < Minitest::Test
   end
 
   # A redeploy that adds a database to a live app: stopped anywhere,
-  # delivered again, then waived. Nothing its grant made is left.
+  # delivered again, then waived. The app has been live, so the Waive
+  # drops nothing of it (the invariant "been live"), and its removal is
+  # done; a new deploy then goes live on what is there.
   def test_a_redeploy_stopped_anywhere_and_then_waived
     setup = lambda do |world, _il|
       app_id = world.deploy!(manifest: NO_DATABASE)["app"]["app_id"]
@@ -499,10 +565,39 @@ class DatabaseInterleavingTest < Minitest::Test
       waive(world, c[:a]["grant_id"])
       il.run_teardown_jobs
       il.finish_and_check
+      failing_version(world, c[:app_id], nil)
+      world.time += 1100
+      goes_live(world, il, World::THIRD_DIGEST)
+    end
+    assert_holds explore_crashes(setup, operation, recover)
+  end
+
+  # The same on an app that has never been live, where another grant's
+  # deploy made the login: the second deploy is stopped anywhere,
+  # delivered again, then waived. Nothing its grant made is left, and
+  # the login the other grant made stays.
+  def test_a_deploy_of_a_reserved_app_stopped_anywhere_and_then_waived
+    setup = lambda do |world, il|
+      a_grant, a = started_deploy(world, World::DIGEST)
+      app_id = a_grant["app"]["app_id"]
+      world.database.fail_on = "CREATE DATABASE"
+      il.as(Actor.new(:deploy, a_grant["grant_id"])) { deploy_worker(world, a) }
+      world.database.fail_on = nil
+      world.time += 1100
+      failing_version(world, app_id, "1")
+      grant, started = started_deploy(world, World::OTHER_DIGEST)
+      { a: grant, a_deploy: started, app_id: app_id }
+    end
+    operation = ->(world, c, _il) { [Actor.new(:deploy, c[:a]["grant_id"]), -> { deploy_worker(world, c[:a_deploy]) }] }
+    recover = lambda do |world, c, il|
+      il.as(Actor.new(:deploy, c[:a]["grant_id"])) { il.outcome { deploy_worker(world, c[:a_deploy]) } }
+      waive(world, c[:a]["grant_id"])
+      il.run_teardown_jobs
+      il.finish_and_check
       login = Hosting::AppDatabase.login(c[:app_id])
       left = []
       left << "kept: the waived grant's database is still there" if world.database.databases.key?(login)
-      left << "kept: the waived grant's login is still there" if world.database.roles.key?(login)
+      left << "kept: the app is #{world.store.app(c[:app_id])["state"]}" unless world.store.app(c[:app_id])["state"] == "reserved"
       left
     end
     assert_holds explore_crashes(setup, operation, recover)
@@ -522,8 +617,9 @@ class DatabaseInterleavingTest < Minitest::Test
   # A removal of the whole app: stopped anywhere and run again. Nothing
   # of the app is left on the cluster.
   def test_a_removal_of_the_whole_app_stopped_anywhere
-    setup = lambda do |world, _il|
+    setup = lambda do |world, il|
       app_id = world.deploy!["app"]["app_id"]
+      il.removal_asked(app_id)
       world.admin_call("POST", "/admin/v1/apps/#{app_id}/take-down", {})
       world.functions.async.clear
       { app_id: app_id }

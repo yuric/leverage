@@ -285,16 +285,22 @@ class DatabaseInvariantsTest < Minitest::Test
     refute live_version_connects?(app_id)
   end
 
-  # A Waive drops a database that was closed at the cap. The next deploy
-  # makes an empty one, which accepts its first migration.
+  # On an app that has never been live, a Waive drops a database that
+  # was closed at the cap. The next deploy makes an empty one, which
+  # accepts its first migration.
   def test_a_database_made_after_a_full_one_was_dropped_is_open
-    first = @w.deploy!(manifest: NO_DATABASE)
-    app_id = first["app"]["app_id"]
-    failing_versions(app_id, ["2"])
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    @w.database.fail_on = "CREATE DATABASE"
+    assert_equal "failed", run_deploy(a["deploy_id"])["state"]
+    @w.database.fail_on = nil
+    @w.time += 1100
+    failing_versions(app_id, ["1"])
     failed = @w.deploy!(digest: World::OTHER_DIGEST)
     assert_equal "health_check_failed", failed.dig("failure", "code")
     oversized!(app_id)
-    Hosting::Jobs.new(@w.deps).figures
+    @w.time += 200
+    Hosting::Jobs.new(@w.deps).database_guard
     assert_equal 0, @w.database.roles[login(app_id)][:limit]
     waive(failed["grant_id"])
     @w.run_teardown_worker
@@ -390,9 +396,10 @@ class DatabaseInvariantsTest < Minitest::Test
 
   # Finding 4, on a live app without a database. A redeploy of grant A
   # made only the login; one of grant B made the database and failed its
-  # health check. A is waived, then B: B's Waive drops its database and
-  # the login the earlier Waive had to keep. The app stays live.
-  def test_two_waives_on_a_live_app_leave_no_login
+  # health check. A is waived, then B. The app has been live: both
+  # removals are done and neither drops the login or the database, which
+  # stay until the app is removed (ADR 0035, item 5).
+  def test_two_waives_on_a_live_app_drop_nothing_of_the_app
     app_id = @w.deploy!(manifest: NO_DATABASE)["app"]["app_id"]
     a_grant, a = started_deploy(World::OTHER_DIGEST)
     @w.database.fail_on = "CREATE DATABASE"
@@ -403,16 +410,20 @@ class DatabaseInvariantsTest < Minitest::Test
     b = @w.deploy!(digest: World::THIRD_DIGEST)
     assert_equal "health_check_failed", b.dig("failure", "code")
 
-    waive(a_grant["grant_id"])
-    @w.run_teardown_worker
-    assert_equal "done", @w.store.grant(a_grant["grant_id"])["removal"]
-    assert_includes @w.database.roles.keys, login(app_id), "B may still use the login"
-    waive(b["grant_id"])
-    @w.run_teardown_worker
-    assert_equal "done", @w.store.grant(b["grant_id"])["removal"]
-    refute_includes @w.database.databases.keys, login(app_id)
-    refute_includes @w.database.roles.keys, login(app_id), "the login A made goes with its last consumer"
+    [a_grant, b].each do |grant|
+      assert_equal "deploy", waive(grant["grant_id"]).last.dig("removal", "scope")
+      @w.run_teardown_worker
+      assert_equal "done", @w.store.grant(grant["grant_id"])["removal"]
+    end
+    assert_includes @w.database.databases.keys, login(app_id)
+    assert_includes @w.database.roles.keys, login(app_id)
+    refute(@w.database.statements.any? { |statement| statement.start_with?("DROP") })
     assert_equal %w[live 1], @w.store.app(app_id).values_at("state", "live_version")
+
+    @w.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove", { "action_id" => World::ACTION })
+    @w.run_teardown_worker
+    assert_empty @w.database.databases, "the removal of the app takes them"
+    assert_empty @w.database.roles
   end
 
   # Finding 3. The figures open a database under the cap again and the
@@ -497,14 +508,15 @@ class DatabaseInvariantsTest < Minitest::Test
     assert_equal ["what B's version stored"], @w.database.rows[login(app_id)], "a later deploy with a database reads it"
   end
 
-  # A sibling of finding 1. Grant A's deploy makes everything, fails and
-  # is waived. Grant B's deploy goes live on it, stores data, is found
-  # running another image and has its route withdrawn, with no earlier
-  # version to put back: the app is reserved again, and B is not waived.
-  # A newer deploy then fails and is waived. B's deploy was live and
-  # still has its part in the app: the Waive takes neither the app nor
-  # the database.
-  def test_a_waive_never_takes_an_app_whose_once_live_deploy_is_not_waived
+  # A sibling of finding 1, and the fifth review's finding 2. Grant A's
+  # deploy makes everything, fails and is waived. Grant B's deploy goes
+  # live on it, stores data, is found running another image and has its
+  # route withdrawn, with no earlier version to put back: the app is
+  # reserved again, and B is not waived. A newer deploy then fails and
+  # is waived; then grant C's deploy switches, which removes the record
+  # of the withdrawal, fails for its receipt and is waived. The app has
+  # been live since B's switch: no Waive takes the app or the database.
+  def test_a_waive_never_takes_an_app_that_has_been_live
     a_grant, a = started_deploy(World::DIGEST)
     app_id = a_grant["app"]["app_id"]
     failing_versions(app_id, %w[1 3])
@@ -523,7 +535,7 @@ class DatabaseInvariantsTest < Minitest::Test
     function(app_id)[:versions].fetch("2")[:image_uri] = "#{@w.registry.repository_uri(app_id)}@sha256:#{WRONG_DIGEST}"
     run_deploy(b["deploy_id"])
     app = @w.store.app(app_id)
-    assert_equal ["reserved", b["deploy_id"], nil], app.values_at("state", Hosting::Store::WITHDRAWN_BY, Hosting::Store::LIVE_BEFORE)
+    assert_equal ["reserved", b["deploy_id"], true], app.values_at("state", Hosting::Store::WITHDRAWN_BY, Hosting::Store::LIVE_BEFORE)
 
     @w.time += 1100
     failed = @w.deploy!(digest: World::THIRD_DIGEST)
@@ -531,8 +543,21 @@ class DatabaseInvariantsTest < Minitest::Test
     assert_equal "deploy", waive(failed["grant_id"]).last.dig("removal", "scope")
     3.times { @w.run_teardown_worker }
     assert_equal "reserved", @w.store.app(app_id)["state"]
+
+    @w.time += 1100
+    signer.define_singleton_method(:sign) { |*| raise "made-up KMS failure" }
+    c = @w.deploy!(digest: World::DIGEST)
+    signer.define_singleton_method(:sign, sign)
+    assert_equal ["failed", true], [c["state"], @w.store.deploy(c["deploy_id"])["switched"]], "C switched, then failed"
+    assert_nil @w.store.app(app_id)[Hosting::Store::WITHDRAWN_BY], "the switch removed the record of B's withdrawal"
+    assert_equal "deploy", waive(c["grant_id"]).last.dig("removal", "scope")
+    3.times { @w.run_teardown_worker }
+    assert_equal "done", @w.store.grant(c["grant_id"])["removal"]
+    app = @w.store.app(app_id)
+    assert_equal ["reserved", true], app.values_at("state", Hosting::Store::LIVE_BEFORE)
     assert @w.functions.function_exists?(Hosting::Deployer.function_name(app_id))
     assert_equal ["what B's version stored"], @w.database.rows[login(app_id)]
+    refute(@w.database.statements.any? { |statement| statement.start_with?("DROP DATABASE IF EXISTS #{login(app_id)}") })
   end
 
   # Fourth review, finding 4. A new app, never live, with two failed
@@ -585,23 +610,274 @@ class DatabaseInvariantsTest < Minitest::Test
     assert live_version_connects?(app_id)
   end
 
-  # Finding 2, a Waive: a database whose consumers cannot be read is not
-  # unused. The removal stays running and drops it only once it can
-  # read that nothing uses it.
-  def test_a_waive_that_cannot_read_a_versions_environment_drops_nothing
+  # --- The fifth review: an app that has been live (ADR 0035, item 5) --------
+
+  # The removal of a Waive in a fiber of its own, paused before its first
+  # statement to the cluster that matches pattern: it holds the lease
+  # and has read the app.
+  def paused_removal(grant_id, pattern = //)
+    database = @w.database
+    execute = database.method(:execute)
+    deps = @w.deps
+    fiber = Fiber.new do
+      Hosting::TeardownWorker.run(deps, { "remove_deploy" => grant_id })
+      :finished
+    end
+    paused = false
+    database.define_singleton_method(:execute) do |sql|
+      if !paused && Fiber.current == fiber && Fakes::Database.inner(sql).match?(pattern)
+        paused = true
+        Fiber.yield(:paused)
+      end
+      execute.call(sql)
+    end
+    assert_equal :paused, fiber.resume
+    fiber
+  end
+
+  # Finding 1. The app is live on a version with no database. Grant A's
+  # deploy makes the database and fails. Grant B's deploy has migrated.
+  # A's Waive takes the lease and reads the app; only then B switches,
+  # its version stores a row, its receipt fails and B's grant is revoked.
+  # The Waive goes on from what it read: it drops nothing, since the app
+  # has been live, and the row is still there.
+  def test_a_waive_drops_nothing_a_deploy_went_live_on_while_it_held_the_lease
     app_id = @w.deploy!(manifest: NO_DATABASE)["app"]["app_id"]
     failing_versions(app_id, ["2"])
-    failed = @w.deploy!(digest: World::OTHER_DIGEST)
-    assert_equal "health_check_failed", failed.dig("failure", "code")
-    waive(failed["grant_id"])
-    unreadable_environments { run_teardown }
-    assert_equal "running", @w.store.grant(failed["grant_id"])["removal"]
-    assert_includes @w.database.databases.keys, login(app_id)
-    @w.time += 1000
+    a = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "health_check_failed", a.dig("failure", "code")
+    @w.time += 1100
+    b_grant, b = started_deploy(World::THIRD_DIGEST)
+    name = Hosting::Deployer.function_name(app_id)
+    functions = @w.functions
+    migrated = false
+    functions.handlers[name] = lambda do |payload, qualifier, _timeout|
+      if payload != Hosting::AppEvents::MIGRATE && !migrated
+        migrated = true
+        Fiber.yield(:migrated)
+      end
+      functions.healthy_app(payload, qualifier, name)
+    end
+    @w.signer.define_singleton_method(:sign) { |*| raise "made-up KMS failure" }
+    deploy = Fiber.new { run_deploy(b["deploy_id"]) }
+    assert_equal :migrated, deploy.resume
+
+    waive(a["grant_id"])
+    @w.functions.async.clear
+    removal = paused_removal(a["grant_id"])
+    stored = deploy.resume
+    assert_equal ["failed", true], stored.values_at("state", "switched"), "B switched, and its receipt failed"
+    assert_equal b["deploy_id"], @w.store.app(app_id)["live_deploy_id"]
+    @w.database.rows[login(app_id)] << "what B's version stored"
+    waive(b_grant["grant_id"])
+    assert_equal true, @w.store.grant(b_grant["grant_id"])["revoked"]
+
+    assert_equal :finished, removal.resume
+    assert_equal "done", @w.store.grant(a["grant_id"])["removal"]
+    assert_equal ["what B's version stored"], @w.database.rows[login(app_id)]
+    run_teardown
+    assert_equal "done", @w.store.grant(b_grant["grant_id"])["removal"]
+    assert_equal ["what B's version stored"], @w.database.rows[login(app_id)], "B's own Waive drops nothing either"
+    refute(@w.database.statements.any? { |statement| statement.start_with?("DROP") })
+  end
+
+  # An app that has never been live, where grant A's deploy made the
+  # login and grant B's the database, and B is waived (its removal is
+  # not yet run). Returns the app's ID and B's grant ID.
+  def reserved_app_with_a_waived_database
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    @w.database.fail_on = "CREATE DATABASE"
+    assert_equal "failed", run_deploy(a["deploy_id"])["state"]
+    @w.database.fail_on = nil
+    @w.time += 1100
+    failing_versions(app_id, ["1"])
+    b = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "health_check_failed", b.dig("failure", "code")
+    failing_versions(app_id, [])
+    assert_equal "deploy", waive(b["grant_id"]).last.dig("removal", "scope")
+    @w.functions.async.clear
+    [app_id, b["grant_id"]]
+  end
+
+  # The two directions of the Waive's mark and the switch. The Waive's
+  # mark first: while the Waive drops the database its grant made, a
+  # deploy that does not use the database cannot switch, and fails for a
+  # reason to deploy again. Nothing is live while the drop runs.
+  def test_no_deploy_switches_while_a_waive_drops_what_its_grant_made
+    app_id, waived = reserved_app_with_a_waived_database
+    removal = paused_removal(waived, /\AALTER DATABASE #{login(app_id)} RENAME/)
+    assert_equal waived, @w.store.app(app_id)[Hosting::Store::WAIVE_DROPPING], "the mark is written before the first statement of the drop"
+
+    failed = @w.deploy!(digest: World::THIRD_DIGEST, manifest: NO_DATABASE)
+    assert_equal %w[failed internal], [failed["state"], failed.dig("failure", "code")]
+    assert_match(/deploy again/, failed.dig("failure", "message"))
+    assert_equal ["reserved", nil], @w.store.app(app_id).values_at("state", Hosting::Store::LIVE_BEFORE)
+
+    assert_equal :finished, removal.resume
+    refute_includes @w.database.databases.keys, login(app_id), "the database B made goes"
+    assert_nil @w.store.app(app_id)[Hosting::Store::WAIVE_DROPPING], "the mark goes with the removal's last write"
+    @w.time += 1100
+    assert_equal "succeeded", @w.deploy!(digest: World::DIGEST, manifest: NO_DATABASE)["state"]
+  end
+
+  # The switch first: the Waive holds the lease and has read the app as
+  # never live; a deploy that does not use the database then goes live.
+  # The Waive's mark is refused, and it drops nothing.
+  def test_a_waive_drops_nothing_once_a_deploy_switched_before_its_mark
+    app_id, waived = reserved_app_with_a_waived_database
+    removal = paused_removal(waived)
+    assert_nil @w.store.app(app_id)[Hosting::Store::WAIVE_DROPPING]
+    assert_equal "succeeded", @w.deploy!(digest: World::THIRD_DIGEST, manifest: NO_DATABASE)["state"]
+    sent = @w.database.statements.length
+
+    assert_equal :finished, removal.resume
+    assert_equal "done", @w.store.grant(waived)["removal"]
+    assert_includes @w.database.databases.keys, login(app_id), "the database stays with the app that has been live"
+    refute(@w.database.statements.drop(sent).any? { |statement| statement.match?(/(DROP|ALTER) DATABASE/) })
+    assert_equal ["live", nil], @w.store.app(app_id).values_at("state", Hosting::Store::WAIVE_DROPPING)
+    assert(@w.lines.any? { |line| line["event"] == "waived_database_kept" && line["grant_id"] == waived })
+  end
+
+  # Finding 4. The teardown function as deployed: it has no name to
+  # invoke itself by (service.yaml) and no right to (roles.yaml).
+  def teardown_deps
+    functions = @w.functions
+    invoke = functions.method(:invoke_async)
+    functions.define_singleton_method(:invoke_async) do |name, payload, **options|
+      raise "the teardown worker cannot invoke #{name.inspect}" if name.nil? || name == "leverage-hosting-teardown"
+      invoke.call(name, payload, **options)
+    end
+    config = @w.deps.config.dup
+    config.teardown_function_name = nil
+    deps = @w.deps.dup
+    deps.config = config
+    [deps, -> { functions.define_singleton_method(:invoke_async, invoke) }]
+  end
+
+  # Two failed deploys of an app that has never been live, both waived;
+  # the first removal has run. Returns the app's ID and the second grant.
+  def last_waive_of_a_reserved_app
+    a_grant, a = started_deploy(World::DIGEST)
+    app_id = a_grant["app"]["app_id"]
+    failing_versions(app_id, %w[1 2])
+    assert_equal "health_check_failed", run_deploy(a["deploy_id"]).dig("failure", "code")
+    @w.time += 1100
+    b = @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal "health_check_failed", b.dig("failure", "code")
+    assert_equal "deploy", waive(a_grant["grant_id"]).last.dig("removal", "scope")
+    assert_equal "deploy", waive(b["grant_id"]).last.dig("removal", "scope")
+    @w.functions.async.clear
+    Hosting::TeardownWorker.run(@w.deps, { "remove_deploy" => a_grant["grant_id"] })
+    assert_equal ["done", "reserved"], [@w.store.grant(a_grant["grant_id"])["removal"], @w.store.app(app_id)["state"]]
+    [app_id, b["grant_id"]]
+  end
+
+  # The removal's last write is carried out and its answer never comes.
+  def losing_the_last_write
+    kv = @w.kv
+    write_all = kv.method(:write_all)
+    lost = false
+    kv.define_singleton_method(:write_all) do |writes, **options|
+      result = write_all.call(writes, **options)
+      if !lost && writes.any? { |write| write[:set] && write[:set]["removal"] == "done" }
+        lost = true
+        raise "made-up lost answer"
+      end
+      result
+    end
+    yield
+    assert lost, "the removal's last write was never reached"
+  ensure
+    kv.define_singleton_method(:write_all, write_all)
+  end
+
+  def assert_app_gone(app_id)
+    assert_equal "removed", @w.store.app(app_id)["state"]
+    refute @w.functions.function_exists?(Hosting::Deployer.function_name(app_id))
+    assert_empty @w.database.databases
+    assert_empty @w.database.roles
+  end
+
+  # The last Waive of an app that has never been live takes the whole
+  # app, in the teardown worker's own invocation: it asks no function.
+  def test_the_last_waive_removes_the_app_in_the_teardown_workers_own_invocation
+    app_id, last = last_waive_of_a_reserved_app
+    places = @w.store.web_app_places_taken
+    deps, restore = teardown_deps
+    Hosting::TeardownWorker.run(deps, { "remove_deploy" => last })
+    restore.call
+    assert_equal "done", @w.store.grant(last)["removal"]
+    assert_app_gone(app_id)
+    assert_equal places - 1, @w.store.web_app_places_taken
+    assert_empty @w.functions.async
+  end
+
+  # The answer to the last write is lost, so the worker stops. The one
+  # transaction recorded the grant's removal done and the app removing:
+  # a second delivery of the same event removes the app.
+  def test_a_lost_answer_to_the_last_waives_last_write_is_finished_by_its_redelivery
+    app_id, last = last_waive_of_a_reserved_app
+    deps, restore = teardown_deps
+    losing_the_last_write do
+      assert_raises(RuntimeError) { Hosting::TeardownWorker.run(deps, { "remove_deploy" => last }) }
+    end
+    assert_equal %w[done removing], [@w.store.grant(last)["removal"], @w.store.app(app_id)["state"]],
+                 "the removal of the app is owed, and recorded with the grant's"
+    assert @w.functions.function_exists?(Hosting::Deployer.function_name(app_id))
+
+    Hosting::TeardownWorker.run(deps, { "remove_deploy" => last })
+    restore.call
+    assert_app_gone(app_id)
+  end
+
+  # The same, with no second delivery: the hourly sweep finds the app
+  # removing and starts its removal again.
+  def test_a_lost_answer_to_the_last_waives_last_write_is_finished_by_the_sweep
+    app_id, last = last_waive_of_a_reserved_app
+    deps, restore = teardown_deps
+    losing_the_last_write do
+      assert_raises(RuntimeError) { Hosting::TeardownWorker.run(deps, { "remove_deploy" => last }) }
+    end
+    restore.call
+    assert_equal "removing", @w.store.app(app_id)["state"]
+    @w.time += 3600
     Hosting::Jobs.new(@w.deps).sweep
-    @w.run_teardown_worker
-    assert_equal "done", @w.store.grant(failed["grant_id"])["removal"]
-    refute_includes @w.database.databases.keys, login(app_id)
+    assert_equal [["leverage-hosting-teardown", { "remove_app" => app_id }, nil]], @w.functions.async
+    deps, restore = teardown_deps
+    @w.run_teardown_worker(deps: deps)
+    restore.call
+    assert_app_gone(app_id)
+  end
+
+  # Finding 3, the part that is not about formats: reading a deploy's
+  # status fails a deploy no worker is left for. The owning app is read
+  # first, so a deploy of an app this release may not work on is refused
+  # with nothing written.
+  def test_a_status_read_writes_nothing_to_a_deploy_of_an_app_of_another_format
+    grant, queued = started_deploy(World::DIGEST)
+    app_id = grant["app"]["app_id"]
+    @w.functions.async.clear
+    @w.time += Hosting::Store::DEPLOY_STALE_SECONDS + 60
+    key = { "pk" => "DEPLOY##{queued["deploy_id"]}", "sk" => "DEPLOY" }
+    before = @w.kv.get(:records, key)
+    assert_equal "queued", before["state"]
+    @w.kv.update(:records, app_key(app_id), set: { "format" => Hosting::Store::FORMAT + 1 })
+    [["GET", "/v1/deploys/#{queued["deploy_id"]}", nil],
+     ["POST", "/v1/deploys", { "grant_id" => grant["grant_id"], "image_digest" => World::DIGEST }]].each do |method, path, body|
+      status = begin
+        @w.call(method, path, body).first
+      rescue Hosting::UnsupportedFormat
+        500
+      end
+      assert_operator status, :>=, 500, "#{method} #{path}"
+      assert_equal before, @w.kv.get(:records, key), "#{method} #{path} wrote nothing"
+    end
+    assert_empty @w.functions.async
+
+    @w.kv.update(:records, app_key(app_id), set: { "format" => Hosting::Store::FORMAT })
+    status, body = @w.call("GET", "/v1/deploys/#{queued["deploy_id"]}")
+    assert_equal [200, "failed"], [status, body["state"]], "on an app of this format the read settles it, as before"
   end
 
   # --- The store's format (findings 1, 2 and 7) ------------------------------
@@ -711,5 +987,28 @@ class DatabaseInvariantsTest < Minitest::Test
     Hosting::Jobs.new(@w.deps).database_guard
     assert_empty @w.database.databases.keys.grep(/\Amaking_#{login(app_id)}_/), "the sixth app's leftover is reaped"
     assert_equal stuck, @w.database.databases.keys.grep(/\Amaking_app_aaaaaaaaaa/), "the unsupported apps' are left"
+  end
+
+  # Fifth review, finding 6: only a clean-up that was carried out counts
+  # toward the pass's five. Five apps whose drop fails every time never
+  # keep a sixth app's leftovers waiting, whichever the pass begins with.
+  def test_leftovers_whose_drop_keeps_failing_do_not_starve_another_apps
+    stuck = ("b".."z").first(Hosting::Jobs::REAP_APPS).map do |letter|
+      id = "aaaaaaaaaaa#{letter}"
+      @w.kv.put(:records, app_key(id).merge("app_id" => id, "state" => "reserved", "format" => Hosting::Store::FORMAT))
+      @w.database.execute("CREATE DATABASE making_app_#{id}_999 ALLOW_CONNECTIONS false")
+      "making_app_#{id}_999"
+    end
+    grant, started = started_deploy(World::DIGEST)
+    app_id = grant["app"]["app_id"]
+    die_at(/\ACREATE DATABASE/, :after) { run_deploy(started["deploy_id"]) }
+    refute_empty @w.database.databases.keys.grep(/\Amaking_#{login(app_id)}_/)
+    @w.time += 1100
+    @w.database.fail_on = "DROP DATABASE IF EXISTS making_app_aaaaaaaaaa"
+    Hosting::Jobs.new(@w.deps).database_guard
+    @w.database.fail_on = nil
+    assert_empty @w.database.databases.keys.grep(/\Amaking_#{login(app_id)}_/), "the sixth app's leftover is reaped"
+    assert_equal stuck, @w.database.databases.keys.grep(/\Amaking_app_aaaaaaaaaa/), "the failing drops left theirs"
+    assert_equal Hosting::Jobs::REAP_APPS, @w.lines.count { |line| line["event"] == "database_close_failed" }
   end
 end

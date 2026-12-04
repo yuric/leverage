@@ -49,14 +49,13 @@ class DatabaseOwnershipTest < Minitest::Test
 
   # --- Finding 6: one maker for each of the login and the database ----------
 
-  # A live app with no database. Grant A's deploy made only the login and
-  # failed; grant B's deploy made the database and failed its health
+  # An app that has never been live. Grant A's deploy made only the login
+  # and failed; grant B's deploy made the database and failed its health
   # check. A Waive of B takes the database B made and keeps the login A
   # made, and its removal is done.
   def test_a_waive_takes_the_database_its_grant_made_beside_a_login_another_grant_made
-    first = @w.deploy!(manifest: NO_DATABASE)
-    app_id = first["app"]["app_id"]
-    _, a = started_deploy(World::OTHER_DIGEST)
+    a_grant, a = started_deploy(World::OTHER_DIGEST)
+    app_id = a_grant["app"]["app_id"]
     @w.database.fail_on = "CREATE DATABASE"
     assert_equal "failed", run_deploy(a["deploy_id"])["state"]
     @w.database.fail_on = nil
@@ -64,6 +63,26 @@ class DatabaseOwnershipTest < Minitest::Test
     assert_includes @w.database.roles.keys, login(app_id), "A made the login"
     refute_includes @w.database.databases.keys, login(app_id)
 
+    failing_versions(app_id, %w[1 2])
+    b_grant, b = started_deploy(World::THIRD_DIGEST)
+    assert_equal "health_check_failed", run_deploy(b["deploy_id"]).dig("failure", "code")
+    assert_includes @w.database.databases.keys, login(app_id), "B made the database"
+
+    assert_equal "deploy", waive(b_grant["grant_id"]).last.dig("removal", "scope")
+    @w.run_teardown_worker
+    assert_equal "done", @w.store.grant(b_grant["grant_id"])["removal"]
+    refute_includes @w.database.databases.keys, login(app_id), "the database B made goes"
+    assert_includes @w.database.roles.keys, login(app_id), "the login A made stays"
+    app = @w.store.app(app_id)
+    assert_equal ["reserved", nil], app.values_at("state", Hosting::Store::WAIVE_DROPPING)
+  end
+
+  # The same on an app that has been live: the Waive drops nothing of the
+  # app's, though nothing uses what the failed deploys made. It stays
+  # until the app is removed (ADR 0035, item 5).
+  def test_a_waive_on_an_app_that_has_been_live_drops_nothing
+    first = @w.deploy!(manifest: NO_DATABASE)
+    app_id = first["app"]["app_id"]
     failing_versions(app_id, ["2"])
     b_grant, b = started_deploy(World::THIRD_DIGEST)
     assert_equal "health_check_failed", run_deploy(b["deploy_id"]).dig("failure", "code")
@@ -72,8 +91,10 @@ class DatabaseOwnershipTest < Minitest::Test
     waive(b_grant["grant_id"])
     @w.run_teardown_worker
     assert_equal "done", @w.store.grant(b_grant["grant_id"])["removal"]
-    refute_includes @w.database.databases.keys, login(app_id), "the database B made goes"
-    assert_includes @w.database.roles.keys, login(app_id), "the login A made stays"
+    assert_includes @w.database.databases.keys, login(app_id)
+    assert_includes @w.database.roles.keys, login(app_id)
+    refute(@w.database.statements.any? { |statement| statement.start_with?("DROP") })
+    assert(@w.lines.any? { |line| line["event"] == "waived_database_kept" && line["reason"] == "has_been_live" })
     assert_equal ["live", first["deploy_id"]], @w.store.app(app_id).values_at("state", "live_deploy_id")
   end
 

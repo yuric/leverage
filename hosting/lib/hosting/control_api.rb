@@ -314,7 +314,7 @@ module Hosting
     # again; a second delivery of a deploy that already began stops at its
     # first step that another delivery holds (Deployer).
     def started_deploy(deploy_id)
-      deploy = @store.settle_deploy(@store.deploy(deploy_id))
+      deploy = settled(@store.deploy(deploy_id))
       @deps.functions.invoke_async(@deps.config.deploy_function_name, { "deploy_id" => deploy_id }) if deploy["state"] == "queued"
       Http.json(200, Views.deploy(deploy, @store, @deps.config))
     end
@@ -323,7 +323,15 @@ module Hosting
       account_id = account_for_read!(request)
       deploy = Ids::DEPLOY_ID.match?(deploy_id) && @store.deploy(deploy_id)
       raise Error.new(404, "not_found") unless deploy && deploy["account_id"] == account_id
-      Http.json(200, Views.deploy(@store.settle_deploy(deploy), @store, @deps.config))
+      Http.json(200, Views.deploy(settled(deploy), @store, @deps.config))
+    end
+
+    # The deploy, failed first if it has no worker left (Store#settle_deploy).
+    # Its app is read before that write: a deploy of an app this release
+    # may not work on (UnsupportedFormat) is refused with nothing written.
+    def settled(deploy)
+      @store.app(deploy["app_id"])
+      @store.settle_deploy(deploy)
     end
 
     def account_for_read!(request)

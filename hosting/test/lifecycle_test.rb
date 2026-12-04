@@ -63,14 +63,29 @@ class LifecycleTest < Minitest::Test
     assert(@w.lines.any? { |line| line["event"] == "deploy_restored" })
   end
 
-  # A first deploy that went live and then failed has nothing earlier to
-  # keep: Waive takes the whole app, as before.
-  def test_waiving_a_first_deploy_that_failed_after_its_switch_removes_the_app
+  # A first deploy that went live and then failed: the app has been live
+  # (ADR 0035, item 5), so its Waive takes the deploy's own and withdraws
+  # the route. The app keeps its function, name and place until the owner
+  # removes the app.
+  def test_waiving_a_first_deploy_that_failed_after_its_switch_keeps_the_app
     @w.signer.define_singleton_method(:sign) { |*| raise "made-up KMS failure" }
     failed = @w.deploy!
-    status, body = @w.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove",
-                           { "action_id" => World::ACTION, "grant_id" => failed["grant_id"] })
+    app_id = failed["app"]["app_id"]
+    assert_equal true, @w.store.app(app_id)[Hosting::Store::LIVE_BEFORE]
+    status, body = waive(failed["grant_id"])
+    assert_equal [202, "deploy"], [status, body["removal"]["scope"]]
+    @w.run_teardown_worker
+    assert_equal "done", @w.store.grant(failed["grant_id"])["removal"]
+    app = @w.store.app(app_id)
+    assert_equal ["reserved", nil, true], app.values_at("state", "live_deploy_id", Hosting::Store::LIVE_BEFORE)
+    assert @w.functions.function_exists?(Hosting::Deployer.function_name(app_id)), "the function stays"
+    assert_includes @w.database.databases.keys, "app_#{app_id}", "and the database"
+
+    status, body = @w.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove", { "action_id" => World::ACTION })
     assert_equal [202, "app"], [status, body["removal"]["scope"]]
+    @w.run_teardown_worker
+    assert_equal "removed", @w.store.app(app_id)["state"]
+    assert_empty @w.database.databases
   end
 
   # Deleting an earlier version or image cannot fail a deploy that is

@@ -374,6 +374,7 @@ module Hosting
       database = AppDatabase.new(@deps.database, log: @deps.log)
       sends_until = Time.iso8601(@deploy.fetch(WORKER_UNTIL))
       DatabaseLease.hold(@deps, app_id, "deploy #{@deploy["deploy_id"]}", valid: -> { fence! }, sends_until: sends_until) do |lease|
+        lease.clear_dropping if lease.app[Store::WAIVE_DROPPING]
         @password = current_password(lease.app) || [@deps.random.bytes(32)].pack("m0").tr("+/", "-_").delete("=")
         full = database.ensure!(app_id, @password, lease: lease, making: ->(resource) { lease.record_maker(resource, @deploy["grant_id"]) })
         lease.record_full(full) unless lease.app["database_full"] == full
@@ -491,12 +492,6 @@ module Hosting
     # the transaction itself, not only before the step: a worker that
     # entered the switch just before it does not commit after it
     # (Store#switch!, PastDeadline), however long its reads took.
-    # Written with the switch: a version that uses the database is live,
-    # so the database is the app's from now on (Store::DATABASE_ADOPTED).
-    def adopted
-      @manifest["stack"] == "web_app" && @manifest["database"] == true ? { Store::DATABASE_ADOPTED => true } : {}
-    end
-
     def step_switch
       static = @manifest["stack"] == "static_site"
       target = static ? @deploy["site_prefix"] : @deploy["version"]
@@ -510,11 +505,18 @@ module Hosting
                                      "live_site_prefix" => static ? target : nil, "live_digest" => digest,
                                      "live_deploy_id" => @deploy["deploy_id"], "deployed_at" => Time3339.format(@deps.now),
                                      "manifest" => @manifest
-                                   }.merge(adopted), replaced: replaced(@app), live_deploy_id: @app["live_deploy_id"])
+                                   }, replaced: replaced(@app), live_deploy_id: @app["live_deploy_id"])
           return
         rescue ConditionFailed
           read = @app["live_deploy_id"]
           fence! # reads the app again
+          # A Waive of an earlier grant is dropping the database or login
+          # that grant made, on an app that has never been live
+          # (Store::WAIVE_DROPPING): its mark was written first, so this
+          # switch is the one that gives way.
+          if @app[Store::WAIVE_DROPPING]
+            raise DeployFailure.new("internal", "a Waive was removing what an earlier deploy made; deploy again")
+          end
           raise DeployFailure, "app_removed" if @app["live_deploy_id"] == read
         end
       end

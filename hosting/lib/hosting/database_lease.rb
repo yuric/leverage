@@ -115,6 +115,18 @@ module Hosting
       written { @store.clear_database_maker(@app_id, @holder, @token, resource, grant_id) }
     end
 
+    # A Waive's mark before it drops what its grant made
+    # (Store#mark_waive_dropping): false when the app went live or got a
+    # newer grant, and nothing may be dropped.
+    def mark_dropping(grant_id, latest_grant_id)
+      written { @store.mark_waive_dropping(@app_id, @holder, @token, grant_id, latest_grant_id) }
+    end
+
+    # Removes a mark a stopped Waive left (Store#clear_waive_dropping).
+    def clear_dropping
+      written { @store.clear_waive_dropping(@app_id, @holder, @token) }
+    end
+
     # Around a CREATE DATABASE (the block). First the app records, only
     # while the lease is this holder's, until when a CREATE DATABASE this
     # holder sends may still land: LANDING after its process has

@@ -340,10 +340,9 @@ class WrongImageTest < Minitest::Test
   end
 
   # Second review, finding 1: the first deploy made the database, went
-  # live and was withdrawn, so the app is reserved and was never live
-  # before it (no live_before). A later grant whose push failed made
-  # nothing: its Waive takes nothing of the app's, through the removal
-  # worker too.
+  # live and was withdrawn, so the app is reserved and has been live
+  # (live_before). A later grant whose push failed made nothing: its
+  # Waive takes nothing of the app's, through the removal worker too.
   def test_a_waive_of_a_later_grant_that_made_nothing_keeps_the_first_deploys_database
     _, first = switched_redeploy(World::DIGEST)
     app_id = first["app_id"]
@@ -351,7 +350,7 @@ class WrongImageTest < Minitest::Test
     run_deploy(first["deploy_id"])
     app = @w.store.app(app_id)
     assert_equal "reserved", app["state"]
-    refute app[Hosting::Store::LIVE_BEFORE], "the case live_before does not cover"
+    assert_equal true, app[Hosting::Store::LIVE_BEFORE], "every switch records that the app has been live"
     status, later = @w.grant(digest: World::OTHER_DIGEST)
     assert_equal 201, status
     # Its push failed: no deploy started.
@@ -580,11 +579,11 @@ class WrongImageTest < Minitest::Test
     assert_equal a_grant["grant_id"], @w.store.app(app_id)[MAKER], "B made nothing"
   end
 
-  # Finding 6: a live web app with no database; a later deploy adds one,
-  # fails its health check and is waived. The Waive is scoped to that
-  # deploy, and the database and login its grant made go with it, since
-  # the version still live does not use them.
-  def test_a_waive_removes_the_database_its_own_grant_made_when_nothing_live_uses_it
+  # A live web app with no database; a later deploy adds one, fails its
+  # health check and is waived. The Waive is scoped to that deploy. The
+  # app has been live, so the database and login stay, though the version
+  # still live does not use them: they go with the app (ADR 0035, item 5).
+  def test_a_waive_keeps_the_database_its_own_grant_made_on_an_app_that_has_been_live
     no_database = World::WEB_APP.merge("database" => false)
     first = @w.deploy!(manifest: no_database)
     assert_equal "succeeded", first["state"]
@@ -598,13 +597,20 @@ class WrongImageTest < Minitest::Test
     status, body = waive(failed["grant_id"])
     assert_equal "deploy", body["removal"]["scope"], "scoped to the deploy (#{status})"
     @w.run_teardown_worker
-    refute_includes @w.database.databases.keys, database_name(app_id), "the database goes"
-    refute_includes @w.database.roles.keys, database_name(app_id), "and its login"
-    assert_empty @w.database.databases, "nothing is left under the name it was dropped by"
+    assert_equal [database_name(app_id)], @w.database.databases.keys, "the database stays"
+    assert_includes @w.database.roles.keys, database_name(app_id), "and its login"
+    refute(@w.database.statements.any? { |statement| statement.match?(DeployRemovalTest::DROPPING) })
     app = @w.store.app(app_id)
     assert_equal ["live", first["deploy_id"]], app.values_at("state", "live_deploy_id")
-    assert_nil app[MAKER]
+    assert_equal failed["grant_id"], app[MAKER]
     assert_equal "done", @w.store.grant(failed["grant_id"])["removal"]
+    assert(@w.lines.any? { |line| line["event"] == "waived_database_kept" && line["reason"] == "has_been_live" })
+
+    status, = @w.call("POST", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/remove", { "action_id" => World::ACTION })
+    assert_equal 202, status
+    @w.run_teardown_worker
+    assert_empty @w.database.databases, "the removal of the app takes it"
+    refute_includes @w.database.roles.keys, database_name(app_id)
   end
 
   # Finding 6: the database the waived grant made stays when the version
@@ -636,34 +642,43 @@ class WrongImageTest < Minitest::Test
     { "pk" => "APP##{app_id}", "sk" => "APP" }
   end
 
-  # Finding 1: a Waive's drop stopped after it renamed the database for
-  # dropping. A later deploy makes the database again and goes live on
-  # it. The hourly restart of the Waive's removal finds its grant no
-  # longer the newest and drops nothing of the live app's; the database
-  # it had already renamed for dropping goes.
+  # Finding 1: on an app that has never been live, a Waive's drop stopped
+  # after it renamed the database for dropping. A later deploy makes the
+  # database again and goes live on it. The hourly restart of the Waive's
+  # removal drops nothing of the live app's; the database it had already
+  # renamed for dropping goes.
   def test_a_resumed_drop_never_takes_a_database_a_later_deploy_went_live_on
-    first = @w.deploy!(manifest: World::WEB_APP.merge("database" => false))
-    app_id = first["app"]["app_id"]
-    failing_version(app_id, "2")
+    first_grant, first = started_deploy(World::DIGEST)
+    app_id = first_grant["app"]["app_id"]
+    @w.database.fail_on = "CREATE DATABASE"
+    assert_equal "failed", run_deploy(first["deploy_id"])["state"]
+    @w.database.fail_on = nil
+    @w.time += 1100
+    @w.functions.handlers[Hosting::Deployer.function_name(app_id)] = lambda do |payload, qualifier, _timeout|
+      next JSON.generate(Hosting::AppEvents::MIGRATED) if payload == Hosting::AppEvents::MIGRATE
+      JSON.generate({ "statusCode" => %w[1 2].include?(qualifier) ? 500 : 200, "headers" => {}, "body" => "" })
+    end
     failed = @w.deploy!(digest: World::OTHER_DIGEST)
     assert_equal "health_check_failed", failed.dig("failure", "code")
-    waive(failed["grant_id"])
+    assert_equal "deploy", waive(failed["grant_id"]).last.dig("removal", "scope")
     @w.database.fail_on = "DROP DATABASE"
     assert_raises(RuntimeError) { @w.run_teardown_worker }
     @w.database.fail_on = nil
     assert_equal ["dropping_#{database_name(app_id)}"], @w.database.databases.keys, "renamed, not yet dropped"
-    assert_equal failed["grant_id"], @w.store.app(app_id)[MAKER], "the maker stays until the drop is done"
+    app = @w.store.app(app_id)
+    assert_equal [failed["grant_id"], failed["grant_id"]], app.values_at(MAKER, Hosting::Store::WAIVE_DROPPING),
+                 "the maker and the Waive's mark stay until the drop is done"
 
+    failing_version(app_id, "none")
     later = @w.deploy!(digest: World::THIRD_DIGEST)
-    assert_equal "succeeded", later["state"]
+    assert_equal "succeeded", later["state"], "the deploy took the lease, removed the mark and switched"
     @w.time += 3600
     Hosting::Jobs.new(@w.deps).sweep
     @w.run_teardown_worker
     assert_equal [database_name(app_id)], @w.database.databases.keys, "the live deploy's database stays, the renamed one goes"
     app = @w.store.app(app_id)
-    assert_equal ["live", later["deploy_id"]], app.values_at("state", "live_deploy_id")
+    assert_equal ["live", later["deploy_id"], nil], app.values_at("state", "live_deploy_id", Hosting::Store::WAIVE_DROPPING)
     assert_equal "done", @w.store.grant(failed["grant_id"])["removal"]
-    assert(@w.lines.any? { |line| line["event"] == "waived_database_kept" && line["grant_id"] == failed["grant_id"] })
   end
 
   # Finding 2: a worker whose lease another operation took while it was
@@ -731,11 +746,11 @@ class WrongImageTest < Minitest::Test
 
   # Finding 5: on a live app with no database, a redeploy makes the login
   # and the database and fails before it finishes hardening them, or
-  # before it published the database it made. A Waive of it drops what
-  # its grant made, recorded before it made it, since nothing else uses
-  # it, before its removal is done.
-  def test_a_waive_drops_what_its_grants_unfinished_making_made
-    ["REVOKE CONNECT ON DATABASE postgres", "REVOKE ALL ON DATABASE making_"].each do |failing|
+  # before it published the database it made. A Waive of it drops the
+  # database that was never published. One published under the app's
+  # name stays, with the login, since the app has been live.
+  def test_a_waive_drops_what_its_grants_unfinished_making_never_published
+    { "REVOKE CONNECT ON DATABASE postgres" => true, "REVOKE ALL ON DATABASE making_" => false }.each do |failing, published|
       @w = World.new
       first = @w.deploy!(manifest: World::WEB_APP.merge("database" => false))
       app_id = first["app"]["app_id"]
@@ -748,12 +763,10 @@ class WrongImageTest < Minitest::Test
       status, body = waive(failed["grant_id"])
       assert_equal "deploy", body["removal"]["scope"], "scoped to the deploy (#{status})"
       @w.run_teardown_worker
-      assert_empty @w.database.databases, "the database goes, published or not (#{failing})"
-      refute_includes @w.database.roles.keys, database_name(app_id), "and its login"
+      assert_equal published ? [database_name(app_id)] : [], @w.database.databases.keys, failing
+      assert_includes @w.database.roles.keys, database_name(app_id), "the login stays"
       app = @w.store.app(app_id)
       assert_equal ["live", first["deploy_id"]], app.values_at("state", "live_deploy_id")
-      refute app.key?(MAKER)
-      refute app.key?(Hosting::Store::LOGIN_MAKER)
       assert_equal "done", @w.store.grant(failed["grant_id"])["removal"]
     end
   end

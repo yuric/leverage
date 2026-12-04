@@ -25,13 +25,12 @@
 #             recorded removed, unless the worker was paused for longer
 #             than Lambda lets it live (Deployer::WORKER_SECONDS);
 #   creator:  a Waive of a grant drops only a database, or a login, a
-#             deploy worker of that grant made, or one of a grant whose
-#             own Waive is done (what that Waive had to keep for a
-#             consumer since gone);
-#   adopted:  once a version that holds a DATABASE_URL has been switched
-#             to, no Waive of any grant drops the app's database or
-#             login: what a live deploy's users stored is the app's
-#             (fourth review of #299, finding 1);
+#             deploy worker of that grant made, unless it is removing
+#             the whole of an app that has never been live;
+#   been live: after any switch of an app, no Waive drops its database or
+#             its login, and the app is marked removing only when its
+#             removal was asked for (removal_asked): what a live deploy's
+#             users may have stored is the app's (ADR 0035, item 5);
 #   crash:    no actor raises anything but RemovalUnfinished, the one
 #             failure a removal leaves for its next run (finding 8 of the
 #             review of #299: a teardown that always raised passed);
@@ -84,7 +83,8 @@ class Interleaving
     @crash_at = nil
     @crash_after = false
     @removed = {}
-    @adopted = {}
+    @been_live = {}
+    @removal_asked = {}
     install
   end
 
@@ -194,6 +194,11 @@ class Interleaving
   def made(login, actor)
     @made_by[login] = actor
     @login_made_by[login] = actor
+  end
+
+  # The owner or an admin asked for the removal of the whole app.
+  def removal_asked(app_id)
+    @removal_asked[app_id] = true
   end
 
   def paused_at
@@ -331,7 +336,12 @@ class Interleaving
       set = write.fetch(:set, {}) || {}
       @done[key["pk"].delete_prefix("GRANT#")] = true if key["sk"] == "GRANT" && set["removal"] == "done"
       @removed[key["pk"].delete_prefix("APP#")] = true if key["sk"] == "APP" && set["state"] == "removed"
-      adopt(key["pk"].delete_prefix("APP#"), set["live_version"]) if key["sk"] == "APP" && set["state"] == "live" && set["live_version"]
+      next unless key["sk"] == "APP"
+      app_id = key["pk"].delete_prefix("APP#")
+      @been_live[app_id] = true if set["state"] == "live"
+      if set["state"] == "removing" && @been_live[app_id] && !@removal_asked[app_id]
+        violation("been live", "#{Interleaving.actor || "a call"} marks an app that has been live removing")
+      end
     end
   end
 
@@ -351,15 +361,18 @@ class Interleaving
   def check_before(statement, login, existed)
     actor = Interleaving.actor
     app = app_of(login)
+    app_id = login.delete_prefix("app_")
+    whole_app = app && app["state"] == "removing"
+    waive_of_live = actor&.kind == :waive && @been_live[app_id] && !@removal_asked[app_id]
     found = []
     drops = (statement.match?(/\ADROP DATABASE IF EXISTS #{login}\b/) && existed) ||
             statement.match?(/\AALTER DATABASE #{login} RENAME\b/)
     if drops
       found << ["live", "#{actor} drops the database of an app live on it"] if app && app["state"] == "live" && live_uses_database?(app)
-      if actor&.kind == :waive && !own_or_waived?(@made_by[login], actor)
+      if actor&.kind == :waive && !whole_app && !own?(@made_by[login], actor)
         found << ["creator", "#{actor} drops a database made by #{@made_by[login] || "no deploy worker seen"}"]
       end
-      found << ["adopted", "#{actor} drops a database a live deploy used"] if actor&.kind == :waive && @adopted[login]
+      found << ["been live", "#{actor} drops the database of an app that has been live"] if waive_of_live
     end
     if (verifier = statement[/PASSWORD '([^']+)'/, 1]) && app && app["state"] == "live" && live_uses_database?(app)
       password = live_password(app)
@@ -379,18 +392,18 @@ class Interleaving
       end
     end
     if statement.match?(/\ADROP ROLE IF EXISTS #{login}\b/) && @world.database.roles.key?(login) && actor&.kind == :waive
-      unless own_or_waived?(@login_made_by[login], actor)
+      unless whole_app || own?(@login_made_by[login], actor)
         found << ["creator", "#{actor} drops a login made by #{@login_made_by[login] || "no deploy worker seen"}"]
       end
-      found << ["adopted", "#{actor} drops the login of a database a live deploy used"] if @adopted[login]
+      found << ["been live", "#{actor} drops the login of an app that has been live"] if waive_of_live
     end
     found
   end
 
-  # Whether a Waive (actor) may drop what maker made: its own grant's,
-  # or a grant's whose own Waive is done.
-  def own_or_waived?(maker, actor)
-    !maker.nil? && (maker.grant_id == actor.grant_id || @done[maker.grant_id] == true)
+  # Whether a Waive (actor) drops what a deploy worker of its own grant
+  # made.
+  def own?(maker, actor)
+    !maker.nil? && maker.grant_id == actor.grant_id
   end
 
   def after(statement, login, found)
@@ -409,13 +422,6 @@ class Interleaving
     verifier = statement[/PASSWORD '([^']+)'/, 1]
     @verifiers[login] = verifier if verifier
     @verifiers.delete(login) if statement.match?(/\ADROP ROLE IF EXISTS #{login}\b/)
-  end
-
-  # A switch to version: when it holds a DATABASE_URL, the app's
-  # database is in use by a live deploy from now on.
-  def adopt(app_id, version)
-    url = @world.functions.environment(Hosting::Deployer.function_name(app_id), qualifier: version)&.fetch("DATABASE_URL", nil)
-    @adopted[Hosting::AppDatabase.login(app_id)] = true if url
   end
 
   def violation(invariant, message)

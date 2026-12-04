@@ -30,17 +30,14 @@ module Hosting
     class Changed < StandardError; end
 
     # Marks the app removing and hands the work to the teardown worker.
-    # as_read: the app as read when a Waive chose to remove the whole app
-    # (remove_deploy); the mark is written only while the app's state and
-    # live deploy are still those, and Changed is raised otherwise, so a
-    # deploy that went live meanwhile is never taken with it. The grant
-    # that made the app's function must be the one read too
-    # (Store::RESOURCE_GRANTS and RESOURCE_ATTEMPTS: an attempt is written
-    # before the function is made), and so must the makers of the login
-    # and the database (Store::MAKERS, each recorded under the lease before
-    # it is made), so a login or database another grant's deploy began
-    # making after the read is never dropped with it; and the app's newest
-    # grant, so one issued after the read keeps the app.
+    # Called by the control API, the admin API and the hourly sweep, never
+    # by the teardown worker, which has no name to invoke itself by and no
+    # right to. as_read: the app as read when a Waive chose to remove the
+    # whole app (remove_deploy); the mark is written only while the app
+    # has still never been live and is otherwise as read
+    # (Store#removal_mark), and Changed is raised otherwise, so a deploy
+    # that went live, a grant issued or a login another grant's deploy
+    # began making meanwhile keeps the app.
     def start(app, as_read: nil)
       return app if app["state"] == "removed"
       if app["state"] == "removing"
@@ -51,15 +48,7 @@ module Hosting
                                                                       "removal_started_at" => app["removal_started_at"] } })
         @deps.log.call({ "event" => "removal_restarted", "app_id" => app["app_id"] })
       else
-        condition = { not_in: { "state" => %w[removed removing] } }
-        if as_read
-          condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"],
-                                 "latest_grant_id" => as_read["latest_grant_id"] }
-          (Store::RESOURCE_GRANTS.values + Store::RESOURCE_CONFIRMED.values + Store::RESOURCE_ATTEMPTS.values +
-           Store::MAKERS.values).each do |attribute|
-            condition[:equals][attribute] = as_read[attribute]
-          end
-        end
+        condition = as_read ? @store.removal_mark(as_read) : { not_in: { "state" => %w[removed removing] } }
         app = @store.update_app(app["app_id"], set: { "state" => "removing", "removal_started_at" => Time3339.format(@deps.now) },
                                                condition: condition)
       end
@@ -220,53 +209,36 @@ module Hosting
       end
     end
 
-    # Waive of a started deploy. Returns {scope: "app"} when the whole app
-    # must go: it never went live, or the deploy is what is live and the
-    # app was not live before it. Otherwise {scope: "deploy", done:, app:}:
-    # only what that deploy made goes, by the teardown worker
-    # (run_deploy_removal), and the earlier live version, its route and its
-    # database stay (HA-11). When the deploy is what answers (it switched,
-    # then failed, or its receipt was refused on the Mac), the worker
-    # first puts the earlier version back (Store#restore!).
+    # Waive of a started deploy (ADR 0035, item 5).
+    #
+    # On an app that has been live (Store::LIVE_BEFORE, written by every
+    # switch and never removed) a Waive takes only what its own deploy
+    # published: {scope: "deploy", done:, app:}, carried out by the
+    # teardown worker (run_deploy_removal). The function, the name, the
+    # place, the database and the login stay, whoever made them and
+    # whatever became of the other grants; they go only with the removal
+    # of the app (HA-11, HA-12). When the waived deploy is what answers,
+    # the worker first puts the earlier version back (Store#restore!), or
+    # withdraws the route when there is none to put back.
+    #
+    # On an app that has never been live, {scope: "app"} when no other
+    # grant has a part in it (others_use?): nobody was ever served, so
+    # the whole app goes. Otherwise the deploy's own, as above.
     #
     # The Waive revokes the deploy's grant first, and fails the deploy if
     # it has not ended: a worker still queued or running can then neither
     # switch (Store#switch! checks the grant) nor store a receipt.
     #
-    # A live deploy whose earlier version cannot be put back must not take
-    # the whole app with it: one that records a replaced version but not
-    # the deploy it belonged to (a record written before that field), or
-    # whose replaced version a later deploy's cleanup deleted
-    # (previous_retired). Nothing goes, and the answer is done.
-    #
-    # An app whose route was withdrawn after an earlier deploy had gone
-    # live (Store::LIVE_BEFORE) is not one that never went live: its
-    # function and database are not the waived deploy's alone, so only
-    # what that deploy made goes; a deploy live on such an app with
-    # nothing to put back has its route withdrawn (run_deploy_removal).
-    #
-    # Nor does an app whose function another grant owns or claims
-    # (Store.owner, Store.claim), or whose login or database another grant
-    # made (Store::MAKERS; Store#other_grants_with_resources): a Waive
-    # takes only what its own grant made, so one of a grant that made
-    # nothing takes nothing of the app's. Nor one that has a newer grant:
-    # its deploy may already have reused the function and the database
-    # this grant's deploy made, and migrated (ADR 0035, item 8). A grant
-    # whose own Waive is done counts for neither: it uses nothing more, so
-    # the Waive of the last grant of an app that never went live takes
-    # the whole app, with whatever the earlier Waives had to keep. The
-    # whole app's mark is written only while those records and the app's
-    # newest grant are still as read (start).
+    # A live deploy that replaced a version which cannot be put back
+    # (one that records the version but not its deploy, or whose replaced
+    # version a later deploy's cleanup deleted, previous_retired) keeps
+    # answering: nothing goes, and the answer is done.
     def remove_deploy(app, grant)
-      live_before = app[Store::LIVE_BEFORE] == true
-      kept = live_before || others_use?(app, grant["grant_id"])
-      return { scope: "app" } unless app["state"] == "live" || kept
+      return { scope: "app" } unless app[Store::LIVE_BEFORE] == true || others_use?(app, grant["grant_id"])
       deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
       if deploy && deploy["deploy_id"] == app["live_deploy_id"]
         replaced = deploy.values_at("previous_version", "previous_digest", "previous_site_prefix").any?
-        first = deploy["previous_deploy_id"].nil? && !replaced
-        return { scope: "app" } if first && !kept
-        if !first && (deploy["previous_deploy_id"].nil? || deploy["previous_retired"])
+        if replaced && (deploy["previous_deploy_id"].nil? || deploy["previous_retired"])
           @deps.log.call({ "event" => "deploy_restore_unknown", "deploy_id" => deploy["deploy_id"] })
           return { scope: "deploy", done: true, app: app }
         end
@@ -277,16 +249,11 @@ module Hosting
       { scope: "deploy", done: @store.grant(grant["grant_id"])["removal"] == "done", app: @store.app(app["app_id"]) }
     end
 
-    # Whether a grant other than grant_id still has a part in the app:
-    # the app's newest grant, one that owns, claims or made something of
-    # it, or the one whose deploy was live until its route was withdrawn
-    # (Store::WITHDRAWN_BY: a first deploy found running another image,
-    # with nothing to put back, leaves the app reserved and its users'
-    # data in the database), unless its own Waive is done.
+    # Whether a grant other than grant_id still has a part in an app that
+    # has never been live: the app's newest grant, or one that owns,
+    # claims or made something of it, unless its own Waive is done.
     def others_use?(app, grant_id)
-      withdrawn = app[Store::WITHDRAWN_BY] && @store.deploy(app[Store::WITHDRAWN_BY])
-      others = [app["latest_grant_id"], withdrawn && withdrawn["grant_id"]].compact - [grant_id] +
-               @store.other_grants_with_resources(app, grant_id)
+      others = [app["latest_grant_id"]].compact - [grant_id] + @store.other_grants_with_resources(app, grant_id)
       others.uniq.any? { |other| !waived?(other) }
     end
 
@@ -339,7 +306,12 @@ module Hosting
     def run_deploy_removal(grant_id)
       grant = @store.grant(grant_id)
       app = grant && @store.app(grant["app_id"])
-      return unless app && grant["removal"] == "running"
+      return unless app
+      # A second delivery after this Waive's last write, which also
+      # marked the app removing (finish_deploy_removal!): the removal of
+      # the whole app is still owed, and is carried out here.
+      return run(app["app_id"]) if grant["removal"] == "done" && app["state"] == "removing"
+      return unless grant["removal"] == "running"
       deploy = grant["deploy_id"] && @store.deploy(grant["deploy_id"])
       if deploy
         wait_for_deploy_work(app["app_id"], deploy["deploy_id"])
@@ -364,30 +336,24 @@ module Hosting
       else
         delete_image!(app, grant)
       end
-      finish_deploy_removal!(grant, deploy)
-      take_app_with_its_last_grant(grant_id)
+      run(app["app_id"]) if finish_deploy_removal!(grant)
     end
 
-    # The choice remove_deploy made, made again now that this Waive's
-    # removal is done: two Waives of an app that never went live, each
-    # begun while the other grant still had its part in the app, both
-    # took their deploy only. Once the last of them is done, no grant
-    # has a part in the app any more, and the whole app goes, as it does
-    # when the second Waive begins after the first has ended. Written
-    # only while the app is still as read (start).
-    def take_app_with_its_last_grant(grant_id)
-      app = @store.app(@store.grant(grant_id)["app_id"])
-      return unless app["state"] == "reserved" && app[Store::LIVE_BEFORE] != true && !others_use?(app, grant_id)
-      start(app, as_read: app)
-    rescue Changed
-      nil
-    end
-
-    # The Waive's removal is done only under the app's database lease
-    # (DatabaseLease; ADR 0035) on a web app, written in one transaction
-    # with the check that the lease is still this run's
-    # (Store#finish_deploy_removal). The grant was revoked before the
-    # lease was taken, and a deploy worker asks for its grant's revocation
+    # The Waive's last write (Store#finish_deploy_removal): its removal is
+    # done and, when this was the last grant with a part in an app that
+    # has never been live, the app is marked removing in the same
+    # transaction. Returns whether it was: the caller then removes the
+    # whole app itself (run), in this invocation, since the teardown
+    # worker cannot invoke itself; when it stops first, a second delivery
+    # (run_deploy_removal) or the hourly sweep (Jobs#sweep, removing apps)
+    # finds the mark and does. Two Waives begun together each find the
+    # other grant still there when they begin; the one whose removal ends
+    # last makes the choice here.
+    #
+    # On a web app this is written only under the app's database lease
+    # (DatabaseLease; ADR 0035), in the one transaction that checks the
+    # lease is still this run's. The grant was revoked before the lease
+    # was taken, and a deploy worker asks for its grant's revocation
     # under the lease before anything it makes (Deployer#step_database),
     # so once this run holds the lease and has raised the database's fence,
     # no worker of the waived deploy can make anything more: a paused one's
@@ -395,62 +361,89 @@ module Hosting
     # without the mark this run looks for (landed!). A second delivery of
     # the same removal, or a run whose lease ran out, finds the lease
     # another's and stays unfinished, for the next run.
-    def finish_deploy_removal!(grant, deploy)
+    def finish_deploy_removal!(grant)
       grant_id = grant["grant_id"]
       app = @store.app(grant["app_id"])
-      return @store.update_grant(grant_id, set: { "removal" => "done" }) unless app["stack"] == "web_app"
+      return finish(grant_id, app["app_id"]) unless app["stack"] == "web_app"
       wait_for_making(app["app_id"])
       DatabaseLease.hold(@deps, app["app_id"], "waive #{grant_id}") do |lease|
         landed!(lease)
         settle_database!(lease, grant_id)
-        @store.finish_deploy_removal(grant_id, app["app_id"], lease.holder, lease.token)
+        finish(grant_id, app["app_id"], holder: lease.holder, token: lease.token)
       end
-    rescue DatabaseLease::Held, DatabaseLease::Lost, AppDatabase::Fenced, ConditionFailed, EnvironmentUnreadable => e
+    rescue DatabaseLease::Held, DatabaseLease::Lost, AppDatabase::Fenced, ConditionFailed => e
       raise RemovalUnfinished, e.message
     end
 
+    # Writes the removal done, with the whole app's mark when it is this
+    # grant's to take; whether the app was marked. An app that changed
+    # after it was read here (it went live, or got a newer grant) is not
+    # taken: the removal is then done with the deploy's own.
+    def finish(grant_id, app_id, **lease)
+      app = @store.app(app_id)
+      take = app["state"] == "reserved" && app[Store::LIVE_BEFORE] != true && !others_use?(app, grant_id)
+      if take
+        begin
+          @store.finish_deploy_removal(grant_id, app_id, **lease, take: app, now: Time3339.format(@deps.now))
+          return true
+        rescue ConditionFailed
+          nil
+        end
+      end
+      @store.finish_deploy_removal(grant_id, app_id, **lease)
+      false
+    end
+
     # Under the lease: what a stopped drop or an unpublished making left
-    # goes in every case. Then the database, and the login, each go only
-    # when this grant's deploy worker made it (Store::DATABASE_MAKER,
-    # Store::LOGIN_MAKER, each recorded under the lease by the worker
-    # that found it not there), or a grant whose own Waive is done and
-    # had to keep it, and nothing uses or may come to use it
-    # (DatabaseUse.used?): no version that may serve, live, to be put
-    # back or waiting for a repair to put it back, holds a DATABASE_URL,
-    # and no newer grant asks for a database. So what a Waive kept for a
-    # consumer goes at the Waive that ends its last consumer. The app
-    # need not be live: on one that never went live, a database this
-    # grant made beside a login another grant made goes, and that login
-    # stays while its grant is not waived. The login goes only once no
-    # database is left. What a grant not waived made is never dropped
-    # here. And nothing is dropped once a deploy whose version uses the
-    # database has gone live (Store::DATABASE_ADOPTED): what the app's
-    # users stored is the app's, whoever made the database and whether
-    # or not any version still uses it, and goes only with the app.
+    # goes in every case (sealed or condemned databases under names of
+    # their own, never the app's). The app's database and login go only
+    # on an app that has never been live, each only when this grant's
+    # deploy worker made it (Store::DATABASE_MAKER, Store::LOGIN_MAKER,
+    # recorded under the lease by the worker that found it not there),
+    # and only when no newer grant that is not waived asks for a database
+    # (its deploy may have reused them already, or may yet). The login
+    # goes only once no database is left.
+    #
+    # Before the first statement the Waive writes its mark
+    # (Store::WAIVE_DROPPING), only while the app has still never been
+    # live and its newest grant is the one just read; no switch commits
+    # while the mark is there. So either the mark was first, and nothing
+    # is live or goes live while this drops, or a switch was, and this
+    # drops nothing. On an app that has been live nothing of the app is
+    # dropped here: what a failed deploy made there and nobody uses stays
+    # until the app is removed.
     def settle_database!(lease, grant_id)
       app = lease.app
       app_id = app["app_id"]
       database = AppDatabase.new(@deps.database, log: @deps.log)
       database.drop_leftovers!(app_id, lease: lease)
-      made = Store::MAKERS.keys.to_h { |resource| [resource, app[Store::MAKERS.fetch(resource)]] }
-                          .select { |_resource, maker| maker && (maker == grant_id || waived?(maker)) }
+      made = Store::MAKERS.keys.select { |resource| app[Store::MAKERS.fetch(resource)] == grant_id }
       return if made.empty?
-      reason = if app[Store::DATABASE_ADOPTED] == true then "adopted"
-               elsif DatabaseUse.used?(@deps, app, grant_id) then "in_use"
+      reason = if app[Store::LIVE_BEFORE] == true then "has_been_live"
+               elsif newer_grant_wants_database?(app, grant_id) || !lease.mark_dropping(grant_id, app["latest_grant_id"]) then "in_use"
                end
       if reason
         @deps.log.call({ "event" => "waived_database_kept", "grant_id" => grant_id, "app_id" => app_id, "reason" => reason })
         return
       end
-      if made.key?(:database)
+      if made.include?(:database)
         database.drop_database!(app_id, lease: lease)
-        lease.clear_maker(:database, made.fetch(:database))
+        lease.clear_maker(:database, grant_id)
         @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app_id, "resource" => "database" })
       end
-      return unless made.key?(:login) && !database.database?(app_id)
+      return unless made.include?(:login) && !database.database?(app_id)
       database.drop_login!(app_id, lease: lease)
-      lease.clear_maker(:login, made.fetch(:login))
+      lease.clear_maker(:login, grant_id)
       @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app_id, "resource" => "login" })
+    end
+
+    # Whether the app's newest grant is another one, not waived, whose
+    # manifest asks for a database.
+    def newer_grant_wants_database?(app, grant_id)
+      latest = app["latest_grant_id"]
+      return false if latest.nil? || latest == grant_id
+      newer = @store.grant(latest)
+      !newer.nil? && !newer["revoked"] && newer.dig("manifest", "database") == true
     end
 
     # Waits until no site unpacker of the deploy may be writing
