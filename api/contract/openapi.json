@@ -14110,6 +14110,7 @@
           "cancel",
           "ask_question",
           "add_comment",
+          "record_transcript",
           "request_access",
           "answer_question",
           "overturn_answer",
