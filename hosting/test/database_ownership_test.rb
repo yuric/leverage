@@ -2,9 +2,8 @@ require_relative "test_helper"
 require_relative "support/interleaving"
 
 # Who may make, open, close and drop an app's database and login, case by
-# case, after the review of #299 (ADR 0035): an earlier release's drop in
-# flight, a Waive's scope beside an earlier release's record, each of the
-# login and the database tracked by its own maker, a database made only
+# case, after the first review of #299 (ADR 0035): each of the login and
+# the database tracked by its own maker, a database made only
 # sealed and published under the lease, the password the live version
 # holds, and the size cap under the lease. Every interleaving of two
 # operations is DatabaseInterleavingTest's.
@@ -48,49 +47,6 @@ class DatabaseOwnershipTest < Minitest::Test
     { "pk" => "APP##{app_id}", "sk" => "APP" }
   end
 
-  # --- Finding 1: an earlier release's drop in flight -----------------------
-
-  # The release before ADR 0035 marked a Waive's drop with
-  # database_dropping_until and dropped the database under its own name
-  # once the mark was written. While that mark has time left, no operation
-  # of this release takes the database lease, so none reuses a database
-  # such a drop may still take. (A worker of that release that paused past
-  # its own mark is the drained cutover's: infra/hosted-apps/README.md.)
-  def test_no_database_operation_begins_while_an_earlier_releases_drop_has_time_left
-    app_id = @w.deploy!["app"]["app_id"]
-    @w.kv.update(:records, app_key(app_id), set: { "database_dropping" => "grant_made-up",
-                                                   "database_dropping_until" => @w.time.to_i + 300 })
-    sent = @w.database.sent.length
-    assert_raises(Hosting::DatabaseLease::Held) do
-      Hosting::DatabaseLease.hold(@w.deps, app_id, "test", patience: 0) { flunk "the lease was taken" }
-    end
-    assert_equal sent, @w.database.sent.length, "nothing reached the cluster"
-    @w.time += 301
-    taken = false
-    Hosting::DatabaseLease.hold(@w.deps, app_id, "test", patience: 0) { taken = true }
-    assert taken, "the lease is taken once the earlier release's mark has passed"
-  end
-
-  # --- Finding 2: a Waive's scope beside an earlier release's record --------
-
-  # The release before recorded grant B as the database's owner after B's
-  # deploy found the database grant A's deploy made. The app is reserved
-  # and its function is no other grant's. A Waive of B must not take the
-  # whole app, and A's database, with it: no record of that release proves
-  # which grant made the database.
-  def test_a_waive_keeps_a_database_an_earlier_release_recorded_for_the_waived_grant
-    _, b = @w.grant
-    app_id = b["app"]["app_id"]
-    @w.database.roles[login(app_id)] = { inherit: true, set: true }
-    @w.database.databases[login(app_id)] = login(app_id)
-    @w.kv.update(:records, app_key(app_id), set: { "database_grant_id" => b["grant_id"], "database_owner_confirmed" => true })
-    status, body = waive(b["grant_id"])
-    assert_equal "deploy", body.dig("removal", "scope"), "scoped to what B made (#{status} #{body})"
-    @w.run_teardown_worker
-    assert_includes @w.database.databases.keys, login(app_id), "A's database stays"
-    refute_includes %w[removing removed], @w.store.app(app_id)["state"]
-  end
-
   # --- Finding 6: one maker for each of the login and the database ----------
 
   # A live app with no database. Grant A's deploy made only the login and
@@ -104,6 +60,7 @@ class DatabaseOwnershipTest < Minitest::Test
     @w.database.fail_on = "CREATE DATABASE"
     assert_equal "failed", run_deploy(a["deploy_id"])["state"]
     @w.database.fail_on = nil
+    @w.time += 1100 # A's CREATE DATABASE can no longer land
     assert_includes @w.database.roles.keys, login(app_id), "A made the login"
     refute_includes @w.database.databases.keys, login(app_id)
 
@@ -136,8 +93,9 @@ class DatabaseOwnershipTest < Minitest::Test
     # The stale holder's CREATE DATABASE, sent before the newer holder
     # took the lease, lands now.
     unpublished = Hosting::AppDatabase.unpublished(app_id, stale)
-    @w.database.execute(Hosting::AppDatabase.create_sealed(unpublished, login(app_id)))
+    @w.database.execute(Hosting::AppDatabase.create_sealed(unpublished))
     refute @w.database.connectable?(unpublished), "sealed"
+    refute_equal login(app_id), @w.database.databases[unpublished], "and not the login's"
     assert_raises(RuntimeError) do
       @w.database.execute(Hosting::AppDatabase.fenced(login(app_id), stale, "ALTER DATABASE #{unpublished} RENAME TO #{login(app_id)}"))
     end
@@ -192,27 +150,30 @@ class DatabaseOwnershipTest < Minitest::Test
   end
 
   # A redeploy is under way when the minute guard finds the database over
-  # the cap. The guard closes nothing while the deploy holds the lease;
-  # once the deploy ends, the next guard closes it and records it full.
-  def test_the_minute_guard_closes_a_database_a_deploy_reopened
+  # the cap. The guard closes nothing while the deploy holds the lease.
+  # The deploy reads the size itself and closes the database, so it is
+  # never left open; the next guard finds nothing to do.
+  def test_a_deploy_closes_a_database_over_the_cap_while_the_guard_waits
     app_id = @w.deploy!["app"]["app_id"]
     oversized!(app_id)
     after_statement(/\AALTER ROLE app_\w+ WITH /) { Hosting::Jobs.new(@w.deps).database_guard }
-    assert_equal "succeeded", @w.deploy!(digest: World::OTHER_DIGEST)["state"]
+    assert(@w.lines.none? { |line| line["event"] == "database_limit_deferred" })
+    @w.deploy!(digest: World::OTHER_DIGEST)
+    assert(@w.lines.any? { |line| line["event"] == "database_limit_deferred" }, "the guard met the deploy's lease")
+    assert_equal [0, true], [@w.database.roles[login(app_id)][:limit], @w.store.app(app_id)["database_full"]]
     Hosting::Jobs.new(@w.deps).database_guard
-    assert_equal 0, connection_limits(app_id).last, "closed"
-    assert_equal true, @w.store.app(app_id)["database_full"]
+    assert_equal 0, @w.database.roles[login(app_id)][:limit], "closed"
   end
 
   # The same with the hourly figures.
-  def test_the_hourly_figures_close_a_database_a_deploy_reopened
+  def test_a_deploy_closes_a_database_over_the_cap_while_the_figures_wait
     app_id = @w.deploy!["app"]["app_id"]
     oversized!(app_id)
     after_statement(/\AALTER ROLE app_\w+ WITH /) { Hosting::Jobs.new(@w.deps).figures }
-    assert_equal "succeeded", @w.deploy!(digest: World::OTHER_DIGEST)["state"]
+    @w.deploy!(digest: World::OTHER_DIGEST)
+    assert_equal [0, true], [@w.database.roles[login(app_id)][:limit], @w.store.app(app_id)["database_full"]]
     Hosting::Jobs.new(@w.deps).figures
-    assert_equal 0, connection_limits(app_id).last, "closed"
-    assert_equal true, @w.store.app(app_id)["database_full"]
+    assert_equal 0, @w.database.roles[login(app_id)][:limit], "closed"
   end
 
   # And the figures open it again, under the lease, once it is under the

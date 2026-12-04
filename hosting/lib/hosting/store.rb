@@ -47,18 +47,19 @@ module Hosting
     LOGIN_MAKER = "database_login_maker".freeze
     DATABASE_MAKER = "database_maker".freeze
     MAKERS = { login: LOGIN_MAKER, database: DATABASE_MAKER }.freeze
-    # What earlier releases wrote about the database. None of them proves
-    # which grant made it (one release recorded a grant before it made
-    # anything, the next recorded a grant that only found it there), so
-    # none is ever grounds for a drop, and any of them keeps a Waive from
-    # taking the whole app (resources_of_other_grants?). A maker's record
-    # removes them only when neither the login nor the database is there:
-    # then they name nothing.
-    LEGACY_DATABASE = %w[database_grant_id database_owner_confirmed database_attempt database_dropping
-                         database_dropping_until].freeze
-    # The earlier release's mark of a drop in flight: no lease is taken
-    # while it has time left (take_database_lease).
-    LEGACY_DROPPING_UNTIL = "database_dropping_until".freeze
+    # Set under the lease before a CREATE DATABASE is sent, the one making
+    # statement no fence can stop: the time, in seconds since the epoch,
+    # by which it has certainly run or been given up (DatabaseLease#making).
+    # Removed once the statement answered. No removal of the app, or of a
+    # deploy of it, is done before it has passed (Remover#landed!).
+    DATABASE_MAKING_UNTIL = "database_making_until".freeze
+
+    # The format of an app record, written when the app is made. The
+    # first deployment of the hosting service is ADR 0035's code or later,
+    # and no earlier release may run on its tables: a record with no
+    # format, or another one, is refused (app, take_database_lease), since
+    # nothing in it says who made the app's login and database.
+    FORMAT = 1
 
     # edge: the key value store CloudFront's viewer function reads
     # (EdgeSites), or nil where a function never writes a name entry.
@@ -146,7 +147,13 @@ module Hosting
     # --- Apps --------------------------------------------------------------
 
     def app(app_id)
-      @kv.get(:records, app_key(app_id))
+      Store.supported!(@kv.get(:records, app_key(app_id)))
+    end
+
+    # The app record, when this release may work on it (FORMAT).
+    def self.supported!(app)
+      return app if app.nil? || app["format"] == FORMAT
+      raise UnsupportedFormat, "app #{app["app_id"]} has format #{app["format"].inspect}, not #{FORMAT}"
     end
 
     # Apps whose removal has not ended, for the hourly sweep.
@@ -198,6 +205,7 @@ module Hosting
       return :web_places_full if web && !web_places.positive?
 
       account_id = app["account_id"]
+      app = app.merge("format" => FORMAT)
       app = app.merge("web_place" => true) if web
       generation = self.generation if web
       writes = [
@@ -235,29 +243,9 @@ module Hosting
     # count item as already read, if it was; generation: the deployment
     # as the caller read it.
     def web_places_room(places, count = @kv.get(:records, WEB_APP_PLACES), generation: nil)
-      unless counted?(count, generation)
-        close_foreign_count(count, generation || self.generation)
-        return :uncounted
-      end
+      return :uncounted unless counted?(count, generation)
       count.fetch("places", 0) < places ? :room : :web_places_full
     end
-
-    # A count another deployment recounted is closed by this one's first
-    # refused admission: its build becomes one no deployment runs as, so
-    # no deployment admits under it until one recounts it
-    # (initialize_web_places), the deployment that recounted it included,
-    # should it come back (a rollback before this one's first recount).
-    # Its moves go on: only admission waits for the recount.
-    def close_foreign_count(count, generation)
-      return unless @build && count && count["initialized"] == true && count["build"] != generation
-      return if count["build"].to_s.start_with?(CLOSED_BUILD)
-      @kv.update(:records, WEB_APP_PLACES, set: { "build" => "#{CLOSED_BUILD}#{generation}" },
-                                           condition: { equals: { "initialized" => true, "build" => count["build"] } })
-    rescue ConditionFailed
-      nil
-    end
-
-    CLOSED_BUILD = "closed by ".freeze
 
     # Whether the count item is initialized, under the current deployment
     # (generation, read now when not given) when the store knows its
@@ -697,33 +685,30 @@ module Hosting
     end
 
     # Whether the app holds a function another grant owns or claims, or a
-    # login or database that is not proven this grant's: one another grant
-    # made (LOGIN_MAKER, DATABASE_MAKER), or one an earlier release wrote
-    # anything about (LEGACY_DATABASE), whichever grant it names, since
-    # none of its records proves a maker. Its ownership is not this grant's
-    # alone.
+    # login or database another grant made (LOGIN_MAKER, DATABASE_MAKER):
+    # its ownership is not this grant's alone.
     def resources_of_other_grants?(app, grant_id)
       function = RESOURCE_GRANTS.each_key.any? do |resource|
         owner = Store.owner(app, resource)
         claim, = Store.claim(app, resource)
         (owner && owner != grant_id) || (claim && Store.attempt_grant(claim) != grant_id)
       end
-      makers = MAKERS.values.filter_map { |attribute| app[attribute] }
-      function || makers.any? { |maker| maker != grant_id } || LEGACY_DATABASE.any? { |attribute| !app[attribute].nil? }
+      function || MAKERS.values.any? { |attribute| app[attribute] && app[attribute] != grant_id }
     end
 
     # --- The database lease (DatabaseLease) ----------------------------------
 
     # Takes the app's database lease for holder, only once no lease is held
-    # or the last one's time has passed, and no drop of the release before
-    # ADR 0035 has time left (LEGACY_DROPPING_UNTIL), and adds one to the
-    # fence, in one conditional write. Returns the app, whose
-    # DATABASE_FENCE is the holder's token. ConditionFailed otherwise.
+    # or the last one's time has passed, on a record of this format, and
+    # adds one to the fence, in one conditional write. Returns the app,
+    # whose DATABASE_FENCE is the holder's token. ConditionFailed
+    # otherwise.
     def take_database_lease(app_id, holder, seconds)
       now = @clock.call.to_i
       @kv.update(:records, app_key(app_id), set: { DATABASE_LEASE => holder, DATABASE_LEASE_UNTIL => now + seconds },
                                             add: { DATABASE_FENCE => 1 },
-                                            condition: { exists: true, below: { DATABASE_LEASE_UNTIL => now, LEGACY_DROPPING_UNTIL => now } })
+                                            condition: { exists: true, equals: { "format" => FORMAT },
+                                                         below: { DATABASE_LEASE_UNTIL => now } })
     end
 
     # The lease's time starts again, only while it is still holder's with
@@ -742,23 +727,34 @@ module Hosting
     # grant_id makes the login or the database (resource, MAKERS):
     # written by the holder that found it not there, before its first
     # statement that makes it, over whatever was recorded, which named
-    # nothing that is there. nothing_there: neither the login nor the
-    # database is there, so the earlier releases' records go too.
-    def record_database_maker(app_id, holder, token, resource, grant_id, nothing_there: false)
-      update_app(app_id, set: { MAKERS.fetch(resource) => grant_id }, remove: nothing_there ? LEGACY_DATABASE : [],
-                         condition: lease_held(holder, token))
+    # nothing that is there.
+    def record_database_maker(app_id, holder, token, resource, grant_id)
+      update_app(app_id, set: { MAKERS.fetch(resource) => grant_id }, condition: lease_held(holder, token))
     end
 
-    # The login or the database grant_id made was dropped.
+    # The login or the database grant_id made was dropped. With the
+    # database goes what was recorded of its size cap: the next one is
+    # made empty.
     def clear_database_maker(app_id, holder, token, resource, grant_id)
       condition = lease_held(holder, token)
       condition[:equals][MAKERS.fetch(resource)] = grant_id
-      update_app(app_id, remove: [MAKERS.fetch(resource)], condition: condition)
+      update_app(app_id, remove: [MAKERS.fetch(resource)], set: resource == :database ? { "database_full" => false } : {},
+                         condition: condition)
     end
 
-    # Whether the app's database is closed at the size cap (HA-12),
-    # written only under the lease, with the statements that close or open
-    # it (Jobs#database_limit, Jobs#close_full_databases).
+    # The mark of a CREATE DATABASE that may still land
+    # (DATABASE_MAKING_UNTIL): set to until_time, or removed with nil,
+    # only while the lease is holder's with token.
+    def mark_database_making(app_id, holder, token, until_time)
+      update_app(app_id, set: until_time ? { DATABASE_MAKING_UNTIL => until_time } : {},
+                         remove: until_time ? [] : [DATABASE_MAKING_UNTIL], condition: lease_held(holder, token))
+    end
+
+    # Whether the app's database is closed at the size cap (HA-12), as
+    # last carried out in full: written only under the lease, after the
+    # statements that closed or opened it (Jobs#limit_under_lease,
+    # Deployer#step_database). Never proof of what the cluster holds:
+    # every decision reads the login's connection limit too.
     def record_database_full(app_id, holder, token, full)
       update_app(app_id, set: { "database_full" => full }, condition: lease_held(holder, token))
     end

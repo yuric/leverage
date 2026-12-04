@@ -38,9 +38,8 @@ module Hosting
     # (Store::RESOURCE_GRANTS and RESOURCE_ATTEMPTS: an attempt is written
     # before the function is made), and so must the makers of the login
     # and the database (Store::MAKERS, each recorded under the lease before
-    # it is made) and every record of an earlier release, so a login or
-    # database another grant's deploy began making after the read is never
-    # dropped with it.
+    # it is made), so a login or database another grant's deploy began
+    # making after the read is never dropped with it.
     def start(app, as_read: nil)
       return app if app["state"] == "removed"
       if app["state"] == "removing"
@@ -55,7 +54,7 @@ module Hosting
         if as_read
           condition[:equals] = { "state" => as_read["state"], "live_deploy_id" => as_read["live_deploy_id"] }
           (Store::RESOURCE_GRANTS.values + Store::RESOURCE_CONFIRMED.values + Store::RESOURCE_ATTEMPTS.values +
-           Store::MAKERS.values + Store::LEGACY_DATABASE).each do |attribute|
+           Store::MAKERS.values).each do |attribute|
             condition[:equals][attribute] = as_read[attribute]
           end
         end
@@ -134,18 +133,42 @@ module Hosting
     # The app's database and login, under its database lease (DatabaseLease):
     # a deploy that holds the lease stops at its next statement once it
     # sees the app removing, and one that paused and lost it runs nothing
-    # more. A lease another holder keeps past PATIENCE leaves the removal
+    # more. A lease another holder keeps past PATIENCE, or a CREATE
+    # DATABASE that may still land (landed!), leaves the removal
     # unfinished, for the next run.
     def drop_database!(app_id)
+      wait_for_making(app_id)
       DatabaseLease.hold(@deps, app_id, "remove #{app_id}") do |lease|
+        landed!(lease)
         AppDatabase.new(@deps.database, log: @deps.log).drop!(app_id, lease: lease)
         Store::MAKERS.each do |resource, attribute|
           maker = lease.app[attribute]
           lease.clear_maker(resource, maker) if maker
         end
+        lease.record_full(false) if lease.app["database_full"] == true
       end
     rescue DatabaseLease::Held, DatabaseLease::Lost, AppDatabase::Fenced => e
       raise RemovalUnfinished, e.message
+    end
+
+    # Waits until no CREATE DATABASE a deploy worker of the app sent may
+    # still land (Store::DATABASE_MAKING_UNTIL): its worker died, or the
+    # statement's answer never came. Past UNPACK_PATIENCE it raises, and
+    # the removal stays running for a later try.
+    def wait_for_making(app_id)
+      in_flight = lambda do
+        mark = @store.app(app_id).to_h[Store::DATABASE_MAKING_UNTIL]
+        mark ? [{ "until" => Time3339.format(Time.at(mark).utc) }] : []
+      end
+      wait_until_ended(in_flight, "a deploy worker of #{app_id} may still be making its database")
+    end
+
+    # Under the lease, before a removal drops what is left and is done:
+    # no CREATE DATABASE may still land. The mark is written only under
+    # the lease, before the statement is sent, so a worker that had not
+    # written it when this holder took the lease never sends one.
+    def landed!(lease)
+      raise RemovalUnfinished, "a deploy worker of #{lease.app_id} may still be making its database" if lease.making_may_land?
     end
 
     # The image repository. A push grant makes it (ControlApi#push_grant),
@@ -221,10 +244,8 @@ module Hosting
     # nothing to put back has its route withdrawn (run_deploy_removal).
     #
     # Nor does an app whose function another grant owns or claims
-    # (Store.owner, Store.claim), whose login or database another grant
-    # made (Store::MAKERS), or about whose database an earlier release
-    # recorded anything, whichever grant it names
-    # (Store#resources_of_other_grants?): a Waive takes only what its own
+    # (Store.owner, Store.claim), or whose login or database another grant
+    # made (Store::MAKERS; Store#resources_of_other_grants?): a Waive takes only what its own
     # grant made, so one of a grant that made nothing takes nothing of the
     # app's. The whole app's mark is written only while those records are
     # still as read (start).
@@ -327,59 +348,56 @@ module Hosting
     # under the lease before anything it makes (Deployer#step_database),
     # so once this run holds the lease and has raised the database's fence,
     # no worker of the waived deploy can make anything more: a paused one's
-    # statements meet the fence. A second delivery of the same removal, or
-    # a run whose lease ran out, finds the lease another's and stays
-    # unfinished, for the next run.
+    # fenced statements meet the fence, and it sends no CREATE DATABASE
+    # without the mark this run looks for (landed!). A second delivery of
+    # the same removal, or a run whose lease ran out, finds the lease
+    # another's and stays unfinished, for the next run.
     def finish_deploy_removal!(grant, deploy)
       grant_id = grant["grant_id"]
       app = @store.app(grant["app_id"])
       return @store.update_grant(grant_id, set: { "removal" => "done" }) unless app["stack"] == "web_app"
+      wait_for_making(app["app_id"])
       DatabaseLease.hold(@deps, app["app_id"], "waive #{grant_id}") do |lease|
-        settle_database!(lease, grant_id, deploy) if deploy
+        landed!(lease)
+        settle_database!(lease, grant_id)
         @store.finish_deploy_removal(grant_id, app["app_id"], lease.holder, lease.token)
       end
     rescue DatabaseLease::Held, DatabaseLease::Lost, AppDatabase::Fenced, ConditionFailed => e
       raise RemovalUnfinished, e.message
     end
 
-    # Under the lease: the database, and the login, each go only when this
-    # grant's deploy worker made it (Store::DATABASE_MAKER,
-    # Store::LOGIN_MAKER, each recorded under the lease by the worker that
-    # found it not there) and nothing kept uses it: the app is live on
-    # another deploy whose manifest has no database, and the waived grant
-    # is still the app's newest, so no other deploy has used them (a newer
-    # grant's deploy takes the lease for its database step, after this
-    # one). The login goes only once no database is left that it owns. A
-    # login or database no deploy of this release is recorded as making,
-    # whatever an earlier release wrote about it (Store::LEGACY_DATABASE),
-    # is kept and logged, never dropped: its maker cannot be proven. What
-    # a stopped drop or an unpublished making left goes in every case.
-    def settle_database!(lease, grant_id, deploy)
+    # Under the lease: what a stopped drop or an unpublished making left
+    # goes in every case. Then the database, and the login, each go only
+    # when this grant's deploy worker made it (Store::DATABASE_MAKER,
+    # Store::LOGIN_MAKER, each recorded under the lease by the worker
+    # that found it not there) and nothing uses or may come to use it
+    # (DatabaseUse.used?): no version that may serve, live, to be put
+    # back or waiting for a repair to put it back, holds a DATABASE_URL,
+    # and no newer grant asks for a database. The app need not be live:
+    # on one that never went live, a database this grant made beside a
+    # login another grant made goes, and that login stays. The login goes
+    # only once no database is left that it owns. What another grant made
+    # is never dropped here.
+    def settle_database!(lease, grant_id)
       app = lease.app
       app_id = app["app_id"]
       database = AppDatabase.new(@deps.database, log: @deps.log)
       database.drop_leftovers!(app_id, lease: lease)
       made = Store::MAKERS.keys.select { |resource| app[Store::MAKERS.fetch(resource)] == grant_id }
-      if made.any?
-        unused = app["state"] == "live" && app["live_deploy_id"] != deploy["deploy_id"] &&
-                 !app.dig("manifest", "database") && app["latest_grant_id"] == grant_id
-        unless unused
-          @deps.log.call({ "event" => "waived_database_kept", "grant_id" => grant_id, "app_id" => app_id, "reason" => "in_use" })
-          return
-        end
-        if made.include?(:database)
-          database.drop_database!(app_id, lease: lease)
-          lease.clear_maker(:database, grant_id)
-          @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app_id, "resource" => "database" })
-        end
-        if made.include?(:login) && !database.database?(app_id)
-          database.drop_login!(app_id, lease: lease)
-          lease.clear_maker(:login, grant_id)
-          @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app_id, "resource" => "login" })
-        end
+      return if made.empty?
+      if DatabaseUse.used?(@deps, app, grant_id)
+        @deps.log.call({ "event" => "waived_database_kept", "grant_id" => grant_id, "app_id" => app_id, "reason" => "in_use" })
+        return
       end
-      return unless [app["database_grant_id"], app["database_attempt"]].compact.any? { |claim| Store.attempt_grant(claim) == grant_id }
-      @deps.log.call({ "event" => "waived_database_kept", "grant_id" => grant_id, "app_id" => app_id, "reason" => "maker_unproven" })
+      if made.include?(:database)
+        database.drop_database!(app_id, lease: lease)
+        lease.clear_maker(:database, grant_id)
+        @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app_id, "resource" => "database" })
+      end
+      return unless made.include?(:login) && !database.database?(app_id)
+      database.drop_login!(app_id, lease: lease)
+      lease.clear_maker(:login, grant_id)
+      @deps.log.call({ "event" => "waived_database_dropped", "grant_id" => grant_id, "app_id" => app_id, "resource" => "login" })
     end
 
     # Waits until no site unpacker of the deploy may be writing

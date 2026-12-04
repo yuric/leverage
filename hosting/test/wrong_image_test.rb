@@ -729,47 +729,6 @@ class WrongImageTest < Minitest::Test
     assert_equal [database_name(app_id)], @w.database.databases.keys, "a Waive of the old grant drops nothing"
   end
 
-  # Finding 3: a release before recorded the grant before CREATE ROLE, so
-  # a record it left can name a grant whose deploy made nothing. Such a
-  # record proves nothing: B's deploy finds nothing there, records itself
-  # as the maker (and the old record goes), and a Waive of A takes only
-  # what A made, which is nothing.
-  def test_a_legacy_ownership_record_proves_nothing
-    a_grant, a = started_deploy(World::DIGEST)
-    app_id = a_grant["app"]["app_id"]
-    @w.database.fail_on = "CREATE ROLE"
-    assert_equal "failed", run_deploy(a["deploy_id"])["state"]
-    @w.database.fail_on = nil
-    # As that release left it: the grant recorded, nothing made.
-    @w.kv.update(:records, app_key(app_id), set: { "database_grant_id" => a_grant["grant_id"] }, remove: [MAKER])
-
-    b_grant, b = started_deploy(World::OTHER_DIGEST)
-    assert_equal "succeeded", run_deploy(b["deploy_id"])["state"]
-    app = @w.store.app(app_id)
-    assert_equal b_grant["grant_id"], app[MAKER]
-    refute app.key?("database_grant_id"), "the old record named nothing that was there"
-    waived = waive(a_grant["grant_id"])
-    @w.run_teardown_worker
-    assert_equal "deploy", waived[1].dig("removal", "scope"), "A's Waive takes only what A made"
-    assert_includes @w.database.databases.keys, database_name(app_id), "B's database stays"
-    refute(@w.database.statements.any? { |statement| statement.match?(DeployRemovalTest::DROPPING) })
-  end
-
-  # Finding 3: an old record whose database is there is not adopted: the
-  # deploy that finds it uses it and records nothing, and the old record
-  # stays, proving nothing.
-  def test_a_legacy_ownership_record_whose_database_is_there_is_not_adopted
-    a_grant, a = started_deploy(World::DIGEST)
-    app_id = a_grant["app"]["app_id"]
-    @w.database.fail_on = "REVOKE CONNECT ON DATABASE postgres"
-    assert_equal "failed", run_deploy(a["deploy_id"])["state"]
-    @w.database.fail_on = nil
-    @w.kv.update(:records, app_key(app_id), set: { "database_grant_id" => a_grant["grant_id"] }, remove: [MAKER])
-    _, b = started_deploy(World::OTHER_DIGEST)
-    assert_equal "succeeded", run_deploy(b["deploy_id"])["state"]
-    assert_equal [nil, a_grant["grant_id"]], @w.store.app(app_id).values_at(MAKER, "database_grant_id")
-  end
-
   # Finding 5: on a live app with no database, a redeploy makes the login
   # and the database and fails before it finishes hardening them, or
   # before it published the database it made. A Waive of it drops what

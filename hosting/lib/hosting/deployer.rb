@@ -360,22 +360,23 @@ module Hosting
     # (fence!) are asked again before every statement, so a newer grant, a
     # Waive of this one, a lock, a removal or a teardown stops the step at
     # its next statement, and a worker that lost the lease while it paused
-    # runs nothing more. The password is chosen only under the lease, from
-    # the published versions that use the database (current_password), or
-    # new when none does. Whichever of the login and the database is not
-    # there, this deploy's grant is recorded as its maker before the first
-    # statement that makes it; a deploy that finds one there records
+    # runs nothing more. The password is chosen only under the lease: the
+    # one every version that may serve holds (current_password), or new
+    # when none uses the database. Whichever of the login and the database
+    # is not there, this deploy's grant is recorded as its maker before the
+    # first statement that makes it; a deploy that finds one there records
     # nothing for it, whoever made it. Whether the database is closed at
-    # the size cap is read under the lease, which every writer of it holds
-    # (Jobs#database_limit). Nothing here drops anything: a removal that
-    # began meanwhile drops what is there under its own lease
-    # (finish_removal!).
+    # the size cap follows its size as the cluster holds it now, and is
+    # recorded after the statements. Nothing here drops the app's
+    # database: a removal that began meanwhile drops what is there under
+    # its own lease (finish_removal!).
     def step_database
       database = AppDatabase.new(@deps.database, log: @deps.log)
-      DatabaseLease.hold(@deps, app_id, "deploy #{@deploy["deploy_id"]}", valid: -> { fence! }) do |lease|
+      sends_until = Time.iso8601(@deploy.fetch(WORKER_UNTIL))
+      DatabaseLease.hold(@deps, app_id, "deploy #{@deploy["deploy_id"]}", valid: -> { fence! }, sends_until: sends_until) do |lease|
         @password = current_password(lease.app) || [@deps.random.bytes(32)].pack("m0").tr("+/", "-_").delete("=")
-        making = ->(resource, nothing_there) { lease.record_maker(resource, @deploy["grant_id"], nothing_there: nothing_there) }
-        database.ensure!(app_id, @password, lease: lease, full: lease.app["database_full"] == true, making: making)
+        full = database.ensure!(app_id, @password, lease: lease, making: ->(resource) { lease.record_maker(resource, @deploy["grant_id"]) })
+        lease.record_full(full) unless lease.app["database_full"] == full
       end
     rescue DeployFailure
       raise
@@ -620,21 +621,17 @@ module Hosting
       "#{@app["name"]}.#{@config.apps_domain}"
     end
 
-    # The password the app's published versions hold: the live version's,
-    # or, when it uses no database, the one a Waive would put back (the
-    # live deploy's previous_version), read from that version itself.
-    # Never the function's unqualified configuration, which a deploy
-    # without a database that failed its health check may have left with
-    # no DATABASE_URL while the live version still uses one. Reusing it
-    # keeps those versions connecting while the new one starts. nil when
-    # neither uses the database.
+    # The password every version that may serve holds (DatabaseUse): the
+    # live one, one a Waive or a repair would put back, one a pending
+    # repair has yet to put back, and this deploy's own version when an
+    # earlier delivery of its worker published it, read from the versions
+    # themselves. Never the function's unqualified configuration, which a
+    # deploy without a database that failed its health check may have left
+    # with no DATABASE_URL. nil when none uses the database: only then is
+    # the login given a new one.
     def current_password(app)
-      live = app["live_deploy_id"] && @store.deploy(app["live_deploy_id"])
-      [app["live_version"], live&.fetch("previous_version", nil)].compact.uniq.each do |version|
-        url = @deps.functions.environment(function_name, qualifier: version)&.fetch("DATABASE_URL", nil)
-        return URI.parse(url).password if url
-      end
-      nil
+      url = DatabaseUse.urls(@deps, app, own: @deploy["version"]).first
+      url && URI.parse(url).password
     end
 
     # HA-25: the app's function, always in the apps' subnets and security
@@ -944,7 +941,6 @@ module Hosting
     VERSION_MISSING = "the published version is no longer there".freeze
 
     def record_version
-      @password ||= current_password if @manifest["database"]
       raise DeployFailure, "database_failed" if @manifest["database"] && @password.nil?
       owner = SecureRandom.uuid
       begin

@@ -30,10 +30,14 @@ class AppDatabaseTest < Minitest::Test
     end
   end
 
-  # A lease that is always still its holder's (DatabaseLease's check! and
-  # token, as AppDatabase uses them).
+  # A lease that is always still its holder's (DatabaseLease's check!,
+  # token and making, as AppDatabase uses them).
   class Lease
     attr_reader :token, :checks
+
+    def making
+      yield
+    end
 
     def initialize(token = 1, lost_after: nil)
       @token = token
@@ -110,7 +114,7 @@ class AppDatabaseTest < Minitest::Test
     database.ensure!(APP_ID, "made-up-password", lease: lease)
     grant = @sql.statements.index(GRANT)
     create_role = @sql.statements.index { |sql| sql.start_with?("CREATE ROLE #{LOGIN} ") }
-    create_database = @sql.statements.index("CREATE DATABASE making_#{LOGIN}_1 OWNER #{LOGIN} ALLOW_CONNECTIONS false")
+    create_database = @sql.statements.index("CREATE DATABASE making_#{LOGIN}_1 ALLOW_CONNECTIONS false")
     assert grant && create_role && create_database
     assert_operator create_role, :<, grant
     assert_operator grant, :<, create_database
@@ -139,15 +143,16 @@ class AppDatabaseTest < Minitest::Test
   # token, and the lease is checked before each; the two that cannot run
   # in a transaction (CREATE DATABASE and DROP DATABASE) are sent alone,
   # after a check, and never name the app's database: it is made sealed
-  # under the holder's own name and published by a fenced rename, and
+  # under the holder's own name, the administrator's, and published by
+  # one fenced transaction that renames it and gives it to the login, and
   # dropped under the name a fenced rename gave it.
   def test_every_changing_statement_under_a_lease_is_fenced_and_checked_first
     held = lease
     database.ensure!(APP_ID, "made-up-password", lease: held)
     changing = @sql.sent.grep_v(/\ASELECT /)
     alone = changing.grep_v(/\ADO \$fence\$/)
-    assert_equal ["CREATE DATABASE making_#{LOGIN}_1 OWNER #{LOGIN} ALLOW_CONNECTIONS false"], alone
-    assert_includes @sql.statements, "ALTER DATABASE making_#{LOGIN}_1 RENAME TO #{LOGIN}"
+    assert_equal ["CREATE DATABASE making_#{LOGIN}_1 ALLOW_CONNECTIONS false"], alone
+    assert_includes @sql.statements, "ALTER DATABASE making_#{LOGIN}_1 RENAME TO #{LOGIN}; ALTER DATABASE #{LOGIN} OWNER TO #{LOGIN}"
     assert(changing.grep(/\ADO \$fence\$/).all? { |sql| sql.include?("VALUES ('#{LOGIN}', 1)") })
     assert_equal changing.length, held.checks, "one check before each"
 
@@ -210,15 +215,14 @@ class AppDatabaseTest < Minitest::Test
   end
 
   # making: called for the login and for the database, each before the
-  # first statement that makes it and only when it is not there; the
-  # login's call says whether nothing at all was there.
+  # first statement that makes it and only when it is not there.
   def test_making_is_called_for_each_only_when_it_is_not_there
     made = []
     db = database
-    db.ensure!(APP_ID, "made-up-password", lease: lease, making: lambda { |resource, nothing_there|
-      made << [resource, nothing_there, @sql.statements.grep(/\ACREATE /).length]
+    db.ensure!(APP_ID, "made-up-password", lease: lease, making: lambda { |resource|
+      made << [resource, @sql.statements.grep(/\ACREATE /).length]
     })
-    assert_equal [[:login, true, 0], [:database, false, 1]], made, "each before its CREATE"
+    assert_equal [[:login, 0], [:database, 1]], made, "each before its CREATE"
     made.clear
     database(existing: true).ensure!(APP_ID, "made-up-password", lease: lease, making: ->(*args) { made << args })
     assert_empty made
@@ -241,9 +245,9 @@ class AppDatabaseTest < Minitest::Test
     SELECT 1 FROM pg_database WHERE datname = '<login>'
     #{FENCE} CREATE ROLE <login> WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<verifier>'; END $fence$
     #{FENCE} GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE; END $fence$
-    CREATE DATABASE making_<login>_1 OWNER <login> ALLOW_CONNECTIONS false
+    CREATE DATABASE making_<login>_1 ALLOW_CONNECTIONS false
     #{FENCE} REVOKE ALL ON DATABASE making_<login>_1 FROM PUBLIC; END $fence$
-    #{FENCE} ALTER DATABASE making_<login>_1 RENAME TO <login>; END $fence$
+    #{FENCE} ALTER DATABASE making_<login>_1 RENAME TO <login>; ALTER DATABASE <login> OWNER TO <login>; END $fence$
     #{FENCE} REVOKE ALL ON DATABASE <login> FROM PUBLIC; END $fence$
     #{FENCE} REVOKE CONNECT ON DATABASE postgres FROM PUBLIC; END $fence$
     #{FENCE} REVOKE CONNECT ON DATABASE template1 FROM PUBLIC; END $fence$
@@ -259,6 +263,7 @@ class AppDatabaseTest < Minitest::Test
     SELECT datname FROM pg_database WHERE starts_with(datname, 'making_<login>_')
     SELECT 1 FROM pg_roles WHERE rolname = '<login>'
     SELECT 1 FROM pg_database WHERE datname = '<login>'
+    SELECT datname, pg_database_size(datname) FROM pg_database WHERE datname = '<login>'
     #{FENCE} ALTER ROLE <login> WITH LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '<verifier>'; END $fence$
     #{FENCE} GRANT <login> TO CURRENT_USER WITH INHERIT TRUE, SET TRUE; END $fence$
     #{FENCE} REVOKE ALL ON DATABASE <login> FROM PUBLIC; END $fence$

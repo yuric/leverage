@@ -16,8 +16,14 @@
 #             database under the app's name, after a Waive of that grant
 #             recorded its removal done;
 #   sealed:   every database is made allowing no connection, under a name
-#             that is not the app's (a stale CREATE DATABASE makes nothing
-#             anyone can reach);
+#             that is not the app's, and is the administrator's and
+#             closed for as long as it has that name (a stale CREATE
+#             DATABASE makes nothing anyone can reach, and nothing the
+#             app's login has an owner's rights over);
+#   landed:   no deploy worker's CREATE DATABASE runs after a Waive of its
+#             grant recorded its removal done, or after its app was
+#             recorded removed, unless the worker was paused for longer
+#             than Lambda lets it live (Deployer::WORKER_SECONDS);
 #   creator:  a Waive of a grant drops only a database, or a login, a
 #             deploy worker of that grant made, so at most one grant, its
 #             maker, is ever treated as the owner of each;
@@ -27,7 +33,19 @@
 #   finished: once every lease has passed and each unfinished removal has
 #             been run again, as Lambda's retry and the hourly sweep do,
 #             every removal is done and every deploy has ended
-#             (finish_and_check).
+#             (finish_and_check);
+#   reaped:   after the minute guard has run, with no further deploy, no
+#             database a stopped making or drop left is on the cluster;
+#   capped:   after the guard, no database over the size cap lets its
+#             login connect;
+#   serves:   at the end, every version that serves or would be put back
+#             (the live one, the one a Waive of the live deploy restores,
+#             the one a pending repair restores) opens the database with
+#             the password it holds, judged as a new connection would be.
+#
+# Besides pausing, an operation can be stopped at each of its calls in
+# turn (crash): before the call, as a process Lambda ended, or just after
+# it with its answer lost.
 #
 # The pause is taken before the call, so the paused worker resumes
 # straight into it: a check read before the pause and the statement it
@@ -57,6 +75,10 @@ class Interleaving
     @depth = 0
     @fiber = nil
     @pause_at = nil
+    @pause_seconds = 0
+    @crash_at = nil
+    @crash_after = false
+    @removed = {}
     install
   end
 
@@ -81,6 +103,7 @@ class Interleaving
   # Lambda's retry; anything else is the crash violation.
   def run(first_actor, first, pause_at:, pause_seconds:, &second)
     @pause_at = pause_at
+    @pause_seconds = pause_seconds
     @fiber = Fiber.new do
       as(first_actor) { outcome(&first) }
       :finished
@@ -92,6 +115,40 @@ class Interleaving
     true
   ensure
     @fiber = nil
+  end
+
+  # A process Lambda ended: nothing rescues it.
+  Died = Class.new(Exception) # rubocop:disable Lint/InheritException
+  # A call that was carried out and whose answer never came.
+  LostAnswer = Class.new(StandardError)
+
+  # Runs operation as actor and stops it at its crash_at-th call: before
+  # the call (the process died), or with after, once the call was carried
+  # out, by raising LostAnswer from it (a write whose answer was lost;
+  # the operation goes on as its own handling of that decides). Returns
+  # false when the operation ended before that call.
+  def crash(actor, operation, crash_at:, after: false)
+    @crash_at = crash_at
+    @crash_after = after
+    @fiber = Fiber.new do
+      as(actor) do
+        operation.call
+      rescue Died, LostAnswer, Hosting::RemovalUnfinished
+        nil
+      rescue StandardError => e
+        violation("crash", "#{actor} raised #{e.class}: #{e.message[0, 120]}")
+      end
+      :finished
+    end
+    @fiber.resume
+    @calls >= crash_at
+  ensure
+    @fiber = nil
+    @crash_at = nil
+  end
+
+  def crashed_at
+    @labels[@calls - 1]
   end
 
   # The removals' retries (Lambda's, then the hourly sweep's): once every
@@ -111,6 +168,10 @@ class Interleaving
           outcome { Hosting::TeardownWorker.run(@world.deps, { "remove_deploy" => grant["grant_id"] }) }
         end
       end
+    end
+    as(Actor.new(:guard, nil)) do
+      @world.metrics.database_state = :awake
+      outcome { Hosting::Jobs.new(@world.deps).database_guard }
     end
     @world.kv.scan(:records).each do |item|
       violation("finished", "the removal of grant #{item["grant_id"]} is #{item["removal"]}") if item["sk"] == "GRANT" && item["removal"] && item["removal"] != "done"
@@ -144,17 +205,49 @@ class Interleaving
     end
   end
 
-  # What must hold once both have finished: the live app's database and
-  # login are there and its live version's password opens it.
+  # What must hold once everything has finished and the guard has run.
   def check_final
-    app = @world.store.all_apps.first or return
-    return unless app["state"] == "live" && live_uses_database?(app)
-    login = Hosting::AppDatabase.login(app["app_id"])
     database = @world.database
-    violation("live", "the live app's database is gone") unless database.databases.key?(login)
-    violation("live", "the live app's login is gone") unless database.roles.key?(login)
-    password = live_password(app)
-    violation("live", "the live version's password does not open the login") unless password && opens?(login, password)
+    left = database.databases.keys.grep(/\A(making|dropping)_/)
+    violation("reaped", "#{left.join(", ")} is still on the cluster") unless left.empty?
+    @world.store.all_apps.each do |app|
+      login = Hosting::AppDatabase.login(app["app_id"])
+      if database.databases.key?(login) && database.sizes.fetch(login, 0) > Hosting::AppDatabase::SIZE_LIMIT &&
+         database.roles.dig(login, :limit) != 0
+        violation("capped", "the database of #{app["app_id"]} is over the cap and its login may connect")
+      end
+      serving(app).each do |version, role|
+        url = @world.functions.environment(Hosting::Deployer.function_name(app["app_id"]), qualifier: version)&.fetch("DATABASE_URL", nil)
+        next unless url
+        violation("serves", "the #{role} version #{version} does not open its database") unless opens_but_for_the_cap?(url)
+      end
+    end
+  end
+
+  # The versions that serve or would be put back, each with what it is.
+  def serving(app)
+    return {} if %w[removing removed].include?(app["state"])
+    found = {}
+    found[app["live_version"]] = "live" if app["live_version"]
+    from = app["live_deploy_id"] || app[Hosting::Store::WITHDRAWN_BY]
+    deploy = from && @world.store.deploy(from)
+    if deploy && deploy["previous_version"] && !deploy["previous_retired"]
+      found[deploy["previous_version"]] ||= app["live_deploy_id"] ? "restorable" : "pending restore"
+    end
+    found
+  end
+
+  # As a new connection would be judged, but for a login closed at the
+  # size cap, which is refused whatever its password.
+  def opens_but_for_the_cap?(url)
+    database = @world.database
+    uri = URI.parse(url)
+    role = database.roles[uri.user] or return false
+    was = role[:limit]
+    role[:limit] = -1
+    database.opens?(url)
+  ensure
+    role[:limit] = was if role
   end
 
   # Runs an actor's operation. A removal left unfinished (another
@@ -200,17 +293,24 @@ class Interleaving
   # The pause comes before the outermost call only: a transaction of the
   # fake that calls its own update is never split.
   def around(label)
+    lost = false
     if @depth.zero? && @fiber && Fiber.current == @fiber
       @calls += 1
       @labels << label
       Fiber.yield(:paused) if @calls == @pause_at
+      if @calls == @crash_at
+        raise Died, "made-up end of the process" unless @crash_after
+        lost = true
+      end
     end
     @depth += 1
-    begin
+    result = begin
       yield
     ensure
       @depth -= 1
     end
+    raise LostAnswer, "made-up lost answer" if lost
+    result
   end
 
   def observe_write(name, args, options)
@@ -218,8 +318,10 @@ class Interleaving
     writes = name == :write_all ? args.first : [{ key: args[1], set: options[:set] || {} }]
     writes.each do |write|
       key = write[:key] || write[:item]
-      next unless key.is_a?(Hash) && key["sk"] == "GRANT" && write.fetch(:set, {})["removal"] == "done"
-      @done[key["pk"].delete_prefix("GRANT#")] = true
+      next unless key.is_a?(Hash)
+      set = write.fetch(:set, {}) || {}
+      @done[key["pk"].delete_prefix("GRANT#")] = true if key["sk"] == "GRANT" && set["removal"] == "done"
+      @removed[key["pk"].delete_prefix("APP#")] = true if key["sk"] == "APP" && set["state"] == "removed"
     end
   end
 
@@ -252,12 +354,18 @@ class Interleaving
       password = live_password(app)
       found << ["live", "#{actor} changes the password of the live app's login"] unless password && opens_with?(verifier, password)
     end
-    made = statement.match(/\A(?:CREATE (ROLE|DATABASE) #{login}\b|ALTER DATABASE \w+ RENAME TO #{login}\z)/)
+    made = statement.match(/\A(?:CREATE (ROLE|DATABASE) #{login}\b|ALTER DATABASE \w+ RENAME TO #{login}\b)/)
     if made && actor&.kind == :deploy && @done[actor.grant_id]
       found << ["done", "#{actor} makes the #{made[1]&.downcase || "database"} after its Waive was done"]
     end
-    if statement.start_with?("CREATE DATABASE") && !statement.match?(/\ACREATE DATABASE (?!#{login}\b)\w+ OWNER \w+ ALLOW_CONNECTIONS false\z/)
-      found << ["sealed", "#{actor} makes a database that is not sealed under a name of its own"]
+    if statement.start_with?("CREATE DATABASE")
+      unless statement.match?(/\ACREATE DATABASE (?!#{login}\b)\w+ ALLOW_CONNECTIONS false\z/)
+        found << ["sealed", "#{actor} makes a database that is not sealed under a name of its own"]
+      end
+      ended = (actor&.kind == :deploy && @done[actor.grant_id]) || @removed[login.delete_prefix("app_")]
+      if ended && @pause_seconds <= Hosting::Deployer::WORKER_SECONDS
+        found << ["landed", "#{actor} makes a database after its removal was done"]
+      end
     end
     if statement.match?(/\ADROP ROLE IF EXISTS #{login}\b/) && @world.database.roles.key?(login) &&
        actor&.kind == :waive && @login_made_by[login]&.grant_id != actor.grant_id
@@ -269,7 +377,12 @@ class Interleaving
   def after(statement, login, found)
     found.each { |invariant, message| violation(invariant, message) }
     actor = Interleaving.actor
-    published = statement.match?(/\A(CREATE DATABASE #{login}\b|ALTER DATABASE \w+ RENAME TO #{login}\z)/)
+    @world.database.databases.each do |name, owner|
+      next unless name.start_with?("making_")
+      violation("sealed", "#{name} is #{owner}'s") unless owner == Fakes::Database::ADMIN
+      violation("sealed", "#{name} allows connections") if @world.database.connectable?(name)
+    end
+    published = statement.match?(/\A(CREATE DATABASE #{login}\b|ALTER DATABASE \w+ RENAME TO #{login}\b)/)
     @made_by[login] = actor if published && actor&.kind == :deploy
     @login_made_by[login] = actor if statement.match?(/\ACREATE ROLE #{login}\b/) && actor&.kind == :deploy
     @login_made_by.delete(login) if statement.match?(/\ADROP ROLE IF EXISTS #{login}\b/)
@@ -295,11 +408,6 @@ class Interleaving
     function = @world.functions.functions[Hosting::Deployer.function_name(app["app_id"])]
     url = function && function.dig(:versions, app["live_version"], :environment, "DATABASE_URL")
     url && URI.parse(url).password
-  end
-
-  def opens?(login, password)
-    verifier = @verifiers[login]
-    verifier && opens_with?(verifier, password)
   end
 
   def opens_with?(verifier, password)

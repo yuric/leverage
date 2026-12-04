@@ -8,10 +8,10 @@ module Hosting
   # the whole app, and the size cap's close or open (Jobs#limit_under_lease).
   #
   # Taking it is one conditional write on the app record (Store#take_database_lease)
-  # that succeeds only once the last holder's time has passed and no drop
-  # of the release before ADR 0035 has time left on its mark, and adds
-  # one to the app's fence: the holder's token, larger than any taken
-  # before. The holder then raises the database's own fence to its token
+  # that succeeds only once the last holder's time has passed, on a
+  # record of this release's format (Store::FORMAT; UnsupportedFormat
+  # otherwise), and adds one to the app's fence: the holder's token,
+  # larger than any taken before. The holder then raises the database's own fence to its token
   # (AppDatabase#raise_fence!), so from that moment no statement of an
   # earlier holder can run, wherever it paused. Before each statement that
   # changes anything, the holder renews the lease, only while it is still
@@ -20,10 +20,13 @@ module Hosting
   # its token (AppDatabase, fenced statements). A record write under the
   # lease is conditional on the same holder and token.
   #
-  # The time is for liveness only: a holder that stopped without
+  # The lease's time is for liveness only: a holder that stopped without
   # releasing (a Lambda timeout) is outlived, and its next statement, if
-  # it ever resumes, meets the higher fence. Correctness never rests on a
-  # clock.
+  # it ever resumes, meets the higher fence. No fenced statement rests on
+  # a clock. The one making statement that cannot be fenced, CREATE
+  # DATABASE, makes only what no one can reach or publish (AppDatabase),
+  # and is sent under a mark that says until when it may land (making),
+  # which a removal waits out before it is done.
   class DatabaseLease
     # Longer than any one statement takes (DataApi::RESUME_WAIT, 60 s, for
     # a cluster resuming, and the statement itself); renewed before each.
@@ -40,14 +43,23 @@ module Hosting
     # token: it changes nothing more.
     class Lost < StandardError; end
 
+    # A statement sent to the cluster has run, or been given up, this
+    # long after it was sent: the Data API ends a statement after 45
+    # seconds, and a request waits for a resuming cluster only inside
+    # its sender's own time (DataApi::RESUME_WAIT).
+    LANDING = 120
+
     attr_reader :app_id, :holder, :token, :app
 
     # Takes the lease, raises the database's fence, runs the validity
     # check, yields the lease and releases it, whatever happened.
     # valid: called after each renewal, before each statement; raises to
-    # stop the operation (Deployer#fence!).
-    def self.hold(deps, app_id, purpose, valid: -> {}, patience: PATIENCE)
-      lease = new(deps, app_id, purpose, valid)
+    # stop the operation (Deployer#fence!). sends_until: the time by which
+    # the holder's process has certainly stopped and sends nothing more
+    # (a deploy worker's hold of its deploy), for a holder that may make
+    # the database (making).
+    def self.hold(deps, app_id, purpose, valid: -> {}, patience: PATIENCE, sends_until: nil)
+      lease = new(deps, app_id, purpose, valid, sends_until)
       lease.take(patience)
       begin
         AppDatabase.new(deps.database, log: deps.log).raise_fence!(app_id, lease.token)
@@ -58,7 +70,8 @@ module Hosting
       end
     end
 
-    def initialize(deps, app_id, purpose, valid)
+    def initialize(deps, app_id, purpose, valid, sends_until = nil)
+      @sends_until = sends_until
       @deps = deps
       @store = deps.store
       @app_id = app_id
@@ -72,6 +85,8 @@ module Hosting
         @app = @store.take_database_lease(@app_id, @holder, SECONDS)
         @token = @app[Store::DATABASE_FENCE]
       rescue ConditionFailed
+        # A record of another format is refused, not waited for.
+        @store.app(@app_id)
         raise Held, "another operation holds the database of #{@app_id}" if waited >= patience
         @deps.sleeper.call(POLL)
         waited += POLL
@@ -92,23 +107,52 @@ module Hosting
     # Records grant_id as the maker of the login or the database
     # (resource), before the first statement that makes it, only while the
     # lease is this holder's (Store#record_database_maker).
-    def record_maker(resource, grant_id, nothing_there: false)
-      @app = @store.record_database_maker(@app_id, @holder, @token, resource, grant_id, nothing_there: nothing_there)
-    rescue ConditionFailed
-      raise Lost, "the database lease of #{@app_id} is no longer #{@holder}"
+    def record_maker(resource, grant_id)
+      written { @store.record_database_maker(@app_id, @holder, @token, resource, grant_id) }
     end
 
     def clear_maker(resource, grant_id)
-      @app = @store.clear_database_maker(@app_id, @holder, @token, resource, grant_id)
-    rescue ConditionFailed
-      raise Lost, "the database lease of #{@app_id} is no longer #{@holder}"
+      written { @store.clear_database_maker(@app_id, @holder, @token, resource, grant_id) }
+    end
+
+    # Around a CREATE DATABASE (the block). First the app records, only
+    # while the lease is this holder's, until when a CREATE DATABASE this
+    # holder sends may still land: LANDING after its process has
+    # certainly stopped (sends_until), and never earlier than a mark
+    # already there. Once the block has ended without raising, the
+    # statement has answered and nothing of it is in flight, so the mark
+    # goes back to what it was. A block that raised, or a process that
+    # stopped, leaves the mark: the statement may have been sent and not
+    # yet run.
+    def making
+      now = @deps.now.to_i
+      earlier = @app[Store::DATABASE_MAKING_UNTIL]
+      earlier = nil unless earlier && earlier > now
+      lands_by = (@sends_until || @deps.now).to_i + LANDING
+      written { @store.mark_database_making(@app_id, @holder, @token, [earlier, lands_by].compact.max) }
+      result = yield
+      written { @store.mark_database_making(@app_id, @holder, @token, earlier) }
+      result
+    end
+
+    # Whether a CREATE DATABASE some holder sent may still land (making),
+    # as the lease last read the app.
+    def making_may_land?
+      mark = @app[Store::DATABASE_MAKING_UNTIL]
+      !mark.nil? && mark > @deps.now.to_i
     end
 
     # Records whether the database is closed at the size cap, after the
     # statements that closed or opened it, only while the lease is this
     # holder's.
     def record_full(full)
-      @app = @store.record_database_full(@app_id, @holder, @token, full)
+      written { @store.record_database_full(@app_id, @holder, @token, full) }
+    end
+
+    # A record write under the lease: Lost once it is no longer this
+    # holder's.
+    def written
+      @app = yield
     rescue ConditionFailed
       raise Lost, "the database lease of #{@app_id} is no longer #{@holder}"
     end

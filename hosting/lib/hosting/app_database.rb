@@ -16,7 +16,9 @@ module Hosting
   # read-only and revoking the login's write privileges are best effort,
   # because the login owns the database and may override both with SET or
   # as its owner; a failure of either is logged, not raised. The database
-  # stays closed until the figures or the guard see it under the cap again.
+  # stays closed until the figures see it under the cap again. Whether it
+  # is closed is read from the cluster (the login's connection limit,
+  # limit), never taken from a record alone.
   #
   # Making, hardening and dropping run under the app's database lease
   # (DatabaseLease; ADR 0035). Every statement that changes the login or
@@ -26,12 +28,16 @@ module Hosting
   # nothing more, whatever it does next. Two statements cannot run in a
   # transaction and so cannot be fenced: CREATE DATABASE and DROP
   # DATABASE. Neither ever names the app's database. CREATE DATABASE makes
-  # a sealed database (no connection allowed) under a name of the holder's
-  # own attempt (unpublished), which a fenced rename publishes under the
-  # app's name; a stale CREATE makes only a sealed database no one can
-  # reach or publish, and the next holder drops it. DROP DATABASE names
-  # only a database a fenced statement renamed for dropping (condemned),
-  # or an unpublished one.
+  # a sealed database (no connection allowed) that the administrator
+  # owns, under a name of the holder's own attempt (unpublished). One
+  # fenced transaction publishes it: it takes the app's name and the
+  # login becomes its owner, both or neither. So a stale CREATE makes
+  # only a database the login has no right over, that no one can reach
+  # and no one can publish; the next holder drops it, and so does the
+  # minute guard, whether or not a deploy ever comes (leftover_apps,
+  # Jobs#reap_database_leftovers). DROP DATABASE names only a database a
+  # fenced statement renamed for dropping (condemned), or an unpublished
+  # one.
   class AppDatabase
     CONNECTION_LIMIT = 5
     SIZE_LIMIT = 1024**3
@@ -72,8 +78,10 @@ module Hosting
     # dropped. Never an app's own name, and outside the size read's
     # pattern.
     def self.condemned(app_id)
-      "dropping_#{login(app_id)}"
+      "#{CONDEMNED}#{login(app_id)}"
     end
+
+    CONDEMNED = "dropping_".freeze
 
     # The name a holder makes the database under, sealed, before a fenced
     # rename publishes it (ensure!): its own token's. Never an app's own
@@ -85,9 +93,10 @@ module Hosting
 
     UNPUBLISHED = "making_".freeze
 
-    # A database no one may connect to until it is published (ensure!).
-    def self.create_sealed(name, login)
-      "CREATE DATABASE #{name} OWNER #{login} ALLOW_CONNECTIONS false"
+    # A database no one may connect to, the administrator's own until it
+    # is published (ensure!).
+    def self.create_sealed(name)
+      "CREATE DATABASE #{name} ALLOW_CONNECTIONS false"
     end
 
     # The statement, fenced: in one transaction, the login's fence is
@@ -117,27 +126,30 @@ module Hosting
     # database, and their hardening. making: called with :login or
     # :database before the first statement that makes it, when it is not
     # there (the lease records its holder's grant as that one's maker,
-    # DatabaseLease#record_maker), and with whether nothing at all is
-    # there (neither the login nor the database).
+    # DatabaseLease#record_maker).
     #
     # The database is made sealed under this holder's own name
-    # (unpublished), hardened, and published under the app's name by a
-    # fenced rename; only then may anyone connect. Databases an earlier
-    # holder made and never published go first.
-    def ensure!(app_id, password, lease:, full: false, making: ->(_resource, _other) {})
+    # (unpublished), the administrator's, hardened, and published under
+    # the app's name as the login's in one fenced transaction; only then
+    # may anyone connect. Databases an earlier holder made and never
+    # published go first. Whether it is closed at the size cap follows
+    # its size as read now, whatever was recorded: a database just made is
+    # open. Returns whether it is closed.
+    def ensure!(app_id, password, lease:, making: ->(_resource) {})
       login = self.class.login(app_id)
       verifier = Scram.verifier(password)
       raise ArgumentError, "bad verifier" unless Scram::VERIFIER.match?(verifier)
-      limit = full ? 0 : CONNECTION_LIMIT
 
       drop_unpublished!(app_id, lease: lease)
       role = exists?("pg_roles", "rolname", login)
       database = exists?("pg_database", "datname", login)
+      full = database && size(app_id).to_i > SIZE_LIMIT
       if role
         guarded(lease, login, "ALTER ROLE #{login} WITH #{ALTER_OPTIONS} PASSWORD '#{verifier}'")
       else
-        making.call(:login, !database)
-        guarded(lease, login, "CREATE ROLE #{login} WITH #{ROLE_OPTIONS} CONNECTION LIMIT #{limit} PASSWORD '#{verifier}'")
+        making.call(:login)
+        guarded(lease, login, "CREATE ROLE #{login} WITH #{ROLE_OPTIONS} CONNECTION LIMIT #{full ? 0 : CONNECTION_LIMIT} " \
+                              "PASSWORD '#{verifier}'")
       end
       guarded(lease, login, administer(login))
       publish!(app_id, lease, making) unless database
@@ -147,6 +159,7 @@ module Hosting
       SETTINGS.each { |name, value| guarded(lease, login, "ALTER ROLE #{login} SET #{name} = '#{value}'") }
       guarded(lease, login, "ALTER DATABASE #{login} ALLOW_CONNECTIONS true")
       full ? close!(app_id, lease: lease) : open!(app_id, lease: lease)
+      full
     end
 
     # Under the lease: no new session of the login, the open ones ended,
@@ -215,6 +228,27 @@ module Hosting
       guarded(lease, login, "ALTER ROLE #{login} CONNECTION LIMIT #{CONNECTION_LIMIT}")
     end
 
+    # The login's connection limit as the cluster holds it: 0 once the
+    # database was closed at the size cap (close!) or is being dropped,
+    # nil when the login is not there.
+    def limit(app_id)
+      run("SELECT rolconnlimit FROM pg_roles WHERE rolname = '#{self.class.login(app_id)}'").first&.first&.then { |value| Integer(value) }
+    end
+
+    # {app_id => connection limit} for every app login.
+    def limits
+      run("SELECT rolname, rolconnlimit FROM pg_roles WHERE rolname LIKE 'app\\_%'")
+        .to_h { |(name, value)| [name.delete_prefix("app_"), Integer(value)] }
+    end
+
+    # The apps with a database a stopped drop renamed, or one a holder
+    # made and never published: what drop_leftovers! takes.
+    def leftover_apps
+      run("SELECT datname FROM pg_database WHERE datname LIKE 'making\\_app\\_%' OR datname LIKE 'dropping\\_app\\_%'")
+        .filter_map { |(name)| name[/\A(?:#{UNPUBLISHED}|#{CONDEMNED})app_([a-z0-9]+)(?:_\d+)?\z/, 1] }
+        .select { |app_id| Ids::APP_ID.match?(app_id) }.uniq
+    end
+
     # Whether the app's database is there, under its own name.
     def database?(app_id)
       exists?("pg_database", "datname", self.class.login(app_id))
@@ -242,17 +276,22 @@ module Hosting
     private
 
     # Under the lease, when the app's database is not there: its maker
-    # recorded, then made sealed under this holder's own name, made
-    # private, and published under the app's name by a fenced rename. A
-    # holder that lost the lease meanwhile publishes nothing.
+    # recorded, and the mark of a CREATE DATABASE that may still land
+    # (DatabaseLease#making); then it is made sealed under this holder's
+    # own name, the administrator's, made private, and published in one
+    # fenced transaction that gives it the app's name and makes the login
+    # its owner. A holder that lost the lease meanwhile publishes nothing,
+    # and what it made is never the login's.
     def publish!(app_id, lease, making)
       login = self.class.login(app_id)
       unpublished = self.class.unpublished(app_id, lease.token)
-      making.call(:database, false)
-      lease.check!
-      run(self.class.create_sealed(unpublished, login))
+      making.call(:database)
+      lease.making do
+        lease.check!
+        run(self.class.create_sealed(unpublished))
+      end
       guarded(lease, login, "REVOKE ALL ON DATABASE #{unpublished} FROM PUBLIC")
-      guarded(lease, login, "ALTER DATABASE #{unpublished} RENAME TO #{login}")
+      guarded(lease, login, "ALTER DATABASE #{unpublished} RENAME TO #{login}; ALTER DATABASE #{login} OWNER TO #{login}")
     end
 
     # Under the lease: every database an earlier holder of the app's lease

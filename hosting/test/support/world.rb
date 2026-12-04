@@ -47,6 +47,7 @@ class World
     @registry = Fakes::Registry.new(@journal)
     @functions = Fakes::Functions.new(@journal, -> { @time })
     @database = Fakes::Database.new(@journal)
+    @functions.connect = ->(url) { @database.opens?(url) }
     @signer = Fakes::Signer.new
     @sites = Fakes::Sites.new(@journal)
     @logs = Fakes::Logs.new

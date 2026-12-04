@@ -30,6 +30,11 @@ module Hosting
   # A transaction that met another on the same items: worth trying again.
   class Busy < StandardError; end
 
+  # An app record of a format this release does not work on
+  # (Store::FORMAT): none, as a release before ADR 0035 wrote it, or a
+  # newer one. Nothing is done with it.
+  class UnsupportedFormat < StandardError; end
+
   # A removal that cannot end yet: a site unpacker of the app may still be
   # writing (Remover#clear_site). The app stays removing, and the next run
   # of the removal goes on.
