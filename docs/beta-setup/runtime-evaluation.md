@@ -435,12 +435,17 @@ was static-site only and independent of the shipping helper. The observed
 durations include first-boot provisioning. [Build and verification
 procedure](../../scripts/runtime-prototype/builder/README.md).
 
-## Production scoped static-site push, December 4, 2026
+## Production static-site push, December 4, 2026
 
 A fresh run of the private Developer ID builder produced a Linux ARM64
 OCI archive. The Mac verified the signed application, the archive graph,
 the two expected site files and the exclusion of the fixture marker.
-The builder ran with the system-only PATH. It exited before the push.
+The builder ran with the system-only PATH and exited before the push.
+Both retained builders passed strict Developer ID verification against the
+same team as beta.6. The static-site builder's CodeDirectory hash was
+`c69a2cd6c858f222389bf04bbb60a3f6632ba116`. The approval workspace used
+beta.6 build `4043797e-f0a1-49aa-8996-4e72a3229076` on macOS 26.5.1
+(25F80).
 
 The signed builder used its bundled fixture. The beta.6 approval workspace
 ran under developer Docker with a real disposable hosted account and the
@@ -471,10 +476,13 @@ workspace, signed out the local owner and revoked the native sessions.
 The service documents a 15-minute hosting token and push grant.
 
 On December 4 the Mac wrote the successful reverse-restore receipt at
-16:51:33 UTC, the static-site build digest at 16:53:57 UTC, and the
+16:51:33 UTC. The launcher opened its log immediately before invoking
+the static builder at 16:53:12 UTC. The Mac wrote the build digest at
+16:53:57 UTC and the
 verified production push receipt at 17:04:25 UTC. The migration and
 replay evidence are recorded in [the migration PR](https://github.com/yuric/leverage/pull/316).
 The scripted workspace refusal covered a digest mismatch before approval.
+The run established no independent approval check at the hosting boundary.
 Production grant refusal before approval, cross-repository denial, a
 different digest at deployment, the shipping helper and the public Mac
 without Docker remain unverified.
@@ -482,9 +490,11 @@ without Docker remain unverified.
 ## Private offline web-app build, December 4, 2026
 
 A second signed private builder used the same read-only ARM64 Ubuntu
-base and BuildKit version as the static-site builder. Release preparation
+base and BuildKit version as the static-site builder. Its CodeDirectory hash
+was `1691aca87eb7ad2f78ef0a8ebe0304ee3014ccd4`. Release preparation
 selected the ARM64 Node and Lambda Web Adapter manifests from the pinned
-public base images and stored their layers on the guest's read-only media.
+public base images, checked each selected digest against the ARM64 entry in
+its verified upstream index and stored the layers on the guest’s read-only media.
 The guest booted with only loopback and read both bases locally. It used
 the generated web-app Dockerfile and its ignore file with a dependency-free
 Node fixture. The native snapshotter exceeded the seven-minute diagnostic

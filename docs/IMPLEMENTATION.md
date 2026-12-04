@@ -250,7 +250,7 @@ rule of a token provider, and every opencode reply file, is `invented`
   restored a synthetic workspace with two saved tasks and verified a third
   task written through the target API. Rollback reopened the original
   volume before target writes. Public packaging and installed-beta cutover
-  remain open. A [production-scoped static-site push](beta-setup/runtime-evaluation.md#production-scoped-static-site-push-december-4-2026)
+  remain open. A [production static-site push](beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
   used a separate Mac client to verify the approved manifest in ECR.
   Shipping-helper integration and hosting-side refusal checks remain open. A separate offline web-app
   build passed its health and artifact checks. The owner’s read of
