@@ -11,8 +11,9 @@ one of those runs the code jobs. A line that is a comment, or that names
 the path inside a web address, is a citation, not a read, and does not
 count. Anything else, including a file that is not Markdown, is code.
 
-The answer is printed as code=true or code=false, the form GITHUB_OUTPUT
-takes. The workflow runs the code jobs unless the answer is code=false,
+The answer is the one line on standard output, code=true or code=false,
+the form GITHUB_OUTPUT takes; the files that count as code go to standard
+error. The workflow runs the code jobs unless the answer is code=false,
 so a failure of this script runs them too.
 
 Usage: python3 -I scripts/ci_code_changed.py --base REV [--head REV] [--root DIR]
@@ -75,7 +76,7 @@ def main(argv):
     reasons = [name for name in changed(root, arguments.base, arguments.head)
                if is_code(root, arguments.head, name)]
     for name in reasons[:20]:
-        print(f"code: {name}")
+        print(f"code: {name}", file=sys.stderr)
     print(f"code={'true' if reasons else 'false'}")
     return 0
 

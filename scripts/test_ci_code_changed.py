@@ -73,6 +73,17 @@ class CodeChangedTests(unittest.TestCase):
         repository.commit("fragment")
         self.assertEqual(repository.answer(), "code=false")
 
+    def test_only_the_answer_is_printed_on_standard_output(self):
+        # GITHUB_OUTPUT takes key=value lines only; the reasons go to standard error.
+        repository = Repository(self)
+        repository.write("api/app.rb", "puts 'changed'\n")
+        repository.commit("code")
+        result = subprocess.run([sys.executable, "-I", str(SCRIPT), "--root", str(repository.root),
+                                 "--base", "HEAD^1"],
+                                capture_output=True, text=True, check=False, timeout=60)
+        self.assertEqual(result.stdout, "code=true\n")
+        self.assertIn("code: api/app.rb", result.stderr)
+
     def test_a_code_change_is_code(self):
         repository = Repository(self)
         repository.write("api/app.rb", "puts 'changed'\n")
