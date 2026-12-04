@@ -122,8 +122,15 @@ it is not meant to run. Each alarm's description points here.
 | `leverage-accounts-web-not-running` | The web service has run fewer tasks than desired for five minutes, counted as the sample count of its `CPUUtilization`. | Breaching: no running task reports at all. | Read the service events and the stopped reason (image pull, secret, out of memory). A deployment the circuit breaker rolled back also shows here. |
 | `leverage-accounts-worker-not-running` | The same, for the mail worker service. | Breaching. | As above, with the `worker` log streams. While it is down, account mail and hosting requests wait in the database. |
 | `leverage-accounts-worker-silent` | The worker has written no once-a-minute report for 15 minutes, counted by the metric filter `leverage-accounts-worker-reports` as `Leverage/Accounts` `WorkerReports`. | Breaching: silence is the failure. | The worker is stuck or cannot read the database, even if its task runs. Read the `worker` log streams, check the database in the data stack, and stop the task so ECS starts a new one. |
+| `leverage-accounts-signup-throttled` | Registration refused a request under its existing 15-minute limit. | No throttle. | Check the registration rate before changing any limit. |
+| `leverage-accounts-mail-bounced` and `leverage-accounts-mail-complaint` | SES published a bounce or complaint for the worker’s `leverage-accounts` configuration set. | No feedback. | Check the configuration-set metrics and the sender’s SES reputation. The alarm contains a count, with no recipient address. |
 | `leverage-accounts-mail-failing` | `Account mail delivery failed` was logged three times or more in 15 minutes, counted by the metric filter `leverage-accounts-mail-failures` as `Leverage/Accounts` `AccountMailFailures`. | No failure: the filter publishes only on a matching line. | The line names the error class. `AccessDenied` points at the worker role's SES permission (IAM bootstrap stack), a throttling or sending error at SES and the verified sender (step 1). Messages are retried with backoff up to every 15 minutes and never dropped. |
 | `leverage-accounts-hosting-request-backlog` | With Hosted apps on, see [Hosted apps](#hosted-apps). | Breaching. | See [Hosted apps](#hosted-apps). |
+
+Apply the IAM bootstrap template before updating the service. The new worker
+uses the named SES configuration set. For invitation acceptance the release
+owner must also confirm receipt of the alerts and rehearse the independent
+mailbox’s five-minute missing-delivery alert.
 
 The database belongs to the data stack, which has no alarms of its own; a
 database that cannot be reached shows here as web 5xx, an unhealthy target
