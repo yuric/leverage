@@ -67,12 +67,18 @@ struct SavedViewsRefreshIntegrationTests {
         }
         #expect(matchedTime)
         let timeElapsed = ContinuousClock.now - timeStart
+        // The threshold is a server instant; the API runs on this Mac, so its
+        // clock and this one agree to well under a second.
+        let afterThreshold = Date().timeIntervalSince(thresholdAt)
         #expect(timeElapsed <= .seconds(60))
         let refreshed = try #require(model.selected)
         #expect(refreshed.asOf >= thresholdAt)
         let events = try await owner.events(afterSeq: lastWrite, limit: 1, wait: 0)
         #expect(events.events.isEmpty)
         print("Saved view time refresh took \(timeElapsed) with no committed event")
+        print("Saved view caught up \(afterThreshold.formatted(.number.precision(.fractionLength(1)))) s after the threshold passed"
+            + " (poll every \(SavedViewsModel.refreshEvery); the read that matched is "
+            + "\(refreshed.asOf.timeIntervalSince(thresholdAt).formatted(.number.precision(.fractionLength(1)))) s after it)")
     }
 
     private func view(_ name: String, position: Int, filters: ViewFilters, owner: OwnerClient) async throws -> UUID {
