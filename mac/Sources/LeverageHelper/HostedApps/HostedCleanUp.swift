@@ -36,7 +36,8 @@ extension HostedApps {
     /// made since, which is never removed.
     ///
     /// A note says which format it is in (`format`, 1). One that does not,
-    /// or names another, is no list: every other field is optional, so
+    /// or names another, or lists a name that cannot be one (`isValid`),
+    /// is no list: every other field is optional, so
     /// without it any JSON object would read as "nothing listed yet" and
     /// begin an inventory of everything the task holds.
     struct CleanUpList: Codable, Equatable, Sendable {
@@ -49,6 +50,20 @@ extension HostedApps {
         var keptImages: [String]?
 
         var isDone: Bool { snapshots == [] && images == [] }
+
+        /// Whether every name in the list can be what it is listed as. A
+        /// snapshot to remove is the name of one entry of the task's
+        /// snapshot folder (`WorkSnapshot.isEntryName`). No name anywhere
+        /// is empty or holds a NUL, at which a C string ends: such a name
+        /// would stand for another one once it reached the C library or a
+        /// tool's arguments. A list is checked whole before anything is
+        /// deleted on its strength.
+        var isValid: Bool {
+            (snapshots ?? []).allSatisfy(WorkSnapshot.isEntryName)
+                && [images, keptSnapshots, keptImages].allSatisfy { ($0 ?? []).allSatisfy(Self.isName) }
+        }
+
+        static func isName(_ name: String) -> Bool { !name.isEmpty && !name.utf8.contains(0) }
     }
 
     /// The lists a clean-up could not write to disk, by task.
@@ -81,7 +96,7 @@ extension HostedApps {
             return Self.isNoSuchFile(error) ? .none : .unreadable
         }
         guard let list = try? JSONDecoder().decode(CleanUpList.self, from: data),
-              list.format == CleanUpList.currentFormat else { return .unreadable }
+              list.format == CleanUpList.currentFormat, list.isValid else { return .unreadable }
         return .list(list)
     }
 
@@ -91,13 +106,15 @@ extension HostedApps {
     func keptNote(_ taskID: UUID) -> URL { cleanUpFolder.appendingPathComponent(taskID.contractString + ".kept") }
 
     /// The names kept beside the note: none when there is no such file,
-    /// nil when one is there, or may be, and cannot be read. Unread is
+    /// nil when one is there, or may be, and cannot be read, or holds a
+    /// name that is none (`CleanUpList.isName`). Unread is
     /// never taken for none: a clean-up waits rather than delete what a
     /// later deploy made.
     func keptNames(_ taskID: UUID) -> [String]? {
         do {
             let text = try String(contentsOf: keptNote(taskID), encoding: .utf8)
-            return text.split(separator: "\n").map(String.init)
+            let names = text.split(separator: "\n").map(String.init)
+            return names.allSatisfy(CleanUpList.isName) ? names : nil
         } catch {
             return Self.isNoSuchFile(error) || Self.isNotInAFolder(error) ? [] : nil
         }

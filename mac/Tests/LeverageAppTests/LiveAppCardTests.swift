@@ -1002,6 +1002,45 @@ struct LiveAppCardTests {
         #expect(model.card?.shared == true)
     }
 
+    @Test("an earlier hosting read that answers after a later one changes nothing, now or at the next read (FR-187)")
+    func overlappingReads() async throws {
+        let page = Fixtures.live(shareUnconfirmed: true, makePrivateOffered: true)
+        let (model, _, read, _, _) = await loaded(page, app: .success(Fixtures.app(shared: true)))
+        let hosting = try #require(read)
+        // A read that took "shared" and has not answered yet.
+        let (waiting, release) = AsyncStream<Void>.makeStream()
+        hosting.hold.value = { for await _ in waiting { break } }
+        let earlier = Task { await model.update(page: page) }
+        while hosting.reads.value.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        // A later read of the same page finds the app private.
+        hosting.hold.value = nil
+        hosting.answer.value = .success(Fixtures.app(shared: false))
+        await model.update(page: page)
+        #expect(model.card?.shared == false)
+        release.yield()
+        await earlier.value
+        #expect(model.card?.shared == false, "the earlier answer is not shown")
+        // Nor kept: with the service out of reach the later read still stands.
+        hosting.answer.value = .failure(.unreachable)
+        await model.update(page: page)
+        #expect(model.card?.shared == false)
+        // An earlier read that fails late does not drop what the later one read.
+        let (failing, fail) = AsyncStream<Void>.makeStream()
+        hosting.answer.value = .failure(.refused(status: 500, code: "internal"))
+        hosting.hold.value = { for await _ in failing { break } }
+        let refused = Task { await model.update(page: page) }
+        while hosting.reads.value.count < 5 { try await Task.sleep(for: .milliseconds(5)) }
+        hosting.hold.value = nil
+        hosting.answer.value = .success(Fixtures.app(shared: false, databaseFull: true))
+        await model.update(page: page)
+        fail.yield()
+        await refused.value
+        #expect(model.card?.details?.databaseFull == true)
+        hosting.answer.value = .failure(.unreachable)
+        await model.update(page: page)
+        #expect(model.card?.details?.databaseFull == true)
+    }
+
     @Test("the task page builds the card from its read")
     func onTaskPage() async {
         let owner = FakeOwnerAPI()

@@ -312,7 +312,9 @@ struct HostedApps: Sendable {
             return await stop(request, actionID, .manifestInvalid)
         }
         // The re-hash that binds the image to the reviewed bytes (FR-174).
-        let current = try? await withHeartbeat(request, .build) { try WorkSnapshot.hash(snapshot) }
+        let current = try? await withHeartbeat(request, .build) {
+            snapshots.currentHash(taskID: taskID, hash: recorded)
+        }
         guard current == recorded else {
             log.warning("the snapshot of task \(taskID.contractString) changed since Submit; nothing is built")
             return await stop(request, actionID, .snapshotChanged)
@@ -356,7 +358,7 @@ struct HostedApps: Sendable {
     func approvedManifest(_ request: HelperRequest, taskID: UUID) -> ApprovedManifest {
         guard let hash = request.params.snapshotHash else { return .refused(.manifestInvalid) }
         guard let snapshot = snapshots.realLocation(taskID: taskID, hash: hash),
-              (try? WorkSnapshot.hash(snapshot)) == hash else {
+              snapshots.currentHash(taskID: taskID, hash: hash) == hash else {
             return .refused(.snapshotChanged)
         }
         guard let manifest = try? AppManifest.read(snapshot: snapshot) else { return .refused(.manifestInvalid) }
@@ -576,6 +578,10 @@ struct HostedApps: Sendable {
 
     /// Whether the server, asked now, still takes the request's progress:
     /// only a completed report says so. A refusal, or no answer, does not.
+    /// The completed report is the helper's acknowledgement of the request,
+    /// by its id: the server counts a change as taken up from it, and from
+    /// nothing earlier, so no Share or removal reaches the hosting service
+    /// for a request the server does not know this helper has.
     func stillWanted(_ request: HelperRequest, _ step: HostedRequestProgress.Step) async -> Bool {
         guard !Task.isCancelled else { return false }
         let outcome = try? await api.reportHostedProgress(
@@ -605,7 +611,7 @@ struct HostedApps: Sendable {
         let outcome = (try? await withHeartbeat(request, .remove) {
             await tasks.begin(taskID)
             let outcome = await followRemoval(
-                hosting, workspaceID: workspaceID, taskID: taskID, actionID: actionID, grantID: grantID)
+                hosting, request, workspaceID: workspaceID, taskID: taskID, actionID: actionID, grantID: grantID)
             // Only an app that is gone takes the task's snapshots and images
             // with it: a deploy removed while an earlier version stays live
             // leaves them (FR-187).
@@ -627,7 +633,10 @@ struct HostedApps: Sendable {
     }
 
     /// Asks for the removal every look until the hosting service reports it
-    /// done. `404 not_found` for the whole app names no app of the task:
+    /// done. As for a Share, the last thing before each call is the
+    /// server's word that the request is still being made (`stillWanted`):
+    /// that report, which names the request, is also what tells the server
+    /// that this helper has taken the request up (FR-187). `404 not_found` for the whole app names no app of the task:
     /// nothing is there to take down, which counts as done, as for the place
     /// a push grant held for a deploy that never started (FR-180). For one
     /// grant it may also name a grant the service no longer keeps, so the
@@ -636,13 +645,15 @@ struct HostedApps: Sendable {
     /// never taken whole in the grant's stead, and the grant is kept for the
     /// next try. Only the documented `not_found` code counts as no app.
     private func followRemoval(
-        _ hosting: any HostingAPI, workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?
+        _ hosting: any HostingAPI, _ request: HelperRequest, workspaceID: UUID, taskID: UUID, actionID: UUID,
+        grantID: String?
     ) async -> RemovalOutcome {
         let deadline = ContinuousClock.now + timings.followAtMost
         while !Task.isCancelled, ContinuousClock.now < deadline {
             do {
                 let removal = try await callHosting {
-                    try await hosting.removeApp(
+                    guard await stillWanted(request, .remove) else { throw NoLongerWanted() }
+                    return try await hosting.removeApp(
                         workspaceID: workspaceID, taskID: taskID, actionID: actionID, grantID: grantID)
                 }
                 if removal.removal.state == .done { return .done(removal.app.state) }
@@ -668,6 +679,9 @@ struct HostedApps: Sendable {
                 case .state(.removing), .unanswered:
                     break
                 }
+            } catch is NoLongerWanted {
+                log.warning("the removal of task \(taskID.contractString)'s app is no longer wanted; it is not asked for")
+                return .failed
             } catch let error as HostingError where !error.isWorthRetrying {
                 log.warning("the app of task \(taskID.contractString) was not removed: \(Self.describe(error))")
                 return .failed

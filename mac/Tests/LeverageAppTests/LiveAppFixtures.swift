@@ -14,9 +14,15 @@ final class FakeHosting: HostingAPI, @unchecked Sendable {
         self.answer = Locked(answer)
     }
 
+    /// When set, a read takes its answer and then waits here before it
+    /// gives it: a read that answers late.
+    let hold = Locked<(@Sendable () async -> Void)?>(nil)
+
     func readApp(workspaceID: UUID, taskID: UUID) async throws -> HostedApp {
         reads.update { $0.append((workspaceID, taskID)) }
-        return try answer.value.get()
+        let answer = self.answer.value
+        if let wait = hold.value { await wait() }
+        return try answer.get()
     }
 
     func requestPushGrant(_ body: PushGrantRequest) async throws -> PushGrant { throw HostingError.notConfigured }

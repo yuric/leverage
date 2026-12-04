@@ -2192,8 +2192,28 @@ deploy". Each contract file is widened in place.
   Share the helper reads the app from the hosting service and reports the
   request failed when the read does not show what was asked. What is
   left: a call the hosting service receives or applies after the helper
-  gave up on it; closing that needs a per-app change sequence on the
-  hosting service.
+  gave up on it, a first Share an earlier helper sends after a new helper
+  token while its client waits for a hosting token among them, and a
+  Share the hosting service wrote to the app's record and not to its
+  routing record, which a retry reports made; closing both needs a
+  per-app change sequence on the hosting service.
+- **Taken up is the helper's own word, not the poll's (FR-187).**
+  `[shape]` `get_helper_next` marks a request picked up before its answer
+  is sent, so a lost answer leaves a picked-up request whose id no helper
+  knows. A `set_share` or `remove_app` request therefore counts as taken
+  up only once the helper has reported a step of it
+  (`report_request_progress`, which names the request): `picked_up_at`
+  alone holds nothing back, and a request never reported on is let go at
+  its timeout. The helper sends that report, and needs it completed, as
+  the last step before every call that asks the hosting service for a
+  Share or a removal, so it never changes hosting for a request the
+  server does not know it has. The word that ends the wait, the helper's
+  late `failed` result or a new helper token, opens Live app change
+  failed again in place of the timer's (`HostedApps.acknowledge_change`):
+  the card's offers change with no event of the action, and those inbox
+  events are what an open task page reads again for. A deploy's
+  `reserved_place?` still goes by `picked_up_at`: there a pickup the
+  helper never learned of only asks for a removal that finds nothing.
 - **A Share a new helper token fails is a failed change (FR-187).**
   `[shape]` `issue_helper_token` fails every unfinished request. For a
   `set_share` request it now goes through `HostedApps.record_change`, so

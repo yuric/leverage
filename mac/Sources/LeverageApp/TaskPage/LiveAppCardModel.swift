@@ -63,6 +63,10 @@ final class LiveAppCardModel {
     /// The card revision `app` was read at: its sharing counts for that
     /// revision only, since a Share result recorded later is newer (FR-187).
     @ObservationIgnored private var appRevision: Int?
+    /// Counts the reads `update` begins. An answer that arrives after a
+    /// later read began is dropped whole: it neither replaces what is kept
+    /// in `app` nor is shown.
+    @ObservationIgnored private var reading = 0
 
     /// What a key is kept for: a command that answers a Needs you item,
     /// whole, as Needs you keys it, or a plain command whose name says its
@@ -99,16 +103,27 @@ final class LiveAppCardModel {
                 databaseFull: known.databaseFull, liveImageDigest: known.liveImageDigest, deployedAt: known.deployedAt)
         }
         show(LiveAppCard.make(page: page, app: app))
+        reading += 1
+        let mine = reading
         guard let live = page.liveApp, live.step == .live, let hosting else { return }
+        let read: Result<HostedApp, any Error>
         do {
-            app = try await hosting.readApp(workspaceID: live.workspaceID, taskID: page.task.id)
-            appRevision = live.revision
-        } catch HostingError.unreachable {
-            // Keep what was known: the hosting service may be waking.
+            read = .success(try await hosting.readApp(workspaceID: live.workspaceID, taskID: page.task.id))
         } catch {
+            read = .failure(error)
+        }
+        // A later update began meanwhile: this answer is the older one.
+        guard mine == reading else { return }
+        switch read {
+        case .success(let read):
+            app = read
+            appRevision = live.revision
+        case .failure(HostingError.unreachable):
+            // Keep what was known: the hosting service may be waking.
+            break
+        case .failure:
             app = nil
         }
-        guard self.page == page else { return }
         show(LiveAppCard.make(page: page, app: app))
     }
 

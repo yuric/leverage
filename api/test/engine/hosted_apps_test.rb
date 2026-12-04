@@ -701,11 +701,15 @@ class HostedAppsTest < ActiveSupport::TestCase
   # taken up while that helper may still be about to ask the hosting
   # service for it. No other change is queued until the helper says it
   # stopped, so a Share on never lands after a later Make private.
+  #
+  # Seventh round, finding 4: taken up means the helper said so, with the
+  # request's id (a step reported), not that a poll picked the request up,
+  # since that poll's answer may never have reached the helper.
   def taken_up_and_timed_out(shared)
     at(:done)
     assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => shared }).completed?
-    asked = request("set_share")
-    asked.update_columns(state: "picked_up", picked_up_at: Time.current)
+    asked = Leverage::Transitions::MarkRead.helper_request(request("set_share"))
+    assert apply("report_request_progress", @helper, { "id" => asked.id, "step" => "share" }).completed?
     silent(asked)
     assert_equal [ asked.id ], timer.result.fetch("timed_out_request_ids")
     asked
@@ -724,8 +728,16 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "Make private waits for the helper's word on a timed-out Share on: it stopped, then Make private" do
     share_on = taken_up_and_timed_out(true)
     assert_no_change_until_acknowledged
+    item = change_items.sole
+    before = last_seq
     assert finish(share_on, "failed").completed?
     assert_equal [ true, true, true ], card.values_at(:share_offered, :make_private_offered, :remove_offered)
+    # Seventh round, finding 6: the word that unlocks the card is in the
+    # log, so an open card in an idle workspace reads it again.
+    events = events_since(before).to_a
+    assert_equal %w[inbox.resolved inbox.opened], events.map(&:type) & %w[inbox.resolved inbox.opened]
+    assert_equal [ @task.id ], events.map(&:task_id).uniq
+    assert_equal [ "resolved", "share_on" ], [ item.reload.state, change_items.sole.facts["change"] ]
     assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
     assert finish(request("set_share")).completed?
     assert_equal "invalid_state", refused(finish(share_on)), "the earlier Share on has had its one result"
@@ -751,10 +763,67 @@ class HostedAppsTest < ActiveSupport::TestCase
   test "a new helper token is the word that a timed-out change stopped" do
     share_on = taken_up_and_timed_out(true)
     assert_no_change_until_acknowledged
+    item = change_items.sole
+    before = last_seq
     assert apply("issue_helper_token", @owner, { "name" => "Made-up helper" }).completed?
     assert_equal "failed", share_on.reload.result["outcome"]
     assert_equal [ true, true, true ], card.values_at(:share_offered, :make_private_offered, :remove_offered)
+    assert_equal %w[inbox.resolved inbox.opened], events_since(before).map(&:type) & %w[inbox.resolved inbox.opened], "an open card reads again"
+    assert_equal [ "resolved", "share_on" ], [ item.reload.state, change_items.sole.facts["change"] ]
     assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  # Seventh round, finding 4 (FR-187): the poll marks the request picked
+  # up before its answer is sent. When that answer is lost the helper
+  # never learns the request's id, never reports a step and never asks the
+  # hosting service for it, so nothing is waited for after the timeout.
+  test "a Share off whose pickup answer was lost is let go at its timeout: the same helper makes the app private" do
+    at(:done)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => true }).completed?
+    assert finish(request("set_share")).completed?
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    lost = Leverage::Transitions::MarkRead.helper_request(request("set_share"))
+    assert_equal "picked_up", lost.state
+    assert_nil Leverage::Reads::HelperNext.call(@workspace_id), "the helper polls on and is given nothing"
+    silent(lost)
+    assert_equal [ lost.id ], timer.result.fetch("timed_out_request_ids")
+    assert_equal [ true, true, true, true ], card.values_at(:shared, :share_unconfirmed, :make_private_offered, :remove_offered)
+    assert apply("set_app_share", @owner, { "id" => @action.id, "shared" => false }).completed?
+    again = Leverage::Reads::HelperNext.call(@workspace_id)
+    assert_equal [ "set_share", false ], [ again.kind, again.params["shared"] ]
+    refute_equal lost.id, again.id
+    assert apply("report_request_progress", @helper, { "id" => again.id, "step" => "share" }).completed?
+    assert finish(again).completed?
+    assert_equal [ false, false ], card.values_at(:shared, :share_unconfirmed)
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_empty Leverage::LogAudit.call(@workspace_id, after_seq: @runner.setup_seq)
+  end
+
+  test "a Remove app whose pickup answer was lost is let go at its timeout" do
+    at(:done)
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    lost = Leverage::Transitions::MarkRead.helper_request(request("remove_app"))
+    silent(lost)
+    assert_equal [ lost.id ], timer.result.fetch("timed_out_request_ids")
+    assert_equal true, card[:remove_offered]
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+  end
+
+  test "a taken-up Remove app the timer ended is waited for like a Share" do
+    at(:done)
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
+    removal = Leverage::Transitions::MarkRead.helper_request(request("remove_app"))
+    assert apply("report_request_progress", @helper, { "id" => removal.id, "step" => "remove" }).completed?
+    silent(removal)
+    assert_equal [ removal.id ], timer.result.fetch("timed_out_request_ids")
+    assert_equal "invalid_state", refused(apply("report_request_progress", @helper, { "id" => removal.id, "step" => "remove" })),
+      "the helper is told the request ended before it asks the hosting service again"
+    outcome = apply("remove_app", @owner, { "id" => @action.id })
+    assert_equal [ "invalid_state", H::CHANGE_UNACKNOWLEDGED ], [ refused(outcome), outcome.refusal&.reason ]
+    assert finish(removal, "failed").completed?
+    assert apply("remove_app", @owner, { "id" => @action.id }).completed?
   end
 
   test "a change no helper took up needs no word after its timeout" do

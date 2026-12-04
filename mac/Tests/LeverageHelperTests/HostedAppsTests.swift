@@ -469,6 +469,21 @@ struct HostedDeployTests {
         #expect(hosted.service.shareCalls.isEmpty)
     }
 
+    @Test("a removal the server has ended, or cannot be asked about, never reaches the hosting service (FR-187)")
+    func endedRemovalIsNotMade() async throws {
+        let ended = Locked<Set<UUID>>([])
+        let hosted = try await liveApp(ended: ended)
+        let removal = hosted.request(.removeApp, scope: .app)
+        _ = ended.update { $0.insert(removal.id) }
+        #expect(await hosted.hosted.handle(removal)?.outcome == .failed, "its end is still reported")
+        #expect(hosted.service.removalCalls == 0)
+        #expect(hosted.service.app(task: hosted.task)?.state == .live)
+        hosted.rig.api.script { $0.reportHostedProgress = { _, _, _ in throw URLError(.notConnectedToInternet) } }
+        #expect(await hosted.hosted.handle(hosted.request(.removeApp, scope: .app))?.outcome == .failed)
+        #expect(hosted.service.removalCalls == 0, "no answer is not the server's word")
+        #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder), "and nothing of the task is cleaned up")
+    }
+
     @Test("a Share waits for the task's turn, and asks the server only then")
     func shareTakesItsTurn() async throws {
         let ended = Locked<Set<UUID>>([])

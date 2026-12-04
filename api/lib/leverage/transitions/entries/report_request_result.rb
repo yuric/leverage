@@ -76,8 +76,8 @@ module Leverage
           @result = {}
           return if removed_request?
           # A change the timer ended: the helper's word that it stopped,
-          # and nothing more unless it is a done still to be recorded.
-          return @request.update!(result: stored_result, updated_at: ctx.at) if HostedApps.late_change?(@request) && !late_change_done?
+          # unless it is a done still to be recorded.
+          return HostedApps.acknowledge_change(ctx, @request, stored_result) if HostedApps.late_change?(@request) && !late_change_done?
 
           finished = @report["outcome"] == "finished" && (@request.kind != "run_add_checks" || all_passed?)
           @request.update!(state: finished ? "finished" : "failed", finished_at: ctx.at,

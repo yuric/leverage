@@ -90,6 +90,8 @@ final class StandInHostingService: @unchecked Sendable {
             return nil
         }
     }
+    /// How many removals were asked for so far.
+    var removalCalls: Int { requests.filter { $0.method == "DELETE" }.count }
     /// Every read of a task's app is answered with this refusal, as a
     /// router or gateway in front of the service could answer.
     func refuseAppReads(status: Int, code: String) { lock.withLock { appReadRefusal = (status, code) } }

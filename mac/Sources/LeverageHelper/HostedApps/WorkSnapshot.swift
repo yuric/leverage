@@ -39,7 +39,13 @@ import Glibc
 /// The work folder is opened once (`OpenFolder`) and read through that
 /// descriptor alone: every entry under it is opened relative to its folder
 /// and never through a link, so a path changed while it is copied cannot
-/// lead the copy elsewhere.
+/// lead the copy elsewhere. The copy is made the same way: the task's
+/// snapshot folder is opened once and held (`HeldFolder`), and the copy is
+/// made, made read-only, hashed, compared with the snapshot already there
+/// and renamed relative to that descriptor, as every listing and removal
+/// is. Only two kinds of path reach the C library: the support folder and
+/// the work folder, which are where the helper is told to begin, and one
+/// name of one entry (`isEntryName`) beside a descriptor held open.
 ///
 /// A work folder with more entries, or more bytes in its files, than
 /// `limits` allows is not copied (`tooLarge`): the copy stops as soon as it
@@ -92,8 +98,10 @@ struct WorkSnapshot: Sendable {
         deinit { close(descriptor) }
 
         /// Opens `url`, following any link on its way, as a folder; nil
-        /// when it is none.
+        /// when it is none, or its path holds a NUL, at which the C
+        /// library would stop and open another folder.
         static func open(_ url: URL) -> OpenFolder? {
+            guard !url.path.utf8.contains(0) else { return nil }
             let descriptor = Darwinish.open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
             return descriptor < 0 ? nil : OpenFolder(descriptor)
         }
@@ -101,6 +109,7 @@ struct WorkSnapshot: Sendable {
         /// Opens `url` as a folder that is not itself a link; the folders
         /// on its way may be links.
         static func openNotLink(_ url: URL) -> OpenFolder? {
+            guard !url.path.utf8.contains(0) else { return nil }
             let descriptor = Darwinish.open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             return descriptor < 0 ? nil : OpenFolder(descriptor)
         }
@@ -115,6 +124,7 @@ struct WorkSnapshot: Sendable {
 
         /// The folder `name` in this one, never through a link.
         func child(_ name: String) -> OpenFolder? {
+            guard WorkSnapshot.isEntryName(name) else { return nil }
             let opened = openat(descriptor, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             return opened < 0 ? nil : OpenFolder(opened)
         }
@@ -132,6 +142,7 @@ struct WorkSnapshot: Sendable {
 
         /// Whether `name` here is a folder, not a link to one.
         func isFolder(_ name: String) -> Bool {
+            guard WorkSnapshot.isEntryName(name) else { return false }
             var info = stat()
             return fstatat(descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 && info.st_mode & S_IFMT == S_IFDIR
         }
@@ -151,6 +162,21 @@ struct WorkSnapshot: Sendable {
             fchmod(inner.descriptor, 0o700)
             for entry in inner.names() ?? [] { inner.removeEntry(entry) }
             unlinkat(descriptor, name, AT_REMOVEDIR)
+        }
+
+        /// Makes the folder `name` here, for its owner alone, and opens
+        /// it; nil when something of that name is there already.
+        func makeFolder(_ name: String) -> OpenFolder? {
+            guard WorkSnapshot.isEntryName(name), mkdirat(descriptor, name, 0o700) == 0 else { return nil }
+            return child(name)
+        }
+
+        /// The folder `name` here, made when it is missing; nil when what
+        /// is there is no folder, or a link.
+        func folder(_ name: String) -> OpenFolder? {
+            guard WorkSnapshot.isEntryName(name) else { return nil }
+            if mkdirat(descriptor, name, 0o700) != 0 && errno != EEXIST { return nil }
+            return child(name)
         }
 
         /// Gives each name in the folder but `.` and `..` to `body` as it
@@ -191,44 +217,59 @@ struct WorkSnapshot: Sendable {
     /// snapshot of the task is touched: `keepOnly` removes them once the
     /// server records this one.
     func take(folder source: OpenFolder, taskID: UUID) throws(Failure) -> (hash: String, path: URL, fresh: Bool) {
-        let manager = FileManager.default
-        let taskFolder = folder(taskID: taskID)
+        // Never through a link put where the task's folder goes: the copy
+        // is made, hashed, compared and renamed in the folder opened here.
+        guard let held = makeTaskFolder(taskID: taskID) else { throw .copyFailed }
         let stagingName = ".taking-\(UUID().uuidString.lowercased())"
-        let staging = taskFolder.appendingPathComponent(stagingName, isDirectory: true)
-        do {
-            try manager.createDirectory(
-                at: taskFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        } catch {
-            throw .copyFailed
-        }
-        // Never through a link put where the task's folder goes: what is
-        // removed and renamed below is named in the folder opened here.
-        guard case .real(let held) = self.taskFolder(taskID: taskID) else { throw .copyFailed }
-        do {
-            try Self.copyTree(from: source, to: staging, limits: limits)
-            try Self.makeReadOnly(staging)
-        } catch {
-            held.remove(stagingName)
-            throw error as? Failure == .tooLarge ? .tooLarge : .copyFailed
-        }
         let hash: String
         do {
-            hash = try Self.hash(staging)
+            let staged = try Self.copyTree(from: source, to: stagingName, in: held.folder, limits: limits)
+            try Self.makeReadOnly(staged)
+            hash = try Self.hash(staged)
         } catch {
             held.remove(stagingName)
+            throw error == .tooLarge ? .tooLarge : .copyFailed
+        }
+        let fresh: Bool
+        if let present = held.folder.child(hash), (try? Self.hash(present)) == hash {
+            held.remove(stagingName)
+            fresh = false
+        } else {
+            held.remove(hash)
+            guard held.rename(stagingName, to: hash) else {
+                held.remove(stagingName)
+                throw .copyFailed
+            }
+            fresh = true
+        }
+        // The path answered names the folder the copy is in only while the
+        // task's folder is still where it was opened.
+        guard isInPlace(held, taskID: taskID) else {
+            if fresh { held.remove(hash) }
             throw .copyFailed
         }
-        let final = location(taskID: taskID, hash: hash)
-        if held.isFolder(hash), (try? Self.hash(final)) == hash {
-            held.remove(stagingName)
-            return (hash, final, false)
-        }
-        held.remove(hash)
-        guard held.rename(stagingName, to: hash) else {
-            held.remove(stagingName)
-            throw .copyFailed
-        }
-        return (hash, final, true)
+        return (hash, location(taskID: taskID, hash: hash), fresh)
+    }
+
+    /// The task's snapshot folder, made with the snapshot root when either
+    /// is missing, opened and held: each is made and opened by its one
+    /// name in the folder above it, never through a link. Nil when either
+    /// is a link or no folder, or cannot be made.
+    private func makeTaskFolder(taskID: UUID) -> HeldFolder? {
+        try? FileManager.default.createDirectory(
+            at: supportFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let name = taskID.contractString
+        guard let support = OpenFolder.open(supportFolder),
+              let rootFolder = support.folder(root.lastPathComponent),
+              let folder = rootFolder.folder(name) else { return nil }
+        afterOpen?()
+        return HeldFolder(root: rootFolder, folder: folder, name: name)
+    }
+
+    /// Whether the task's folder path still leads to the folder held.
+    private func isInPlace(_ held: HeldFolder, taskID: UUID) -> Bool {
+        guard let rootFolder = OpenFolder.openNotLink(root), let now = rootFolder.child(held.name) else { return false }
+        return now.isSame(as: held.folder)
     }
 
     /// What is at the task's place under the snapshot root. Links are
@@ -276,7 +317,8 @@ struct WorkSnapshot: Sendable {
         func remove(_ name: String) { folder.removeEntry(name) }
 
         func rename(_ name: String, to other: String) -> Bool {
-            renameat(folder.descriptor, name, folder.descriptor, other) == 0
+            guard WorkSnapshot.isEntryName(name), WorkSnapshot.isEntryName(other) else { return false }
+            return renameat(folder.descriptor, name, folder.descriptor, other) == 0
         }
 
         /// Removes the task's folder itself from the root when it is empty.
@@ -302,6 +344,16 @@ struct WorkSnapshot: Sendable {
         return location(taskID: taskID, hash: hash)
     }
 
+    /// The hash, as it is now, of the task's snapshot named `hash`, read
+    /// through the task's folder held open; nil when it is no real folder
+    /// there or cannot be read.
+    func currentHash(taskID: UUID, hash: String) -> String? {
+        guard case .real(let held) = taskFolder(taskID: taskID), let snapshot = held.folder.child(hash) else {
+            return nil
+        }
+        return try? Self.hash(snapshot)
+    }
+
     /// The names in the task's snapshot folder: each snapshot's hash, and
     /// any half-made copy. Empty when the task has no folder; nil when
     /// what is there is not a folder of ours or could not be read, so
@@ -319,22 +371,33 @@ struct WorkSnapshot: Sendable {
     /// still there, read from the folder afterwards: all of them when it
     /// is not a folder of ours or cannot be read, since nothing is then
     /// deleted or known to be gone. A snapshot or copy made after the
-    /// names were listed stays.
+    /// names were listed stays. The names are checked, all of them, before
+    /// anything is deleted: with one that is no entry's name
+    /// (`isEntryName`) among them nothing is deleted, and all are
+    /// answered.
     func remove(names: [String], taskID: UUID) -> [String] {
+        guard names.allSatisfy(Self.isEntryName) else { return names }
         switch taskFolder(taskID: taskID) {
         case .absent: return []
         case .unsafe: return names
         case .real(let held):
-            for name in names where Self.isEntryName(name) { held.remove(name) }
+            for name in names { held.remove(name) }
             guard let rest = held.names() else { return names }
             if rest.isEmpty { held.removeIfEmpty() }
             return names.filter(rest.contains)
         }
     }
 
-    /// A name of one entry of a folder: no path, and not the folder or its parent.
+    /// A name of one entry of a folder, the only kind of name given to the
+    /// C library beside a descriptor: not empty, no path (`/`), not the
+    /// folder or its parent (`.`, `..`), and no NUL, at which the C
+    /// library would stop reading and take what stands before it for the
+    /// name (`..` of a name that begins with `..` and a NUL). Every name
+    /// read from a note or made from a request is checked here before it
+    /// names anything.
     static func isEntryName(_ name: String) -> Bool {
-        !name.isEmpty && !name.contains("/") && name != "." && name != ".."
+        !name.isEmpty && name != "." && name != ".."
+            && !name.utf8.contains { $0 == 0 || $0 == UInt8(ascii: "/") }
     }
 
     /// Removes the task's snapshots but the one with `hash`, the one the
@@ -347,17 +410,24 @@ struct WorkSnapshot: Sendable {
 
     // MARK: - The hash
 
-    /// The canonical archive's SHA-256, in lower-case hex.
-    static func hash(_ folder: URL) throws -> String {
+    /// The canonical archive's SHA-256, in lower-case hex, of the folder
+    /// at `folder`, links on the way to it followed.
+    static func hash(_ folder: URL) throws(Failure) -> String {
+        guard let opened = OpenFolder.open(folder) else { throw .copyFailed }
+        return try hash(opened)
+    }
+
+    /// The canonical archive's SHA-256 of the opened folder, everything
+    /// under it read relative to its descriptor and never through a link.
+    static func hash(_ folder: OpenFolder) throws(Failure) -> String {
         var hasher = SHA256Hasher()
         hasher.update(Data(archiveVersion.utf8 + [0]))
-        for entry in try entries(folder) {
+        for (entry, content) in try walk(folder, all: false, hashing: true) {
             switch entry.kind {
             case .folder:
                 hasher.update(record(["D", entry.path]))
             case .file(let executable):
-                let content = try fileHash(folder.appendingPathComponent(entry.path))
-                hasher.update(record(["F", entry.path, executable ? "x" : "-", content]))
+                hasher.update(record(["F", entry.path, executable ? "x" : "-", content ?? ""]))
             case .link(let target):
                 hasher.update(record(["L", entry.path, target]))
             }
@@ -395,56 +465,106 @@ struct WorkSnapshot: Sendable {
 
     /// Every entry under `folder`, sorted by the UTF-8 bytes of its path,
     /// without the excluded ones unless `all`.
-    static func entries(_ folder: URL, all: Bool = false) throws -> [Entry] {
-        var found: [Entry] = []
-        func walk(_ relative: String) throws {
-            let absolute = relative.isEmpty ? folder.path : folder.path + "/" + relative
-            for name in try FileManager.default.contentsOfDirectory(atPath: absolute) {
-                if !all && isExcluded(name: name) { continue }
+    static func entries(_ folder: URL, all: Bool = false) throws(Failure) -> [Entry] {
+        guard let opened = OpenFolder.open(folder) else { throw .copyFailed }
+        return try walk(opened, all: all, hashing: false).map(\.entry)
+    }
+
+    /// Every entry under the opened folder in the archive's order, each
+    /// regular file with the hash of its bytes when `hashing`. Each entry
+    /// is read relative to its folder's descriptor, never through a link.
+    private static func walk(
+        _ folder: OpenFolder, all: Bool, hashing: Bool
+    ) throws(Failure) -> [(entry: Entry, content: String?)] {
+        var found: [(entry: Entry, content: String?)] = []
+        func descend(_ folder: OpenFolder, _ relative: String) throws(Failure) {
+            try folder.forEachName { (name: String) throws(Failure) in
+                if !all && isExcluded(name: name) { return }
                 let path = relative.isEmpty ? name : relative + "/" + name
-                let full = folder.path + "/" + path
                 var info = stat()
-                guard lstat(full, &info) == 0 else { throw Failure.copyFailed }
+                guard fstatat(folder.descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw .copyFailed }
                 switch info.st_mode & S_IFMT {
                 case S_IFDIR:
-                    found.append(Entry(path: path, kind: .folder))
-                    try walk(path)
+                    guard let inner = folder.child(name) else { throw .copyFailed }
+                    found.append((Entry(path: path, kind: .folder), nil))
+                    try descend(inner, path)
                 case S_IFREG:
-                    found.append(Entry(path: path, kind: .file(executable: info.st_mode & S_IXUSR != 0)))
+                    let content = try hashing ? fileHash(name, in: folder) : nil
+                    found.append((Entry(path: path, kind: .file(executable: info.st_mode & S_IXUSR != 0)), content))
                 case S_IFLNK:
-                    let target = try FileManager.default.destinationOfSymbolicLink(atPath: full)
-                    found.append(Entry(path: path, kind: .link(target: target)))
+                    found.append((Entry(path: path, kind: .link(target: try linkTarget(name, in: folder))), nil))
                 default:
-                    continue
+                    return
                 }
             }
         }
-        try walk("")
-        return found.sorted { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }
+        try descend(folder, "")
+        return found.sorted { $0.entry.path.utf8.lexicographicallyPrecedes($1.entry.path.utf8) }
     }
 
-    private static func fileHash(_ url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
+    /// Opens the regular file `name` of the folder for reading, never
+    /// through a link; non-blocking, so a pipe put in its place cannot
+    /// stall the read, and is refused as no regular file.
+    private static func openFile(_ name: String, in folder: OpenFolder) throws(Failure) -> (Int32, stat) {
+        let descriptor = openat(folder.descriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { throw .copyFailed }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            close(descriptor)
+            throw .copyFailed
+        }
+        return (descriptor, info)
+    }
+
+    private static func fileHash(_ name: String, in folder: OpenFolder) throws(Failure) -> String {
+        let (input, _) = try openFile(name, in: folder)
+        defer { close(input) }
         var hasher = SHA256Hasher()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(chunk)
+        let size = 1 << 20
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
+        defer { buffer.deallocate() }
+        while true {
+            let read = Darwinish.read(input, buffer, size)
+            if read == 0 { break }
+            guard read > 0 else { throw .copyFailed }
+            hasher.update(Data(bytes: buffer, count: read))
         }
         return hasher.finalizeHex()
     }
 
+    /// The target of the link `name` of the folder, as written.
+    private static func linkTarget(_ name: String, in folder: OpenFolder) throws(Failure) -> String {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+        let length = readlinkat(folder.descriptor, name, &buffer, buffer.count - 1)
+        guard length >= 0 else { throw .copyFailed }
+        return String(decoding: buffer[..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
     // MARK: - The copy
 
-    /// Copies the opened tree entry by entry into `destination`, which it
-    /// makes: folders made, files copied byte by byte, links made again
-    /// with their targets as written, anything else and the excluded names
-    /// left out. Each entry is opened relative to its folder's descriptor
-    /// and never through a link. Names are read one at a time, and the
-    /// copy throws `tooLarge` as soon as it passes `limits`, the excluded
-    /// entries not counted; the names it leaves out are bounded by the same
-    /// entry cap, so a folder of countless left-out names ends too.
+    /// Copies the opened tree entry by entry into the new folder `name`
+    /// of `parent`, and answers that folder, opened: folders made, files
+    /// copied byte by byte, links made again with their targets as
+    /// written, anything else and the excluded names left out. Each entry
+    /// is read relative to its folder's descriptor and written relative to
+    /// the descriptor of the folder made for it, never through a link, so
+    /// neither side can be led elsewhere by a path changed meanwhile.
+    /// Names are read one at a time, and the copy throws `tooLarge` as
+    /// soon as it passes `limits`, the excluded entries not counted; the
+    /// names it leaves out are bounded by the same entry cap, so a folder
+    /// of countless left-out names ends too.
+    @discardableResult
+    static func copyTree(
+        from source: OpenFolder, to name: String, in parent: OpenFolder, limits: Limits
+    ) throws(Failure) -> OpenFolder {
+        try TreeCopy(limits: limits).folder(source, to: name, in: parent)
+    }
+
+    /// The same copy into `destination`, which it makes in the folder the
+    /// path names, links on the way to that folder followed.
     static func copyTree(from source: OpenFolder, to destination: URL, limits: Limits) throws(Failure) {
-        try TreeCopy(limits: limits).folder(source, to: destination.path)
+        guard let parent = OpenFolder.open(destination.deletingLastPathComponent()) else { throw .copyFailed }
+        try copyTree(from: source, to: destination.lastPathComponent, in: parent, limits: limits)
     }
 
     private final class TreeCopy {
@@ -455,29 +575,31 @@ struct WorkSnapshot: Sendable {
 
         init(limits: Limits) { self.limits = limits }
 
-        func folder(_ source: OpenFolder, to destination: String) throws(Failure) {
-            guard mkdir(destination, 0o700) == 0 else { throw .copyFailed }
+        @discardableResult
+        func folder(_ source: OpenFolder, to name: String, in parent: OpenFolder) throws(Failure) -> OpenFolder {
+            guard let made = parent.makeFolder(name) else { throw .copyFailed }
             try source.forEachName { (name: String) throws(Failure) in
-                try entry(name, in: source, to: destination)
+                try entry(name, in: source, to: made)
             }
+            return made
         }
 
-        private func entry(_ name: String, in source: OpenFolder, to destination: String) throws(Failure) {
+        private func entry(_ name: String, in source: OpenFolder, to destination: OpenFolder) throws(Failure) {
             if WorkSnapshot.isExcluded(name: name) { return try leaveOut() }
             var info = stat()
             guard fstatat(source.descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw .copyFailed }
-            let target = destination + "/" + name
             switch info.st_mode & S_IFMT {
             case S_IFDIR:
                 try count()
                 guard let child = source.child(name) else { throw .copyFailed }
-                try folder(child, to: target)
+                try folder(child, to: name, in: destination)
             case S_IFREG:
                 try count()
-                try file(name, in: source, to: target)
+                try file(name, in: source, to: destination)
             case S_IFLNK:
                 try count()
-                try link(name, in: source, to: target)
+                let target = try WorkSnapshot.linkTarget(name, in: source)
+                guard symlinkat(target, destination.descriptor, name) == 0 else { throw .copyFailed }
             default:
                 try leaveOut()
             }
@@ -493,16 +615,12 @@ struct WorkSnapshot: Sendable {
             if entries > limits.entries { throw .tooLarge }
         }
 
-        private func file(_ name: String, in source: OpenFolder, to target: String) throws(Failure) {
-            // Non-blocking, so a pipe put in the file's place cannot stall
-            // the copy; it is then refused as no regular file.
-            let input = openat(source.descriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard input >= 0 else { throw .copyFailed }
+        private func file(_ name: String, in source: OpenFolder, to destination: OpenFolder) throws(Failure) {
+            let (input, info) = try WorkSnapshot.openFile(name, in: source)
             defer { close(input) }
-            var info = stat()
-            guard fstat(input, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw .copyFailed }
             let mode: mode_t = info.st_mode & S_IXUSR != 0 ? 0o700 : 0o600
-            let output = Darwinish.open(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
+            let output = openat(
+                destination.descriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
             guard output >= 0 else { throw .copyFailed }
             defer { close(output) }
             let size = 1 << 20
@@ -522,33 +640,28 @@ struct WorkSnapshot: Sendable {
                 }
             }
         }
-
-        private func link(_ name: String, in source: OpenFolder, to target: String) throws(Failure) {
-            var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
-            let length = readlinkat(source.descriptor, name, &buffer, buffer.count - 1)
-            guard length >= 0 else { throw .copyFailed }
-            let destination = String(decoding: buffer[..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            guard symlink(destination, target) == 0 else { throw .copyFailed }
-        }
     }
 
-    /// Takes every write permission away, files first, then folders from
-    /// the deepest up, then the root.
-    static func makeReadOnly(_ folder: URL) throws {
-        let manager = FileManager.default
-        let all = try entries(folder, all: true)
-        for entry in all {
-            if case .file(let executable) = entry.kind {
-                try manager.setAttributes(
-                    [.posixPermissions: executable ? 0o500 : 0o400],
-                    ofItemAtPath: folder.appendingPathComponent(entry.path).path)
+    /// Takes every write permission away from all in the opened folder,
+    /// each folder after what is in it, and from the folder itself last,
+    /// through descriptors opened without following a link.
+    static func makeReadOnly(_ folder: OpenFolder) throws(Failure) {
+        try folder.forEachName { (name: String) throws(Failure) in
+            var info = stat()
+            guard fstatat(folder.descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw .copyFailed }
+            switch info.st_mode & S_IFMT {
+            case S_IFDIR:
+                guard let inner = folder.child(name) else { throw .copyFailed }
+                try makeReadOnly(inner)
+            case S_IFREG:
+                let (file, info) = try openFile(name, in: folder)
+                defer { close(file) }
+                guard fchmod(file, info.st_mode & S_IXUSR != 0 ? 0o500 : 0o400) == 0 else { throw .copyFailed }
+            default:
+                return
             }
         }
-        for entry in all.reversed() where entry.kind == .folder {
-            try manager.setAttributes(
-                [.posixPermissions: 0o500], ofItemAtPath: folder.appendingPathComponent(entry.path).path)
-        }
-        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        guard fchmod(folder.descriptor, 0o500) == 0 else { throw .copyFailed }
     }
 
     /// Removes the entry at `url` with all in it: its folder is opened,

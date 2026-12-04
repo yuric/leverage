@@ -318,11 +318,27 @@ struct HostedUnreadableCleanUpTests {
         arguments: [
             "", "{", "[]", #"{"snapshots": 3}"#, "{}", #"{"other": 1}"#, #"{"snapshots": []}"#,
             #"{"format": 2, "snapshots": [], "images": []}"#, #"{"format": "1"}"#,
+            // A name that is no entry of the task's folder: the C library
+            // would read the first as `..`, the snapshot root.
+            #"{"format": 1, "snapshots": ["..\u0000x"], "images": []}"#,
+            #"{"format": 1, "snapshots": ["older", ".\u0000x"], "images": []}"#,
+            #"{"format": 1, "snapshots": [".."], "images": []}"#, #"{"format": 1, "snapshots": ["."], "images": []}"#,
+            #"{"format": 1, "snapshots": [""], "images": []}"#, #"{"format": 1, "snapshots": ["a/b"], "images": []}"#,
+            #"{"format": 1, "snapshots": [], "images": ["tag\u0000x"]}"#,
+            #"{"format": 1, "snapshots": [], "images": [], "keptSnapshots": ["a\u0000"]}"#,
         ])
     func malformedNote(text: String) async throws {
         let hosted = try HostedRig()
         let (hash, _) = try await hosted.snapshotAndBuild()
         let images = hosted.localImages()
+        // Another task's snapshot, beside this task's folder, and an older
+        // one of this task that a note may name.
+        let sibling = hosted.snapshotsFolder.deletingLastPathComponent()
+            .appendingPathComponent(UUID().contractString + "/theirs/file.txt")
+        try write("theirs\n", to: sibling)
+        try write("ours\n", to: hosted.snapshotsFolder.appendingPathComponent("older/file.txt"))
+        defer { #expect((try? String(contentsOf: sibling, encoding: .utf8)) == "theirs\n", "another task's snapshot stays") }
+        defer { #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent("older")), "none is deleted") }
         try FileManager.default.createDirectory(at: hosted.hosted.cleanUpFolder, withIntermediateDirectories: true)
         try write(text, to: hosted.cleanUpMarker)
         #expect(hosted.hosted.pendingCleanUp(hosted.task) == .unreadable)
@@ -330,6 +346,68 @@ struct HostedUnreadableCleanUpTests {
         #expect(WorkSnapshot.isFolder(hosted.snapshotsFolder.appendingPathComponent(hash)))
         #expect(hosted.localImages() == images)
         #expect(FileManager.default.fileExists(atPath: hosted.cleanUpMarker.path), "it stays pending")
+    }
+}
+
+@Suite("Hosted apps: only the name of one entry names a snapshot (FR-187)")
+struct HostedSnapshotNameTests {
+    @Test("a name is one entry's: not empty, no path, not the folder or its parent, no NUL")
+    func entryNames() {
+        for name in ["", ".", "..", "a/b", "/", "..\u{0}x", ".\u{0}", "\u{0}", "a\u{0}b", "../x"] {
+            #expect(!WorkSnapshot.isEntryName(name), "\(name.debugDescription)")
+        }
+        for name in ["a", "...", ".taking-1", "a b", String(repeating: "f", count: 64)] {
+            #expect(WorkSnapshot.isEntryName(name), "\(name)")
+        }
+    }
+
+    @Test("a path with a NUL in it opens no folder")
+    func pathWithNUL() throws {
+        let rig = try HelperRig(prefix: "hosted-names")
+        let cut = URL(fileURLWithPath: rig.support.path + "\u{0}/absent")
+        #expect(WorkSnapshot.OpenFolder.open(rig.support) != nil)
+        #expect(WorkSnapshot.OpenFolder.open(cut) == nil && WorkSnapshot.OpenFolder.openNotLink(cut) == nil)
+        #expect(throws: WorkSnapshot.Failure.notAFolder) {
+            try WorkSnapshot(supportFolder: rig.support).take(work: cut, taskID: UUID())
+        }
+    }
+
+    @Test(
+        "removing names with one that is no entry's among them deletes nothing, here or in another task's folder",
+        arguments: ["..\u{0}x", ".\u{0}x", "..", ".", "", "mine/file.txt", "mine\u{0}x"])
+    func malformedNames(name: String) throws {
+        let rig = try HelperRig(prefix: "hosted-names")
+        let snapshots = WorkSnapshot(supportFolder: rig.support)
+        let task = UUID()
+        let sibling = snapshots.folder(taskID: UUID()).appendingPathComponent("theirs/file.txt")
+        let mine = snapshots.folder(taskID: task).appendingPathComponent("mine/file.txt")
+        try write("theirs\n", to: sibling)
+        try write("mine\n", to: mine)
+        #expect(snapshots.remove(names: ["mine", name], taskID: task) == ["mine", name], "the whole list is refused")
+        #expect((try? String(contentsOf: sibling, encoding: .utf8)) == "theirs\n")
+        #expect((try? String(contentsOf: mine, encoding: .utf8)) == "mine\n")
+        let held = try #require({ () -> WorkSnapshot.HeldFolder? in
+            if case .real(let held) = snapshots.taskFolder(taskID: task) { return held }
+            return nil
+        }())
+        // Nor does any one call beside a descriptor take it.
+        held.remove(name)
+        #expect(!held.isFolder(name) && held.folder.child(name) == nil && !held.rename("mine", to: name))
+        #expect(held.folder.makeFolder(name) == nil && held.folder.folder(name) == nil)
+        #expect(snapshots.realLocation(taskID: task, hash: name) == nil)
+        #expect(snapshots.currentHash(taskID: task, hash: name) == nil)
+        #expect((try? String(contentsOf: sibling, encoding: .utf8)) == "theirs\n")
+        #expect((try? String(contentsOf: mine, encoding: .utf8)) == "mine\n")
+    }
+
+    @Test("names kept beside a note with one that is none among them are not read as names")
+    func malformedKeptNames() async throws {
+        let hosted = try HostedRig()
+        try FileManager.default.createDirectory(at: hosted.hosted.cleanUpFolder, withIntermediateDirectories: true)
+        try write("a\nb\u{0}c\n", to: hosted.hosted.keptNote(hosted.task))
+        #expect(hosted.hosted.keptNames(hosted.task) == nil)
+        try write("a\nb\n", to: hosted.hosted.keptNote(hosted.task))
+        #expect(hosted.hosted.keptNames(hosted.task) == ["a", "b"])
     }
 }
 
@@ -417,6 +495,49 @@ struct HostedSnapshotLinkTests {
         let listed = try swapped(second, task: task, for: try unrelated(second))
         #expect(listed.names(taskID: task) == ["keep", "top.txt"], "the names are the opened folder's, not the link's")
         #expect(listed.names(taskID: task) == nil, "and the link put there is no folder of ours")
+    }
+
+    @Test("a task folder replaced by a link while a snapshot is taken: the reviewed copy stays, nothing is made elsewhere")
+    func swappedDuringTake() throws {
+        let rig = try HelperRig(prefix: "hosted-links")
+        let task = UUID()
+        let other = try unrelated(rig)
+        let work = rig.support.appendingPathComponent("work-\(UUID().uuidString)", isDirectory: true)
+        try write("<p>hi</p>\n", to: work.appendingPathComponent("site/index.html"))
+        try write("#!/bin/sh\n", to: work.appendingPathComponent("run.sh"))
+        var snapshots = WorkSnapshot(supportFolder: rig.support)
+        let reviewed = try snapshots.take(work: work, taskID: task)
+        #expect(reviewed.fresh)
+        let folder = snapshots.folder(taskID: task)
+        let aside = rig.support.appendingPathComponent("aside-\(UUID().uuidString)", isDirectory: true)
+        snapshots.afterOpen = {
+            guard (try? FileManager.default.moveItem(at: folder, to: aside)) != nil else { return }
+            try? FileManager.default.createSymbolicLink(at: folder, withDestinationURL: other)
+        }
+        // The same work submitted again, then changed work: neither take
+        // answers a path that no longer leads to the folder it worked in.
+        #expect(throws: WorkSnapshot.Failure.copyFailed) { try snapshots.take(work: work, taskID: task) }
+        let kept = aside.appendingPathComponent(reviewed.hash)
+        #expect(try WorkSnapshot.hash(kept) == reviewed.hash, "the reviewed copy is where it was, whole")
+        #expect(intact(other))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: other.path).sorted() == ["keep", "top.txt"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: aside.path) == [reviewed.hash], "no copy is left half-made")
+
+        let second = try HelperRig(prefix: "hosted-links")
+        var changed = WorkSnapshot(supportFolder: second.support)
+        let first = try changed.take(work: work, taskID: task)
+        let secondOther = try unrelated(second)
+        let secondFolder = changed.folder(taskID: task)
+        let secondAside = second.support.appendingPathComponent("aside", isDirectory: true)
+        changed.afterOpen = {
+            guard (try? FileManager.default.moveItem(at: secondFolder, to: secondAside)) != nil else { return }
+            try? FileManager.default.createSymbolicLink(at: secondFolder, withDestinationURL: secondOther)
+        }
+        try write("<p>changed</p>\n", to: work.appendingPathComponent("site/index.html"))
+        #expect(throws: WorkSnapshot.Failure.copyFailed) { try changed.take(work: work, taskID: task) }
+        #expect(try WorkSnapshot.hash(secondAside.appendingPathComponent(first.hash)) == first.hash)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: secondAside.path) == [first.hash])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: secondOther.path).sorted() == ["keep", "top.txt"])
     }
 
     @Test("a snapshot folder replaced by a link while it is removed is not followed")

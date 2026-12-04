@@ -442,21 +442,42 @@ module Leverage
     # it: a Share on must not land after a later Make private.
     CHANGE_UNACKNOWLEDGED = "The helper has not yet said that the earlier change stopped, so nothing was done. Keep " \
                             "Leverage open on this Mac, then look at the card again.".freeze
-    # A change of the action the timer ended (failed, no result) after a
-    # helper took it up, with no word from that helper since. The helper's
-    # late result, done or failed, or a new helper token, which ends the
-    # old helper's calls, acknowledges it (acknowledge_changes). A request
-    # no helper took up has no worker and needs no word.
+    # The changes the timer ended (failed, no result) after a helper took
+    # them up, with no word from that helper since. Taken up means the
+    # helper said so itself, naming the request: it reported a step
+    # (report_request_progress), which it does before it may ask the
+    # hosting service for anything, and only a completed report lets that
+    # call go out. A poll that picked the request up does not count: its
+    # answer may never have reached the helper, which then knows no id,
+    # reports no step and asks the hosting service for nothing, so such a
+    # request is let go at its timeout like one no helper took.
+    def unacknowledged_changes(workspace_id)
+      HelperRequest.where(workspace_id: workspace_id, kind: CHANGE_KINDS, state: "failed", result: nil)
+        .where.not(finished_at: nil).where("progress <> '[]'::jsonb")
+    end
+
+    # The helper's late result, done or failed, or a new helper token,
+    # which ends the old helper's calls, acknowledges such a change
+    # (acknowledge_change).
     def change_unacknowledged?(action)
-      HelperRequest.where(workspace_id: action.workspace_id, kind: CHANGE_KINDS, state: "failed", result: nil)
-        .where.not(finished_at: nil).where.not(picked_up_at: nil).where("params->>'action_id' = ?", action.id).exists?
+      unacknowledged_changes(action.workspace_id).where("params->>'action_id' = ?", action.id).exists?
     end
 
     # A new helper token: no earlier helper can report or be told anything
     # more, so every change the timer ended is acknowledged with result.
     def acknowledge_changes(ctx, result)
-      HelperRequest.where(workspace_id: ctx.workspace.id, kind: CHANGE_KINDS, state: "failed", result: nil)
-        .where.not(finished_at: nil).where.not(picked_up_at: nil).update_all(result: result, updated_at: ctx.at)
+      unacknowledged_changes(ctx.workspace.id).order(:requested_at, :id).each { |request| acknowledge_change(ctx, request, result) }
+    end
+
+    # The word that the helper's work on a change the timer ended has
+    # stopped, kept as the request's result. When the card was waiting for
+    # it, Live app change failed opens again in place of the timer's: the
+    # card offers the change again from here, and those events are what
+    # an open card in an otherwise idle workspace reads it again for.
+    def acknowledge_change(ctx, request, result)
+      waited_for = request.progress.any?
+      request.update!(result: result, updated_at: ctx.at)
+      record_change(ctx, request, finished: false) if waited_for
     end
 
     # The refusal of a Set app share or Remove app the state table
@@ -596,7 +617,8 @@ module Leverage
     # also recorded, so the log follows what the hosting service did,
     # while no newer Share or Remove app of the action was asked for, whose
     # own result then decides what the app is (late_change_accepted?). A
-    # late failure, or a done with a newer change, changes nothing else.
+    # late failure, or a done with a newer change, is kept as that word
+    # (acknowledge_change).
     def late_change?(request)
       CHANGE_KINDS.include?(request.kind) && request.state == "failed" && request.result.nil? && request.finished_at.present?
     end

@@ -61,3 +61,16 @@
   folder swapped for a link meanwhile is never followed.
 - The Live app card drops an earlier read that said the app was shared
   once a newer Share result is recorded.
+- A change whose pickup never reached the helper no longer blocks Make
+  private and Remove app after it times out: only a change the helper
+  said it had started is waited for.
+- When the helper says a timed-out change stopped, Live app change
+  failed opens again, so an open Live app card offers the change again.
+- The helper asks the server whether a removal is still wanted before
+  each time it asks the hosting service for it, as it does for a Share.
+- The helper takes a snapshot inside the folder it opened, so a task
+  folder swapped for a link meanwhile never costs the reviewed copy.
+- A clean-up note that lists a name no snapshot can have deletes
+  nothing.
+- The Live app card ignores an older answer from the hosting service
+  that arrives after a newer one.
