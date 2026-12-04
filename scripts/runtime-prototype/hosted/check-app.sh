@@ -51,7 +51,7 @@ MOUNT
   echo "observer_source=$(git -C "$source_dir" rev-parse HEAD)"
   sw_vers
   sysctl -n hw.model
-  shasum -a 256 "$source_dir"/{ObserveWindow.swift,check-app.sh,run-observed-app.py}
+  shasum -a 256 "$source_dir"/{ObserveWindow.swift,check-app.sh,check-reopen.sh,run-observed-app.py}
   codesign -dv --verbose=4 "$app" 2>&1 | grep -E '^(Identifier=|CodeDirectory |CDHash=|TeamIdentifier=|Timestamp=)'
 } > "$evidence/provenance"
 mkdir "$run"/{home,tmp,inputs,tools}
@@ -112,7 +112,7 @@ fi
 grep -qx "PRIVATE_GUEST_SIGNOUT hosted_session_revoked=yes" "$run/private.log" || result=1
 grep -qx "PRIVATE_GUEST_GUEST clean_shutdown=yes" "$run/private.log" || result=1
 [[ ! -e "$run/deadline" ]] || result=1
-grep -E '^PRIVATE_GUEST|^LEVERAGE_PROBE_(OK|TIMING|DENIED|HOSTED|DB_SHUTDOWN)|^Private app check failed' "$run/private.log" > "$evidence/board-receipt" || result=1
+grep -E '^PRIVATE_GUEST|^LEVERAGE_PROBE_(OK|TIMING|DENIED|HOSTED|DISK|DB_REOPEN|DB_SHUTDOWN)|^Private app check failed' "$run/private.log" > "$evidence/board-receipt" || result=1
 printf 'debug_process_through_shutdown_seconds=%s\n' "$((SECONDS-start))" >> "$evidence/board-receipt"
 cat "$evidence/board-receipt"
 if [[ -e "$run/deadline" ]]; then cat "$run/deadline" >> "$evidence/board-receipt"; fi

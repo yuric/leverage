@@ -105,13 +105,16 @@ Quit. The app writes a checkpoint only after proving its session was
 revoked and the guest stopped cleanly. A second app and VM process reopen
 the disk and EFI store, authenticate again, and compare the original task
 UUID, title and complete task history before writing any task. The second
-window must show the same card. The checker removes the one large disk
-and leaves its receipt, the small fixture checkpoint and both sets of logs.
+window must show the same card. Each launch reads the board again before
+signing out. The checker compares their event sequence and task count to
+verify that reopening wrote no tasks. It removes the one large disk and
+leaves its receipt, the small fixture checkpoint and both sets of logs.
 
 The durable modes are private to this diagnostic. They reuse one locked
 support directory and the guest's private database configuration, with a
 new permit and endpoint per boot. Reopen consumes the completed checkpoint
 and recreates it only after another successful shutdown. Missing or foreign
-state is refused. Hosted sessions and leases stay in memory. Both runs
+state is refused. The guest verifies that PostgreSQL closed cleanly before
+starting it again. Hosted sessions and leases stay in memory. Both runs
 confirm their own sign-out. The default `check-app.sh` still boots fresh
 state and removes its disk after one run.

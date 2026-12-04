@@ -44,10 +44,11 @@ import LeverageKit
         var accountSession: String?
         var fixture: RehearsalTask?
         do {
-            if mode == .reopen {
-                fixture = try RehearsalCheckpoint.load(from: root, source: RehearsalCheckpoint.signedSource()).task
-            }
             await model.launch()
+            if mode == .reopen {
+                fixture = await model.claimedPrivateGuestTask()
+                try require(fixture != nil)
+            }
             guard let signIn = model.signIn, signIn.mode == .hosted else { throw CocoaError(.fileReadCorruptFile) }
             try Data("sign-in\n".utf8).write(to: files.appendingPathComponent("form-ready"), options: .atomic)
             for _ in 0..<120 where !quitRequested && !FileManager.default.fileExists(atPath: files.appendingPathComponent("form-observed").path) {
@@ -87,9 +88,9 @@ import LeverageKit
             let board = try await screens.owner.board()
             try require(board.tasks.contains { $0.task.id == id && $0.task.title == title })
             if let fixture {
-                print("PRIVATE_GUEST_FIXTURE mode=\(mode.rawValue) task=\(id) events=\(fixture.events.count) writes=\(mode == .reopen ? 0 : 1)")
+                print("PRIVATE_GUEST_FIXTURE mode=\(mode.rawValue) task=\(id) events=\(fixture.events.count)")
             }
-            FileHandle.standardError.write(Data("PRIVATE_GUEST_BOARD_READ decoded=yes fixture_task=yes sequence=\(board.asOfSeq)\n".utf8))
+            FileHandle.standardError.write(Data("PRIVATE_GUEST_BOARD_READ decoded=yes fixture_task=yes sequence=\(board.asOfSeq) tasks=\(board.tasks.count)\n".utf8))
             phase = "setup assistant"
             for _ in 0..<100 where screens.setup.presentation == .undecided {
                 try await Task.sleep(for: .milliseconds(100))
@@ -115,6 +116,12 @@ import LeverageKit
                 try await Task.sleep(for: .seconds(1))
             }
             try require(FileManager.default.fileExists(atPath: observed.path) && (mode == .fresh ? !quitRequested : quitRequested))
+            if mode != .fresh {
+                phase = "final Task board read before sign-out"
+                let finalBoard = try await screens.owner.board()
+                try require(finalBoard.asOfSeq == board.asOfSeq && finalBoard.tasks.map(\.task.id) == board.tasks.map(\.task.id))
+                print("PRIVATE_GUEST_FINAL sequence=\(finalBoard.asOfSeq) tasks=\(finalBoard.tasks.count)")
+            }
             outcome = EXIT_SUCCESS
         } catch {
             let reason: String
@@ -141,10 +148,10 @@ import LeverageKit
             try? await client.revoke(accountSession)
             return false
         }.value
-        print("PRIVATE_GUEST_SIGNOUT hosted_session_revoked=" + (verified ? "yes" : "unknown"))
+        FileHandle.standardError.write(Data("PRIVATE_GUEST_SIGNOUT hosted_session_revoked=\(verified ? "yes" : "unknown")\n".utf8))
         await Task { @MainActor in await model.prepareToQuit() }.value
         let stopped = await model.stoppedPrivateGuestCleanly()
-        print("PRIVATE_GUEST_GUEST clean_shutdown=" + (stopped ? "yes" : "no"))
+        FileHandle.standardError.write(Data("PRIVATE_GUEST_GUEST clean_shutdown=\(stopped ? "yes" : "no")\n".utf8))
         guard verified, stopped, outcome == EXIT_SUCCESS else { exit(EXIT_FAILURE) }
         if mode == .fresh { exit(EXIT_SUCCESS) }
         do {
@@ -154,7 +161,7 @@ import LeverageKit
             FileHandle.standardError.write(Data("Private rehearsal checkpoint could not be saved.\n".utf8))
             exit(EXIT_FAILURE)
         }
-        print("PRIVATE_GUEST_QUIT mode=\(mode.rawValue) ordinary=yes")
+        FileHandle.standardError.write(Data("PRIVATE_GUEST_QUIT mode=\(mode.rawValue) ordinary=yes\n".utf8))
     }
 }
 #endif

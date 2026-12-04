@@ -14,6 +14,7 @@ actor RehearsalServer: ServerSupervising {
     private var child: Process?
     private var control: URL?
     private var shutdownWait = 60
+    private(set) var claimedTask: RehearsalTask?
     private(set) var stoppedCleanly = false
     private var current: ServerState = .notStarted
     private var disk: URL { root.appendingPathComponent("guest") }
@@ -46,7 +47,7 @@ actor RehearsalServer: ServerSupervising {
         do {
             let mode = try RehearsalMode.configured()
             if mode == .reopen {
-                try RehearsalCheckpoint.claim(in: root, source: RehearsalCheckpoint.signedSource())
+                claimedTask = try RehearsalCheckpoint.claim(in: root, source: RehearsalCheckpoint.signedSource())
             }
             let fm = FileManager.default
             let boot = root.appendingPathComponent("boot-" + UUID().uuidString)
@@ -76,7 +77,7 @@ actor RehearsalServer: ServerSupervising {
             try vm.run()
             child = vm
             control = boot
-            // On durable runs PostgreSQL flushes and closes before Linux powers off.
+            // Durable runs allow extra time for PostgreSQL to close and Linux to halt.
             shutdownWait = mode == .fresh ? 60 : 100
             print("PRIVATE_GUEST_PROCESS mode=\(mode.rawValue) pid=\(vm.processIdentifier)")
             let endpoint = boot.appendingPathComponent("endpoint")

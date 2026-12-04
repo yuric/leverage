@@ -37,12 +37,23 @@ secrets=/run
 if [[ "$mode" == seed || "$mode" == reopen ]]; then
   secrets=/var/lib/probe-secrets
 fi
+require_closed_cluster() {
+  local cluster
+  cluster=$("${ctr[@]}" run --rm --env LC_ALL=C \
+    --mount type=bind,src=/var/lib/probe-db,dst=/var/lib/postgresql/data,options=rbind:ro \
+    "$pg" closed-state pg_controldata /var/lib/postgresql/data)
+  test "$(sed -n 's/^Database cluster state:[[:space:]]*//p' <<< "$cluster")" = 'shut down'
+}
 if [[ "$mode" == reopen ]]; then
-  test -s /var/lib/probe-db/PG_VERSION
-  test -d "$secrets" && test ! -L "$secrets" && test "$(stat -c %a "$secrets")" = 700
+  [[ ! -L /var/lib/probe-db && ! -L /var/lib/probe-db/PG_VERSION &&
+     -f /var/lib/probe-db/PG_VERSION && -s /var/lib/probe-db/PG_VERSION ]] || exit 1
+  [[ ! -L "$secrets" && -d "$secrets" && $(stat -c '%a %u' "$secrets") == '700 0' ]] || exit 1
   for file in db.env api.env; do
-    test -s "$secrets/$file" && test ! -L "$secrets/$file" && test "$(stat -c %a "$secrets/$file")" = 600
+    [[ ! -L "$secrets/$file" && -f "$secrets/$file" && -s "$secrets/$file" &&
+       $(stat -c '%a %u' "$secrets/$file") == '600 0' ]] || exit 1
   done
+  require_closed_cluster
+  echo 'LEVERAGE_PROBE_DB_REOPEN state=clean' >/dev/hvc0
 else
   test ! -e /var/lib/probe-db
   if [[ "$mode" == seed ]]; then mkdir -m 700 "$secrets"; fi
@@ -129,7 +140,7 @@ if [[ -f guest-bridge.py ]]; then
 else
   python3 -I health-bridge.py
 fi
-if [[ "$mode" == seed || "$mode" == reopen ]]; then
+if [[ -f guest-bridge.py ]]; then
   stage shutdown-services
   for service in api db; do
     signal=SIGTERM
@@ -143,10 +154,7 @@ if [[ "$mode" == seed || "$mode" == reopen ]]; then
     ! grep -Fxq "$service" <<< "$containers" || exit 1
   done
   test ! -e /var/lib/probe-db/postmaster.pid
-  cluster=$("${ctr[@]}" run --rm --env LC_ALL=C \
-    --mount type=bind,src=/var/lib/probe-db,dst=/var/lib/postgresql/data,options=rbind:ro \
-    "$pg" closed-state pg_controldata /var/lib/postgresql/data)
-  test "$(sed -n 's/^Database cluster state:[[:space:]]*//p' <<< "$cluster")" = 'shut down'
+  require_closed_cluster
   echo 'LEVERAGE_PROBE_DB_SHUTDOWN state=clean' >/dev/hvc0
 fi
 echo LEVERAGE_PROBE_OK >/dev/hvc0

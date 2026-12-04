@@ -24,7 +24,7 @@ stat -f '%d %i' "$guest/workspace.raw" "$guest/efi" > "$run/seed.disk-identities
 "$source_dir/check-app.sh" "$1" "$2" "$3" "$run/reopen" reopen "$state"
 stat -f '%d %i' "$guest/workspace.raw" "$guest/efi" > "$run/reopen.disk-identities"
 cmp "$run/seed.disk-identities" "$run/reopen.disk-identities"
-python3 -I - "$run" <<'PY'
+/usr/bin/python3 -I - "$run" <<'PY'
 import json
 from pathlib import Path
 import re
@@ -35,23 +35,48 @@ logs = [(root / mode / "board-receipt").read_text() for mode in ("seed", "reopen
 apps = [int((root / mode / "app-pid").read_text()) for mode in ("seed", "reopen")]
 guests = []
 tasks = []
-for mode, log, writes in zip(("seed", "reopen"), logs, (1, 0)):
+boards = []
+final_boards = []
+allocations = []
+for mode, log in zip(("seed", "reopen"), logs):
     (guest,) = re.findall(rf"^PRIVATE_GUEST_PROCESS mode={mode} pid=(\d+)$", log, re.M)
     (task,) = re.findall(
-        rf"^PRIVATE_GUEST_FIXTURE mode={mode} task=([0-9A-Fa-f-]{{36}}) events=[1-9]\d* writes={writes}$", log, re.M
+        rf"^PRIVATE_GUEST_FIXTURE mode={mode} task=([0-9A-Fa-f-]{{36}}) events=[1-9]\d*$", log, re.M
     )
-    assert "PRIVATE_GUEST_SIGNOUT hosted_session_revoked=yes" in log
-    assert "LEVERAGE_PROBE_DB_SHUTDOWN state=clean" in log
-    assert "PRIVATE_GUEST_GUEST clean_shutdown=yes" in log
-    assert f"PRIVATE_GUEST_QUIT mode={mode} ordinary=yes" in log
+    (board,) = re.findall(r"^PRIVATE_GUEST_BOARD_READ decoded=yes fixture_task=yes sequence=(\d+) tasks=(\d+)$",
+                          log, re.M)
+    (final,) = re.findall(r"^PRIVATE_GUEST_FINAL sequence=(\d+) tasks=(\d+)$", log, re.M)
+    allocation = "unpacked" if mode == "seed" else "reopened"
+    (allocated_kib,) = re.findall(rf"^LEVERAGE_PROBE_DISK {allocation}_kib=(\d+)$", log, re.M)
+    assert 0 < int(allocated_kib) < 8 * 1024 * 1024
+    denial = "before database creation" if mode == "seed" else "on retained database"
+    assert f"LEVERAGE_PROBE_DENIED missing permit {denial}\n" in log
+    assert ("LEVERAGE_PROBE_DB_REOPEN state=clean\n" in log) == (mode == "reopen")
+    shutdown = [
+        "PRIVATE_GUEST_SIGNOUT hosted_session_revoked=yes",
+        "LEVERAGE_PROBE_DB_SHUTDOWN state=clean",
+        "PRIVATE_GUEST_GUEST clean_shutdown=yes",
+        f"PRIVATE_GUEST_QUIT mode={mode} ordinary=yes",
+    ]
+    positions = [log.index(line + "\n") for line in shutdown]
+    assert positions == sorted(positions)
     guests.append(int(guest))
     tasks.append(task)
+    boards.append(tuple(map(int, board)))
+    final_boards.append(tuple(map(int, final)))
+    allocations.append(int(allocated_kib))
 assert len(set(apps + guests)) == 4 and tasks[0] == tasks[1]
+assert boards[0] == final_boards[0] == boards[1] == final_boards[1]
+sequence, task_count = final_boards[1]
+assert task_count == 1
+new_tasks = task_count - final_boards[0][1]
 task = json.loads((root / "workspace/private-workspace-rehearsal/fixture.json").read_text())["task"]
 assert task["id"] == tasks[0] and task["title"] == "Private workspace verification task" and task["events"]
 report = {"app_pids": apps, "guest_pids": guests, "same_disk_and_efi": True, "task_uuid": tasks[0],
-          "task_title": task["title"], "prior_task_events": len(task["events"]), "ordinary_quits": 2, "postgres_clean_shutdowns": 2,
-          "new_tasks_in_second_launch": 0, "hosted_sessions_revoked": 2}
+          "task_title": task["title"], "prior_task_events": len(task["events"]), "ordinary_quits": 2,
+          "postgres_clean_shutdowns": 2, "disk_allocated_kib_before_runs": allocations,
+          "unchanged_board_sequence": sequence, "new_tasks_in_second_launch": new_tasks,
+          "hosted_sessions_revoked": 2}
 (root / "reopen-receipt.json").write_text(json.dumps(report, indent=2) + "\n")
 print(json.dumps(report, indent=2))
 PY

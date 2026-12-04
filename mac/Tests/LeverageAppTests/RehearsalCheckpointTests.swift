@@ -26,7 +26,27 @@ struct RehearsalCheckpointTests {
         try RehearsalCheckpoint.save(task, to: root, source: "build-a")
         #expect(try RehearsalCheckpoint.load(from: root, source: "build-a").task == task)
         #expect(throws: (any Error).self) { try RehearsalCheckpoint.load(from: root, source: "build-b") }
-        try RehearsalCheckpoint.claim(in: root, source: "build-a")
+        let checkpoint = root.appendingPathComponent("fixture.json")
+        let detachedCheckpoint = root.appendingPathComponent("detached.json")
+        try FileManager.default.moveItem(at: checkpoint, to: detachedCheckpoint)
+        try FileManager.default.createSymbolicLink(at: checkpoint, withDestinationURL: detachedCheckpoint)
+        #expect(throws: (any Error).self) { try RehearsalCheckpoint.claim(in: root, source: "build-a") }
+        try FileManager.default.removeItem(at: checkpoint)
+        try FileManager.default.moveItem(at: detachedCheckpoint, to: checkpoint)
+
+        let extraLink = guest.appendingPathComponent("disk-link.raw")
+        try FileManager.default.linkItem(at: disk, to: extraLink)
+        #expect(throws: (any Error).self) { try RehearsalCheckpoint.claim(in: root, source: "build-a") }
+        try FileManager.default.removeItem(at: extraLink)
+
+        let originalEFI = guest.appendingPathComponent("other-efi")
+        try FileManager.default.moveItem(at: efi, to: originalEFI)
+        try Data("replacement".utf8).write(to: efi)
+        #expect(throws: (any Error).self) { try RehearsalCheckpoint.claim(in: root, source: "build-a") }
+        try FileManager.default.removeItem(at: efi)
+        try FileManager.default.moveItem(at: originalEFI, to: efi)
+
+        #expect(try RehearsalCheckpoint.claim(in: root, source: "build-a") == task)
         #expect(throws: (any Error).self) { try RehearsalCheckpoint.load(from: root, source: "build-a") }
         try RehearsalCheckpoint.save(task, to: root, source: "build-a")
 

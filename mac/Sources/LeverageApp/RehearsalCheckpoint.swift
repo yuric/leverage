@@ -31,8 +31,13 @@ struct RehearsalCheckpoint: Codable {
 
         init(_ url: URL) throws {
             var properties = stat()
-            guard lstat(url.path, &properties) == 0, properties.st_uid == getuid(),
-                  properties.st_mode & S_IFMT == S_IFREG, properties.st_nlink == 1, properties.st_size > 0 else {
+            guard lstat(url.path, &properties) == 0 else { throw CocoaError(.fileReadCorruptFile) }
+            try self.init(properties)
+        }
+
+        init(_ properties: stat) throws {
+            guard properties.st_uid == getuid(), properties.st_mode & S_IFMT == S_IFREG,
+                  properties.st_nlink == 1, properties.st_size > 0 else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             device = properties.st_dev
@@ -62,9 +67,13 @@ struct RehearsalCheckpoint: Codable {
 
     static func load(from root: URL, source: String) throws -> RehearsalCheckpoint {
         let file = root.appendingPathComponent("fixture.json")
-        _ = try FileIdentity(file)
-        let input = try FileHandle(forReadingFrom: file)
+        let descriptor = open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard descriptor >= 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let input = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? input.close() }
+        var properties = stat()
+        guard fstat(descriptor, &properties) == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        _ = try FileIdentity(properties)
         let limit = 64 * 1024
         guard let data = try input.read(upToCount: limit + 1), data.count <= limit else {
             throw CocoaError(.fileReadCorruptFile)
@@ -79,9 +88,10 @@ struct RehearsalCheckpoint: Codable {
 
     // The app owns the private support lock. Until a clean second shutdown
     // saves this checkpoint again, another reopen must fail closed.
-    static func claim(in root: URL, source: String) throws {
-        _ = try load(from: root, source: source)
+    static func claim(in root: URL, source: String) throws -> RehearsalTask {
+        let checkpoint = try load(from: root, source: source)
         try FileManager.default.removeItem(at: root.appendingPathComponent("fixture.json"))
+        return checkpoint.task
     }
 
     static func save(_ task: RehearsalTask, to root: URL, source: String) throws {
