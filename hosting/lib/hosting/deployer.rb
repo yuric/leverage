@@ -364,20 +364,70 @@ module Hosting
     # (finish_removal!).
     def step_database
       @password = current_password || [@deps.random.bytes(32)].pack("m0").tr("+/", "-_").delete("=")
-      claim_resource!(:database)
-      AppDatabase.new(@deps.database, log: @deps.log)
-                 .ensure!(app_id, @password, full: @app["database_full"] == true, wanted: -> { !being_removed? })
+      database = AppDatabase.new(@deps.database, log: @deps.log)
+      own_resource!(:database, -> { database.present?(app_id) }) do
+        database.ensure!(app_id, @password, full: @app["database_full"] == true, wanted: -> { !being_removed? })
+      end
     rescue AppDatabase::Removed
       fence!
       raise DeployFailure, "app_removed"
     end
 
-    # Records that this deploy's grant makes the app's database or
-    # function, before it is made, unless the app as last read names one
-    # already (Store#claim_resource).
-    def claim_resource!(resource)
-      return if @app && @app[Store::RESOURCE_GRANTS.fetch(resource)]
-      @store.claim_resource(app_id, resource, @deploy["grant_id"])
+    # Makes the app's database or function (the block), recording who
+    # makes it (Store#begin_resource) before the first operation and the
+    # grant as its owner once it was made (Store#confirm_resource), unless
+    # the app as last read has an owner of it already: a deploy that only
+    # reuses it records nothing. An attempt another deploy left behind is
+    # reconciled first: when the resource is there (exists), this deploy's
+    # grant adopts it; otherwise the attempt goes. So a Waive of a grant
+    # whose attempt failed never takes what a later grant made, and one of
+    # the grant that owns it takes it (Remover).
+    def own_resource!(resource, exists)
+      return yield if @app && @app[Store::RESOURCE_GRANTS.fetch(resource)]
+      token = "#{@deploy["grant_id"]}/#{@deps.random.bytes(8).unpack1("H*")}"
+      mine = false
+      RESOURCE_TRIES.times do
+        app = @store.app(app_id)
+        break if app.nil? || app[Store::RESOURCE_GRANTS.fetch(resource)]
+        attempt = app[Store::RESOURCE_ATTEMPTS.fetch(resource)]
+        begin
+          if attempt.nil?
+            @store.begin_resource(app_id, resource, token)
+            mine = true
+          elsif exists.call
+            @store.adopt_resource(app_id, resource, attempt, @deploy["grant_id"])
+          else
+            @store.clear_attempt(app_id, resource, attempt)
+            next
+          end
+          break
+        rescue ConditionFailed
+          next
+        end
+      end
+      reserved_by_drop!(resource)
+      result = yield
+      confirm!(resource, token) if mine
+      result
+    end
+
+    RESOURCE_TRIES = 4
+
+    # A deploy whose record of its making could not be written because a
+    # Waive is dropping the database its grant made (Store#begin_database_drop)
+    # does not make one beside that drop.
+    def reserved_by_drop!(resource)
+      return unless resource == :database
+      app = @store.app(app_id)
+      return unless app && app[Store::DATABASE_DROPPING] && app[Store::DATABASE_DROPPING_UNTIL].to_i > @deps.now.to_i
+      raise DeployFailure.new("database_failed", "a Waive is removing the app's database; deploy again")
+    end
+
+    # Another deploy that reconciled the attempt meanwhile owns it.
+    def confirm!(resource, token)
+      @store.confirm_resource(app_id, resource, token)
+    rescue ConditionFailed
+      nil
     end
 
     # The account's teardown or the app's removal has begun.
@@ -863,9 +913,10 @@ module Hosting
         end
         raise DuplicateWorker
       end
-      claim_resource!(:function)
       version = begin
-        @deps.functions.publish(function_configuration)
+        own_resource!(:function, -> { @deps.functions.function_exists?(function_name) }) do
+          @deps.functions.publish(function_configuration)
+        end
       rescue PublishConflict
         # No version was made, so the mark goes now: a Waive need not wait
         # for it to pass.

@@ -752,6 +752,8 @@ class FailureAlarmsTest(unittest.TestCase):
         "deploy_image_check_failed": "the check is made again by the receipt step, by every later delivery and, "
                                      "while the version was never read, by the hourly sweep; a version found "
                                      "running another image logs deploy_wrong_image, which is alarmed",
+        "waived_database_dropped": "not a failure: a Waive removed the database and login its own grant made, "
+                                   "which nothing kept uses (HA-11, remover.rb, drop_waived_database!)",
         "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
                                   "may put back (HA-11, remover.rb, restore_previous!)",
     }

@@ -316,6 +316,10 @@ module Fakes
       @functions.dig(name, :versions)&.delete(version)
     end
 
+    def function_exists?(name)
+      @functions.key?(name)
+    end
+
     def delete_function(name)
       @journal << [:delete_function, name]
       @functions.delete(name)

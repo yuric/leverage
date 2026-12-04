@@ -131,14 +131,15 @@ module Hosting
         nil
       end
 
-      private
-
+      # Whether the function is there (Deployer#own_resource!).
       def function_exists?(name)
         @client.get_function(function_name: name)
         true
       rescue ::Aws::Lambda::Errors::ResourceNotFoundException
         false
       end
+
+      private
 
       def wait_updated(name)
         @client.wait_until(:function_updated_v2, { function_name: name }, max_attempts: WAIT_ATTEMPTS, delay: WAIT_SECONDS)

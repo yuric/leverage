@@ -21,10 +21,16 @@ module Hosting
     # deploy's ID, until a restore or the next switch (restore!, switch!).
     WITHDRAWN_BY = "withdrawn_deploy_id".freeze
     # On a web app, the grant whose deploy made its database, and the one
-    # whose deploy made its function, each recorded before it was made
-    # (claim_resource), so a Waive of another grant never takes them
+    # whose deploy made its function, each recorded once it was made
+    # (confirm_resource), so a Waive of another grant never takes them
     # with the whole app (Remover#remove_deploy, Remover#start).
     RESOURCE_GRANTS = { database: "database_grant_id", function: "function_grant_id" }.freeze
+    # The making of each in progress, recorded before its first operation
+    # (begin_resource): "<grant_id>/<attempt>".
+    RESOURCE_ATTEMPTS = { database: "database_attempt", function: "function_attempt" }.freeze
+    # A Waive's drop of the database its grant made (begin_database_drop).
+    DATABASE_DROPPING = "database_dropping".freeze
+    DATABASE_DROPPING_UNTIL = "database_dropping_until".freeze
 
     # edge: the key value store CloudFront's viewer function reads
     # (EdgeSites), or nil where a function never writes a name entry.
@@ -526,23 +532,81 @@ module Hosting
     end
 
     # Records on the app that a deploy of grant_id is about to make its
-    # database or function (RESOURCE_GRANTS), before it is made, only
-    # while none is recorded and the app is not being removed: the first
-    # grant to make one keeps it, and a later deploy that only reuses it
-    # records nothing. A failure to make it afterwards leaves the record,
-    # which keeps a Waive of another grant from taking the whole app.
-    def claim_resource(app_id, resource, grant_id)
-      attribute = RESOURCE_GRANTS.fetch(resource)
-      update_app(app_id, set: { attribute => grant_id },
-                         condition: { exists: true, equals: { attribute => nil }, not_in: { "state" => %w[removing removed] } })
-    rescue ConditionFailed
-      nil
+    # database or function (RESOURCE_ATTEMPTS), before the first operation,
+    # as "<grant_id>/<attempt>", only while the app has neither an owner
+    # of it (RESOURCE_GRANTS) nor another attempt, and is not being
+    # removed; a database also only while no Waive is dropping the one its
+    # grant made (DATABASE_DROPPING_UNTIL). Its owner is recorded only
+    # once it was made (confirm_resource). An attempt left behind (its
+    # deploy failed or stopped) is reconciled by the next deploy that
+    # needs the resource (adopt_resource, clear_attempt). ConditionFailed
+    # otherwise.
+    def begin_resource(app_id, resource, token)
+      condition = { exists: true, equals: { RESOURCE_GRANTS.fetch(resource) => nil, RESOURCE_ATTEMPTS.fetch(resource) => nil },
+                    not_in: { "state" => %w[removing removed] } }
+      condition[:below] = { DATABASE_DROPPING_UNTIL => @clock.call.to_i } if resource == :database
+      update_app(app_id, set: { RESOURCE_ATTEMPTS.fetch(resource) => token }, condition: condition)
+    end
+
+    # The attempt token made the resource: its grant owns it now. Only
+    # while the attempt is still token's (another deploy may have
+    # reconciled it meanwhile, and then owns it). ConditionFailed
+    # otherwise.
+    def confirm_resource(app_id, resource, token)
+      take_resource(app_id, resource, token, Store.attempt_grant(token))
+    end
+
+    # An attempt left behind whose resource is there: grant_id, the grant
+    # of the deploy that found it, adopts it and owns it. ConditionFailed
+    # when the attempt changed meanwhile.
+    def adopt_resource(app_id, resource, attempt, grant_id)
+      take_resource(app_id, resource, attempt, grant_id)
+    end
+
+    # An attempt left behind whose resource is not there goes, only while
+    # it is still the attempt read. ConditionFailed otherwise.
+    def clear_attempt(app_id, resource, attempt)
+      update_app(app_id, remove: [RESOURCE_ATTEMPTS.fetch(resource)], condition: { equals: { RESOURCE_ATTEMPTS.fetch(resource) => attempt } })
+    end
+
+    def take_resource(app_id, resource, attempt, grant_id)
+      update_app(app_id, set: { RESOURCE_GRANTS.fetch(resource) => grant_id }, remove: [RESOURCE_ATTEMPTS.fetch(resource)],
+                         condition: { equals: { RESOURCE_ATTEMPTS.fetch(resource) => attempt, RESOURCE_GRANTS.fetch(resource) => nil } })
+    end
+
+    # The grant of an attempt token.
+    def self.attempt_grant(token)
+      token.to_s.split("/", 2).first
     end
 
     # Whether the app holds a database or function another grant's deploy
-    # made (claim_resource).
+    # made, or may be making (an attempt not yet reconciled): its
+    # ownership is not this grant's alone.
     def resources_of_other_grants?(app, grant_id)
-      RESOURCE_GRANTS.values.any? { |attribute| app[attribute] && app[attribute] != grant_id }
+      RESOURCE_GRANTS.values.any? { |attribute| app[attribute] && app[attribute] != grant_id } ||
+        RESOURCE_ATTEMPTS.values.any? { |attribute| app[attribute] && Store.attempt_grant(app[attribute]) != grant_id }
+    end
+
+    # A Waive's removal drops the database its own grant made when nothing
+    # it keeps uses it (Remover#drop_waived_database!). First the app
+    # records the drop, only while the grant still owns the database, it
+    # is the app's newest grant, no other attempt is recorded and the app
+    # is still live on live_deploy_id: the owner goes, and no deploy
+    # begins making the database until DATABASE_DROPPING_UNTIL has passed
+    # or the drop has ended (end_database_drop). ConditionFailed
+    # otherwise.
+    def begin_database_drop(app_id, grant_id, live_deploy_id, seconds)
+      update_app(app_id, set: { DATABASE_DROPPING => grant_id, DATABASE_DROPPING_UNTIL => @clock.call.to_i + seconds },
+                         remove: [RESOURCE_GRANTS[:database]],
+                         condition: { equals: { RESOURCE_GRANTS[:database] => grant_id, "latest_grant_id" => grant_id,
+                                                RESOURCE_ATTEMPTS[:database] => nil, "state" => "live",
+                                                "live_deploy_id" => live_deploy_id } })
+    end
+
+    def end_database_drop(app_id, grant_id)
+      update_app(app_id, remove: [DATABASE_DROPPING, DATABASE_DROPPING_UNTIL], condition: { equals: { DATABASE_DROPPING => grant_id } })
+    rescue ConditionFailed
+      nil
     end
 
     def update_app(app_id, set: {}, remove: [], condition: nil)
