@@ -66,12 +66,26 @@ From the repository root, on the Mac the app will run on:
 scripts/build_app.sh
 ```
 
-It builds the API image as `leverage-api:<version>` in this Mac's Docker,
-pulls the PostgreSQL image `compose.yaml` pins by its digest, builds the app,
-the helper, the runner and the MCP server in release mode, and writes `dist/Leverage.app`,
-signed ad hoc and not notarized, so it runs on this Mac only.
-`scripts/build_app.sh --no-image` builds the bundle without the image (CI
-does this). It is meant to be moved anywhere and opened from Finder; so
+It builds the API image in this Mac's Docker under a new tag, which it
+writes into the bundle's `Info.plist` as `LeverageAPIImageTag`:
+`source-r<revision>-<commit>-<random>` for a clean mainline commit,
+`source-<commit>-<random>` for another clean commit (each with the first 12
+digits of the commit), and `source-<commit>-dirty-<random>` for a tree with
+changes. The random part is new for every build, so no build, not even a
+rebuild of the same commit, moves the tag an earlier bundle starts.
+`API_IMAGE_TAG` names another tag. Builds made before this rule used
+`leverage-api:<version>`, or `source-<commit>` without the random part for
+a clean commit. Each build adds an image, which `docker image rm` removes
+once no installation uses it. The script also pulls the PostgreSQL image
+`compose.yaml` pins by its digest, builds the app, the helper, the runner
+and the MCP server in release mode, and writes `dist/Leverage.app`, signed
+ad hoc and not notarized, so it runs on this Mac only.
+
+`scripts/build_app.sh --no-image` builds the bundle without the image. It
+names the image the last full build of this checkout made, which that
+build records in `dist/.api-image.json`, as long as nothing under `api/`
+has changed since; otherwise it stops and says so, unless `API_IMAGE_TAG`
+names an image (CI names one that is never started). The bundle is meant to be moved anywhere and opened from Finder; so
 far it has been opened only by `scripts/smoke_app.sh`, with a Finder-like
 environment.
 
@@ -239,6 +253,30 @@ other disk image:
 `scripts/build_mac_release.sh` writes no SBOM: its disk image is not the
 file that is released.
 
+The kept SBOM is also a release asset, `Leverage-macOS-arm64.cdx.json`,
+beside the installer. While the release is still a draft, and before a
+stamped release's appcast is signed, the command checks that the SBOM is
+not on the release, records its SHA-256 in `in-flight.json` and uploads
+the kept file. It then reads the release back, and the asset's GitHub
+digest must be that SHA-256, with the other assets unchanged, or the
+release stops unpublished. The appcast is signed and uploaded only while
+the release holds exactly the assets that check verified, the SBOM
+included. Every later read of the release, up to the completion record,
+binds the asset to that digest, so the published SBOM names the SHA-256
+of the installer beside it. Just before `promote`, the published release
+must still have every verified asset, by ID and digest, for either kind of
+installer, or nothing is promoted. A rerun that finds the SBOM on the
+release uploads nothing; if its bytes differ, the release stops and the
+asset is never replaced. A rerun whose checkpoint records another SBOM
+digest stops before any upload. An interrupted upload's empty asset is
+cleared only when the checkpoint records this SBOM's digest; a run that
+refuses to clear it records nothing, so a rerun refuses too. A published
+release without its SBOM stops unchanged and is not promoted.
+`scripts/mac_draft_assets.py verify`, which a rerun of
+`scripts/stage_mac_installer.sh` and the notarizing workflow call, accepts
+the SBOM and the appcast only on a finalized draft, and requires each to
+keep its asset ID and digest across its reads.
+
 The SBOM lists only what the installer ships or builds from. It lists the
 gems Bundler installs in the linux/arm64 API image: from the locked gems in
 `DEPENDENCIES`, the variant of each gem for that platform and the gems that
@@ -246,9 +284,10 @@ variant depends on, with their checksums. Gemfile groups are not applied,
 because the lock file does not record them. It also lists the images that
 `api/Dockerfile`'s `FROM` lines and `compose.yaml`'s services name by
 digest, and the pinned Sparkle revision. The hosted accounts and hosting
-services are not in it. The SBOM is not yet a release asset, and it omits
-what a build pulls in without a pin. Build provenance attestation is not
-done.
+services are not in it. It omits what a build pulls in without a pin.
+Build provenance attestation is not done: the app is built and signed on
+the release Mac, not in GitHub Actions, and the options wait for the owner
+([question 55](IMPLEMENTATION.md#questions-for-the-owner)).
 
 The generator reads only these forms, and refuses anything else. A refusal
 stops a new release at the check before its tag and its build, before
@@ -643,7 +682,7 @@ folder under your home folder, are not refused.
 | The daily backups | `<support folder>/backups/leverage-<UTC time>.dump`, folder mode 0700, each file 0600 |
 | The last Needs you item the app announced | `<support folder>/inbox-cursor`, one number, mode 0600 |
 | Where the owner stands with first-run setup | `<support folder>/setup-progress`, one word, mode 0600 |
-| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016) |
+| The subscription's state as the Mac last learned it (FR-023) | `<support folder>/subscription-accounts.json`, mode 0600: the status, the plan and its dates, a failed payment's amount and dates, and the payment method's kind and, for a card, its brand, last four digits and expiry (FR-016), with the owner's notes on a failed payment, kept per hosted account id and shown only to that signed-in account. An earlier build's `subscription.json` is moved aside unchanged to `subscription-v1.json`; a build rolled back to finds no `subscription.json` and reads the service again |
 | The API | `http://127.0.0.1:<port>`, the first free port from 47130 to 47139, kept in `API_PORT` in the server folder's `.env` |
 | A Claude or Codex login's settings | `<support folder>/accounts/<credential id>/` |
 | Pending local credential cleanup | `<support folder>/pending-removals/<credential id>`, empty files |
@@ -1040,53 +1079,60 @@ dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SE
 dc run --rm --no-deps --entrypoint "" backup pg_restore --data-only --table=workspaces -f - /backups/<file> | grep -E -o '^[0-9a-f]{8}-[0-9a-f-]{27}'
 ```
 
-Then:
+**A restore ends every Leverage token in the dump.** A dump holds every
+owner session, agent token and helper token as it was, and nothing in it
+tells which were ended after it was made: an owner who signed out, an agent
+removed or given a new token, a helper started again. So `bin/restore`
+ends them all in the new database, before the replay test (question 47 in
+[IMPLEMENTATION.md](IMPLEMENTATION.md#questions-for-the-owner)): it
+deletes every owner session, as Sign out does, in a public build and a
+source build alike; it clears every agent's token, as Remove does; it
+marks no agent as wanted running and clears any automatic restart the dump
+had queued or scheduled (the request's row and the count of attempts
+stay); and it gives the helper a token nobody holds. None of this writes
+an event, and none of these columns is rebuilt from the log, so the log is
+restored as it was and replays. The owner's binding to a hosted account is
+kept with the owner, not in a session.
 
-```bash
-dc stop api sweep backup
-dc run --rm --no-deps backup bin/restore /backups/<file> --replace
-dc up -d
-```
-
-The lookup of the project was checked against the containers of a running
-installation of the app, and the suffix line against the app's own
-function for two paths. The restore lines have not been run against an
-owner's installation; the drill runs the repository's form.
-
-**Afterwards, the owner** opens the app, which issues the helper a new
-token. In Credentials the owner runs Verify all and chooses Sign in again
-for any login that needs it. A provider token missing from this Mac needs
-to be removed and added again. Leverage tokens issued after the dump no
-longer match, and the log holds nothing written after the dump. The app
-finds by itself that the Needs you cursor it keeps
-(`<support folder>/inbox-cursor`) is of the log before the restore, starts
-it again, and announces every open item once more. The health line's last
-backup time, and which dumps pruning may delete, come from the restored
-database's `backup_runs`: they know only the dumps made before the dump
-that was restored, so dumps made after it are kept until removed by hand.
-
-**A restore brings removed agents back. This is a known gap.** A dump
-holds every agent's row as it was: not removed, with the hash of the token
-it then had, and marked as wanted running if it was running. So an agent
-removed after the dump is in the roster again. The token it had is accepted
-again from the moment the API runs; for an agent that connected on its
-own, that is the token inside the landing prompt it was given. And an
-agent the app runs is started again without a click: the app starts the
-helper when the owner signs in, and a new helper's token queues a start
-for every agent marked as wanted running, on the owner's login or API
-token. Nothing in the product ends a token or cancels those starts while
-the API is stopped. Before a restore over a database in use, list the
-agents removed since the dump (the dump's file name carries its UTC time)
-and keep their IDs:
+**A restore with an earlier image ends fewer tokens.** The `bin/restore`
+of an image built before this change, as in
+[Rolling back](#rolling-back), deletes only the sessions that have an
+expiry, which are a public build's, and keeps every agent's token and
+start. Then an agent removed after the dump has its token accepted again
+from the moment the API runs, and an agent the app runs that was marked as
+wanted running is started again when the owner signs in. So for such a
+restore, before the restore and while the database in use still holds
+them, list the agents removed since the dump (the dump's file name carries
+its UTC time) and keep their IDs:
 
 ```bash
 dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SELECT id, name, removed_at FROM seats WHERE removed_at IS NOT NULL ORDER BY removed_at"'
 ```
 
-After the restore, and before the app is opened:
+Then restore, and start only `db`:
 
-- **A source build.** With only `db` running, the command the roster's
-  Remove runs can be applied from a console, once for each ID. It goes
+```bash
+dc stop api sweep backup
+dc run --rm --no-deps backup bin/restore /backups/<file> --replace
+dc up -d db
+```
+
+The API and the sweep stay stopped until the steps below are done. With
+only `db` running, write down the unfinished tasks delegated to an agent
+that connects on its own. Such an agent has no token after the restore and
+is removed and connected again, and its removal clears its delegation from
+every unfinished task, so a task that was reserved for it would be open to
+any builder:
+
+```bash
+dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d leverage_production -AtX -c "SELECT t.id, t.title, s.name FROM tasks t JOIN seats s ON s.id = t.delegate_seat_id WHERE s.credential_id IS NULL AND s.removed_at IS NULL AND t.state NOT IN ('"'"'done'"'"', '"'"'cancelled'"'"') ORDER BY s.name"'
+```
+
+For a restore with an earlier image, also do this now, still with only
+`db` running:
+
+- **A source build.** The command the roster's Remove runs can be applied
+  from a console, once for each ID listed before the restore. It goes
   through the transition function, so the removal is in the log like any
   other:
 
@@ -1102,34 +1148,60 @@ After the restore, and before the app is opened:
 
   It must print the agent's name and `completed`. This was run in a
   container against a seeded log, which replayed afterwards; it has never
-  been run on an installation.
+  been run on an installation. Then end the owner sessions without an
+  expiry, which a source build's sign-in makes and the earlier restore
+  keeps; the owner signs in again with the workspace's password:
+
+  ```bash
+  dc run --rm --no-deps backup bin/rails runner 'puts Session.where(expires_at: nil).delete_all'
+  ```
+
+  Sign out deletes the same rows the same way, and writes no event. The
+  line was run in a container, on a database that held no such session;
+  it has never been run on an installation.
 - **A public build.** That console call has not been tried on a public
   build, whose commands also need the hosted workspace's lease, and no
-  other way exists: the gap is open. Keep every agent's own client
-  stopped, open the app, and remove those agents in the roster at once.
-  An agent the app runs may have been started by then.
+  other way exists. Keep every agent's own client stopped, open the app,
+  and remove those agents in the roster at once. An agent the app runs may
+  have been started by then.
 
-An agent connected after the dump is not in the roster and has to be
-connected again.
-
-**A restore can bring a signed-out owner session back. This is a known
-gap of source builds.** `bin/restore` deletes the restored sessions that
-have an expiry, which are a public build's. A source build's owner session
-has none, so one that was in the dump and was signed out afterwards signs
-in again once the API runs, for whoever still holds its token. After the
-restore and before a source build is opened, with only `db` running, end
-every such session; the owner then signs in again with the workspace's
-password:
+Then start the rest:
 
 ```bash
-dc run --rm --no-deps backup bin/rails runner 'puts Session.where(expires_at: nil).delete_all'
+dc up -d
 ```
 
-Sign out deletes the same rows the same way, and writes no event. Do not
-run this for a public build: there the rows without an expiry bind the
-workspace to its owner, and none of them signs anyone in. The line was run
-in a container, on a database that held no such session; it has never been
-run on an installation.
+The lookup of the project was checked against the containers of a running
+installation of the app, and the suffix line against the app's own
+function for two paths. The restore lines have not been run against an
+owner's installation; the drill runs the repository's form, and the
+delegation query was run only on a test database.
+
+**Afterwards, the owner** opens the app and signs in again, with the
+workspace's password in a source build or through the hosted sign-in in a
+public build. The app issues the helper a new token. No agent is started
+by itself, and the order matters:
+
+1. An agent removed after the dump is in the roster again, with no token,
+   and nothing starts it: the owner removes it again.
+2. Each agent that connects on its own has no token: the owner removes it
+   and connects it again, which gives it a new landing prompt. Before
+   giving the prompt to the agent, the owner delegates to the new agent
+   the tasks written down above for the one it replaces.
+3. Only then, in Agents, the owner starts each agent the app runs that
+   should run again. Started earlier, a builder could claim a task whose
+   delegation step 2 cleared.
+
+An agent connected after the dump is not in the roster and has to be
+connected again. In Credentials the owner runs Verify all and chooses Sign
+in again for any login that needs it. A provider token missing from this
+Mac needs to be removed and added again. The log holds nothing written
+after the dump. The app finds by itself that the Needs you cursor it keeps
+(`<support folder>/inbox-cursor`) is of the log before the restore, starts
+it again, and announces every open item once more. The health line's last
+backup time, and which dumps pruning may delete, come from the restored
+database's `backup_runs`: they know only the dumps made before the dump
+that was restored, so dumps made after it are kept until removed by hand.
 
 **What a restore does to the credentials saved on this Mac.** A dump holds
 no provider secret, so a credential the restored database lists works only
@@ -1263,7 +1335,9 @@ sets:
 | `LEVERAGE_ONLY` | `mac/Package.swift` | Builds one lane of the package: `kit`, `runner`, `helper`, `services`, `app`, `mcp` or `e2e`. |
 | `LEVERAGE_TEST_PATIENCE` | Mac tests | A multiplier, at least 1 (default 1), for the tests' waits and the ceilings handed to the code under test; CI sets 4 on its slow macOS runner. |
 | `LEVERAGE_NOTIFICATIONS` | app | `off` keeps the app from asking for or posting a notification; `scripts/smoke_app.sh` sets it. A notification is posted only by the app opened as `Leverage.app`. |
-| `LEVERAGE_E2E`, `LEVERAGE_E2E_DIR` | end-to-end tests | Switch the end-to-end tests on (`1` for the core loop's, `handoff` for the six interrupted runs, `rule_checks` for the nine rule-check runs, `questions_approvals` for the eight questions-and-approvals runs, `credentials` for the three Credentials cases), and the folder each test keeps its files in; `scripts/e2e_core_loop.sh`, `scripts/e2e_handoff.sh`, `scripts/e2e_rule_checks.sh`, `scripts/e2e_questions_approvals.sh` and `scripts/e2e_credentials.sh` set both. |
+| `LEVERAGE_E2E`, `LEVERAGE_E2E_DIR` | end-to-end tests | Switch the end-to-end tests on (`1` for the core loop's, `handoff` for the nine interrupted runs, `rule_checks` for the eleven rule-check runs, `questions_approvals` for the eight questions-and-approvals runs, `credentials` for the three Credentials cases), and the folder each test keeps its files in; `scripts/e2e_core_loop.sh`, `scripts/e2e_handoff.sh`, `scripts/e2e_rule_checks.sh`, `scripts/e2e_questions_approvals.sh` and `scripts/e2e_credentials.sh` set both. |
+| `LEVERAGE_E2E_HANDOFF_CAPTURE` | app tests | The capture folder of one handoff run, which `scripts/render_handoff_captures.sh` names so that `HandoffCaptureRenderTests` shows the run's reads with the app's own code; unset, those tests do not run. |
+| `LEVERAGE_E2E_CAPTURES` | `scripts/e2e_handoff.sh` | A folder each capture-keeping handoff run's capture is copied into, one folder per test; CI sets it and uploads the folder for its macOS job. |
 | `LEVERAGE_EVAL`, `LEVERAGE_EVAL_REAL` | `LeverageRunner eval`, `scripts/eval_rule.sh` | The eval suite's name, without which neither runs, and `1` for a run on the real tools, which only the maintainer sets, by hand ([Eval suites and real checks](#eval-suites-and-real-checks)). |
 
 The helper's and a seat's tokens, and the run's inputs (among them
@@ -1346,12 +1420,14 @@ recovery time against a working bar of 900 seconds
 (not the owner's ceiling, which is not set), scans for secrets and the
 reply files' text, and runs the restore drill on the last interruption
 case's log.
-`scripts/e2e_rule_checks.sh` runs nine tests, each in a compose project of
+`scripts/e2e_rule_checks.sh` runs eleven tests, each in a compose project of
 its own with the shipped defaults and stand-in tools answering the checks.
 It covers a task from the form to Done with dedicated roles, a vague task
 sent back for details, a custom rule that blocks a submit, a fourth try
 that waits for the owner to let it through, the orchestrator stopped and
-started again, the provider rule, a drafted contract, and a task from the
+started again, the provider rule, a reviewer at a limit that never
+continues on the builder's provider and one that continues on a third
+provider, a drafted contract, and a task from the
 form to Done with two General agents, plus two builders giving a task
 back until the owner edits it. Each test checks the log, prints
 each rule's timing, and scans events and logs for secrets, markers and
@@ -1373,6 +1449,9 @@ Run `scripts/e2e_workspace_export_erasure.sh --saved-view-refresh` on macOS
 to measure how long the app takes to update an open view and its sidebar count
 after a label change and after a time-in-state threshold passes without an
 event (FR-153). The case uses the normal timer in a workspace of its own.
+Run `scripts/e2e_workspace_export_erasure.sh --floor-refresh` on macOS to time
+how long the open floor takes to show a committed claim and a seat's
+connection boundary (FR-124, FR-050). It is not run in CI.
 `scripts/restore_drill.sh` alone fills a project of its own with a seeded
 log, dumps it, removes the volume and restores into the new cluster.
 `scripts/smoke_app.sh` opens the built app with a support folder and a
@@ -1452,7 +1531,7 @@ maintainer's real diagnostic is skipped in CI.
 | --- | --- |
 | `LEVERAGE_TOKEN_STORE=memory` | The helper uses a process-local vault. Smoke and stand-in runs set this. Unbundled developer helpers use memory by default. |
 | `LEVERAGE_READ_TIMEOUT_SECONDS` | One usage read's ceiling, from 1 to 15 seconds. Invalid or absent values use 15. |
-| `LEVERAGE_PROVIDER_API_BASE` | Test-only provider endpoint on IPv4 loopback. The unbundled helper accepts only marked stand-in tokens through this override. The bundled helper refuses it. |
+| `LEVERAGE_PROVIDER_API_BASE` | Test-only provider endpoint on IPv4 loopback. The unbundled helper accepts only marked stand-in tokens through this override. The bundled helper refuses it. A development helper hands the override it accepted to the runner, which validates it again; a bundled program refuses one. |
 
 A developer launch of the app bundle uses `LEVERAGE_TOKEN_STORE=memory`
 to exercise the same local channel without storing tokens. The app passes
@@ -1587,9 +1666,13 @@ with.
    ```
 
    The ID is the earlier build; a tag may not be. A public build's tag
-   (`release-<build>-arm64`) is its own, but every source build of one
-   version uses the same tag (`leverage-api:0.1.0`), so building the new
-   one moves that tag to the new image. The `api` container still names,
+   (`release-<build>-arm64`) is its own, and so is a source build's
+   `source-…` tag with its random part
+   ([Building the app](#building-the-app)). A tag can still move when it
+   was given with `API_IMAGE_TAG`, when the build came before that rule
+   (every such build of one version used `leverage-api:0.1.0`, and a clean
+   rebuild of one commit reused `source-<commit>`), or when anyone runs
+   `docker image tag` by hand. The `api` container still names,
    by ID, the image it was made from until the new build makes it again,
    which is why the ID is read from the container. The tag keeps Docker
    from pruning the image as unused. A public build carries its image in
@@ -1768,15 +1851,28 @@ not print what it should: nothing is destroyed before step 8.
    image only makes the new schema again.
 
    With no ID recorded before the upgrade, there is nothing to check an
-   image against. A public build's image can still be named by its own
-   tag: load the earlier app's archive, set `tag` to the
-   `LeverageAPIImageTag` of its `Info.plist` and `before` to
-   `docker image inspect --format '{{.Id}}' "leverage-api:$tag"`, and run
-   the check. A source build's cannot: `leverage-api:<version>` does not
-   say which build it holds. Build that source again under a tag of its
-   own (`API_IMAGE_TAG=<a new tag> scripts/build_app.sh` in a checkout of
-   that commit), set `tag` and `before` from it the same way, and use the
-   app it builds as the earlier app.
+   image against. Never take `before` from a tag already in Docker: the
+   tag may have moved since the earlier build made it, and the check would
+   then compare an image with itself, and step 8 restore with it. Take the
+   image from one of these, and only then set `tag` and, from it, `before`
+   (`docker image inspect --format '{{.Id}}' "leverage-api:$tag"`):
+
+   - **A public build's archive.** Load
+     `$keep/Leverage.app/Contents/Resources/leverage-api.tar.gz` with
+     `docker image load --input`, after checking the copy's signature
+     with `codesign --verify --deep --strict "$keep/Leverage.app"`. The
+     load sets the archive's tag to its image; set `tag` to the
+     `LeverageAPIImageTag` of that app's `Info.plist`.
+   - **A source build's saved archive**, `$keep/leverage-api.tar.gz`,
+     loaded the same way; `docker image load` prints the tag it set.
+   - **A rebuild of the earlier source.** In a checkout of the commit the
+     earlier app was built from, run `scripts/build_app.sh`, which tags a
+     new image of its own; set `tag` to the `LeverageAPIImageTag` of the
+     app it builds, and copy that app to `$keep/Leverage.app`, in place of
+     the earlier one, as the app to put back. A build from a
+     tree with changes cannot be rebuilt this way.
+
+   Without one of the three, stop.
 
 3. For an earlier public build, check that it may still open a workspace,
    before anything is replaced. A withdrawn build, or one below the
@@ -1887,10 +1983,11 @@ not print what it should: nothing is destroyed before step 8.
     [ -n "$earlier" ] && [ "$(docker image inspect --format '{{.Id}}' "leverage-api:$earlier")" = "$before" ] && echo "the earlier app will start the earlier image"
     ```
 
-    A public build prints the line: its tag is its own. A source build
-    does not, because the version's tag now names the new image, which
-    the earlier app would start, and which would migrate the database
-    forward again. Before moving that tag, see which installations use
+    A public build prints the line: its tag is its own, and so does a
+    source build whose `source-…` tag has its random part. A source build
+    tagged `leverage-api:<version>` does not, because the version's tag now names
+    the new image, which the earlier app would start, and which would
+    migrate the database forward again. Before moving that tag, see which installations use
     it:
 
     ```bash
@@ -1900,9 +1997,8 @@ not print what it should: nothing is destroyed before step 8.
     When only this project is listed, move the tag and run the check
     again: `docker image tag "$before" "leverage-api:$earlier"`. When
     another project is listed, do not move it: that installation would
-    start the earlier image on its own, newer database. Build the earlier
-    source again under a tag of its own, as at the end of step 2, and use
-    the app it builds.
+    start the earlier image on its own, newer database. Rebuild the earlier
+    source, as in the last way of step 2, and use the app it builds.
 
 12. Put the earlier app back where the new one is installed
     (`ditto "$keep/Leverage.app" /Applications/Leverage.app`, after moving
@@ -1940,11 +2036,13 @@ Sparkle's two questions in `v0.1.0-beta.2` and `v0.1.0-beta.3`, which were
 read from those tags' code, not seen.
 
 **Known gaps, not built.** The app offers no roll back and no restore. A
-restore brings back agents removed after the dump, with their tokens and
+restore with an image built before `bin/restore` ended every token in the
+dump brings back agents removed after the dump, with their tokens and
 their starts, and a source build's signed-out owner sessions; nothing in
 the product closes either before the API serves, and for a public build
 nothing outside it does. A source build checks no schema before it
-migrates or starts, and source builds of one version share an image tag.
+migrates or starts, and source builds made before their tags were their
+own, or given one `API_IMAGE_TAG`, share an image tag.
 Nothing tells whether an earlier build can read what a newer one wrote
 when their migrations are the same.
 

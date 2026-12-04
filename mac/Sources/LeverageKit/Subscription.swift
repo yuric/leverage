@@ -463,10 +463,24 @@ public struct SubscriptionReceipt: Equatable, Identifiable, Sendable {
 
 /// Keeps the subscription's state on this Mac, outside the event log, so the
 /// account row and Needs you can show it before the service answers (FR-023).
+/// Each snapshot belongs to the hosted account it was read for, and is given
+/// back only for that account: signing out, or another account signing in,
+/// hides it without deleting it.
 public protocol SubscriptionStoring: AnyObject, Sendable {
-    /// The stored snapshot; `.none` when none was stored or it cannot be read.
-    func load() -> SubscriptionSnapshot
-    func save(_ snapshot: SubscriptionSnapshot) throws
+    /// The snapshot kept for `account`; `.none` when none was kept for it or
+    /// it cannot be read.
+    func load(account: UUID) -> SubscriptionSnapshot
+    /// Keeps `snapshot` for `account`, leaving every other account's.
+    func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws
+    /// The owner's notes (FR-140) on `due` that an earlier build kept with
+    /// no account, given to `account` only when that very payment is the one
+    /// the earlier build kept and no other account was given them; none
+    /// otherwise.
+    func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote]
+}
+
+extension SubscriptionStoring {
+    public func legacyNotes(for due: SubscriptionPaymentDue, account: UUID) -> [InboxNote] { [] }
 }
 
 /// A Stripe Checkout Session the service opened for a plan (FR-009): the
@@ -475,12 +489,22 @@ public struct SubscriptionCheckout: Equatable, Sendable {
     public let url: URL
     public let plan: SubscriptionPlan
     public let expiresAt: Date?
+    /// The service's id of this Checkout attempt, which names it to the
+    /// status read and to Cancel. Nil from a service that answers none.
+    public let attempt: String?
 
-    public init(url: URL, plan: SubscriptionPlan, expiresAt: Date? = nil) {
+    public init(url: URL, plan: SubscriptionPlan, expiresAt: Date? = nil, attempt: String? = nil) {
         self.url = url
         self.plan = plan
         self.expiresAt = expiresAt
+        self.attempt = attempt
     }
+}
+
+/// What the service knows of one Checkout the app opened (FR-010): still
+/// open, paid, or ended with nothing paid.
+public enum SubscriptionCheckoutStatus: String, Equatable, Sendable {
+    case open, complete, expired
 }
 
 /// A page of Stripe's customer portal the service can open straight at
@@ -499,8 +523,11 @@ public enum SubscriptionServiceError: Error, Equatable, Sendable {
     case notSetUp
     /// The service could not reach Stripe (its JSON 502).
     case stripeFailed
-    /// No hosted session on this Mac, or the service refused it (401).
+    /// No hosted session on this Mac, or the service's own refusal of it (401).
     case signedOut
+    /// The hosted session could not be read from the Keychain. It is not a
+    /// sign-out: nothing is sent and nothing on this Mac changes.
+    case sessionUnreadable
     /// Checkout refused: a subscription has not ended (409).
     case alreadySubscribed
     /// The portal, a plan change or a cancel refused: no subscription to
@@ -529,8 +556,18 @@ public protocol SubscriptionServiceClient: Sendable {
     func plans() async throws -> SubscriptionPlanList
     /// Opens Checkout for `plan`, or the owner's open session for it (FR-011).
     func openCheckout(for plan: SubscriptionPlan) async throws -> SubscriptionCheckout
-    /// Expires the owner's open Checkout Session, if there is one (FR-010).
-    func cancelCheckout() async throws
+    /// Expires `checkout`'s session while it is the owner's open Checkout
+    /// (FR-010), so a newer Checkout is never ended, and answers what became
+    /// of it: `expired`, or `complete` when a payment won the race. A Cancel
+    /// the service cannot confirm throws, as does one of a Checkout with no
+    /// attempt id, which an older service gives: nothing names it to end.
+    func cancelCheckout(_ checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus
+    /// Whether `checkout`, named by its attempt id, or else by the plan and
+    /// expiry the service gave it, is still open (FR-010). Reads and changes
+    /// nothing, so it never ends another Checkout. Nil when the service
+    /// cannot name such a Checkout of this owner: it has none, or the plan
+    /// and expiry match more than one.
+    func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus?
     /// Opens Stripe's customer portal, at `flow` when one is given.
     func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL
     /// The owner's paid receipts, newest first (FR-012).
@@ -541,10 +578,17 @@ public protocol SubscriptionServiceClient: Sendable {
     /// Cancels the subscription at the end of the paid period (FR-015).
     /// Answers the subscription as it now is.
     func cancelSubscription() async throws -> SubscriptionSnapshot
+    /// This client bound to the hosted session as it is now (its bearer, or
+    /// the failure to read it): every call it makes is of that session, also
+    /// one sent after another sign-in.
+    func bound() -> any SubscriptionServiceClient
 }
 
 extension SubscriptionServiceClient {
     public var isAvailable: Bool { true }
+
+    /// A client with no session of its own is bound already.
+    public func bound() -> any SubscriptionServiceClient { self }
 }
 
 /// The client of a build with no hosted session, so no subscription
@@ -563,7 +607,13 @@ public struct NoSubscriptionService: SubscriptionServiceClient {
         throw SubscriptionServiceError.notSetUp
     }
 
-    public func cancelCheckout() async throws { throw SubscriptionServiceError.notSetUp }
+    public func cancelCheckout(_ checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus {
+        throw SubscriptionServiceError.notSetUp
+    }
+
+    public func checkoutStatus(of checkout: SubscriptionCheckout) async throws -> SubscriptionCheckoutStatus? {
+        throw SubscriptionServiceError.notSetUp
+    }
 
     public func openPortal(_ flow: SubscriptionPortalFlow?) async throws -> URL {
         throw SubscriptionServiceError.notSetUp
@@ -585,10 +635,12 @@ public final class InMemorySubscriptionStore: SubscriptionStoring, @unchecked Se
     public static let shared = InMemorySubscriptionStore()
 
     private let lock = NSLock()
-    private var stored = SubscriptionSnapshot.none
+    private var stored: [UUID: SubscriptionSnapshot] = [:]
 
     public init() {}
 
-    public func load() -> SubscriptionSnapshot { lock.withLock { stored } }
-    public func save(_ snapshot: SubscriptionSnapshot) throws { lock.withLock { stored = snapshot } }
+    public func load(account: UUID) -> SubscriptionSnapshot { lock.withLock { stored[account] ?? .none } }
+    public func save(_ snapshot: SubscriptionSnapshot, account: UUID) throws {
+        lock.withLock { stored[account] = snapshot }
+    }
 }

@@ -13,10 +13,17 @@ module Hosting
     # Headers that are the router's and CloudFront's, never the app's.
     PRIVATE_HEADERS = %w[cookie x-leverage-origin x-leverage-host x-leverage-nonce].freeze
 
-    def initialize(deps, secret:)
+    # The secret is the key of the version the service stack pins; the
+    # previous secret, while a change of key is under way, is the key of
+    # the version before it, whose origin header CloudFront may still send
+    # (infra/hosted-apps/README.md, Changing the key). Gate cookies use the
+    # current key alone, so a router with no current key is never built,
+    # whatever the previous one.
+    def initialize(deps, secret:, previous_secret: nil)
+      raise ArgumentError, "the router has no current key" unless secret.is_a?(String) && !secret.strip.empty?
       @deps = deps
       @gate = Gate.new(Gate.derive(secret, "gate"))
-      @origin = Gate.derive(secret, "origin")
+      @origins = [secret, previous_secret].reject { |key| key.to_s.strip.empty? }.map { |key| Gate.derive(key, "origin") }
       @names = {}
       @salts = {}
     end
@@ -25,7 +32,17 @@ module Hosting
       return page(403, "Not available", "This address cannot be reached this way.") unless from_cloudfront?(request)
       host = request_host(request)
       entry = host && lookup(host)
-      edge_cache_control(answer_alone(request, host, entry) || serve(request, host, entry), entry)
+      response = begin
+        answer_alone(request, host, entry) || serve(request, host, entry)
+      rescue VersionNotFound
+        # The cached route names a version deleted since (a repair of a
+        # version that ran another image, Deployer#repair_wrong_image!):
+        # the route is read again, once.
+        @names.delete(name_of(host))
+        entry = lookup(host)
+        answer_alone(request, host, entry) || serve(request, host, entry)
+      end
+      edge_cache_control(response, entry)
     rescue StandardError => e
       @deps.log.call({ "event" => "router_error", "error" => e.class.name })
       page(502, "Something went wrong", "The app could not be reached. Try again in a moment.")
@@ -58,10 +75,11 @@ module Hosting
     end
 
     # CloudFront adds the secret header; a request without it did not come
-    # through the distribution (ADR 0030, Routing and the gate).
+    # through the distribution (ADR 0030, Routing and the gate). Every
+    # value is compared, so the time taken does not tell which one matched.
     def from_cloudfront?(request)
       given = request.header("x-leverage-origin").to_s
-      given.bytesize == @origin.bytesize && OpenSSL.fixed_length_secure_compare(given, @origin)
+      @origins.map { |origin| given.bytesize == origin.bytesize && OpenSSL.fixed_length_secure_compare(given, origin) }.any?
     end
 
     def request_host(request)

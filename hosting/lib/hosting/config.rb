@@ -4,9 +4,10 @@ module Hosting
   Config = Struct.new(
     :apps_domain, :abuse_address, :accounts_url, :deploy_function_name, :teardown_function_name, :unpack_function_name,
     :app_role_arn, :app_subnet_ids, :app_security_group_id, :cluster_endpoint,
-    :receipt_keys, :accounts_web_role_arn, :accounts_worker_role_arn, :hosting_token_keys,
+    :receipt_keys, :accounts_web_role_arn, :accounts_worker_role_arn, :hosting_token_keys, :web_app_places,
     keyword_init: true
   ) do
+
     def self.from_env(env = ENV)
       new(
         apps_domain: env["APPS_DOMAIN"],
@@ -25,8 +26,24 @@ module Hosting
         # The account service's hosting token public keys, at most two
         # (hosting-api.md, "Mac calls"). With none, every call that needs a
         # token answers 503 unavailable.
-        hosting_token_keys: env["HOSTING_TOKEN_KEYS"] ? JSON.parse(env["HOSTING_TOKEN_KEYS"]) : []
+        hosting_token_keys: env["HOSTING_TOKEN_KEYS"] ? JSON.parse(env["HOSTING_TOKEN_KEYS"]) : [],
+        web_app_places: web_app_places(env)
       )
+    end
+
+    # The web apps the account's Lambda quota has room for: what is left
+    # once Lambda's unreserved share and the router's and the control
+    # API's reservations are taken, in whole web apps of
+    # Deployer::RESERVED_CONCURRENCY each (infra/hosted-apps/README.md,
+    # Web app places). None when the quota is not set, so a service
+    # without it makes no web app rather than promising places Lambda may
+    # not have.
+    def self.web_app_places(env)
+      quota = env["LAMBDA_CONCURRENCY_QUOTA"]
+      return 0 if quota.nil? || quota.empty?
+      left = Integer(quota) - Deployer::LAMBDA_UNRESERVED - Integer(env.fetch("ROUTER_CONCURRENCY", "0")) -
+             Integer(env.fetch("CONTROL_CONCURRENCY", "0"))
+      [left / Deployer::RESERVED_CONCURRENCY, 0].max
     end
 
     def current_key

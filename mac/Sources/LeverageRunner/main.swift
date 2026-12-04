@@ -57,7 +57,7 @@ let loop = RunnerLoop(
     driver: driver, workRoot: configuration.workRoot, home: configuration.run.home,
     supportFolder: configuration.run.supportFolder,
     interruption: .runner(run: configuration.run, credentialID: configuration.credentialID, log: log),
-    continuing: configuration.continuing, log: log)
+    continuing: configuration.continuing, seatID: configuration.seatID, log: log)
 
 let stopSignals = loop.stopOnSignals([SIGTERM, SIGINT])
 let parentWatch = RunnerParent.watch { [loop] in

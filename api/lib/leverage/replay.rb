@@ -131,6 +131,40 @@ module Leverage
       projection
     end
 
+    # One task's holder as its log gives it by the holder rules above, from
+    # the task's events in seq order (events) up to a command that starts
+    # at at: what Eligibility reads as the holder when the owner cancelled
+    # (L207). Only the parts of apply that move the holder run: the task's
+    # columns (move), its claim checks (check), a hold that lapses a
+    # provisional claim, its actions (builder_part_done), and a settled
+    # claim with no task.claimed (lapse_unclaimed). deploys - the ids of
+    # the task's Deploy a live app actions.
+    def task_holder(events, at:, deploys:)
+      projection = { tasks: {}, actions: {}, rule_checks: {}, holds: {} }
+      settled = {}
+      task = nil
+      events.each do |event|
+        lapse_unclaimed(projection, settled, event.at)
+        project_actions(projection[:actions], event, task_actions(projection))
+        payload = event.payload || {}
+        case event.type
+        when "task.created"
+          task = projection[:tasks][event.task_id] = { "state" => StoredEvents.task_state(payload.fetch("state")),
+            "round" => 0, "holder_seat_id" => nil, "builder_seat_id" => nil }
+          next
+        when /\Acheck\./ then check(projection, event, payload, task)
+        when "hold.opened" then lapse(task)
+        end
+        next unless task
+
+        move(task, event, payload)
+        builder_part_done(projection, task, event, deploys)
+        settled[event.task_id] = true if task.key?("claim_settled_at")
+      end
+      lapse_unclaimed(projection, settled, at)
+      task&.fetch("holder_seat_id")
+    end
+
     # The provisional claims whose blocking checks all passed in a command
     # (at) that wrote no task.claimed: they lapsed, refused for the seat
     # (HD-4). Asked before each event of a later command, and at the end.

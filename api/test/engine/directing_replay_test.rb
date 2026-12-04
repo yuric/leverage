@@ -43,6 +43,20 @@ class DirectingReplayTest < ActiveSupport::TestCase
     assert_nil project.fetch(:access_responses).fetch(another).fetch("read_at")
   end
 
+  test "a failed attempt returns its mention to waiting with Ask again required" do
+    projection = Leverage::Replay.project(Workspace.create!.id)
+    mention = SecureRandom.uuid
+    attempt = SecureRandom.uuid
+    apply = ->(type, payload) {
+      Leverage::Replay.project_directing(projection, Event.new(type: type, subject_id: mention, payload: payload))
+    }
+    apply.call("mention.created", {})
+    apply.call("mention.started", { "attempt_id" => attempt, "credential_id" => nil })
+    apply.call("mention.attempt_ended", { "attempt_id" => attempt, "ending" => "failed" })
+    assert_equal({ "state" => "waiting", "rearm_required" => true }, projection.fetch(:mentions).fetch(mention))
+    assert_equal "failed", projection.fetch(:mention_attempts).fetch(attempt).fetch("ending")
+  end
+
   test "a withdrawal after an interrupted attempt clears the rearm requirement" do
     projection = Leverage::Replay.project(Workspace.create!.id)
     mention = SecureRandom.uuid

@@ -24,6 +24,31 @@ module Fakes
       nil
     end
 
+    # All or nothing, as the adapter's write_all: every condition is
+    # checked before anything is written. The fake answers at once, within
+    # any timeout.
+    def write_all(writes, timeout: nil)
+      raise ArgumentError, "timeout" if timeout && !timeout.positive?
+      failed = writes.each_index.reject do |i|
+        write = writes[i]
+        table = write[:put] || write[:update] || write[:check]
+        key = write[:key] || write[:item]
+        check!(@tables[table][key_of(table, key)], write[:condition])
+        true
+      rescue Hosting::ConditionFailed
+        false
+      end
+      raise Hosting::ConditionFailed.new(failed: failed) unless failed.empty?
+      writes.each do |write|
+        if write[:put]
+          @tables[write[:put]][key_of(write[:put], write[:item])] = Fakes.copy(write[:item])
+        elsif write[:update]
+          update(write[:update], write[:key], set: write.fetch(:set, {}), add: write.fetch(:add, {}), remove: write.fetch(:remove, []))
+        end
+      end
+      nil
+    end
+
     def update(table, key, set: {}, add: {}, remove: [], condition: nil, returning: :new)
       current = @tables[table][key_of(table, key)]
       check!(current, condition)
@@ -77,8 +102,12 @@ module Fakes
         case kind
         when :absent then item.nil?
         when :exists then !item.nil?
-        when :equals then arg.all? { |attr, value| (item || {})[attr] == value }
-        when :below then arg.all? { |attr, n| item.nil? || item[attr].nil? || item[attr] < n }
+        # As DynamoDB: nil asks for the attribute to be absent
+        # (attribute_not_exists), and an attribute written as null exists.
+        when :equals then arg.all? { |attr, value| value.nil? ? !(item || {}).key?(attr) : (item || {})[attr] == value }
+        # A null compares as nothing: only an absent attribute or a smaller
+        # number passes.
+        when :below then arg.all? { |attr, n| item.nil? || !item.key?(attr) || (!item[attr].nil? && item[attr] < n) }
         when :not_in then arg.all? { |attr, values| item.nil? || !values.include?(item[attr]) }
         else raise ArgumentError, kind.to_s
         end
@@ -174,8 +203,18 @@ module Fakes
     end
   end
 
+  # Lambda's app functions as the adapter sees them. A function's
+  # unpublished code and configuration ($LATEST, :config) carry a revision
+  # that every change moves on, and a version is a copy of $LATEST when it
+  # is published.
   class Functions
     attr_reader :functions, :async, :handlers
+    # during_publish: called once with the function's name, after a
+    # publication changed $LATEST and before its version is made, as
+    # another deploy's update landing in between (update_code).
+    # unbound: a publication copies whatever $LATEST is by then, as
+    # PublishVersion does when it is not bound to a revision.
+    attr_accessor :during_publish, :unbound
 
     def initialize(journal, clock)
       @journal = journal
@@ -185,20 +224,51 @@ module Fakes
       # name => callable(payload, qualifier, timeout) returning the payload
       # string, or raising Hosting::InvokeTimeout.
       @handlers = {}
+      @during_publish = nil
+      @unbound = false
     end
 
     def environment(name)
       @functions.dig(name, :config, :environment)
     end
 
+    # As the adapter: changes $LATEST to the configuration given, then
+    # publishes a version only while $LATEST is still that revision, and
+    # raises Hosting::PublishConflict, with no version made, when another
+    # change came in between.
     def publish(config)
       @journal << [:publish, config]
-      function = (@functions[config[:function_name]] ||= { versions: {}, next: 1 })
+      name = config[:function_name]
+      function = (@functions[name] ||= { versions: {}, next: 1, revision: 0 })
       function[:config] = Fakes.copy(config)
+      function[:revision] += 1
+      bound = function[:revision]
+      if (hook = during_publish)
+        self.during_publish = nil
+        hook.call(name)
+      end
+      raise Hosting::PublishConflict, "the function changed before its version was published" if !unbound && function[:revision] != bound
       version = function[:next].to_s
       function[:next] += 1
-      function[:versions][version] = Fakes.copy(config)
+      function[:versions][version] = Fakes.copy(function[:config])
       version
+    end
+
+    # Another deploy's code update of $LATEST.
+    def update_code(name, image_uri)
+      @journal << [:update_code, name, image_uri]
+      function = @functions.fetch(name)
+      function[:config] = Fakes.copy(function[:config]).merge(image_uri: image_uri)
+      function[:revision] += 1
+    end
+
+    # The image digest a published version runs, as Lambda resolved it.
+    # A function or version that is not there raises, as GetFunction's
+    # ResourceNotFoundException does through the adapter.
+    def image_digest(name, version)
+      config = @functions.dig(name, :versions, version)
+      raise Hosting::VersionNotFound, "#{name}:#{version}" unless config
+      config[:image_uri]&.split("@sha256:", 2)&.last
     end
 
     def reserve_concurrency(name, count)
@@ -206,8 +276,13 @@ module Fakes
       @functions.fetch(name)[:concurrency] = count
     end
 
+    # A version deleted from a function that is there raises, as Invoke's
+    # ResourceNotFoundException does through the adapter.
     def invoke(name, qualifier, payload, timeout:)
       @journal << [:invoke, name, qualifier, timeout]
+      if qualifier && @functions.key?(name) && !@functions[name][:versions].key?(qualifier)
+        raise Hosting::VersionNotFound, "#{name}:#{qualifier}"
+      end
       handler = @handlers.fetch(name) { method(:healthy_app) }
       { payload: handler.call(payload, qualifier, timeout), function_error: nil }
     rescue FunctionError => e
@@ -225,6 +300,10 @@ module Fakes
     def invoke_async(name, payload, qualifier: nil)
       @journal << [:invoke_async, name, qualifier]
       @async << [name, payload, qualifier]
+    end
+
+    def versions_described(name, description)
+      (@functions.dig(name, :versions) || {}).select { |_, config| config[:description] == description }.keys
     end
 
     def delete_version(name, version)
@@ -362,25 +441,67 @@ module Fakes
   # The CloudFront key value store the viewer function reads: name =>
   # the site's prefix, for a shared static app alone (lib/hosting/edge_sites.rb).
   class Edge
-    attr_reader :entries
-    attr_accessor :down
+    ATTEMPTS = 5
+
+    attr_reader :entries, :etag
+    # down: every call fails. before_write: called once, after a write
+    # read the store's ETag and passed its fence and before the write
+    # lands, as a write delayed in flight.
+    attr_accessor :down, :before_write
 
     def initialize(journal)
       @journal = journal
       @entries = {}
       @down = false
+      @etag = 0
+      @before_write = nil
     end
 
-    def put(name, prefix)
+    # As the adapter: each attempt reads the ETag, asks the fence, and
+    # writes only if the ETag has not changed since; a changed one is a
+    # conflict, tried again. :written, or :fenced when the fence refused.
+    def put(name, prefix, fence: nil)
       raise "made-up key value store failure" if down
+      ATTEMPTS.times do
+        seen = @etag
+        return :fenced if fence && !fence.call
+        if (delayed = before_write)
+          self.before_write = nil
+          delayed.call
+        end
+        next unless seen == @etag
+        @journal << [:edge_put, name, prefix]
+        @entries[name] = prefix
+        @etag += 1
+        return :written
+      end
+      raise "made-up key value store conflict"
+    end
+
+    # A write in flight that read the ETag `seen` and passed its fence
+    # lands now, as the store answers it: only while the ETag is unchanged.
+    # Returns whether it landed.
+    def land(name, prefix, seen)
+      return false unless seen == @etag
       @journal << [:edge_put, name, prefix]
       @entries[name] = prefix
+      @etag += 1
+      true
     end
 
+    # A name that is not there changes nothing, as the store answers.
     def delete(name)
       raise "made-up key value store failure" if down
       @journal << [:edge_delete, name]
+      @etag += 1 if @entries.key?(name)
       @entries.delete(name)
+    end
+
+    # A write that changes the ETag and no app's name.
+    def invalidate
+      raise "made-up key value store failure" if down
+      @journal << [:edge_invalidate]
+      @etag += 1
     end
 
     def list

@@ -45,6 +45,7 @@ module Leverage
         "start_mention" => "v1/agent/mentions#start",
         "reply_to_mention" => "v1/agent/mentions#reply",
         "report_mention_cost" => "v1/agent/mentions#cost",
+        "fail_mention" => "v1/agent/mentions#fail_attempt",
         "withdraw_mention" => "v1/owner/mentions#withdraw",
         "ask_mention_again" => "v1/owner/mentions#ask_again",
         "reply_to_agent_mention" => "v1/owner/mentions#reply",

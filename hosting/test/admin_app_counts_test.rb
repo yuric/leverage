@@ -58,8 +58,10 @@ class AdminAppCountsTest < Minitest::Test
   # kind: the account record as it was, and the app record as it was.
   def test_an_app_live_before_counting_existed_counts
     @w.store.mark_account(World::ACCOUNT, "active")
-    @w.store.create_app({ "app_id" => "k7q2m4x6a3bd", "account_id" => World::ACCOUNT, "workspace_id" => World::WORKSPACE,
-                          "task_id" => World::TASK, "name" => "pocket-to-do-7k2q", "state" => "live" })
+    @w.kv.put(:records, { "pk" => "APP#k7q2m4x6a3bd", "sk" => "APP", "gsi1pk" => "ACCOUNT##{World::ACCOUNT}",
+                          "gsi1sk" => "APP#k7q2m4x6a3bd", "app_id" => "k7q2m4x6a3bd", "account_id" => World::ACCOUNT,
+                          "workspace_id" => World::WORKSPACE, "task_id" => World::TASK, "name" => "pocket-to-do-7k2q",
+                          "state" => "live" })
     assert_equal({ "pk" => "ACCOUNT##{World::ACCOUNT}", "sk" => "ACCOUNT", "account_id" => World::ACCOUNT, "state" => "active" },
                  @w.kv.get(:records, { "pk" => "ACCOUNT##{World::ACCOUNT}", "sk" => "ACCOUNT" }))
     assert_equal 1, live_count

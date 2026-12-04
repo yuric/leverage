@@ -167,6 +167,15 @@ part, and a median with nothing to measure shows a dash.
 - **Arithmetic.**
   - For every golden trace, each figure equals the value written by hand
     for it in the test.
+    (Proven: `api/test/queries/analytics_trace_figures_test.rb`, for each
+    golden trace, "each figure equals the value written by hand": the
+    counts, tokens and spend, and time to Done, Time in Ideas, rounds and
+    Done at the first review, whose times are the spans between the
+    trace's own times. Not written by hand: each task's step time by kind
+    is held to its Timing section, each rule's times to `RuleTiming` and
+    recovery times to `RecoveryTimes` by `analytics_traces_test.rb`. The
+    Waiting section's times are compared on no trace; only its count of
+    questions asked is.)
   - For one task over All time, its step time by kind equals the steps of
     its task page's Timing section, the class totals add up to the total,
     the total equals its time to Done, and the part apart equals its Time
@@ -305,6 +314,10 @@ part, and a median with nothing to measure shows a dash.
   rendering the JSON. CI runs the test with that switch after the other
   API tests and fails at 2 s. Without the switch the test seeds 200
   tasks, makes the HTTP read and times nothing.
+  (Proven: `api/test/queries/analytics_speed_test.rb` "the owner's HTTP read
+  over All time meets the speed bar on the seed": 100 timed reads of the owner's
+  HTTP read on the 10,000-task seed, failing when p95 reaches 2 s, run in CI
+  with `LEVERAGE_ANALYTICS_SPEED=1`.)
 - **Where the time goes.** Measured on the same seed with statement
   timings and `EXPLAIN (ANALYZE, BUFFERS)`: a read runs 42 statements,
   none of them per task or per row, so there is no N+1. The read shares

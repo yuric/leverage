@@ -18,6 +18,7 @@ struct AddCredentialSheet: View {
             AddCredentialModel(
                 api: context.owner, onAdded: finish, helper: context.runtime.helper,
                 planCheck: { [subscription = context.subscription] in await subscription.entitlementsForCount() },
+                sessionIsCurrent: { [subscription = context.subscription] in subscription.isCurrent },
                 tokenAdds: context.tokenAdds)
         }
         AddCredentialForm(

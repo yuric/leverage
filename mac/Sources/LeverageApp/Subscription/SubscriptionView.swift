@@ -32,7 +32,7 @@ struct SubscriptionContent: View {
             .frame(maxWidth: 640, alignment: .leading)
             .padding(.vertical, 4)
         }
-        .sheet(isPresented: Binding(get: { model.sheet != nil }, set: { if !$0 { model.dismiss() } })) {
+        .spotlightSheet(isPresented: Binding(get: { model.sheet != nil }, set: { if !$0 { model.dismiss() } })) {
             SubscriptionSheet(model: model, email: email)
         }
         .task { await model.loadOnOpen() }
@@ -75,6 +75,17 @@ private struct SubscriptionPlansSection: View {
     let model: SubscriptionPageModel
 
     var body: some View {
+        if model.hasNoService {
+            Text(SubscriptionCopy.noSubscriptionService.text)
+                .font(.system(size: Tokens.FontSize.body))
+                .foregroundStyle(Tokens.Palette.text2)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            plans
+        }
+    }
+
+    private var plans: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(SubscriptionCopy.choosePlanHeading.text)
@@ -580,6 +591,10 @@ struct SubscriptionSheet: View {
                 .buttonStyle(PrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.isWorking)
+            case .waiting where model.checkoutPaid:
+                Button(SubscriptionCopy.done.text) { model.dismiss() }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
             case .waiting:
                 Button(SubscriptionCopy.cancel.text) { Task { await model.cancelCheckout() } }
                     .keyboardShortcut(.cancelAction)

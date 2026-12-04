@@ -85,21 +85,31 @@ struct SubscriptionTests {
         #expect(try await service.plans() == .empty)
         #expect(!service.isAvailable)
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.openCheckout(for: .plus) }
-        await #expect(throws: SubscriptionServiceError.notSetUp) { try await service.cancelCheckout() }
+        await #expect(throws: SubscriptionServiceError.notSetUp) {
+            _ = try await service.cancelCheckout(SubscriptionCheckout(
+                url: URL(string: "https://checkout.stripe.com/c/pay/cs_test_plus")!, plan: .plus, attempt: "41"))
+        }
+        await #expect(throws: SubscriptionServiceError.notSetUp) {
+            _ = try await service.checkoutStatus(of: SubscriptionCheckout(
+                url: URL(string: "https://checkout.stripe.com/c/pay/cs_test_plus")!, plan: .plus, expiresAt: .now))
+        }
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.openPortal(nil) }
         #expect(try await service.receipts().isEmpty)
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.changePlan(to: .pro) }
         await #expect(throws: SubscriptionServiceError.notSetUp) { _ = try await service.cancelSubscription() }
     }
 
-    @Test("a store kept in memory starts with no subscription and keeps what it is given")
+    @Test("a store kept in memory starts with no subscription and keeps what it is given for its account alone")
     func inMemory() throws {
         let store = InMemorySubscriptionStore()
-        #expect(store.load() == .none)
+        let owner = UUID()
+        let other = UUID()
+        #expect(store.load(account: owner) == .none)
         let snapshot = SubscriptionSnapshot(
             .active(plan: .plus, renewsOn: Date(timeIntervalSince1970: 0)), paymentMethod: .init(kind: .link))
-        try store.save(snapshot)
-        #expect(store.load() == snapshot)
+        try store.save(snapshot, account: owner)
+        #expect(store.load(account: owner) == snapshot)
+        #expect(store.load(account: other) == .none)
     }
 
     // MARK: the snapshot and its payment method (FR-016, FR-023)

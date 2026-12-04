@@ -7854,7 +7854,7 @@
       "post": {
         "operationId": "report_request_progress",
         "summary": "Reports one check's state while a request runs.",
-        "description": "One check of a run_add_checks, verify or open_sign_in request, by the check names of HelperCheckResult, while the request runs (milestone 2 plan IN-23), or the step of a snapshot_work, build_image or deploy_app request, sent at least every 30 seconds while the helper works on it, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180). It writes no event; report_request_result reports the outcome of the others, and the hosted calls of these three.",
+        "description": "One check of a run_add_checks, verify or open_sign_in request, by the check names of HelperCheckResult, while the request runs (milestone 2 plan IN-23), or the step of a snapshot_work, build_image, deploy_app, set_share or remove_app request, sent at least every 30 seconds while the helper works on it, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180, FR-187). It writes no event; report_request_result reports the outcome of the others, set_share and remove_app among them, and the hosted calls of the first three.",
         "tags": [
           "helper"
         ],
@@ -8857,6 +8857,51 @@
           "required": true,
           "content": {
             "application/json": {"schema": {"$ref": "#/components/schemas/MentionCostRequest"}}
+          }
+        },
+        "security": [{"seatBearer": []}],
+        "responses": {
+          "423": {"$ref": "#/components/responses/WorkspaceLocked"},
+          "200": {
+            "description": "The command completed.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CompletedOutcome"}}
+            }
+          },
+          "202": {
+            "description": "The command met a model-checked gate and waits.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/PendingOutcome"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The command was refused; the body names the cause.",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RefusedOutcome"}}
+            }
+          },
+          "422": {"$ref": "#/components/responses/Unprocessable"}
+        }
+      }
+    },
+    "/v1/mentions/{id}/fail": {
+      "post": {
+        "operationId": "fail_mention",
+        "summary": "End this seat's open attempt at once because its run failed or returned nothing it can post.",
+        "tags": ["agent"],
+        "x-leverage-caller": "any",
+        "x-leverage-command": ["fail_mention"],
+        "parameters": [
+          {"$ref": "#/components/parameters/PathId"},
+          {"$ref": "#/components/parameters/IdempotencyKey"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/MentionFailRequest"}}
           }
         },
         "security": [{"seatBearer": []}],
@@ -11924,6 +11969,16 @@
         ],
         "x-leverage-runner-output": {"$ref": "#/components/schemas/MentionRunOutput"}
       },
+      "MentionFailRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The open attempt whose run failed or returned nothing the seat can post. It ends failed at once, and the mention waits for Ask again. Report the attempt's cost separately.",
+        "properties": {
+          "attempt_id": {"type": "string", "format": "uuid"}
+        },
+        "required": ["attempt_id"],
+        "examples": [{"attempt_id": "00000000-0000-4000-8000-000000000001"}]
+      },
       "MentionCostRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -13027,7 +13082,7 @@
           "closed_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
           "ending": {
             "anyOf": [
-              {"type": "string", "enum": ["replied", "timed_out", "interrupted"]},
+              {"type": "string", "enum": ["replied", "timed_out", "interrupted", "failed"]},
               {"type": "null"}
             ]
           },
@@ -13069,7 +13124,7 @@
         ],
         "oneOf": [
           {"properties": {"can_ask_again": {"const": false}}},
-          {"properties": {"can_ask_again": {"const": true}, "state": {"const": "waiting"}, "ending": {"enum": ["interrupted", "timed_out"]}}}
+          {"properties": {"can_ask_again": {"const": true}, "state": {"const": "waiting"}, "ending": {"enum": ["interrupted", "timed_out", "failed"]}}}
         ],
         "examples": [
           {
@@ -13908,6 +13963,7 @@
           "start_mention",
           "reply_to_mention",
           "report_mention_cost",
+          "fail_mention",
           "resolve_tag",
           "downgrade_tag",
           "post_chat_message",
@@ -26096,6 +26152,11 @@
             "maxLength": 2000
           },
           "mention_id": {"type": "string", "format": "uuid"},
+          "attempt_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The mention attempt whose proposal this is (FR-128), sent only with `mention_id`; alone it is refused 422 `invalid`. The request is refused `invalid_state` unless that attempt is the mention's open one, so a proposal of an attempt that has ended never uses the owner's request for a later attempt. Omitted, the request is checked against whichever attempt is open."
+          },
           "tags": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/TagInput"},
@@ -30360,7 +30421,7 @@
       "HostedRequestProgress": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The helper's heartbeat on a snapshot_work, build_image or deploy_app request: the step it is on, sent at least every 30 seconds while it works, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180). The step belongs to the request's kind: snapshot for snapshot_work; build for build_image; upload, start_database and health_check for deploy_app.",
+        "description": "The helper's heartbeat on a snapshot_work, build_image, deploy_app, set_share or remove_app request: the step it is on, sent at least every 30 seconds while it works, which resets the 120 seconds of hosted_request_timeout (FR-173, FR-175, FR-180, FR-187). The step belongs to the request's kind: snapshot for snapshot_work; build for build_image; upload, start_database and health_check for deploy_app; share for set_share; remove for remove_app.",
         "properties": {
           "step": {
             "type": "string",
@@ -30369,7 +30430,9 @@
               "build",
               "upload",
               "start_database",
-              "health_check"
+              "health_check",
+              "share",
+              "remove"
             ]
           }
         },

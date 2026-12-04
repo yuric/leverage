@@ -91,7 +91,7 @@ enum ContractDocument {
         "declare_capabilities", "add_inbox_note", "get_inbox_navigation",
         "add_tag", "change_tag", "remove_tag", "resolve_task_tag", "resolve_tag", "downgrade_tag", "offer_blocked_task_again",
         "get_chat", "get_owner_chat", "post_chat_message", "delete_chat_message",
-        "start_mention", "get_mention", "reply_to_mention", "report_mention_cost", "withdraw_mention",
+        "start_mention", "get_mention", "reply_to_mention", "report_mention_cost", "fail_mention", "withdraw_mention",
         "ask_mention_again", "reply_to_agent_mention", "dismiss_agent_mention", "set_delegate", "clear_delegate",
         "list_labels", "create_label", "change_label", "remove_label", "set_task_labels",
         "list_views", "get_view_tasks", "save_view", "remove_view",
@@ -251,7 +251,7 @@ struct ContractExamplesTests {
 
     @Test("every served operation is in the registry and the interface schema")
     func servedOperationsExist() {
-        #expect(ContractDocument.served.count == 169)
+        #expect(ContractDocument.served.count == 170)
         #expect(ContractDocument.handoff.first == "report_limit")
         #expect(ContractDocument.handoff.last == "change_seat")
         #expect(ContractDocument.ruleChecks.first == "claim_next_job")
@@ -295,7 +295,7 @@ struct ContractExamplesTests {
                 }
             }
         }
-        #expect(decoded == 1198)
+        #expect(decoded == 1206)
     }
 
     @Test("every reader's contract example decodes and keeps its required fields")

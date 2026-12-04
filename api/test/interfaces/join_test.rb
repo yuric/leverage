@@ -124,13 +124,16 @@ class JoinTest < ActionDispatch::IntegrationTest
       assert_includes text, "If the attempt supplies `requested_task_id`, include it as `new_task_id` in the reply. Its contract may be pending."
       assert_includes text, "never a typed @name"
       refute_includes text, "`mention_id`"
-      assert_empty %w[get_chat start_mention get_mention reply_to_mention report_mention_cost] -
+      assert_includes text, "the attempt ends at once, and the owner can ask again"
+      assert_empty %w[get_chat start_mention get_mention reply_to_mention report_mention_cost fail_mention] -
         listed_operations(text, connection)
 
       seat.update!(may_create: true)
       join(seat, connection: connection)
       text = response.parsed_body.fetch("text")
       assert_includes text, "`mention_id`"
+      assert_includes text, "with its `mention_id` and the attempt's `attempt_id`"
+      assert_includes text, "If `create_task` is refused, still reply with your text and no `new_task_id`"
       assert_includes text, "the project the owner selected"
       assert_includes text, "a separate idempotency key"
     end

@@ -288,7 +288,8 @@ struct NumberedSolutionTests {
         let service = FakeSubscriptionService()
         let due = SubscriptionModelTests.declined
         let store = FakeSubscriptionStore(stored: SubscriptionState.paymentDue(due))
-        let subscription = SubscriptionModel(store: store, service: service, notifier: FakeNotifier())
+        let subscription = SubscriptionModel(
+            store: store, service: service, notifier: FakeNotifier(), account: FakeSubscriptionStore.account)
         let owner = FakeOwnerAPI()
         let model = NeedsYouModel(api: owner, noteRead: { _ in }, openTask: { _, _ in },
                                   localRows: { subscription.needsYouRows },
@@ -298,9 +299,11 @@ struct NumberedSolutionTests {
         await model.pick(number: 3, on: row)
         model.typeOther("Check the company card.", on: row)
         await model.submitOther(on: row.id)
-        let serial = try JSONEncoder.subscription.encode(store.load())
+        let serial = try JSONEncoder.subscription.encode(store.load(account: FakeSubscriptionStore.account))
         let disk = try JSONDecoder.subscription.decode(SubscriptionSnapshot.self, from: serial)
-        let reopened = SubscriptionModel(store: FakeSubscriptionStore(stored: disk), service: service, notifier: FakeNotifier())
+        let reopened = SubscriptionModel(
+            store: FakeSubscriptionStore(stored: disk), service: service, notifier: FakeNotifier(),
+            account: FakeSubscriptionStore.account)
         let note = try #require(reopened.needsYouRow?.localNotes.first)
         #expect(note.text == "Check the company card.")
         #expect(note.inboxItemID == row.id)
@@ -309,7 +312,7 @@ struct NumberedSolutionTests {
         await subscription.adopt(SubscriptionSnapshot(.paymentDue(due)))
         #expect(subscription.needsYouRow?.localNotes.count == 1)
         await subscription.adopt(.none)
-        #expect(store.load().localNotes.isEmpty)
+        #expect(store.load(account: FakeSubscriptionStore.account).localNotes.isEmpty)
     }
 }
 

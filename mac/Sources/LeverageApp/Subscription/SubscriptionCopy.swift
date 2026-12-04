@@ -14,7 +14,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
     case updatePaymentMethod, openSubscription
     // The plans (FR-007)
     case choosePlanHeading, choosePlanNote, aMonth, support, payWith
-    case plansUnreadable
+    case plansUnreadable, noSubscriptionService
     // Subscribe (FR-008)
     case youCanPayWith, applePay, applePayDetail, link, linkDetail, card, cardDetail, checkoutNote
     case cancel, continueToCheckout
@@ -50,6 +50,7 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .support: "Support"
         case .payWith: "Pay with Apple Pay, Link or a card, through Stripe."
         case .plansUnreadable: "The plans could not be read. Check your connection and try again."
+        case .noSubscriptionService: "This build of Leverage has no subscriptions."
         case .youCanPayWith: "You can pay with"
         case .applePay: "Apple Pay"
         case .applePayDetail: "In Safari, with Touch ID or your iPhone"
@@ -395,7 +396,9 @@ enum SubscriptionCopy: OwnerFacingCopy {
         case .alreadySubscribed: .alreadySubscribed
         case .nothingToManage: .nothingToManage
         case .unreachable: .unreachable
-        case .invalidResponse: .invalidResponse
+        // A Keychain that cannot be read is no sign-out: it reads as an
+        // answer not understood, and can be tried again.
+        case .invalidResponse, .sessionUnreadable: .invalidResponse
         }
     }
 

@@ -682,6 +682,21 @@ class FailureAlarmsTest(unittest.TestCase):
         # A deploy that does not match its grant fails as internal without
         # a deploy_error line (deployer.rb, bound!).
         "deploy_binding_mismatch": "/aws/lambda/leverage-hosting-deploy",
+        # A static deploy failed as function_failed because the site
+        # unpacker was throttled or never answered (deployer.rb,
+        # unpack_failed); neither shows in the unpacker's own Errors.
+        "site_unpack_failed": "/aws/lambda/leverage-hosting-deploy",
+        # A new web app refused because every web app place is promised
+        # (control_api.rb, refuse_web_app!): admission is full before any
+        # Lambda reservation shows it.
+        "web_app_places_full": "/aws/lambda/leverage-hosting-control",
+        # A failed hourly mend of the web app places' count (jobs.rb,
+        # reconcile_web_places).
+        "web_places_reconcile_failed": "/aws/lambda/leverage-hosting-figures",
+        # A deploy found after its switch to serve a version that runs
+        # another image: the earlier version is put back or the route
+        # withdrawn (deployer.rb, stop_serving_wrong_image!).
+        "deploy_wrong_image": "/aws/lambda/leverage-hosting-deploy",
     }
 
     # Every other event the hosting service logs, and why no alarm counts
@@ -691,10 +706,34 @@ class FailureAlarmsTest(unittest.TestCase):
         "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
+        "web_places_reconciled": "not a failure: the hourly mend's changes to the web app places' count",
         "edge_publish_failed": "the hourly reconcile, whose failure is alarmed, publishes the entry's target; until "
                                "then a new site is served through the router, and a redeployed one may still be "
                                "served from the previous version's prefix (README, Alarms)",
         "edge_publish_unsettled": "as edge_publish_failed: the hourly reconcile settles it",
+        "deploy_cleanup_failed": "logged only: the deploy is live and signed and stays succeeded (HA-11), so a failure "
+                                 "deleting what the switch replaced is not the deploy's failure; the hourly sweep "
+                                 "hands the cleanup to a teardown worker again (jobs.rb, sweep)",
+        "deploy_cleanup_pending": "not a failure: a shared site's previous files are kept while the edge may name them, "
+                                  "and the hourly sweep finishes the cleanup after the hourly mend",
+        "deploy_duplicate_worker": "not a failure: a second delivery of the deploy worker met the first one's "
+                                   "publication and stopped; the first goes on with the deploy "
+                                   "(deployer.rb, record_version)",
+        "deploy_switch_found": "not a failure: a switch whose answer was lost had committed after its read back, "
+                               "and the deploy goes on to its receipt (deployer.rb, settle_failure); a switch that "
+                               "raised has logged deploy_error first, which is counted",
+        "deploy_restored": "not a failure: a Waive put back the version that was live before a failed update (HA-11)",
+        "removal_restarted": "not a failure: the next Remove app, Waive or Take down, or the hourly sweep, starts a "
+                             "removal whose worker failed every attempt again",
+        "deploy_stale": "the deploy is failed 16 minutes after its step began, on its owner's read or by the hourly "
+                        "sweep (Store::DEPLOY_STALE_SECONDS); its worker had stopped, and the owner sees the "
+                        "deploy fail",
+        "edge_list_failed": "a look at the edge key value store before deleting a site's previous files; a failed "
+                            "look keeps them, and the hourly sweep tries the cleanup again",
+        "deploy_restore_unknown": "not a failure: a Waive of a live deploy whose earlier version cannot be put back "
+                                  "keeps it live and deletes nothing (hosting-api.md, Remove a task's app)",
+        "sweep_failed": "re-raised at the end of the hourly sweep (jobs.rb, sweep), so the figures function's Errors "
+                        "alarm counts it",
         "database_close_step_failed": "the best-effort steps of closing a full database, not counted on (HA-12); "
                                       "the required steps raise into database_close_failed",
         "deploy_removal_unfinished": "re-raised out of the deploy worker (deployer.rb, finish_removal!), so the "
@@ -702,6 +741,14 @@ class FailureAlarmsTest(unittest.TestCase):
         "live_count_failed": "rescued in the admin API (admin_api.rb, count_one): only the admin users list's Live "
                              "apps count degrades, shown as a dash; no deploy, visitor or owner path depends on it",
         "live_count_late": "as live_count_failed: a count not read in time shows as a dash on the admin users list",
+        "deploy_repair_failed": "the repair of a route to a version that runs another image stays pending; every "
+                                "try that leaves it pending logs deploy_wrong_image again, which is alarmed "
+                                "(deployer.rb, guard_live_image!)",
+        "deploy_image_check_failed": "the check is made again by the receipt step, by every later delivery and, "
+                                     "while the version was never read, by the hourly sweep; a version found "
+                                     "running another image logs deploy_wrong_image, which is alarmed",
+        "deploy_route_withdrawn": "not a failure: a Waive withdrew the route of a deploy with no earlier version it "
+                                  "may put back (HA-11, remover.rb, restore_previous!)",
     }
 
     def setUp(self):
@@ -729,9 +776,10 @@ class FailureAlarmsTest(unittest.TestCase):
     def test_every_logged_event_is_counted_or_excused(self):
         self.assertEqual(logged_events(), set(self.RESCUED) | set(self.NOT_ALARMED))
 
-    # A throttled invoke of the site unpacker becomes InvokeTimeout and then
-    # function_failed (aws/functions.rb, deployer.rb unpack_site) with no
-    # log line, and the unpacker never runs, so its Errors stays quiet.
+    # A throttled invoke of the site unpacker becomes InvokeThrottled and
+    # then function_failed (aws/functions.rb, deployer.rb unpack_site), and
+    # the unpacker never runs, so its Errors stays quiet: Lambda's own
+    # Throttles count it, beside the deploy worker's site_unpack_failed.
     def test_a_throttled_site_unpacker_alarms(self):
         self.assertTrue(any("MetricName: Throttles" in a and "Value: leverage-hosting-site-unpack}" in a
                             for a in self.alarm_blocks))
@@ -743,6 +791,16 @@ class FailureAlarmsTest(unittest.TestCase):
         self.assertEqual(1, len(metrics))
         [metric] = metrics
         self.assertTrue(any(f"MetricName: {metric}" in a for a in self.alarm_blocks))
+
+    # A pending repair is tried again by a teardown worker the hourly sweep
+    # starts (jobs.rb, image_check_due?), which logs deploy_wrong_image
+    # there; both log groups count into one alarm.
+    def test_a_wrong_image_is_counted_from_the_deploy_and_teardown_workers(self):
+        metrics = {self.metric_of("deploy_wrong_image", f"/aws/lambda/leverage-hosting-{name}")
+                   for name in ("deploy", "teardown")}
+        self.assertEqual(1, len(metrics))
+        [metric] = metrics
+        self.assertEqual(1, len([a for a in self.alarm_blocks if f"MetricName: {metric}" in a]))
 
     def test_every_hosting_function_has_an_errors_alarm(self):
         functions = set(re.findall(r"FunctionName: (leverage-hosting-[a-z-]+)", self.service))
@@ -862,42 +920,50 @@ class DatabaseConnectionsTest(unittest.TestCase):
 
 
 class RouterKeyTest(unittest.TestCase):
-    # The router reads its key once per execution environment. A change of
-    # key writes the new key to the slot not in use and switches the slot
-    # and CloudFront's header in one service stack update, so a failed
-    # update rolls both back to a pair that still matches, and the new
-    # secret ARN starts every router environment afresh (README, Changing
-    # the key).
+    # The router reads its secret at the version the service stack pins,
+    # never at whatever version is current, so a key written to the secret
+    # changes nothing until a stack update names its version. While a
+    # change is under way it also accepts the origin header of the
+    # previous version, so CloudFront's edge locations can move to the new
+    # header without a 403 (README, Changing the key).
     def setUp(self):
         self.service = (HERE / "service.yaml").read_text()
         self.data = (HERE / "data.yaml").read_text()
         self.roles = (HERE / "roles.yaml").read_text()
 
-    def test_the_data_stack_holds_two_key_slots(self):
-        names = re.findall(r"Name: (leverage-hosting/router\S*)", self.data)
-        self.assertEqual(["leverage-hosting/router", "leverage-hosting/router-b"], names)
-        self.assertIn("Export: {Name: LeverageHostingRouterSecret}", self.data)
-        self.assertIn("Export: {Name: LeverageHostingRouterSecretB}", self.data)
-
-    def test_the_service_stack_chooses_the_slot_with_the_header(self):
-        self.assertNotIn("RouterKeyVersion", self.service)
-        block = parameter_block(self.service, "RouterKeySlot")
-        self.assertIn("AllowedValues: [a, b]", block)
-        self.assertIn("Default: a", block)
+    def router(self):
         [router] = [b for b in block_text(self.service, "AWS::Lambda::Function")
                     if "FunctionName: leverage-hosting-router\n" in b]
-        self.assertIn("ROUTER_SECRET_ARN: !If [RouterKeyInB, !ImportValue LeverageHostingRouterSecretB, "
-                      "!ImportValue LeverageHostingRouterSecret]", router)
-        self.assertIn("RouterKeyInB: !Equals [!Ref RouterKeySlot, b]", self.service)
+        return router
 
-    def test_the_router_may_read_both_slots_and_no_other_secret(self):
+    def test_the_data_stack_holds_one_router_secret(self):
+        names = re.findall(r"Name: (leverage-hosting/router\S*)", self.data)
+        self.assertEqual(["leverage-hosting/router"], names)
+        self.assertIn("Export: {Name: LeverageHostingRouterSecret}", self.data)
+        self.assertNotIn("LeverageHostingRouterSecretB", self.data + self.service)
+
+    def test_the_service_stack_pins_the_version_and_the_previous_one(self):
+        self.assertNotIn("RouterKeySlot", self.service)
+        current = parameter_block(self.service, "RouterKeyVersion")
+        self.assertNotIn("Default:", current, "a version must be named: no default reads the current one")
+        self.assertIn("AllowedPattern: '[0-9A-Za-z-]{32,64}'", current)
+        previous = parameter_block(self.service, "PreviousRouterKeyVersion")
+        self.assertIn("Default: ''", previous)
+        self.assertIn("AllowedPattern: '([0-9A-Za-z-]{32,64})?'", previous)
+        router = self.router()
+        self.assertIn("ROUTER_SECRET_ARN: !ImportValue LeverageHostingRouterSecret\n", router)
+        self.assertIn("ROUTER_KEY_VERSION: !Ref RouterKeyVersion\n", router)
+        self.assertIn("ROUTER_PREVIOUS_KEY_VERSION: !Ref PreviousRouterKeyVersion\n", router)
+
+    def test_the_router_may_read_its_secret_and_no_other(self):
         [router] = [b for b in block_text(self.roles, "AWS::IAM::Role")
                     if "RoleName: leverage-hosting-router\n" in b]
         secrets = re.findall(r"secret:(leverage-hosting/[^']*)'", router)
-        self.assertEqual(["leverage-hosting/router-??????", "leverage-hosting/router-b-??????"], secrets)
+        self.assertEqual(["leverage-hosting/router-??????"], secrets)
 
     # The other half of the pair: CloudFront's header is the parameter
-    # changed with the slot, never a value of its own.
+    # changed with the version, never a value of its own and never the
+    # previous version's.
     def test_cloudfront_sends_the_origin_secret_parameter(self):
         self.assertEqual("!Ref OriginSecret", router_origin_header(self.service))
 
@@ -906,6 +972,524 @@ class RouterKeyTest(unittest.TestCase):
                                         "HeaderName: X-Leverage-Origin, HeaderValue: " + "0" * 64, 1)
         self.assertNotEqual(constant, self.service)
         self.assertNotEqual("!Ref OriginSecret", router_origin_header(constant))
+
+    # The router is updated before CloudFront in one stack update only if
+    # the distribution depends on it: through the router's function URL.
+    def test_cloudfront_depends_on_the_router(self):
+        [distribution] = block_text(self.service, "AWS::CloudFront::Distribution")
+        self.assertIn("DomainName: !Select [2, !Split ['/', !GetAtt RouterUrl.FunctionUrl]]", distribution)
+        [url] = [b for b in block_text(self.service, "AWS::Lambda::Url") if "TargetFunctionArn: !GetAtt Router.Arn" in b]
+        self.assertTrue(url)
+
+
+# A stand-in `aws` for change-router-key.sh: the service stack, the
+# router's secrets and the distribution, kept in the JSON file
+# STAND_IN_AWS_STATE names, with every call recorded. A change set records
+# the stack's update count when it is made, and executing it fails once
+# another update has come in between, as CloudFormation's does
+# (ExecutionStatus OBSOLETE). With "race" set, another operator's whole
+# change of key, to version RACE_VERSION, lands just after the next change
+# set is made. "fail" maps a command to how many of its calls fail (-1:
+# all); a failed wait for an update rolls the stack back. Secrets keep
+# their versions' staging labels as Secrets Manager does. The stand-in
+# records any version the stack names without its own retention label,
+# after each update and whenever a label is removed.
+KEY_STAND_IN = r'''#!/usr/bin/env python3
+import json, os, sys
+args, named, words = sys.argv[1:], {}, []
+i = 0
+while i < len(args):
+    if args[i].startswith("--"):
+        # Only --version-stages takes a list; every other option one value
+        # or none.
+        values = []
+        j = i + 1
+        while j < len(args) and not args[j].startswith("--") and (not values or args[i] == "--version-stages"):
+            values.append(args[j])
+            j += 1
+        named[args[i]] = values[0] if len(values) == 1 else values if values else ""
+        i = j
+    else:
+        words.append(args[i])
+        i += 1
+path = os.environ["STAND_IN_AWS_STATE"]
+state = json.load(open(path))
+call = " ".join(words)
+state["calls"].append(sys.argv[1:])
+state["commands"].append(call)
+ROUTER = "leverage-hosting/router"
+
+def done(text=None, status=0):
+    json.dump(state, open(path, "w"))
+    if text is not None:
+        (sys.stdout if status == 0 else sys.stderr).write(text + "\n")
+    sys.exit(status)
+
+def read_file(value):
+    assert value.startswith("file://"), value
+    return open(value[len("file://"):]).read()
+
+def stages(secret):
+    return state["secrets"][secret]["stages"]
+
+def holder(secret, label):
+    held = [v for v, labels in stages(secret).items() if label in labels]
+    return held[0] if held else None
+
+def check_kept(when):
+    for key in ("RouterKeyVersion", "PreviousRouterKeyVersion"):
+        version = state["parameters"].get(key)
+        if version and "leverage-router-keep-" + version[:12] not in stages(ROUTER).get(version, []):
+            state["unprotected"].append([when, key, version])
+
+if named.get("--profile") != "apps" or named.get("--region") != "us-east-1":
+    done("stand-in aws: unexpected profile or region", 252)
+left = state["fail"].get(call, 0)
+if left:
+    state["fail"][call] = left - 1 if left > 0 else -1
+    if call == "cloudformation wait stack-update-complete":
+        state["parameters"] = state.pop("before_update")
+        state["status"] = "UPDATE_ROLLBACK_COMPLETE"
+    done("stand-in aws: " + call + " failed", 255)
+
+if call.startswith("secretsmanager "):
+    secret = named.get("--secret-id")
+    if secret not in state["secrets"]:
+        done("stand-in aws: no such secret", 254)
+if call == "secretsmanager put-secret-value":
+    versions = state["secrets"][secret]["versions"]
+    version = named.get("--client-request-token") or "%08d-0000-4000-8000-%012d" % (len(state["writes"]) + 1, 0)
+    versions[version] = json.loads(read_file(named["--secret-string"]))["key"]
+    state["writes"].append(version)
+    given = named.get("--version-stages") or ["AWSCURRENT"]
+    given = [given] if isinstance(given, str) else given
+    for label in given:
+        old = holder(secret, label)
+        if old:
+            stages(secret)[old].remove(label)
+    stages(secret)[version] = list(given)
+    done(version)
+if call == "secretsmanager describe-secret":
+    done(json.dumps({"VersionIdsToStages": {v: l for v, l in stages(secret).items() if l}}))
+if call == "secretsmanager get-secret-value":
+    version = named.get("--version-id") or holder(secret, "AWSCURRENT")
+    if version not in state["secrets"][secret]["versions"]:
+        done("stand-in aws: ResourceNotFoundException", 254)
+    done(json.dumps({"VersionId": version, "SecretString": json.dumps({"key": state["secrets"][secret]["versions"][version]})}))
+if call == "secretsmanager update-secret-version-stage":
+    label, to, frm = named["--version-stage"], named.get("--move-to-version-id"), named.get("--remove-from-version-id")
+    held = holder(secret, label)
+    if held and held != to and held != frm:
+        done("stand-in aws: the label is attached to another version; name it to remove", 254)
+    if frm and frm != held:
+        done("stand-in aws: the label is not on that version", 254)
+    if frm:
+        stages(secret)[frm].remove(label)
+    if to and label not in stages(secret).setdefault(to, []):
+        stages(secret)[to].append(label)
+    check_kept("label " + label)
+    done()
+if call == "cloudfront wait distribution-deployed":
+    state["distribution_waits"].append(named.get("--id"))
+    state["stages_at_wait"] = json.loads(json.dumps(stages(ROUTER)))
+    state["parameters_at_wait"] = dict(state["parameters"])
+    done()
+if named.get("--stack-name") != "leverage-hosting-service":
+    done("stand-in aws: no such stack", 254)
+if call == "cloudformation describe-stacks":
+    if named.get("--output") != "json":
+        done("stand-in aws: unexpected output", 252)
+    done(json.dumps({"Stacks": [{
+        "StackStatus": state["status"],
+        "Parameters": [{"ParameterKey": k, "ParameterValue": "****" if k == "OriginSecret" else v}
+                       for k, v in state["parameters"].items()],
+        "Outputs": [{"OutputKey": k, "OutputValue": v} for k, v in state["outputs"].items()]}]}))
+if call == "cloudformation create-change-set":
+    given = {p["ParameterKey"]: p for p in json.loads(read_file(named["--parameters"]))}
+    body = named.get("--template-body")
+    if ("--use-previous-template" in named) == bool(body):
+        done("stand-in aws: the previous template or a template body, one of them", 252)
+    if body:
+        import re
+        text = read_file(body)
+        state["templates"].append(body)
+        if "RouterKeySlot" in given:
+            done("stand-in aws: Parameters: [RouterKeySlot] do not exist in the template", 254)
+        # A parameter of the new template with no default needs a value:
+        # one given, or the stack's own when it had it.
+        section = re.search(r"^Parameters:\n(.*?)^(?=\S)", text, re.S | re.M).group(1)
+        required = []
+        for block in re.split(r"^(?=  \w+:\n)", section, flags=re.M):
+            name = re.match(r"  (\w+):\n", block)
+            if name and not re.search(r"^    Default: ", block, re.M):
+                required.append(name.group(1))
+        missing = [k for k in required if k not in given]
+        if missing:
+            done("stand-in aws: Parameters: " + str(missing) + " must have values", 254)
+    elif set(given) != set(state["parameters"]):
+        done("stand-in aws: Parameters must name every parameter of the stack", 254)
+    if any(p.get("UsePreviousValue") and k not in state["parameters"] for k, p in given.items()):
+        done("stand-in aws: no previous value", 254)
+    values = {k: (state["parameters"][k] if p.get("UsePreviousValue") else p["ParameterValue"]) for k, p in given.items()}
+    state["change_sets"][named["--change-set-name"]] = {"values": values, "made_at": state["updates_count"]}
+    if state.get("race"):
+        # Another operator's whole change of key: its new version, labelled,
+        # pinned, and the version before it released.
+        state["race"] = False
+        race = state["race_version"]
+        before = state["parameters"]["RouterKeyVersion"]
+        state["secrets"][ROUTER]["versions"][race] = "0f" * 32
+        stages(ROUTER)[race] = ["leverage-router-keep-" + race[:12]]
+        state["parameters"]["RouterKeyVersion"] = race
+        state["parameters"]["OriginSecret"] = "made-up-header-of-the-race"
+        stages(ROUTER)[before] = [l for l in stages(ROUTER)[before] if l != "leverage-router-keep-" + before[:12]]
+        state["updates_count"] += 1
+    done("arn:made-up:changeSet/" + named["--change-set-name"])
+if call == "cloudformation wait change-set-create-complete":
+    done()
+if call == "cloudformation wait stack-update-complete":
+    state.pop("before_update", None)
+    done()
+if call == "cloudformation delete-change-set":
+    state["change_sets"].pop(named["--change-set-name"])
+    done()
+if call == "cloudformation execute-change-set":
+    change = state["change_sets"].pop(named["--change-set-name"])
+    if change["made_at"] != state["updates_count"]:
+        done("stand-in aws: InvalidChangeSetStatus: the change set is OBSOLETE", 254)
+    state["before_update"] = state["parameters"]
+    state["parameters"] = change["values"]
+    state["status"] = "UPDATE_COMPLETE"
+    state["updates_count"] += 1
+    state["updates"].append(dict(change["values"]))
+    check_kept("update")
+    done()
+done("stand-in aws: unexpected call " + call, 252)
+'''
+
+OLD_VERSION = "aaaaaaaa-0000-4000-8000-aaaaaaaaaaaa"
+OLDER_VERSION = "bbbbbbbb-0000-4000-8000-bbbbbbbbbbbb"
+B_VERSION = "cccccccc-0000-4000-8000-cccccccccccc"
+RACE_VERSION = "dddddddd-0000-4000-8000-dddddddddddd"
+OLD_KEY = "0a" * 32
+OLDER_KEY = "0b" * 32
+B_KEY = "0c" * 32
+WRITES = ("secretsmanager put-secret-value", "secretsmanager update-secret-version-stage",
+          "cloudformation create-change-set", "cloudformation execute-change-set")
+LEGACY_ARTIFACT = "hosting/legacy.zip"
+NEW_ARTIFACT = "hosting/pinned.zip"
+
+
+def keep_label(version):
+    return "leverage-router-keep-" + version[:12]
+
+
+def router_key(state):
+    """The key the router of the stack's package reads: the pinned version
+    for a package built with RouterKeyVersion, else the earlier router's,
+    the current version of its slot's secret."""
+    parameters, secrets = state["parameters"], state["secrets"]
+    if parameters.get("ArtifactKey") != LEGACY_ARTIFACT:
+        return secrets["leverage-hosting/router"]["versions"][parameters["RouterKeyVersion"]]
+    name = "leverage-hosting/router-b" if parameters.get("RouterKeySlot") == "b" else "leverage-hosting/router"
+    [current] = [v for v, labels in secrets[name]["stages"].items() if "AWSCURRENT" in labels]
+    return secrets[name]["versions"][current]
+
+
+class RouterKeyChangeTest(unittest.TestCase):
+    """change-router-key.sh against a stand-in aws: the router learns the
+    new key before CloudFront sends its header, the previous header is
+    accepted only until the distribution is deployed, every version the
+    stack names keeps its own label, and no other operator's run or failed
+    read can leave the router and CloudFront on keys that do not match or
+    strip a version in use of its label."""
+
+    SCRIPT = HERE / "change-router-key.sh"
+
+    def setUp(self):
+        import tempfile
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.root = pathlib.Path(self.folder.name)
+        (self.root / "bin").mkdir()
+        (self.root / "bin" / "aws").write_text(KEY_STAND_IN)
+        (self.root / "bin" / "aws").chmod(0o755)
+        (self.root / "tmp").mkdir()
+        self.state_file = self.root / "state.json"
+
+    def state(self, parameters=None, **changes):
+        state = {
+            "status": "UPDATE_COMPLETE",
+            "parameters": parameters or {"AppsDomain": "apps.example", "ArtifactKey": NEW_ARTIFACT,
+                                         "OriginSecret": origin_of(OLD_KEY),
+                                         "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": ""},
+            "outputs": {"DistributionId": "EMADEUP123"},
+            "secrets": {
+                "leverage-hosting/router": {"versions": {OLDER_VERSION: OLDER_KEY, OLD_VERSION: OLD_KEY},
+                                            "stages": {OLDER_VERSION: ["AWSPREVIOUS"],
+                                                       OLD_VERSION: ["AWSCURRENT", keep_label(OLD_VERSION)]}},
+                "leverage-hosting/router-b": {"versions": {B_VERSION: B_KEY}, "stages": {B_VERSION: ["AWSCURRENT"]}},
+            },
+            "change_sets": {}, "updates_count": 0, "updates": [], "writes": [], "fail": {}, "templates": [],
+            "race_version": RACE_VERSION, "unprotected": [], "distribution_waits": [], "calls": [], "commands": [],
+        }
+        state.update(changes)
+        return state
+
+    def run_script(self, state, *arguments, script=None, environment=None):
+        import json
+        import os
+        import subprocess
+        self.state_file.write_text(json.dumps(state))
+        env = {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "STAND_IN_AWS_STATE": str(self.state_file),
+               "AWS_PROFILE": "apps", "TMPDIR": str(self.root / "tmp")}
+        env.update(environment or {})
+        run = subprocess.run(["bash", str(script or self.SCRIPT), *arguments], env=env, capture_output=True, text=True,
+                             check=False)
+        return run, json.loads(self.state_file.read_text())
+
+    def labelled(self, after):
+        """The versions of the router's secret that carry their own label."""
+        stages = after["secrets"]["leverage-hosting/router"]["stages"]
+        return sorted(v for v, labels in stages.items() if keep_label(v) in labels)
+
+    def matches(self, after):
+        self.assertEqual(origin_of(router_key(after)), after["parameters"]["OriginSecret"],
+                         "the router's key matches CloudFront's header")
+
+    def test_a_change_takes_both_headers_until_the_distribution_is_deployed(self):
+        run, after = self.run_script(self.state())
+        self.assertEqual(0, run.returncode, run.stderr)
+        [new] = after["writes"]
+        key = after["secrets"]["leverage-hosting/router"]["versions"][new]
+        first, second = after["updates"]
+        self.assertEqual({"RouterKeyVersion": new, "PreviousRouterKeyVersion": OLD_VERSION, "ArtifactKey": NEW_ARTIFACT,
+                          "OriginSecret": origin_of(key), "AppsDomain": "apps.example"}, first)
+        self.assertEqual(dict(first, PreviousRouterKeyVersion=""), second)
+        commands = after["commands"]
+        executes = [n for n, command in enumerate(commands) if command == "cloudformation execute-change-set"]
+        waits = [n for n, command in enumerate(commands) if command == "cloudfront wait distribution-deployed"]
+        self.assertEqual(2, len(executes))
+        self.assertTrue(executes[0] < waits[0] < executes[1], "the previous header goes only once CloudFront is deployed")
+        self.assertEqual(["EMADEUP123"], after["distribution_waits"])
+        self.assertIn(f"now on version {new}, from version {OLD_VERSION}", run.stdout)
+        self.matches(after)
+        self.assertEqual([], list((self.root / "tmp").iterdir()), "the private folder is removed")
+
+    # Each version the stack names keeps its own label at every moment;
+    # the label of a version the stack no longer names is removed.
+    def test_every_version_the_stack_names_keeps_its_label(self):
+        run, after = self.run_script(self.state())
+        self.assertEqual(0, run.returncode, run.stderr)
+        [new] = after["writes"]
+        self.assertEqual([], after["unprotected"])
+        self.assertIn(keep_label(OLD_VERSION), after["stages_at_wait"][OLD_VERSION], "kept while CloudFront moves")
+        self.assertEqual([new], self.labelled(after))
+
+    def test_neither_the_key_nor_the_header_is_on_a_command_line(self):
+        run, after = self.run_script(self.state())
+        self.assertEqual(0, run.returncode, run.stderr)
+        [new] = after["writes"]
+        key = after["secrets"]["leverage-hosting/router"]["versions"][new]
+        line = "\n".join(" ".join(call) for call in after["calls"])
+        self.assertNotIn(key, line)
+        self.assertNotIn(origin_of(key), line)
+
+    def test_an_unfinished_change_is_finished_without_a_new_key(self):
+        parameters = {"AppsDomain": "apps.example", "ArtifactKey": NEW_ARTIFACT, "OriginSecret": origin_of(OLD_KEY),
+                      "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": OLDER_VERSION}
+        run, after = self.run_script(self.state(parameters=parameters))
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual([], after["writes"])
+        self.assertEqual([dict(parameters, PreviousRouterKeyVersion="")], after["updates"])
+        self.assertEqual(["EMADEUP123"], after["distribution_waits"])
+        self.assertEqual([], after["unprotected"])
+        self.assertIn(keep_label(OLDER_VERSION), after["stages_at_wait"][OLDER_VERSION], "kept until it is cleared")
+        self.assertEqual([OLD_VERSION], self.labelled(after))
+
+    def test_a_stack_being_updated_is_left_alone(self):
+        run, after = self.run_script(self.state(status="UPDATE_IN_PROGRESS"))
+        self.assertNotEqual(0, run.returncode)
+        self.assertFalse(set(WRITES) & set(after["commands"]))
+
+    # A failed read of the stack is never taken for an empty previous
+    # version: the script stops before it writes anything.
+    def test_a_failed_read_writes_nothing(self):
+        parameters = {"AppsDomain": "apps.example", "ArtifactKey": NEW_ARTIFACT, "OriginSecret": origin_of(OLD_KEY),
+                      "RouterKeyVersion": OLD_VERSION, "PreviousRouterKeyVersion": OLDER_VERSION}
+        for fail in ({"cloudformation describe-stacks": -1}, {"secretsmanager describe-secret": -1}):
+            run, after = self.run_script(self.state(parameters=parameters, fail=fail))
+            self.assertNotEqual(0, run.returncode, fail)
+            self.assertFalse(set(WRITES) & set(after["commands"]), fail)
+
+    # Operator A reads the stack on version X; operator B then changes the
+    # key to Y and releases X. A's change set is refused, and A, on its way
+    # out, removes nothing: Y keeps its label, and the stack stays on B's
+    # pair.
+    def test_a_losing_operator_removes_no_label(self):
+        run, after = self.run_script(self.state(race=True))
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("changed meanwhile", run.stderr)
+        self.assertEqual([], after["updates"])
+        self.assertEqual(RACE_VERSION, after["parameters"]["RouterKeyVersion"])
+        self.assertIn(keep_label(RACE_VERSION), after["secrets"]["leverage-hosting/router"]["stages"][RACE_VERSION])
+        self.assertFalse(any("--remove-from-version-id" in call for call in after["calls"]), "no label removed")
+        self.assertEqual([], after["unprotected"])
+        self.assertEqual({}, after["change_sets"])
+
+    # Without the script's check, CloudFormation's own refusal still stops
+    # it, and still nothing is removed.
+    def test_an_obsolete_change_set_is_not_executed(self):
+        script = self.SCRIPT.read_text()
+        unchecked = script.replace('if [[ "$current|$previous|$slot" != "$expected" ]]',
+                                   'if false && [[ "$current|$previous|$slot" != "$expected" ]]', 1)
+        self.assertNotEqual(script, unchecked)
+        (self.root / "unchecked.sh").write_text(unchecked)
+        run, after = self.run_script(self.state(race=True), script=self.root / "unchecked.sh")
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("OBSOLETE", run.stderr)
+        self.assertEqual([], after["updates"])
+        self.assertFalse(any("--remove-from-version-id" in call for call in after["calls"]))
+        self.assertIn(keep_label(RACE_VERSION), after["secrets"]["leverage-hosting/router"]["stages"][RACE_VERSION])
+
+    # A failed update rolls back and removes nothing; the next run changes
+    # the key and removes only the label of the version it moved from.
+    def test_a_rollback_removes_nothing(self):
+        run, after = self.run_script(self.state(fail={"cloudformation wait stack-update-complete": 1}))
+        self.assertNotEqual(0, run.returncode)
+        self.assertEqual(OLD_VERSION, after["parameters"]["RouterKeyVersion"])
+        [abandoned] = after["writes"]
+        self.assertEqual(sorted([OLD_VERSION, abandoned]), self.labelled(after))
+        run, after = self.run_script(after)
+        self.assertEqual(0, run.returncode, run.stderr)
+        [_, new] = after["writes"]
+        self.assertEqual(sorted([abandoned, new]), self.labelled(after))
+        self.assertEqual([], after["unprotected"])
+
+    # An ordinary change uses the stack's template, whatever TEMPLATE the
+    # caller's environment holds.
+    def test_an_exported_template_changes_nothing(self):
+        other = self.root / "other.yaml"
+        other.write_text("Parameters: {}\n")
+        run, after = self.run_script(self.state(), environment={"TEMPLATE": str(other), "template": str(other)})
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual([], after["templates"])
+        self.assertFalse(any("--template-body" in call for call in after["calls"]))
+
+    # Back to an earlier key after a completed change: the earlier version
+    # is pinned again with the later one as previous, both labelled through
+    # the update and CloudFront's move, and then the later one is released.
+    def test_back_to_an_earlier_version(self):
+        run, after = self.run_script(self.state())
+        self.assertEqual(0, run.returncode, run.stderr)
+        [new] = after["writes"]
+        self.assertEqual([new], self.labelled(after))
+        updates = len(after["updates"])
+        run, after = self.run_script(after, "--to", OLD_VERSION)
+        self.assertEqual(0, run.returncode, run.stderr)
+        first, second = after["updates"][updates:]
+        self.assertEqual((OLD_VERSION, new, origin_of(OLD_KEY)),
+                         (first["RouterKeyVersion"], first["PreviousRouterKeyVersion"], first["OriginSecret"]))
+        self.assertEqual("", second["PreviousRouterKeyVersion"])
+        stages = after["stages_at_wait"]
+        self.assertIn(keep_label(OLD_VERSION), stages[OLD_VERSION])
+        self.assertIn(keep_label(new), stages[new])
+        self.assertEqual([OLD_VERSION], self.labelled(after))
+        self.assertEqual([], after["writes"][1:], "no new key")
+        self.assertEqual([], after["unprotected"])
+        self.matches(after)
+
+    def test_back_to_a_version_that_is_gone_stops_before_any_update(self):
+        run, after = self.run_script(self.state(), "--to", "eeeeeeee-0000-4000-8000-eeeeeeeeeeee")
+        self.assertNotEqual(0, run.returncode)
+        self.assertEqual([], after["updates"])
+
+    def legacy(self, slot):
+        """A stack made with key slots: no version carries a label yet."""
+        # With every parameter service.yaml requires that the legacy stack
+        # had, so the stand-in's check of required values bites only on new ones.
+        state = self.state(parameters={"AppsDomain": "apps.example", "ArtifactKey": LEGACY_ARTIFACT, "RouterKeySlot": slot,
+                                       "OriginSecret": origin_of(OLD_KEY if slot == "a" else B_KEY),
+                                       "ArtifactBucket": "made-up-artifacts", "CertificateArn": "arn:made-up:certificate",
+                                       "AbuseAddress": "abuse@example.test", "CurrentReceiptKey": "1",
+                                       "HostingTokenKeys": "[]"})
+        state["secrets"]["leverage-hosting/router"]["stages"][OLD_VERSION] = ["AWSCURRENT"]
+        return state
+
+    # A stack made with key slots, running the earlier router, moves to a
+    # pinned version of the key its router uses, from either slot, with the
+    # package built from this commit; CloudFront's header does not change,
+    # and the next ordinary change of key succeeds.
+    def test_a_legacy_stack_moves_from_either_slot_and_then_changes_its_key(self):
+        for slot, key in (("a", OLD_KEY), ("b", B_KEY)):
+            with self.subTest(slot=slot):
+                start = self.legacy(slot)
+                self.matches(start)
+                run, after = self.run_script(start, "--migrate", "--artifact-key", NEW_ARTIFACT,
+                                             "--concurrency-quota", "1000")
+                self.assertEqual(0, run.returncode, run.stderr)
+                [update] = after["updates"]
+                self.assertEqual(NEW_ARTIFACT, update["ArtifactKey"], "the package that reads RouterKeyVersion")
+                self.assertEqual("1000", update["ConcurrencyQuota"], "the service stack's new required parameter")
+                self.assertNotIn("RouterKeySlot", update)
+                self.assertEqual(origin_of(key), update["OriginSecret"])
+                self.assertEqual(str(HERE / "service.yaml"), after["templates"][0][len("file://"):])
+                router = after["secrets"]["leverage-hosting/router"]
+                pinned = update["RouterKeyVersion"]
+                self.assertEqual(key, router["versions"][pinned])
+                self.assertIn("AWSCURRENT", router["stages"][pinned], "what the earlier router reads during the update")
+                self.assertEqual([pinned], self.labelled(after))
+                self.matches(after)
+                line = "\n".join(" ".join(call) for call in after["calls"])
+                self.assertNotIn(key, line)
+
+                run, after = self.run_script(after)
+                self.assertEqual(0, run.returncode, run.stderr)
+                self.assertNotEqual(pinned, after["parameters"]["RouterKeyVersion"])
+                self.assertEqual("", after["parameters"]["PreviousRouterKeyVersion"])
+                self.assertEqual([after["parameters"]["RouterKeyVersion"]], self.labelled(after))
+                self.assertEqual([], after["unprotected"])
+                self.matches(after)
+
+    # The template a migration submits needs ConcurrencyQuota, which a
+    # legacy stack does not have: without it the run stops before writing
+    # any secret, and with a value of another form too.
+    def test_migrate_needs_the_quota_when_the_stack_has_none(self):
+        for extra in ([], ["--concurrency-quota", "many"], ["--concurrency-quota", "0"]):
+            with self.subTest(extra=extra):
+                run, after = self.run_script(self.legacy("b"), "--migrate", "--artifact-key", NEW_ARTIFACT, *extra)
+                self.assertNotEqual(0, run.returncode)
+                self.assertFalse(set(WRITES) & set(after["commands"]), run.stderr)
+                self.assertEqual([], after["updates"])
+
+    # A stack that has it keeps its value when none is given.
+    def test_migrate_keeps_a_quota_the_stack_has(self):
+        state = self.legacy("a")
+        state["parameters"]["ConcurrencyQuota"] = "2200"
+        run, after = self.run_script(state, "--migrate", "--artifact-key", NEW_ARTIFACT)
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual("2200", after["updates"][0]["ConcurrencyQuota"])
+
+    def test_migrate_needs_the_new_package(self):
+        for arguments in (["--migrate"], ["--migrate", "--artifact-key", ""], ["--migrate", "--artifact-key"]):
+            run, after = self.run_script(self.legacy("b"), *arguments)
+            self.assertEqual(2, run.returncode, arguments)
+            self.assertEqual([], after["commands"], arguments)
+
+    def test_migrate_refuses_a_pinned_stack_and_a_change_refuses_a_slotted_one(self):
+        run, after = self.run_script(self.state(), "--migrate", "--artifact-key", NEW_ARTIFACT)
+        self.assertNotEqual(0, run.returncode)
+        self.assertFalse(set(WRITES) & set(after["commands"]))
+        run, after = self.run_script(self.legacy("b"))
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("--migrate", run.stderr)
+        self.assertFalse(set(WRITES) & set(after["commands"]))
+
+
+def origin_of(key):
+    import hashlib
+    import hmac
+    return hmac.new(key.encode(), b"origin", hashlib.sha256).hexdigest()
 
 
 def router_origin_header(service):
@@ -1381,6 +1965,187 @@ class SpendAlertsReachEmailAndSmsTest(unittest.TestCase):
 
     def test_the_alerts_topic_has_only_email_and_sms_subscriptions(self):
         self.assertEqual({"email", "https"}, set(self.subscriptions))
+
+
+class SweepTest(unittest.TestCase):
+    """The hourly figures run sweeps what no call or worker is left to end
+    (hosting/lib/hosting/jobs.rb, sweep): it starts the teardown worker,
+    so its function names that worker and its role may invoke it."""
+
+    def test_the_figures_function_names_the_teardown_worker(self):
+        service = (HERE / "service.yaml").read_text()
+        figures = "\n".join(resource_block(service, "Figures"))
+        self.assertIn("TEARDOWN_FUNCTION_NAME: leverage-hosting-teardown", figures)
+        self.assertIn("role/leverage-hosting-jobs", figures)
+
+    def test_the_jobs_role_may_invoke_the_teardown_worker(self):
+        roles = "\n".join(resource_block((HERE / "roles.yaml").read_text(), "JobsRole") or [])
+        self.assertIn("RoleName: leverage-hosting-jobs", roles)
+        self.assertIn(":function:leverage-hosting-teardown'", roles)
+
+
+
+class MarksOutliveTheirFunctionsTest(unittest.TestCase):
+    """A mark that holds grants back lasts as long as the function whose
+    call it covers may still run (hosting/lib/hosting/store.rb and
+    control_api.rb): an image deletion by the deploy or teardown worker,
+    the making of a repository by the control function."""
+
+    constant = UnpackerTimeoutTest.constant
+    timeout = UnpackerTimeoutTest.timeout
+
+    def test_an_image_deletion_mark_outlives_both_workers(self):
+        mark = self.constant("store.rb", "IMAGE_DELETE_SECONDS")
+        self.assertGreaterEqual(mark, max(self.timeout("Deploy"), self.timeout("Teardown")) + 60)
+
+    def test_a_repository_use_outlives_the_control_function(self):
+        use = self.constant("control_api.rb", "REPOSITORY_USE_SECONDS")
+        self.assertGreaterEqual(use, self.timeout("Control") + 60)
+        # And a removal waits it out within one run.
+        self.assertLess(use, self.constant("remover.rb", "UNPACK_PATIENCE"))
+
+
+
+class WebAppPlacesCapTest(unittest.TestCase):
+    """The control API refuses a new web app when the places the quota
+    leaves are all promised (hosting/lib/hosting/config.rb,
+    Config.web_app_places): the service stack gives it the quota and its
+    own reservations, and the code counts places as the alarms do."""
+
+    LIB = HERE.parent.parent / "hosting" / "lib" / "hosting"
+
+    def setUp(self):
+        self.service = (HERE / "service.yaml").read_text()
+
+    def environment(self, function):
+        block = resource_block(self.service, function)
+        start = block.index("        Variables:")
+        variables = {}
+        for line in block[start + 1:]:
+            match = re.match(r"^          ([A-Z_]+): (.*)$", line)
+            if not match:
+                break
+            variables[match.group(1)] = match.group(2).strip()
+        return variables
+
+    def test_the_service_stack_takes_the_quota_with_no_default(self):
+        self.assertNotIn("Default:", parameter_block(self.service, "ConcurrencyQuota"))
+
+    def test_the_control_function_gets_the_quota_and_the_reservations(self):
+        self.assertEqual(
+            {"LAMBDA_CONCURRENCY_QUOTA": "!Ref ConcurrencyQuota", "ROUTER_CONCURRENCY": "!Ref RouterConcurrency",
+             "CONTROL_CONCURRENCY": "!Ref ControlConcurrency"},
+            {k: v for k, v in self.environment("Control").items() if "CONCURRENCY" in k})
+        config = (self.LIB / "config.rb").read_text()
+        for name in ["LAMBDA_CONCURRENCY_QUOTA", "ROUTER_CONCURRENCY", "CONTROL_CONCURRENCY"]:
+            self.assertIn(f'"{name}"', config)
+
+    def test_the_code_counts_places_as_the_alarms_do(self):
+        deployer = (self.LIB / "deployer.rb").read_text()
+        reserved = int(re.search(r"^\s+RESERVED_CONCURRENCY = (\d+)$", deployer, re.MULTILINE).group(1))
+        unreserved = int(re.search(r"^\s+LAMBDA_UNRESERVED = (\d+)$", deployer, re.MULTILINE).group(1))
+        alarms = (HERE / "alarms.yaml").read_text()
+        self.assertIn(f"(${{ConcurrencyQuota}} - {unreserved} - ${{ServiceReservedConcurrency}}) * {1 / reserved}", alarms)
+
+
+class DynamoPermissionsTest(unittest.TestCase):
+    """Each function's role allows every DynamoDB operation the Store
+    methods its code calls can issue (hosting/lib/hosting/store.rb). A
+    transaction needs the action of each item it holds: PutItem,
+    UpdateItem, DeleteItem or ConditionCheckItem. The control function's
+    paths are read from control_api.rb and the Remover methods it calls."""
+
+    LIB = HERE.parent.parent / "hosting" / "lib" / "hosting"
+    # The key-value adapter's calls, as DynamoDB actions (aws/dynamo.rb).
+    KV = {
+        "get": {"dynamodb:GetItem"}, "query": {"dynamodb:Query"}, "count": {"dynamodb:Query"},
+        "scan": {"dynamodb:Scan"}, "put": {"dynamodb:PutItem"}, "update": {"dynamodb:UpdateItem"},
+        "update_checked": {"dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"},
+        "delete": {"dynamodb:DeleteItem"},
+    }
+    WRITE_ALL = {"put:": "dynamodb:PutItem", "update:": "dynamodb:UpdateItem", "check:": "dynamodb:ConditionCheckItem"}
+    # The Remover methods the control API calls (control_api.rb, remove),
+    # and theirs.
+    CONTROL_REMOVER = ["start", "restart_due?", "remove_deploy", "revoke!", "start_deploy_removal"]
+
+    # Readers of the store that make no call.
+    READERS = {"kv", "edge"}
+
+    @staticmethod
+    def methods(text):
+        """Each method's code, without its comment lines."""
+        text = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
+        starts = list(re.finditer(r"^\s*def (?:self\.)?([a-z_]+[!?]?)", text, re.MULTILINE))
+        return {m.group(1): text[m.start():(starts[i + 1].start() if i + 1 < len(starts) else len(text))]
+                for i, m in enumerate(starts)}
+
+    def store_operations(self):
+        bodies = self.methods((self.LIB / "store.rb").read_text())
+        direct = {}
+        for name, body in bodies.items():
+            ops = set()
+            for call in re.findall(r"@kv\.(\w+)", body):
+                if call == "write_all":
+                    ops |= {action for key, action in self.WRITE_ALL.items() if "{ " + key in body}
+                else:
+                    self.assertIn(call, self.KV, f"store.rb, {name}: an adapter call this test does not know")
+                    ops |= self.KV[call]
+            direct[name] = ops
+        calls = {name: {other for other in bodies if other != name and
+                        re.search(rf"(?<![\w.\"]){re.escape(other)}(?![\w\"])", body.split("\n", 1)[1])}
+                 for name, body in bodies.items()}
+        result = {}
+        for name in bodies:
+            seen, todo, ops = set(), [name], set()
+            while todo:
+                current = todo.pop()
+                if current in seen:
+                    continue
+                seen.add(current)
+                ops |= direct[current]
+                todo.extend(calls[current])
+            result[name] = ops
+        return result
+
+    def used(self, texts):
+        ops = self.store_operations()
+        found = set()
+        for text in texts:
+            for name in re.findall(r"\bstore\.([a-z_]+[!?]?)", text):
+                if name in self.READERS:
+                    continue
+                if name not in ops:
+                    self.fail(f"store.{name} is not a Store method")
+                found |= ops[name]
+        return found
+
+    def role_actions(self, role):
+        block = resource_block((HERE / "roles.yaml").read_text(), role)
+        return set(re.findall(r"dynamodb:\w+", "\n".join(block)))
+
+    def test_the_control_function_may_do_what_its_calls_do(self):
+        remover = self.methods((self.LIB / "remover.rb").read_text())
+        texts = [(self.LIB / "control_api.rb").read_text()] + [remover[name] for name in self.CONTROL_REMOVER]
+        used = self.used(texts)
+        self.assertIn("dynamodb:ConditionCheckItem", used)
+        self.assertEqual(set(), used - self.role_actions("HostingRole"))
+
+    def test_the_deploy_and_teardown_functions_may_do_what_their_calls_do(self):
+        files = ["deployer.rb", "remover.rb", "images.rb", "edge_sites.rb", "site_unpacker.rb"]
+        used = self.used([(self.LIB / file).read_text() for file in files])
+        self.assertEqual(set(), used - self.role_actions("DeployRole"))
+
+    def test_the_jobs_and_admin_functions_may_do_what_their_calls_do(self):
+        used = self.used([path.read_text() for path in self.LIB.glob("*.rb") if path.name != "store.rb"])
+        self.assertEqual(set(), used - self.role_actions("JobsRole"))
+
+    def test_the_router_may_do_what_its_calls_do(self):
+        used = self.used([(self.LIB / "router.rb").read_text()])
+        self.assertEqual(set(), used - self.role_actions("RouterRole"))
+
+    def test_a_delete_in_a_control_path_would_be_found(self):
+        remover = self.methods((self.LIB / "remover.rb").read_text())
+        self.assertIn("dynamodb:DeleteItem", self.used([remover["clear_site"]]))
 
 
 if __name__ == "__main__":

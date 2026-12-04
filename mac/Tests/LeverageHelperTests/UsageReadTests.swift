@@ -34,7 +34,7 @@ struct UsageReadTests {
         let runtime = HelperRuntime(
             api: rig.api, settings: rig.settings, timings: fastTimings, log: quietLog, vault: vault,
             http: try ProviderHTTP(executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
-                                   protocolClasses: [StubURLProtocol.self]))
+                                   standIn: StubURLProtocol.providerStandIn))
         let queue = RequestLoopTests.Queue([.success(tokenRequest(credential))])
         let resultWasPassed = Locked(false)
         rig.api.script {
@@ -160,7 +160,7 @@ struct UsageReadTests {
         let read = UsageRead(
             api: rig.api, settings: rig.settings, timings: timings,
             http: try ProviderHTTP(executableURL: URL(fileURLWithPath: "/test/LeverageHelper"), environment: [:],
-                                   protocolClasses: [NeverAnswersProtocol.self]),
+                                   standIn: ProviderHTTP.StandIn { _ in .reply(finishes: false) }),
             vault: vault, log: quietLog)
 
         let result = await read.run(tokenRequest(credential))
@@ -179,13 +179,6 @@ struct UsageReadTests {
             started.value = true
             return UsageReading(state: .ok)
         }
-    }
-
-    private final class NeverAnswersProtocol: URLProtocol, @unchecked Sendable {
-        override class func canInit(with request: URLRequest) -> Bool { true }
-        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-        override func startLoading() {}
-        override func stopLoading() {}
     }
 }
 

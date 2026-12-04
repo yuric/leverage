@@ -120,6 +120,48 @@ struct HostedAppsModelsTests {
         #expect(live.step == .unknown("teleporting") && live.helperStep == nil && live.cause == "a_new_cause")
     }
 
+    @Test("every step a hosted request may report, Share's and Remove app's included, is a case (FR-187)")
+    func hostedProgressSteps() throws {
+        let steps = try #require(ContractDocument.schema("HostedRequestProgress")?["properties"]?["step"]?["enum"]?
+            .arrayValue).compactMap(\.stringValue)
+        #expect(steps.contains("share") && steps.contains("remove"))
+        for step in steps { #expect(HostedRequestProgress.Step(rawValue: step)?.rawValue == step, "\(step)") }
+    }
+
+    /// What `GET /v1/owner/helper-requests/{id}` and `GET /v1/helper/next`
+    /// answer for a hosted request once the helper reported a step: the
+    /// progress entry is a `HostedRequestProgress`, not a check.
+    @Test("a hosted request's status with a reported step decodes, and its step reads back (RequestProgress)")
+    func hostedRequestStatusWithStep() throws {
+        func status(_ kind: String, _ progress: String) -> Data {
+            Data("""
+                {"as_of_seq": 42, "request": {"id": "00000000-0000-4000-8000-000000000401", "kind": "\(kind)",
+                 "seat_id": null, "credential_id": null, "state": "picked_up",
+                 "requested_at": "2026-12-03T10:00:00.000000Z", "picked_up_at": "2026-12-03T10:00:01.000000Z",
+                 "finished_at": null, "result": null,
+                 "params": {"task_id": "00000000-0000-4000-8000-000000000302",
+                            "action_id": "00000000-0000-4000-8000-000000000301",
+                            "workspace_id": "00000000-0000-4000-8000-000000000303", "scope": "app", "grant_id": null},
+                 "progress": \(progress), "updated_at": "2026-12-03T10:00:31.000000Z"}}
+                """.utf8)
+        }
+        let decoder = LeverageJSON.decoder()
+        for (kind, step) in [("remove_app", "remove"), ("set_share", "share"), ("deploy_app", "upload")] {
+            let read = try decoder.decode(HelperRequestStatus.self, from: status(kind, #"[{"step": "\#(step)"}]"#))
+            #expect(read.request.step?.rawValue == step)
+            #expect(read.request.progress.isEmpty)
+            let again = try decoder.decode(HelperRequest.self, from: LeverageJSON.encoder().encode(read.request))
+            #expect(again == read.request)
+        }
+        let checks = try decoder.decode(HelperRequestStatus.self, from: status(
+            "verify", #"[{"check": "tool_installed", "state": "passed", "failure": null, "install": null}]"#))
+        #expect(checks.request.progress.map(\.check) == [.toolInstalled])
+        #expect(checks.request.step == nil)
+        #expect(throws: DecodingError.self) {
+            try decoder.decode(HelperRequestStatus.self, from: status("remove_app", #"[{"step": "repaint"}]"#))
+        }
+    }
+
     @Test("pending reads each change the contract lists; null, missing or unknown reads nil (FR-187)")
     func liveAppPending() throws {
         let listed = try #require(ContractDocument.schema("LiveApp")?["properties"]?["pending"]?["enum"]?.arrayValue)

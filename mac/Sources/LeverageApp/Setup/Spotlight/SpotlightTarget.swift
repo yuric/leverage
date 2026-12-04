@@ -30,31 +30,9 @@ extension View {
     /// published rather than replacing it, so a control inside another one
     /// that is marked, such as a card inside the board's lanes, still
     /// reaches the spotlight.
-    func spotlightAnchor(_ target: SpotlightTarget?) -> some View {
-        transformAnchorPreference(key: SpotlightAnchorKey.self, value: .bounds) { anchors, anchor in
+    func spotlightAnchor(_ target: SpotlightTarget?, bounds: Anchor<CGRect>.Source = .bounds) -> some View {
+        transformAnchorPreference(key: SpotlightAnchorKey.self, value: bounds) { anchors, anchor in
             if let target { anchors[target] = anchor }
         }
-    }
-
-    /// Tells setup whether this screen has a sheet open, so the spotlight
-    /// steps aside until it closes. Outside the shell's environment it does nothing.
-    func setupSheetOpen(_ isOpen: Bool) -> some View {
-        modifier(SetupSheetReporter(isOpen: isOpen))
-    }
-}
-
-/// Sets `SetupModel.isSheetOpen` as a screen's sheet opens and closes.
-private struct SetupSheetReporter: ViewModifier {
-    let isOpen: Bool
-    @Environment(ScreenContext.self) private var context: ScreenContext?
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: isOpen) { _, open in
-                context?.setup.isSheetOpen = open
-            }
-            .onDisappear {
-                if isOpen { context?.setup.isSheetOpen = false }
-            }
     }
 }

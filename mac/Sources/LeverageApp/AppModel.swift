@@ -91,6 +91,7 @@ final class AppModel {
         self.networkChanges = networkChanges
         self.sourceUpdate = sourceUpdate
         self.installer = installer ?? AppUpdateInstaller()
+        self.installer.setup = { [weak self] in self?.screens?.setup }
     }
 
     // MARK: launch
@@ -134,7 +135,14 @@ final class AppModel {
         guard !Task.isCancelled, !isQuitting, generation == activeSessionGeneration, phase == previousPhase else {
             return false
         }
-        availableUpdate = gate.availableUpdate
+        // A fetch that failed, such as one that timed out while the release permit still
+        // holds, keeps the last offer a successful check made. A manifest that was read
+        // keeps it only if it still names that build, even when its updater fields are unreadable.
+        if gate.updateChecked {
+            availableUpdate = gate.availableUpdate
+        } else if let named = gate.unreadableUpdateBuildID, availableUpdate?.buildID != named {
+            availableUpdate = nil
+        }
         guard decision != .allowed else { return true }
         activeSessionGeneration = nil
         availableUpdate = nil
@@ -393,7 +401,13 @@ final class AppModel {
         let health = HealthLineModel(owner: guarded, helper: runtime.helper, server: runtime.server)
         rawOwner = raw
         activeSessionGeneration = generation
-        screens = ScreenContext(owner: guarded, feed: feed, health: health, runtime: runtime)
+        screens = ScreenContext(
+            owner: guarded, feed: feed, health: health, runtime: runtime,
+            // The hosted account the lease was granted to: its subscription
+            // alone is shown. A build with no hosted account shows none kept.
+            subscriptionAccount: runtime.hostedAccount == nil ? nil : hostedLease?.accountID,
+            sessionIsCurrent: { [weak self] in self?.activeSessionGeneration == generation },
+            onSubscriptionSignedOut: { [weak self] in self?.subscriptionSignedOut(generation: generation) })
         signIn = nil
         phase = .ready
         // The helper starts after the owner signs in, and never blocks the window (PK-4).
@@ -408,6 +422,20 @@ final class AppModel {
             await stopping?.value
             _ = await runtime.helper.start(apiBaseURL: url, issuer: OwnerHelperTokenIssuer(owner: guarded))
         }
+    }
+
+    /// The subscription service refused the hosted session (its 401), or
+    /// this Mac has none. The subscription service is the account service,
+    /// so this is handled as that service's own refusal of the session
+    /// (`HostedAccountAccess.restore` and `deleteAccount`): the Keychain
+    /// session is cleared, this Mac's offline access is revoked, whatever
+    /// time it had left, and Sign in shows. A build with no hosted account
+    /// has no subscription service to refuse.
+    private func subscriptionSignedOut(generation: UUID) {
+        guard activeSessionGeneration == generation, let account = runtime.hostedAccount else { return }
+        account.beginRevocation()
+        try? account.sessions.clear()
+        endHostedSession(generation: generation, error: HostedSessionError.rejected)
     }
 
     private func apply(_ access: HostedWorkspaceAccess) {

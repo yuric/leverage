@@ -41,15 +41,26 @@ struct SubscriptionPageModelTests {
         let browserWorks = Locked(true)
         let subscription: SubscriptionModel
         let page: SubscriptionPageModel
+        /// How many times the service's refusal of the session reached the app.
+        let signedOut = Locked(0)
+        /// Whether the session the page was made for is still the app's.
+        let sessionIsCurrent = Locked(true)
 
         let plansStore: FakeSubscriptionPlansStore
 
         @MainActor
-        init(stored: SubscriptionSnapshot = .none, plans: [SubscriptionPlanDetails]? = Fixture.plans) {
+        init(
+            stored: SubscriptionSnapshot = .none, plans: [SubscriptionPlanDetails]? = Fixture.plans,
+            clock: SubscriptionClock = Fixture.clock
+        ) {
             store = FakeSubscriptionStore(stored: stored)
             plansStore = FakeSubscriptionPlansStore(stored: plans)
+            let signedOut = signedOut
+            let sessionIsCurrent = sessionIsCurrent
             subscription = SubscriptionModel(
-                store: store, plansStore: plansStore, service: service, notifier: FakeNotifier(), clock: Fixture.clock)
+                store: store, plansStore: plansStore, service: service, notifier: FakeNotifier(), clock: clock,
+                account: FakeSubscriptionStore.account, sessionIsCurrent: { sessionIsCurrent.value },
+                onSignedOut: { signedOut.value += 1 })
             let opened = opened
             let browserWorks = browserWorks
             page = SubscriptionPageModel(
@@ -59,7 +70,9 @@ struct SubscriptionPageModelTests {
                     return browserWorks.value
                 },
                 pollInterval: .milliseconds(10))
-            service.checkoutAnswer.value = { SubscriptionCheckout(url: SubscriptionPageModelTests.checkoutPage, plan: $0) }
+            service.checkoutAnswer.value = {
+                SubscriptionCheckout(url: SubscriptionPageModelTests.checkoutPage, plan: $0, attempt: SubscriptionPageModelTests.madeUpAttempt)
+            }
             service.portalAnswer.value = { _ in SubscriptionPageModelTests.portalPage }
         }
     }
@@ -143,6 +156,7 @@ struct SubscriptionPageModelTests {
         rig.service.plansAnswer.value = .failure(SubscriptionServiceError.unreachable)
         await rig.page.loadPlans()
         #expect(rig.page.plansUnreadable)
+        #expect(!rig.page.hasNoService, "a service that could not be reached is not a build with none")
         #expect(SubscriptionCopy.plansUnreadable.text == "The plans could not be read. Check your connection and try again.")
         rig.service.answerPlans(FakeSubscriptionService.samplePlans)
         await rig.page.loadPlans()
@@ -156,7 +170,7 @@ struct SubscriptionPageModelTests {
         let plansStore = FakeSubscriptionPlansStore(stored: Fixture.plans)
         let model = SubscriptionModel(
             store: FakeSubscriptionStore(), plansStore: plansStore, service: FakeSubscriptionService(),
-            notifier: FakeNotifier(), clock: Fixture.clock)
+            notifier: FakeNotifier(), clock: Fixture.clock, account: FakeSubscriptionStore.account)
         #expect(model.plans == Fixture.plans)
     }
 
@@ -359,6 +373,455 @@ struct SubscriptionPageModelTests {
         #expect(rig.page.sheet == .subscribed(.pro))
     }
 
+    // MARK: the end of a waiting sheet (FR-010)
+
+    /// A clock whose time the test moves: the sheet must not care what it says.
+    @MainActor
+    final class MovableClock {
+        let time: Locked<Date>
+        let clock: SubscriptionClock
+        init(_ start: Date) {
+            let time = Locked(start)
+            self.time = time
+            clock = SubscriptionClock(
+                now: { time.value }, calendar: Fixture.clock.calendar, locale: Fixture.clock.locale)
+        }
+    }
+
+    nonisolated static let madeUpAttempt = "00000000-0000-4000-8000-000000000001"
+    nonisolated static let opened = Fixture.day("2027-02-01")
+    nonisolated static let expires = opened.addingTimeInterval(1800)
+
+    /// The Checkout a page waits on: Plus, expiring 30 minutes after it opened.
+    nonisolated static func plusCheckout(expiring: Date = expires) -> SubscriptionCheckout {
+        SubscriptionCheckout(url: checkoutPage, plan: .plus, expiresAt: expiring, attempt: madeUpAttempt)
+    }
+
+    /// A page waiting on `plusCheckout()`, whose Mac clock reads `opened`.
+    func waitingRig() async -> (Rig, MovableClock) {
+        let moving = MovableClock(Self.opened)
+        let rig = Rig(clock: moving.clock)
+        rig.service.checkoutAnswer.value = { _ in Self.plusCheckout() }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        return (rig, moving)
+    }
+
+    /// Answers the status of `plusCheckout()` alone; any other Checkout is open.
+    func answerStatus(_ rig: Rig, _ status: SubscriptionCheckoutStatus?) {
+        rig.service.checkoutStatusAnswer.value = { $0 == Self.plusCheckout() ? status : .open }
+    }
+
+    @Test("the poll reads the Checkout it opened and closes the sheet once the service says it expired unpaid")
+    func waitingEndsWhenExpired() async throws {
+        let (rig, _) = await waitingRig()
+        answerStatus(rig, .open)
+        let wait = Task { await rig.page.waitForPayment() }
+        try #require(await ShellFixtures.eventually { rig.service.checkoutStatusReads.value.count >= 2 })
+        #expect(rig.page.sheet == .waiting(.plus))
+        answerStatus(rig, .expired)
+        try #require(await ShellFixtures.eventually { rig.page.sheet == nil })
+        await wait.value
+        #expect(rig.page.content == .choose)
+        #expect(rig.page.failure == nil && !rig.page.canRetry)
+        #expect(rig.service.checkoutStatusReads.value.allSatisfy { $0 == Self.plusCheckout() })
+        #expect(rig.service.cancels.value == 0, "the app never ends a Checkout on its own")
+    }
+
+    @Test("a Checkout the service cannot name keeps the sheet waiting, and a payment made in it is still confirmed")
+    func unknownCheckoutKeepsWaiting() async {
+        let (rig, _) = await waitingRig()
+        answerStatus(rig, nil)
+        for _ in 0..<3 {
+            await rig.page.checkWaiting()
+            #expect(rig.page.sheet == .waiting(.plus), "only a definite expiry closes the sheet")
+        }
+        #expect(rig.page.failure == nil)
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("a payment made just before the expiry whose webhook is slow is waited for, then confirmed")
+    func paidJustBeforeExpiryWithSlowWebhook() async {
+        let (rig, moving) = await waitingRig()
+        moving.time.value = Self.expires.addingTimeInterval(60)
+        answerStatus(rig, .complete)
+        for _ in 0..<3 {
+            await rig.page.checkWaiting()
+            #expect(rig.page.sheet == .waiting(.plus), "paid, but the subscription is not there yet")
+        }
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("an expired Checkout closes the sheet only after a subscription read that worked shows no plan")
+    func closesOnlyOnAReadThatWorked() async {
+        let (rig, _) = await waitingRig()
+        answerStatus(rig, .expired)
+        rig.service.answer.value = .failure(SubscriptionServiceError.unreachable)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == nil, "an unknown outcome is waited out quietly")
+        rig.service.answer(.none)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == nil)
+    }
+
+    @Test("when the Checkout's status cannot be read, the sheet keeps waiting with nothing said")
+    func unreadableStatusKeepsWaiting() async {
+        let (rig, _) = await waitingRig()
+        rig.service.checkoutStatusAnswer.value = { _ in throw SubscriptionServiceError.stripeFailed }
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == nil && !rig.page.canRetry)
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("a Mac clock far past the expiry changes nothing while the service says the Checkout is open")
+    func macClockAhead() async {
+        let (rig, moving) = await waitingRig()
+        moving.time.value = Self.expires.addingTimeInterval(86_400)
+        answerStatus(rig, .open)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.service.cancels.value == 0)
+        #expect(rig.service.checkoutStatusReads.value == [Self.plusCheckout()])
+    }
+
+    @Test("a Mac clock still before the expiry does not hold the sheet once the service says it expired")
+    func macClockBehind() async {
+        let (rig, moving) = await waitingRig()
+        moving.time.value = Self.opened.addingTimeInterval(-86_400)
+        answerStatus(rig, .expired)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == nil)
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("a newer Checkout opened elsewhere is never ended: this sheet closes on its own replaced one")
+    func newerCheckoutElsewhere() async {
+        let (rig, _) = await waitingRig()
+        // Another window opened Pro: the service expired the Plus Checkout and Pro is open.
+        answerStatus(rig, .expired)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == nil)
+        #expect(rig.service.cancels.value == 0)
+        #expect(rig.service.checkoutStatusReads.value == [Self.plusCheckout()], "only its own Checkout is asked about")
+    }
+
+    @Test("a newer Checkout paid elsewhere shows its plan on the waiting sheet")
+    func newerCheckoutPaidElsewhere() async {
+        let (rig, _) = await waitingRig()
+        answerStatus(rig, .expired)
+        rig.service.answer(.active(plan: .pro, renewsOn: Self.renews))
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .subscribed(.pro))
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    /// Two Plus Checkouts that share an expiry to the second, told apart
+    /// only by the service's attempt id.
+    nonisolated static func attempt(_ id: String) -> SubscriptionCheckout {
+        SubscriptionCheckout(url: checkoutPage, plan: .plus, expiresAt: expires, attempt: id)
+    }
+
+    @Test("a sheet whose Checkout a newer one of the same plan and expiry replaced reads its own attempt and closes")
+    func tiedCheckoutReplaced() async throws {
+        let rig = Rig()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("7") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        // Another window opened Plus again after this one's Checkout ended:
+        // attempt 8 is open with the same plan and expiry, 7 is expired.
+        rig.service.checkoutStatusAnswer.value = { $0.attempt == "7" ? .expired : .open }
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == nil)
+        #expect(rig.service.checkoutStatusReads.value == [Self.attempt("7")])
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("Cancel names the sheet's own Checkout attempt, and the one reopened after Open checkout again")
+    func cancelNamesItsAttempt() async {
+        let rig = Rig()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("7") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        await rig.page.cancelCheckout()
+        #expect(rig.page.sheet == nil)
+
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("9") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("10") }
+        await rig.page.openCheckoutAgain()
+        await rig.page.cancelCheckout()
+        #expect(rig.service.cancelled.value == [Self.attempt("7"), Self.attempt("10")])
+    }
+
+    @Test("Cancel answered complete keeps the sheet waiting for the plan, which the next poll confirms")
+    func cancelAnsweredComplete() async throws {
+        let rig = Rig()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("7") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.cancelAnswer.value = .complete
+        rig.service.checkoutStatusAnswer.value = { _ in .complete }
+        rig.service.answer.value = .failure(SubscriptionServiceError.unreachable)
+        await rig.page.cancelCheckout()
+        #expect(rig.page.sheet == .waiting(.plus), "paid, so not closed, though the read after it failed")
+        #expect(rig.page.failure == nil && !rig.page.canRetry)
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        let wait = Task { await rig.page.waitForPayment() }
+        try #require(await ShellFixtures.eventually { rig.page.sheet == .subscribed(.plus) })
+        await wait.value
+    }
+
+    @Test("Cancel of a Checkout an older service named no attempt for is not confirmed, sends nothing, and the sheet ends at expiry; the other Mac's Checkout stays")
+    func cancelWithoutAttemptTwoMacs() async {
+        // Mac A, against an older service, opened Plus with no attempt id;
+        // Mac B then opened Pro, replacing it.
+        let macA = Rig()
+        let unnamed = SubscriptionCheckout(url: Self.checkoutPage, plan: .plus, expiresAt: Self.expires)
+        macA.service.checkoutAnswer.value = { _ in unnamed }
+        macA.page.choose(.plus)
+        await macA.page.continueToCheckout()
+        let macB = Rig()
+        macB.page.choose(.pro)
+        await macB.page.continueToCheckout()
+
+        await macA.page.cancelCheckout()
+        #expect(macA.service.cancels.value == 0, "nothing that could end Mac B's Checkout is sent")
+        #expect(macA.page.sheet == .waiting(.plus))
+        #expect(macA.page.failure == .invalidResponse && macA.page.canRetry)
+
+        macA.service.checkoutStatusAnswer.value = { $0 == unnamed ? .expired : .open }
+        await macA.page.checkWaiting()
+        #expect(macA.page.sheet == nil, "A's own Checkout ended, read by its plan and expiry")
+        #expect(macB.page.sheet == .waiting(.pro))
+        #expect(macB.service.cancels.value == 0)
+    }
+
+    @Test("a Checkout confirmed paid whose plan is not showing yet can be closed with Done, and the subscription is read again")
+    func paidDelayedWebhookDismissible() async {
+        let rig = Rig()
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        #expect(!rig.page.checkoutPaid)
+        rig.page.dismiss()
+        #expect(rig.page.sheet == .waiting(.plus), "an unpaid Checkout closes only through Cancel")
+        rig.service.cancelAnswer.value = .complete
+        await rig.page.cancelCheckout()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.checkoutPaid)
+        let reads = rig.service.reads.value
+        await rig.page.checkWaiting()
+        #expect(rig.service.reads.value > reads, "the subscription is still read while the sheet is up")
+        rig.page.dismiss()
+        #expect(rig.page.sheet == nil)
+        #expect(!rig.page.checkoutPaid)
+    }
+
+    @Test("a Checkout the poll finds paid while the subscription has already ended can be closed with Done")
+    func paidButEndedDismissible() async {
+        let rig = Rig()
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        // The service answers none for a subscription that has ended.
+        rig.service.answer(.none)
+        rig.service.checkoutStatusAnswer.value = { _ in .complete }
+        for _ in 0..<3 { await rig.page.checkWaiting() }
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.checkoutPaid)
+        rig.page.dismiss()
+        #expect(rig.page.sheet == nil)
+    }
+
+    @Test("Cancel the service cannot confirm keeps the sheet waiting, with the failure and Try again")
+    func cancelUnconfirmed() async {
+        let rig = Rig()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("7") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.cancelFailure.value = SubscriptionServiceError.invalidResponse
+        await rig.page.cancelCheckout()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == .invalidResponse && rig.page.canRetry)
+        #expect(rig.service.cancelled.value == [Self.attempt("7")])
+        rig.service.cancelFailure.value = nil
+        await rig.page.retry()
+        #expect(rig.page.sheet == nil)
+        #expect(rig.service.cancelled.value == [Self.attempt("7"), Self.attempt("7")])
+    }
+
+    @Test("Cancel answered open, which the service never confirms as ended, is not taken for an expiry")
+    func cancelAnsweredOpen() async {
+        let rig = Rig()
+        rig.service.checkoutAnswer.value = { _ in Self.attempt("7") }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.cancelAnswer.value = .open
+        await rig.page.cancelCheckout()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == .invalidResponse && rig.page.canRetry)
+    }
+
+    @Test("a Checkout with an attempt id and no expiry is still read, and closes once it expired")
+    func attemptWithoutExpiry() async {
+        let rig = Rig()
+        let checkout = SubscriptionCheckout(url: Self.checkoutPage, plan: .plus, attempt: "7")
+        rig.service.checkoutAnswer.value = { _ in checkout }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.checkoutStatusAnswer.value = { _ in .expired }
+        await rig.page.checkWaiting()
+        #expect(rig.service.checkoutStatusReads.value == [checkout])
+        #expect(rig.page.sheet == nil)
+    }
+
+    @Test("Open checkout again while a status read is under way: the answer about the earlier Checkout is set aside")
+    func reopenedDuringStatusRead() async throws {
+        let (rig, _) = await waitingRig()
+        let later = Self.plusCheckout(expiring: Self.expires.addingTimeInterval(3600))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.checkoutStatusGate.value = gate
+        answerStatus(rig, .expired)
+        let check = Task { await rig.page.checkWaiting() }
+        try #require(await ShellFixtures.eventually { rig.service.checkoutStatusReads.value.count == 1 })
+        rig.service.checkoutAnswer.value = { _ in later }
+        await rig.page.openCheckoutAgain()
+        release.finish()
+        await check.value
+        #expect(rig.page.sheet == .waiting(.plus))
+        rig.service.checkoutStatusGate.value = nil
+        await rig.page.checkWaiting()
+        #expect(rig.service.checkoutStatusReads.value.last == later, "the poll now asks about the Checkout reopened")
+        #expect(rig.page.sheet == .waiting(.plus))
+    }
+
+    @Test("a Cancel under way when the Checkout expires is not overtaken; its failure goes once the poll closes the sheet")
+    func cancelAcrossExpiry() async throws {
+        let (rig, _) = await waitingRig()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.cancelGate.value = gate
+        rig.service.cancelFailure.value = SubscriptionServiceError.unreachable
+        answerStatus(rig, .expired)
+        let cancel = Task { await rig.page.cancelCheckout() }
+        try #require(await ShellFixtures.eventually { rig.service.cancels.value == 1 })
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .waiting(.plus), "the poll leaves the sheet to the Cancel under way")
+        #expect(rig.service.checkoutStatusReads.value.isEmpty)
+        release.finish()
+        await cancel.value
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == .unreachable && rig.page.canRetry)
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == nil)
+        #expect(rig.page.failure == nil && !rig.page.canRetry, "no Try again is left for a sheet that is gone")
+        #expect(rig.service.cancels.value == 1)
+    }
+
+    @Test("a poll under way when Cancel is pressed finds the payment; the Cancel's later failure leaves no Try again")
+    func pollFindsPaymentDuringCancel() async throws {
+        let (rig, _) = await waitingRig()
+        let (readGate, releaseRead) = AsyncStream<Void>.makeStream()
+        rig.service.readGate.value = readGate
+        let check = Task { await rig.page.checkWaiting() }
+        try #require(await ShellFixtures.eventually { rig.service.reads.value == 1 })
+        let (cancelGate, releaseCancel) = AsyncStream<Void>.makeStream()
+        rig.service.cancelGate.value = cancelGate
+        rig.service.cancelFailure.value = SubscriptionServiceError.unreachable
+        let cancel = Task { await rig.page.cancelCheckout() }
+        try #require(await ShellFixtures.eventually { rig.service.cancels.value == 1 })
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        releaseRead.finish()
+        await check.value
+        #expect(rig.page.sheet == .subscribed(.plus))
+        releaseCancel.finish()
+        await cancel.value
+        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(rig.page.failure == nil && !rig.page.canRetry, "no Try again on the paid sheet")
+    }
+
+    @Test("the payment shown when the app comes to the front during a Cancel is kept, and the Cancel's failure dropped")
+    func foregroundFindsPaymentDuringCancel() async throws {
+        let (rig, _) = await waitingRig()
+        let (cancelGate, releaseCancel) = AsyncStream<Void>.makeStream()
+        rig.service.cancelGate.value = cancelGate
+        rig.service.cancelFailure.value = SubscriptionServiceError.unreachable
+        let cancel = Task { await rig.page.cancelCheckout() }
+        try #require(await ShellFixtures.eventually { rig.service.cancels.value == 1 })
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        await rig.subscription.refresh()
+        rig.page.noteSubscription()
+        #expect(rig.page.sheet == .subscribed(.plus))
+        releaseCancel.finish()
+        await cancel.value
+        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(rig.page.failure == nil && !rig.page.canRetry)
+    }
+
+    @Test("a Cancel that failed is forgotten when the next poll finds the payment")
+    func cancelFailedThenPaid() async {
+        let (rig, _) = await waitingRig()
+        rig.service.cancelFailure.value = SubscriptionServiceError.unreachable
+        await rig.page.cancelCheckout()
+        #expect(rig.page.failure == .unreachable && rig.page.canRetry)
+        answerStatus(rig, .complete)
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(rig.page.failure == nil && !rig.page.canRetry)
+    }
+
+    @Test("signed out while waiting: the read is refused, the sheet waits with nothing said and nothing ended, and nothing more is sent")
+    func signedOutWhileWaiting() async throws {
+        let (rig, _) = await waitingRig()
+        rig.service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        rig.service.checkoutStatusAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+        let before = rig.service.reads.value + rig.service.checkoutStatusReads.value.count
+        let wait = Task { await rig.page.waitForPayment() }
+        try #require(await ShellFixtures.eventually {
+            rig.service.reads.value + rig.service.checkoutStatusReads.value.count > before
+        })
+        let sent = (rig.service.reads.value, rig.service.checkoutStatusReads.value.count)
+        // Many poll intervals pass: a session that ended sends no read.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.service.reads.value == sent.0)
+        #expect(rig.service.checkoutStatusReads.value.count == sent.1)
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == nil)
+        #expect(rig.service.cancels.value == 0)
+        wait.cancel()
+        await wait.value
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("a Checkout the service gave no attempt id and no expiry cannot be named, so the sheet waits for the payment")
+    func noExpiryKeepsWaiting() async {
+        let rig = Rig()
+        rig.service.checkoutAnswer.value = { SubscriptionCheckout(url: Self.checkoutPage, plan: $0) }
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.service.checkoutStatusReads.value.isEmpty)
+        #expect(rig.service.cancels.value == 0)
+    }
+
+    @Test("a new page after a restart does not wait for an earlier Checkout")
+    func restartDoesNotResurrectTheWait() async {
+        let (rig, moving) = await waitingRig()
+        #expect(rig.page.sheet == .waiting(.plus))
+        let relaunched = Rig(stored: rig.store.stored.value, clock: moving.clock)
+        #expect(relaunched.page.sheet == nil, "the wait is kept in memory only")
+        #expect(relaunched.page.content == .choose)
+    }
+
     @Test("Cancel while waiting expires Checkout and closes the sheet; nothing is charged (FR-010)")
     func cancelWaiting() async {
         let rig = Rig()
@@ -437,6 +900,158 @@ struct SubscriptionPageModelTests {
         await rig.page.updatePaymentMethod()
         #expect(rig.page.failure == copy)
         #expect(rig.page.canRetry == retry)
+    }
+
+    /// Each of the page's own calls, refused by the service as signed out.
+    enum SignedOutCall: String, CaseIterable, Sendable {
+        case checkout, portal, changePlan, cancelSubscription, receipts, cancelCheckout
+    }
+
+    @Test("an action the service refuses as signed out hides the kept plan and reaches the app once",
+          arguments: SignedOutCall.allCases)
+    func signedOutAction(call: SignedOutCall) async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews), paymentMethod: Self.visa))
+        #expect(rig.subscription.currentPlan == .plus)
+        switch call {
+        case .checkout:
+            rig.service.checkoutAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+            rig.page.choose(.pro)
+            await rig.page.continueToCheckout()
+            #expect(rig.page.failure == .signedOut)
+        case .portal:
+            rig.service.portalAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+            await rig.page.updatePaymentMethod()
+            #expect(rig.page.failure == .signedOut)
+        case .changePlan:
+            rig.service.planChangeAnswer.value = { _ in throw SubscriptionServiceError.signedOut }
+            rig.page.showChangePlan()
+            await rig.page.changePlan(to: .pro)
+            #expect(rig.page.failure == .signedOut)
+        case .cancelSubscription:
+            rig.service.cancelSubscriptionAnswer.value = { throw SubscriptionServiceError.signedOut }
+            rig.page.askToCancel()
+            await rig.page.confirmCancel()
+            #expect(rig.page.failure == .signedOut)
+        case .receipts:
+            rig.service.receiptsAnswer.value = .failure(SubscriptionServiceError.signedOut)
+            await rig.page.loadReceipts()
+        case .cancelCheckout:
+            rig.page.choose(.pro)
+            rig.service.checkoutAnswer.value = {
+                SubscriptionCheckout(url: Self.checkoutPage, plan: $0, attempt: Self.madeUpAttempt)
+            }
+            await rig.page.continueToCheckout()
+            rig.service.cancelFailure.value = SubscriptionServiceError.signedOut
+            await rig.page.cancelCheckout()
+            #expect(rig.page.failure == .signedOut)
+        }
+        #expect(!rig.page.canRetry)
+        #expect(rig.subscription.currentPlan == nil)
+        #expect(rig.page.content == .choose)
+        #expect(rig.store.saves.value.isEmpty, "the kept subscription is hidden, not deleted")
+        #expect(rig.store.stored.value.state.plan == .plus)
+        #expect(rig.signedOut.value == 1)
+    }
+
+    @Test("a plan change answered after a refusal elsewhere ended the session is neither shown nor kept")
+    func planChangeAfterRefusal() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.gate.value = gate
+        rig.service.planChangeAnswer.value = { SubscriptionSnapshot(.active(plan: $0, renewsOn: Self.renews)) }
+        rig.page.showChangePlan()
+        let change = Task { await rig.page.changePlan(to: .pro) }
+        try #require(await ShellFixtures.eventually { rig.service.planChanges.value == [.pro] })
+        rig.service.answer.value = .failure(SubscriptionServiceError.signedOut)
+        await rig.subscription.refresh()
+        #expect(rig.signedOut.value == 1)
+        release.finish()
+        await change.value
+        #expect(rig.subscription.currentPlan == nil)
+        #expect(rig.store.saves.value.isEmpty)
+        #expect(rig.store.stored.value.state.plan == .plus)
+    }
+
+    @Test("Checkout and the portal answered after the session ended open nothing in the browser")
+    func pagesAfterSessionEnded() async throws {
+        for call in ["checkout", "portal"] {
+            let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+            let (gate, release) = AsyncStream<Void>.makeStream()
+            rig.service.gate.value = gate
+            let task: Task<Void, Never>
+            if call == "checkout" {
+                rig.page.choose(.pro)
+                task = Task { await rig.page.continueToCheckout() }
+                try #require(await ShellFixtures.eventually { rig.service.checkouts.value == [.pro] })
+            } else {
+                task = Task { await rig.page.updatePaymentMethod() }
+                try #require(await ShellFixtures.eventually { rig.service.portals.value.count == 1 })
+            }
+            rig.sessionIsCurrent.value = false
+            release.finish()
+            await task.value
+            #expect(rig.opened.value.isEmpty, "\(call)")
+        }
+    }
+
+    @Test("a plan change answered after the session ended is neither shown nor kept")
+    func planChangeAfterSessionEnded() async throws {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.gate.value = gate
+        rig.service.planChangeAnswer.value = { SubscriptionSnapshot(.active(plan: $0, renewsOn: Self.renews)) }
+        rig.page.showChangePlan()
+        let change = Task { await rig.page.changePlan(to: .pro) }
+        try #require(await ShellFixtures.eventually { rig.service.planChanges.value == [.pro] })
+        rig.sessionIsCurrent.value = false
+        release.finish()
+        await change.value
+        #expect(rig.subscription.currentPlan == .plus)
+        #expect(rig.store.saves.value.isEmpty)
+    }
+
+    @Test("an action that fails for any other reason keeps the plan and reaches nobody")
+    func otherActionFailureKeepsPlan() async {
+        let rig = Rig(stored: SubscriptionSnapshot(.active(plan: .plus, renewsOn: Self.renews)))
+        rig.service.portalAnswer.value = { _ in throw SubscriptionServiceError.unreachable }
+        await rig.page.updatePaymentMethod()
+        #expect(rig.page.failure == .unreachable)
+        #expect(rig.subscription.currentPlan == .plus)
+        #expect(rig.store.saves.value.isEmpty)
+        #expect(rig.signedOut.value == 0)
+    }
+
+    @Test("Open checkout again answered already subscribed keeps the waiting sheet through the read and shows the paid plan")
+    func alreadySubscribedWhileWaiting() async {
+        let rig = Rig()
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.checkoutAnswer.value = { _ in throw SubscriptionServiceError.alreadySubscribed }
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        rig.service.readGate.value = gate
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        let before = rig.service.reads.value
+        let again = Task { await rig.page.openCheckoutAgain() }
+        _ = await ShellFixtures.eventually { rig.service.reads.value > before }
+        #expect(rig.page.sheet == .waiting(.plus), "kept while the subscription is read")
+        release.finish()
+        await again.value
+        #expect(rig.page.sheet == .subscribed(.plus))
+        #expect(rig.page.failure == nil)
+    }
+
+    @Test("Open checkout again answered already subscribed, with the plan not showing yet, keeps waiting with nothing said")
+    func alreadySubscribedWhileWaitingNotShown() async {
+        let rig = Rig()
+        rig.page.choose(.plus)
+        await rig.page.continueToCheckout()
+        rig.service.checkoutAnswer.value = { _ in throw SubscriptionServiceError.alreadySubscribed }
+        await rig.page.openCheckoutAgain()
+        #expect(rig.page.sheet == .waiting(.plus))
+        #expect(rig.page.failure == nil && !rig.page.canRetry)
+        rig.service.answer(.active(plan: .plus, renewsOn: Self.renews))
+        await rig.page.checkWaiting()
+        #expect(rig.page.sheet == .subscribed(.plus))
     }
 
     @Test("a subscription that already exists closes the sheet and reads the subscription again")
@@ -683,12 +1298,8 @@ struct SubscriptionPageModelTests {
     @Test("Needs you's Update payment method opens the Subscription page with the reason when Stripe's page cannot open")
     func needsYouUpdateFails() async throws {
         let rig = ShellRig()
-        rig.scriptSignIn(ownerExists: true)
         rig.runtime.fakeSubscriptionStore.stored.value = SubscriptionSnapshot(.paymentDue(Fixture.declined))
-        try rig.runtime.sessions.save(ShellFixtures.madeUpSessionToken)
-        let model = rig.makeModel()
-        await model.launch()
-        let context = try #require(model.screens)
+        let context = rig.context(subscriptionAccount: FakeSubscriptionStore.account)
         // The fake service has no portal page to give, so no browser opens.
         await context.updateSubscriptionPaymentMethod()
         #expect(rig.runtime.fakeSubscriptionService.portals.value == [.paymentMethodUpdate])

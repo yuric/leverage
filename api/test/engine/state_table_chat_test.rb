@@ -116,6 +116,11 @@ class StateTableChatTest < ActiveSupport::TestCase
       expect_events(kase) do
         seat_command(seat, command, { "id" => mention, "attempt_id" => attempt.id, "tokens" => 7, "spend" => 0.25 })
       end
+    when "fail_mention"
+      seat = own_seat
+      _, mention, attempt = open_attempt(seat)
+      expect_events(kase) { seat_command(seat, command, { "id" => mention, "attempt_id" => attempt.id }) }
+      assert_equal "failed", attempt.reload.ending
     when "delete_chat_message", "withdraw_mention"
       message, mention = open_attempt(own_seat)
       if command == "delete_chat_message"

@@ -186,7 +186,9 @@ first release of Leverage no log holds an event a released build wrote, so
 a version may still change in place; each such change is recorded in
 [decisions.md](decisions.md) (DB-48 is the first, DB-49 the second).
 `task.created` is written in version 3. Versions 1 and 2 are kept for the
-logs that hold them (DB-56, FR-041). `EventLog.append` takes no version, and the golden traces hold
+logs that hold them (DB-56, FR-041). `mention.attempt_ended` is written in
+version 2, whose ending adds `failed`; version 1 is kept for the logs that
+hold it (DB-58, FR-128). `EventLog.append` takes no version, and the golden traces hold
 only newest versions (`test/contract/traces_test.rb`).
 
 ## The event record
@@ -1251,7 +1253,12 @@ records the attempt protocol and harness isolation field, and
 [ADR 0033](../../docs/adr/0033-best-effort-isolation-for-app-run-replies.md)
 the best-effort isolation the owner accepted for all five harnesses. The state
 table’s `mention_machine` records the state and rearm flag on each
-mention event, including an interrupted or expired attempt. The
+mention event, including an interrupted, expired or failed attempt. The
+mentioned seat ends its own open attempt as failed with `fail_mention`
+when it cannot answer it (DB-58, awaiting the owner's question 45); the
+mention then waits for Ask again, as after expiry. `CreateTaskRequest`
+takes the proposing attempt's `attempt_id` beside `mention_id`, and the
+task request is refused unless that attempt is the open one (DB-59). The
 `mention.started` payload carries the run's `credential_id` or null for
 a seat that connects on its own. Replay restores this id and the log
 audit checks that each helper interruption report names the credential

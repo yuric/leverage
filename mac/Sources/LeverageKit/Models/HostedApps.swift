@@ -171,14 +171,19 @@ public struct DeployReceipt: Codable, Equatable, Sendable {
     }
 }
 
-/// `HostedRequestProgress`: the step a snapshot_work, build_image or
-/// deploy_app request is on, sent at least every 30 seconds while the
-/// helper works on it (FR-173, FR-175, FR-180).
+/// `HostedRequestProgress`: the step a snapshot_work, build_image,
+/// deploy_app, set_share or remove_app request is on, sent at least every
+/// 30 seconds while the helper works on it (FR-173, FR-175, FR-180,
+/// FR-187).
 public struct HostedRequestProgress: Codable, Equatable, Sendable {
     public enum Step: String, Codable, Sendable {
         case snapshot, build, upload
         case startDatabase = "start_database"
         case healthCheck = "health_check"
+        /// set_share's one step.
+        case share
+        /// remove_app's one step.
+        case remove
     }
 
     public let step: Step

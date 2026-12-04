@@ -25,15 +25,19 @@ Tests may name a host, so a second pass guards the way they could reach one
 (FR-074: no automated test reaches a real provider). The Mac's one provider
 transport, `ProviderHTTP()` with no arguments, sends to the real host. In
 mac/Tests it is allowed only in the files of TRANSPORT_ALLOWED, each with the
-reason it sends nothing, and a Swift test that both names a provider host and
-builds a transport or a session must route it to a stand-in (a
-`protocolClasses`, `StubURLProtocol` or `LEVERAGE_PROVIDER_API_BASE`
-override). This is a source rule. NOT PROVEN: that no test sends a request
-at run time. The Mac transport builds its own session, which no test support
-can intercept without a change to the transport; the loopback override it
-already has refuses any address but 127.0.0.1 and needs the test token marker
-(ProviderHTTPTests). The API server makes no provider request (its one
-outbound HTTP is hosted_account.rb).
+reason it sends nothing, and any other Swift test that both names a provider
+host and builds a transport or a session must route each to a stand-in: every
+`ProviderHTTP(...)` construction must itself receive a `standIn:` argument or
+the `providerAPIBase` (LEVERAGE_PROVIDER_API_BASE) loopback override among its
+own arguments, and a file that builds a `URLSession` must install
+`protocolClasses` or `StubURLProtocol`. A name elsewhere in the file that only
+contains `standIn` routes nothing. This is a source rule. At run time the transport enforces the same
+on the Mac (ProviderHTTPTestGuard): in a test process it sends only over the
+loopback override, which refuses any address but 127.0.0.1 and needs the test
+token marker, or answers in memory from a `ProviderHTTP.StandIn`, and stops the
+process before any other request. NOT PROVEN by this script: a request a test
+sends by other means than the transport. The API server makes no provider
+request (its one outbound HTTP is hosted_account.rb).
 
 Usage: python3 -I scripts/check_provider_hosts.py [--root DIR]
 Standard library and git only; exits 0 when no file outside ALLOWED names a
@@ -79,10 +83,16 @@ TRANSPORT_ALLOWED = {
         "each such read has an empty MemoryTokenVault or a login reader, so no token and no request",
     "mac/Tests/LeverageHelperTests/LoginReaderTests.swift":
         "a login reader reads a tool's output; the transport is passed but never used",
+    "mac/Tests/LeverageKitTests/ProviderHTTPTestGuardTests.swift":
+        "proves the run-time guard refuses the transport with no stand-in; every such call runs under the "
+        "guard's sendTrap, so a regression of the guard still sends nothing",
 }
 PRODUCTION_TRANSPORT = re.compile(r"\bProviderHTTP\(\)")
-BUILDS_TRANSPORT = re.compile(r"ProviderHTTP\(|URLSession|uncachedSession")
-STAND_IN = re.compile(r"protocolClasses|StubURLProtocol|providerAPIBase|LEVERAGE_PROVIDER_API_BASE")
+CONSTRUCTION = re.compile(r"\bProviderHTTP\(")
+# What routes one ProviderHTTP construction, read in that call's own arguments.
+ROUTES_TRANSPORT = re.compile(r"\bstandIn:|\bproviderAPIBase\b|\bLEVERAGE_PROVIDER_API_BASE\b")
+SESSION = re.compile(r"\bURLSession\b|\buncachedSession\b")
+ROUTES_SESSION = re.compile(r"\bprotocolClasses\b|\bStubURLProtocol\b")
 
 
 def tracked(root):
@@ -139,6 +149,40 @@ def problems(root, hosts):
     return found
 
 
+def arguments_of(text, start):
+    """The text of the call whose opening parenthesis is at `start`, up to its
+    balanced close (or the end of the file)."""
+    depth = 0
+    for at in range(start, len(text)):
+        if text[at] == "(":
+            depth += 1
+        elif text[at] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1:at]
+    return text[start + 1:]
+
+
+def in_comment(text, at):
+    """Whether position `at` follows `//` on its own line."""
+    return "//" in text[text.rfind("\n", 0, at) + 1:at]
+
+
+def unrouted(text):
+    """The line numbers of the transports and sessions a file builds that are
+    routed to no stand-in; a comment builds nothing."""
+    lines = []
+    for match in CONSTRUCTION.finditer(text):
+        if in_comment(text, match.start()):
+            continue
+        if not ROUTES_TRANSPORT.search(arguments_of(text, match.end() - 1)):
+            lines.append(text.count("\n", 0, match.start()) + 1)
+    if not ROUTES_SESSION.search(text):
+        lines += [text.count("\n", 0, match.start()) + 1 for match in SESSION.finditer(text)
+                  if not in_comment(text, match.start())]
+    return sorted(set(lines))
+
+
 def transport_problems(root, hosts):
     found = []
     shape = pattern(hosts)
@@ -156,9 +200,12 @@ def transport_problems(root, hosts):
             if PRODUCTION_TRANSPORT.search(line) and name not in TRANSPORT_ALLOWED:
                 found.append(f"{name}:{number}: the production provider transport with no stand-in in a test "
                              "(FR-074); route it to a stand-in or add the file to TRANSPORT_ALLOWED with a reason")
-        if shape.search(text) and BUILDS_TRANSPORT.search(text) and not STAND_IN.search(text):
-            found.append(f"{name}: names a provider host and builds a transport or session, but routes none to "
-                         "a stand-in (FR-074)")
+        # A file of TRANSPORT_ALLOWED builds unrouted transports for the
+        # reason given there.
+        if shape.search(text) and name not in TRANSPORT_ALLOWED:
+            for number in unrouted(text):
+                found.append(f"{name}:{number}: names a provider host and builds a transport or session here "
+                             "that is routed to no stand-in (FR-074)")
     return found
 
 

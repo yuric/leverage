@@ -187,6 +187,10 @@ The Mac calls answer with this object wherever they say `app`.
   and can undo both with `SET` or as the owner. The Live app card says
   "The app's database is full".
 - `live_image_digest` and `deployed_at` are null until a deploy goes live.
+  `deployed_at` is also null for a `live` app whose version was put back
+  from a deploy record written before the replaced version's deploy time
+  was kept (The deploy object): that time is unknown, and the admin page
+  shows it as "Unknown", not "Not deployed".
 
 ### Request a push grant
 
@@ -264,17 +268,56 @@ Response `201 Created`:
 - The grant binds `image_digest`, `action_id`, `task_id`, `workspace_id`,
   the account and the `manifest`. The hosting service deploys only that
   digest (HA-7); another image pushed with the credentials runs nowhere.
-- `new_app` is true when this grant made the app and its place.
+- `new_app` is true when this grant made the app and its place. The
+  place, the name, the task's binding and the app are one write, so a
+  call that fails takes no place and claims no name. A new `web_app`
+  also takes one of the service's web app places in that write: a count
+  of the web apps made and not yet removed, which the write raises only
+  while it is below the places the Lambda quota leaves ([Web app
+  places](../../infra/hosted-apps/README.md#web-app-places)), so two
+  calls at once cannot both take the last one and no quota is read live.
+  A refused write is read again, and the call is refused `403
+  web_app_places_full` only when the count it reads has no place left;
+  with room it is tried again. The app's removal gives the place back
+  once, in the write that marks it removed; an app whose route was
+  withdrawn keeps its place until then. A place whose app's first grant
+  never completed is given back an hour after the app was made, while
+  the app still has no grant; a later grant for its task takes a place
+  again first, under the places, and is refused `403
+  web_app_places_full` when none is left. A `static_site` takes none.
+  The repository is made on every grant, so one a failed call left
+  unmade is made by the next. Each making is recorded first, only while
+  the app is not being removed, and a removal deletes the repository
+  once more after every recorded making has ended (90 seconds at most),
+  so a grant never leaves a repository behind a removal.
+- The grant becomes the app's newest in one write that also checks the
+  app is not being removed, its account is not locked or deleted, and no
+  deletion of the digest's image can still land.
 
 Refusals, besides the session's: `403 budget_reached` while the budget's
 stop holds, for a new app and for a redeploy of an app already there
 alike, with no app made and no place taken (HA-13, HA-21); `403
 app_limit_reached` when the task has
 no app yet and the account's apps holding a place already reach its live
-apps limit (HA-18); `409 binding_mismatch`; `409 stack_changed`; `409
+apps limit (HA-18); `403 web_app_places_full` when the task has no app
+yet, the manifest's stack is `web_app` and every web app place is taken,
+with no app made and no place taken (a redeploy of an app already there
+takes no new place); `503 unavailable` with `Retry-After: 1` when other
+new web apps' writes kept meeting this one's on the places' count, and
+`503 unavailable` with `Retry-After: 60` when a web app's place would
+be taken before the places' count is initialized (the service's
+provisioning does it before the service takes traffic,
+[Web app places](../../infra/hosted-apps/README.md#web-app-places));
+`409
+binding_mismatch`; `409 stack_changed`; `409
 app_removed` when the task's app was taken down, whose name is never
-reused, so the task cannot deploy again; `502 account_service_unavailable`
-when the limit cannot be read.
+reused, so the task cannot deploy again, also when its removal began
+during the call; `403 account_locked` or `403 account_deleted` when the
+account changed during the call; `502 account_service_unavailable`
+when the limit cannot be read; `503 unavailable` with `Retry-After: 1`
+while the image with the grant's digest is being deleted (a redeploy's
+cleanup or a Waive), after which the call issues the grant. A deletion
+whose worker stopped holds such grants for at most 16 minutes.
 
 Idempotency: not idempotent. Each call issues a new grant, and a new grant
 supersedes every earlier grant of the same app: a deploy under an earlier
@@ -303,7 +346,14 @@ Request:
 digest_mismatch`.
 
 Response `202 Accepted` for a new deploy, `200 OK` when the grant already
-has one: [the deploy object](#the-deploy-object).
+has one: [the deploy object](#the-deploy-object). The grant's binding to
+its deploy and the deploy itself are written in one transaction, so a
+call whose answer was lost is repeated and answered the deploy. While
+that deploy is still `queued`, a repeat, or a call that lost the binding
+to another at the same moment, asks its worker again. Only one delivery
+of the worker runs a deploy's steps at a time: another stops before doing
+anything, until the first's hold has passed (the worker's 15-minute
+timeout).
 
 Refusals, besides the session's: `404 not_found` for a grant of another
 account or none; `409 grant_expired` after the grant's `expires_at`; `409
@@ -354,9 +404,9 @@ reports to the server at least every 30 seconds.
   | `function` | Makes or updates the function and publishes a new version beside the live one (`web_app`), or unpacks the site's files (`static_site`) | Start the database |
   | `migrate` | Sends the new version the migrate event (`web_app` with a database only) | Check it answers |
   | `health_check` | Calls the new version's health check path until it answers 2xx, for at most 120 seconds | Check it answers |
-  | `switch` | Points the app's route at the new version | Check it answers |
-  | `cleanup` | Deletes the previous version, then its image | Check it answers |
-  | `receipt` | Signs the receipt, and stores it with `succeeded` only while the app is still live on this deploy and its account is not locked or deleted; otherwise the deploy fails with the code of what came first | Check it answers |
+  | `switch` | Points the app's route at the new version: the route, the app's live version, the deploy's switch and what it replaced are one write, made only while the app is not being removed, the grant is its newest, no Waive revoked it and the app is still live on the deploy read; when a Waive put another version back meanwhile, the switch reads the app again. A deploy tried again after its switch goes straight to `receipt`, with no second migration or health check | Check it answers |
+  | `receipt` | Signs the receipt, and stores it with `succeeded` only while the app is still live on this deploy, its account is not locked or deleted and no Waive revoked its grant; otherwise the deploy fails with the code of what came first | Check it answers |
+  | `cleanup` | Not reported: once the deploy has `succeeded`, about 95 seconds after the receipt, the worker deletes what the deploy before it replaced, two versions back: the version, then its image if no newer grant can still bring it live, or a static site's files once two looks at the edge store, 60 seconds apart, found it naming other files. The version this deploy replaced stays, so a Waive after the Mac refused the receipt can put it back. A failure here, or files the edge store still names, leaves the deploy `succeeded`; the hourly sweep has a teardown worker finish the cleanup | none |
 
 - `failure` is null, or `{"code": "<code>", "message": "<plain words>"}`
   once `state` is `failed`. The codes, and the cause the helper reports in
@@ -367,7 +417,7 @@ reports to the server at least every 30 seconds.
   | `image_not_found` | The repository has no image with the digest | `push_failed` |
   | `image_invalid` | The image is not a `linux/arm64` image Lambda accepts, or a static site's image has no `/site/` folder or is over a [static site's caps](#static-site-caps) | `push_failed` |
   | `database_failed` | The database or login could not be made | `hosting_unreachable` |
-  | `function_failed` | The function or its version could not be made | `hosting_unreachable` |
+  | `function_failed` | The function or its version could not be made, or the version would not run this deploy's image (below) | `hosting_unreachable` |
   | `migration_failed` | The migrate event's answer was not the app's [migrated answer](#events-the-hosting-service-sends-an-app) | `health_check_failed` |
   | `health_check_failed` | The health check did not answer 2xx within 120 seconds | `health_check_failed` |
   | `superseded` | A newer grant for the app was issued | none: the newer grant's deploy is the one that counts |
@@ -376,8 +426,85 @@ reports to the server at least every 30 seconds.
   | `app_removed` | The app was taken down while the deploy ran | `hosting_unreachable` |
   | `internal` | Anything else | `hosting_unreachable` |
 
+  Deploys of one app update the same function, and Lambda publishes a
+  version from whatever the function's unpublished code is when asked.
+  So a `web_app` version is published only from the deploy's own code
+  update: once that update has finished, the function must still hold
+  the code it returned and the environment it set, and the version is
+  published bound to that code and the revision read (`PublishVersion`
+  with `CodeSha256` and `RevisionId`). Another deploy's update in between
+  fails the deploy `function_failed` with the message "another deploy
+  changed the function before its version was published", with no
+  version made. The version's resolved image is then read back on every
+  run of the step, before anything calls it, and again at `receipt`
+  before signing, also for a deploy tried again after its switch: a
+  digest other than the deploy's fails it `function_failed`, "the
+  published version runs another image", and no receipt is signed. At
+  the function step nothing has switched yet. A switched deploy that has
+  no receipt and still owns the app's route is read again on every run of
+  its worker, before anything else, so a newer grant or a Waive that stops
+  its receipt does not skip the check. When it runs another image, the
+  deploy records that, whatever the app serves by then, and repairs the
+  route while the app is still live on it. The version it replaced is put
+  back as a Waive puts it back, only when that version's deploy is known,
+  was never found running another image, was not waived, and its version
+  is still there and runs its approved digest. The app stays `live` on it,
+  its address serves that version again, and the app object's
+  `live_image_digest` and `deployed_at` are that deploy's. Otherwise the
+  route is withdrawn: the app goes back to `reserved` with no live image,
+  its address answers 404 "No app here", and the owner's next deploy, or
+  Remove app, goes on from there. A Waive of a deploy of such an app
+  still takes only what that deploy made when an earlier deploy had gone
+  live. An app a later deploy switched meanwhile is left as it is. Once
+  the route no longer names the rejected version, the version is
+  deleted, and a router that still holds the old route reads it again at
+  once. A version that was to go back but runs another image is recorded
+  the same way on its own deploy, `succeeded` or not, and deleted once no
+  route names it, so a router that still holds a route to it from before
+  the switch reads the route again at once too. A switched version that
+  Lambda no longer has is handled as one that runs another image, with
+  the message "the published version is no longer there", so the address
+  never stays at a version that answers 502. A repair that fails stays
+  pending; the deploy's later deliveries and the hourly sweep try it
+  again until the route is safe. The sweep also asks for the check of a
+  switched deploy with no receipt whose version was never read, 15
+  minutes after it started: for up to 7 days, and for as long as it
+  still owns the app's live route. The sweep's teardown worker only
+  checks the version and repairs the route; it never runs a step, claims
+  the deploy or signs a receipt, which stays with the deploy worker.
+  Either way the deploy fails `function_failed`.
+  An older deploy record that names the replaced version but neither its
+  deploy time nor its manifest puts back the manifest of that version's
+  grant, and leaves `deployed_at` null, as unknown. The helper reports that as
+  `hosting_unreachable`, so the task's Live app card shows the deploy as
+  failed, with Try again and Waive, not the version that answers. So no
+  receipt names an image the app does not run, and no version that runs
+  another image goes on serving (HA-7). The binding
+  is tested against stubbed and in-memory Lambda, not on AWS.
+
 - `receipt` is null until `state` is `succeeded`, and then
   [the receipt](#the-receipt).
+- No step up to and including `switch` begins more than 15 minutes after
+  `started_at`: a worker that would (one delivered late, or a retry) fails
+  the deploy with `internal` instead. The deadline is enforced only where
+  the switch is submitted: its transaction is not sent after minute 15.
+  The connection, TLS and read waits for its answer are each bounded by
+  the time left, not their sum, and a transaction whose answer did not
+  come may still commit later, so the switch can land after minute 15.
+  The worker reads such a deploy back: when its switch committed, the edge
+  is mended from the name entry and the deploy goes on to its receipt.
+  The deploy is failed only while it is still unswitched, so a switch that
+  commits after that read is not recorded as failed either: the deploy
+  goes on to its receipt. A deploy already switched goes on to its
+  receipt, and a switch is recorded only once, so what it replaced stays.
+  The helper follows a deploy for 17 minutes; that a late commit always
+  lands within them is not verified against DynamoDB.
+- A deploy that is `queued` or `running` and whose `step_started_at` is
+  more than 16 minutes old has no worker left (the deploy worker stops
+  after 15 minutes, and each step sets `step_started_at`): its own
+  account's read, or the hourly sweep if nobody reads it, fails it with
+  `internal`, and a worker that starts it late does nothing. A read of
+  another account's deploy changes nothing.
 
 A failed deploy changes nothing that was live: the live version, its route
 and its database stay (HA-11). A failed first deploy keeps the app
@@ -538,10 +665,56 @@ Request:
   login, images and files, in that order, and its place is released. The
   name is kept, retired.
 - With a `grant_id`, only what that grant's deploy made goes. When the app
-  is `reserved` (no deploy ever went live), that is the whole app, and its
-  place is released. When an earlier version is live, it is only the
+  is `reserved` and no deploy ever went live, that is the whole app, and
+  its place is released. An app whose route was withdrawn because a
+  version ran another image (The deploy object) is `reserved` too, but
+  when an earlier deploy had gone live, only the waived deploy's own goes,
+  and the function and database stay. The app records which grant's
+  deploy made its database and which made its function, before each is
+  made; when either was made by another grant's deploy, only the waived
+  deploy's own goes too, so a Waive of a grant that made nothing (its
+  push failed) takes nothing of the app's, and the app keeps its place.
+  The whole app's removal begins only while those records are still as
+  read. When an earlier version is live, it is only the
   version that deploy published, and its image if no live version uses
-  it; the live version, its route and its database stay.
+  it; the live version, its route and its database stay. When that
+  deploy failed after its `switch` and so is what is live, and the app was
+  live before it, the route and the app go back to the version that was
+  live before, only while no later deploy has switched, that version's
+  deploy was never found running another image and was not waived, and
+  its version still runs its approved digest, and then the failed version
+  goes as above; the earlier version and its database stay. When that
+  version may not go back, the route is withdrawn instead, as in The
+  deploy object, and the failed version goes all the same.
+  This holds also for a deploy that `succeeded` whose receipt the Mac
+  refused: the version it replaced is kept until the next deploy's
+  cleanup. The route and the app's live version go back in one write.
+  When it is what is live, the app was not live before it and no other
+  grant's deploy made its database or function, the whole app goes,
+  only while the app is still as read: when a newer deploy
+  went live meanwhile, the choice is made again and only the waived
+  deploy's own goes. When it is what is live and the version before it cannot be
+  put back (a later cleanup deleted it, or the deploy's record does not
+  name it), nothing goes and the answer is `200 done` with the app
+  `live`. A Waive first revokes the grant and fails a deploy that has not
+  ended, so a deploy still queued or running never switches or gets a
+  receipt afterwards; the record of a site unpack is written only while the
+  deploy has not ended and its grant is not revoked, so no unpack begins
+  after the Waive. A worker already publishing the deploy's version or
+  unpacking its files when the Waive came records them afterwards, so the
+  removal first waits until neither may still be under way, and stays
+  `running` meanwhile. It deletes the deploy's recorded version and every
+  version of the app's function whose description is the deploy's ID. A
+  publication that answered nothing keeps its mark for 16 minutes, and the
+  removal stays `running` until that has passed and Lambda has been asked
+  for the deploy's versions again, so such a version goes too; a static deploy's files go even when its unpacker
+  never answered. An image goes only if neither the live version nor
+  the version a Waive of it would put back uses it; while another
+  deletion of the same image may still land, the removal stays `running`
+  and the hourly sweep finishes it. A version that was ever routed to is deleted only
+  after the 95 seconds a redeploy's cleanup waits for the routers, and a
+  shared site's files only once two looks at the edge store, 60 seconds
+  apart, found it naming other files.
 
 Response `202 Accepted` while the removal runs, `200 OK` once it is done:
 
@@ -556,16 +729,22 @@ Response `202 Accepted` while the removal runs, `200 OK` once it is done:
 ```
 
 `removal.state` is `running` or `done`; `scope` is `app` or `deploy`. For
-scope `deploy` the app object shows the app as it is left, `live` or
-`removed`.
+scope `deploy` the app object shows the app as it is left, `live`,
+`reserved` (its route withdrawn) or `removed`.
 
-Refusals, besides the session's: `404 not_found` when the task has no app,
-or `grant_id` names no grant of the app; `409 binding_mismatch`.
+Refusals, besides the session's: `404 not_found` when the task has no app;
+`404 grant_not_found` when the task has an app but `grant_id` names no
+grant of it; `409 binding_mismatch`. A grant is kept from its issue as
+long as the record of its app, so a Waive finds it however late, also one
+whose push failed and that started nothing.
 
 Idempotency: safe to repeat, and the helper repeats it every 2 seconds
 until it answers `200` with `removal.state` `done`. A removal of an app
 already `removed` answers `200 done`. Each step of a removal is safe to
-repeat.
+repeat. A removal still running 15 minutes after its worker was started
+(the worker's timeout) is started again by the next call, which the helper
+makes for 17 minutes, or by the hourly sweep, so one whose worker failed
+every attempt does not stay `removing`.
 
 ## Account service calls
 
@@ -776,7 +955,8 @@ body.
 Removes the whole app as Remove app does with `grant_id` null. Response
 `202 Accepted` while it runs, `200 OK` once it is `removed`:
 `{"app_id": "...", "state": "removing"}`. Idempotent; the account service
-repeats it until `200`.
+repeats it until `200`, and a call 15 minutes after the removal's worker
+was started, or the hourly sweep, starts it again, as for Remove app.
 
 ### Set an account's state
 
@@ -1066,7 +1246,22 @@ it. The budget's stop leaves the store alone: live apps keep serving
 (HA-13). Every write of a name entry
 updates the store at once; a withdrawal that fails fails the call, which
 is then tried again, and a publish that fails leaves the site on the
-router. The hourly figures reconcile the whole store with the name table.
+router. The hourly figures reconcile the whole store with the name table,
+mending each name they find amiss from its entry as it is then, not as
+their scan read it, and the hourly job fails when a mend failed. Every
+write of the store names the store's current ETag and is checked against
+the name entry after that ETag is read: it is made only while the entry
+is publishable and names the prefix written. A withdrawal (before it
+deletes the name), and a deletion of a site's previous files, change the
+store's ETag once the entry has moved, so a write already past its check
+fails on its stale ETag, and its next attempt finds the entry moved and
+stops; a write that landed before is deleted. A completed withdrawal wins
+over every write still in flight, whether or not the name was there. A site's previous files
+are deleted only after that change and two looks at the store itself, 60
+seconds apart, that found it not naming them; a look that fails keeps
+them. So the edge never serves files that are gone. That a write with a
+stale ETag always fails rests on the key value store's documented
+behavior and has not been tried on AWS.
 A file from the bucket carries `Cache-Control: public, max-age=60` for
 the browser. A WAF rate rule limits each address to `WafRateLimit`
 requests in 5 minutes (1,000 by default), shared static sites and the
@@ -1119,8 +1314,10 @@ ending in `/`.
 | 403 | `account_locked` | The account is disabled (HA-23) |
 | 403 | `account_deleted` | The account is being torn down or was (HA-24) |
 | 403 | `app_limit_reached` | A new app over the account's live apps limit (HA-18) |
+| 403 | `web_app_places_full` | A new web app while every web app place the Lambda quota leaves is taken |
 | 403 | `budget_reached` | A push grant or a new deploy while the budget's stop holds, at the apps account's cost bar (HA-13, HA-21) |
 | 404 | `not_found` | No such grant, deploy, app or account for this caller |
+| 404 | `grant_not_found` | Remove app with a `grant_id` that names no grant of the task's app, which is there |
 | 409 | `binding_mismatch` | The task's app is bound to another `action_id` |
 | 409 | `stack_changed` | The manifest's stack differs from the app's |
 | 409 | `grant_expired` | The grant's `expires_at` has passed |

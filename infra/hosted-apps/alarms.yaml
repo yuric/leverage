@@ -304,6 +304,59 @@ Resources:
       FilterPattern: '{ $.event = "deploy_error" }'
       MetricTransformations:
         - {MetricNamespace: Leverage/Hosting, MetricName: DeployFailures, MetricValue: '1', Unit: Count}
+  # The site unpacker was throttled, or its answer never came (a lost
+  # connection): the deploy fails as function_failed, and neither shows in
+  # the unpacker's own Errors.
+  SiteUnpackFailuresMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-deploy
+      FilterName: leverage-hosting-site-unpack-failures
+      FilterPattern: '{ $.event = "site_unpack_failed" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: SiteUnpackFailures, MetricValue: '1', Unit: Count}
+  # A new web app refused because every web app place the control API
+  # counts is promised (README, Web app places). Grants take places at
+  # once and Lambda reservations come later, at the first deploy, so the
+  # places alarms below can still show room while admission is full.
+  WebAppPlacesFullMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-control
+      FilterName: leverage-hosting-web-app-places-full
+      FilterPattern: '{ $.event = "web_app_places_full" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: WebAppPlacesFull, MetricValue: '1', Unit: Count}
+  # The initialization or the hourly mend of the web app places' count failed.
+  WebPlacesReconcileFailuresMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-figures
+      FilterName: leverage-hosting-web-places-reconcile-failures
+      FilterPattern: '{ $.event = "web_places_reconcile_failed" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: WebPlacesReconcileFailures, MetricValue: '1', Unit: Count}
+  # A deploy that had switched was found to serve a version running
+  # another image, or one Lambda no longer has: the earlier version was put back, the route withdrawn,
+  # or the repair left pending, and the deploy failed function_failed. A
+  # pending repair is tried again by a teardown worker the hourly sweep
+  # starts, which logs the line again there; both count into one metric.
+  DeployWrongImageMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-deploy
+      FilterName: leverage-hosting-deploy-wrong-image
+      FilterPattern: '{ $.event = "deploy_wrong_image" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: DeployWrongImage, MetricValue: '1', Unit: Count}
+  TeardownWrongImageMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/lambda/leverage-hosting-teardown
+      FilterName: leverage-hosting-teardown-wrong-image
+      FilterPattern: '{ $.event = "deploy_wrong_image" }'
+      MetricTransformations:
+        - {MetricNamespace: Leverage/Hosting, MetricName: DeployWrongImage, MetricValue: '1', Unit: Count}
   # A database over the size cap that could not be closed, by the hourly
   # figures or by the guard; both count into one metric.
   FiguresCloseFailuresMetric:
@@ -425,6 +478,66 @@ Resources:
       AlarmDescription: A deploy step raised and the deploy failed; deploy_error names the step and the error class.
       Namespace: Leverage/Hosting
       MetricName: DeployFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  SiteUnpackFailures:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: SiteUnpackFailuresMetric
+    Properties:
+      AlarmName: leverage-hosting-site-unpack-failures
+      AlarmDescription: A static deploy failed because the site unpacker was throttled or never answered; site_unpack_failed names the deploy and the reason.
+      Namespace: Leverage/Hosting
+      MetricName: SiteUnpackFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  WebAppPlacesFull:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: WebAppPlacesFullMetric
+    Properties:
+      AlarmName: leverage-hosting-web-app-places-full
+      AlarmDescription: A new web app was refused web_app_places_full because every web app place the control API counts is promised (README, Web app places).
+      Namespace: Leverage/Hosting
+      MetricName: WebAppPlacesFull
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  WebPlacesReconcileFailures:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: WebPlacesReconcileFailuresMetric
+    Properties:
+      AlarmName: leverage-hosting-web-places-reconcile-failures
+      AlarmDescription: The initialization or the hourly mend of the web app places' count failed; web_places_reconcile_failed names the error, and admission stays closed until the count is initialized (README, Web app places).
+      Namespace: Leverage/Hosting
+      MetricName: WebPlacesReconcileFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Topic]
+  DeployWrongImage:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: [DeployWrongImageMetric, TeardownWrongImageMetric]
+    Properties:
+      AlarmName: leverage-hosting-deploy-wrong-image
+      AlarmDescription: A switched deploy was found serving a version that runs another image or is gone, or a version to put back runs another image; deploy_wrong_image names the deploy and whether the earlier version was put back, the route withdrawn, or the repair is still pending.
+      Namespace: Leverage/Hosting
+      MetricName: DeployWrongImage
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -732,8 +845,9 @@ Resources:
   # not. ConcurrentExecutions counts only what runs, so it never showed the
   # reservations that use the quota up.
   # The deploy worker waits on the site unpacker; a throttled invoke fails
-  # the deploy as function_failed with no log line, and the unpacker never
-  # runs, so its Errors alarm stays quiet.
+  # the deploy as function_failed, and the unpacker never runs, so its
+  # Errors alarm stays quiet. The deploy worker's site_unpack_failed line
+  # (SiteUnpackFailures) counts it too, from the deploy's side.
   SiteUnpackThrottles:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -791,14 +905,15 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref Topic]
       OKActions: [!Ref Topic]
-  # Fewer than 2 reservable executions left: the next new web app's deploy
-  # fails at its function step with function_failed (README, Web app
-  # places).
+  # Fewer than 2 reservable executions left: the control API refuses new
+  # web apps once its own count reaches the places, and a deploy whose
+  # reservation Lambda refuses fails at its function step with
+  # function_failed (README, Web app places).
   AppPlacesFull:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: leverage-hosting-app-places-full
-      AlarmDescription: No web app place is left; each new web app fails with function_failed until places are freed or the quota is raised (README, Web app places).
+      AlarmDescription: No web app place is left; new web apps are refused or fail with function_failed until places are freed or the quota is raised (README, Web app places).
       Metrics:
         - Id: left
           Expression: !Sub '(${ConcurrencyQuota} - 100 - (claimed - unreserved)) * 0.5'
