@@ -3198,8 +3198,14 @@ skeleton's pull request description, as rule AR-004 asks.
     Cancel or Remove app can name the place, and a deploy added back is a
     new action that the hosting service refuses `binding_mismatch`.
     Editing a deploy's description or place keeps the action
-    ([#286](https://github.com/yuric/leverage/pull/286)). Removing it does
-    not. *Chosen meanwhile:* no change. The recommended fix would keep the
+    ([#286](https://github.com/yuric/leverage/pull/286)). Removing it did
+    not. *Shipped meanwhile:* the refusal below. Edit contract and Complete
+    contract are refused `invalid_state`, with a `reason` that says to keep
+    the deploy or cancel the task, when the new contract has no deploy
+    while the task's deploy may hold a place or has a teardown still out.
+    It needs no new event and no change to the PRD's command table, and
+    Cancel still takes the place down. The owner still chooses the final
+    semantics from the options below. The recommended fix would keep the
     old row as revoked and queue the existing `remove_app` teardown, as
     Cancel does. It needs things the contract lacks:
     - `action.revoked` and the queued teardown among Edit contract's
@@ -3211,10 +3217,10 @@ skeleton's pull request description, as rule AR-004 asks.
       app_removed`.
 
     Three options:
-    - **Leave it** (chosen). The place stays reserved and counts against
+    - **Leave it**. The place stays reserved and counts against
       the account's live apps limit until an admin removes the app.
     - **Refuse the edit** `invalid_state` while the deploy may hold a
-      place. Proposed PRD sentence: "Edit contract cannot remove Deploy a
+      place (shipped meanwhile). Proposed PRD sentence: "Edit contract cannot remove Deploy a
       live app once the helper has asked for its push grant; Waive or
       Cancel takes its app down."
     - **Tear the place down at the edit**, as the recommended fix above

@@ -10,7 +10,7 @@ module Leverage
     # An action keeps its row, and its state, where the new contract has
     # the same kind and description at the same position; any other is
     # removed and added anew. The task's Deploy a live app (at most one),
-    # open or waived with its teardown unfinished (kept_deploy), keeps its
+    # open or waived (kept_deploy), keeps its
     # row wherever the new contract has a deploy, with the
     # description and position the contract gives it: the hosting service
     # binds the task's app to that action's id, so a new id would get
@@ -43,15 +43,24 @@ module Leverage
     end
 
     # The task's Deploy a live app that keeps its row, when the new
-    # contract still has a deploy, or nil: an open one, or a waived one
-    # whose teardown is queued or failed, so its result and Try again still
-    # name it (FR-187).
-    def kept_deploy(task, existing, inputs)
+    # contract still has a deploy, or nil: an open one, or a waived one,
+    # whose teardown may be queued, failed or done. A waived deploy keeps
+    # its state too: its teardown's result and Try again still name it
+    # (FR-187), and once its app is removed the hosting service refuses
+    # the task's next push grant (app_removed), so a fresh deploy in its
+    # place could never run.
+    def kept_deploy(_task, existing, inputs)
       return unless Array(inputs).any? { |input| input.to_h.symbolize_keys[:kind] == HostedApps::DEPLOY }
 
-      existing.find do |action|
-        HostedApps.deploy?(action) && (!HostedApps::ENDED.include?(action.state) || HostedApps.teardown_pending?(task, action))
-      end
+      existing.find { |action| HostedApps.deploy?(action) && !%w[revoked done].include?(action.state) }
+    end
+
+    # Letting the failed gate that stopped Deploy a live app through clears
+    # that gate only: the deploy is requested again and waits for the
+    # owner's approval of the image shown, since only that approval binds
+    # its digest (FR-176).
+    def request_again(ctx, action, rule_check:)
+      move(ctx, action, "action.requested", command: "override_check", cause_id: RuleChecks.last_overridden(rule_check)&.id)
     end
 
     def for_task(task)

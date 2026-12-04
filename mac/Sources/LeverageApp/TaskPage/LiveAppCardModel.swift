@@ -60,9 +60,13 @@ final class LiveAppCardModel {
         card = LiveAppCard.make(page: page, app: app)
     }
 
-    /// Runs a button of the card. A button the card does not offer sends nothing.
-    func perform(_ button: LiveAppButton) async {
-        guard let card, card.buttons.contains(button), !isBusy else { return }
+    /// Runs a button of the card the owner clicked: `shown`, which the
+    /// button takes when it is clicked, or the card now. The request names
+    /// what that card showed, so a read that arrives before it is sent
+    /// cannot swap in the next image (FR-176). A button the card does not
+    /// offer sends nothing.
+    func perform(_ button: LiveAppButton, on shown: LiveAppCard? = nil) async {
+        guard let card = shown ?? card, card.buttons.contains(button), !isBusy else { return }
         let action = card.actionID
         switch button {
         case .open:
@@ -81,7 +85,17 @@ final class LiveAppCardModel {
             let command = InboxSolutionCommand(.approveAction, id: action, binding: binding)
             await run("approve-\(action)-\(binding.itemID)") { try await self.api.submitSolution(command, key: $0) }
         case .stop:
-            await run("stop-\(action)") { try await self.api.stopAction(actionID: action, key: $0) }
+            // The server stops only the image this card shows (FR-176).
+            guard let shownApproval = card.approval else {
+                failure = ShellCopy.sentence(for: LeverageClientError.refused(
+                    Refusal(code: .invalidState, ruleID: nil, reason: nil)))
+                return
+            }
+            let binding = SolutionBinding(
+                itemID: shownApproval.itemID, revision: shownApproval.revision, choice: .stop,
+                shownValues: shownApproval.shownValues)
+            let command = InboxSolutionCommand(.stopAction, id: action, binding: binding)
+            await run("stop-\(action)-\(binding.itemID)") { try await self.api.submitSolution(command, key: $0) }
         case .waive:
             await run("waive-\(action)") { try await self.api.waiveAction(actionID: action, key: $0) }
         case .returnForRework:

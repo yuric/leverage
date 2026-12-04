@@ -22,7 +22,9 @@ module Leverage
       # draft). After task.cancelled, Actions revokes the task's open
       # actions before the holds close (L208, trace 22). A Deploy a live app
       # that had started asks the helper to take down only what that deploy
-      # created (remove_app, scope deploy, its grant; FR-180).
+      # created (remove_app, scope deploy, its grant; FR-180). A waived
+      # deploy whose teardown failed gets that teardown again, since the
+      # item that offered Try again is resolved with the others (FR-187).
       #
       # Params: id (the task).
       class Cancel < Entry
@@ -39,6 +41,7 @@ module Leverage
           HostedApps.withdraw(ctx, @task)
           deploy = HostedApps.open_deploy(@task)
           HostedApps.tear_down(ctx, @task, deploy) if deploy
+          HostedApps.tear_down_again(ctx, @task)
           Leases.end_lease(ctx, @task)
           Review.where(workspace_id: @task.workspace_id, task_id: @task.id, verdict: nil).find_each do |review|
             Leases.end_lease(ctx, review)
