@@ -24,9 +24,11 @@ full criteria. The shipping default stays in place.
 
 The [signed diagnostic](../beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
 ran the hosted API from read-only package media with a synthetic permit.
-The private Mac app also exercised ordinary hosted sign-in and grant
-redemption. Public release authorization and clean-hardware qualification
-remain open.
+The private debug Mac app exercised ordinary hosted sign-in and grant
+redemption with a compiled-in manifest, memory stores and no hosted-app
+or subscription client. The signed and notarized customer app, public
+release authorization, Keychain-backed binding and clean hardware remain
+open.
 
 ## Comparison
 
@@ -42,9 +44,13 @@ containers reported 542.38–586.78 MiB combined working set. Those
 samples exclude the shared Docker VM. The signed app occupied 215,024
 KiB. The signed private workspace app occupied 675,028 KiB, an
 increase of 460,004 KiB for the app bundle alone. The managed builder
-is a separate package.
+is a separate package. The strict debug app’s nested guest occupied
+583,080 KiB and its outer executables occupied 91,948 KiB. The two
+app bundles contain different binaries and services.
 
-A fresh signed private workspace used a 2 GiB guest. During a
+The sampled private debug image (a7ed09ff, source 1794c923) ran the
+API and PostgreSQL in a 2 GiB guest. The beta.6 sample also included
+sweep and backup. The host was Mac15,14, macOS 26.5.1 (25F80), 96 GiB. During a
 25-second hold of the observed Task board, 24 samples showed
 204.42–204.83 MiB RSS in the Mac app tree and 2,641.97–2,642.05 MiB RSS
 in its dedicated Virtualization service. The largest combined sample
