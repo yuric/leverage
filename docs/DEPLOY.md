@@ -149,6 +149,11 @@ below were current, so none of them has had a live app. By release tag:
   Stop as numbered choices, which these releases send bound to the item
   and the digest the API lists, so those work. Update the app.
 
+The hosting service's first deployment is the release of
+[ADR 0035](adr/0035-one-fenced-lease-per-app-database.md) or a later
+one, and it is never rolled back below it
+([The first release and rollback](../infra/hosted-apps/README.md#the-first-release-and-rollback)).
+
 ## Packaging a Mac release
 
 Use a clean checkout and an Apple Silicon build Mac with Docker Desktop,

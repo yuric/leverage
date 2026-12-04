@@ -35,7 +35,7 @@ module Hosting
       response = begin
         answer_alone(request, host, entry) || serve(request, host, entry)
       rescue VersionNotFound
-        # The cached route names a version deleted since (a repair of a
+        # The route read names a version deleted since (a repair of a
         # version that ran another image, Deployer#repair_wrong_image!):
         # the route is read again, once.
         @names.delete(name_of(host))
@@ -93,15 +93,23 @@ module Hosting
       host.delete_suffix(".#{@deps.config.apps_domain}")
     end
 
-    # The name table, cached for at most 60 seconds (HA-15).
+    # The name table, cached for at most 60 seconds (HA-15), except a route
+    # to a function version: that is read again (a strongly consistent
+    # read) before every call, so a route withdrawn from a version that
+    # runs another image (Store#withdraw_route!) is never served from this
+    # cache, whether or not the version's deletion went through.
     def lookup(host)
       name = name_of(host)
       cached = @names[name]
       now = @deps.now
-      return cached[:entry] if cached && now - cached[:at] < CACHE_SECONDS
+      return cached[:entry] if cached && now - cached[:at] < CACHE_SECONDS && !function_route?(cached[:entry])
       entry = @deps.store.name(name)
       @names[name] = { entry: entry, at: now }
       entry
+    end
+
+    def function_route?(entry)
+      entry && entry["state"] == "live" && entry["kind"] != "static"
     end
 
     # Everything the router answers without the app.

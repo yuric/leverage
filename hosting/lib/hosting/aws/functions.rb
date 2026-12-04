@@ -14,8 +14,18 @@ module Hosting
         @client_for_timeout = client_for_timeout || ->(_seconds) { client }
       end
 
-      def environment(name)
-        @client.get_function_configuration(function_name: name).environment&.variables&.to_h
+      # The environment of the function's unqualified configuration, or of
+      # one published version (qualifier); nil when Lambda has no such
+      # function or version. When Lambda could not read the environment
+      # it answers Environment.Error and no variables: that raises
+      # EnvironmentUnreadable, since a caller that took it for an empty
+      # environment would decide no version holds a credential.
+      def environment(name, qualifier: nil)
+        environment = @client.get_function_configuration({ function_name: name, qualifier: qualifier }.compact).environment
+        if environment&.error
+          raise EnvironmentUnreadable, "#{name}:#{qualifier || "$LATEST"}: #{environment.error.error_code}"
+        end
+        environment&.variables&.to_h
       rescue ::Aws::Lambda::Errors::ResourceNotFoundException
         nil
       end

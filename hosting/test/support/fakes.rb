@@ -1,3 +1,5 @@
+require "set"
+
 # In-memory fakes of the adapters, so the domain tests run with no AWS.
 # Each fake writes what it is asked to do to a shared journal, which the
 # tests read to check order (teardown) and placement (HA-25).
@@ -220,6 +222,8 @@ module Fakes
     # unbound: a publication copies whatever $LATEST is by then, as
     # PublishVersion does when it is not bound to a revision.
     attr_accessor :during_publish, :unbound
+    # connect: called with a version's DATABASE_URL, says whether it opens.
+    attr_accessor :connect
 
     def initialize(journal, clock)
       @journal = journal
@@ -233,8 +237,9 @@ module Fakes
       @unbound = false
     end
 
-    def environment(name)
-      @functions.dig(name, :config, :environment)
+    def environment(name, qualifier: nil)
+      return @functions.dig(name, :config, :environment) unless qualifier
+      @functions.dig(name, :versions, qualifier, :environment)
     end
 
     # As GetFunctionConfiguration's RevisionId (Hosting::Generation).
@@ -293,7 +298,7 @@ module Fakes
       if qualifier && @functions.key?(name) && !@functions[name][:versions].key?(qualifier)
         raise Hosting::VersionNotFound, "#{name}:#{qualifier}"
       end
-      handler = @handlers.fetch(name) { method(:healthy_app) }
+      handler = @handlers.fetch(name) { ->(event, version, _timeout) { healthy_app(event, version, name) } }
       { payload: handler.call(payload, qualifier, timeout), function_error: nil }
     rescue FunctionError => e
       { payload: e.message, function_error: "Unhandled" }
@@ -301,10 +306,16 @@ module Fakes
 
     # A web app on the generated events front: a pass-through event gets
     # the front's body alone, as the Lambda Web Adapter hands it over, and
-    # an HTTP event a 200.
-    def healthy_app(payload, _qualifier, _timeout)
-      return JSON.generate(Hosting::AppEvents::MIGRATED) if payload == Hosting::AppEvents::MIGRATE
-      JSON.generate({ "statusCode" => 200, "headers" => {}, "body" => "ok" })
+    # an HTTP event a 200. A version that holds a DATABASE_URL opens a
+    # connection with it first (connect, the world's database), and fails
+    # its migration or answers 500 when that is refused.
+    def healthy_app(payload, qualifier, name)
+      url = qualifier && @functions.dig(name, :versions, qualifier, :environment, "DATABASE_URL")
+      connected = url.nil? || connect.nil? || connect.call(url)
+      if payload == Hosting::AppEvents::MIGRATE
+        return JSON.generate(connected ? Hosting::AppEvents::MIGRATED : { "leverage" => "migrate", "status" => 500 })
+      end
+      JSON.generate({ "statusCode" => connected ? 200 : 500, "headers" => {}, "body" => connected ? "ok" : "no database" })
     end
 
     def invoke_async(name, payload, qualifier: nil)
@@ -334,56 +345,204 @@ module Fakes
   class FunctionError < StandardError; end
 
   # Answers the hosting service's statements as PostgreSQL would, for the
-  # few the hosting service reads.
+  # few the hosting service reads, and says whether a session could
+  # connect (connects?), so a test can try a credential as a fresh
+  # connection would.
   class Database
-    attr_reader :statements, :roles, :databases, :sizes
+    FENCED = /\ADO \$fence\$ BEGIN INSERT INTO leverage_database_fences AS f VALUES \('(\w+)', (\d+)\) .*? END IF; (.*); END \$fence\$\z/m
+    # The administrator: owns a database made with no OWNER.
+    ADMIN = "leverage_admin".freeze
+
+    # statements: what ran, a fenced statement as its inner statements;
+    # sent: every statement as sent. fences: each login's fence. roles:
+    # login => { inherit:, set: (the administrator's membership),
+    # verifier:, limit: }. databases: name => owner.
+    # open_sessions: login => how many sessions it holds (session!).
+    # rows: database name => what a test's app wrote in it; they follow a
+    # rename and go with the database.
+    attr_reader :statements, :sent, :roles, :databases, :sizes, :fences, :open_sessions, :rows
     attr_accessor :fail_on
+
+    # The tables made in the administrator's database.
+    def tables
+      @tables ||= Set.new
+    end
 
     def initialize(journal)
       @journal = journal
       @statements = []
+      @sent = []
       @roles = {}
       @databases = {}
       @sizes = {}
+      @fences = {}
+      @open_sessions = Hash.new(0)
+      @rows = Hash.new { |rows, name| rows[name] = [] }
       @fail_on = nil
+      # Databases that allow no connection (ALLOW_CONNECTIONS false).
+      @sealed = Set.new
+    end
+
+    # Whether a session may connect to the database: it is there and not
+    # sealed.
+    def connectable?(name)
+      @databases.key?(name) && !@sealed.include?(name)
+    end
+
+    # Whether a new session of the login with this password opens the
+    # database now: the database allows connections, the login is there,
+    # may hold a connection and has this password.
+    def connects?(login, password, name = login)
+      role = @roles[login]
+      return false unless connectable?(name) && role && role[:limit] != 0 && role[:verifier]
+      salt, stored = role[:verifier].match(%r{\ASCRAM-SHA-256\$4096:([A-Za-z0-9+/=]+)\$([A-Za-z0-9+/=]+):}).captures
+      Hosting::Scram.keys(password, salt.unpack1("m0"))[:stored_key] == stored.unpack1("m0")
+    end
+
+    # A session of the login that stays connected, as an app's pooled
+    # connection does, until the cluster ends it (pg_terminate_backend) or
+    # its database is dropped. Refused as a new connection would be.
+    def session!(login)
+      raise "connection refused" unless connectable?(login) && @roles.dig(login, :limit).to_i != 0
+      @open_sessions[login] += 1
+    end
+
+    # The same from a DATABASE_URL, as an app's version holds it.
+    def opens?(url)
+      uri = URI.parse(url)
+      connects?(uri.user, uri.password, uri.path.delete_prefix("/"))
+    end
+
+    # The inner statement of a fenced one, or the statement.
+    def self.inner(sql)
+      sql[FENCED, 3] || sql
     end
 
     # Refuses what Aurora PostgreSQL 17 refuses its administrator, a member
     # of rds_superuser that is not a superuser (spike item 4): a database
-    # owned by a login it may not SET ROLE to, dropping a database whose
-    # owner's rights it does not inherit, and NOSUPERUSER or NOREPLICATION
-    # in ALTER ROLE.
+    # owned by a login it may not SET ROLE to, dropping or renaming a
+    # database whose owner's rights it does not inherit, and NOSUPERUSER or
+    # NOREPLICATION in ALTER ROLE. A fenced statement (AppDatabase.fenced)
+    # runs only while the login's fence is at most its token, which it
+    # then raises to; its statements run all or none, as one transaction.
     def execute(sql)
+      @sent << sql
+      fenced = FENCED.match(sql)
+      return statement(sql) unless fenced
+      login, token, inner = fenced.captures
+      token = Integer(token)
+      raise "ERROR: leverage_fenced" if @fences[login] && @fences[login] > token
+      kept = Marshal.load(Marshal.dump([@roles, @databases, @sealed]))
+      begin
+        result = inner == "NULL" ? [] : inner.split("; ").map { |one| statement(one) }.last
+      rescue StandardError
+        @roles, @databases, @sealed = kept
+        raise
+      end
+      @fences[login] = token
+      result
+    end
+
+    private
+
+    def owned!(name)
+      raise "database \"#{name}\" does not exist" unless @databases.key?(name)
+      owner = @databases[name]
+      raise "must be owner of database #{name}" unless owner == ADMIN || @roles.dig(owner, :inherit)
+    end
+
+    def role!(login)
+      @roles.fetch(login) { raise "role \"#{login}\" does not exist" }
+    end
+
+    def statement(sql)
       @journal << [:sql, sql]
       @statements << sql
       raise "made-up database failure" if fail_on && sql.include?(fail_on)
       case sql
       when /\ASELECT 1 FROM pg_roles WHERE rolname = '(\w+)'\z/ then @roles.key?(Regexp.last_match(1)) ? [[1]] : []
       when /\ASELECT 1 FROM pg_database WHERE datname = '(\w+)'\z/ then @databases.key?(Regexp.last_match(1)) ? [[1]] : []
-      # A role's value is the administrator's membership in it.
-      when /\ACREATE ROLE (\w+) /
-        @roles[Regexp.last_match(1)] = {}
+      when /\ASELECT 1 FROM pg_tables WHERE tablename = '(\w+)'\z/ then tables.include?(Regexp.last_match(1)) ? [[1]] : []
+      when /\ACREATE TABLE IF NOT EXISTS (\w+) / then tables << Regexp.last_match(1) && []
+      when /\ASELECT rolconnlimit FROM pg_roles WHERE rolname = '(\w+)'\z/
+        role = @roles[Regexp.last_match(1)]
+        role ? [[role.fetch(:limit, -1)]] : []
+      when /\ASELECT rolname, rolconnlimit FROM pg_roles /
+        @roles.select { |login, _| login.start_with?("app_") }.map { |login, role| [login, role.fetch(:limit, -1)] }
+      when /pg_terminate_backend\(pid\) FROM pg_stat_activity WHERE (?:usename|datname) = '(\w+)'\z/
+        @open_sessions.delete(Regexp.last_match(1))
+        []
+      when /\ASELECT count\(\*\) FROM pg_stat_activity WHERE usename = '(\w+)'\z/ then [[@open_sessions.fetch(Regexp.last_match(1), 0)]]
+      when /\ASELECT usename, count\(\*\) FROM pg_stat_activity /
+        @open_sessions.select { |login, count| login.start_with?("app_") && count.positive? }.to_a
+      when /\ACREATE ROLE (\w+) WITH .* CONNECTION LIMIT (\d+) PASSWORD '([^']+)'\z/
+        login, limit, verifier = Regexp.last_match.captures
+        raise "role \"#{login}\" already exists" if @roles.key?(login)
+        @roles[login] = { limit: Integer(limit), verifier: verifier }
         []
       when /\AALTER ROLE \w+ WITH .*\b(NOSUPERUSER|NOREPLICATION)\b/ then raise "permission denied to alter role"
+      when /\AALTER ROLE (\w+) WITH .* PASSWORD '([^']+)'\z/
+        role!(Regexp.last_match(1))[:verifier] = Regexp.last_match(2)
+        []
+      when /\AALTER ROLE (\w+) CONNECTION LIMIT (\d+)\z/
+        role!(Regexp.last_match(1))[:limit] = Integer(Regexp.last_match(2))
+        []
+      when /\AALTER ROLE (\w+) /
+        role!(Regexp.last_match(1))
+        []
       when /\AGRANT (\w+) TO CURRENT_USER WITH INHERIT (TRUE|FALSE), SET (TRUE|FALSE)\z/
         login, inherit, set = Regexp.last_match.captures
-        raise "role \"#{login}\" does not exist" unless @roles.key?(login)
-        @roles[login] = { inherit: inherit == "TRUE", set: set == "TRUE" }
+        role!(login).merge!(inherit: inherit == "TRUE", set: set == "TRUE")
         []
-      when /\ACREATE DATABASE (\w+) OWNER (\w+)\z/
-        raise "must be able to SET ROLE \"#{Regexp.last_match(2)}\"" unless @roles.dig(Regexp.last_match(2), :set)
-        @databases[Regexp.last_match(1)] = true
+      when /\ACREATE DATABASE (\w+)(?: OWNER (\w+))?( ALLOW_CONNECTIONS false)?\z/
+        name, owner, sealed = Regexp.last_match.captures
+        raise "must be able to SET ROLE \"#{owner}\"" if owner && !role!(owner)[:set]
+        raise "database \"#{name}\" already exists" if @databases.key?(name)
+        @databases[name] = owner || ADMIN
+        @sealed << name if sealed
         []
-      # Each app database is owned by the login of the same name.
+      when /\AALTER DATABASE (\w+) ALLOW_CONNECTIONS (true|false)\z/
+        name, allow = Regexp.last_match.captures
+        owned!(name)
+        allow == "true" ? @sealed.delete(name) : @sealed << name
+        []
+      when /\ASELECT datname FROM pg_database WHERE starts_with\(datname, '(\w+)'\)\z/
+        prefix = Regexp.last_match(1)
+        @databases.keys.select { |name| name.start_with?(prefix) }.map { |name| [name] }
+      when /\ASELECT datname FROM pg_database WHERE datname LIKE 'making\\_app\\_%' OR datname LIKE 'dropping\\_app\\_%'\z/
+        @databases.keys.select { |name| name.start_with?("making_app_", "dropping_app_") }.map { |name| [name] }
+      when /\AALTER DATABASE (\w+) RENAME TO (\w+)\z/
+        name, to = Regexp.last_match.captures
+        owned!(name)
+        raise "database \"#{to}\" already exists" if @databases.key?(to)
+        @databases[to] = @databases.delete(name)
+        @sealed << to if @sealed.delete?(name)
+        @sizes[to] = @sizes.delete(name) if @sizes.key?(name)
+        @rows[to] = @rows.delete(name) if @rows.key?(name)
+        []
+      when /\AALTER DATABASE (\w+) OWNER TO (\w+)\z/
+        name, owner = Regexp.last_match.captures
+        owned!(name)
+        raise "must be able to SET ROLE \"#{owner}\"" unless role!(owner)[:set]
+        @databases[name] = owner
+        []
       when /\ADROP DATABASE IF EXISTS (\w+)/
         name = Regexp.last_match(1)
-        raise "must be owner of database #{name}" if @databases.key?(name) && !@roles.dig(name, :inherit)
+        owned!(name) if @databases.key?(name)
         @databases.delete(name)
+        @sealed.delete(name)
+        @sizes.delete(name)
+        @rows.delete(name)
+        @open_sessions.delete(name.delete_prefix("dropping_"))
         []
       when /\ADROP ROLE IF EXISTS (\w+)/
-        raise "role \"#{Regexp.last_match(1)}\" cannot be dropped" if @databases.key?(Regexp.last_match(1))
-        @roles.delete(Regexp.last_match(1))
+        login = Regexp.last_match(1)
+        raise "role \"#{login}\" cannot be dropped" if @databases.value?(login)
+        @roles.delete(login)
         []
+      when /\ASELECT datname, pg_database_size\(datname\) FROM pg_database WHERE datname = '(\w+)'\z/
+        name = Regexp.last_match(1)
+        @databases.key?(name) ? [[name, @sizes.fetch(name, 0)]] : []
       when /pg_database_size/ then @sizes.map { |name, bytes| [name, bytes] }
       else []
       end || []

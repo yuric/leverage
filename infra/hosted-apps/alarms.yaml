@@ -575,7 +575,7 @@ Resources:
     DependsOn: [FiguresCloseFailuresMetric, GuardCloseFailuresMetric]
     Properties:
       AlarmName: leverage-hosting-database-close-failures
-      AlarmDescription: A database over the 1 GB cap could not be closed; database_close_failed names the app.
+      AlarmDescription: A database over the 1 GB cap could not be closed, or a leftover database could not be dropped; database_close_failed names the app.
       Namespace: Leverage/Hosting
       MetricName: DatabaseCloseFailures
       Statistic: Sum

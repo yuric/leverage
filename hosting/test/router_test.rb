@@ -122,14 +122,13 @@ class RouterTest < Minitest::Test
   end
 
   # HA-14, HA-15: Share lets anyone in; turning it off takes effect within
-  # a minute.
+  # a minute, and at once for an app the router calls, whose route it
+  # reads again before every call.
   def test_share_on_and_off_within_a_minute
     share(true)
     @w.time += 61
     assert_equal 200, @w.visit("GET", @host, "/", headers: PAGE).status
     share(false)
-    assert_equal 200, @w.visit("GET", @host, "/", headers: PAGE).status, "the cache may answer for up to 60 seconds"
-    @w.time += 61
     assert_equal 302, @w.visit("GET", @host, "/", headers: PAGE).status
   end
 
