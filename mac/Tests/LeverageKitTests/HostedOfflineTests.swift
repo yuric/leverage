@@ -165,20 +165,25 @@ struct HostedOfflineTests {
         #expect(try service.checkpoint(restored.lease).1 == 601_200)
     }
 
-    @Test("an old lease starts with its remaining wall time capped at seven days", arguments: [false, true])
-    func legacyBudget(wallMovedBack: Bool) async throws {
+    @Test("an old lease, which names no hosted session, waits for one online check and keeps its expiry", arguments: [false, true])
+    func legacyLeaseWaitsForOnline(wallMovedBack: Bool) async throws {
         // The bytes a build before the budget wrote: no clock, no
         // remaining time, and no hosted session named (FR-053).
         let reference = start.timeIntervalSinceReferenceDate
         localStore.token.value = #"{"accountID":"\#(subject.uuidString)","localToken":"\#(token)","#
             + #""validatedAt":\#(reference),"expiresAt":\#(reference + 604_800),"lastSeen":\#(reference + 7200)}"#
         try accountStore.save("made-up-account-session")
-        accountStore.written.value = start
         let wall = Locked(start.addingTimeInterval(wallMovedBack ? -3600 : 3600))
         let service = access("offline-\(UUID()).test", now: wall, elapsed: Locked(0))
-        let restored = try #require(try await service.restore(at: url, revoking: { _ in }))
-        #expect(try service.checkpoint(restored.lease).1 == (wallMovedBack ? 604_800 : 601_200))
-        #expect(restored.lease.expiresAt == start.addingTimeInterval(604_800))
+        var revoked: [String] = []
+        await #expect(throws: HostedSessionError.onlineRequired) {
+            _ = try await service.restore(at: url, revoking: { revoked.append($0) })
+        }
+        #expect(revoked.isEmpty)
+        let kept = try #require(localStore.token.value.flatMap {
+            try? JSONDecoder().decode(HostedWorkspaceLease.self, from: Data($0.utf8))
+        })
+        #expect(kept.localToken == token && kept.expiresAt == start.addingTimeInterval(604_800))
     }
 
     @Test("a hosted rejection on the next online check ends offline access")

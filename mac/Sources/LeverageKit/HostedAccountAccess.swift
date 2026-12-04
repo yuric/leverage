@@ -44,10 +44,9 @@ struct HostedLeaseClock: Codable, Sendable {
 /// The lease also names, by its SHA-256, the hosted session it was last
 /// validated with for `accountID` (`hostedSession`), so that a hosted
 /// session of another account is told from this Mac's data alone, with no
-/// network. A lease an earlier build stored has none: it is decided once
-/// (`HostedAccountAccess.decided`), bound to the hosted session stored
-/// beside it or marked `onlineRequired`, which only an online validation
-/// replaces.
+/// network. A lease an earlier build stored names none, and nothing that
+/// build stored ties the two: it is not used until an online validation
+/// names its hosted session (`bind`).
 public struct HostedWorkspaceLease: Codable, Sendable, HidesToken {
     public let accountID: UUID
     public let localToken: String
@@ -81,10 +80,6 @@ public struct HostedWorkspaceLease: Codable, Sendable, HidesToken {
 
     /// How a lease names a hosted session: its SHA-256, never the bearer.
     static func digest(_ bearer: String) -> String { SHA256Hasher.hex(Data(bearer.utf8)) }
-
-    /// What an earlier build's lease names once this build declined to bind
-    /// it offline: no hosted session's SHA-256, so none matches it.
-    static let onlineRequired = "online-required"
 }
 
 public struct HostedWorkspaceAccess: Sendable {
@@ -140,10 +135,6 @@ public final class HostedAccountAccess {
     /// never uses it again, but a build before the record would. The Sign
     /// in screen says so while it is true.
     public private(set) var hostedSignOutUnsettled = false
-    /// How much earlier than the hosted session's Keychain date an earlier
-    /// build's lease may last have been seen and still be bound to it: the
-    /// Keychain's date is whole seconds on some systems.
-    private static let bindingSlack: TimeInterval = 5
 
     /// `revocationMarkers` is the record's folder, `revoked-leases/` in the
     /// support folder; nil keeps the record in memory.
@@ -202,51 +193,20 @@ public final class HostedAccountAccess {
     /// for the hosted session stored now, and it was validated with that
     /// hosted session. Otherwise `onlineRequired`.
     ///
-    /// A lease an earlier build stored names no hosted session, and is
-    /// decided here first (`decided`).
+    /// A lease an earlier build stored names no hosted session, so it is
+    /// never usable here: the hosted session is a random string and the
+    /// lease names only its account, so nothing stored says the two belong
+    /// together. An online validation binds it.
     private func usableLease(_ previous: HostedWorkspaceLease) throws -> HostedWorkspaceLease {
         guard !unrecordedRevocation, let bearer = try sessions.load(), revocation(for: bearer) == .absent,
-              var lease = try loadLease(), lease.pendingRevocation != true,
+              let lease = try loadLease(), lease.pendingRevocation != true,
               !pendingTokens.contains(lease.localToken),
               lease.accountID == previous.accountID, lease.localToken == previous.localToken else {
             throw HostedSessionError.onlineRequired
         }
-        if lease.hostedSession == nil { lease = try decided(lease, with: bearer) }
         let digest = HostedWorkspaceLease.digest(bearer)
         guard lease.hostedSession == digest else { throw HostedSessionError.onlineRequired }
         sessionInUse = digest
-        return lease
-    }
-
-    /// Decides, once, a lease an earlier build stored, which names no hosted
-    /// session: bound to `bearer`, the hosted session stored beside it, or
-    /// marked `onlineRequired`, which only an online validation replaces
-    /// (`bind`). The caller has read the record and found no revocation,
-    /// and the lease is unmarked.
-    ///
-    /// Nothing an earlier build stored links the two: the bearer is opaque
-    /// and the lease names only its account. What can be told offline is
-    /// the order they were written in. Every earlier build revoked and
-    /// cleared the stored lease before a sign-in stored a hosted session,
-    /// and wrote the lease after it, at that sign-in and at every
-    /// checkpoint since. So the lease is bound only when the Keychain says
-    /// the hosted session was written no later than the lease was last
-    /// seen (`SessionWriteDating`). A store that cannot say, and a hosted
-    /// session written after the lease was last seen, as when the two were
-    /// brought together from elsewhere, leave it for an online validation.
-    ///
-    /// The decision is written into the lease before anything else of this
-    /// build is, since this build's own checkpoints move `lastSeen`.
-    private func decided(_ stored: HostedWorkspaceLease, with bearer: String) throws -> HostedWorkspaceLease {
-        var lease = stored
-        let written = try? (sessions as? any SessionWriteDating)?.writtenAt()
-        if let written, lease.lastSeen >= written.addingTimeInterval(-Self.bindingSlack) {
-            lease.hostedSession = HostedWorkspaceLease.digest(bearer)
-        } else {
-            lease.hostedSession = HostedWorkspaceLease.onlineRequired
-        }
-        try save(lease)
-        if latestObservation?.localToken == lease.localToken { latestObservation?.hostedSession = lease.hostedSession }
         return lease
     }
 
@@ -584,10 +544,6 @@ public final class HostedAccountAccess {
         }
         hostedSignOutUnsettled = false
         var prior = try loadLease()
-        // An earlier build's lease is decided before this build writes it.
-        if let lease = prior, lease.hostedSession == nil, lease.pendingRevocation != true {
-            prior = try decided(lease, with: token)
-        }
         if let lease = prior, try observe(lease).remaining <= 0 {
             expired = true
             beginRevocation()

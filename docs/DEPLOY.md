@@ -418,7 +418,7 @@ operator action. Known limits when it is done anyway:
   online. The later build says so on the Sign in screen for as long as
   that is the case, and tries the revocation again at every launch.
 - An earlier build writes its lease without the hosted session's name.
-  The later build decides such a lease again when it next opens.
+  The later build needs the internet once more before it opens offline.
 - What an earlier build writes to `subscription-accounts.json` or
   `subscription.json` after the later build took version 2 in is not
   taken in again: notes on a failed payment written there are not shown
@@ -441,13 +441,13 @@ expires the lease early, correct the Mac's date and time and sign in
 online as the workspace owner. A verified grant reopens the workspace.
 You can sign in without signing out first.
 
-An offline lease kept by an earlier build keeps its remaining time after
-the upgrade: the first launch binds it to the Leverage account session
-stored with it, offline too, unless a sign-out or expiry is still
-recorded on the Mac. It is bound only when the Keychain dates that session
-no later than the lease was last used, as every sign-in of an earlier
-build left them. Otherwise, and when the Keychain cannot date the session,
-the first launch needs the internet once, and the remaining time is kept.
+An offline lease kept by an earlier build names no Leverage account
+session, and nothing that build stored says which account the stored
+session is of. The first launch after the upgrade therefore needs the
+internet once: the account service says whose the session is, the lease
+is renewed for its own account and bound to that session, and offline
+access works as before from then on. Until that check the lease is kept
+and opens nothing offline.
 [FR-053](PRD.md#hosted-workspace-access)
 
 The device API uses Linux `CLOCK_BOOTTIME`, which advances during a

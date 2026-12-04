@@ -129,45 +129,16 @@ final class HostedSessionInvariantsTests {
             + #""clock":{"boot":"\#(UUID().uuidString)","wall":\#(seen),"uptime":0},"remaining":\#(604_800 - spent)}"#
     }
 
-    // Finding 6 on #301: FR-053 keeps an earlier build's lease with its
-    // remaining wall expiry. Every earlier build revoked and cleared the
-    // stored lease before a sign-in stored a hosted session, and wrote the
-    // lease after it: the Keychain dates the hosted session a day before
-    // the lease was last seen.
-    @Test("a lease an earlier build stored is bound to the hosted session stored with it at the first launch, and reopens offline with its remaining time")
-    func earlierLeaseBoundAtFirstLaunch() async throws {
+    // FR-053 across an upgrade, as decided on #301: nothing an earlier
+    // build stored ties its lease to the hosted session beside it (the
+    // session is a random string, the lease names only its account), so
+    // the lease is not honoured offline, even beside the hosted session of
+    // its own sign-in. One online check binds it.
+    @Test("a lease an earlier build stored opens nothing offline, even beside its own hosted session, and one online check binds it")
+    func earlierLeaseNeedsOneOnlineCheck() async throws {
         let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
         storeEarlierBuildLease(of: accountB)
         try accountStore.save(bearerB)
-        accountStore.written.value = start.addingTimeInterval(-86_400)
-        service.unreachable.value = true
-        let restored = try #require(try await access(markers: markers.url).restore(at: url, revoking: { _ in }))
-        #expect(restored.offline && restored.lease.accountID == accountB)
-        #expect(abs(restored.lease.offlineDeadline.timeIntervalSince(start) - (604_800 - 86_400)) < 0.001,
-                "the remaining time the earlier build kept")
-        #expect(try storedLease()?.hostedSession == HostedWorkspaceLease.digest(bearerB))
-        #expect(exchanges.value.isEmpty)
-
-        // Bound now: a hosted session of another account no longer opens it.
-        try accountStore.save(bearerA)
-        await #expect(throws: HostedSessionError.onlineRequired) {
-            _ = try await access(markers: markers.url).restore(at: url, revoking: { _ in })
-        }
-    }
-
-    // Finding 1 of the second review of #301: an earlier build's bytes for
-    // account B's lease beside account A's hosted session, which the
-    // Keychain says was written after that lease was last seen (or cannot
-    // date), and the account service out of reach. Nothing stored links
-    // the two, so the lease is not bound, and stays unbound once this
-    // build's own writes have moved `lastSeen`.
-    @Test("an earlier build's lease is not bound to a hosted session written after it was last seen, or that the Keychain cannot date",
-          arguments: [true, false])
-    func earlierLeaseOfAnotherSignInIsNotBound(dated: Bool) async throws {
-        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
-        storeEarlierBuildLease(of: accountB, seenAgo: 3600)
-        try accountStore.save(bearerA)
-        accountStore.written.value = dated ? start : nil
         service.unreachable.value = true
         var revoked: [String] = []
         let mac = access(markers: markers.url)
@@ -175,16 +146,51 @@ final class HostedSessionInvariantsTests {
             _ = try await mac.restore(at: url, revoking: { revoked.append($0) })
         }
         #expect(mac.offlineReleaseDeadline() == nil)
-        #expect(try storedLease()?.hostedSession == HostedWorkspaceLease.onlineRequired)
+        #expect(try storedLease()?.accountID == accountB && storedLease()?.hostedSession == nil, "kept, and not bound")
+        #expect(revoked.isEmpty && exchanges.value.isEmpty)
+
+        // Online once: the account service says whose the session is.
+        service.unreachable.value = false
+        service.users.value = [bearerB: accountB]
+        let online = try #require(try await access(markers: markers.url).restore(at: url, revoking: { revoked.append($0) }))
+        #expect(!online.offline && online.lease.accountID == accountB)
+        #expect(exchanges.value == [localToken], "the earlier build's device session was renewed, not dropped")
+        #expect(try storedLease()?.hostedSession == HostedWorkspaceLease.digest(bearerB))
+
+        // Bound now: it reopens offline, and not for another account.
+        service.unreachable.value = true
+        let offline = try #require(try await access(markers: markers.url).restore(at: url, revoking: { _ in }))
+        #expect(offline.offline && offline.lease.accountID == accountB)
+        try accountStore.save(bearerA)
+        await #expect(throws: HostedSessionError.onlineRequired) {
+            _ = try await access(markers: markers.url).restore(at: url, revoking: { _ in })
+        }
+    }
+
+    // Finding 1 of the second review of #301: an earlier build's bytes for
+    // account B's lease beside account A's hosted session, and the account
+    // service out of reach. Nothing stored links the two, so the lease is
+    // never bound offline.
+    @Test("an earlier build's lease beside another account's hosted session opens nothing offline, and online only for its own account")
+    func earlierLeaseOfAnotherAccountIsNotBound() async throws {
+        let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
+        storeEarlierBuildLease(of: accountB, seenAgo: 3600)
+        try accountStore.save(bearerA)
+        service.unreachable.value = true
+        var revoked: [String] = []
+        let mac = access(markers: markers.url)
+        await #expect(throws: HostedSessionError.onlineRequired) {
+            _ = try await mac.restore(at: url, revoking: { revoked.append($0) })
+        }
+        #expect(mac.offlineReleaseDeadline() == nil)
+        #expect(try storedLease()?.hostedSession == nil)
         #expect(try storedLease()?.accountID == accountB, "the lease is left to its own account")
 
-        // The next launch finds the lease this build wrote, seen now, and
-        // the same hosted session dated before that: still not bound.
-        accountStore.written.value = start.addingTimeInterval(-7200)
+        // The next launch finds the lease this build wrote: still not bound.
         await #expect(throws: HostedSessionError.onlineRequired) {
             _ = try await access(markers: markers.url).restore(at: url, revoking: { revoked.append($0) })
         }
-        #expect(try storedLease()?.hostedSession == HostedWorkspaceLease.onlineRequired)
+        #expect(try storedLease()?.hostedSession == nil)
         #expect(revoked.isEmpty && exchanges.value.isEmpty)
 
         // Online, the account service says whose the session is: another
@@ -206,7 +212,6 @@ final class HostedSessionInvariantsTests {
         let markers = try TemporaryFolder(prefix: "leverage-revoked-leases")
         storeEarlierBuildLease(of: accountB)
         try accountStore.save(bearerB)
-        accountStore.written.value = start.addingTimeInterval(-86_400)
         service.unreachable.value = true
         try Data().write(to: markers.url.appendingPathComponent(RevocationRecord.sessionName(bearerA)))
         if unreadable { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: markers.url.path) }

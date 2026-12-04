@@ -129,11 +129,8 @@ public final class FakeHelper: HelperSupervising, @unchecked Sendable {
 }
 
 /// `SessionStoring` in memory, for tests.
-public final class FakeSessionStore: SessionWriteDating, @unchecked Sendable {
+public final class FakeSessionStore: SessionStoring, @unchecked Sendable {
     public let token = Locked<String?>(nil)
-    /// When the Keychain would say the item was last written; a test sets
-    /// it, as nothing here keeps time. Nil is a store that cannot say.
-    public let written = Locked<Date?>(nil)
     /// Runs before every call, with its name: `load`, `save` or `clear`.
     public let onAccess = Locked<(@Sendable (String) -> Void)?>(nil)
     /// When set, every call throws it.
@@ -146,11 +143,6 @@ public final class FakeSessionStore: SessionWriteDating, @unchecked Sendable {
     public let clearFailure = Locked<(any Error)?>(nil)
 
     public init() {}
-
-    public func writtenAt() throws -> Date? {
-        if let error = failure.value { throw error }
-        return token.value == nil ? nil : written.value
-    }
 
     public func load() throws -> String? {
         onAccess.value?("load")

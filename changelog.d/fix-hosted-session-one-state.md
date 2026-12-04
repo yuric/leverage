@@ -1,8 +1,8 @@
 ### Fixed
 
 - A workspace no longer opens offline for another Leverage account's
-  sign-in: the Mac's offline lease names the session it was granted to. A
-  lease kept by an earlier build keeps its remaining offline time.
+  sign-in: the Mac's offline lease names the session it was granted to.
+  The first launch after this update needs the internet once.
 - A sign-out or an expired offline lease keeps the workspace closed after
   a restart, also when the Keychain could not save it, when the app quit
   while the Keychain was answering, or when the saved record cannot be

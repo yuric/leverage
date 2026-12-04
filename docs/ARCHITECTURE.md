@@ -1100,18 +1100,10 @@ file to its accounts, and follows them:
   with no network. `HostedAccountAccess.usableLease` is the one check
   before an offline reopen and before a renewal. A lease an earlier build
   stored names none, and nothing that build stored links the two: the
-  hosted session is opaque, and the lease names only its account. Such a
-  lease is decided once (`decided`), before this build writes it, and
-  only while the record is readable, holds no revocation and the lease is
-  unmarked. Every earlier build revoked and cleared the stored lease
-  before a sign-in stored a hosted session, and wrote the lease after it,
-  so the lease is bound to the hosted session stored beside it when the
-  Keychain dates that session no later than the lease was last seen
-  (`SessionWriteDating`), and FR-053's remaining time carries over.
-  Otherwise the lease is marked `online-required`, which only an online
-  validation replaces. Someone who can already write this user's
-  Keychain items can still pair a hosted session with another account's
-  earlier lease; no later lease can be paired so. Online, a hosted
+  hosted session is a random string, and the lease names only its
+  account. Such a lease is kept and never used offline; the first online
+  validation says whose the session is and binds the lease it grants, so
+  an upgrade needs the internet once (FR-053's residual case). Online, a hosted
   session of another account answers `wrongOwner`, with no offline
   fallback, and is cleared and revoked.
 - **One record of revocations.** `revoked-leases/` (`RevocationRecord`)

@@ -85,42 +85,6 @@ struct KeychainSessionStoreTests {
         #expect(try store.load() == "lvh_madeUpEarlierSession", "the value is kept")
     }
 
-    // `HostedAccountAccess` binds an earlier build's lease only to a hosted
-    // session the Keychain dates no later than the lease was last seen.
-    @Test("the Keychain dates the session at its last save, and none when there is no session")
-    func datesTheLastSave() throws {
-        let keychain = try TestKeychain()
-        let store = keychain.store()
-        #expect(try store.writtenAt() == nil)
-        let before = Date()
-        try store.save("lvh_madeUpHostedSessionOne")
-        let first = try #require(try store.writtenAt())
-        #expect(abs(first.timeIntervalSince(before)) < 5)
-        _ = try store.load()
-        #expect(try store.writtenAt() == first, "a read moves nothing")
-        Thread.sleep(forTimeInterval: 2.1)
-        try store.save("lvh_madeUpHostedSessionTwo")
-        #expect(try #require(try store.writtenAt()).timeIntervalSince(first) >= 1)
-        try store.clear()
-        #expect(try store.writtenAt() == nil)
-    }
-
-    @Test("an earlier version's item written anew for its access list keeps answering the date from before, until the next save")
-    func accessChangeKeepsTheDate() throws {
-        let keychain = try TestKeychain()
-        try keychain.addEarlierItem("lvh_madeUpEarlierSession", alsoTrusting: "/usr/bin/true")
-        let store = keychain.store()
-        let saved = try #require(try store.writtenAt())
-        Thread.sleep(forTimeInterval: 2.1)
-        #expect(try store.load() == "lvh_madeUpEarlierSession")
-        #expect(try store.trustedPrograms() == [try KeychainSessionStore.ownProgram()], "written anew")
-        #expect(try store.writtenAt() == saved)
-        // Another process finds only the Keychain's own, later date.
-        #expect(try #require(try keychain.store().writtenAt()).timeIntervalSince(saved) >= 1)
-        try store.save("lvh_madeUpNewSession")
-        #expect(try #require(try store.writtenAt()).timeIntervalSince(saved) >= 1)
-    }
-
     @Test("a save over an earlier version's item also gives it the app's list, in place")
     func saveMigrates() throws {
         let keychain = try TestKeychain()
