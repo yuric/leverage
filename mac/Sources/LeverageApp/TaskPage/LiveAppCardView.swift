@@ -159,12 +159,12 @@ struct LiveAppCardView: View {
         if !buttons.isEmpty {
             HStack(spacing: 10) {
                 ForEach(buttons.filter { $0 != .shareOn && $0 != .shareOff }, id: \.self) { button in
-                    commandButton(button, shared: shared)
+                    commandButton(button, on: card, shared: shared)
                 }
                 if buttons.contains(.shareOn) || buttons.contains(.shareOff) {
                     Toggle(isOn: Binding(
                         get: { shared },
-                        set: { on in Task { await model.perform(on ? .shareOn : .shareOff) } })
+                        set: { on in Task { await model.perform(on ? .shareOn : .shareOff, on: card) } })
                     ) {
                         Text(LiveAppWords.label(.shareOn, shared: shared))
                     }
@@ -177,10 +177,11 @@ struct LiveAppCardView: View {
     }
 
     @ViewBuilder
-    private func commandButton(_ button: LiveAppButton, shared: Bool) -> some View {
+    private func commandButton(_ button: LiveAppButton, on card: LiveAppCard, shared: Bool) -> some View {
         let label = LiveAppWords.label(button, shared: shared)
+        // The card this button was drawn from, captured at the click.
         let base = Button(role: button == .removeApp ? .destructive : nil) {
-            Task { await model.perform(button) }
+            Task { await model.perform(button, on: card) }
         } label: {
             Text(verbatim: label)
         }

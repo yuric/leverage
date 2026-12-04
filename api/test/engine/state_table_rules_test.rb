@@ -47,6 +47,10 @@ class StateTableRulesTest < ActiveSupport::TestCase
     if changes_rules || kase.command == "override_check" || kase.guard.include?("rerun_of_claim_check")
       expected << { "event" => "job.withdrawn", "when" => "live_solution_job_for_item" }
     end
+    # FR-176: the override of a deploy's gate requests it again for the owner.
+    if kase.command == "override_check"
+      expected += [ { "event" => "action.requested", "when" => "deploy_action" }, { "event" => "hold.opened", "when" => "deploy_action" } ]
+    end
     assert_equal expected, kase.conditional_events
 
     command = prepare(kase)

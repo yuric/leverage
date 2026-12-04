@@ -161,7 +161,7 @@ final class UnfinishedTokenAdds {
     /// session ended, no Add is sent, and each Add left unsettled holds its
     /// slot.
     func unfinished(
-        excluding own: UUID, api: any OwnerAPI, isCurrent: @MainActor () -> Bool = { true }
+        excluding own: UUID, api: any OwnerAPI, isCurrent: @escaping @MainActor @Sendable () -> Bool = { true }
     ) async -> Set<UUID> {
         var holding: Set<UUID> = []
         for credentialID in started.keys.sorted(by: { $0.uuidString < $1.uuidString }) where credentialID != own {
@@ -170,7 +170,7 @@ final class UnfinishedTokenAdds {
         return holding
     }
 
-    private func holdsSlot(_ credentialID: UUID, api: any OwnerAPI, isCurrent: @MainActor () -> Bool) async -> Bool {
+    private func holdsSlot(_ credentialID: UUID, api: any OwnerAPI, isCurrent: @escaping @MainActor @Sendable () -> Bool) async -> Bool {
         guard let add = started[credentialID] else { return false }
         if add.sending { return true }
         if add.check == nil {
@@ -201,14 +201,17 @@ final class UnfinishedTokenAdds {
     /// Settles each unsettled Add, by sending it again or by reading its
     /// record. Every Add of one credential carries its id, so at most one of
     /// them is taken.
-    private func settle(_ sent: [Unsettled], api: any OwnerAPI, isCurrent: @MainActor () -> Bool) async -> Settled {
+    private func settle(_ sent: [Unsettled], api: any OwnerAPI, isCurrent: @escaping @MainActor @Sendable () -> Bool) async -> Settled {
         var answer = Settled.notTaken
         for add in sent {
             let settled: Settled
             if now() - add.tokenSentBy >= LocalHelperMessage.pastedTokenLifetime {
                 settled = await readRecord(add, api: api)
             } else if isCurrent() {
-                settled = await sendAgain(add, api: api)
+                // Bound to the session for each of the transport's attempts.
+                settled = await HTTPTransport.$mayStillSend.withValue({ await isCurrent() }) {
+                    await sendAgain(add, api: api)
+                }
             } else {
                 // The session ended: nothing is sent, and the Add stays unsettled.
                 settled = .unknown

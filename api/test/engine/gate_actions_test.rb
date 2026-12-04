@@ -63,7 +63,41 @@ class GateActionsTest < ActiveSupport::TestCase
     assert_empty Job.where(task_id: @task.id, kind: "approval")
   end
 
+  # FR-176: only the owner approves Deploy a live app, for the digest shown.
+  # Letting the failed gate through clears that gate's stop and asks for
+  # the owner's approval of the image; it does not approve the deploy.
+  test "overriding the failed gate that stopped a deploy asks for the owner's approval of its image" do
+    task = @scenario.finishing_task(holder: false, actions: [ { kind: "deploy", description: "Deploy a live app" } ])
+    deploy = Action.find_by!(task_id: task.id)
+    digest = "9" * 64
+    deploy.update!(image_digest: digest)
+    failed = setup_rule("gate", "app", app_result: "failed")
+    G.implementation = G::StandIn.new(rules: [ failed ])
+    Gate.request_action(@scenario.context, deploy)
+    assert_equal "stopped", deploy.reload.state
+    check = ::RuleCheck.find_by!(task_id: task.id, rule_id: failed.fetch(:id))
+
+    assert_equal :completed, override(check).outcome
+    assert_equal "requested", deploy.reload.state
+    assert_nil Hold.find_by(task_id: task.id, reason: "action_stopped", closed_at: nil)
+    hold = Hold.find_by!(task_id: task.id, reason: "owner_approval", closed_at: nil)
+    assert_equal deploy.id, hold.action_id
+    assert_empty Job.where(task_id: task.id, kind: "approval"), "the orchestrator never approves a deploy"
+    item = InboxItem.find_by!(hold_id: hold.id)
+    approve = owner_request("approve_action", { "id" => deploy.id })
+    assert_equal "invalid_state", approve.refusal&.code, "an approval that names no digest is refused"
+    binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "approve", "shown_values" => { "image_digest" => digest } }
+    assert_equal :completed, owner_request("approve_action", { "id" => deploy.id, "binding" => binding }).outcome
+    assert_equal "approved", deploy.reload.state
+  end
+
   private
+
+  def owner_request(command, params)
+    Leverage::Transitions.apply(Leverage::Transitions::Request.new(command: command, workspace_id: @task.workspace_id,
+      caller_kind: "owner", caller_id: @scenario.owner.id, key: SecureRandom.uuid,
+      request_hash: Digest::SHA256.hexdigest(params.to_json), params: params))
+  end
 
   def override(check)
     params = { "id" => check.id, "reason" => "Sample override reason" }

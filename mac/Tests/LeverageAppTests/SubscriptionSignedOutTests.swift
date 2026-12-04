@@ -128,34 +128,50 @@ final class SubscriptionSignedOutTests {
         return try #require(app.screens)
     }
 
-    // MARK: an earlier build's subscription file
+    // MARK: a hosted session of another account than the workspace's
 
-    @Test("opening links an earlier build's subscription file to the account the stored lease names, before any sign-in")
-    func earlierBuildLinkedToLease() async throws {
+    @Test("a hosted session of another account than the lease's never opens the workspace, offline either, and is signed out")
+    func accountMismatchStaysAtSignIn() async throws {
         let now = Date()
-        let lease = HostedWorkspaceLease(accountID: Self.second, localToken: "made-up-earlier-local", validatedAt: now,
+        let lease = HostedWorkspaceLease(accountID: Self.second, localToken: "made-up-other-local", validatedAt: now,
                                          expiresAt: now.addingTimeInterval(604_800), lastSeen: now)
         localStore.token.value = String(decoding: try JSONEncoder().encode(lease), as: UTF8.self)
-        // The lease names another account than the session's: the app
-        // returns to Sign in, after the link was taken from the lease.
+        // The hosted bearer is the first account's; the lease the second's.
         accountStore.token.value = "synthetic-account"
-        let runtime = FakeAppRuntime(hostedAccount: HostedAccountAccess(
-            client: HostedSessionClient(
-                session: StubURLProtocol.session(host: host, scope: UUID()) { [accountHost] request, _ in
-                    accountHost.answer(request)
-                },
-                accountEndpoint: URL(string: "https://\(host)/session")!),
-            sessions: accountStore, leases: localStore))
-        owner.script { $0.signOut = { key in .completed(.object([:]), key: key.value, command: .signOut) } }
+        scope = UUID()
+        let hostState = accountHost
+        let session = StubURLProtocol.session(host: host, scope: scope) { request, _ in hostState.answer(request) }
+        let account = HostedAccountAccess(
+            client: HostedSessionClient(session: session, accountEndpoint: URL(string: "https://\(host)/session")!),
+            sessions: accountStore, leases: localStore)
+        // The local API is healthy and would accept the lease.
+        owner.script {
+            $0.systemHealth = { ShellFixtures.health() }
+            $0.signOut = { key in .completed(.object([:]), key: key.value, command: .signOut) }
+        }
+        let runtime = FakeAppRuntime(hostedAccount: account)
         let app = AppModel(runtime: runtime, makeOwnerAPI: { [owner] _, _ in owner })
         await app.launch()
-        #expect(runtime.fakeSubscriptionStore.earlierBuildLinks.value == [Self.second])
+        #expect(app.phase == .signIn)
+        #expect(app.screens == nil, "no workspace and no subscription screen")
+        #expect(app.signIn?.failure == .wrongOwner)
+        #expect(accountStore.token.value == nil, "signed out of the other account's session")
+        #expect(accountHost.requests.value.contains("DELETE /session"))
+        let kept = try JSONDecoder().decode(HostedWorkspaceLease.self, from: Data(try #require(localStore.token.value).utf8))
+        #expect(kept.accountID == Self.second && kept.localToken == lease.localToken && kept.pendingRevocation != true,
+                "the lease is left to its own account")
+        #expect(runtime.fakeSubscriptionService.reads.value == 0)
     }
 
-    @Test("with no stored lease an earlier build's subscription file is linked to no account")
-    func earlierBuildUnlinked() async throws {
-        let (_, runtime) = try await signedIn()
-        #expect(runtime.fakeSubscriptionStore.earlierBuildLinks.value == [nil])
+    @Test("a sign-out this Mac can record neither in the support folder nor in the Keychain is reported, and Sign in shows")
+    func unrecordedSignOut() async throws {
+        let (app, _) = try await signedIn()
+        localStore.failure.value = CocoaError(.fileWriteUnknown)
+        defer { localStore.failure.value = nil }
+        #expect(await app.signOut() == false)
+        #expect(app.phase == .signIn)
+        #expect(app.screens == nil)
+        #expect(accountStore.token.value == nil)
     }
 
     // MARK: a refusal signs this Mac out and hides, without deleting

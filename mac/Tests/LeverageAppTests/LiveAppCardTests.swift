@@ -395,7 +395,10 @@ struct LiveAppCardTests {
                 "item_id": .string(Fixtures.approvalItem.id.contractString), "revision": .number(2),
                 "choice": .string("approve"), "shown_values": .object(["image_digest": .string(Fixtures.digest)]),
             ])])),
-            (Fixtures.waitingForApproval, .stop, .stopAction, action, nil),
+            (Fixtures.waitingForApproval, .stop, .stopAction, action, .object(["binding": .object([
+                "item_id": .string(Fixtures.approvalItem.id.contractString), "revision": .number(2),
+                "choice": .string("stop"), "shown_values": .object(["image_digest": .string(Fixtures.digest)]),
+            ])])),
             (Fixtures.stopped(.manifestInvalid), .returnForRework, .returnForRework, task,
              .object(["criterion_ids": .array([])])),
         ]
@@ -453,6 +456,7 @@ struct LiveAppCardTests {
         let call = try #require(owner.calls.last)
         #expect(call.operation == .stopAction)
         #expect(call.path == ["id": Fixtures.actionID.contractString])
+        #expect(call.body == Self.bindingBody(Fixtures.approvalItem, revision: 2, digest: Fixtures.digest, choice: "stop"))
         #expect(model.failure == nil)
     }
 
@@ -537,6 +541,34 @@ struct LiveAppCardTests {
         await unbound.perform(.approveDeploy)
         #expect(unboundOwner.calls.isEmpty)
         #expect(unbound.failure != nil)
+    }
+
+    /// The binding a card waiting for approval sends for `choice`.
+    static func bindingBody(_ item: InboxItem, revision: Int, digest: String, choice: String) -> JSONValue {
+        .object(["binding": .object([
+            "item_id": .string(item.id.contractString), "revision": .number(Double(revision)),
+            "choice": .string(choice), "shown_values": .object(["image_digest": .string(digest)]),
+        ])])
+    }
+
+    @Test("a click on the card shown for one image sends that image, though the next image loaded before it was sent (FR-176)")
+    func clickKeepsTheShownImage() async throws {
+        let (model, owner, _, _, _) = await loaded(Fixtures.waitingForApproval)
+        let shown = try #require(model.card)
+        await model.update(page: Fixtures.waitingForNextApproval)
+        #expect(model.card?.approval?.itemID == Fixtures.nextApprovalItem.id)
+
+        await model.perform(.approveDeploy, on: shown)
+        let approve = try #require(owner.calls.last)
+        #expect(approve.operation == .approveAction)
+        #expect(approve.body == Self.bindingBody(Fixtures.approvalItem, revision: 2, digest: Fixtures.digest, choice: "approve"))
+
+        await model.perform(.stop, on: shown)
+        let stop = try #require(owner.calls.last)
+        #expect(stop.operation == .stopAction)
+        #expect(stop.body == Self.bindingBody(Fixtures.approvalItem, revision: 2, digest: Fixtures.digest, choice: "stop"))
+        #expect(owner.calls.allSatisfy { $0.body != Self.bindingBody(
+            Fixtures.nextApprovalItem, revision: 1, digest: Fixtures.nextDigest, choice: "approve") })
     }
 
     @Test("a refused command says why on the card and keeps the card as it was")

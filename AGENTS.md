@@ -319,13 +319,20 @@ research, and the following code and checks.
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
   migrations-from-zero check, the import check, the home folder check, the image secret
   check, the reply-file check, the capture self-test, the complete-run check of each
-  Swift test step and its self-test, app bundle, on Linux the end-to-end runs (`e2e_core_loop.sh`,
-  `e2e_handoff.sh`, `e2e_rule_checks.sh`, `e2e_questions_approvals.sh`, `e2e_credentials.sh`,
-  `e2e_tokens.sh`)
-  and the restore drill, on Linux the made-up provider check, and the
+  Swift test step and its self-test, app bundle, the
   eval suite's checks (`check_evals.py` and the self-tests of the eval
   scripts), the marketing page and deployment tests, and the subscription
-  preview's mock model tests, on every pull request;
+  preview's mock model tests, on every pull request, except that a pull
+  request that changes only documents no code reads skips the API, Swift,
+  account, hosting and Linux lane tests (`ci_code_changed.py` decides). On
+  Linux a pull request also builds the end-to-end lane, runs the kit and
+  runner lane tests and the self-tests of the end-to-end, developer-check,
+  secret scan, `.env`, speed report and made-up provider scripts. On Linux
+  the end-to-end runs (`e2e_core_loop.sh`, `e2e_handoff.sh`, `e2e_rule_checks.sh`,
+  `e2e_questions_approvals.sh`, `e2e_credentials.sh`, `e2e_tokens.sh`), the
+  restore drill and the full made-up provider check run on every push to `main`
+  and on `workflow_dispatch`, not on pull requests. Every commit on `main`
+  gets a run that no later merge cancels;
   `.github/workflows/docs.yml`: the Markdown, link, PRD, rules, changelog
   fragment and title checks, the provider and harness ID and provider host checks, and the comparison of the PRD's
   tables with the contract;
@@ -453,8 +460,12 @@ owner has read it.
 
 ## Checks
 
-These run on every pull request and must pass. Run them locally before you
-report work as done:
+These run on every pull request and must pass, except that a pull request
+that changes only documents no code reads skips the code jobs, among them
+the Linux lanes and script self-tests (`ci_code_changed.py` decides). The
+end-to-end scripts, the restore drill, the speed run and the full made-up
+provider check are not in this list and run only on `main`. Run them locally
+before you report work as done:
 
 ```bash
 npx --yes markdownlint-cli2@0.24.2 "**/*.md"               # Markdown lint, CI's version
@@ -492,6 +503,7 @@ python3 -I scripts/check_migration_versions.py --base origin/main  # unique vers
 python3 -I scripts/test_check_migration_versions.py  # self-test of that check
 python3 -I scripts/test_swift_test_complete.py      # self-test of the check that a swift test run ran every test
 python3 -I scripts/check_home_paths.py               # no tracked file names a home folder
+python3 -I scripts/test_ci_code_changed.py           # self-test of CI's docs-only decision
 python3 -I scripts/test_check_home_paths.py          # self-test of that check
 python3 -I scripts/test_e2e_core_loop.py             # the end-to-end script's plumbing, CI's steps
 python3 -I scripts/test_speed_report.py              # self-test of the speed report
@@ -534,7 +546,7 @@ After changing anything under `api/contract/registry.json` or the
 interface schema's enums, run `python3 scripts/generate_swift_contract.py`
 and commit the regenerated `mac/Sources/LeverageKit/Generated/Contract.swift`.
 
-CI also runs the API's tests and RuboCop, the Swift build and tests, the app bundle, and the end-to-end runs, listed under "Build, test, and run" below.
+CI also runs the API's tests and RuboCop, the Swift build and tests and the app bundle on pull requests that change code, and the end-to-end runs on `main`, listed under "Build, test, and run" below. To run the end-to-end jobs on a branch before it merges, start CI by hand: `gh workflow run ci.yml --ref <branch>`.
 
 With a base commit and a description file, `check_rules.py` also checks a
 pull request:

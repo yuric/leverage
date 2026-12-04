@@ -1028,14 +1028,18 @@ and `USER` for Claude.
   once across restarts), `subscription-accounts.json` (mode 0600: the
   subscription's state and payment method summary as the Mac last learned
   them, outside the event log, FR-016, FR-023, kept per hosted account id
-  and shown only to that signed-in account), `subscription-v1.json` (an
-  earlier build's `subscription.json`, set aside unchanged when the app
-  opens and given only to the hosted account its stored lease named then;
-  with no lease it belongs to no one), `revoked-leases/` (one empty file
-  per local lease whose sign-out has begun, named by the SHA-256 of its
-  token, so it holds no secret; a lease with one is never reopened
+  and shown only to that signed-in account; saving a failed payment
+  keeps the notes already kept on it for that account),
+  `subscription-v1.json` (an earlier build's `subscription.json`, set
+  aside unchanged and never deleted; it names no account, so nothing of
+  it, its notes on a failed payment included, is shown to any account,
+  and the subscription service supplies the state again),
+  `revoked-leases/` (one empty file per local lease whose sign-out has
+  begun, named by the SHA-256 of its token, so it holds no secret; a
+  lease with one, or whose marker cannot be looked for, is never reopened
   offline, and the file goes when the device API acknowledges the
-  sign-out or a new sign-in replaces the lease) and `app.lock`. A provider's own sign-in lives in
+  sign-out or a new sign-in replaces the lease) and `app.lock`. A
+  provider's own sign-in lives in
   that folder or, for a provider with one sign-in for the Mac, where the
   tool keeps it. The bundled helper keeps API tokens in the Keychain as
   described in [ADR 0017](adr/0017-api-tokens-the-keychain-and-the-local-channel.md).
@@ -1075,6 +1079,14 @@ of spending and forces a checkpoint when it detects a boot change or
 expiry. Both sides initialize legacy budgets when they first read the
 earlier lease. The [offline access requirement](PRD.md#hosted-workspace-access)
 defines how those budgets are spent and renewed.
+
+A hosted session whose account is not the one the lease was granted to
+opens nothing: `HostedAccountAccess.restore` answers `wrongOwner`, with no
+offline fallback, clears and revokes that hosted session, and leaves the
+lease to its own account. A sign-out is recorded both by a marker in
+`revoked-leases/` and by the Keychain's mark on the lease; when neither
+can be written, `beginRevocation` and the app's Sign out report it, and
+the process reopens no lease offline until a new sign-in replaces it.
 
 Earlier-password proofs run under the workspace lock. Retry timestamps
 use the PostgreSQL clock. The persisted account rows track individual
@@ -1615,5 +1627,5 @@ missing from this list):
 - [0031. The account service's task roles call the hosting admin API](adr/0031-the-account-service-roles-call-the-hosting-admin-api.md)
 - [0032. Evaluate an app-managed Linux runtime](adr/0032-evaluate-an-app-managed-linux-runtime.md) (proposed)
 - [0033. Best-effort isolation for app-run replies and recommendations](adr/0033-best-effort-isolation-for-app-run-replies.md)
-- [0034. Each source build tags its own API image](adr/0034-each-source-build-tags-its-own-api-image.md) (proposed)
+- [0034. Each source build tags its own API image](adr/0034-each-source-build-tags-its-own-api-image.md)
 - [0035. One fenced lease per app database](adr/0035-one-fenced-lease-per-app-database.md) (proposed)

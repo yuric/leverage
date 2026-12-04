@@ -3168,21 +3168,22 @@ skeleton's pull request description, as rule AR-004 asks.
     the Mac shows one only to that signed-in account, so it is hidden while
     signed out, after any sign-out, and from every other account, and
     comes back with the owner's payment notes when the same account signs
-    in. An earlier build's `subscription.json` is never written over: when
-    the app opens, before any sign-in, it is moved aside unchanged to
-    `subscription-v1.json` and recorded as belonging to the hosted account
-    the stored lease names, the account this workspace was linked to while
-    that build ran. Only that account is given it, its notes on a failed
-    payment merged with the ones kept since by note id; matching payment
-    fields are never taken as evidence of an owner, and with no lease the
-    file belongs to no one and nothing of it is shown. A build rolled back
-    to finds no `subscription.json` and reads the service again. A sign-out
-    is also recorded outside the Keychain, as a marker in the support
-    folder's `revoked-leases/` named by the SHA-256 of the local token, so
-    a lease whose Keychain mark could not be written is still never
-    reopened offline after a restart. Each billing action is
+    in. An earlier build's `subscription.json` holds no account id, so
+    whose it was cannot be established: it is moved aside unchanged to
+    `subscription-v1.json` and never deleted, nothing of it is shown to any
+    account, and the subscription service supplies the state again; notes
+    written in that build stay in the archived file and are not shown. A
+    build rolled back to finds no `subscription.json` and reads the service
+    again. A sign-out is also recorded outside the Keychain, as a marker in
+    the support folder's `revoked-leases/` named by the SHA-256 of the
+    local token, so a lease whose Keychain mark could not be written is
+    still never reopened offline after a restart; a marker that cannot be
+    looked for counts as one, and a sign-out neither could record is
+    reported and keeps this process from reopening anything offline. A
+    hosted session of another account than the lease's opens nothing and
+    is signed out. Each billing action is
     bound to the session it starts in and sends nothing once that session
-    ended; an answer that arrives after it ended is dropped; and a plan
+    ended, Add token's resends by the transport included; an answer that arrives after it ended is dropped; and a plan
     check that finds the session refused, or a session that ends before
     Start agents, Connect or Add token sends, stops the action. Any other
     401, as from a proxy, and a Keychain that cannot be read, are not
@@ -3205,8 +3206,14 @@ skeleton's pull request description, as rule AR-004 asks.
     Cancel or Remove app can name the place, and a deploy added back is a
     new action that the hosting service refuses `binding_mismatch`.
     Editing a deploy's description or place keeps the action
-    ([#286](https://github.com/yuric/leverage/pull/286)). Removing it does
-    not. *Chosen meanwhile:* no change. The recommended fix would keep the
+    ([#286](https://github.com/yuric/leverage/pull/286)). Removing it did
+    not. *Shipped meanwhile:* the refusal below. Edit contract and Complete
+    contract are refused `invalid_state`, with a `reason` that says to keep
+    the deploy or cancel the task, when the new contract has no deploy
+    while the task's deploy may hold a place or has a teardown still out.
+    It needs no new event and no change to the PRD's command table, and
+    Cancel still takes the place down. The owner still chooses the final
+    semantics from the options below. The recommended fix would keep the
     old row as revoked and queue the existing `remove_app` teardown, as
     Cancel does. It needs things the contract lacks:
     - `action.revoked` and the queued teardown among Edit contract's
@@ -3218,10 +3225,10 @@ skeleton's pull request description, as rule AR-004 asks.
       app_removed`.
 
     Three options:
-    - **Leave it** (chosen). The place stays reserved and counts against
+    - **Leave it**. The place stays reserved and counts against
       the account's live apps limit until an admin removes the app.
     - **Refuse the edit** `invalid_state` while the deploy may hold a
-      place. Proposed PRD sentence: "Edit contract cannot remove Deploy a
+      place (shipped meanwhile). Proposed PRD sentence: "Edit contract cannot remove Deploy a
       live app once the helper has asked for its push grant; Waive or
       Cancel takes its app down."
     - **Tear the place down at the edit**, as the recommended fix above
@@ -3248,6 +3255,28 @@ skeleton's pull request description, as rule AR-004 asks.
     until then. Proposed PRD sentence, not added: "A public build that
     has not yet read the subscription limits nothing until it has."
 
+<!-- markdownlint-disable-next-line MD029 -->
+59. **Let it through once on a check that stopped Deploy a live app.**
+    The PRD's Outward actions section says of a stopped action: "When a
+    failed rule check stopped the action, the item also offers to
+    override that check once, which is the owner approving the action."
+    FR-176 says only the owner approves Deploy a live app, and that
+    approving binds the image digest shown.
+    [#298](https://github.com/yuric/leverage/pull/298) reads FR-176 as
+    taking precedence for a deploy. *Chosen meanwhile:* Let it through
+    once clears only the gate. The deploy is requested again
+    (`action.requested`, by `override_check`) and holds the task with
+    `owner_approval`, so the owner still approves it with the digest
+    shown. The owner may confirm this, or restore the one-step override,
+    which would then need to show and bind the digest itself.
+
+    Also noticed in that change, not fixed: the 120-second timer
+    (`hosted_request_timeout`) runs a `remove_app` request only while its
+    task is in Finishing, Done or Cancelled. A teardown queued while a
+    waived deploy's task is in Backlog, Ready, Working or In review is
+    never timed out there, so no Live app change failed item with Try
+    again opens if the helper falls silent.
+
 ## Waiting for the owner
 
 The maintainer’s AI-assistance attestations remain open for the merged
@@ -3272,7 +3301,6 @@ run is also listed here until the owner has read it.
 | [ADR 0029](adr/0029-bind-a-mention-reply-to-one-attempt.md) | Read the milestone 8 attempt protocol and the sourced harness isolation field. |
 | [A failed mention reply ends at once (#203)](https://github.com/yuric/leverage/pull/203) | Held unmerged for [question 45](#questions-for-the-owner): whether the seat may end a failed reply attempt at once. Merging it is one-way for any database that then writes a `failed` ending. |
 | [ADR 0035](adr/0035-one-fenced-lease-per-app-database.md), Proposed | Claude proposed one fenced lease per app database for Hosted apps, after four rounds of ownership fixes (#269, #285, #291, #295). The hosting service already follows it. Accept it, or reject it and say which design should replace it. Its fence is unproven on Aurora until item 4 of the spike runs. |
-| [ADR 0034](adr/0034-each-source-build-tags-its-own-api-image.md), Proposed | Claude proposed it in a delegated run as the successor to one sentence of ADR 0004, the version tag of a source build's API image. [#270](https://github.com/yuric/leverage/pull/270) changed the tag before the ADR was accepted. Accept it (and mark ADR 0004 superseded in part), or reject it and return source builds to the version tag. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |

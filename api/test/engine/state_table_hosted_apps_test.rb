@@ -122,7 +122,13 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
     @scenario.append("action.started", task: @task, subject: @action, payload: { grant_id: "made-up-grant-2" })
   end
 
+  # A task before Finishing that still has its deploy: one waived in
+  # review, kept through Edit contract (FR-180, FR-187).
+  BEFORE_FINISHING = %w[backlog ready working in_review].freeze
+
   def build_controls(kase)
+    return build_controls_before_finishing(kase) if BEFORE_FINISHING.include?(kase.from)
+
     deploy = @guard.include?("deploy_action")
     state = deploy && @guard.include?("app_live") ? "done" : "started"
     actions = [ { state: state, kind: deploy ? "deploy" : "publish" } ]
@@ -137,6 +143,14 @@ class StateTableHostedAppsTest < ActiveSupport::TestCase
     Leverage::Leases.end_lease(@scenario.context, @task) if @task.holder_seat_id
     @task.update!(holder_seat_id: nil)
     kase.from == "done" ? @scenario.send(:move, @task, "done", "task.done") : @scenario.send(:move, @task, "cancelled", "task.cancelled")
+  end
+
+  def build_controls_before_finishing(kase)
+    @task = @scenario.task(state: kase.from)
+    kind = @guard.include?("deploy_action") ? "deploy" : "publish"
+    @action = Action.create!(workspace_id: @task.workspace_id, task_id: @task.id, position: 1, kind: kind,
+      description: "Deploy a live app.", state: "contracted")
+    failed_teardown(kase.from) if @guard.include?("teardown_failed")
   end
 
   # A deploy waived (or revoked by Cancel) after it started, whose teardown
