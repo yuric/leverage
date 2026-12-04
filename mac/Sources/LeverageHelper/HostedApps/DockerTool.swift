@@ -189,6 +189,9 @@ struct DockerTool: Sendable {
            pushed.succeeded {
             reported = Self.pushedDigest(String(decoding: pushed.standardOutput, as: UTF8.self))
         }
+        // The registry's tag only names the local image again: untagged,
+        // the image stays under its local tag for a Try again.
+        _ = try? await run(["image", "rm", remote], limit: timings.dockerCheck, adding: setting)
         _ = try? await run(["logout", grant.registry], limit: timings.dockerCheck, adding: setting)
         guard let reported else { throw .pushFailed }
         return reported
@@ -228,6 +231,23 @@ struct DockerTool: Sendable {
         let file = folder.appendingPathComponent("config.json")
         guard manager.createFile(atPath: file.path, contents: Data(#"{"auths":{}}"#.utf8),
                                  attributes: [.posixPermissions: 0o600]) else { throw Failure.pushFailed }
+    }
+
+    /// Removes every local tag of the task's images
+    /// (`leverage-app-<task id>`), which frees the images no other tag
+    /// names. True when none is left or there was none; false when Docker
+    /// is missing, stopped, or refused.
+    func removeImages(taskID: UUID) async -> Bool {
+        let repository = "leverage-app-\(taskID.contractString)"
+        guard let listed = try? await run(
+            ["image", "ls", "--filter", "reference=\(repository)", "--format", "{{.Repository}}:{{.Tag}}"],
+            limit: timings.dockerCheck), listed.succeeded else { return false }
+        let tags = String(decoding: listed.standardOutput, as: UTF8.self).split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.hasPrefix(repository + ":") }
+        guard !tags.isEmpty else { return true }
+        guard let removed = try? await run(["image", "rm"] + tags, limit: timings.dockerCheck) else { return false }
+        return removed.succeeded
     }
 
     /// The digest of `docker push`'s last line naming one:

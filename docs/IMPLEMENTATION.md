@@ -2976,6 +2976,21 @@ skeleton's pull request description, as rule AR-004 asks.
     *Alternative:* keep the 10-minute timeout as the only end.
 
 <!-- markdownlint-disable-next-line MD029 -->
+46. **Hosted apps snapshot caps and clean-up.** *Chosen meanwhile:* a
+    snapshot holds at most 100,000 entries and 1 GiB of files, the image
+    caps the hosting service already applies, and one past them is
+    reported as a failed copy, with no new cause or wording. The helper
+    removes a task's snapshots and local images only once a removal leaves
+    it with no app, keeping a note to try again when Docker is not
+    running, since the server's answer to a receipt does not tell a valid
+    one from one that failed its check, after which Retry deploy needs
+    both; a live app's, and those of a deploy waived before its deploy
+    request, stay until the owner deletes them. Docker's build cache is
+    not pruned, as it is the owner's for every project. *Alternative:* a
+    cause of its own for a folder that is too large, and a clean-up when
+    the action ends, which needs the server to tell the helper.
+
+<!-- markdownlint-disable-next-line MD029 -->
 47. **What a restore does to the bearer tokens in the dump.** A dump holds
     every owner session, agent token and helper token as they were, and
     cannot know which were ended after it: a restore brought back the token

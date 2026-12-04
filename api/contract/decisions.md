@@ -1848,9 +1848,11 @@ contract step (its findings N1 to N15), built with the server's step.
   `snapshot_work` request as failed.
 - **A heartbeat for the hosted requests (N3).** `[shape]` Report request
   progress takes `RequestProgress`, one of `HelperCheckProgress` and
-  `HostedRequestProgress` (the step of a `snapshot_work`, `build_image` or
-  `deploy_app` request); the request's kind decides which, and the other
-  is refused `invalid`. The helper sends one at least every 30 seconds while
+  `HostedRequestProgress` (the step of a `snapshot_work`, `build_image`,
+  `deploy_app`, `set_share` or `remove_app` request: `share` and `remove`
+  for the last two, so that a removal that takes minutes is not ended by
+  the timer while the helper still follows it, FR-187); the request's kind
+  decides which, and the other is refused `invalid`. The helper sends one at least every 30 seconds while
   it works, and each resets `hosted_request_timeout`, whose 120 seconds
   then measure silence, not how long the work takes.
 - **The timer's cause on every item (N4).** `[shape]` The facts of Build

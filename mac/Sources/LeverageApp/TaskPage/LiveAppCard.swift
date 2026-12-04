@@ -159,7 +159,7 @@ struct LiveAppCard: Equatable, Sendable {
         switch helperStep {
         case .startDatabase?: .database
         case .healthCheck?: .check
-        case .upload?, .snapshot?, .build?, nil: .upload
+        case .upload?, .snapshot?, .build?, .share?, .remove?, nil: .upload
         }
     }
 
