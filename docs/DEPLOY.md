@@ -291,7 +291,8 @@ because the lock file does not record them. It also lists the images that
 digest, and the pinned Sparkle revision. The hosted accounts and hosting
 services are not in it. It omits what a build pulls in without a pin.
 Build provenance attestation is not done: the app is built and signed on
-the release Mac, not in GitHub Actions, and the options wait for the owner
+the release Mac, not in GitHub Actions, and none is added, as decided on
+the owner's behalf on 2026-12-04
 ([question 55](IMPLEMENTATION.md#questions-for-the-owner)).
 
 The generator reads only these forms, and refuses anything else. A refusal
