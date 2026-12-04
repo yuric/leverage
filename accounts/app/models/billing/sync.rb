@@ -98,6 +98,7 @@ module Billing
           row.assign_attributes(attributes_of(remote))
           row.clear_payment_due if row.ended?
           row.save!
+          SubscriptionRevocation.wake_for_ending(binding.user) unless row.ongoing?
           # Count unchanged reads without touching Changes' idempotency timestamp.
           Subscription.where(id: row.id).update_all("sync_version = sync_version + 1")
           History.transitions!(row, previous, source: source || event&.id, actor: actor, actor_id: actor_id, event: event) unless historical

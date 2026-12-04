@@ -195,6 +195,10 @@ class SubscriptionsController < ActionController::API
   rescue Stripe::StripeError => error
     Rails.logger.warn("Subscription refresh failed (#{error.class.name}, request #{error.request_id || 'none'})")
     Subscription.for(@user)
+  rescue Billing::Sync::Stale
+    # Concurrent writers kept replacing the snapshot; the saved row stands.
+    Rails.logger.warn("Subscription refresh failed (snapshot kept changing)")
+    Subscription.for(@user)
   end
 
   def management(row)

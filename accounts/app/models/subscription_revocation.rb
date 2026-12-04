@@ -16,12 +16,16 @@ class SubscriptionRevocation < ApplicationRecord
       # sent. Pending writes and older, untracked outcomes remain guarded.
       outstanding = outstanding.where("subscription_id <> ? OR status <> 'needs_review' OR revoked_at IS NOT NULL OR cancel_write_started IS DISTINCT FROM FALSE",
         current.stripe_subscription_id)
-    else
-      # A state refresh can discover an ending before its webhook arrives.
-      # Check the old subscription’s items before starting new Checkout.
-      outstanding.where(revoked_at: nil, status: "needs_review", available_at: nil).update_all(available_at: Time.current)
     end
     outstanding.exists?
+  end
+
+  # A state refresh can discover an ending before its webhook arrives. The
+  # sync that learns it schedules the old subscription's items for
+  # inspection before new Checkout; blocks_checkout? only reads.
+  def self.wake_for_ending(user)
+    environment.where(user: user, cleared_at: nil, revoked_at: nil, status: "needs_review", available_at: nil)
+      .update_all(available_at: Time.current)
   end
 
   def self.review(session, user)

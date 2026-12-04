@@ -24,5 +24,9 @@ class StripeWebhooksController < ActionController::API
     # Stripe delivers the event again later.
     Rails.logger.warn("Stripe event not handled (#{error.class.name}, request #{error.request_id || 'none'})")
     head :service_unavailable
+  rescue ActiveRecord::RecordNotUnique
+    # A conflict while handling rolled the event back; Stripe delivers it again.
+    Rails.logger.warn("Stripe event not handled (record conflict)")
+    head :service_unavailable
   end
 end

@@ -393,6 +393,21 @@ class SubscriptionRevocationsTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "asking whether Checkout is blocked writes nothing, and the sync that learns the ending wakes the instruction" do
+    financials(paid: 1000, unused: 1000, adjustment: 1000)
+    op = SubscriptionRevocation.confirm!(UserSession.where(kind: "browser", user: @admin).sole, @owner, review)
+    op.update_columns(status: "needs_review", available_at: nil, cancel_write_started: false)
+    @remote.merge!(status: "canceled", ended_at: Time.current.to_i, cancellation_details: { comment: nil })
+    Subscription.where(user: @owner).update_all(status: "canceled", ended_at: Time.current)
+    before = op.reload.attributes
+    assert SubscriptionRevocation.blocks_checkout?(@owner)
+    assert_equal before, op.reload.attributes
+    assert_nil op.available_at
+
+    Billing::Sync.apply!(Stripe::Subscription.construct_from(@remote))
+    assert op.reload.available_at, "the sync that learned the ending schedules the inspection"
+  end
+
   test "a different cancellation refreshes access and releases Checkout after its items have cleared" do
     financials(paid: 1000, unused: 1000, adjustment: 1000)
     session = UserSession.where(kind: "browser", user: @admin).sole
