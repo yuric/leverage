@@ -435,6 +435,86 @@ was static-site only and independent of the shipping helper. The observed
 durations include first-boot provisioning. [Build and verification
 procedure](../../scripts/runtime-prototype/builder/README.md).
 
+## Production static-site push, December 4, 2026
+
+A fresh run of the private Developer ID builder produced a Linux ARM64
+OCI archive. The Mac verified the signed application, the archive graph,
+the two expected site files and the exclusion of the fixture marker.
+The builder ran with the system-only PATH and exited before the push.
+Both retained builders passed strict Developer ID verification against the
+same team as beta.6. The static-site builder's CodeDirectory hash was
+`c69a2cd6c858f222389bf04bbb60a3f6632ba116`. The approval workspace used
+beta.6 build `4043797e-f0a1-49aa-8996-4e72a3229076` on macOS 26.5.1
+(25F80).
+
+The signed builder used its bundled fixture. The beta.6 approval workspace
+ran under developer Docker with a real disposable hosted account and the
+service's published receipt keys. Stand-ins prepared the task and review.
+A script posted the digest to the helper API. Before owner approval the
+workspace had zero deploy requests. A script using the authenticated
+owner API submitted a different shown digest and received a refusal.
+Submitting the displayed digest queued one workspace deploy request.
+
+A separate Mac script read the approved request's workspace, task,
+action and digest, supplied the fixture's static-site manifest and
+requested a push grant from production hosting using the account's
+hosting token. The service returned HTTP 201 and credentials described
+by the hosting protocol as repository-scoped. The script checked the
+assigned repository and digest, then used a pinned crane client over TLS
+to push the retained OCI image. Both the digest fetched by tag and the
+SHA-256 of the manifest fetched by digest matched the approved value:
+
+```text
+sha256:7304e93715ba5a93fc70342597e33f0b6c15fb2b8a7faea5263bcfb71cb28ce8
+```
+
+The task's hosting record was subsequently read back as `reserved`, with
+no live image digest or deployment time. No deploy was requested. Its
+repository retains the rehearsal image for receipt verification. The
+Mac removed the temporary registry credentials and the isolated approval
+workspace, signed out the local owner and revoked the native sessions.
+The service documents a 15-minute hosting token and push grant.
+
+On December 4 the Mac wrote the successful reverse-restore receipt at
+16:51:33 UTC. The launcher opened its log immediately before invoking
+the static builder at 16:53:12 UTC. The Mac wrote the build digest at
+16:53:57 UTC and the
+verified production push receipt at 17:04:25 UTC. The migration and
+replay evidence are recorded in [the migration PR](https://github.com/yuric/leverage/pull/316).
+The scripted workspace refusal covered a digest mismatch before approval.
+The run established no independent approval check at the hosting boundary.
+Production grant refusal before approval, cross-repository denial, a
+different digest at deployment, the shipping helper and the public Mac
+without Docker remain unverified.
+
+## Private offline web-app build, December 4, 2026
+
+A second signed private builder used the same read-only ARM64 Ubuntu
+base and BuildKit version as the static-site builder. Its CodeDirectory hash
+was `1691aca87eb7ad2f78ef0a8ebe0304ee3014ccd4`. Release preparation
+selected the ARM64 Node and Lambda Web Adapter manifests from the pinned
+public base images, checked each selected digest against the ARM64 entry in
+its verified upstream index and stored the layers on the guest’s read-only media.
+The guest booted with only loopback and read both bases locally. It used
+the generated web-app Dockerfile and its ignore file with a dependency-free
+Node fixture. The native snapshotter exceeded the seven-minute diagnostic
+limit. The overlayfs run completed its checks in 49 seconds.
+
+The guest started the exported filesystem with the image's environment,
+entrypoint and command. The app responded to its HTTP health check.
+The Mac received 81,562,112 bytes, checked every compressed layer and
+uncompressed layer digest, inspected the app files and confirmed that the
+excluded fixture file was absent. The verified manifest was:
+
+```text
+sha256:1c77fed93969b8d8ae99e8af51153cf81b3952fc476368687a72ab4efcb7931e
+```
+
+This was a private development build on the same Mac. The production
+push above used the static-site image. Web-app deployment, database
+migration at the hosting service, external npm dependencies and the
+customer Mac package remain outside this result.
+
 ## Next measurements
 
 Measure the exact beta on the same idle comparison hardware. If the
