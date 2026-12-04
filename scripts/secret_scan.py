@@ -75,9 +75,16 @@ Usage:
       [--replies FOLDER]... [--not-in-events WORD... --events-dump FILE...]
       [--credentials-dump FILE [--account-email VALUE]...]
       [--provider-api-record FILE --token-markers FILE]
-      [--logs PATH... [--not-in-logs WORD...]] [PATH...]
+      [--logs PATH... [--not-in-logs WORD...]] [--transcripts] [PATH...]
 
 Paths to scan for secrets may come before, between or after the options.
+
+With --transcripts, a run transcript may hold what a provider tool's output
+showed (PRD FR-200, ADR 0036): a reply's marker or lines are not a hit
+inside task_runs.provider_thread_id or task_run_entries.text of a dump, or
+inside a "provider_thread_id" JSON string of any file scanned. Every other
+secret and shape is still looked for there, and a reply anywhere else is
+still a hit.
 
 Standard library only.
 """
@@ -105,6 +112,11 @@ NONCE_SHAPE = ("nonce-shaped marker", re.compile(
 COPY_HEADER = re.compile(r"^COPY (?:public\.)?\"?events\"? \((.*)\) FROM stdin;$")
 CREDENTIALS_HEADER = re.compile(rb'^COPY (?:public\.)?"?credentials"? \((.*)\) FROM stdin;$')
 COPY_END = b"\\."
+# Where a run transcript keeps what a tool's output showed (--transcripts).
+TRANSCRIPT_COLUMNS = {b"task_runs": b"provider_thread_id", b"task_run_entries": b"text"}
+ANY_COPY_HEADER = re.compile(rb'^COPY (?:public\.)?"?([a-z_]+)"? \((.*)\) FROM stdin;$')
+THREAD_ID_JSON = re.compile(rb'("provider_thread_id"\s*:\s*)"(?:[^"\\]|\\.)*"')
+ALLOWED_TRANSCRIPT = b"[allowed transcript]"
 # A base64 piece shorter than SHORTEST_BASE64 could turn up by chance in
 # a dump. A secret of SHORTEST characters gives a piece of at least that
 # length at each of the three offsets (8, 10 and 9 characters), so every
@@ -423,11 +435,46 @@ def provider_record_lines(path, markers):
     return lines, len(expected - found)
 
 
-def scan_file(path, secrets):
-    return scan_lines(read_lines(path), secrets)
+def scan_file(path, secrets, replies=None):
+    return scan_lines(read_lines(path), secrets, replies)
 
 
-def scan_lines(lines, secrets):
+def transcript_blanked(lines):
+    """The lines with every transcript home blanked: the transcript columns
+    of a dump's task_runs and task_run_entries rows, and the value of every
+    "provider_thread_id" JSON string."""
+    blanked = []
+    column_at = None
+    for line in lines:
+        if column_at is not None:
+            if line == COPY_END:
+                column_at = None
+            else:
+                fields = line.split(b"\t")
+                if column_at < len(fields):
+                    fields[column_at] = ALLOWED_TRANSCRIPT
+                line = b"\t".join(fields)
+        else:
+            header = ANY_COPY_HEADER.fullmatch(line)
+            if header and header[1] in TRANSCRIPT_COLUMNS:
+                columns = [name.strip().strip(b'"') for name in header[2].split(b",")]
+                wanted = TRANSCRIPT_COLUMNS[header[1]]
+                column_at = columns.index(wanted) if wanted in columns else None
+        blanked.append(THREAD_ID_JSON.sub(rb'\1"' + ALLOWED_TRANSCRIPT + rb'"', line))
+    return blanked
+
+
+def scan_lines(lines, secrets, replies=None):
+    """scan_hits over the lines; with replies (--transcripts), those
+    secrets are looked for in the lines with the transcript homes blanked."""
+    if replies is None:
+        return scan_hits(lines, secrets)
+    others = [secret for secret in secrets if secret not in replies]
+    hits = scan_hits(lines, others) + scan_hits(transcript_blanked(lines), replies, shapes=False)
+    return sorted(hits)
+
+
+def scan_hits(lines, secrets, shapes=True):
     """[(line number, what)] for every hit, one per secret or shape a line
     holds; then each secret found only once the line breaks are removed, at
     the line where it starts."""
@@ -436,7 +483,7 @@ def scan_lines(lines, secrets):
         for label, value in secrets:
             if value in line:
                 hits.append((number, label))
-        for label, shape in SHAPES:
+        for label, shape in SHAPES if shapes else []:
             if shape.search(line):
                 hits.append((number, label))
     found = {label for _number, label in hits}
@@ -469,6 +516,7 @@ def main(argv):
     parser.add_argument("--account-email", action="append", default=[], metavar="VALUE")
     parser.add_argument("--provider-api-record", metavar="FILE")
     parser.add_argument("--token-markers", metavar="FILE")
+    parser.add_argument("--transcripts", action="store_true")
     parser.add_argument("paths", nargs="*", metavar="PATH")
     # The end-to-end scripts add each test's folders between the options.
     arguments = parser.parse_intermixed_args(argv)
@@ -484,6 +532,8 @@ def main(argv):
             raise Refused("--events-dump needs --not-in-events")
         if arguments.account_email and not arguments.credentials_dump:
             raise Refused("--account-email needs --credentials-dump")
+        if arguments.transcripts and not arguments.replies:
+            raise Refused("--transcripts needs --replies")
         if bool(arguments.provider_api_record) != bool(arguments.token_markers):
             raise Refused("--provider-api-record and --token-markers must be used together")
         secrets = replies = files = []
@@ -511,13 +561,17 @@ def main(argv):
         print(f"secret_scan: {refusal}", file=sys.stderr)
         return 2
 
+    reply_forms = None
+    if arguments.transcripts:
+        reply_labels = {label for label, _value in replies}
+        reply_forms = [secret for secret in secrets if secret[0].split(" (")[0] in reply_labels]
     total = 0
     for path in files:
-        for number, label in scan_file(path, secrets):
+        for number, label in scan_file(path, secrets, reply_forms):
             print(f"{path}:{number}: {label}")
             total += 1
     for path, lines, missing, label in special_files:
-        for number, hit in scan_lines(lines, secrets):
+        for number, hit in scan_lines(lines, secrets, reply_forms):
             print(f"{path}:{number}: {hit}")
             total += 1
         if missing:

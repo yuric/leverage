@@ -144,7 +144,8 @@ for test in "${tests[@]}"; do
   U exec -T db sh -c 'pg_dump --data-only --no-owner -U "$POSTGRES_USER" leverage_production' \
     >"$folder/dump.sql" 2>"$folder/dump.err"
   U exec -T backup ls -l /backups >"$folder/backups.txt"
-  scan=(python3 -I scripts/secret_scan.py --replies "$case_dir/StandIns/replies"
+  # A run transcript may keep what a tool showed (FR-200, ADR 0036).
+  scan=(python3 -I scripts/secret_scan.py --replies "$case_dir/StandIns/replies" --transcripts
         --credentials-dump "$folder/dump.sql" --secrets "${cases[0]}")
   # A case with a Claude login stores the stand-in's made-up account email
   # in credentials.account_email, and only there; a case with none has it

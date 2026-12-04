@@ -70,3 +70,8 @@ and never sent it anywhere.
   Code's JSON answer carries only its final text) is not in the
   transcript.
 - A seat that connects on its own gets run records without transcripts.
+- The end-to-end secret scan's rule that a recorded provider reply appears
+  nowhere outside the stand-ins' folder now allows it in a transcript's
+  homes only (`task_run_entries.text`, `task_runs.provider_thread_id`
+  and a `provider_thread_id` JSON value), with `secret_scan.py
+  --transcripts`. Every other secret is still looked for there.
