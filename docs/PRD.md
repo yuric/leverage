@@ -1957,8 +1957,10 @@ Version 1 is done when every line below is shown to hold.
   `HandoffRecoveryTimesTests` shows the refusal), which
   `api/test/engine/recovery_time_test.rb` "DEFAULT_CEILING_SECONDS is the bar
   only while the workspace has no ceiling" shows appears only while the
-  workspace has no ceiling; the script does not compare the reported ceiling
-  with 600 seconds.
+  workspace has no ceiling, and requires the table to show the owner's
+  ceiling, `bar 600 s` (`HandoffRecoveryTimesTests`; `HandoffCeilingListTests`
+  checks that the script's list of the eight matches the tests that set the
+  ceiling).
   `mac/Tests/LeverageAppTests/HandoffCaptureRenderTests.swift` "the task's
   Activity tells the interruption and the return in plain language, from the
   run's log" renders each run's captured task page with the app's
