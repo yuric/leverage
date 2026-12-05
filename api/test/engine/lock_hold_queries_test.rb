@@ -120,4 +120,46 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
     assert_equal 1, first.grep(ENABLED_RULES).size
     assert_equal 1, second.grep(ENABLED_RULES).size
   end
+  # The owner completes a Backlog task's contract with builders connected,
+  # each the app runs on a login of its own (issue #379): task.ready's
+  # wait_cause weighs every builder, its candidates and the task's
+  # requirements under the lock. limited: puts every login at its limit,
+  # so that wait_cause finds no builder that clears it.
+  def complete_contract_statements(builders:, limited: false)
+    scenario = Scenario.new
+    scenario.with_shipped_rules(off: [ "specific_details" ])
+    providers = %w[claude codex]
+    builders.times do |index|
+      login = scenario.credential(provider: providers[index % providers.size])
+      scenario.limit_credential(login, reset_at: scenario.database_now + 3600) if limited
+      scenario.seat(role: "builder", credential: login)
+    end
+    task = scenario.task(state: "backlog")
+    params = { "id" => task.id, "title" => "Update the pricing page", "details" => "Use the figures in the price list.",
+               "criteria" => [ { "text" => "The copy names this year's prices.", "kind" => "build" },
+                               { "text" => "An independent reviewer agrees.", "kind" => "review" } ],
+               "actions" => [], "minimum_strength_rank" => nil, "budget_cap" => nil, "work_reference" => "~/work/pricing" }
+    sent = statements do
+      outcome = T.apply(T::Request.new(command: "complete_contract", workspace_id: scenario.workspace_id, caller_kind: "owner",
+        caller_id: scenario.owner.id, key: SecureRandom.uuid, request_hash: SecureRandom.hex, params: params))
+      assert_equal :completed, outcome.outcome, "complete_contract: #{outcome.inspect}"
+    end
+    ready = Event.where(workspace_id: scenario.workspace_id, task_id: task.id, type: "task.ready").sole
+    assert_equal({ "wait_cause" => (limited ? "credential_limit" : nil) }, ready.payload)
+    sent
+  end
+
+  test "complete_contract asks no more of the database with more builders" do
+    few = complete_contract_statements(builders: 2)
+    many = complete_contract_statements(builders: 8)
+
+    assert_equal few.size, many.size, "complete_contract sent #{few.size} statements with 2 builders and #{many.size} with 8"
+  end
+
+  test "complete_contract asks no more of the database with more builders all at their limit" do
+    few = complete_contract_statements(builders: 2, limited: true)
+    many = complete_contract_statements(builders: 8, limited: true)
+
+    assert_equal few.size, many.size, "complete_contract sent #{few.size} statements with 2 builders and #{many.size} with 8"
+  end
 end
