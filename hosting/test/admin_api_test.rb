@@ -272,8 +272,15 @@ class AdminApiTest < Minitest::Test
     other = @w.deploy!(task: "00000000-0000-4000-8000-000000000402", action: "00000000-0000-4000-8000-000000000401")
     world = @w
     original = @w.store.kv.method(:write_all)
+    raced = false
+    # Once, before Share's transaction: Make private writes with a
+    # transaction of its own (Store#write_app_and_name), which must not
+    # set it off again.
     @w.store.kv.define_singleton_method(:write_all) do |*args, **options|
-      world.admin_call("POST", "/admin/v1/apps/#{other["app"]["app_id"]}/make-private", {})
+      unless raced
+        raced = true
+        world.admin_call("POST", "/admin/v1/apps/#{other["app"]["app_id"]}/make-private", {})
+      end
       original.call(*args, **options)
     end
     status, body = @w.call("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share",

@@ -334,7 +334,9 @@ class RenameTest < Minitest::Test
   def test_figures_carry_over
     app_id = @w.deploy!["app"]["app_id"]
     @w.store.update_app(app_id, set: { "figures" => { "views_7d" => 12, "last_visit_at" => "2026-12-01T09:00:00.000Z" } })
-    rename("same-figures", 10)
+    status, body = rename("same-figures", 10)
+    assert_equal 200, status
+    assert_equal body["app"]["name"], @w.admin_call("GET", "/admin/v1/apps/#{app_id}").last["name"]
     assert_equal 12, @w.admin_call("GET", "/admin/v1/apps/#{app_id}").last["figures"]["views_7d"]
   end
 end
