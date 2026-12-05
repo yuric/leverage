@@ -148,7 +148,9 @@ enum ShellCopy: OwnerFacingCopy {
         case .newerSchemaBody: "This build cannot open the database on this Mac. Install a compatible release from Finder. Your workspace has been preserved."
         case .serverFailedTitle: "Leverage could not start"
         case .serverFailedBody:
-            #if LEVERAGE_MANAGED_CANDIDATE
+            #if LEVERAGE_NATIVE_CANDIDATE
+            "The workspace could not start. Try again. Details are in logs/native-workspace.log in the Leverage Native Candidate support folder."
+            #elseif LEVERAGE_MANAGED_CANDIDATE
             "The workspace could not start. Try again. Details are in logs/app.log in the Leverage Managed Candidate support folder."
             #else
             "Something stopped the server from starting. Check that Docker Desktop is running, then try again. The reason is in logs/app.log in Leverage's support folder."
