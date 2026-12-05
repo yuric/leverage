@@ -64,6 +64,9 @@ extension LeverageEndToEnd {
                 let added = try await owner.addTaskThroughForm(
                     title: "End-to-end core loop", details: "Made by the end-to-end run.",
                     criteria: ["criterion-1.txt exists.", "criterion-2.txt exists."], folder: work)
+                // With the rules off, Complete contract completes at once;
+                // a pending answer fails here, as it did before the form.
+                _ = try added.contract.completedResult()
                 let task = added.task
                 _ = try await follower.wait(
                     for: "task.done", deadline: 120,
