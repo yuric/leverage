@@ -100,6 +100,13 @@ module Leverage
         implementation!.provider_allowed?(task_id: task_id, provider: provider)
       end
 
+      # provider_allowed? for each of the task ids, as one question: what
+      # review claim-next asks of every open review under the workspace lock
+      # (issue #369). Returns a Hash of each task id to true or false.
+      def provider_allowed_by_task(task_ids:, provider:)
+        implementation!.provider_allowed_by_task(task_ids: task_ids, provider: provider)
+      end
+
       # What claim-next must skip for this seat, read under the workspace lock
       # so the claim stays atomic (plan RC-19, RC-50). kind is :task or :review.
       # Returns a ClaimFilter.

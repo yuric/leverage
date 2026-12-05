@@ -127,6 +127,10 @@ module Leverage
         !built_by_providers(task_id: task_id).include?(group)
       end
 
+      def provider_allowed_by_task(task_ids:, provider:)
+        task_ids.to_h { |task_id| [ task_id, provider_allowed?(task_id: task_id, provider: provider) ] }
+      end
+
       def claimable_filter(seat_id:, kind:)
         case kind
         when :task

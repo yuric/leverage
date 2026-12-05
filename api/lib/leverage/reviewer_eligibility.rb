@@ -123,13 +123,16 @@ module Leverage
     # The rule that leaves the review with no reviewer, or nil: the
     # provider rule when no seat may take it, the give-back rule when only
     # seats it released may. It asks Eligibility.may_review? only until a
-    # seat may, first among the seats not released, so a submit does not
-    # ask it of every connected reviewer under the workspace lock (issue
-    # #369).
+    # seat may, first among the seats not released, and the seats share
+    # one Eligibility::ReviewFacts: the task's builders and the provider
+    # rule's answer for each provider are read once for the review, so a
+    # submit asks no more of the database under the workspace lock with
+    # more connected reviewers, even when none may take it (issue #369).
     def rule_without_reviewer(review, seats, at, provider, give_back)
       releases = give_back_releases(review, give_back)
       released, others = seats.partition { |seat| releases.key?(seat.id) }
-      eligible = ->(seat) { Eligibility.may_review?(seat, review, at: at, check_give_back: false) }
+      facts = Eligibility::ReviewFacts.new(review)
+      eligible = ->(seat) { Eligibility.may_review?(seat, review, at: at, check_give_back: false, facts: facts) }
       return if others.any?(&eligible)
       return give_back.rule if released.any?(&eligible)
 

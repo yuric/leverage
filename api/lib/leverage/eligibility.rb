@@ -18,6 +18,34 @@ module Leverage
     PRIORITY_ORDER = Arel.sql("CASE tasks.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END")
     CLAIM_HOOK = "task.before_claim".freeze
 
+    # What may_review? reads about a review whatever the seat, read once
+    # when first asked and then kept: the seats that built the task (L455,
+    # task.claimed) and the provider rule's answer for each provider
+    # (Gating.provider_allowed?, which depends on the provider alone). "No
+    # reviewer is eligible" asks may_review? of every connected reviewer
+    # under the workspace lock, so one ReviewFacts serves them all (issue
+    # #369). It holds what it read: build a new one for each command.
+    class ReviewFacts
+      def initialize(review)
+        @review = review
+        @allowed = {}
+      end
+
+      # Whether the seat was ever given a builder lease on the review's
+      # task: Eligibility.built_by(seat) for the task.
+      def built_by?(seat)
+        @builders ||= Event.where(workspace_id: @review.workspace_id, type: Leases::BUILDER_GRANT, task_id: @review.task_id)
+          .pluck(Arel.sql("payload ->> 'seat_id'")).to_set
+        seat.workspace_id == @review.workspace_id && @builders.include?(seat.id)
+      end
+
+      def provider_allowed?(provider)
+        @allowed.fetch(provider) do
+          @allowed[provider] = Gating.provider_allowed?(task_id: @review.task_id, provider: provider)
+        end
+      end
+    end
+
     module_function
 
     # Whether the seat may claim at all (L545): enabled, not paused, not
@@ -172,8 +200,10 @@ module Leverage
 
       skipped = []
       rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id)
-      open_reviews(seat).each do |review|
-        if excluded.include?(review.id) || !Gating.provider_allowed?(task_id: review.task_id, provider: provider)
+      reviews = open_reviews(seat).to_a
+      allowed = reviews.empty? ? {} : Gating.provider_allowed_by_task(task_ids: reviews.map(&:task_id).uniq, provider: provider)
+      reviews.each do |review|
+        if excluded.include?(review.id) || !allowed.fetch(review.task_id)
           skipped << review
         elsif placed_for?(seat, review, at)
           return [ review, skipped ] unless rule && give_back?(seat, Task.find(review.task_id), review: review, rule: rule)
@@ -196,17 +226,20 @@ module Leverage
     # placed for it. A seat that connects on its own reviews on its own
     # provider. The rule's answer is Gating's (provider_allowed?, HE-41),
     # always yes while the rule is off.
-    def may_review?(seat, review, at: Time.current, check_give_back: true)
+    #
+    # facts: a ReviewFacts of the review, to share what it reads about the
+    # review among the seats asked about it.
+    def may_review?(seat, review, at: Time.current, check_give_back: true, facts: ReviewFacts.new(review))
       return false unless seat && Roles.acts_as?(seat.role, "reviewer") && seat.enabled && !seat.paused && seat.removed_at.nil?
       return false unless Permissions.works?(seat)
-      return false if built_by(seat).where(task_id: review.task_id).exists?
+      return false if facts.built_by?(seat)
       if check_give_back && (rule = Rules::Checkers::GiveBackExclusion.blocking(seat.workspace_id))
         return false if give_back?(seat, Task.find(review.task_id), review: review, rule: rule)
       end
-      return Gating.provider_allowed?(task_id: review.task_id, provider: seat.provider) unless seat.credential_id
+      return facts.provider_allowed?(seat.provider) unless seat.credential_id
 
       account = Candidates.first_available(seat, nil, at)
-      !account.nil? && !general_cannot_review?(seat, account.provider) && Gating.provider_allowed?(task_id: review.task_id, provider: account.provider) &&
+      !account.nil? && !general_cannot_review?(seat, account.provider) && facts.provider_allowed?(account.provider) &&
         Candidates.first_available(seat, review, at)&.id == account.id
     end
 
