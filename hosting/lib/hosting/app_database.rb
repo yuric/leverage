@@ -279,9 +279,11 @@ module Hosting
     end
 
     # The apps with a database a stopped drop renamed, or one a holder
-    # made and never published: what drop_leftovers! takes.
-    def leftover_apps
-      run("SELECT datname FROM pg_database WHERE datname LIKE 'making\\_app\\_%' OR datname LIKE 'dropping\\_app\\_%'")
+    # made and never published: what drop_leftovers! takes. timeout: the
+    # seconds the read may take, for a caller with a deadline.
+    def leftover_apps(timeout: nil)
+      run("SELECT datname FROM pg_database WHERE datname LIKE 'making\\_app\\_%' OR datname LIKE 'dropping\\_app\\_%'",
+          timeout: timeout)
         .filter_map { |(name)| name[/\A(?:#{UNPUBLISHED}|#{CONDEMNED})app_([a-z0-9]+)(?:_\d+)?\z/, 1] }
         .select { |app_id| Ids::APP_ID.match?(app_id) }.uniq
     end

@@ -168,6 +168,28 @@ class AdaptersTest < Minitest::Test
     assert_equal [:transact_write_items], client.api_requests.map { |request| request[:operation_name] }
   end
 
+  # An update with a timeout (a lease write of the guard, bounded by its
+  # deadline) goes on the timed client for that time; one without, on the
+  # client.
+  def test_an_update_with_a_timeout_uses_the_timed_client
+    client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    timed = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
+    asked = []
+    kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" },
+                                          timed_client: lambda { |seconds|
+                                            asked << seconds
+                                            timed
+                                          })
+    key = { "pk" => "a", "sk" => "b" }
+    kv.update(:records, key, set: { "x" => 1 }, timeout: 1.5)
+    assert_equal [1.5], asked
+    assert_equal [:update_item], timed.api_requests.map { |request| request[:operation_name] }
+    assert_empty client.api_requests
+    kv.update(:records, key, set: { "x" => 1 })
+    assert_equal [1.5], asked
+    assert_equal [:update_item], client.api_requests.map { |request| request[:operation_name] }
+  end
+
   # The deploy worker's two fenced writes, as DynamoDB gets them (HA-24):
   # the receipt with the checks that the app is live on the deploy and the
   # account may deploy, and a site unpack's record with the check that the

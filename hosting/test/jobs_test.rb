@@ -305,10 +305,32 @@ class JobsTest < Minitest::Test
     assert_equal [[flagged, "removed", 0, nil]], listed.map { |app| app.values_at("app_id", "state", "views_7d", "last_visit_at") }
   end
 
+  # A record removed by an earlier release kept its figures summary.
+  # Neither admin read shows it: whenever the state is removed, the list
+  # and the app page show no visitor figures.
+  def test_an_app_removed_with_its_summary_kept_shows_no_figures_on_either_admin_read
+    app_id = @w.deploy!["app"]["app_id"]
+    assert_equal 200, @w.admin_call("POST", "/admin/v1/apps/#{app_id}/make-private", {}).first
+    Hosting::Remover.new(@w.deps).run(app_id)
+    key = { "pk" => "APP##{app_id}", "sk" => "APP" }
+    assert_equal "removed", @w.kv.get(:records, key)["state"]
+    @w.kv.update(:records, key, set: { "figures" => {
+                   "as_of" => "2026-12-01T09:00:00Z", "views_7d" => 9, "visitors_7d" => 4, "wake_ups_7d" => 2,
+                   "server_errors_7d" => 1, "last_visit_at" => "2026-12-01T09:30:00Z"
+                 } })
+    listed = @w.admin_call("GET", "/admin/v1/accounts/#{World::ACCOUNT}/apps").last["apps"]
+    assert_equal [[app_id, "removed", 0, nil, false]],
+                 listed.map { |app| app.values_at("app_id", "state", "views_7d", "last_visit_at", "awake") }
+    status, page = @w.admin_call("GET", "/admin/v1/apps/#{app_id}")
+    assert_equal 200, status
+    assert_equal [nil, 0, 0, 0, 0, nil],
+                 page["figures"].values_at("as_of", "views_7d", "visitors_7d", "wake_ups_7d", "server_errors_7d", "last_visit_at")
+  end
+
   # A view on Monday morning and one on Monday afternoon. The fold on
-  # Tuesday morning counts both. The fold at Wednesday noon reads 48
-  # hours back, Monday afternoon on: Monday is only partly in its window,
-  # so it is not written again with one view; the seven-day and
+  # Tuesday morning counts both. The fold at Wednesday noon reads from
+  # midnight of Tuesday, the oldest date no fold read whole: Monday is
+  # not written again with a part of its views; the seven-day and
   # all-time totals stay two.
   def test_a_day_the_window_covers_only_in_part_keeps_its_whole_count
     app_id = @w.deploy!["app"]["app_id"]
@@ -328,6 +350,87 @@ class JobsTest < Minitest::Test
     assert_equal [["2026-11-30", 2]], @w.store.days(app_id).map { |day| day.values_at("day", "views") }
     assert_equal 2, @w.store.app(app_id).dig("figures", "views_7d")
     assert_equal 2, @w.admin_call("GET", "/admin/v1/apps/#{app_id}").last.dig("figures", "views_all_time")
+  end
+
+  # The router's lines answered from a list of visits, grouped by UTC
+  # date as the day query groups them; every day query's window is kept.
+  def visits_for(app_id, visits, windows = [])
+    @w.logs.define_singleton_method(:query) do |from, to, query|
+      next [] unless query.include?("datefloor")
+
+      windows << [from, to]
+      visits.select { |at| at.between?(from, to) }.group_by { |at| at.to_date }.map do |day, views|
+        { "app" => app_id, "day" => "#{day.iso8601} 00:00:00.000", "views" => views.length.to_s, "wakeups" => "0", "errors" => "0" }
+      end
+    end
+    windows
+  end
+
+  def views_by_day(app_id)
+    @w.store.days(app_id, consistent: true).map { |day| day.values_at("day", "views") }
+  end
+
+  # The last fold on Monday at 23:00, a view at 23:30, and no fold
+  # succeeds until Wednesday at 01:00. That fold reads from midnight of
+  # Monday, the oldest date no fold read whole, and writes Monday's
+  # complete count.
+  def test_a_fold_after_missed_runs_writes_the_whole_count_of_the_oldest_date_not_folded_whole
+    app_id = @w.deploy!["app"]["app_id"]
+    windows = visits_for(app_id, [Time.utc(2026, 11, 30, 8), Time.utc(2026, 11, 30, 23, 30)])
+    @w.time = Time.utc(2026, 11, 30, 23)
+    @jobs.figures
+    assert_equal [["2026-11-30", 1]], views_by_day(app_id)
+    @w.time = Time.utc(2026, 12, 2, 1)
+    @jobs.figures
+    assert_equal [["2026-11-30", 2]], views_by_day(app_id)
+    assert_equal Time.utc(2026, 11, 30), windows.last.first
+    assert_equal 2, @w.store.app(app_id).dig("figures", "views_7d")
+  end
+
+  # A fold that could not write every app's days leaves the oldest date
+  # not folded whole where it was: the next fold reads from there again.
+  def test_a_fold_whose_day_write_failed_folds_the_same_dates_again
+    app_id = @w.deploy!["app"]["app_id"]
+    windows = visits_for(app_id, [Time.utc(2026, 11, 30, 8), Time.utc(2026, 11, 30, 23, 30)])
+    @w.time = Time.utc(2026, 11, 30, 23)
+    @jobs.figures
+    @w.time = Time.utc(2026, 12, 1, 10)
+    restore = busy_for(app_id, Float::INFINITY, summary: 0)
+    assert_raises(RuntimeError) { @jobs.figures }
+    restore.call
+    assert_equal [["2026-11-30", 1]], views_by_day(app_id)
+    @w.time = Time.utc(2026, 12, 3, 1)
+    @jobs.figures
+    assert_equal [["2026-11-30", 2]], views_by_day(app_id)
+    assert_equal Time.utc(2026, 11, 30), windows.last.first
+  end
+
+  # In steady hourly runs each fold reads from midnight of yesterday: a
+  # line the logs took in late is still counted the next day.
+  def test_a_fold_in_steady_runs_reads_from_midnight_of_yesterday
+    app_id = @w.deploy!["app"]["app_id"]
+    windows = visits_for(app_id, [])
+    @w.time = Time.utc(2026, 12, 1, 9)
+    @jobs.figures
+    @w.time = Time.utc(2026, 12, 1, 10)
+    @jobs.figures
+    @w.time = Time.utc(2026, 12, 2, 0, 5)
+    @jobs.figures
+    assert_equal [Time.utc(2026, 11, 30), Time.utc(2026, 12, 1)], windows.drop(1).map(&:first)
+  end
+
+  # Recovery reaches back at most FIGURE_REACH_DAYS dates before today,
+  # all inside the router log group's 14 days (data.yaml): a first fold,
+  # or one after a longer outage, reads from there.
+  def test_a_fold_reaches_back_no_further_than_the_router_lines_are_kept
+    app_id = @w.deploy!["app"]["app_id"]
+    windows = visits_for(app_id, [])
+    @w.time = Time.utc(2026, 11, 1, 9)
+    @jobs.figures
+    @w.time = Time.utc(2026, 12, 1, 23, 59)
+    @jobs.figures
+    assert_equal Time.utc(2026, 12, 1) - (Hosting::Jobs::FIGURE_REACH_DAYS * 86_400), windows.last.first
+    assert_operator Time.utc(2026, 12, 1, 23, 59) - windows.last.first, :<, 14 * 86_400
   end
 
   # Two apps, and every write of the first one's figures meets another

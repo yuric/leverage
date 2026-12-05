@@ -361,11 +361,14 @@ Refusals, besides the session's: `404 not_found` for a grant of another
 account or none; `409 grant_expired` after the grant's `expires_at`; `409
 grant_superseded`, also for a grant a Waive revoked before it had a
 deploy, whenever the Waive came: the deploy is bound to the grant only
-while the grant is not revoked; `409 digest_mismatch`; `403 budget_reached` while the
-budget's stop holds, even for a grant issued before it; `409
-image_not_found` when the app's repository has no image with the grant's
-digest; `409 app_removed`. A grant that already has its deploy returns it
-as below, stop or not.
+while the grant is not revoked and is still the app's latest; `409
+digest_mismatch`; `403 budget_reached` while the budget's stop holds,
+even for a grant issued before it; `409 image_not_found` when the app's
+repository has no image with the grant's digest; `409 app_removed`, also
+when a Waive took the whole app while the start was checking: the deploy
+is bound only while the app is neither being removed nor removed, checked
+in the same write. A grant that already has its deploy returns it as
+below, stop or not.
 
 Idempotency: one deploy per grant. A repeated call with the same grant
 returns that deploy, whatever its state, with `200`, and starts nothing.
@@ -859,15 +862,21 @@ making or drop left.
   10 seconds into its run, asking the time before each one both before
   and after it renews the lease, so no lease is renewed for a drop that
   can no longer begin. Its run's clock starts before it asks CloudWatch
-  whether the cluster is awake. It gives each drop only what is left
-  until 40 seconds into its run, as a deadline on the whole request: a
+  whether the cluster is awake. Its look for leftovers on the cluster is
+  given only what is left until 10 seconds into its run, and none begins
+  with too little left. It gives each drop only what is left until 38
+  seconds into its run, as a deadline on the whole request: a
   statement still unanswered then is cut off, and an answer that comes
   after it is not taken. Taking the lease is held to the same time: no
-  lease is taken with too little left, the statements that raise the
-  database's fence, and the catalog read when making its table fails,
-  are given only what is left, and the time is asked again before the
-  first renewal. So are the catalog reads of the clean-up, none begun
-  with too little left. The fence
+  lease is taken with too little left, the write that takes it, each
+  renewal, the statements that raise the database's fence, and the
+  catalog read when making its table fails, are given only what is
+  left, and the time is asked again before the first renewal. So are
+  the catalog reads of the clean-up, none begun with too little left.
+  The release keeps its own time after that: it is given what is left
+  until 40 seconds into the run, and never less than 2 seconds. A
+  release that fails or times out is logged
+  (`database_lease_unreleased`), and the lease passes at its time. The fence
   table is shared: a holder whose making of it fails goes on when the
   table is there.
 - A holder writes, under the lease and before it sends `CREATE
@@ -1123,10 +1132,20 @@ hour writes it again. An app one of whose daily rows was not written
 keeps the summary it had, with its `as_of`, rather than one as of now
 without that day. A summary counts the daily rows its own run wrote,
 which an eventually consistent read may not return yet. Each hourly
-fold reads the last 48 hours of router lines by UTC date, and writes no
-row for the oldest date unless the 48 hours begin at its midnight: that
-date is only partly in the window, and the folds of the day after it
-read it whole, so its count is never cut short.
+fold reads the router lines by UTC date from a midnight up to now, so
+every date before today is read whole and its count is complete. The
+service records the last date a fold wrote every app's days for. The
+next fold begins at midnight of the date after it, and never later than
+midnight of yesterday, so a line the logs took in late is counted the
+next day. After missed or failed folds, the next one reads every date
+no fold read whole. It reaches back at most 13 dates before today,
+inside the router log group's 14-day retention; a date older than that
+which no fold read whole keeps the count last written for it. A fold
+with any daily row unwritten leaves the record as it was.
+
+The admin reads show no visitor figures for a `removed` app, whatever
+its record holds: a removal by an earlier release left its summary in
+place.
 
 ### Find an app by host
 

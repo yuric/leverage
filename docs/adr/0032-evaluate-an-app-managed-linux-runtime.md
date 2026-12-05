@@ -32,9 +32,66 @@ open.
 
 ## Comparison
 
-The beta and candidates lack comparable budgets. First launch means public
-sign-in to interactive board. Peak and steady idle include all host and
-guest processes. Component timings below use different endpoints.
+On December 4 the private signed candidate and stock beta.7 each
+completed one matched run on the shared 96 GiB M3 Ultra. The first-launch
+budget runs from opening the app to the interactive board. Both runs were
+LaunchServices opens, not a Finder open of a quarantined download:
+quarantine and Gatekeeper were unrecorded, the candidate was not
+notarized, and the Mac was not restarted. The managed candidate overran
+that baseline by **29.483 s cold** and **8.393 s on warm reopen**. Cold
+open to the form alone took 29.473 s longer in the matched run. A separate
+candidate run reached the form in 76.915 s, which is 65.373 s longer than
+the beta's matched 11.542 s. The beta was not rerun, and whether that
+candidate run had a fresh support folder is unrecorded. The candidate's
+cold time includes first-run base expansion. The beta started with Docker
+Desktop and Engine running and images present. Desktop start and loading
+missing images are outside these timings.
+
+| Cost | Stock beta.7 | Docker services and shared host measurements | Private candidate |
+| --- | --- | --- | --- |
+| Download, bytes | 171,608,551 | 573,592,444 for Desktop, before image transfers | 996,084,131 |
+| Installed apps, allocated KiB | 219,804 | 2,202,852 for Desktop | 1,064,596 |
+| First-run data | 1,120 KiB host support | 70,432 KiB PostgreSQL at board, plus shared images and VM disk | 2,063,856 KiB closed support |
+| Cold open to form | 11.542 s | Engine already up | 41.015 s matched, 76.915 s in a separate run |
+| Cold open to board, including form entry | 16.965 s | Engine already up | 46.448 s matched, unmeasured in the separate run |
+| Sign in click to interactive board | 3.420 s | Included | 3.273 s |
+| Warm reopen to board | 4.957 s | Four services stayed up after Quit | 13.350 s, VM restarted |
+| Board median memory and CPU | App 164.5 MiB RSS, 15.15% CPU. Four beta containers 516.0 MiB working set, 4.57% CPU (9 samples) | Shared Desktop host 1.45 GiB RSS, 10.30% CPU. Shared VM 40.35 GiB RSS, 135.35% CPU | App plus workspace VM 2,835.0 MiB and 25.50% |
+| Board plus web-app build, peak RSS | Unmeasured | Unmeasured | 4.608 GiB across app, worker and both VMs |
+
+For a user with Desktop, the candidate adds 786.28 MiB to the app
+download and 824.99 MiB to the installed app. For a user starting
+without Docker the candidate installer is 239.26 MiB larger than the beta
+and Docker Desktop installers combined. Additional beta image downloads reduce that
+difference. Its installed app uses 1.30 GiB less than those two bundles
+before either workspace starts. Counting its closed support folder, the
+candidate's app and data (3,128,452 KiB) exceed an upper-bound estimate of
+the beta's share (about 908,980 KiB, with both images counted at twice their
+logical size) by roughly 2.1 GiB or more for a user who already has
+Desktop. Total first-run disk and all-process memory and CPU
+differences remain undetermined. The only memory data are summed RSS on
+the 96 GiB Mac. The shared Docker VM also served 39–42
+unrelated containers and its RSS includes the beta's working sets.
+[Exact builds, samples and inclusion boundaries](../beta-setup/runtime-evaluation.md#signed-beta7-and-managed-candidate-december-4-2026)
+
+A separate signed native installer (481,780,129 bytes) opened its
+hosted sign-in form in 9.980 s on the same Mac. Entering credentials
+through reaching the interactive board took 5.256 s. The clocks were
+separate, so its cold open-to-board time is unknown, at least 15.236 s
+plus an untimed gap. It is Developer ID signed and was not notarized.
+Warm reopen to the board with the saved task visible took 6.678 s. That
+endpoint waits for the saved task and includes a PostgreSQL restart,
+while the beta's services stayed up, so it is not matched with the
+beta's 4.957 s board-only endpoint. Its installed app used 664,304 KiB,
+444,500 KiB more than the beta app. The test created a task, which
+survived Quit and reopen. The task was not completed, so the stand-in
+task gate remains open. The board run has no sustained idle or peak
+memory and CPU samples. The native workspace still needs the Linux
+builder for live apps, and no live-app build was run on this native
+build.
+[Native build and timing endpoints](../beta-setup/runtime-evaluation.md#signed-native-workspace-with-hosted-sign-in)
+
+The earlier diagnostic runs below used different endpoints.
 
 On the same M3 Ultra, the released beta.6 took 11.515 seconds from the
 Sign in click to the Task board and Add task, including a manual Set up
@@ -59,14 +116,14 @@ its open disposable guest disk and excluded other VMs. Summed RSS can
 count shared pages twice. These values, the beta's container working
 sets and whole-machine idle have different accounting boundaries.
 
-The table records the initial comparison. The December 4 follow-ups below
-report the later migration and registry rehearsals.
+The table describes the earlier component builds. Some cells cite the
+December 4 builds, and the migration rehearsal is identified separately.
 
 | Option | Measured size | First launch | Peak | Idle | Runtimes and updates | Workspace / live-app rehearsal |
 | --- | --- | --- | --- | --- | --- | --- |
 | Shipping Compose or interim guided Docker download | App 208.6 MiB (0.1.0 build 138); Desktop 2.10 GiB excluding VM | Not measured; development health 9.67 s | Not measured | Not measured; containers sampled at 372.31 MiB | 1 runtime: Desktop supplies the workspace, builder and pusher. Docker maintains Desktop; Leverage pins its images | Docker-free gate does not apply; shipped live-app path uses Docker |
-| Native workspace with builder guest | PG 17.10 keg 78,480 KiB excluding dependency closure; measured PostgreSQL and Ruby binaries target macOS 26 | Not measured; cluster init 0.90 s, server start 0.12 s | Not measured | Not measured; postmaster alone 24,112 KiB RSS | 2 runtimes: native workspace and Linux builder. Maintain Ruby, gems and PostgreSQL plus guest, BuildKit, runc and pusher | PostgreSQL restore only; signed workspace and scoped live-app runs unattempted |
-| Managed Linux workspace and isolated builder | Current signed diagnostic DMG 577,213,146 bytes. An earlier signed guest allocated 3,680,384 KiB after densely unpacking the zero blocks. Earlier bare guest download 223,870,976 bytes, disk 610.3 MiB fresh and 769,812 KiB after build | Public first launch unmeasured. Signed diagnostic cold process through shutdown 179.20–226.90 s over seven runs on three packages (six with the Mac fixture, 196.51–226.90 s). This includes base expansion and guest provisioning. One passing guest spent 120.08 s waiting for a network. Earlier cold SSH 8.29–14.73 s. One-off direct VZ lifecycle 157.21 s from launch through checks and exit, with no stage timings | Not measured | Not measured; bare guest sampled at 231 MiB | 2 guest instances can share one pinned Linux base. Ubuntu superseded the pinned nftables build during rehearsal. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | A fresh guest using development sign-in retained a completed stand-in task through both restart types. Synthetic two-task restore and rollback before target writes. Target ran PostgreSQL and API with fresh secrets. Target sweep, backup and restoration of signed, sealed or hosted state untested. A [beta.6 reverse restore](https://github.com/yuric/leverage/pull/316) recovered a guest-side write. A [private helper](../beta-setup/runtime-evaluation.md#a-tasks-own-files-in-the-private-helper-december-4-2026) pushed and deployed a submitted static site from a beta.6 Compose workspace using an operator-run Lima worker. Public packaging, the Docker-free shipped helper and hosting-side refusal checks remain open |
+| Native workspace with builder guest | PG 17.10 keg 78,480 KiB excluding dependency closure; measured PostgreSQL and Ruby binaries target macOS 26 | Not measured; cluster init 0.90 s, server start 0.12 s | Not measured | Not measured; postmaster alone 24,112 KiB RSS | 2 runtimes: native workspace and Linux builder. Maintain Ruby, gems and PostgreSQL plus guest, BuildKit, runc and pusher | PostgreSQL restore in this component probe; the later signed native workspace reached the board as described above |
+| Managed Linux workspace and isolated builder | Earlier signed diagnostic DMG 577,213,146 bytes. An earlier signed guest allocated 3,680,384 KiB after densely unpacking the zero blocks. Earlier bare guest download 223,870,976 bytes, disk 610.3 MiB fresh and 769,812 KiB after build | Public first launch unmeasured. Signed diagnostic cold process through shutdown 179.20–226.90 s over seven runs on three packages (six with the Mac fixture, 196.51–226.90 s). This includes base expansion and guest provisioning. One passing guest spent 120.08 s waiting for a network. Earlier cold SSH 8.29–14.73 s. One-off direct VZ lifecycle 157.21 s from launch through checks and exit, with no stage timings | Not measured | Not measured; bare guest sampled at 231 MiB | The measured signed package ships distinct workspace and builder bases. Ubuntu superseded the pinned nftables build during rehearsal. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | A fresh guest using development sign-in retained a completed stand-in task through both restart types. Synthetic two-task restore and rollback before target writes. Target ran PostgreSQL and API with fresh secrets. Target sweep, backup and restoration of signed, sealed or hosted state untested. A [beta.6 reverse restore](https://github.com/yuric/leverage/pull/316) recovered a guest-side write. A [private helper](../beta-setup/runtime-evaluation.md#a-tasks-own-files-in-the-private-helper-december-4-2026) pushed and deployed a submitted static site from a beta.6 Compose workspace using an operator-run Lima worker. Public packaging, the Docker-free shipped helper and hosting-side refusal checks remain open |
 | Apple container tools | Not measured | Not measured | Not measured | Not measured | VM per container; count depends on service layout. Maintain the CLI, library, kernel and images | Desk evaluation; integration unattempted |
 | Hosted image building | Not measured | Not measured | Not measured | Not measured | At least 2 runtimes: local workspace and remote builder. Update both and the pusher | Desk evaluation; integration unattempted |
 
@@ -179,7 +236,28 @@ after rollback. [Migration cases and evidence](../beta-setup/runtime-evaluation.
 **Evaluation acceptance.** The ADR compares measured costs and records
 which options passed both workspace and live-app rehearsals. If none
 passes, return the measured trade-offs to the owner. A guided Docker
-download is an interim option only.
+download is an interim option only. Measure the exact beta and each
+candidate on the same idle Mac, including Docker Desktop VM overhead,
+peak and steady memory and CPU, installed size and disk growth, with the
+same endpoints. The peak and idle budgets are not yet established.
+The December 4 results are one matched run on a shared 96 GiB Mac and do
+not set them.
+
+**Rehearsal status.** Neither option has completed the rehearsals in
+subtask 3 or passed the Docker-free release acceptance below. The app-managed
+Linux VM passed a workspace rehearsal (sign-in, the board and a task that
+survived quit and reopen) and one [installed live-app task](../beta-setup/runtime-evaluation.md#installed-managed-candidate-task-december-5-2026)
+on private signed build `d325c28b`, not the December 4 matched build. In
+that run the Mac had Docker installed but denied to the app. The receipt
+records no account token or registry write before the owner's approval, a
+push grant and deploy bound to the approved digest, and a registry manifest
+with that digest, against a loopback registry and stand-in hosting. It does
+not show that an early push or a different digest is refused. Those
+refusals, a grant before approval, cross-repository refusal, failed
+migration, permits, offline unlock, sweep and backup remain open. The
+native Ruby and PostgreSQL bundle passed the workspace rehearsal only, with
+no Docker socket or VM disk open. It has no live-app build rehearsal of its
+own and would use the same Linux builder.
 
 **Docker-free release acceptance.** On a supported Mac without Docker, open the public build,
 sign in, open the board, complete a stand-in task, quit and relaunch with
@@ -188,14 +266,13 @@ Docker CLI and Docker Engine absent. Verify that pushing before approval is refu
 manifest digest matches the digest the owner approved, and a different
 digest is refused on the disposable rehearsal target. Include this result in the runtime decision.
 
-Run the signed and notarized public build on clean Apple Silicon Macs
+Time a quarantined, notarized download opened from Finder on clean Apple Silicon Macs
 with macOS 14.x and macOS 26.5.1 (25F80). Record the exact 14.x build.
-The owner confirmed on December 4 that the public release must support
-an 8 GB M1 Mac. Verify the public candidate on that configuration.
-Existing measurements cover only 96 GiB on
-macOS 26.5.1. Measure the exact beta and each signed candidate on the
-same idle hardware, including Desktop VM overhead, cold/warm launch,
-peak and steady memory/CPU, download, installed size and disk growth.
+The owner retained support for 8 GB M1 Macs and waived the physical
+8 GB M1 release check on December 4. 8 GB M1 behavior (memory, swap,
+launch and build) is unmeasured. Keep the board open during the live-app
+build and record memory pressure, swap and compression on the test
+machine.
 
 Verify Docker Desktop, its CLI, engines, contexts and sockets are absent
 on a fresh machine. Use the [Docker call-site inventory](../beta-setup/runtime-evaluation.md#docker-call-site-inventory)

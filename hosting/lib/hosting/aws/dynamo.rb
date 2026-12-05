@@ -90,12 +90,14 @@ module Hosting
       end
 
       # Returns the item as written, or with returning: :old as it was (nil
-      # when there was none).
-      def update(table, key, set: {}, add: {}, remove: [], condition: nil, returning: :new)
+      # when there was none). timeout: seconds the write may take, on a
+      # timed client that makes one attempt (a lease write of the minute
+      # guard, bounded by its deadline).
+      def update(table, key, set: {}, add: {}, remove: [], condition: nil, returning: :new, timeout: nil)
         params = { table_name: @tables.fetch(table), key: key, return_values: returning == :old ? "ALL_OLD" : "ALL_NEW" }
         params.merge!(self.class.update_expression(set: set, add: add, remove: remove, condition: condition,
                                                     key_attrs: Store::KEYS.fetch(table)))
-        normalize(@client.update_item(params).attributes)
+        normalize((timeout ? @timed_client.call(timeout) : @client).update_item(params).attributes)
       rescue ::Aws::DynamoDB::Errors::ConditionalCheckFailedException
         raise ConditionFailed
       rescue ::Aws::DynamoDB::Errors::TransactionConflictException

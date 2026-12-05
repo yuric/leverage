@@ -147,9 +147,6 @@ role_documents() {
   done <<<"$names"
   printf '%s\n' "$documents"
 }
-# The allowed actions and resources of a role's documents, flattened.
-allowed='[.[].Statement[] | select(.Effect == "Allow")
-          | {a: (.Action | if type == "array" then . else [.] end), r: (.Resource | if type == "array" then . else [.] end)}]'
 # roles.yaml attaches one managed policy to it, the edge writes (EdgeWrites).
 # The name alone proves nothing: the attachment must be the account's own
 # policy, and its default version must be exactly the template's document.
@@ -171,13 +168,45 @@ check 'control role: only the managed policy leverage-hosting-edge-writes' \
     --argjson attached "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name leverage-hosting --query AttachedPolicies)" \
     --argjson document "$edge_document" '{attached: $attached, document: $document}')"
 control_documents=$(role_documents leverage-hosting)
+# Decide by comparing with what roles.yaml declares, not by searching for a
+# bad substring. An IAM action pattern matches a name as a glob (* and ?),
+# so `hit` reads a pattern the way IAM does: "rds*" and "*" hit the Data API.
+# The control role (HostingRole) declares no Data API, no secret, and an
+# invoke of exactly the deploy and teardown functions; nothing is allowed by
+# exclusion (NotAction, NotResource).
+# shellcheck disable=SC2016  # $name, $r and $s are jq variables
+glob='def arr: if type == "array" then . else [.] end;
+  def hit($name): (ascii_downcase | gsub("\\."; "\\.") | gsub("\\*"; ".*") | gsub("\\?"; ".")) as $r
+    | ($name | ascii_downcase | test("^" + $r + "$"));'
+# shellcheck disable=SC2016
+control_rule="$glob"'
+  [.[].Statement | arr[] | select(.Effect == "Allow")] as $s
+  | all($s[]; has("NotAction") or has("NotResource") | not)
+  and all($s[]; (.Action | arr | any(hit("rds-data:ExecuteStatement") or hit("rds-data:BatchExecuteStatement")
+        or hit("rds-data:BeginTransaction") or hit("rds-data:CommitTransaction")
+        or hit("rds-data:RollbackTransaction") or hit("rds-data:ExecuteSql")
+        or hit("secretsmanager:GetSecretValue"))) | not)
+  and ([$s[] | select(.Action | arr | any(hit("lambda:InvokeFunction") or hit("lambda:InvokeAsync")
+        or hit("lambda:InvokeFunctionUrl"))) | .Resource | arr[]] | unique)
+      == ["arn:aws:lambda:us-east-1:ACCOUNT:function:leverage-hosting-deploy",
+          "arn:aws:lambda:us-east-1:ACCOUNT:function:leverage-hosting-teardown"]'
 check 'control role: no Data API, no database secret, no invoke on app functions' \
-  "$allowed | all(.[]; (.a | any(startswith(\"rds-data:\") or . == \"*\") | not)
-     and (.r | any(test(\"db-admin|function:app-\")) | not))" \
+  "${control_rule//ACCOUNT/$APPS_ACCOUNT_ID}" \
   "$(jq -c --argjson d "$edge_document" '. + [$d]' <<<"$control_documents")"
+# roles.yaml's SiteUnpackRole: each action on exactly its own resource, as
+# "action resource" pairs, and nothing allowed by exclusion.
+# shellcheck disable=SC2016
+unpack_rule="$glob"'
+  [.[].Statement | arr[] | select(.Effect == "Allow")] as $s
+  | all($s[]; has("NotAction") or has("NotResource") | not)
+  and ([$s[] | (.Action | arr[]) as $a | (.Resource | arr[]) as $r | "\($a) \($r)"] | unique)
+      == ["ecr:BatchGetImage arn:aws:ecr:us-east-1:ACCOUNT:repository/apps/*",
+          "ecr:GetDownloadUrlForLayer arn:aws:ecr:us-east-1:ACCOUNT:repository/apps/*",
+          "logs:CreateLogStream arn:aws:logs:us-east-1:ACCOUNT:log-group:/aws/lambda/leverage-hosting-site-unpack:log-stream:*",
+          "logs:PutLogEvents arn:aws:logs:us-east-1:ACCOUNT:log-group:/aws/lambda/leverage-hosting-site-unpack:log-stream:*",
+          "s3:PutObject arn:aws:s3:::leverage-hosting-sites-ACCOUNT/sites/*"]'
 check 'site unpacker role: only ECR reads and site writes' \
-  "$allowed | all(.[]; .a | all(. == \"ecr:BatchGetImage\" or . == \"ecr:GetDownloadUrlForLayer\" or . == \"s3:PutObject\"
-     or . == \"logs:CreateLogStream\" or . == \"logs:PutLogEvents\"))" \
+  "${unpack_rule//ACCOUNT/$APPS_ACCOUNT_ID}" \
   "$(role_documents leverage-hosting-site-unpack)"
 
 # Receipt keys: every receipt key stack exports LeverageHostingReceiptKeyNArn.
@@ -192,8 +221,8 @@ while read -r number key_arn; do
     '.KeySpec == "ECC_NIST_P256" and .KeyUsage == "SIGN_VERIFY" and .KeyState == "Enabled"' \
     "$("${aws_cmd[@]}" kms describe-key --key-id "$key_arn" --query KeyMetadata)"
   check "receipt key $number: kms:Sign denied to all but the deploy role" \
-    'any(.Statement[]; .Effect == "Deny" and .Action == "kms:Sign"
-         and (.Condition.ArnNotEquals["aws:PrincipalArn"] | tostring | endswith(":role/leverage-hosting-deploy")))' \
+    "any(.Statement[]; .Effect == \"Deny\" and .Action == \"kms:Sign\"
+         and .Condition.ArnNotEquals[\"aws:PrincipalArn\"] == \"arn:aws:iam::$APPS_ACCOUNT_ID:role/leverage-hosting-deploy\")" \
     "$("${aws_cmd[@]}" kms get-key-policy --key-id "$key_arn" --policy-name default --query Policy --output text)"
   # The permission guard keeps a receipt key by this tag.
   check "receipt key $number: tagged leverage:key-id hosting-p256-$number" \
@@ -208,9 +237,17 @@ done <<<"$receipt_lines"
 check 'app role: no managed policies' 'length == 0' \
   "$("${aws_cmd[@]}" iam list-attached-role-policies --role-name leverage-hosting-app --query AttachedPolicies)"
 documents=$(role_documents leverage-hosting-app)
-check 'app role: no logs permission' \
-  '[.[].Statement[] | select(.Effect == "Allow") | .Action | if type == "array" then .[] else . end
-    | select(startswith("logs:") or . == "*" or startswith("*"))] | length == 0' "$documents"
+# roles.yaml's AppExecutionRole allows the six network interface actions on
+# "*" and nothing else, no logs actions among them.
+# shellcheck disable=SC2016
+check 'app role: only the network interface actions' \
+  "$glob"'
+  [.[].Statement | arr[] | select(.Effect == "Allow")] as $s
+  | all($s[]; has("NotAction") or has("NotResource") | not)
+  and ([$s[].Action | arr[]] | unique)
+      == ["ec2:AssignPrivateIpAddresses", "ec2:CreateNetworkInterface", "ec2:DeleteNetworkInterface",
+          "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:UnassignPrivateIpAddresses"]
+  and ([$s[].Resource | arr[]] | unique) == ["*"]' "$documents"
 check 'app role: everything denied when lambda:SourceFunctionArn is present' \
   'any(.[].Statement[]; .Effect == "Deny" and .Action == "*" and .Resource == "*"
        and .Condition.Null["lambda:SourceFunctionArn"] == "false")' "$documents"
