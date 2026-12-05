@@ -90,6 +90,19 @@ public actor ManagedGuestServer: ServerSupervising {
     }
     #endif
 
+    /// The folder of the release record that the app's release gate writes
+    /// and the workspace's API reads. The public build shares its support
+    /// folder with the Docker beta, whose API reads `server/release-status`
+    /// and refuses every request under another build's record, so it keeps
+    /// its own and never writes there.
+    public static func releaseRecordFolder(support: URL) -> URL {
+        #if LEVERAGE_PUBLIC_RELEASE
+        support.appendingPathComponent("native-release-status", isDirectory: true)
+        #else
+        support.appendingPathComponent("server/release-status", isDirectory: true)
+        #endif
+    }
+
     public func state() async -> ServerState {
         if case .running = current, boot?.process.isRunning != true {
             current = .failed(reason: "The workspace stopped.")
@@ -116,7 +129,7 @@ public actor ManagedGuestServer: ServerSupervising {
             let fm = FileManager.default
             let disk = support.appendingPathComponent(workspaceDirectoryName, isDirectory: true)
             let control = support.appendingPathComponent("boot-" + UUID().uuidString, isDirectory: true)
-            let permit = support.appendingPathComponent("server/release-status", isDirectory: true)
+            let permit = Self.releaseRecordFolder(support: support)
             #if LEVERAGE_PUBLIC_RELEASE
             let migration = try await chooseImport(disk: disk)
             #endif

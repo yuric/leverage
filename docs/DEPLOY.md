@@ -513,10 +513,13 @@ operator action. Known limits when it is done anyway:
 
 The public build opens the native workspace in
 `<support folder>/native`. It does not open a workspace an earlier beta
-kept in Docker, and this build has no import of one: leave such a
-workspace's support folder and Docker volume in place and keep the earlier
-beta's export. A workspace the native build created reopens in a later
-native build, which backs it up and verifies the backup before it migrates.
+kept in Docker; before the native workspace has data, it offers to move
+that workspace into it, as
+[its README](../scripts/runtime-prototype/native/README.md#moving-a-docker-beta-workspace)
+describes. Leave the beta's support folder and Docker volume in place and
+keep the beta's export: the move keeps them as well. A workspace the
+native build created reopens in a later native build, which backs it up
+and verifies the backup before it migrates.
 
 Keep the existing support folder and database. After signing in to the
 Leverage account, enter the earlier local password in the app when asked.
@@ -797,7 +800,7 @@ folder under your home folder, are not refused.
 | The support folder | `~/Library/Application Support/leverage` |
 | The server's compose file and its `.env` (database passwords, `SECRET_KEY_BASE`, port, image tag), made once | `<support folder>/server/`, folder mode 0700, files 0600 |
 | The containers (source builds) | Docker Compose project `leverage-app`: services `db`, `api`, `sweep`, `backup` |
-| The public build's workspace | `<support folder>/native/`: the PostgreSQL cluster in `postgres/`, `database-secrets.json` (mode 0600) and `runtime.lock`, which the runtime holds while it runs; `<support folder>/native-build` names the last build that started it |
+| The public build's workspace | `<support folder>/native/`: the PostgreSQL cluster in `postgres/`, `database-secrets.json` (mode 0600) and `runtime.lock`, which the runtime holds while it runs; `<support folder>/native-build` names the last build that started it, and `<support folder>/native-release-status/status.json` is its release record, which its API reads. A Docker beta's own stays in `server/release-status`, which the public build never writes |
 | The daily backups | `<support folder>/backups/leverage-<UTC time>.dump`, folder mode 0700, each file 0600 |
 | The last Needs you item the app announced | `<support folder>/inbox-cursor`, one number, mode 0600 |
 | Where the owner stands with first-run setup | `<support folder>/setup-progress`, one word, mode 0600 |

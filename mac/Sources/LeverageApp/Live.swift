@@ -203,10 +203,10 @@ enum Live {
         #elseif LEVERAGE_PUBLIC_RELEASE || LEVERAGE_MANAGED_CANDIDATE
         #if LEVERAGE_MANAGED_CANDIDATE
         let releaseGate: ReleaseGate? = ReleaseGate(stagedBuildID: settings.buildID,
-            folder: support.appendingPathComponent("server/release-status"),
+            folder: ManagedGuestServer.releaseRecordFolder(support: support),
             manifest: settings.bundleURL.appendingPathComponent("Contents/Resources/staging-manifest.json"))
         #else
-        let releaseGate: ReleaseGate? = ReleaseGate(buildID: settings.buildID, folder: support.appendingPathComponent("server/release-status"))
+        let releaseGate: ReleaseGate? = ReleaseGate(buildID: settings.buildID, folder: ManagedGuestServer.releaseRecordFolder(support: support))
         #endif
         let accountKey = SupportFolder(environment: environment, home: home).isolationSuffix ?? "owner"
         // The hosted session's item: the app alone reads it, and gives the

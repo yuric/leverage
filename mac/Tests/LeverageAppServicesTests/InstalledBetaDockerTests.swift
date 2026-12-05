@@ -29,6 +29,7 @@ struct InstalledBetaDockerTests {
             try fm.createDirectory(at: support.appendingPathComponent("server"), withIntermediateDirectories: true)
             try Data("services: {}".utf8).write(to: support.appendingPathComponent("server/compose.yaml"))
             try Self.settings.write(to: support.appendingPathComponent("server/.env"))
+            try BetaServerFolder.writeReleaseRecord(support)
             stub = try DockerStub(folder: root.appendingPathComponent("bin"), server: support.appendingPathComponent("server"))
             selection = try InstalledBetaImport.select(support: support)
         }
@@ -290,6 +291,19 @@ struct InstalledBetaDockerTests {
         try beta.journal().cancel()
         #expect(beta.envIsInPlace)
         #expect(beta.phase == "cancelled")
+    }
+
+    @Test("Reopen Beta after the fence leaves the beta's server folder byte for byte, its release record included, while this build checks its own")
+    func reopenAfterTheFence() async throws {
+        let beta = try Beta()
+        defer { beta.remove() }
+        let before = try BetaServerFolder.contents(beta.support)
+        #expect(await BetaServerFolder.checkRelease(beta.support, build: "5e7a1c2d-6b0f-4e3a-9c41-00000000000a") == .allowed)
+        #expect(try beta.prepare().phase == "fenced")
+        #expect(await BetaServerFolder.checkRelease(beta.support, build: "5e7a1c2d-6b0f-4e3a-9c41-00000000000a") == .allowed)
+        try beta.selection.cancelBeforeWrites(docker: beta.stub.program, home: beta.root, support: beta.support, workspace: beta.workspace)
+        #expect(beta.phase == "cancelled")
+        #expect(try BetaServerFolder.contents(beta.support) == before)
     }
 
     @Test("Quitting during the export ends the Docker command and leaves the beta as it was")

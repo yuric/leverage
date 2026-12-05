@@ -15,7 +15,7 @@ class NativeServeTest < Minitest::Test
     Dir.mktmpdir do |dir|
       support = File.join(File.realpath(dir), "leverage")
       Dir.mkdir(support, 0o700)
-      workspace = NativeWorkspace.new([ File.join(support, "native"), File.join(support, "server/release-status"),
+      workspace = NativeWorkspace.new([ File.join(support, "native"), File.join(support, "native-release-status"),
         "47130", "47139", File.join(support, "boot-0123abcd"), "seed" ])
       listener = NativeRuntime.listen(47130..47139)
       port = listener.local_address.ip_port

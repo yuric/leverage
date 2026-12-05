@@ -50,7 +50,7 @@ class NativeRuntimeTest < Minitest::Test
     skip "requires a Darwin build" unless RUBY_PLATFORM.include?("darwin")
     root = File.expand_path("../../../api", __dir__)
     assert_equal File.join(root, "config/native-release/leverage-owner-auth"), Leverage::ReleasePaths.marker("leverage-owner-auth")
-    record = "/private/support/server/release-status/status.json"
+    record = "/private/support/native-release-status/status.json"
     previous = ENV["LEVERAGE_RELEASE_RECORD"]
     ENV["LEVERAGE_RELEASE_RECORD"] = record
     assert_equal record, Leverage::ReleasePaths.record
@@ -65,7 +65,7 @@ class NativeRuntimeTest < Minitest::Test
       support = File.join(File.realpath(dir), "Application Support", "leverage")
       FileUtils.mkdir_p(support, mode: 0o700)
       args = ->(root = support) do
-        [File.join(root, "native"), File.join(root, "server/release-status"), "47130", "47139",
+        [File.join(root, "native"), File.join(root, "native-release-status"), "47130", "47139",
          File.join(root, "boot-0123abcd"), "seed"]
       end
       NativeWorkspace.new(args.call)
@@ -75,7 +75,12 @@ class NativeRuntimeTest < Minitest::Test
       assert_raises(RuntimeError) { NativeWorkspace.new(args.call) }
       File.chmod(0o700, support)
       bad = args.call
-      bad[1] = File.join(dir, "server/release-status")
+      bad[1] = File.join(dir, "native-release-status")
+      assert_raises(RuntimeError) { NativeWorkspace.new(bad) }
+      # The Docker beta's API reads server/release-status and refuses every
+      # request under another build's record: never this runtime's.
+      bad = args.call
+      bad[1] = File.join(support, "server/release-status")
       assert_raises(RuntimeError) { NativeWorkspace.new(bad) }
       bad = args.call
       bad[0] = File.join(support, "guest")

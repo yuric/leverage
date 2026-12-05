@@ -12,4 +12,6 @@
   leave it and start a new workspace in the same start, without Docker
   unless the beta's settings were already parked. The beta's volume and
   backups are kept, and a native workspace with data is never replaced or
-  set aside, even one an earlier build left unmarked.
+  set aside, even one an earlier build left unmarked. The app keeps its
+  release record in a folder of its own, so a beta in the same support
+  folder keeps answering.

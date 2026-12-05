@@ -149,6 +149,8 @@ public final class ReleaseGate {
     /// refused, and after a check that read the offer.
     public private(set) var unreadableUpdateBuildID: String?
     private var recordURL: URL { folder.appendingPathComponent("status.json") }
+    /// The folder of the record this gate writes and the packaged API reads.
+    public var recordFolder: URL { folder }
 
     public nonisolated convenience init(buildID: String, folder: URL) {
         self.init(buildID: buildID, folder: folder, now: Date.init, fetch: Self.fetchManifest)

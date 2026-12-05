@@ -98,7 +98,7 @@ class NativeImportTest < Minitest::Test
   def test_database_queries_keep_the_password_out_of_psql_arguments
     support = File.join(File.realpath(@dir), "leverage")
     FileUtils.mkdir_p(support, mode: 0o700)
-    workspace = NativeWorkspace.new([ File.join(support, "native"), File.join(support, "server/release-status"),
+    workspace = NativeWorkspace.new([ File.join(support, "native"), File.join(support, "native-release-status"),
       "47130", "47139", File.join(support, "boot-0123abcd"), "reopen" ])
     password = "0f" * 32
     workspace.instance_variable_set(:@secrets, { "owner" => password, "role" => "1e" * 32, "secret" => "2d" * 64 })

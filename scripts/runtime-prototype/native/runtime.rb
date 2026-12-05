@@ -136,12 +136,13 @@ class NativeWorkspace
     @ruby = File.join(@root, "ruby/bin/ruby")
     @pg = File.join(@root, "postgres/bin")
     # The app passes paths inside its own support folder, which only this
-    # user may write.
+    # user may write. Its release record is the native build's own: the
+    # Docker beta's API reads server/release-status in the same folder.
     @support = File.dirname(@state.to_s)
     @permit = permit
     raise "unexpected workspace" unless @support.start_with?("/") && File.basename(@state) == "native" &&
       File.directory?(@support) && File.stat(@support).owned? && File.stat(@support).mode & 0o022 == 0 &&
-      permit == File.join(@support, "server/release-status") && File.dirname(@control) == @support &&
+      permit == File.join(@support, "native-release-status") && File.dirname(@control) == @support &&
       /\Aboot-[a-f0-9-]+\z/i.match?(File.basename(@control)) && %w[seed reopen].include?(mode)
     raise "unexpected workspace ports" unless [low, high] == %w[47130 47139]
     @range = Integer(low)..Integer(high)

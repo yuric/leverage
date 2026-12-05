@@ -6,9 +6,12 @@ Ruby 4.0.10, the production Rails bundle and PostgreSQL 17.12, signed inside
 starts it through `ManagedGuestServer`, in its ordinary support folder
 (`~/Library/Application Support/leverage`, or `LEVERAGE_SUPPORT_DIR`). The
 database lives in `native/` there, the release record in
-`server/release-status`, backups in `backups` and the runtime's log in
-`logs/native-workspace.log`. Quitting the app closes PostgreSQL and the
-workspace services; so does the app's process ending.
+`native-release-status`, backups in `backups` and the runtime's log in
+`logs/native-workspace.log`. A Docker beta in the same folder keeps its
+own release record in `server/release-status`; its API refuses every
+request under another build's record, so this build never writes there.
+Quitting the app closes PostgreSQL and the workspace services; so does the
+app's process ending.
 
 A later build reopens the same workspace. Before it runs a pending
 migration, it writes a private `before-upgrade-*.dump` to `backups`,
