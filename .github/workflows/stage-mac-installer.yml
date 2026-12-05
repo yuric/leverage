@@ -54,7 +54,14 @@ jobs:
           LEVERAGE_NOTARY_APPLE_ID: ${{ secrets.LEVERAGE_NOTARY_APPLE_ID }}
           LEVERAGE_NOTARY_TEAM_ID: ${{ secrets.LEVERAGE_NOTARY_TEAM_ID }}
           LEVERAGE_NOTARY_PASSWORD: ${{ secrets.LEVERAGE_NOTARY_PASSWORD }}
-        run: scripts/notarize_mac_candidate.sh "$RUNNER_TEMP/Leverage-signed-candidate.dmg" "$RUNNER_TEMP/final"
+        run: scripts/notarize_mac_candidate.sh "$RUNNER_TEMP/Leverage-signed-candidate.dmg" "$RUNNER_TEMP/final" "$RUNNER_TEMP/notary-log.json"
+      - name: Keep Apple's notary log
+        if: always() && steps.draft.outputs.needs_notary == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notary-log-${{ inputs.release_tag }}
+          path: ${{ runner.temp }}/notary-log.json
+          if-no-files-found: ignore
       - name: Finalize the draft for rehearsal
         if: steps.draft.outputs.needs_notary == 'true'
         env:
