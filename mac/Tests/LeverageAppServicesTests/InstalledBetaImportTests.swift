@@ -43,7 +43,7 @@ struct InstalledBetaImportTests {
         #expect(throws: POSIXError.self) { try InstalledBetaImport.select(support: support) }
     }
 
-    @Test("The beta is offered only over an unused native workspace, until the owner declines or an import starts")
+    @Test("The beta is offered unless the native workspace is marked as having data, until the owner declines or an import starts")
     func offer() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -57,6 +57,13 @@ struct InstalledBetaImportTests {
         #expect(offered())
         // A native workspace that exists but was never used.
         try fm.createDirectory(at: native.appendingPathComponent("postgres"), withIntermediateDirectories: true)
+        #expect(offered())
+        // A database an earlier build left without the marker may have data, but
+        // only the runtime can read it: the offer stands, the runtime refuses to
+        // import over data and marks it, and parking leaves it
+        // (ManagedGuestServerTests.unmarkedWorkspaceWithData).
+        try Data("17\n".utf8).write(to: native.appendingPathComponent("postgres/PG_VERSION"))
+        try Data("{}".utf8).write(to: native.appendingPathComponent("database-secrets.json"))
         #expect(offered())
         try Data().write(to: native.appendingPathComponent(InstalledBetaImport.populatedMarker))
         #expect(!offered())

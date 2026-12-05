@@ -186,6 +186,8 @@ struct InstalledBetaJournal {
         return state
     }
 
+    static let settingsParked = "The beta's settings are parked. Open Docker Desktop to restore them, then choose Try again."
+
     /// Before the beta's environment is parked, the beta can already
     /// reopen. Records the cancellation without Docker, as
     /// scripts/beta_runtime_cutover.py does for an unparked cancel.
@@ -193,7 +195,7 @@ struct InstalledBetaJournal {
         let work = selection.work, file = work.appendingPathComponent("state.json")
         let env = selection.source.appendingPathComponent("server/.env"), held = work.appendingPathComponent("original.env")
         guard !InstalledBetaImport.regular(held), InstalledBetaImport.regular(env) else {
-            throw ImportFailure("The beta's settings are parked. Open Docker Desktop to restore them, then choose Try again.")
+            throw ImportFailure(settingsParked)
         }
         if InstalledBetaImport.folder(held) {
             // Interrupted before the exchange: the beta's own .env is still in place.

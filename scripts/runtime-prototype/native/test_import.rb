@@ -83,6 +83,39 @@ class NativeImportTest < Minitest::Test
     assert_equal "populated\n", File.read(File.join(@reply, "failed"))
   end
 
+  # The app parks native/ with an abandoned import only when this profile
+  # exists (InstalledBetaImport.finishParking), so it must follow the clear.
+  def test_the_profile_is_published_only_after_the_database_was_cleared
+    seen = []
+    clear = -> { seen << File.exist?(File.join(@reply, "target.json")); true }
+    import(@folder, restore: restore, wait: app, clear: clear)
+    assert_equal [ false ], seen
+    assert File.file?(File.join(@reply, "target.json"))
+  end
+
+  # The clear step's psql gets the owner's password in its environment,
+  # never in its arguments, which every user of the Mac can list.
+  def test_database_queries_keep_the_password_out_of_psql_arguments
+    support = File.join(File.realpath(@dir), "leverage")
+    FileUtils.mkdir_p(support, mode: 0o700)
+    workspace = NativeWorkspace.new([ File.join(support, "native"), File.join(support, "server/release-status"),
+      "47130", "47139", File.join(support, "boot-0123abcd"), "reopen" ])
+    password = "0f" * 32
+    workspace.instance_variable_set(:@secrets, { "owner" => password, "role" => "1e" * 32, "secret" => "2d" * 64 })
+    workspace.instance_variable_set(:@sock, @dir)
+    workspace.instance_variable_set(:@base, { "LANG" => "en_US.UTF-8", "TZ" => "UTC", "PATH" => "/usr/bin:/bin" })
+    ran = []
+    workspace.define_singleton_method(:once) do |env, command, out:|
+      ran << [ env, command ]
+      File.write(out, "t\n")
+    end
+    assert_equal "t", workspace.query("postgres", "SELECT 1")
+    env, command = ran.fetch(0)
+    refute command.any? { |argument| argument.include?(password) }, "the password is in psql's arguments"
+    assert_equal password, env.fetch("PGPASSWORD")
+    assert_equal [ "-h", @dir, "-p", "5432", "-U", "leverage", "-d", "postgres" ], command[command.index("-h"), 8]
+  end
+
   def test_a_fenced_export_is_staged_without_clearing_again
     File.write(File.join(@input, "fenced.json"), "{}")
     import(@folder, restore: restore, wait: app, clear: -> { flunk "cleared after the fence" })

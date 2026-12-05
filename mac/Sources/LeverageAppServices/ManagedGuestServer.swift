@@ -4,20 +4,31 @@ import Foundation
 import LeverageKit
 
 #if LEVERAGE_PUBLIC_RELEASE
+/// The owner's choice for an unfinished import of the Docker beta.
+public enum BetaImportResume: Sendable {
+    /// Go on moving the beta's workspace.
+    case finish
+    /// Leave the beta as it was and open this Mac's workspace now; the beta is not offered again.
+    case startNew
+    /// Leave the beta as it was, for the beta app to open.
+    case reopenBeta
+}
+
 /// How the public app asks the owner about a Docker beta workspace.
 public struct BetaImportPrompts: Sendable {
     public let home: URL
     /// Where `docker` is looked for; the app's standard folders unless a test names others.
     public let dockerFolders: [URL]
-    /// True to move the beta workspace in this support folder, false for a new workspace.
-    public let choose: @MainActor @Sendable () throws -> Bool
-    /// True to resume an unfinished import, false to reopen the beta.
-    public let resume: @MainActor @Sendable () throws -> Bool
+    /// True to move the beta workspace in this support folder, false for a new
+    /// workspace, nil (Cancel) to decide later.
+    public let choose: @MainActor @Sendable () -> Bool?
+    /// What to do with an unfinished import, or nil (Cancel) to decide later.
+    public let resume: @MainActor @Sendable () -> BetaImportResume?
     /// Shows why the import stopped (for example, Docker is not running).
     public let report: @MainActor @Sendable (String) -> Void
 
-    public init(home: URL, choose: @escaping @MainActor @Sendable () throws -> Bool,
-                resume: @escaping @MainActor @Sendable () throws -> Bool, report: @escaping @MainActor @Sendable (String) -> Void,
+    public init(home: URL, choose: @escaping @MainActor @Sendable () -> Bool?,
+                resume: @escaping @MainActor @Sendable () -> BetaImportResume?, report: @escaping @MainActor @Sendable (String) -> Void,
                 dockerFolders: [URL]? = nil) {
         self.home = home
         self.dockerFolders = dockerFolders ?? DockerLocator.applicationFolders(home: home)
@@ -156,13 +167,8 @@ public actor ManagedGuestServer: ServerSupervising {
             await stopGuest()
             current = .failed(reason: "The workspace could not start.")
             #if LEVERAGE_PUBLIC_RELEASE
-            if let betaImport, !(error is CancellationError), (error as? CocoaError)?.code != .userCancelled {
-                let reason: String? = switch error {
-                case let failure as ImportFailure: failure.localizedDescription
-                default: nil
-                }
-                if let reason { await betaImport.report(reason) }
-            }
+            // The import's own reason, such as Docker not running; quitting has none.
+            if let betaImport, let reason = (error as? ImportFailure)?.errorDescription { await betaImport.report(reason) }
             #endif
             return current
         }
@@ -174,35 +180,48 @@ public actor ManagedGuestServer: ServerSupervising {
     }
 
     /// Before a new native workspace starts, the owner may choose the Docker
-    /// beta's workspace. An unfinished import resumes, or reopens the beta
-    /// as it was. Returns the import the runtime must finish on this start.
+    /// beta's workspace. An unfinished import resumes, or leaves the beta as
+    /// it was: to reopen it, or to open this Mac's workspace in this same
+    /// start, which needs no Docker unless the beta's settings were parked.
+    /// Returns the import the runtime must finish on this start.
     private func chooseImport(disk: URL) async throws -> InstalledBetaImport? {
         guard let betaImport else { return nil }
         try InstalledBetaImport.finishParking(support: support, workspace: disk)
+        let undecided = "Nothing was changed. Choose Try again when you are ready to decide."
         guard let migration = try InstalledBetaImport.existing(support: support) else {
             guard InstalledBetaImport.offerable(support: support, workspace: disk) else { return nil }
-            guard try await betaImport.choose() else {
+            guard let move = await betaImport.choose() else { throw ImportFailure(undecided) }
+            guard move else {
                 try InstalledBetaImport.decline(support: support)
                 return nil
             }
             return try InstalledBetaImport.select(support: support)
         }
         guard !InstalledBetaImport.regular(migration.enabledProof) else { return migration }
+        func leaveBeta() throws {
+            try migration.cancelBeforeWrites(docker: Self.docker(betaImport), home: betaImport.home, support: support, workspace: disk)
+        }
         // The runtime refused to import over a workspace with data before
         // anything was exported; the record is parked without asking.
         if InstalledBetaImport.regular(disk.appendingPathComponent(InstalledBetaImport.populatedMarker)),
            !InstalledBetaImport.regular(migration.input.appendingPathComponent("fenced.json")) {
-            try migration.cancelBeforeWrites(docker: Self.docker(betaImport), home: betaImport.home,
-                                             support: support, workspace: disk)
+            try leaveBeta()
             return nil
         }
-        guard try await betaImport.resume() else {
-            try migration.cancelBeforeWrites(docker: Self.docker(betaImport), home: betaImport.home,
-                                             support: support, workspace: disk)
+        switch await betaImport.resume() {
+        case .finish:
+            try migration.prepareForRuntimeStart()
+            return migration
+        case .startNew:
+            try leaveBeta()
+            try InstalledBetaImport.decline(support: support)
+            return nil
+        case .reopenBeta:
+            try leaveBeta()
             throw ImportFailure("The beta workspace is ready to reopen. Open the beta app to use it. The unfinished import was kept in this Mac's support folder.")
+        case nil:
+            throw ImportFailure(undecided)
         }
-        try migration.prepareForRuntimeStart()
-        return migration
     }
     #endif
 
@@ -230,9 +249,16 @@ public actor ManagedGuestServer: ServerSupervising {
         await Task {
             for _ in 0..<120 where boot.process.isRunning { try? await Task.sleep(for: .seconds(1)) }
             if boot.process.isRunning { boot.process.terminate() }
-            boot.process.waitUntilExit()
+            await Self.ended(boot.process)
         }.value
         try? FileManager.default.removeItem(at: boot.control)
+    }
+
+    /// Returns once the process has ended. Not waitUntilExit(): a task can
+    /// resume on another thread than the one that started the process, and
+    /// there waitUntilExit() can wait for good after the process ended.
+    static func ended(_ process: Process) async {
+        while process.isRunning { try? await Task.sleep(for: .milliseconds(50)) }
     }
 }
 #endif

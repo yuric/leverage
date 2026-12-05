@@ -51,6 +51,8 @@ module NativeRuntime
   # database. A failed step is named in reply/failed for the app. Before
   # anything is exported, clear drops a native database nobody has used and
   # returns false over one that holds data, which the import never replaces.
+  # The profile follows a clear: an abandoned import takes native/ with it
+  # only if reply/target.json exists (InstalledBetaImport.finishParking).
   def import_beta(folder, restore:, wait:, clear:)
     return unless File.directory?(folder)
 
@@ -247,8 +249,8 @@ class NativeWorkspace
     stop
   end
 
-  def url(role, password, database = "leverage_production")
-    "postgresql://#{role}:#{password}@localhost/#{database}?" + URI.encode_www_form(host: @sock, port: 5432)
+  def url(role, password)
+    "postgresql://#{role}:#{password}@localhost/leverage_production?" + URI.encode_www_form(host: @sock, port: 5432)
   end
 
   # A connectable leverage_production with no workspace and no events was
@@ -279,10 +281,12 @@ class NativeWorkspace
     tables.any? { |table| query("leverage_production", "SELECT EXISTS (SELECT 1 FROM public.#{table})") == "t" }
   end
 
+  # The password goes in psql's environment, as Rails gets DATABASE_URL:
+  # another user of the Mac can list a command's arguments.
   def query(database, sql)
     output = File.join(@sock, "query-#{SecureRandom.hex(8)}")
-    once(@base.slice("LANG", "TZ"), [File.join(@pg, "psql"), "-X", "-A", "-t", "-q", "-v", "ON_ERROR_STOP=1",
-      "-d", url("leverage", @secrets.fetch("owner"), database), "-c", sql], out: output)
+    once(@base.slice("LANG", "TZ").merge("PGPASSWORD" => @secrets.fetch("owner")), [File.join(@pg, "psql"), "-X", "-A", "-t", "-q",
+      "-v", "ON_ERROR_STOP=1", "-h", @sock, "-p", "5432", "-U", "leverage", "-d", database, "-c", sql], out: output)
     File.read(output).strip
   ensure
     File.unlink(output) if output && File.exist?(output)

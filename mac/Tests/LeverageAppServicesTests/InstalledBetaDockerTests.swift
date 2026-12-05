@@ -130,21 +130,62 @@ struct InstalledBetaDockerTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: beta.support.path).contains { $0.hasPrefix("abandoned-") })
     }
 
-    @Test("Reopen Beta parks an unused native workspace with the import, never one that holds data")
-    func reopenKeepsPopulatedWorkspace() throws {
+    @Test("Reopen Beta parks native/ only when the runtime cleared it for this import; a workspace with data stays, marked or not")
+    func reopenParksOnlyAClearedWorkspace() throws {
         let fm = FileManager.default
-        for populated in [false, true] {
+        enum Native: CaseIterable { case cleared, clearedThenMarked, unmarkedFromAnEarlierBuild, marked }
+        for native in Native.allCases {
             let beta = try Beta()
             defer { beta.remove() }
-            try fm.createDirectory(at: beta.workspace, withIntermediateDirectories: true)
-            if populated { try Data().write(to: beta.workspace.appendingPathComponent(InstalledBetaImport.populatedMarker)) }
+            // A cluster and its credentials, as every native build leaves them.
+            let cluster = beta.workspace.appendingPathComponent("postgres/PG_VERSION")
+            let secrets = beta.workspace.appendingPathComponent("database-secrets.json")
+            try fm.createDirectory(at: cluster.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("17\n".utf8).write(to: cluster)
+            try Data("{}".utf8).write(to: secrets)
+            if [.cleared, .clearedThenMarked].contains(native) {
+                // runtime.rb publishes its profile only after it found the database unused and cleared it.
+                try JSONEncoder().encode(beta.target).write(to: beta.selection.reply.appendingPathComponent("target.json"))
+            }
+            if [.clearedThenMarked, .marked].contains(native) {
+                try Data().write(to: beta.workspace.appendingPathComponent(InstalledBetaImport.populatedMarker))
+            }
             try beta.selection.cancelBeforeWrites(docker: nil, home: beta.root, support: beta.support, workspace: beta.workspace)
             #expect(beta.envIsInPlace)
-            #expect(fm.fileExists(atPath: beta.workspace.path) == populated)
             let parked = try #require(try fm.contentsOfDirectory(atPath: beta.support.path).first { $0.hasPrefix("abandoned-") })
             let kept = try fm.contentsOfDirectory(atPath: beta.support.appendingPathComponent(parked).path).sorted()
-            #expect(kept == (populated ? ["runtime-import"] : ["native", "runtime-import"]))
+            let moved = native == .cleared
+            #expect(kept == (moved ? ["native", "runtime-import"] : ["runtime-import"]), "\(native)")
+            #expect(InstalledBetaImport.regular(cluster) == !moved, "\(native)")
+            #expect(InstalledBetaImport.regular(secrets) == !moved, "\(native)")
         }
+    }
+
+    @Test("Without Docker the runtime still answers first: a refusal over this Mac's data is reported, not Docker")
+    func runtimeAnswersBeforeDocker() async throws {
+        let beta = try Beta()
+        defer { beta.remove() }
+        // runtime.rb found data: it marked the workspace and named the step instead of publishing a profile.
+        try Data("populated\n".utf8).write(to: beta.selection.reply.appendingPathComponent("failed"))
+        await #expect { try await beta.selection.complete(buildID: "build-1", docker: nil, home: beta.root, runtimeRunning: { true }) }
+            throws: { ($0 as? ImportFailure)?.errorDescription == InstalledBetaImport.runtimeFailure("populated") }
+    }
+
+    @Test("A runtime that answers and then stops is read: its named step, or its profile, comes before 'stopped'")
+    func answerBeforeStop() async throws {
+        let beta = try Beta()
+        defer { beta.remove() }
+        let failed = beta.selection.reply.appendingPathComponent("failed")
+        try Data("stage\n".utf8).write(to: failed)
+        await #expect {
+            try await beta.selection.complete(buildID: "build-1", docker: beta.stub.program, home: beta.root, runtimeRunning: { false })
+        } throws: { ($0 as? ImportFailure)?.errorDescription == InstalledBetaImport.runtimeFailure("stage") }
+        // A profile published just before the runtime stopped is taken; here Docker is what is missing.
+        try FileManager.default.removeItem(at: failed)
+        try JSONEncoder().encode(beta.target).write(to: beta.selection.reply.appendingPathComponent("target.json"))
+        await #expect { try await beta.selection.complete(buildID: "build-1", docker: nil, home: beta.root, runtimeRunning: { false }) }
+            throws: { ($0 as? ImportFailure)?.errorDescription?.hasPrefix("Docker Desktop is needed") == true }
+        #expect(beta.envIsInPlace)
     }
 
     @Test("A full disk during the export keeps no partial archive and leaves the beta as it was")
@@ -195,9 +236,10 @@ struct InstalledBetaDockerTests {
         #expect(throws: ImportFailure.self) { try beta.prepare() }
         #expect(beta.phase == "exported")
         #expect(InstalledBetaImport.folder(beta.env))
-        #expect(throws: ImportFailure.self) {
+        // Without Docker, Reopen Beta and Start New Workspace say what restoring the settings needs.
+        #expect {
             try beta.selection.cancelBeforeWrites(docker: nil, home: beta.root, support: beta.support, workspace: beta.workspace)
-        }
+        } throws: { ($0 as? ImportFailure)?.errorDescription?.hasPrefix("The beta's settings are parked.") == true }
         #expect(InstalledBetaImport.folder(beta.env))
         try beta.stub.set("fail", [String]())
         #expect(try beta.prepare().phase == "fenced")

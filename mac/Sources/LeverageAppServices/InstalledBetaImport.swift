@@ -27,11 +27,19 @@ struct InstalledBetaImport: Sendable {
     var reply: URL { directory.appendingPathComponent("reply") }
     var work: URL { source.appendingPathComponent("runtime-cutover") }
     var enabledProof: URL { input.appendingPathComponent("handed-off.json") }
+    /// runtime.rb's database profile. It publishes it only after it found the
+    /// native workspace's database without a workspace or an event and cleared
+    /// it for this import, so it is also what lets an abandoned import take
+    /// `native/` with it (finishParking).
+    var profile: URL { reply.appendingPathComponent("target.json") }
 
     init(support: URL) { source = support }
 
     /// Offered while the beta's Compose workspace is still in place (its
-    /// `.env` not yet fenced) and the native workspace holds no data.
+    /// `.env` not yet fenced) and nothing marks the native workspace as
+    /// having data. The app cannot read that database, and builds before this
+    /// one never wrote the marker: the runtime checks the database before
+    /// anything is exported, refuses to import over data and marks it.
     static func offerable(support: URL, workspace: URL) -> Bool {
         regular(support.appendingPathComponent("server/compose.yaml")) && regular(support.appendingPathComponent("server/.env"))
             && !FileManager.default.fileExists(atPath: workspace.appendingPathComponent(populatedMarker).path)

@@ -12,7 +12,8 @@ enum BetaImportCopy: OwnerFacingCopy {
         case .cancel: "Cancel"
         case .importWorkspace: "Move Workspace"
         case .resumeBeta: "Finish moving the beta workspace?"
-        case .resumeBody: "You can still reopen the beta as it was until this Mac's workspace has verified the copy and taken over."
+        case .resumeBody:
+            "Until this Mac's workspace has verified the copy and taken over, the beta can stay as it was: Reopen Beta goes back to it, and Start New Workspace leaves it and opens a workspace on this Mac now."
         case .resumeImport: "Finish Moving"
         case .reopenOriginal: "Reopen Beta"
         case .importStopped: "The beta workspace was not moved"
