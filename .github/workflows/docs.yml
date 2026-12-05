@@ -17,9 +17,10 @@ on:
 permissions:
   contents: read
 
+# Deploys look up the Docs checks for the exact main commit.
 concurrency:
-  group: docs-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: docs-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   markdown:
@@ -36,7 +37,9 @@ jobs:
         with:
           globs: "**/*.md"
       - name: Check the beta setup checklist against its PRD
-        run: npm exec --yes --package=markdown-it@15.0.3 -- node docs/beta-setup/render.cjs --check
+        run: |
+          npm exec --yes --package=markdown-it@15.0.3 -- node docs/beta-setup/render.cjs --check
+          npm exec --yes --package=markdown-it@15.0.3 -- node --test docs/beta-setup/render.test.cjs
 
   internal-links:
     name: Internal links

@@ -96,17 +96,13 @@ def wait_for_checks(commit):
     end = time.monotonic() + 90 * 60
     while time.monotonic() < end:
         require_main(commit)
-        pending = []
-        for workflow in ("ci.yml", "docs.yml"):
-            runs = github(f"actions/workflows/{workflow}/runs", "--method", "GET", "-f", "event=push",
-                          "-f", "branch=main", "-f", f"head_sha={commit}", "-f", "per_page=1")["workflow_runs"]
-            if not runs or runs[0]["status"] != "completed":
-                pending.append(workflow)
-            elif runs[0]["conclusion"] != "success":
-                raise ChecksFailed(f"{workflow} did not pass: {runs[0]['html_url']}")
-        if not pending:
+        result = subprocess.run([sys.executable, "-I", ROOT / "scripts/require_main_ci.py", commit])
+        if result.returncode == 0:
             return
-        print(f"Waiting for {', '.join(pending)} on {commit[:12]}", flush=True)
+        if result.returncode == 1:
+            raise ChecksFailed(f"Checks failed on {commit}.")
+        if result.returncode != 3:
+            result.check_returncode()
         time.sleep(30)
     raise TimeoutError("Checks on the selected main revision did not finish.")
 
@@ -570,6 +566,7 @@ def resume(tag, version, commit, info, channel):
             signed_assets = stage_appcast(tag, version, commit, revision, file, build, digest,
                                           final["databaseId"], base_hashes, assets)
         if final["isDraft"]:
+            run(sys.executable, "-I", "scripts/require_main_ci.py", commit)
             run("gh", "release", "edit", tag, "-R", REPO, "--draft=false", "--prerelease", "--latest=false",
                 "--verify-tag", "--title", f"Leverage {tag} for Apple Silicon",
                 "--notes", f"Developer ID signed and Apple-notarized installer beta. "
@@ -626,7 +623,7 @@ def start():
                 wait_for_checks(commit)
                 break
             except ChecksFailed:
-                # A newer main push cancels older CI. Move forward only before
+                # A selected revision can fail CI. Move forward only before
                 # allocating a tag or changing an existing in-flight release.
                 newest = main_revision()
                 if (STATE / "in-flight.json").exists() or newest == commit:

@@ -272,6 +272,9 @@ research, and the following code and checks.
   LeverageAppServices and the Mac app LeverageApp, with Swift Testing tests,
   stand-in provider tools in `mac/Tests/StandIns/` and the provider replies
   they play in `mac/Tests/StandIns/replies/`;
+- The [private helper build](scripts/runtime-prototype/builder/README.md#build-a-task-snapshot-with-the-helper)
+  exercises hosted image builds through an isolated BuildKit worker. CI
+  runs its storage tests alongside the ordinary Mac helper tests.
 - `docs/subscription/preview/`: an offline browser preview of the
   subscription flow with sample data and a mock billing module, with its
   own test (`node --test docs/subscription/preview/mock-billing.test.cjs`),
@@ -337,28 +340,20 @@ research, and the following code and checks.
   real tools,
   `eval_rule.sh` (both suites, scored by `eval_score.py`),
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
-- `.github/workflows/private-workspace.yml` compiles the private guest app
-  and tests its runtime composition and retained checkpoint. It tests the
-  installed candidate’s release gate, guest startup and shutdown, and compiles
-  the on-demand image builder and tests its output reader and packager
-  input checks when Mac or rehearsal sources change;
-- `.github/workflows/ci.yml`: the API and Swift test suites, the
-  migrations-from-zero check, the import check, the home folder check, the image secret
-  check, the reply-file check, the capture self-test, the complete-run check of each
-  Swift test step and its self-test, app bundle, the
-  eval suite's checks (`check_evals.py` and the self-tests of the eval
-  scripts), the marketing page and deployment tests, and the subscription
-  preview's mock model tests, on every pull request, except that a pull
-  request that changes only documents no code reads skips the API, Swift,
-  account, hosting and Linux lane tests (`ci_code_changed.py` decides). On
-  Linux a pull request also builds the end-to-end lane, runs the kit and
-  runner lane tests and the self-tests of the end-to-end, developer-check,
-  secret scan, `.env`, speed report and made-up provider scripts. On Linux
-  the end-to-end runs (`e2e_core_loop.sh`, `e2e_handoff.sh`, `e2e_rule_checks.sh`,
-  `e2e_questions_approvals.sh`, `e2e_credentials.sh`, `e2e_tokens.sh`), the
-  restore drill and the full made-up provider check run on every push to `main`
-  and on `workflow_dispatch`, not on pull requests. Every commit on `main`
-  gets a run that no later merge cancels;
+- The private guest workspace job in `.github/workflows/ci.yml` compiles the
+  private guest app and tests its runtime composition and retained checkpoint,
+  the installed candidate's release gate, guest startup and shutdown, and
+  compiles the on-demand image builder and tests its output reader and
+  packager input checks, on each push to `main` and each manual CI run;
+- `.github/workflows/ci.yml` runs the marketing and deployment checks,
+  subscription preview, evals and import checks on pull requests. It also
+  tests the accounts and hosting services unless `ci_code_changed.py`
+  finds the change only touches documentation that code does not read.
+  Each push to `main` and each manual CI run adds the API tests and
+  RuboCop, migrations from zero, Swift build and tests, app bundles,
+  private guest workspace composition, Linux lanes and script self-tests,
+  end-to-end runs with stand-ins, restore drill and made-up provider check.
+  Each main push gets its own CI and Docs runs;
   `.github/workflows/docs.yml`: the Markdown, link, PRD, rules, changelog
   fragment and title checks, the provider and harness ID and provider host checks, and the comparison of the PRD's
   tables with the contract;
@@ -486,12 +481,9 @@ owner has read it.
 
 ## Checks
 
-These run on every pull request and must pass, except that a pull request
-that changes only documents no code reads skips the code jobs, among them
-the Linux lanes and script self-tests (`ci_code_changed.py` decides). The
-end-to-end scripts, the restore drill, the speed run and the full made-up
-provider check are not in this list and run only on `main`. Run them locally
-before you report work as done:
+These commands cover the pull request checks and the additional checks
+in full CI. Run them locally before reporting work as done. The workflow
+map above describes when GitHub runs each suite.
 
 ```bash
 npx --yes markdownlint-cli2@0.24.2 "**/*.md"               # Markdown lint, CI's version
@@ -531,6 +523,7 @@ python3 -I scripts/test_check_migration_versions.py  # self-test of that check
 python3 -I scripts/test_swift_test_complete.py      # self-test of the check that a swift test run ran every test
 python3 -I scripts/check_home_paths.py               # no tracked file names a home folder
 python3 -I scripts/test_ci_code_changed.py           # self-test of CI's docs-only decision
+python3 -I scripts/test_ci_workflows.py              # PR and main workflow coverage
 python3 -I scripts/test_check_home_paths.py          # self-test of that check
 python3 -I scripts/test_e2e_core_loop.py             # the end-to-end script's plumbing, CI's steps
 python3 -I scripts/test_speed_report.py              # self-test of the speed report
@@ -553,6 +546,8 @@ node --test accounts/test/javascript/admin_confirm_email_test.mjs  # the admin D
 python3 -I infra/hosted-apps/test_templates.py       # what CloudFormation refuses in the Hosted apps templates
 python3 -I infra/hosted-apps/test_check_guardrails.py  # check-guardrails.sh against a stand-in aws
 python3 -I infra/accounts/test_templates.py          # the account service's alarms and HTTP redirect
+python3 -I infra/accounts/test_release.py            # accounts image and change set verification
+python3 -I scripts/test_require_main_ci.py           # exact main CI and Docs push results
 bash scripts/test_deploy_marketing_page.sh           # the marketing deployment script, against stand-ins
 bash scripts/test_check_release_bundle_access.sh    # public bundle access settings, against stand-in bundles
 python3 -I scripts/test_mac_release_channel.py       # the release channel and the withdrawal drill's catalogs
@@ -573,7 +568,9 @@ After changing anything under `api/contract/registry.json` or the
 interface schema's enums, run `python3 scripts/generate_swift_contract.py`
 and commit the regenerated `mac/Sources/LeverageKit/Generated/Contract.swift`.
 
-CI also runs the API's tests and RuboCop, the Swift build and tests and the app bundle on pull requests that change code, and the end-to-end runs on `main`, listed under "Build, test, and run" below. To run the end-to-end jobs on a branch before it merges, start CI by hand: `gh workflow run ci.yml --ref <branch>`.
+Full CI runs on every push to `main`. To test a branch with the same
+suites before merge, run `gh workflow run ci.yml --ref <branch>`.
+Releases require successful push runs for the selected main commit.
 
 With a base commit and a description file, `check_rules.py` also checks a
 pull request:

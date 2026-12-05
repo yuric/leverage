@@ -44,8 +44,14 @@ def fail(code, message):
 
 state = marker.read_text().strip() if marker.exists() else None
 body = Path(option("--body")).read_text().strip() if command == ["s3api", "put-object"] else None
+call = {"args": args, "state": state, "body": body}
+if command in (["s3", "cp"], ["s3", "sync"]):
+    source = Path(args[2])
+    call["files"] = ({str(path.relative_to(source)): path.read_text()
+                      for path in source.rglob("*") if path.is_file()}
+                     if source.is_dir() else {source.name: source.read_text()})
 with (root / "calls").open("a") as log:
-    log.write(json.dumps({"args": args, "state": state, "body": body}) + "\n")
+    log.write(json.dumps(call) + "\n")
 
 if command[:1] == ["s3api"]:
     assert option("--bucket") == os.environ["MARKETING_BUCKET"]
@@ -91,6 +97,7 @@ CURL = r'''
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 root = Path(os.environ["AWS_STAND_IN_ROOT"])
@@ -105,13 +112,39 @@ assert filename in ("index.html", "help.html", "privacy.html", "terms.html")
 if url == os.environ["FAILED_PROBE_URL"]:
     body = b"<p>Stale page</p>\n"
 else:
-    body = (root / "repo" / "marketing-page" / filename).read_bytes()
+    revision = os.environ["MARKETING_TEST_SHA"]
+    body = subprocess.check_output(["git", "show", f"{revision}:marketing-page/{filename}"],
+                                   cwd=root / "repo")
 output = next((args[index + 1] for index, arg in enumerate(args)
                if arg in ("-o", "--output")), "-")
 if output == "-":
     sys.stdout.buffer.write(body)
 else:
     Path(output).write_bytes(body)
+'''
+
+GH = r'''
+import json
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+root = Path(os.environ["AWS_STAND_IN_ROOT"])
+assert args[:3] == ["api", "--method", "GET"], args
+prefix = "repos/yuric/leverage/actions/workflows/"
+workflow = args[3].removeprefix(prefix).removesuffix("/runs")
+assert workflow in ("ci.yml", "docs.yml") and args[3] == f"{prefix}{workflow}/runs", args
+fields = dict(args[index + 1].split("=", 1) for index, arg in enumerate(args) if arg == "-f")
+sha = os.environ["MARKETING_TEST_SHA"]
+assert fields == {"branch": "main", "event": "push", "head_sha": sha, "per_page": "1"}, args
+with (root / "gh-calls").open("a") as log:
+    log.write(f"{workflow} {sha}\n")
+print(json.dumps({"workflow_runs": [{
+    "head_sha": sha, "head_branch": "main", "event": "push", "status": "completed",
+    "conclusion": "failure" if workflow == os.environ["FAILED_WORKFLOW"] else "success",
+    "head_repository": {"full_name": "yuric/leverage"},
+}]}))
 '''
 
 
@@ -126,7 +159,7 @@ class DeployMarketingPageTest(unittest.TestCase):
         self.calls = self.root / "calls"
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
-        for name, source in (("aws", AWS), ("curl", CURL)):
+        for name, source in (("aws", AWS), ("curl", CURL), ("gh", GH)):
             stub = bin_dir / name
             stub.write_text("#!/usr/bin/env python3\n" + source)
             stub.chmod(0o755)
@@ -161,10 +194,12 @@ class DeployMarketingPageTest(unittest.TestCase):
                  "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
                  "commit", "-qm", message)
 
-    def deploy(self, *, failure="", succeeds=True):
+    def deploy(self, *, failure="", failed_workflow="", succeeds=True):
         self.calls.write_text("")
+        (self.root / "gh-calls").write_text("")
         env = dict(self.env, AWS_STAND_IN_FAILURE=failure,
-                   FAILED_PROBE_URL=FAILED_PROBES.get(failure, ""))
+                   FAILED_PROBE_URL=FAILED_PROBES.get(failure, ""),
+                   FAILED_WORKFLOW=failed_workflow, MARKETING_TEST_SHA=self.git("rev-parse", "HEAD"))
         result = subprocess.run(
             ["bash", str(SCRIPT)], cwd=self.repo, env=env, text=True,
             capture_output=True, timeout=30,
@@ -225,6 +260,28 @@ class DeployMarketingPageTest(unittest.TestCase):
         calls = self.deploy()
         self.assertIsNone(calls[0]["state"])
         self.assert_deploy_order(calls)
+
+    def test_dirty_and_untracked_files_do_not_reach_the_site(self):
+        page = self.repo / "marketing-page"
+        (page / "index.html").write_text("<p>Dirty working copy</p>\n")
+        (page / "asset.mjs").write_text("export const fixture = false;\n")
+        (page / "untracked.txt").write_text("Untracked local file\n")
+        calls = self.deploy()
+        self.assert_deploy_order(calls)
+        checked_index = "<p>index.html fixture</p>\n"
+        self.assertEqual(calls[4]["files"], {"index.html": checked_index})
+        for call in (calls[2], calls[3], calls[5]):
+            self.assertEqual(call["files"]["index.html"], checked_index)
+            self.assertEqual(call["files"]["asset.mjs"], "export const fixture = true;\n")
+            self.assertNotIn("untracked.txt", call["files"])
+        sha = self.git("rev-parse", "HEAD")
+        self.assertEqual((self.root / "gh-calls").read_text().splitlines(),
+                         [f"ci.yml {sha}", f"docs.yml {sha}"])
+
+    def test_failed_checks_never_call_aws(self):
+        calls = self.deploy(failed_workflow="docs.yml", succeeds=False)
+        self.assertEqual(calls, [])
+        self.assertFalse(self.marker.exists())
 
     def test_unchanged_subtree_skips_after_unrelated_commit(self):
         self.marker.write_text(self.revision + "\n")
