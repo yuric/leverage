@@ -55,6 +55,7 @@ class PushGrantScopeTest < Minitest::Test
     policy = session_policy(APP)
     statements = policy["Statement"]
     statements.each do |statement|
+      assert_equal %w[Action Effect Resource], statement.keys.sort - %w[Sid], "no NotAction, NotResource or Condition"
       assert_equal "Allow", statement["Effect"]
       Array(statement["Action"]).each { |action| refute_includes action, "*", "no wildcard action" }
       Array(statement["Resource"]).each do |resource|

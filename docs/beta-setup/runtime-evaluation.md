@@ -872,9 +872,12 @@ deploy is asked of the helper and its Start action is refused"). The
 managed helper's snapshot and build mint no hosting token and send no
 grant or upload request (`ManagedHostedImageTests`, "The private helper
 deploys its recorded managed image"). The installed run above recorded
-the same before approval. The hosting service makes registry credentials
-only for a grant it issues; a refused grant call makes none
-(`hosting/test/push_grant_scope_test.rb`). In the service templates only
+the same before approval. The hosting service returns registry
+credentials only with a grant it issues. A call refused before the grant
+is bound, such as an invalid token or a binding mismatch, makes none
+(`hosting/test/push_grant_scope_test.rb`). A call refused later, at
+`take_latest_grant!`, may already have made short-lived credentials but
+does not return them. In the service templates only
 the push role may upload an image, and only the control API's role may
 assume it (`infra/hosted-apps/test_templates.py`, `PushRoleTest`). The
 December 3 probe saw a local registry refuse a push without credentials
@@ -893,15 +896,20 @@ another app's repository (`409 image_not_found`), and publishes the app
 from `<repository>@sha256:<grant digest>` only
 (`push_grant_scope_test.rb`, `control_api_test.rb`). The workspace
 refuses a receipt for another digest
-(`deploy_receipt_tamper_test.rb`).
+(`deploy_receipt_tamper_test.rb`). The digest is enforced at deployment,
+not at upload: a grant's credentials are scoped to the app's repository,
+not to one digest, and stay valid for up to 15 minutes
+(`GRANT_SECONDS`), even after the grant is superseded or waived.
 
 **A grant before approval.** The hosting service has no record of the
 owner's approval and does not check one. A valid hosting token for the
 account gets a grant for any digest. Before approval the workspace
 issues no deploy request, refuses Start action and accepts a receipt
 only for a started deploy's grant. A process holding the owner's hosted
-session could still get a grant, push and deploy outside the helper. A hosting-side refusal would need a
-design change and an owner decision.
+session could still get a grant, push and deploy outside the helper. A hosting-side refusal needs a design
+change. The orchestrator accepted this for beta under the owner's
+delegation, pending the owner's review;
+[#343](https://github.com/yuric/leverage/issues/343) tracks it.
 
 **Another repository.** Each grant's role session is narrowed to its
 app's repository. Its policy allows the upload actions on that

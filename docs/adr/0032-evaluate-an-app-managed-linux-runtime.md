@@ -280,8 +280,13 @@ hosting refusing a different digest, and each grant's credentials scoped
 to its own repository. They used fakes and stubbed AWS clients, so ECR's
 refusal of an upload without a grant and IAM's refusal of a
 cross-repository push are not observed. Hosting does not refuse a grant
-before the workspace approval: it has no record of approvals. That needs
-an owner decision. Failed migration, permits, offline unlock, sweep and
+before the workspace approval: it has no record of approvals, so a holder
+of the owner's hosted session token can obtain a grant and push without
+the Mac approval. This is accepted for beta by the orchestrator under the
+owner's delegation, pending the owner's review.
+[#343](https://github.com/yuric/leverage/issues/343) tracks hosting
+verifying the owner's approval before general availability or any
+invitation beyond the beta. Failed migration, permits, offline unlock, sweep and
 backup remain open. The
 native Ruby and PostgreSQL bundle passed the workspace rehearsal only, with
 no Docker socket or VM disk open. It has no live-app build rehearsal of its
