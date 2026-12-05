@@ -37,7 +37,7 @@
 #      workspace's recovery time ceiling when one is set, else beside the
 #      working bar of 900 s (DEFAULT_CEILING_SECONDS, plan HE-1), failing on
 #      one longer or still open, and failing a test that sets the ceiling
-#      when the table shows the default bar;
+#      when the table shows the default bar or no workspace bar of 600 s;
 #   5. the secret scan of the containers' logs, the helper's and the runs'
 #      logs, the stand-ins' record of each call, a data-only dump of the
 #      database and the backup folder's listing, for the secrets the test
@@ -121,6 +121,11 @@ sets_ceiling() {
   for name in "${ceiling_tests[@]}"; do [ "$name" = "$1" ] && return 0; done
   return 1
 }
+# The ceiling those tests set (ownerCeilingSeconds in
+# mac/Tests/LeverageEndToEndTests/HandoffOrderNoticeCeilingEndToEndTests.swift;
+# scripts/test_e2e_core_loop.py checks that the two agree, and that
+# ceiling_tests names exactly the tests that call setOwnerCeiling).
+owner_ceiling_seconds=600
 drill_test="LimitThenSignedOutEndToEndTests/testHeldUntilTheNextSignsIn"
 replies="$root/mac/Tests/StandIns/replies"
 
@@ -281,6 +286,11 @@ for test in "${tests[@]}"; do
   cat "$folder/recovery-times.txt"
   if sets_ceiling "$test" && grep -q "(default)" "$folder/recovery-times.txt"; then
     say "$n. $test: checked against the default bar, not the ceiling the owner set"
+    exit 1
+  fi
+  if sets_ceiling "$test" &&
+    ! grep -qE "^recovery_times: workspace .*; bar $owner_ceiling_seconds s\$" "$folder/recovery-times.txt"; then
+    say "$n. $test: the recovery-time table shows no bar of the owner's ceiling, $owner_ceiling_seconds s"
     exit 1
   fi
   if [ -n "${LEVERAGE_E2E_RECOVERY_TIMES:-}" ]; then
