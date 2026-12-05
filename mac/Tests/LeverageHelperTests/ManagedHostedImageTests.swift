@@ -1,4 +1,4 @@
-#if LEVERAGE_MANAGED_IMAGE_REHEARSAL
+#if LEVERAGE_MANAGED_IMAGE_REHEARSAL || LEVERAGE_PUBLIC_RELEASE
 import Foundation
 import LeverageKit
 import Testing
@@ -94,8 +94,8 @@ struct ManagedHostedImageTests {
     }
     #endif
 
-    #if LEVERAGE_MANAGED_CANDIDATE
-    @Test("The installer uses the bundled image tools with its fixed production endpoints")
+    #if LEVERAGE_MANAGED_CANDIDATE || LEVERAGE_PUBLIC_RELEASE
+    @Test("The installer and the public build use only the bundled image tools, never Docker")
     func candidateUsesBundledTools() async throws {
         #expect(HostedEndpoints.isPublicRelease)
         let environment = [EnvironmentKeys.hostingURL: "http://127.0.0.1:47157"]
@@ -111,7 +111,7 @@ struct ManagedHostedImageTests {
         #expect(fixture.dockerCalls().isEmpty)
     }
     #else
-    @Test("A public helper uses Docker even when compiled with rehearsal tools enabled")
+    @Test("A source build's helper told it is public keeps Docker even when compiled with rehearsal tools enabled")
     func publicHelperUsesDocker() async throws {
         let fixture = try HostedRig()
         try write("#!/bin/sh\nexit 87\n", to: childBundle(fixture.rig.toolDir).appendingPathComponent("Contents/MacOS/ImageBuilder"), executable: true)

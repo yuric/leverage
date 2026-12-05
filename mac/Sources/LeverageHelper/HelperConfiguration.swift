@@ -21,7 +21,7 @@ struct HelperSettings: Sendable {
     /// shipped helper, which refuses the override at startup.
     var providerAPIBase: URL?
 
-    #if LEVERAGE_MANAGED_IMAGE_REHEARSAL
+    #if LEVERAGE_MANAGED_IMAGE_REHEARSAL || LEVERAGE_PUBLIC_RELEASE
     /// The folder of the helper's own executable, where the bundled pusher
     /// sits; the signed image builder is in the bundle's `Helpers/`.
     var managedImageToolsFolder: URL? = nil
@@ -90,14 +90,15 @@ struct HelperConfiguration: Sendable, CustomStringConvertible, CustomDebugString
             toolDir: value(EnvironmentKeys.toolDir),
             environment: own,
             providerAPIBase: providerHTTP.loopbackOverride)
-        #if LEVERAGE_MANAGED_IMAGE_REHEARSAL
+        #if LEVERAGE_MANAGED_IMAGE_REHEARSAL || LEVERAGE_PUBLIC_RELEASE
         var diagnostic = common
         let bundledTools = URL(fileURLWithPath: executablePath).deletingLastPathComponent()
         #if LEVERAGE_MANAGED_CANDIDATE && LEVERAGE_PUBLIC_RELEASE
         #error("The managed workspace installer and the public release are separate build configurations")
-        #elseif LEVERAGE_MANAGED_CANDIDATE
-        // The managed installer has no Docker: it builds only with the
-        // image builder and pusher bundled with it.
+        #elseif LEVERAGE_MANAGED_CANDIDATE || LEVERAGE_PUBLIC_RELEASE
+        // The managed installer and the public build have no Docker: they
+        // build only with the image builder and pusher bundled with them,
+        // and report bundled_image_tools_unavailable when those are missing.
         diagnostic.managedImageToolsFolder = bundledTools
         #else
         if !publicRelease { diagnostic.managedImageToolsFolder = bundledTools }
