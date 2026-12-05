@@ -324,6 +324,57 @@ struct LauncherTests {
         await launcher.stopAll()
     }
 
+    /// The sweep moves an idle seat to its first available account with a
+    /// start, and the owner's Stop can reach the helper while that start is
+    /// under way. The stop waits for the start, then stops the run it
+    /// began, and reports it on the new account; the new run is never left
+    /// running with no stop to end it.
+    @Test("a stop that comes while a start of the seat is under way stops the run that start began")
+    func stopDuringStartStopsTheNewRun() async throws {
+        let rig = try HelperRig()
+        let seat = Seat()
+        let moved = UUID()
+        _ = try rig.folders.createFresh(for: moved)
+        let pickups = Locked(0)
+        let tokenMayGo = Locked(false)
+        rig.api.script {
+            $0.issueSeatToken = { request, key in
+                if pickups.update({ $0 += 1; return $0 }) == 2 { _ = await eventually(within: 30) { tokenMayGo.value } }
+                return .completed(
+                    .shown(SeatTokenPickup(helperRequestID: request, seatID: seat.seat, seatToken: MadeUp.seatToken)),
+                    key: key.value, command: .issueSeatToken)
+            }
+        }
+        let launcher = rig.launcher()
+        let request = try startRequest(rig, seat)
+        _ = await launcher.start(request)
+        let first = try #require(try await startedRunner(rig).first)
+
+        let move = Task {
+            await launcher.start(helperRequest(.startSeat, seat: seat.seat, credential: moved, params: request.params))
+        }
+        #expect(await eventually { pickups.value == 2 })
+        let stop = Task { await launcher.stop(helperRequest(.stopSeat, seat: seat.seat)) }
+        try await Task.sleep(for: .milliseconds(300))
+        tokenMayGo.value = true
+
+        #expect(await move.value.outcome == .finished)
+        #expect(await stop.value.outcome == .finished)
+        #expect(await eventually { !isAlive(first.pid) && !isAlive(first.childPid) })
+        #expect(await launcher.runningSeats().isEmpty, "no run of the seat is left after the stop")
+        let started = rig.calls(.reportRunStarted).compactMap { $0.body?["credential_id"]?.stringValue }
+        #expect(started == [seat.credential.contractString, moved.contractString], "the move's run began")
+        // The stand-in runner may be stopped before it records its start:
+        // none it recorded is left alive.
+        for start in try rig.tools.runnerStarts() {
+            #expect(await eventually { !isAlive(start.pid) && !isAlive(start.childPid) })
+        }
+        let stopped = rig.calls(.reportRunStopped)
+        #expect(stopped.count == 1, "the handed-over run's end is not reported")
+        #expect(stopped.last?.body?["credential_id"]?.stringValue == moved.contractString)
+        #expect(stopped.last?.body?["stop_reason"]?.stringValue == "stopped")
+    }
+
     // MARK: Milestone 3: the run's account, model and work (HD-1, HD-9)
 
     @Test("a start names the request's credential, its account folder, the params' model and effort, and the task")

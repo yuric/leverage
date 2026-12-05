@@ -907,8 +907,8 @@ account gets a grant for any digest. Before approval the workspace
 issues no deploy request, refuses Start action and accepts a receipt
 only for a started deploy's grant. A process holding the owner's hosted
 session could still get a grant, push and deploy outside the helper. A hosting-side refusal needs a design
-change. The orchestrator accepted this for beta under the owner's
-delegation, pending the owner's review;
+change. The owner accepted this for beta on 5 December 2026, on
+condition that hosting checks the approval before general availability;
 [#343](https://github.com/yuric/leverage/issues/343) tracks it.
 
 **Another repository.** Each grant's role session is narrowed to its
