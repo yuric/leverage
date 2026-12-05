@@ -242,6 +242,29 @@ fixed, so the roles stack can name them before they exist.
     output; there is no control host alias yet. The account service has
     the admin URL since step 11.
 
+## Who deploys
+
+Only the operator deploys the hosting service, and only from a checkout of
+`main` at a commit whose CI and Docs runs have passed. No one deploys from
+a branch or a pull request: `release_service.py` takes a full commit SHA,
+and [`require_main_ci.py`](../../scripts/require_main_ci.py) refuses one
+that is not a `main` push with both workflows successful, before the script
+builds or contacts AWS. The operator signs in with a named AWS CLI profile
+whose identity is in the apps account (`OrganizationAccountAccessRole`,
+reached from the shared account's operator login), and checks it with
+`aws sts get-caller-identity` first. The script refuses a profile outside
+the account of `--role-arn`. The operator does not assume
+`leverage-hosting-infra`: that role is the CloudFormation service role
+passed as `--role-arn`, which only CloudFormation can assume, so the
+stack's changes run under it and not under the operator's own rights.
+
+The command is the one under [Publishing a service release](#publishing-a-service-release).
+The script creates a change set and does not execute it. The operator
+reviews it and executes it, then runs `check-guardrails.sh` and the figures
+and control revision checks of [Operator checks](#operator-checks) and
+step 11 of [Provisioning order](#provisioning-order). Other stacks are
+deployed by hand in the same way, each from reviewed `main`.
+
 ## Publishing a service release
 
 Use the release script from the current operator checkout to create the
@@ -535,7 +558,7 @@ still `removing`, and the next run goes on.
 | CloudFront's wait for the router | `OriginReadTimeout` | 45 s | HA-13: 45 s | — |
 | "Waking up" reloads, `Retry-After` | `Router#page`, `RETRY_AFTER` | 5 s | The hosting API: 5 s | — |
 | An app's function | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | An invocation the router left ran 15.7 s (item 11) |
-| Each Data API statement while the cluster resumes: deploy worker, removal and teardown, figures | `DataApi::RESUME_WAIT` | 60 s per statement; none for the minute's guard | No requirement states a figure; ADR 0030, Waking and warm invokes, cites AWS's resume of about 15 s, and 30 s or more after a day asleep | The resume took 14.2 to 15.2 s (item 1) |
+| Each Data API statement while the cluster resumes: deploy worker, removal and teardown, figures | `DataApi::RESUME_WAIT` | 60 s per statement; none for the minute's guard | No requirement states a figure; ADR 0030, Waking and warm invokes, cites AWS's resume of about 15 s, and 30 s or more after a day asleep | The resume took 14.2 to 15.2 s (item 1); after about 30 hours paused, 113.2 s, answered `DatabaseResumingException` until 81.5 s (5 December 2026, item 2) |
 | A new app function leaving Pending | `Functions::WAIT_ATTEMPTS` × `WAIT_SECONDS` | 300 s | None | 220.9 s for the first function in the network, 7.8 s for the next (item 8) |
 | Each step of a function update | The same | 300 s | None | 5.8 s and 8.0 s (item 8) |
 | The migrate event | `Deployer::TIMEOUT` | 60 s | HA-13: 60 s | 3.1 to 6.7 s (item 8) |
@@ -552,7 +575,14 @@ owner, and until the owner answers the settings stay as they are:
 "Waking up" within 5 seconds holds for the router's own wait, but the
 visitor sees it about 1.4 seconds later, after the router's cold start,
 CloudFront and TLS; and the cluster paused within 10 minutes of the last
-request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
+request in 4 of 5 cycles, and after 10.2 minutes in one (item 3). On
+the deployed service on 5 December 2026, "Waking up" reached the client
+13.0 to 13.9 seconds after the request, and the cluster paused about 13
+minutes after the last request
+([results](#results-of-5-december-2026)). The database's resume after
+about 30 hours paused, 113.2 seconds, is longer than the 60 seconds a
+Data API statement waits (`DataApi::RESUME_WAIT`); that resume was
+accepted for launch, and the wait is unchanged.
 
 ## Design choices the ADR leaves open
 
@@ -1195,13 +1225,16 @@ account. The operator signs in as a new IAM user of the apps account.
 The bar is a wake under 30 seconds in 5 of 5 cold wakes and in the wake
 after more than 24 hours paused, with every wall and guard holding;
 otherwise the runtime is reconsidered. The isolation and placement items,
-5, 6 and 7, have no recorded pass: they are prerequisites of the first
-customer app, run on the disposable verification deployment
-([Provisioning order](#provisioning-order), step 12).
+5, 6 and 7, are prerequisites of the first customer app, run on the
+disposable verification deployment
+([Provisioning order](#provisioning-order), step 12). What was measured
+on the deployed service is under
+[Results of 5 December 2026](#results-of-5-december-2026).
 
-- [ ] 1. Five cold wakes, cluster paused and no warm function: record the
+- [x] 1. Five cold wakes, cluster paused and no warm function: record the
   time to the app's first byte and when "Waking up" showed. Pass: each
-  under 30 seconds.
+  under 30 seconds. Passed on 5 December 2026, 19.2 to 26.5 seconds
+  ([results](#results-of-5-december-2026)).
 - [ ] 2. One wake after more than 24 hours paused. Pass: under 30 seconds.
 - [ ] 3. The cluster pauses within 10 minutes of the last request while
   the functions are still warm, with the scheduled database guard
@@ -1209,7 +1242,10 @@ customer app, run on the disposable verification deployment
   makes up to four passes through the Data API in each invocation
   (`Jobs#database_guard`), which may itself keep the cluster awake. It
   did, on 5 December 2026, before the guard asked first whether an app
-  may be using the cluster; rerun this item on that release. The guard
+  may be using the cluster ([#341](https://github.com/yuric/leverage/pull/341),
+  [#344](https://github.com/yuric/leverage/pull/344)); the item was rerun
+  on that release the same day
+  ([results](#results-of-5-december-2026)). The guard
   still runs for about 4 minutes after the last request (3 minutes, plus
   CloudWatch's delay in publishing the router's invocations, or 3 minutes
   after a deploy's last event or a warm invoke), and the
@@ -1369,6 +1405,58 @@ customer app, run on the disposable verification deployment
   `AlertEmails` address and the SMS forwarder receive it. Whether AWS
   Budgets' own messages reach both topics is shown only by real spend.
 
+### Results of 5 December 2026
+
+Measured on 5 December 2026 (UTC) on the deployed hosting service, after
+the release with the database guard fix
+([#341](https://github.com/yuric/leverage/pull/341),
+[#344](https://github.com/yuric/leverage/pull/344)), with two disposable
+test accounts and four test apps. The test apps and accounts were
+deleted the same day at the owner's request. The operator's record of
+these runs holds account and resource identifiers and is not in the
+repository.
+
+- Item 1, passed. Five cold wakes of one test web app. Each began with
+  the cluster paused (`ServerlessDatabaseCapacity` 0 in three 1-minute
+  readings in a row) and at least 12 minutes without a request. The first
+  request was answered "Waking up" (503) 13.0 to 13.9 seconds after it
+  was sent. The client asked again 5 seconds after each such answer, the
+  page's `Retry-After`. The app's own page (200) came 19.2, 20.2, 19.4,
+  21.3 and 26.5 seconds after the first request: on the second try in
+  four wakes and on the third in the fifth. A to-do saved before each
+  pause was there after each wake. The "Waking up" answer came later
+  than on 2 December, when the service stack was not deployed (6.1 to
+  6.5 seconds, [Timeouts](#timeouts)); why is not established. It bears
+  on [question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner).
+- Item 2, open. No app-level wake after more than 24 hours paused has
+  passed. On 3 December, after 24.1 hours paused, the first request was
+  answered 500 after 18.1 seconds (the app's database connection timed
+  out), and the cluster took about 75 seconds to resume. On 5 December,
+  the database alone, after about 30 hours paused: a Data API
+  `SELECT 1` was answered `DatabaseResumingException` until 81.5 seconds
+  and succeeded at 113.2 seconds. That resume was accepted for launch
+  ("accepted as built") under the owner's delegation on 5 December
+  ([what waits for the owner](../../docs/IMPLEMENTATION.md#hosted-apps-what-waits-for-the-owner));
+  it does not pass this item, whose bar is 30 seconds.
+- Item 3, recorded; it does not meet the 10-minute bound. Before the
+  fix, the guard's Data API statements, about every 15 seconds while the
+  cluster was awake, kept it awake for more than three hours with no app
+  traffic. After the redeploy, the guard logged `draining`,
+  `connections_held`, `backing_off` and then `quiet`, with no router
+  invocation recorded in the 5 minutes before each reading, and the
+  cluster paused (06:23 UTC). On a clean cycle the cluster paused about
+  13 minutes after the last request: the guard runs for about 4 minutes
+  after it, and the cluster holds a connection for about 4 minutes after
+  its last work. The guard's `Invocations` and `Errors` over the interval are not
+  recorded. Whether that bound holds is
+  [question 41](../../docs/IMPLEMENTATION.md#questions-for-the-owner).
+- Items 5, 6 and 7: the description of
+  [#340](https://github.com/yuric/leverage/pull/340) records that the
+  isolation checks, the credential check and the placement guards held
+  on the verification deployment of 5 December 2026. No per-check result
+  is recorded in this guide, so their boxes stay open.
+- Items 4 and 8 to 17: no result of this run is recorded here.
+
 ## Costs
 
 The priced model, idle and with 10 apps in use, is
@@ -1403,8 +1491,9 @@ The spike ran in the apps account on 2026-12-02, without the service and
 alarms stacks. The repository records its results only where this guide
 says so: the defects it found and their fixes (see
 [docs/IMPLEMENTATION.md](../../docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)),
-the measurements under [Timeouts](#timeouts), and the one line below with
-a result. Every other line has no recorded result and stays unverified
+the measurements under [Timeouts](#timeouts) and
+[Results of 5 December 2026](#results-of-5-december-2026), and the lines
+below with a result. Every other line has no recorded result and stays unverified
 until one is recorded here. The isolation and placement checks are
 prerequisites of the first customer app: the PRD's spike bar is every
 wall and guard holding, so each must pass on the disposable verification
@@ -1501,10 +1590,12 @@ deploy, the verification deployment included.
   `InvokedViaFunctionUrl` besides `lambda:InvokeFunctionUrl`; the service
   stack grants both, which is harmless if only the second is needed.
   Deferred to the first deploy.
-- Whether the Data API answers `DatabaseResumingException` while a paused
-  cluster resumes, which the hosting service waits out for up to 60
-  seconds ([Timeouts](#timeouts)), or holds the call until the cluster is
-  up. Deferred to the first deploy.
+- Resolved on 5 December 2026: the Data API answers
+  `DatabaseResumingException` while a paused cluster resumes, rather than
+  holding the call until the cluster is up. After about 30 hours paused
+  it did so for 81.5 seconds, and the first statement succeeded at 113.2
+  seconds, past the 60 seconds the hosting service waits
+  ([Timeouts](#timeouts)).
 - That an image function's `RevisionId` read once its update has
   finished is still current when `PublishVersion` names it, that
   `PublishVersion` refuses a stale `RevisionId` or `CodeSha256` with
@@ -1532,8 +1623,9 @@ before it. An earlier artifact makes and drops app databases with no
 lease and no fence, and the code keeps no rule for records it wrote. The
 service stack, the alarms stack and the DNS exist, and the first
 deployment was made from the ADR 0035 release, so no such record exists:
-no app record has ever been written. The verification deployment (step
-12) and spike items 1 to 7 have no recorded pass.
+every app record was written by that release or a later one. Of spike items 1 to
+7, item 1 has a recorded pass
+([results](#results-of-5-december-2026)).
 
 The code enforces what it can: every app record carries the store's
 format (`format`, 1), and an app record of any other format is refused
