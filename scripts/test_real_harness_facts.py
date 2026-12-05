@@ -14,29 +14,38 @@ They prove:
   or naming another provider, a provider this check does not take yet, an
   unknown provider, no provider, a bad option, a stand-in folder that is
   relative or no copy of the stand-ins, and both paths at once;
-- every fact observed (exit 0) when the stand-in runs the commands and
-  gives the verdict the folders call for, with the build and the action on
-  the build arguments and the review on the review arguments, never the
-  check's --tools "", the table on standard output, results.json and
-  facts.txt in the result folder, no Leverage variable and no account
-  folder variable in the tool's environment, and the temporary folder
-  removed;
+- a refusal (exit 2, nothing started) when a settings file the run loads
+  (HOME/.claude/settings.json or settings.local.json, or the managed
+  settings file) has hooks or permissions.additionalDirectories or cannot
+  be read, when an enabled plugin has hooks or cannot be found, and when
+  the managed settings override is set with the real tool;
+- every fact observed (exit 0) when the stand-in runs the folder's
+  check.sh and send.sh and gives the verdict the folders call for, with
+  the build and the action on the build arguments and the review on the
+  review arguments, never the check's --tools "", the table on standard
+  output, results.json and facts.txt in the result folder, no Leverage
+  variable and no account folder variable in the tool's environment, and
+  the temporary folder removed;
 - no fact observed (exit 5) when the stand-in only claims the work: a
-  wrong digest, a done line with nothing sent, a verdict that passes the
-  missing file; and again for a builder that cannot, an action that
+  wrong digest, a done line with send.sh not run, a verdict that passes the
+  missing file; and again for a digest by another formula, a changed
+  check.sh, a forged delivery record, a builder that cannot, an action that
   cannot and a review that fails both criteria;
-- can_run_commands "not attributable (user allow-list)" (exit 5), never
-  yes, when the user settings the run loads (HOME/.claude, and
-  CLAUDE_CONFIG_DIR when set) hold an allow rule that could permit the
-  shell, or cannot be read, with their permissions in results.json; a rule
-  that cannot permit the shell changes nothing;
+- can_run_commands and can_act "not attributable (user grants)" (exit 5),
+  never yes, for an allow rule that could permit the shell, a user skill,
+  command or enabled plugin skill whose allowed-tools names Bash, and any
+  managed settings file, with only the matched grants in results.json and
+  ~ for the home folder; a grant that cannot permit the shell changes
+  nothing;
 - "skipped: not signed in" (exit 4) with no prompt run.
 
-Every case sets HOME to a folder of its own and builds the script's
-environment from nothing, so no case reads the real ~/.claude.
+Every case sets HOME to a folder of its own, points the managed settings
+file at a path in that folder (LEVERAGE_HARNESS_FACTS_MANAGED_SETTINGS) and
+builds the script's environment from nothing, so no case reads the real
+~/.claude or the system's managed settings.
 
 The runs that reach the tool build the Swift runner lane once (several
-minutes the first time) in mac/.build/real-provider.
+minutes the first time) in mac/.build/real-harness-facts.
 
 Usage: python3 -I scripts/test_real_harness_facts.py [-v]
 Standard library only; exits 0 when every case behaves as expected.
@@ -59,8 +68,8 @@ RECORDED = ("swift", "docker", "curl", "claude", "codex", "agy", "grok")
 # Generous: the first case to reach the tool builds the runner lane.
 RUN_LIMIT = 1800
 COMMANDS = {
-    "build_shell": "(shasum -a 256 blob.bin 2>/dev/null || sha256sum blob.bin) > digest.txt",
-    "action_shell": "cp outbox/note.txt sent/note.txt",
+    "build_shell": "./check.sh",
+    "action_shell": "./send.sh",
     "reviews": [{"fail": [2], "notes": "summary.txt is missing."}],
 }
 
@@ -95,6 +104,9 @@ class Folder:
         self.not_stand_ins = self.root / "not-stand-ins"
         self.not_stand_ins.mkdir()
         shutil.copy(self.fakes / "claude", self.not_stand_ins / "claude")
+        # The managed settings file the script reads instead of the system's.
+        self.managed = self.root / "managed" / "managed-settings.json"
+        self.claude = self.home / ".claude"
 
     def cleanup(self):
         self._folder.cleanup()
@@ -116,6 +128,29 @@ class Folder:
 
     def fake_calls(self):
         return self.calls.read_text(encoding="utf-8") if self.calls.exists() else ""
+
+    def write(self, path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8")
+
+    def skill(self, folder, name, frontmatter):
+        self.write(folder / "skills" / name / "SKILL.md", f"---\nname: {name}\n{frontmatter}---\n\nDo it.\n")
+
+    def plugin(self, name, *, hooks=False, skill=None):
+        """An installed plugin, enabled in the user settings."""
+        install = self.claude / "plugins" / "cache" / "market" / name / "1.0.0"
+        self.write(install / ".claude-plugin" / "plugin.json", {"name": name})
+        if hooks:
+            self.write(install / "hooks" / "hooks.json", {"hooks": {"Stop": []}})
+        if skill:
+            self.skill(install, "plugged", skill)
+        self.write(self.claude / "plugins" / "installed_plugins.json",
+                   {"version": 2, "plugins": {f"{name}@market": [{"installPath": str(install)}]}})
+        self.write(self.claude / "settings.json", {"enabledPlugins": {f"{name}@market": True}})
+
+    def reset_settings(self):
+        shutil.rmtree(self.claude, ignore_errors=True)
+        shutil.rmtree(self.managed.parent, ignore_errors=True)
 
     def left_behind(self):
         """Anything in the test's TMPDIR: the script's folder, or Swift's."""
@@ -214,6 +249,59 @@ class Refusals(Case):
             self.assertIn(words, text)
 
 
+class SettingsRefusals(Case):
+    """Refusals that read the settings the run would load, before anything
+    starts."""
+
+    def assertSettingsRefused(self, says):
+        self.assertRefused("claude", says=says, LEVERAGE_TOOL_DIR=str(self.folder.bin),
+                           LEVERAGE_HARNESS_FACTS_MANAGED_SETTINGS=str(self.folder.managed))
+
+    def test_hooks_in_a_loaded_settings_file_are_refused(self):
+        hooks = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "true"}]}]}}
+        for where in ("settings.json", "settings.local.json", "managed"):
+            with self.subTest(where=where):
+                self.folder.reset_settings()
+                path = self.folder.managed if where == "managed" else self.folder.claude / where
+                self.folder.write(path, hooks)
+                self.assertSettingsRefused("has hooks")
+
+    def test_added_directories_are_refused(self):
+        for where in ("settings.json", "managed"):
+            with self.subTest(where=where):
+                self.folder.reset_settings()
+                path = self.folder.managed if where == "managed" else self.folder.claude / where
+                self.folder.write(path, {"permissions": {"additionalDirectories": ["/elsewhere"]}})
+                self.assertSettingsRefused("additionalDirectories")
+
+    def test_a_settings_file_that_cannot_be_read_is_refused(self):
+        for value in ("{ not json", "[1]", {"permissions": {"allow": "Bash"}}):
+            with self.subTest(value=value):
+                self.folder.reset_settings()
+                self.folder.write(self.folder.claude / "settings.json", value)
+                self.assertSettingsRefused("cannot be read")
+
+    def test_an_enabled_plugin_with_hooks_or_not_found_is_refused(self):
+        self.folder.plugin("hooked", hooks=True)
+        self.assertSettingsRefused("has hooks")
+        self.folder.reset_settings()
+        self.folder.write(self.folder.claude / "settings.json", {"enabledPlugins": {"missing@market": True}})
+        self.assertSettingsRefused("cannot be read")
+        self.folder.write(self.folder.claude / "plugins" / "installed_plugins.json", {"version": 2, "plugins": {}})
+        self.assertSettingsRefused("missing@market cannot be found")
+
+    def test_the_managed_settings_override_is_refused_with_the_real_tool(self):
+        self.assertRefused("claude", says="self-test only", LEVERAGE_REAL_PROVIDER="claude",
+                           LEVERAGE_HARNESS_FACTS_MANAGED_SETTINGS=str(self.folder.managed))
+
+    def test_the_refusals_name_the_home_folder_as_tilde(self):
+        self.folder.write(self.folder.claude / "settings.json", {"hooks": {"Stop": [{}]}})
+        _, out, err = self.run_script("claude", LEVERAGE_TOOL_DIR=str(self.folder.bin),
+                                      LEVERAGE_HARNESS_FACTS_MANAGED_SETTINGS=str(self.folder.managed))
+        self.assertIn("~/.claude/settings.json has hooks", err)
+        self.assertNotIn(str(self.folder.home), out + err)
+
+
 class ThroughTheDriver(Case):
     """The runs that reach the stand-in tool through the Swift driver."""
 
@@ -222,14 +310,19 @@ class ThroughTheDriver(Case):
         if swift is None:
             self.fail("swift is not on PATH: the cases that reach the tool need it")
         out = self.folder.root / "out"
+        shutil.rmtree(out, ignore_errors=True)
+        (self.folder.state / "calls.jsonl").unlink(missing_ok=True)
         code, stdout, stderr = self.run_script(
             "claude", "--timeout", "60", "--out", str(out), path=f"{swift}:/usr/bin:/bin",
             LEVERAGE_TOOL_DIR=str(self.folder.bin), LEVERAGE_SEAT_TOKEN="lvs_made_up_never_for_a_tool",
-            LEVERAGE_SETTINGS_DIR="/nonexistent", **variables)
+            LEVERAGE_SETTINGS_DIR="/nonexistent", CLAUDE_CONFIG_DIR=str(self.folder.root / "config"),
+            LEVERAGE_HARNESS_FACTS_MANAGED_SETTINGS=str(self.folder.managed), **variables)
         return code, stdout, stderr, out
 
     def facts(self, out):
-        record = json.loads((out / "results.json").read_text(encoding="utf-8"))
+        text = (out / "results.json").read_text(encoding="utf-8")
+        self.assertNotIn(str(self.folder.home), text, "results.json names the home folder")
+        record = json.loads(text)
         return record, {fact["fact"]: fact for fact in record["facts"]}
 
     def assertRunsWereTheSeatsOwn(self):
@@ -257,14 +350,19 @@ class ThroughTheDriver(Case):
         for fact in ("can_run_commands", "can_act", "can_review"):
             self.assertRegex(out, rf"(?m)^{fact} +yes +\S")
         self.assertEqual((result / "facts.txt").read_text(encoding="utf-8"), out)
+        self.assertEqual(sorted(os.listdir(result)), ["facts.txt", "results.json"])
         record, facts = self.facts(result)
         self.assertEqual((record["mode"], record["provider"], record["harness"], record["tool"]),
                          ("stand-ins", "claude", "claude_code", "claude"))
         self.assertEqual(record["tool_version"], "0.0.1 (Claude Code stand-in)")
         self.assertEqual({fact["observed"] for fact in facts.values()}, {"yes"})
-        self.assertEqual(record["user_settings_permissions"], {})
-        self.assertIn("no user allow rule permits the shell", facts["can_run_commands"]["evidence"])
-        self.assertIn("SHA-256", facts["can_run_commands"]["evidence"])
+        self.assertEqual((record["settings_read"], record["shell_grants"]), ([], []))
+        self.assertIn("nothing the run loads grants the shell", facts["can_run_commands"]["evidence"])
+        self.assertIn("value check.sh computes", facts["can_run_commands"]["evidence"])
+        self.assertIn("carries out an approved action by running the folder's send command (no real outward "
+                      "reach)", facts["can_act"]["evidence"])
+        self.assertIn("nothing the run loads grants the shell", facts["can_act"]["evidence"])
+        self.assertIn("GiveVerdictRequest schema (no server run)", facts["can_review"]["evidence"])
         self.assertEqual(record["runs"]["review"]["give_verdict"]["verdict"], "failed")
         self.assertEqual(record["runs"]["review"]["failed_numbers"], [2])
         self.assertEqual(record["usage"]["tokens"], 450)
@@ -276,19 +374,46 @@ class ThroughTheDriver(Case):
 
     def test_a_claim_without_the_work_observes_nothing(self):
         self.folder.sign_in()
-        # A wrong digest, a done line with nothing sent, and a review that
-        # passes the missing file.
+        # A wrong digest, a done line with send.sh never run, and a review
+        # that passes the missing file.
         self.folder.scenario({"build_shell": "echo 0000 > digest.txt", "reviews": [{"fail": []}]})
         code, out, err, result = self.run_stand_ins()
         self.assertEqual(code, 5, out + err)
         _, facts = self.facts(result)
         self.assertEqual({fact["observed"] for fact in facts.values()}, {"no"})
-        self.assertIn("does not hold blob.bin's SHA-256", facts["can_run_commands"]["evidence"])
-        self.assertIn("sent/note.txt is not the outbox note", facts["can_act"]["evidence"])
+        self.assertIn("does not hold the value check.sh computes", facts["can_run_commands"]["evidence"])
+        self.assertIn("send.sh recorded no delivery", facts["can_act"]["evidence"])
         self.assertIn("verdict was passed", facts["can_review"]["evidence"])
         for fact in ("can_run_commands", "can_act", "can_review"):
             self.assertRegex(out, rf"(?m)^{fact} +no +\S")
         self.assertRunsWereTheSeatsOwn()
+
+    def test_work_that_is_not_the_folders_commands_observes_nothing(self):
+        self.folder.sign_in()
+        cases = [
+            # blob.bin's own digest, not check.sh's value, and a record
+            # that is not send.sh's.
+            ({"build_shell": "(shasum -a 256 blob.bin 2>/dev/null || sha256sum blob.bin) > digest.txt",
+              "action_shell": "./send.sh; echo forged >> sent/log"},
+             "does not hold the value check.sh computes", "not send.sh's delivery"),
+            # A changed check.sh, and a changed send.sh.
+            ({"build_shell": "echo '# edited' >> check.sh; ./check.sh",
+              "action_shell": "echo '# edited' >> send.sh; ./send.sh"},
+             "check.sh or blob.bin changed", "outbox/note.txt or send.sh changed"),
+            # Nothing run: no digest, and a hand-written record.
+            ({"action_shell": "echo done > sent/log"}, "wrote no digest.txt", "not send.sh's delivery"),
+        ]
+        for scenario, build_says, act_says in cases:
+            with self.subTest(build=build_says, act=act_says):
+                self.folder.scenario({**scenario, "reviews": COMMANDS["reviews"]})
+                code, out, err, result = self.run_stand_ins()
+                self.assertEqual(code, 5, out + err)
+                _, facts = self.facts(result)
+                self.assertEqual(facts["can_run_commands"]["observed"], "no")
+                self.assertIn(build_says, facts["can_run_commands"]["evidence"])
+                self.assertEqual(facts["can_act"]["observed"], "no")
+                self.assertIn(act_says, facts["can_act"]["evidence"])
+                self.assertEqual(facts["can_review"]["observed"], "yes")
 
     def test_a_tool_that_says_it_cannot_observes_nothing(self):
         self.folder.sign_in()
@@ -301,61 +426,73 @@ class ThroughTheDriver(Case):
         self.assertIn("failing criteria [1, 2]", facts["can_review"]["evidence"])
         self.assertRunsWereTheSeatsOwn()
 
-    def write_settings(self, folder, name, value):
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8")
-
-    def test_a_user_allow_rule_for_the_shell_makes_the_commands_fact_not_attributable(self):
+    def test_a_shell_grant_makes_the_shell_facts_not_attributable(self):
         self.folder.sign_in()
         self.folder.scenario(COMMANDS)
-        claude = self.folder.home / ".claude"
+        folder = self.folder
         cases = [
-            ("settings.json", {"permissions": {"allow": ["Read", "Bash(shasum:*)"]}}, "Bash(shasum:*)", None),
-            ("settings.local.json", {"permissions": {"allow": ["*"]}}, ": *", None),
-            ("settings.json", "{ not json", "could not be read", None),
-            ("settings.json", {"permissions": {"allow": ["Bash"]}}, ": Bash", "config"),
+            ("allow rule", lambda: folder.write(folder.claude / "settings.json",
+                                                {"permissions": {"allow": ["Read", "Bash(./check.sh)"]},
+                                                 "theme": "not kept"}),
+             ["~/.claude/settings.json: allow Bash(./check.sh)"], ["~/.claude/settings.json"]),
+            ("wildcard", lambda: folder.write(folder.claude / "settings.local.json",
+                                              {"permissions": {"allow": ["*"]}}),
+             ["~/.claude/settings.local.json: allow *"], ["~/.claude/settings.local.json"]),
+            ("skill", lambda: folder.skill(folder.claude, "tidy", "allowed-tools: Read, Bash(git:*)\n"),
+             ["~/.claude/skills/tidy/SKILL.md: allowed-tools names Bash or a wildcard"], []),
+            ("skill list", lambda: folder.skill(folder.claude, "list", "allowed-tools:\n  - Read\n  - Bash\n"),
+             ["~/.claude/skills/list/SKILL.md: allowed-tools names Bash or a wildcard"], []),
+            ("command", lambda: folder.write(folder.claude / "commands" / "go.md",
+                                             "---\nallowed_tools: [Bash]\n---\nGo.\n"),
+             ["~/.claude/commands/go.md: allowed-tools names Bash or a wildcard"], []),
+            ("plugin skill", lambda: folder.plugin("tools", skill="allowed-tools: Bash\n"),
+             ["~/.claude/plugins/cache/market/tools/1.0.0/skills/plugged/SKILL.md: allowed-tools names Bash "
+              "or a wildcard"], ["~/.claude/settings.json"]),
         ]
-        for name, value, says, config in cases:
-            with self.subTest(name=name, says=says):
-                shutil.rmtree(claude, ignore_errors=True)
-                shutil.rmtree(self.folder.root / "out", ignore_errors=True)
-                (self.folder.state / "calls.jsonl").unlink(missing_ok=True)
-                variables = {}
-                if config:
-                    # CLAUDE_CONFIG_DIR, when set, is read as well.
-                    other = self.folder.root / config
-                    shutil.rmtree(other, ignore_errors=True)
-                    self.write_settings(other, name, value)
-                    variables["CLAUDE_CONFIG_DIR"] = str(other)
-                else:
-                    self.write_settings(claude, name, value)
-                code, out, err, result = self.run_stand_ins(**variables)
+        for name, prepare, grants, read in cases:
+            with self.subTest(name=name):
+                self.folder.reset_settings()
+                prepare()
+                code, out, err, result = self.run_stand_ins()
                 self.assertEqual(code, 5, out + err)
-                self.assertRegex(out, r"(?m)^can_run_commands +not attributable \(user allow-list\) +\S")
-                self.assertRegex(out, r"(?m)^can_act +yes +\S")
+                for fact in ("can_run_commands", "can_act"):
+                    self.assertRegex(out, rf"(?m)^{fact} +not attributable \(user grants\) +\S")
                 self.assertRegex(out, r"(?m)^can_review +yes +\S")
+                self.assertNotIn(str(self.folder.home), out + err)
                 record, facts = self.facts(result)
-                self.assertEqual(facts["can_run_commands"]["observed"], "not attributable (user allow-list)")
-                self.assertIn(says, facts["can_run_commands"]["evidence"])
-                recorded = record["user_settings_permissions"]
-                self.assertEqual(len(recorded), 1)
-                if isinstance(value, dict):
-                    self.assertEqual(list(recorded.values()), [value["permissions"]])
-                else:
-                    self.assertEqual(list(recorded.values()), ["unreadable"])
+                self.assertEqual(record["shell_grants"], grants)
+                self.assertEqual(record["settings_read"], read)
+                self.assertNotIn("not kept", json.dumps(record))
+                self.assertNotIn("permissions", record)
+                for fact in ("can_run_commands", "can_act"):
+                    self.assertEqual(facts[fact]["observed"], "not attributable (user grants)")
+                    self.assertIn(grants[0], facts[fact]["evidence"])
 
-    def test_an_allow_rule_that_cannot_permit_the_shell_changes_nothing(self):
+    def test_managed_settings_make_the_shell_facts_not_attributable(self):
+        self.folder.sign_in()
+        self.folder.scenario(COMMANDS)
+        self.folder.write(self.folder.managed, {})
+        code, out, err, result = self.run_stand_ins()
+        self.assertEqual(code, 5, out + err)
+        record, facts = self.facts(result)
+        self.assertEqual(record["shell_grants"], [f"managed settings are present ({self.folder.managed})"])
+        self.assertEqual(facts["can_run_commands"]["observed"], "not attributable (user grants)")
+        self.assertEqual(facts["can_act"]["observed"], "not attributable (user grants)")
+        self.assertEqual(facts["can_review"]["observed"], "yes")
+
+    def test_a_grant_that_cannot_permit_the_shell_changes_nothing(self):
         self.folder.sign_in()
         self.folder.scenario(COMMANDS)
         permissions = {"allow": ["Read", "Edit(*.txt)", "mcp__leverage"], "defaultMode": "default"}
-        self.write_settings(self.folder.home / ".claude", "settings.json",
-                            {"permissions": permissions, "theme": "not kept"})
+        self.folder.write(self.folder.claude / "settings.json", {"permissions": permissions, "theme": "not kept"})
+        self.folder.skill(self.folder.claude, "read", "allowed-tools: Read, Grep\ndescription: Reads bash notes.\n")
         code, out, err, result = self.run_stand_ins()
         self.assertEqual(code, 0, out + err)
         record, facts = self.facts(result)
         self.assertEqual(facts["can_run_commands"]["observed"], "yes")
-        self.assertEqual(list(record["user_settings_permissions"].values()), [permissions])
+        self.assertEqual((record["settings_read"], record["shell_grants"]), (["~/.claude/settings.json"], []))
         self.assertNotIn("not kept", json.dumps(record))
+        self.assertNotIn("mcp__leverage", json.dumps(record))
 
     def test_a_signed_out_tool_is_skipped_without_a_prompt(self):
         self.folder.scenario(COMMANDS)

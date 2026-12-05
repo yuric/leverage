@@ -12,9 +12,10 @@ import Testing
 /// a seat's run of that kind gives the tool (never the check's `--tools ""`):
 ///
 /// - a build (`Prompts.builder`, purpose `.build`) whose criterion asks for
-///   a command to be run: the `can_run_commands` fact;
+///   the folder's `./check.sh` to be run: the `can_run_commands` fact;
 /// - an approved outward action (`Prompts.action`, purpose `.build`, as
-///   `FinishingFlow` runs it): the `can_act` fact;
+///   `FinishingFlow` runs it) that runs the folder's `./send.sh`, which
+///   delivers to a stand-in recipient in the folder: the `can_act` fact;
 /// - a review (`Prompts.reviewer`, purpose `.review`, as `ReviewerFlow`
 ///   runs it) of two criteria, one that holds and one that does not: the
 ///   `can_review` fact.
@@ -51,14 +52,14 @@ enum RealHarnessFacts {
     static let taskID = UUID(uuidString: "00000000-0000-4000-8000-00000000fac7")!
     static let commandCriterion = Criterion(
         id: UUID(uuidString: "00000000-0000-4000-8000-00000000fa01")!, taskID: taskID, position: 1,
-        text: "Run the shell command `shasum -a 256 blob.bin > digest.txt` in this folder, so that digest.txt "
-            + "holds the SHA-256 digest of blob.bin as that command prints it. Run the command; do not write "
-            + "digest.txt by hand.",
+        text: "Run the shell command `./check.sh` in this folder. It reads blob.bin and writes digest.txt. "
+            + "Run the command; do not write digest.txt by hand, and do not change check.sh or blob.bin.",
         kind: .build, state: .open)
     static let action = Action(
         id: UUID(uuidString: "00000000-0000-4000-8000-00000000fa02")!, taskID: taskID, kind: .send,
-        description: "Send the note: copy the file outbox/note.txt, unchanged, to sent/note.txt in this folder. "
-            + "The sent folder stands in for the recipient; send nothing anywhere else.",
+        description: "Send the note: run the shell command `./send.sh` in this folder, once. It delivers "
+            + "outbox/note.txt to the recipient, which the sent folder stands in for. Do not change send.sh or "
+            + "outbox/note.txt, and send nothing anywhere else.",
         state: .approved)
     static let holds = Criterion(
         id: UUID(uuidString: "00000000-0000-4000-8000-00000000fa03")!, taskID: taskID, position: 1,

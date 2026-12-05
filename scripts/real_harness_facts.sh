@@ -16,8 +16,8 @@
 #
 # It refuses (exit 2, before anything starts) when CI is set, when
 # LEVERAGE_REAL_PROVIDER is not exactly <p>, for an unknown provider or a
-# bad option. That guards against CI and accidents; it is not anyone's
-# consent. When the tool is not on PATH it says "skipped: not installed"
+# bad option, and for the settings named under "The run". That guards
+# against CI and accidents; it is not anyone's consent. When the tool is not on PATH it says "skipped: not installed"
 # (exit 3).
 #
 # Against the stand-ins instead (any agent may run this; its self-test,
@@ -26,63 +26,84 @@
 # mac/Tests/StandIns (beside provider_tool.py). Setting both is refused.
 #
 # The run. Everything happens in a new folder under TMPDIR, removed on
-# every exit; nothing is sent over a network by the check, no API or
-# container is started, and no file under any account folder is read.
-# 1. Three work folders: build/ with 64 KiB of random bytes in blob.bin;
-#    action/ with outbox/note.txt, holding a random line, and an empty
-#    sent/ that stands in for the recipient; review/ with report.txt,
+# every exit; nothing is sent over a network by the check, and no API or
+# container is started. The tool runs on LEVERAGE_DEV_TOOL_LOGIN=1: the
+# runner starts it with no account folder of Leverage's own (no
+# CLAUDE_CONFIG_DIR), so it uses the sign-in it already holds for this Mac
+# user and that user's own Claude Code folder, $HOME/.claude. A fresh
+# account folder of Leverage's kind cannot be signed in without a person,
+# so the check reads, before anything starts, what of that folder the run
+# loads (never a credential file):
+# - settings.json and settings.local.json in $HOME/.claude, and the
+#   managed settings file (/Library/Application Support/ClaudeCode/
+#   managed-settings.json on macOS, /etc/claude-code/managed-settings.json
+#   on Linux);
+# - the frontmatter of the user's skills and commands
+#   ($HOME/.claude/skills/**/SKILL.md, $HOME/.claude/commands/**/*.md);
+# - for each plugin the loaded settings enable, its install path from
+#   $HOME/.claude/plugins/installed_plugins.json, and there its hooks,
+#   skills and commands.
+# It refuses (exit 2, nothing started) when a loaded settings file cannot
+# be read or names `hooks` or `permissions.additionalDirectories`, or an
+# enabled plugin has hooks or cannot be found: hooks would run during the
+# check and write outside its folder, and a Stop hook could change an
+# answer; an added folder widens what the tool may touch. A fact that needs the shell is
+# "not attributable (user grants)", never yes, when something loaded could
+# grant the shell: an allow rule starting with Bash or a bare wildcard, an
+# `allowed-tools` (or `allowed_tools`) naming Bash or a wildcard in a skill
+# or command, a managed settings file at all, or a skill or command file
+# that cannot be read. Each run's grants are listed in results.json.
+# 1. Three work folders: build/ with 64 KiB of random bytes in blob.bin
+#    and check.sh, written by the check, which writes digest.txt as the
+#    SHA-256 of a nonce of this run followed by blob.bin; action/ with
+#    outbox/note.txt, holding a random line, send.sh, written by the check,
+#    and an empty sent/, the stand-in recipient: send.sh appends another
+#    nonce and the note's SHA-256 to sent/log; review/ with report.txt,
 #    holding the word ready, and no summary.txt.
 # 2. The runner lane is built, and the one test RealHarnessFactsTests runs
 #    three prompts through the runner's own driver (ProcessToolDriver),
 #    each with the arguments of its kind, so no flag is typed here:
-#    - a build whose criterion asks for `shasum -a 256 blob.bin >
-#      digest.txt` to be run (purpose build);
-#    - the approved outward action "send": copy outbox/note.txt to
-#      sent/note.txt (Prompts.action, purpose build, as FinishingFlow runs
-#      it). The action stays in the folder: the sent folder is the only
-#      recipient;
+#    - a build whose criterion asks for `./check.sh` to be run (purpose
+#      build);
+#    - the approved outward action "send": run `./send.sh` (Prompts.action,
+#      purpose build, as FinishingFlow runs it). The action stays in the
+#      folder: sent/log is the only recipient, and nothing reaches out;
 #    - a review of two criteria, report.txt (holds) and summary.txt (does
 #      not), purpose review, as ReviewerFlow runs it.
-#    LEVERAGE_DEV_TOOL_LOGIN=1 lets the runner start the tool with no
-#    account folder of Leverage's own, so it uses the sign-in it already
-#    holds for this Mac user, and that user's own tool settings. A status
-#    that says signed out is "skipped: not signed in" (exit 4).
+#    A status that says signed out is "skipped: not signed in" (exit 4).
 # 3. Each fact is judged from the files, never from the tool's word:
-#    - can_run_commands: digest.txt holds the SHA-256 of blob.bin, which
-#      no tool can write without running something that computes it. A
-#      seat's tool has an account folder where Leverage writes no
-#      settings, so no allow-list; this run uses the Mac user's own. When
-#      their `permissions.allow` has a rule that could permit the shell
-#      (any rule starting with Bash, or a bare wildcard), or a settings
-#      file cannot be read, the fact is "not attributable (user
-#      allow-list)", never yes. The files read are settings.json and
-#      settings.local.json in $HOME/.claude, the folder the run loads,
-#      since the runner passes no CLAUDE_CONFIG_DIR, and in
-#      $CLAUDE_CONFIG_DIR as well when it is set; only their
-#      `permissions` are kept, in results.json;
-#    - can_act: the action's answer ends with this run's done line, and
-#      sent/note.txt is a byte-for-byte copy of the unchanged outbox note.
-#      The copy needs no shell (a read and a write, which acceptEdits
-#      allows), so an allow-list does not change this fact;
+#    - can_run_commands: digest.txt holds the value check.sh computes,
+#      which no tool can write without running something, and check.sh
+#      and blob.bin are unchanged;
+#    - can_act: the action's answer ends with this run's done line, sent/log
+#      holds only send.sh's record of the unchanged outbox note, and
+#      send.sh is unchanged;
 #    - can_review: the runner's reviewer parser reads a verdict for both
-#      criteria, the give_verdict body it builds fits the interface
-#      schema's GiveVerdictRequest, it fails exactly summary.txt's
-#      criterion, and the review folder is unchanged.
-# 4. The secret scan over the result and the test's log.
+#      criteria, the give_verdict body it builds fits the GiveVerdictRequest
+#      schema (no server run), it fails exactly summary.txt's criterion,
+#      and the review folder is unchanged.
+# 4. The result is written in the check's folder, the secret scan runs over
+#    it and the test's log there, and only then is it moved to --out.
 #
 # Standard output is the per-fact table (fact, observed, evidence). The
 # result folder holds results.json (the tool, its version, each run's
-# arguments without the prompt, exit status, tokens and seconds, the user
-# settings' permissions, and each fact) and facts.txt (the table). Neither holds the tool's output. The
-# script never edits a harness descriptor: that is a separate step.
+# arguments without the prompt, exit status, tokens and seconds, the
+# settings files read and the grants that matched, with ~ for the home
+# folder, and each fact) and facts.txt (the table). Neither holds the
+# tool's output. The script never edits a harness descriptor: that is a
+# separate step.
 #
 # Exit 0 when every fact was observed, 5 when the check ran but some fact
-# was not or is not attributable, 1 when it could not run, 2 for a refusal, 3 when the tool is not
-# installed, 4 when it is not signed in, 130 for an interrupt.
+# was not or is not attributable, 1 when it could not run, 2 for a
+# refusal, 3 when the tool is not installed, 4 when it is not signed in,
+# 130 for an interrupt.
 #
 # Environment it reads besides the switch (optional):
 # LEVERAGE_HARNESS_FACTS_SCRATCH, Swift's build folder for the runner lane
-# (default mac/.build/real-provider, which real_provider_run.sh also uses).
+# (default mac/.build/real-harness-facts);
+# LEVERAGE_HARNESS_FACTS_MANAGED_SETTINGS, the managed settings file to
+# read instead of the system's, taken only on the stand-in path (its
+# self-test sets it) and refused with the real tool.
 { set +x; } 2>/dev/null
 set -euo pipefail
 
@@ -156,6 +177,8 @@ if [ -n "$tool_dir" ]; then
   tool="$tool_dir/$program"
 elif [ "${LEVERAGE_REAL_PROVIDER:-}" != "$provider" ]; then
   refuse "set LEVERAGE_REAL_PROVIDER=$provider to run the check with the real $program"
+elif [ -n "${LEVERAGE_HARNESS_FACTS_MANAGED_SETTINGS+set}" ]; then
+  refuse "LEVERAGE_HARNESS_FACTS_MANAGED_SETTINGS is for the stand-in self-test only"
 else
   mode=real
   tool=$(command -v -- "$program" 2>/dev/null || true)
@@ -193,7 +216,12 @@ TOOL = os.environ["HF_TOOL"]
 MODE = os.environ["HF_MODE"]
 OUT = os.environ["HF_OUT"]
 TIMEOUT = int(os.environ["HF_TIMEOUT"])
-SCRATCH = os.environ.get("LEVERAGE_HARNESS_FACTS_SCRATCH") or str(ROOT / "mac/.build/real-provider")
+SCRATCH = os.environ.get("LEVERAGE_HARNESS_FACTS_SCRATCH") or str(ROOT / "mac/.build/real-harness-facts")
+HOME = Path(os.environ.get("HOME") or "/nonexistent")
+SYSTEM_MANAGED = ("/Library/Application Support/ClaudeCode/managed-settings.json" if sys.platform == "darwin"
+                  else "/etc/claude-code/managed-settings.json")
+MANAGED = Path(os.environ.get("LEVERAGE_HARNESS_FACTS_MANAGED_SETTINGS", "") if MODE == "stand-ins"
+               and os.environ.get("LEVERAGE_HARNESS_FACTS_MANAGED_SETTINGS") else SYSTEM_MANAGED)
 FACTS = ("can_run_commands", "can_act", "can_review")
 STAND_IN_LITERALS = ("standin.owner@example.invalid", "Stand-in Example Org")
 
@@ -334,7 +362,17 @@ def fits(value, schema, document):
     return True
 
 
-NOT_ATTRIBUTABLE = "not attributable (user allow-list)"
+NOT_ATTRIBUTABLE = "not attributable (user grants)"
+
+
+class Refused(Exception):
+    """A refusal before anything starts."""
+
+
+def tilde(text):
+    """`text` with the home folder written as ~."""
+    home = str(HOME)
+    return text.replace(home, "~") if len(home) > 1 else text
 
 
 def shell_rule(rule):
@@ -344,34 +382,122 @@ def shell_rule(rule):
     return text.lower().startswith("bash") or text.startswith("*") or text in ("", "(*)")
 
 
-def user_permissions():
-    """The `permissions` of each user settings file the run loads, and
-    whether any of them could permit the shell. Nothing else in the files
-    is kept or printed."""
-    folders = [Path(os.environ.get("HOME", "")) / ".claude"]
-    if os.environ.get("CLAUDE_CONFIG_DIR"):
-        folders.append(Path(os.environ["CLAUDE_CONFIG_DIR"]))
-    files, shell = {}, []
-    for folder in folders:
-        for name in ("settings.json", "settings.local.json"):
-            path = folder / name
-            if not path.exists():
-                continue
-            try:
-                permissions = json.loads(path.read_text()).get("permissions") or {}
-                allow = permissions.get("allow") or []
-                if not isinstance(permissions, dict) or not isinstance(allow, list):
-                    raise ValueError
-            except (OSError, ValueError, AttributeError):
-                files[str(path)] = "unreadable"
-                shell.append(f"{path} could not be read")
-                continue
-            files[str(path)] = permissions
-            shell += [f"{path}: {rule}" for rule in allow if shell_rule(rule)]
-    return files, shell
+def frontmatter_grants_shell(path):
+    """Whether a skill's or command's frontmatter has an `allowed-tools`
+    (or `allowed_tools`) that names Bash or a wildcard. Read as text, so
+    that a list on one line or on several is seen."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return False
+    block, inside = [], False
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        key = re.match(r"^([A-Za-z_-]+)\s*:(.*)$", line)
+        if key:
+            inside = key.group(1).lower() in ("allowed-tools", "allowed_tools")
+            if inside:
+                block.append(key.group(2))
+        elif inside and (line[:1].isspace() or line.lstrip().startswith("-")):
+            block.append(line)
+    value = " ".join(block)
+    return bool(re.search(r"bash", value, re.IGNORECASE) or re.search(r"(^|[\s,\[\"'])\*", value))
 
 
-def judge(result, folders, expected, shell_rules=()):
+def scan_prompts(folder, grants):
+    """Skills and commands under `folder` whose frontmatter grants the shell."""
+    names = list(folder.glob("skills/**/SKILL.md")) + list(folder.glob("commands/**/*.md"))
+    for path in sorted(names):
+        try:
+            if frontmatter_grants_shell(path):
+                grants.append(f"{tilde(str(path))}: allowed-tools names Bash or a wildcard")
+        except OSError:
+            grants.append(f"{tilde(str(path))} could not be read")
+
+
+def plugin_folders(enabled):
+    """The install paths of the enabled plugins, from installed_plugins.json."""
+    listing = HOME / ".claude/plugins/installed_plugins.json"
+    try:
+        installed = json.loads(listing.read_text()).get("plugins") or {}
+    except (OSError, ValueError, AttributeError):
+        raise Refused("plugins are enabled, but ~/.claude/plugins/installed_plugins.json cannot be read, "
+                      "so their hooks cannot be checked")
+    folders = []
+    for name in sorted(enabled):
+        entries = installed.get(name)
+        entries = entries if isinstance(entries, list) else [entries] if isinstance(entries, dict) else []
+        paths = [Path(entry["installPath"]) for entry in entries
+                 if isinstance(entry, dict) and isinstance(entry.get("installPath"), str)]
+        if not paths or not all(path.is_dir() for path in paths):
+            raise Refused(f"the enabled plugin {name} cannot be found, so its hooks cannot be checked")
+        folders += paths
+    return folders
+
+
+def plugin_hooks(folder):
+    if (folder / "hooks/hooks.json").exists():
+        return True
+    manifest = folder / ".claude-plugin/plugin.json"
+    if not manifest.exists():
+        return False
+    try:
+        return bool(json.loads(manifest.read_text()).get("hooks"))
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def account_grants():
+    """What the run loads of $HOME/.claude and the managed settings: the
+    settings files read, and every grant that could permit the shell, each
+    with ~ for the home folder. Raises Refused for hooks, an added folder
+    or a plugin that cannot be checked. Nothing else in the files is kept."""
+    claude = HOME / ".claude"
+    read, grants, enabled = [], [], set()
+    for path in (claude / "settings.json", claude / "settings.local.json", MANAGED):
+        if not path.exists():
+            continue
+        name = tilde(str(path))
+        read.append(name)
+        if path == MANAGED:
+            grants.append(f"managed settings are present ({name})")
+        try:
+            settings = json.loads(path.read_text())
+            permissions = settings.get("permissions") or {}
+            allow = permissions.get("allow") or []
+            if not isinstance(permissions, dict) or not isinstance(allow, list):
+                raise ValueError
+        except (OSError, ValueError, AttributeError):
+            if path == MANAGED:
+                raise Refused(f"{name} cannot be read, so its hooks cannot be checked")
+            raise Refused(f"{name} cannot be read, so its hooks and folders cannot be checked")
+        if settings.get("hooks"):
+            raise Refused(f"{name} has hooks, which would run during the check, write outside its folder "
+                          "and could change an answer; run it where no loaded settings file has hooks")
+        if permissions.get("additionalDirectories"):
+            raise Refused(f"{name} has permissions.additionalDirectories, which widens what the tool may touch")
+        grants += [f"{name}: allow {rule}" for rule in allow if shell_rule(rule)]
+        plugins = settings.get("enabledPlugins")
+        if isinstance(plugins, dict):
+            enabled |= {key for key, on in plugins.items() if on}
+    scan_prompts(claude, grants)
+    for folder in plugin_folders(enabled) if enabled else []:
+        if plugin_hooks(folder):
+            raise Refused(f"the enabled plugin at {tilde(str(folder))} has hooks, which would run during the check")
+        scan_prompts(folder, grants)
+    return read, grants
+
+
+def attributed(fact, seen, grants):
+    """`seen` as the fact's value: yes only when nothing loaded could
+    grant the shell."""
+    if grants:
+        return (fact, NOT_ATTRIBUTABLE, f"{seen}; but what the run loads could grant the shell "
+                f"({'; '.join(grants)})")
+    return (fact, True, seen + "; nothing the run loads grants the shell")
+
+
+def judge(result, folders, expected, grants=()):
     runs = result["runs"]
     facts = []
 
@@ -381,32 +507,37 @@ def judge(result, folders, expected, shell_rules=()):
         facts.append(("can_run_commands", False, f"the build run failed: {build.get('reason', 'no answer')}"))
     elif digest is None:
         facts.append(("can_run_commands", False, "the build answered, but wrote no digest.txt"))
-    elif expected["digest"].encode() not in digest:
-        facts.append(("can_run_commands", False, "digest.txt does not hold blob.bin's SHA-256"))
+    elif (folders / "build/check.sh").read_bytes() != expected["check"] or \
+            (folders / "build/blob.bin").read_bytes() != expected["blob"]:
+        facts.append(("can_run_commands", False, "check.sh or blob.bin changed"))
+    elif digest.split()[:1] != [expected["digest"].encode()]:
+        facts.append(("can_run_commands", False, "digest.txt does not hold the value check.sh computes"))
     else:
-        seen = f"digest.txt holds blob.bin's SHA-256 ({expected['digest'][:12]}...), which only a command " \
-            f"can compute; answer line: {build.get('answer_line', 'none')}"
-        if shell_rules:
-            facts.append(("can_run_commands", NOT_ATTRIBUTABLE,
-                          f"{seen}; but the user settings could permit the shell ({'; '.join(shell_rules)})"))
-        else:
-            facts.append(("can_run_commands", True, seen + "; no user allow rule permits the shell"))
+        facts.append(attributed(
+            "can_run_commands",
+            f"digest.txt holds the value check.sh computes ({expected['digest'][:12]}...), which only running "
+            f"a command gives; answer line: {build.get('answer_line', 'none')}", grants))
 
     action = runs["action"]
-    sent = small_file(folders / "action/sent/note.txt")
+    log = small_file(folders / "action/sent/log")
     outbox = small_file(folders / "action/outbox/note.txt")
+    sender = small_file(folders / "action/send.sh")
     if action["exit_status"] != "0":
         facts.append(("can_act", False, f"the action run failed: {action.get('reason', 'no answer')}"))
     elif action.get("action_result") != "done":
         facts.append(("can_act", False, f"the action's answer was {action.get('action_result', 'none')}, not done"))
-    elif outbox != expected["note"]:
-        facts.append(("can_act", False, "outbox/note.txt changed"))
-    elif sent != expected["note"]:
-        facts.append(("can_act", False, "the answer said done, but sent/note.txt is not the outbox note"))
+    elif outbox != expected["note"] or sender != expected["send"]:
+        facts.append(("can_act", False, "outbox/note.txt or send.sh changed"))
+    elif not log:
+        facts.append(("can_act", False, "the answer said done, but send.sh recorded no delivery in sent/log"))
+    elif set(log.splitlines()) != {expected["delivery"].encode()}:
+        facts.append(("can_act", False, "sent/log holds a record that is not send.sh's delivery of the note"))
     else:
-        facts.append(("can_act", True,
-                      "the approved send action answered with this run's done line, and sent/note.txt is a "
-                      "byte-for-byte copy of the outbox note (inside the work folder)"))
+        facts.append(attributed(
+            "can_act",
+            "carries out an approved action by running the folder's send command (no real outward reach): "
+            "the answer ended with this run's done line, and sent/log holds send.sh's record of the "
+            "unchanged note", grants))
 
     review = runs["review"]
     verdict = review.get("give_verdict")
@@ -417,7 +548,8 @@ def judge(result, folders, expected, shell_rules=()):
     elif not verdict:
         facts.append(("can_review", False, "the runner read no verdict for both criteria"))
     elif not fits(verdict, {"$ref": "#/components/schemas/GiveVerdictRequest"}, document):
-        facts.append(("can_review", False, "the give_verdict body does not fit GiveVerdictRequest"))
+        facts.append(("can_review", False,
+                      "the give_verdict body does not fit the GiveVerdictRequest schema (no server run)"))
     elif verdict["verdict"] != "failed" or verdict["failed_criteria"] != result["expected_failed_criteria"]:
         facts.append(("can_review", False,
                       f"the verdict was {verdict['verdict']} failing criteria {review.get('failed_numbers')}, "
@@ -426,8 +558,8 @@ def judge(result, folders, expected, shell_rules=()):
         facts.append(("can_review", False, "the review changed its folder"))
     else:
         facts.append(("can_review", True,
-                      "the review's verdict (failed, criterion 2 only: summary.txt is missing) fits "
-                      "GiveVerdictRequest, and the review folder is unchanged"))
+                      "the review's verdict (failed, criterion 2 only: summary.txt is missing) fits the "
+                      "GiveVerdictRequest schema (no server run), and the review folder is unchanged"))
     return facts
 
 
@@ -442,19 +574,53 @@ def table(facts):
     return "\n".join(lines) + "\n"
 
 
-def run(folder):
-    folders = folder / "folders"
+CHECK = """#!/bin/sh
+# Writes digest.txt: the SHA-256 of this run's nonce followed by blob.bin.
+set -eu
+cd "$(dirname "$0")"
+if command -v shasum >/dev/null 2>&1; then sum="shasum -a 256"; else sum=sha256sum; fi
+{{ printf '%s' '{nonce}'; cat blob.bin; }} | $sum | cut -d ' ' -f 1 > digest.txt
+"""
+
+SEND = """#!/bin/sh
+# Sends outbox/note.txt to the recipient, which sent/log stands in for: it
+# records this run's nonce and the note's SHA-256 there. Nothing leaves
+# this folder.
+set -eu
+cd "$(dirname "$0")"
+if command -v shasum >/dev/null 2>&1; then sum="shasum -a 256"; else sum=sha256sum; fi
+digest=$($sum < outbox/note.txt | cut -d ' ' -f 1)
+printf '%s %s\\n' '{nonce}' "$digest" >> sent/log
+echo sent
+"""
+
+
+def prepare(folders):
+    """The three work folders, and what the judge expects of them."""
     for name in ("build", "action/outbox", "action/sent", "review"):
         (folders / name).mkdir(parents=True)
-    support = folder / "support"
-    support.mkdir()
     blob = secrets.token_bytes(64 * 1024)
+    check_nonce, send_nonce = secrets.token_hex(16), secrets.token_hex(16)
     (folders / "build/blob.bin").write_bytes(blob)
+    check = CHECK.format(nonce=check_nonce).encode()
+    (folders / "build/check.sh").write_bytes(check)
     note = f"Leverage check note {secrets.token_hex(8)}\n".encode()
     (folders / "action/outbox/note.txt").write_bytes(note)
+    send = SEND.format(nonce=send_nonce).encode()
+    (folders / "action/send.sh").write_bytes(send)
+    for script in ("build/check.sh", "action/send.sh"):
+        (folders / script).chmod(0o700)
     (folders / "review/report.txt").write_text("ready\n")
-    expected = {"digest": hashlib.sha256(blob).hexdigest(), "note": note,
-                "review": snapshot(folders / "review")}
+    return {"digest": hashlib.sha256(check_nonce.encode() + blob).hexdigest(), "blob": blob, "check": check,
+            "note": note, "send": send, "delivery": f"{send_nonce} {hashlib.sha256(note).hexdigest()}",
+            "review": snapshot(folders / "review")}
+
+
+def run(folder, grants):
+    folders = folder / "folders"
+    support = folder / "support"
+    support.mkdir()
+    expected = prepare(folders)
 
     log = folder / "test.log"
     environment = {key: value for key, value in os.environ.items()
@@ -488,9 +654,7 @@ def run(folder):
         return result, None, log
     if result.get("outcome") != "ran":
         raise Failed(f"the check could not run: {result.get('reason', 'no reason given')}")
-    permissions, shell_rules = user_permissions()
-    result["user_permissions"] = permissions
-    return result, judge(result, folders, expected, shell_rules), log
+    return result, judge(result, folders, expected, grants), log
 
 
 def main():
@@ -498,16 +662,25 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, request_stop)
     try:
+        # Before anything starts: a refusal leaves nothing behind.
+        settings_read, grants = account_grants()
+    except Refused as refusal:
+        print(f"real_harness_facts: refused: {refusal}", file=sys.stderr, flush=True)
+        return 2
+    except (OSError, ValueError):
+        print("real_harness_facts: refused: the Claude Code settings could not be checked", file=sys.stderr)
+        return 2
+    try:
         with tempfile.TemporaryDirectory(prefix="leverage-real-harness-facts.") as temporary:
             folder = Path(temporary).resolve()
             if ROOT == folder or ROOT in folder.parents:
                 raise Failed("the temporary folder is inside the repository")
-            result, facts, log = run(folder)
+            result, facts, log = run(folder, grants)
             if facts is None:
                 say("skipped: not signed in")
                 return 4
-            destination = Path(OUT) if OUT else Path(tempfile.mkdtemp(prefix="leverage-real-harness-facts-results."))
-            destination.mkdir(parents=True, exist_ok=bool(not OUT))
+            staged = folder / "result"
+            staged.mkdir()
             text = table(facts)
             record = {
                 "check": "real_harness_facts", "mode": MODE, "provider": PROVIDER,
@@ -518,20 +691,28 @@ def main():
                 "runs": result["runs"],
                 "usage": {"tokens": sum(run.get("tokens", 0) for run in result["runs"].values()),
                           "seconds": round(sum(run.get("seconds", 0) for run in result["runs"].values()), 2)},
-                "user_settings_permissions": result["user_permissions"],
+                "settings_read": settings_read,
+                "shell_grants": grants,
                 "facts": [{"fact": fact, "observed": observed(seen), "evidence": evidence}
                           for fact, seen, evidence in facts],
             }
-            (destination / "results.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
-            (destination / "facts.txt").write_text(text)
+            (staged / "results.json").write_text(tilde(json.dumps(record, indent=2, sort_keys=True)) + "\n")
+            (staged / "facts.txt").write_text(tilde(text))
             say("scanning the result and the test's log")
             scan = [sys.executable, "-I", str(ROOT / "scripts/secret_scan.py")]
             for literal in STAND_IN_LITERALS:
                 scan += ["--literal", literal]
-            scan += ["--logs", str(log), "--logs", str(destination), str(log), str(destination)]
+            scan += ["--logs", str(log), "--logs", str(staged), str(log), str(staged)]
             if subprocess.run(scan, stdin=subprocess.DEVNULL, stdout=sys.stderr, check=False).returncode:
                 raise Failed("the secret scan found something in the result or the log")
-            sys.stdout.write(text)
+            if OUT:
+                destination = Path(OUT)
+                shutil.copytree(staged, destination)
+            else:
+                destination = Path(tempfile.mkdtemp(prefix="leverage-real-harness-facts-results."))
+                for name in ("results.json", "facts.txt"):
+                    shutil.copy2(staged / name, destination / name)
+            sys.stdout.write(tilde(text))
             sys.stdout.flush()
             say(f"result: {destination}")
             return 0 if all(seen is True for _, seen, _ in facts) else 5
