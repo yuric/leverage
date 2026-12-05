@@ -110,11 +110,12 @@ the helper verifies the OCI layout, retains it by task and digest, and
 reports that digest through the ordinary workspace API. Owner approval
 precedes the grant. The pusher receives the grant and verified layout.
 
-Build the private helper with its existing compile-time option. A public
-release helper continues to select the shipping backend. The
+Build the private helper with its existing compile-time option. The
 [managed installer packager](../candidate/README.md#package-on-the-development-mac)
-sets the same option when it bundles the builder and crane, and that
-helper never uses Docker. If either tool is missing or cannot run, the
+sets the same option when it bundles the builder and crane, and the public
+release build (`LEVERAGE_PUBLIC_RELEASE`, which
+[`package.py`](../native/package.py) bundles them for) selects the same
+backend; neither helper ever uses Docker. If either tool is missing or cannot run, the
 build holds with `bundled_image_tools_unavailable`, and the Live app card
 and Needs you ask the owner to reinstall Leverage. A retained layout that
 no longer verifies is replaced by the next verified build of the same
@@ -207,8 +208,9 @@ the task's verified image through the receipt. If it is lost, stop the
 rehearsal. After Start, use Waive and submit a new task for review and
 approval if a replacement is needed.
 
-Keep the managed backend out of public builds until the following
-recovery cases pass through the helper and workspace API.
+The public release build now selects the managed backend. The following
+recovery cases have not yet passed through the helper and workspace API
+of a public build; verify them before a public release ships it.
 
 - Remove the layout, and separately corrupt a layer, after approval and
   before the first grant. Verify that no grant is requested and no Start
@@ -227,7 +229,7 @@ recovery cases pass through the helper and workspace API.
 The [runtime decision](../../../docs/adr/0032-evaluate-an-app-managed-linux-runtime.md)
 records the fresh-approval requirement.
 
-Before enabling this backend in a public release, verify these cases:
+Also verify these cases before a public release ships this backend:
 
 - After a crash, clean abandoned `crane-config-*`, `docker-config-*`,
   `build-*` and `workers-*` directories before polling. Check that an

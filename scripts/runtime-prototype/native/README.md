@@ -17,7 +17,9 @@ migrates. If the backup cannot be verified, the workspace does not start
 and its database is left as it was. An older build refuses a newer schema.
 Importing a Docker beta workspace is not supported yet. The app also
 bundles the signed image builder and registry client (crane) of the image
-tools build pinned in `helper-input.json`.
+tools build pinned in `helper-input.json`; its helper builds and pushes
+live apps only with them and never uses Docker. When either is missing it
+holds the build with `bundled_image_tools_unavailable`.
 
 The hosted API reads its sealed hosted mode and build UUID from
 `api/config/native-release` inside the signed bundle, and its release
