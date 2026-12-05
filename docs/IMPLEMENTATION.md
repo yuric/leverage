@@ -1773,6 +1773,50 @@ the lock and does not swing from run to run.
   seconds the p95 was 0.74 ms. Main shows the same swing (runs 3 and 6),
   as did 24bc3b6e against 1f239fe7.
 
+### The enabled rules read once per command (#369)
+
+The rules engine read `Rules::Catalog.enabled` (three statements) 8 times
+in a claim, 9 in a claim_review and 5 in a submit, all under the workspace
+lock. `Rules::Catalog.caching` now keeps the answer for one
+`Transitions.apply`, per workspace and per thread; any write to `rules`
+or `rule_versions` and any rollback drops it. Statements sent, with the
+shipped rules on: claim 94 to 73, claim_review 89 to 65, submit 76 to 64
+(`api/test/engine/lock_hold_queries_test.rb`). Nothing moved out of the
+lock.
+
+`scripts/speed_run.sh`, 50 seats for 120 seconds, on the owner's Mac
+(Apple M3 Ultra), 2026-12-05, interleaved in the order below, 47 or 48
+other containers running, load averages 5 to 12. Milliseconds,
+nearest-rank percentiles over all seat commands; the p50 columns are the
+whole transition's median. "Steady lock p95" leaves out each run's first
+20 seconds of seat commands, from the api container's log with Docker's
+timestamps (`speed_report.py` has no time filter); it was not captured
+for 2e0881c4.
+
+| Run | Commit | Lock wait p95 | Steady lock p95 | Transition p95 | claim p50 | claim_review p50 | submit p50 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | the change (left out) | 471.067 | 600.164 | 511.891 | 19.1 | 17.6 | 14.1 |
+| 2 | 2e0881c4 | 0.884 | – | 11.105 | 6.4 | 8.0 | 5.8 |
+| 3 | the change | 1.562 | 1.613 | 21.981 | 17.8 | 15.9 | 12.9 |
+| 4 | 2e0881c4 | 0.818 | – | 10.090 | 6.3 | 7.8 | 5.7 |
+| 5 | the change | 1.319 | 1.273 | 19.959 | 17.8 | 16.2 | 13.2 |
+| 6 | 2e0881c4 | 0.823 | – | 10.024 | 6.2 | 7.8 | 5.8 |
+| 7 | the change | 1.255 | 1.218 | 19.667 | 17.6 | 16.2 | 12.9 |
+| 8 | 2e0881c4 | 0.801 | – | 9.930 | 6.0 | 7.8 | 5.6 |
+
+- **Run 1 is left out.** Another process's 80-second test ran on the Mac
+  during it; run 7 and 8 were added in its place.
+- **Medians of runs 3 to 8** (spread in brackets): the change, lock wait
+  p95 1.319 (1.255 to 1.562), transition p95 19.959 (19.667 to 21.981),
+  claim 17.8, claim_review 16.2, submit 12.9; 2e0881c4, lock wait p95
+  0.818 (0.801 to 0.823), transition p95 10.024 (9.930 to 10.090), claim
+  6.2, claim_review 7.8, submit 5.7. The lock wait p95 is 1.6× 2e0881c4's,
+  within the issue's 3×, in each of the three pairs.
+- **The hold is still two to three times 2e0881c4's.** A claim's median
+  fell by about 2 ms (20.1 ms in the earlier fix runs, not interleaved
+  with these), and is 2.9× 2e0881c4's: the remaining time is not the
+  catalog's reads.
+
 ### Recovery times in the Handoff milestone's runs
 
 Seconds from each interrupted run of `scripts/e2e_handoff.sh` to getting
