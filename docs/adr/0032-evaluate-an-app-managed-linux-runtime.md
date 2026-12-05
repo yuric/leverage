@@ -59,11 +59,14 @@ its open disposable guest disk and excluded other VMs. Summed RSS can
 count shared pages twice. These values, the beta's container working
 sets and whole-machine idle have different accounting boundaries.
 
+The table records the initial comparison. The December 4 follow-ups below
+report the later migration and registry rehearsals.
+
 | Option | Measured size | First launch | Peak | Idle | Runtimes and updates | Workspace / live-app rehearsal |
 | --- | --- | --- | --- | --- | --- | --- |
 | Shipping Compose or interim guided Docker download | App 208.6 MiB (0.1.0 build 138); Desktop 2.10 GiB excluding VM | Not measured; development health 9.67 s | Not measured | Not measured; containers sampled at 372.31 MiB | 1 runtime: Desktop supplies the workspace, builder and pusher. Docker maintains Desktop; Leverage pins its images | Docker-free gate does not apply; shipped live-app path uses Docker |
 | Native workspace with builder guest | PG 17.10 keg 78,480 KiB excluding dependency closure; measured PostgreSQL and Ruby binaries target macOS 26 | Not measured; cluster init 0.90 s, server start 0.12 s | Not measured | Not measured; postmaster alone 24,112 KiB RSS | 2 runtimes: native workspace and Linux builder. Maintain Ruby, gems and PostgreSQL plus guest, BuildKit, runc and pusher | PostgreSQL restore only; signed workspace and scoped live-app runs unattempted |
-| Managed Linux workspace and isolated builder | Current signed diagnostic DMG 577,213,146 bytes. An earlier signed guest allocated 3,680,384 KiB after densely unpacking the zero blocks. Earlier bare guest download 223,870,976 bytes, disk 610.3 MiB fresh and 769,812 KiB after build | Public first launch unmeasured. Signed diagnostic cold process through shutdown 179.20–226.90 s over seven runs on three packages (six with the Mac fixture, 196.51–226.90 s). This includes base expansion and guest provisioning. One passing guest spent 120.08 s waiting for a network. Earlier cold SSH 8.29–14.73 s. One-off direct VZ lifecycle 157.21 s from launch through checks and exit, with no stage timings | Not measured | Not measured; bare guest sampled at 231 MiB | 2 guest instances can share one pinned Linux base. Ubuntu superseded the pinned nftables build during rehearsal. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | A fresh guest using development sign-in retained a completed stand-in task through both restart types. Synthetic two-task restore and rollback before target writes. Target ran PostgreSQL and API with fresh secrets. Target sweep, backup and restoration of signed, sealed or hosted state untested. One-off local approval and digest refusals observed. Signed public workspace and production scoped push remain open |
+| Managed Linux workspace and isolated builder | Current signed diagnostic DMG 577,213,146 bytes. An earlier signed guest allocated 3,680,384 KiB after densely unpacking the zero blocks. Earlier bare guest download 223,870,976 bytes, disk 610.3 MiB fresh and 769,812 KiB after build | Public first launch unmeasured. Signed diagnostic cold process through shutdown 179.20–226.90 s over seven runs on three packages (six with the Mac fixture, 196.51–226.90 s). This includes base expansion and guest provisioning. One passing guest spent 120.08 s waiting for a network. Earlier cold SSH 8.29–14.73 s. One-off direct VZ lifecycle 157.21 s from launch through checks and exit, with no stage timings | Not measured | Not measured; bare guest sampled at 231 MiB | 2 guest instances can share one pinned Linux base. Ubuntu superseded the pinned nftables build during rehearsal. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | A fresh guest using development sign-in retained a completed stand-in task through both restart types. Synthetic two-task restore and rollback before target writes. Target ran PostgreSQL and API with fresh secrets. Target sweep, backup and restoration of signed, sealed or hosted state untested. A [beta.6 reverse restore](https://github.com/yuric/leverage/pull/316) recovered a guest-side write. Public packaging, the shipping helper and hosting-side refusal checks remain open |
 | Apple container tools | Not measured | Not measured | Not measured | Not measured | VM per container; count depends on service layout. Maintain the CLI, library, kernel and images | Desk evaluation; integration unattempted |
 | Hosted image building | Not measured | Not measured | Not measured | Not measured | At least 2 runtimes: local workspace and remote builder. Update both and the pusher | Desk evaluation; integration unattempted |
 
@@ -74,6 +77,11 @@ and user acceptance. Hosted building sends owner context to a service and
 requires a separate owner decision. The Apple tools exceed the macOS 14
 floor. [Docker terms](https://www.docker.com/legal/docker-subscription-service-agreement/)
 and [component measurements and platform sources](../beta-setup/runtime-evaluation.md).
+
+Both candidates would use the same builder and pusher. The December 4
+[static-site push](../beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
+reached ECR after approval in a beta.6 Compose workspace. Neither candidate
+workspace took part.
 
 The direct static-site builder is separate from the workspace timings in
 the table. Its retained masked specimen took 44.80 and 47.89 s from
@@ -102,8 +110,13 @@ approval fixture](../../scripts/runtime-prototype/builder/README.md).
 Docker hosts its control-plane fixtures on the development Mac. The
 local workspace refused a premature helper start. The fixture created
 its registry password before approval. Whether hosting will issue a
-grant before approval remains untested. Production grant issuance,
-ECR and a direct VZ web-app build remain open. [Developer observations](../beta-setup/runtime-evaluation.md)
+grant before approval remains untested. The [December 4 scoped push](../beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
+used a standalone client to obtain a production grant after workspace
+approval and verified the static-site ECR manifest. Production grant
+refusal before approval and cross-repository denial remain untested.
+The rehearsal established the workspace approval check. Approval evidence
+at the hosting boundary is an open design question. A [separate private web-app build](../beta-setup/runtime-evaluation.md#private-offline-web-app-build-december-4-2026)
+also returned a verified image after its isolated health check. [Developer observations](../beta-setup/runtime-evaluation.md)
 
 The private diagnostic has a two-launch rehearsal for a retained disk and
 EFI store. It compares the fixture task and its event history before any
@@ -113,6 +126,11 @@ task write on reopen. Hosted sign-in stays in memory for each launch.
 Prototype a durable workspace data disk and external backups. Keep pending
 OCI layouts and their digests in private, atomically written host storage.
 Require a fresh approval if the retained artifact is lost.
+
+The [developer staging command](../DEPLOY.md#staging-a-runtime-change-in-a-developer-rehearsal) requires an unused destination
+and matching applied migrations, then publishes by rename after replay.
+The [signed beta.6 round trip](../beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
+recovered an additional guest-side comment using the released restore.
 
 Cut over in a same-schema release. Freeze old writes, verify the final
 dump, and stop and remove the old Compose project's API, sweep, backup
@@ -167,9 +185,9 @@ digest is refused on the disposable rehearsal target. Include this result in the
 
 Run the signed and notarized public build on clean Apple Silicon Macs
 with macOS 14.x and macOS 26.5.1 (25F80). Record the exact 14.x build.
-Include an 8 GB M1 test configuration.
-The deployment instructions specify no RAM minimum. Confirm the supported
-minimum with the owner. Existing measurements cover only 96 GiB on
+The owner confirmed on December 4 that the public release must support
+an 8 GB M1 Mac. Verify the public candidate on that configuration.
+Existing measurements cover only 96 GiB on
 macOS 26.5.1. Measure the exact beta and each signed candidate on the
 same idle hardware, including Desktop VM overhead, cold/warm launch,
 peak and steady memory/CPU, download, installed size and disk growth.

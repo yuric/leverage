@@ -8,8 +8,8 @@ module Leverage
       # build_unavailable or deploy_failed. The cause is no_helper_running,
       # or hosting_unreachable for a deploy while the helper still reports.
       # A task with any open hold is skipped until it has none (the
-      # re-review, N7). The request stays unfinished, so one finished late
-      # still records its result and closes the hold.
+      # re-review, N7). A still-unfinished request can finish late and close
+      # the hold. A request a helper restart failed needs an owner retry.
       class HostedRequestTimeout < Entry
         BATCH = 100
 

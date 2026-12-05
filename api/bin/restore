@@ -13,19 +13,22 @@
 #   docker compose up -d
 #
 # Over a database whose events table holds a row it changes nothing unless
-# --replace is given. It exits non-zero if any step fails.
+# --replace is given. For runtime migration or rollback, --stage-runtime
+# requires a new database name and the exact applied migration versions.
+# It exits non-zero if any step fails.
 require_relative "../config/environment"
 
-USAGE = "Usage: bin/restore <dump file> [--replace]".freeze
+USAGE = "Usage: bin/restore <dump file> [--replace | --stage-runtime]".freeze
 args = ARGV.dup
 replace = !args.delete("--replace").nil?
-if args.size != 1 || args.first.start_with?("-")
+stage_runtime = !args.delete("--stage-runtime").nil?
+if args.size != 1 || args.first.start_with?("-") || (replace && stage_runtime)
   warn USAGE
   exit 2
 end
 
 begin
-  target = Leverage::Backup.restore(args.first, replace: replace)
+  target = Leverage::Backup.restore(args.first, replace: replace, stage_runtime: stage_runtime)
   puts "Restored #{target.database} from #{args.first}; the log passes the replay test."
 rescue Leverage::Backup::Failed => error
   warn "The restore did not finish: #{error.message}"

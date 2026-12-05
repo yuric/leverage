@@ -343,6 +343,18 @@ assertions passed. The local registry credential had no repository or
 expiry restriction. ECR, production scoped credentials, a pre-approval
 push under that protocol and an actual app deployment remain untested.
 
+## On-demand signed image worker (December 4, 2026)
+
+The [on-demand worker](../../scripts/runtime-prototype/builder/worker/README.md#december-4-2026-measurements)
+returned verified Linux ARM64 images for static and dependency-free web
+snapshots supplied after signing. On the 96 GiB M3 Ultra the cold web run
+took 49.97 s through publication of the OCI result. The separate child
+occupied 399,464 KiB. Its read-only shares carry the snapshot and generated
+definitions. The guest exposes its bounded output as a block device. The
+worker guide records the bundle identities, sealed input hashes, duplicate
+refusal, cancellation and recovery observations. Clean minimum-spec
+hardware and the Docker-free public release check remain open.
+
 ## Separate signed static-site builder (December 3, 2026)
 
 A private Developer ID Mac process used Virtualization.framework to boot
@@ -434,6 +446,86 @@ disposable control-plane fixtures separately. The signed direct-VZ build
 was static-site only and independent of the shipping helper. The observed
 durations include first-boot provisioning. [Build and verification
 procedure](../../scripts/runtime-prototype/builder/README.md).
+
+## Production static-site push, December 4, 2026
+
+A fresh run of the private Developer ID builder produced a Linux ARM64
+OCI archive. The Mac verified the signed application, the archive graph,
+the two expected site files and the exclusion of the fixture marker.
+The builder ran with the system-only PATH and exited before the push.
+Both retained builders passed strict Developer ID verification against the
+same team as beta.6. The static-site builder's CodeDirectory hash was
+`c69a2cd6c858f222389bf04bbb60a3f6632ba116`. The approval workspace used
+beta.6 build `4043797e-f0a1-49aa-8996-4e72a3229076` on macOS 26.5.1
+(25F80).
+
+The signed builder used its bundled fixture. The beta.6 approval workspace
+ran under developer Docker with a real disposable hosted account and the
+service's published receipt keys. Stand-ins prepared the task and review.
+A script posted the digest to the helper API. Before owner approval the
+workspace had zero deploy requests. A script using the authenticated
+owner API submitted a different shown digest and received a refusal.
+Submitting the displayed digest queued one workspace deploy request.
+
+A separate Mac script read the approved request's workspace, task,
+action and digest, supplied the fixture's static-site manifest and
+requested a push grant from production hosting using the account's
+hosting token. The service returned HTTP 201 and credentials described
+by the hosting protocol as repository-scoped. The script checked the
+assigned repository and digest, then used a pinned crane client over TLS
+to push the retained OCI image. Both the digest fetched by tag and the
+SHA-256 of the manifest fetched by digest matched the approved value:
+
+```text
+sha256:7304e93715ba5a93fc70342597e33f0b6c15fb2b8a7faea5263bcfb71cb28ce8
+```
+
+The task's hosting record was subsequently read back as `reserved`, with
+no live image digest or deployment time. No deploy was requested. Its
+repository retains the rehearsal image for receipt verification. The
+Mac removed the temporary registry credentials and the isolated approval
+workspace, signed out the local owner and revoked the native sessions.
+The service documents a 15-minute hosting token and push grant.
+
+On December 4 the Mac wrote the successful reverse-restore receipt at
+16:51:33 UTC. The launcher opened its log immediately before invoking
+the static builder at 16:53:12 UTC. The Mac wrote the build digest at
+16:53:57 UTC and the
+verified production push receipt at 17:04:25 UTC. The migration and
+replay evidence are recorded in [the migration PR](https://github.com/yuric/leverage/pull/316).
+The scripted workspace refusal covered a digest mismatch before approval.
+The run established no independent approval check at the hosting boundary.
+Production grant refusal before approval, cross-repository denial, a
+different digest at deployment, the shipping helper and the public Mac
+without Docker remain unverified.
+
+## Private offline web-app build, December 4, 2026
+
+A second signed private builder used the same read-only ARM64 Ubuntu
+base and BuildKit version as the static-site builder. Its CodeDirectory hash
+was `1691aca87eb7ad2f78ef0a8ebe0304ee3014ccd4`. Release preparation
+selected the ARM64 Node and Lambda Web Adapter manifests from the pinned
+public base images, checked each selected digest against the ARM64 entry in
+its verified upstream index and stored the layers on the guest’s read-only media.
+The guest booted with only loopback and read both bases locally. It used
+the generated web-app Dockerfile and its ignore file with a dependency-free
+Node fixture. The native snapshotter exceeded the seven-minute diagnostic
+limit. The overlayfs run completed its checks in 49 seconds.
+
+The guest started the exported filesystem with the image's environment,
+entrypoint and command. The app responded to its HTTP health check.
+The Mac received 81,562,112 bytes, checked every compressed layer and
+uncompressed layer digest, inspected the app files and confirmed that the
+excluded fixture file was absent. The verified manifest was:
+
+```text
+sha256:1c77fed93969b8d8ae99e8af51153cf81b3952fc476368687a72ab4efcb7931e
+```
+
+This was a private development build on the same Mac. The production
+push above used the static-site image. Web-app deployment, database
+migration at the hosting service, external npm dependencies and the
+customer Mac package remain outside this result.
 
 ## Next measurements
 
@@ -719,3 +811,42 @@ probe exit status. The checker deletes the single-boot guest disk. The earlier e
 labels. The API and board model verified the task title at that stage.
 [ADR 0032](../adr/0032-evaluate-an-app-managed-linux-runtime.md) lists
 the complete remaining evaluation and release requirements.
+
+## Signed beta.6 migration and reverse restore, December 4, 2026
+
+An M3 Ultra running macOS 26.5.1 (25F80) used the signed beta.6 API
+image on both sides. The build ID was
+`4043797e-f0a1-49aa-8996-4e72a3229076` and the image configuration
+digest was `sha256:97ebce62cefbd2b3818c6f33b3ec88e50fc830748b2003ed4e40bfc8bc1bec13`.
+The destination ran ARM64 Ubuntu 24.04 in an Apple Virtualization guest.
+The source was a disposable hosted workspace with one task, one comment,
+one verified login and one interrupted login. Its backup held 18 events
+and 42 migrations. With the source stopped and its volume retained,
+a fresh Docker-free Linux guest restored the dump. The compared workspace,
+task, comment, credential, event and migration rows matched. Replay passed.
+
+After fresh hosted sign-in, an HTTP client added a second comment through
+the guest API.
+With the guest writers stopped, a fresh backup contained 19 events.
+A separate rollback volume refused a truncated archive, then restored
+the intact archive after guest shutdown. Both comments, credential states
+and all 19 events matched the guest snapshot. Replay and audit passed.
+The four beta.6 services restarted on the recovery volume. An HTTP
+client read the board after another hosted sign-in.
+After stopping the rollback copy, the unmodified signed beta.6 app was
+launched against the retired project. It detected its original volume
+and refused startup because its database password was held separately.
+No original or rollback container started, and the guest stayed stopped.
+The evidence came from the board read, row comparison and event replay.
+Seat and scheduled-job continuity were outside this fixture.
+
+This exercised the released restore command on an isolated Mac fixture.
+The [new staging command](../DEPLOY.md#staging-a-runtime-change-in-a-developer-rehearsal)
+was exercised separately in Rails
+production mode in a disposable PostgreSQL cluster. It refused the beta.6
+dump with 42 migrations. An independent copy was upgraded to the current
+43 migrations and backed up. Staging that dump restored both comments and
+all 19 events, cleared the copied backup history and passed replay and
+audit. A second staging attempt refused the occupied destination. The installed
+app still needs automated writer fencing across crashes, cutover selection
+and a rehearsal through its normal launch path before public rollout.

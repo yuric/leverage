@@ -5,7 +5,7 @@ class SesDeliveryTest < ActiveSupport::TestCase
     client = Aws::SESV2::Client.new(stub_responses: true, region: "us-east-1")
     previous_method = AccountMailer.delivery_method
     previous_settings = AccountMailer.ses_v2_settings
-    AccountMailer.ses_v2_settings = { sesv2_client: client }
+    AccountMailer.ses_v2_settings = { sesv2_client: client, configuration_set_name: "account-mail-test" }
     AccountMailer.delivery_method = :ses_v2
     user = User.create!(email_address: "ses@example.test", password: "an example long password")
     AccountMailRequest.enqueue(user, "verify")
@@ -24,6 +24,7 @@ class SesDeliveryTest < ActiveSupport::TestCase
     end
     request = client.api_requests.last
     assert_equal :send_email, request[:operation_name]
+    assert_equal "account-mail-test", request[:params].fetch(:configuration_set_name)
     assert_equal "accounts@ageoflever.com", request[:params].fetch(:from_email_address)
     assert_equal [user.email_address], request[:params].dig(:destination, :to_addresses)
     assert_includes request[:params].dig(:content, :raw, :data), "accounts@ageoflever.com"

@@ -202,7 +202,8 @@ research, and the following code and checks.
   the owner's, the agents' and the helper's calls through one transition
   function (`api/lib/leverage/transitions.rb`), which asks the rules engine
   (`api/lib/leverage/rules/`), runs a timer sweep (`api/bin/sweep`) and a
-  daily backup (`api/bin/backup`, with `api/bin/restore`); `bin/rails
+  daily backup (`api/bin/backup`, with `api/bin/restore` and its same-schema
+  `--stage-runtime` mode for an unused destination); `bin/rails
   leverage:verify_log` replays a workspace's log against its tables,
   `bin/rails leverage:recovery_times` prints each interrupted run's
   recovery time, `bin/rails leverage:rule_timing` each rule's runs and
@@ -240,7 +241,8 @@ research, and the following code and checks.
   Prices are set. The public Mac build calls it.
 - `infra/accounts/`: the CloudFormation templates and operator checks for
   the [production account service](infra/accounts/README.md), including
-  its alarms to the operator and the HTTP to HTTPS redirect, checked in CI
+  its signup throttle, account mail feedback and availability alarms to the
+  operator and the HTTP to HTTPS redirect, checked in CI
   by `test_templates.py`.
 - `hosting/`: the hosting service of Hosted apps, Ruby for Lambda, with
   its Minitest tests on in-memory fakes and stubbed AWS clients (run by
@@ -284,7 +286,8 @@ research, and the following code and checks.
   counts as not meeting the bar until rerun (`EvalFrameTests`,
   `scripts/check_evals.py`, `scripts/eval_rule.sh`);
 - `scripts/runtime-prototype/builder/`: a signed, offline static-site builder
-  rehearsal with a separate local approval and registry check;
+  rehearsal with a separate local approval and registry check, and an on-demand
+  signed image worker under `worker/` that takes a filtered snapshot;
 - `compose.yaml` (the API, the sweep, the daily backup and PostgreSQL in
   Docker containers on the owner's Mac, the one environment in
   [docs/DEPLOY.md](docs/DEPLOY.md)), `compose.test.yaml` (lets Docker pick
@@ -329,7 +332,8 @@ research, and the following code and checks.
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
 - `.github/workflows/private-workspace.yml` compiles the private guest app
   and tests its runtime composition and retained checkpoint when the Mac or
-  rehearsal sources change;
+  rehearsal sources change, compiles the on-demand image builder and tests its
+  output reader and packager input checks;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
   migrations-from-zero check, the import check, the home folder check, the image secret
   check, the reply-file check, the capture self-test, the complete-run check of each

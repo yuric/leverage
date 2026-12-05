@@ -426,6 +426,102 @@ class BackupRestoreTest < CommittingTestCase
     end
   end
 
+  test "runtime staging requires the exact migration set and an unused destination" do
+    source = "#{@scratch}_source"
+    create_database_from_schema(source)
+    walk, file = on_database(source) do
+      walk = Walk.new(seed: 608).run
+      BackupRun.create!(file_name: "leverage-20261201T000000000Z.dump", ran_at: Time.current, bytes: 1)
+      [ walk, File.join(@folder, B.run!(folder: @folder, keep: 14).file_name) ]
+    end
+    older = dump_changed_by(file, "DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations)")
+    options = { target: target(@scratch), workspace_id: walk.workspace_id, stage_runtime: true }
+
+    _out, err, status = bin_restore(@scratch, older, "--stage-runtime")
+    refute status.success?
+    assert_match(/same schema/, err)
+    refute database_exists?(@scratch)
+    assert_equal [ "#{@scratch}_earlier", source ].sort, restoring_databases.sort
+
+    error = assert_raises(B::Refused) { B.restore(file, **options, replace: true) }
+    assert_match(/cannot replace/, error.message)
+    _out, err, status = bin_restore(@scratch, file, "--stage-runtime")
+    assert status.success?, err
+    on_database(@scratch) do
+      assert_empty Leverage::Replay.diff(walk.workspace_id)
+      assert_empty BackupRun.all
+      assert B.due?
+    end
+    on_database(source) { refute_empty BackupRun.all }
+    error = assert_raises(B::Refused) { B.restore(file, **options) }
+    assert_match(/already exists/, error.message)
+    on_database(@scratch) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
+  end
+
+  test "a long runtime destination is never visible while its dump is being staged" do
+    walk = Walk.new(seed: 609).run
+    file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    long_name = @scratch.ljust(63, "x")
+    saw_destination = false
+    spawner = lambda do |env, argv, **redirects|
+      saw_destination ||= database_exists?(long_name) if argv.first == "pg_restore" && argv.include?("--section=data")
+      B::SPAWN.call(env, argv, **redirects)
+    end
+    capture_io { B.restore(file, target: target(long_name), workspace_id: walk.workspace_id, stage_runtime: true, spawner: spawner) }
+    refute saw_destination
+    on_database(long_name) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
+  end
+
+  test "a database created during runtime staging survives publication" do
+    walk = Walk.new(seed: 610).run
+    file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    competitor = nil
+    spawner = lambda do |env, argv, **redirects|
+      competitor = scratch_with_a_task if argv.first == "pg_restore" && argv.include?("--section=post-data")
+      B::SPAWN.call(env, argv, **redirects)
+    end
+
+    error = assert_raises(B::Refused) do
+      capture_io { B.restore(file, target: target(@scratch), workspace_id: walk.workspace_id, stage_runtime: true, spawner: spawner) }
+    end
+    on_database(@scratch) { assert_equal "Changed after the dump", Task.find(competitor.id).title }
+    staged = restoring_databases.excluding(@scratch).sole
+    assert_includes error.message, staged
+    assert_match(/appeared during staging/, error.message)
+    on_database(staged) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
+  end
+
+  test "an interrupted runtime restore discards only its incomplete staging database" do
+    walk = Walk.new(seed: 611).run
+    file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    spawner = lambda do |env, argv, **redirects|
+      raise Interrupt if argv.first == "pg_restore" && argv.include?("--section=post-data")
+      B::SPAWN.call(env, argv, **redirects)
+    end
+    assert_raises(Interrupt) do
+      B.restore(file, target: target(@scratch), workspace_id: walk.workspace_id, stage_runtime: true, spawner: spawner)
+    end
+    assert_empty restoring_databases
+  end
+
+  test "a staging name taken by another restore is never cleaned up by this one" do
+    walk = Walk.new(seed: 612).run
+    file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    occupied = nil
+    spawner = lambda do |env, argv, **redirects|
+      if argv.first == "createdb"
+        occupied = argv.last
+        output, status = Open3.capture2e(env, *argv)
+        assert status.success?, output
+      end
+      B::SPAWN.call(env, argv, **redirects)
+    end
+    assert_raises(B::Failed) do
+      B.restore(file, target: target(@scratch), workspace_id: walk.workspace_id, stage_runtime: true, spawner: spawner)
+    end
+    assert_equal [ occupied ], restoring_databases
+  end
+
   # This version's code cannot replay a log whose schema it has never
   # seen, and it has no migration that goes back.
   test "a dump made by a later version is refused, and the database is left as it was" do
@@ -695,13 +791,17 @@ class BackupRestoreTest < CommittingTestCase
   # The schema with one task of its own, at @scratch: the database a
   # restore with --replace would replace.
   def scratch_with_a_task
-    Open3.capture2e(tool_env, "createdb", *tool_args, "--maintenance-db=postgres", @scratch).then do |out, status|
+    create_database_from_schema(@scratch)
+    on_database(@scratch) { Scenario.new.task(state: "backlog", title: "Changed after the dump") }
+  end
+
+  def create_database_from_schema(name)
+    Open3.capture2e(tool_env, "createdb", *tool_args, "--maintenance-db=postgres", name).then do |out, status|
       assert status.success?, out
     end
-    out, status = Open3.capture2e(tool_env, "psql", *tool_args, "--dbname", @scratch, "--quiet", "--set",
+    out, status = Open3.capture2e(tool_env, "psql", *tool_args, "--dbname", name, "--quiet", "--set",
       "ON_ERROR_STOP=1", "--file", Rails.root.join("db/structure.sql").to_s)
     assert status.success?, out
-    on_database(@scratch) { Scenario.new.task(state: "backlog", title: "Changed after the dump") }
   end
 
   # Second review: only a Failed dropped the staging database, so an error
