@@ -423,10 +423,20 @@ struct HostedApps: Sendable {
         guard let hosting, let grant = granted else { return false }
 
         // After Start action every failure is Report deploy failed (FR-180).
+        // The push reads the retained layout, which a rebuild of the task may
+        // replace: it takes the task's turn, so the two never overlap.
+        try? await withHeartbeat(request, .upload) { await tasks.begin(taskID) }
+        let pushing: Result<String, any Error>
         do {
-            let pushed = try await withHeartbeat(request, .upload) {
+            pushing = .success(try await withHeartbeat(request, .upload) {
                 try await tool.push(taskID: taskID, digest: digest, grant: grant, configParent: hostedFolder)
-            }
+            })
+        } catch {
+            pushing = .failure(error)
+        }
+        await tasks.end(taskID)
+        do {
+            let pushed = try pushing.get()
             guard pushed == digest else {
                 log.warning("the registry reported another digest for task \(taskID.contractString)")
                 return await failed(request, actionID, .pushFailed)
@@ -499,23 +509,22 @@ struct HostedApps: Sendable {
             return nil
         }
         let manifest: HostedManifest
-        let approved: ApprovedManifest
-        do {
-            approved = try await withHeartbeat(request, .upload) {
-                try tool.verifyApprovedImage(taskID: taskID, digest: digest)
-                return approvedManifest(request, taskID: taskID)
-            }
-        } catch HostedImageError.approvedImageUnavailable {
-            _ = await failed(request, actionID, .approvedImageUnavailable)
-            return nil
-        } catch {
-            return nil
-        }
+        let approved = (try? await withHeartbeat(request, .upload) { approvedManifest(request, taskID: taskID) })
+            ?? .refused(.manifestInvalid)
         switch approved {
         case .read(let read): manifest = read
         case .refused(let cause):
             log.warning("the approved snapshot of task \(taskID.contractString) gives no manifest: \(cause.rawValue)")
             _ = await stop(request, actionID, cause)
+            return nil
+        }
+        // Only an unchanged snapshot's image is checked (FR-180).
+        do {
+            try await withHeartbeat(request, .upload) { try tool.verifyApprovedImage(taskID: taskID, digest: digest) }
+        } catch HostedImageError.approvedImageUnavailable {
+            _ = await failed(request, actionID, .approvedImageUnavailable)
+            return nil
+        } catch {
             return nil
         }
         guard let hosting else {

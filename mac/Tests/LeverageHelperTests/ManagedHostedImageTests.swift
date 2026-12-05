@@ -394,6 +394,68 @@ struct ManagedImageStorageTests {
         #expect(fixture.dockerCalls().isEmpty)
     }
 
+    @Test("A changed snapshot stops the deploy as snapshot_changed even when its image is missing too")
+    func changedSnapshotBeforeImage() async throws {
+        let fixture = try HostedRig()
+        let hosted = managedHosted(fixture)
+        #expect(await hosted.perform(fixture.request(.snapshotWork)))
+        try installCrane(in: fixture.rig.toolDir)
+        try fixture.tamper(AppManifest.fileName, #"{"stack":"static_site"}"#)
+        let digest = String(repeating: "c", count: 64)
+        #expect(!(await hosted.perform(fixture.request(.deployApp, digest: digest))))
+        #expect(fixture.body(.stopDeploy, as: StopDeployRequest.self)?.cause == .snapshotChanged)
+        #expect(fixture.rig.calls(.reportDeployFailed).isEmpty)
+        #expect(fixture.service.requests.isEmpty && fixture.rig.calls(.startDeploy).isEmpty)
+    }
+
+    @Test("A rebuild of the task waits for a running push of its retained image")
+    func rebuildWaitsForPush() async throws {
+        let fixture = try HostedRig()
+        let tools = fixture.rig.toolDir
+        let hosted = managedHosted(fixture)
+        #expect(await hosted.perform(fixture.request(.snapshotWork)))
+        let snapshot = try #require(fixture.body(.recordWorkSnapshot, as: RecordWorkSnapshotRequest.self))
+        let context = URL(fileURLWithPath: snapshot.snapshotPath)
+        let manifest = try AppManifest.read(snapshot: context)
+        let (digest, _) = try writeLayout(to: tools)
+        try installBuilder(in: hosted.hostedFolder, tools: tools, snapshot: context, dockerfile: AppManifest.dockerfile(for: manifest),
+                           dockerignore: AppManifest.dockerignore(for: manifest), digest: digest)
+        try installCrane(in: tools)
+        #expect(await hosted.perform(fixture.request(.buildImage, snapshotHash: snapshot.snapshotHash)))
+        // crane holds the push open until the test releases it.
+        let started = tools.appendingPathComponent("push-started"), release = tools.appendingPathComponent("push-release")
+        try write(#"""
+            #!/usr/bin/python3
+            import json, pathlib, sys, time
+            here = pathlib.Path(__file__).parent
+            pushed = here.parent / "state" / "docker-pushed.json"
+            if sys.argv[1] == "push":
+                (here / "push-started").touch()
+                for _ in range(600):
+                    if (here / "push-release").exists():
+                        break
+                    time.sleep(0.1)
+                descriptor, = json.loads((pathlib.Path(sys.argv[2]) / "index.json").read_text())["manifests"]
+                pushed.write_text(json.dumps({sys.argv[3]: descriptor["digest"]}))
+            elif sys.argv[1] == "digest":
+                print(json.loads(pushed.read_text())[sys.argv[2]])
+            else:
+                sys.exit(1)
+            """#, to: tools.appendingPathComponent("crane"), executable: true)
+
+        let deploy = Task { await hosted.perform(fixture.request(.deployApp, digest: digest)) }
+        #expect(await eventually { FileManager.default.fileExists(atPath: started.path) })
+        let rebuild = Task { await hosted.perform(fixture.request(.buildImage, snapshotHash: snapshot.snapshotHash)) }
+        try await Task.sleep(for: .seconds(1))
+        #expect(fixture.rig.calls(.recordImageDigest).count == 1, "the rebuild waits for the push")
+        try Data().write(to: release)
+        #expect(await deploy.value)
+        #expect(await rebuild.value)
+        #expect(fixture.rig.calls(.recordImageDigest).count == 2)
+        #expect(fixture.rig.calls(.reportDeployFailed).isEmpty)
+        #expect(fixture.body(.recordDeployReceipt, as: RecordDeployReceiptRequest.self)?.receipt.imageDigest == digest)
+    }
+
     @Test("Loss after Start is checked at push and uploads no replacement")
     func unavailableAtPush() async throws {
         let fixture = try HostedRig()
