@@ -151,6 +151,26 @@ class JobsTest < Minitest::Test
     end
   end
 
+  # CloudWatch counts whole minutes from a start time it rounds down, so
+  # the guard asks from the first whole minute that starts no earlier than
+  # GUARD_LINGER_SECONDS after its last statement: a minute holding its own
+  # lingering connection is never counted.
+  def test_a_guard_counts_held_connections_only_from_whole_minutes_after_its_linger
+    @w.metrics.database_state = :awake
+    @w.metrics.router_request_age = nil
+    @w.metrics.connections_held = true
+    @w.time = Time.at((@w.time.to_i / 60 * 60) + 2).utc
+    @jobs.database_guard
+    sent = @w.store.guard_sent_at
+    @w.metrics.held_since_asked.clear
+    @w.time = sent + Hosting::Jobs::GUARD_LINGER_SECONDS + 300
+    @jobs.database_guard
+    since = @w.metrics.held_since_asked.last
+    refute_nil since, "the guard asked about held connections"
+    assert_equal 0, since.to_i % 60, "the guard asks from a whole minute"
+    assert_operator since, :>=, sent + Hosting::Jobs::GUARD_LINGER_SECONDS
+  end
+
   # H2: the hosting service runs app code itself, outside the router: a
   # deploy's migrate and health check events, and the weekly warm invoke.
   # Each counts as an app request and starts the same draining clock.

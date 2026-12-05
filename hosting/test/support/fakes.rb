@@ -638,15 +638,21 @@ module Fakes
     # How many seconds ago the router last answered (nil: not within any
     # window asked), and whether the cluster held a connection throughout.
     attr_accessor :database_state, :router_request_age, :connections_held
+    # The `since` of each connections_held_since? call, in order.
+    attr_reader :held_since_asked
 
     def initialize
       @router_request_age = 0
       @connections_held = false
+      @held_since_asked = []
     end
 
     def router_requests_within?(seconds) = !@router_request_age.nil? && @router_request_age <= seconds
 
-    def connections_held_since?(_since) = @connections_held
+    def connections_held_since?(since)
+      @held_since_asked << since
+      @connections_held
+    end
   end
 
   # The CloudFront key value store the viewer function reads: name =>
