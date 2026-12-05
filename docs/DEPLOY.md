@@ -357,7 +357,10 @@ digests `build-ruby.sh` verifies; the production gems Bundler installs on
 Apple Silicon (from the locked gems in `DEPENDENCIES` that the Gemfile does
 not put only in its `development` and `test` groups, the `arm64-darwin`
 variant of each gem, else the source gem, and the gems that variant depends
-on, with their checksums) and Bundler of `BUNDLED WITH`; and PostgreSQL, by
+on, with their checksums); the libraries compiled into those gems (libpq
+18.6, OpenSSL and MIT Kerberos in `pg`, libxml2, libxslt, zlib, libiconv
+and libgumbo in `nokogiri`, libev in `nio4r`, OpenSSL in `puma`); the
+Bundler Ruby ships, which must be the lock's `BUNDLED WITH`; and PostgreSQL, by
 the version and disk image digest `package.py` checks. For live apps: the
 signed image builder and crane, by the image tools build, executable
 digests and crane version `helper-input.json` pins; `package.py` refuses a
@@ -395,6 +398,14 @@ anything is signed:
 - `scripts/runtime-prototype/native/helper-input.json` with `build_id`,
   `crane_version` and the SHA-256 of `MacOS/crane` and of the image
   builder's executable.
+- `scripts/runtime-prototype/native/gem-libraries.json` with `bundler` and,
+  under `native_gems`, each gem with compiled code by `name@version` (with
+  `-platform` for a platform variant). Each lists its libraries with
+  `name`, `version`, `purl` and an optional upstream source `sha256`.
+  Every gem named there must be one the SBOM lists. In the build,
+  `gem-libraries.rb` checks the bundle against this file: the shipped
+  Bundler, the set of gems with compiled code and each library's version.
+  The release stops if any of them differs.
 - `mac/Package.swift` declaring Sparkle once, as
   `.package(url: "https://github.com/sparkle-project/Sparkle", revision:)`,
   outside `#if`, comments and string literals. The version is the

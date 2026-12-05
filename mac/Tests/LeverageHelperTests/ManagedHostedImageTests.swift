@@ -168,14 +168,14 @@ struct ManagedImageStorageTests {
             fi
             test "$1" = push
             test "$2" = "$HOME/verified"
-            test "$3" = '127.0.0.1:44123/apps/test:aaaaaaaaaaaaaaaaaaaaaaaaaa-\#(digest.prefix(12))'
+            test "$3" = '123456789012.dkr.ecr.us-east-1.amazonaws.com/apps/test:aaaaaaaaaaaaaaaaaaaaaaaaaa-\#(digest.prefix(12))'
             printf '%s\n' "$@" > "$(/usr/bin/dirname "$0")/crane-called"
             """#, to: fixture.rig.toolDir.appendingPathComponent("crane"), executable: true)
         let grant = PushGrant(
             grantID: "grant_" + String(repeating: "a", count: 26), imageDigest: digest, newApp: true,
             app: HostedApp(appID: "test", name: "test", address: "https://test", state: .reserved,
                            shared: false, databaseFull: false),
-            registry: "127.0.0.1:44123", repository: "127.0.0.1:44123/apps/test",
+            registry: "123456789012.dkr.ecr.us-east-1.amazonaws.com", repository: "123456789012.dkr.ecr.us-east-1.amazonaws.com/apps/test",
             credentials: RegistryCredentials(username: "test", password: StandInHostingService.registryPassword),
             expiresAt: "2026-12-01T10:15:00.000Z")
 
@@ -227,11 +227,11 @@ struct ManagedImageStorageTests {
             touch "$(/usr/bin/dirname "$0")/crane-called"
             if [ "$1" = digest ]; then printf '%s\n' 'sha256:\#(digest)'; fi
             """#, to: tools.appendingPathComponent("crane"), executable: true)
-        let registry = "127.0.0.1:44123"
+        let registry = "123456789012.dkr.ecr.us-east-1.amazonaws.com"
         let (imageDigest, repository): (String, String) = switch issue {
         case "other digest": (String(repeating: "b", count: 64), "\(registry)/apps/test")
         case "other host": (digest, "registry.example.com/apps/test")
-        case "other port": (digest, "127.0.0.1:44124/apps/test")
+        case "other port": (digest, "123456789012.dkr.ecr.us-east-1.amazonaws.com:444/apps/test")
         case "no path": (digest, registry)
         default: (digest, "\(registry)/Apps/Test")
         }
@@ -247,6 +247,37 @@ struct ManagedImageStorageTests {
         let valid = pushGrant(digest: digest, registry: registry, repository: "\(registry)/apps/test")
         #expect(try await tool.push(taskID: fixture.task, digest: digest, grant: valid, configParent: hosted) == digest)
         #expect(FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    @Test("A public build sends the registry credential only to the hosting service's HTTPS registry",
+          arguments: ["127.0.0.1:44123", "localhost:5000", "registry.local", "10.0.0.5", "192.168.1.2:443",
+                      "123456789012.dkr.ecr.us-east-1.amazonaws.com:80", "123456789012.dkr.ecr.us-west-2.amazonaws.com"])
+    func publicRegistryOnly(_ registry: String) async throws {
+        #expect(!ManagedImageTool.acceptsRegistry(registry, publicRelease: true))
+        #expect(ManagedImageTool.acceptsRegistry("123456789012.dkr.ecr.us-east-1.amazonaws.com", publicRelease: true))
+        let fixture = try HostedRig()
+        let tools = fixture.rig.toolDir
+        let tool = ManagedImageTool(tools: tools, supportFolder: fixture.rig.support, timings: fastHosted)
+        let hosted = fixture.hosted.hostedFolder
+        let (digest, _) = try writeLayout(to: hosted.appendingPathComponent("images/\(fixture.task.contractString)"))
+        let marker = tools.appendingPathComponent("crane-called")
+        try write(#"""
+            #!/bin/sh
+            touch "$(/usr/bin/dirname "$0")/crane-called"
+            if [ "$1" = digest ]; then printf '%s\n' 'sha256:\#(digest)'; fi
+            """#, to: tools.appendingPathComponent("crane"), executable: true)
+        let grant = pushGrant(digest: digest, registry: registry, repository: "\(registry)/apps/test")
+        if HostedEndpoints.isPublicRelease {
+            await #expect(throws: (any Error).self) {
+                try await tool.push(taskID: fixture.task, digest: digest, grant: grant, configParent: hosted)
+            }
+            #expect(!FileManager.default.fileExists(atPath: marker.path), "crane never gets the credential")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: hosted.path) == ["images"])
+        } else {
+            // A private rehearsal build may push to a stand-in registry.
+            #expect(try await tool.push(taskID: fixture.task, digest: digest, grant: grant, configParent: hosted) == digest)
+            #expect(FileManager.default.fileExists(atPath: marker.path))
+        }
     }
 
     private func pushGrant(digest: String, registry: String, repository: String) -> PushGrant {

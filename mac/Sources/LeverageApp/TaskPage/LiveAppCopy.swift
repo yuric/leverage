@@ -81,7 +81,14 @@ enum LiveAppCopy: OwnerFacingCopy {
         case .failHostingUnreachable: "Leverage's hosting couldn't be reached"
         case .failReceipt: "the confirmation from Leverage's hosting didn't check out"
         case .failNoHelper: "Leverage stopped on this Mac before it finished"
-        case .failApprovedImageUnavailable: "the approved build is missing or damaged on this Mac"
+        case .failApprovedImageUnavailable:
+            #if LEVERAGE_PUBLIC_RELEASE
+            // An approval made while Leverage built with Docker has no build
+            // this version can upload; the owner sends it back and approves anew.
+            "the approved build is missing or damaged on this Mac, or was made with Docker by an earlier Leverage"
+            #else
+            "the approved build is missing or damaged on this Mac"
+            #endif
 
         case .buildDockerNotRunning: "Open Docker to build this app."
         case .buildBundledToolsUnavailable: "Reinstall Leverage on this Mac to restore its built-in image tools."

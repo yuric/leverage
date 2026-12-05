@@ -93,7 +93,9 @@ struct HelperConfiguration: Sendable, CustomStringConvertible, CustomDebugString
         #if LEVERAGE_MANAGED_IMAGE_REHEARSAL || LEVERAGE_PUBLIC_RELEASE
         var diagnostic = common
         let bundledTools = URL(fileURLWithPath: executablePath).deletingLastPathComponent()
-        #if LEVERAGE_MANAGED_CANDIDATE && LEVERAGE_PUBLIC_RELEASE
+        #if LEVERAGE_MANAGED_IMAGE_REHEARSAL && LEVERAGE_PUBLIC_RELEASE
+        #error("The private image rehearsal cannot be compiled into a public release")
+        #elseif LEVERAGE_MANAGED_CANDIDATE && LEVERAGE_PUBLIC_RELEASE
         #error("The managed workspace installer and the public release are separate build configurations")
         #elseif LEVERAGE_MANAGED_CANDIDATE || LEVERAGE_PUBLIC_RELEASE
         // The managed installer and the public build have no Docker: they

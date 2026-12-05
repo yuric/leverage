@@ -71,6 +71,8 @@ NATIVE = "scripts/runtime-prototype/native"
 RUBY_BUILD = f"{NATIVE}/build-ruby.sh"
 PACKAGER = f"{NATIVE}/package.py"
 IMAGE_TOOLS = f"{NATIVE}/helper-input.json"
+# The Bundler that ships and the libraries compiled into gems, which gem-libraries.rb checks in the build.
+GEM_LIBRARIES = f"{NATIVE}/gem-libraries.json"
 # The source archives build-ruby.sh verifies before it builds Ruby with OpenSSL and libyaml linked in.
 SOURCE_ARCHIVE = re.compile(r"^verify (ruby|openssl|libyaml)-(\d+(?:\.\d+)+)(\.tar\.(?:xz|gz)) ([0-9a-f]{64})$",
                             re.MULTILINE)
@@ -117,7 +119,7 @@ def read(root, relative):
         raise SbomError(f"cannot read {relative}: {error.strerror}") from error
 
 
-def gems(root, lock):
+def gems(root, lock, bundler):
     """One component per gem Bundler installs in the native workspace.
 
     From the gems in DEPENDENCIES it follows the dependencies of the variant
@@ -125,8 +127,8 @@ def gems(root, lock):
     needs is not listed. A gem the Gemfile limits to other platforms, or puts
     only in its development and test groups, is left out with what only it
     needs, whether or not the lock file locks it. Every line of the GEM and
-    DEPENDENCIES sections must be one this reads. Bundler itself, which the
-    workspace installs beside the gems, is the version in BUNDLED WITH.
+    DEPENDENCIES sections must be one this reads. Bundler itself is the version
+    Ruby ships as a default gem, which must be the lock file's BUNDLED WITH.
     """
     variants = {}  # name -> {platform: (version, [dependency names])}
     checksums = {}
@@ -199,15 +201,18 @@ def gems(root, lock):
         pending += variants[name][platform][1]
     if len(bundled) != 1 or not re.fullmatch(r"\d+(?:\.\d+)+", bundled[0]):
         raise SbomError(f"{lock} must name one Bundler version in BUNDLED WITH")
+    if bundled[0] != bundler:
+        raise SbomError(f"{lock} was bundled with {bundled[0]}, but {GEM_LIBRARIES} pins Bundler {bundler}, "
+                        "the one Ruby ships")
     components = [{
-        "bom-ref": f"{lock}:bundler@{bundled[0]}",
+        "bom-ref": f"{NATIVE}:bundler@{bundler}",
         "type": "library",
         "name": "bundler",
-        "version": bundled[0],
-        "purl": f"pkg:gem/bundler@{bundled[0]}",
-        "properties": [{"name": "leverage:lockfile", "value": lock},
-                       {"name": "leverage:checksum", "value": "absent from the lock file"},
-                       {"name": "leverage:locked-in", "value": "BUNDLED WITH"}],
+        "version": bundler,
+        "purl": f"pkg:gem/bundler@{bundler}",
+        "properties": [{"name": "leverage:pinned-in", "value": GEM_LIBRARIES},
+                       {"name": "leverage:ships-as", "value": "Ruby's default gem"},
+                       {"name": "leverage:checksum", "value": "part of the Ruby source archive"}],
     }] if "bundler" not in selected else []
     for name, platform in sorted(selected.items()):
         version = variants[name][platform][0]
@@ -268,6 +273,50 @@ def gemfile_left_out(root):
     if group is not None:
         raise SbomError(f"{GEMFILE}: a group block that does not end")
     return {name for name, left_out in found.items() if all(left_out)}
+
+
+def gem_libraries(root):
+    """The Bundler version that ships and the pinned libraries compiled into each gem with code."""
+    try:
+        pins = json.loads(read(root, GEM_LIBRARIES))
+        bundler, native = pins["bundler"], pins["native_gems"]
+        listed = {key: [(lib["name"], lib["version"], lib["purl"], lib.get("sha256")) for lib in libraries]
+                  for key, libraries in native.items()}
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise SbomError(f"{GEM_LIBRARIES} does not pin Bundler and each native gem's libraries: {error}") from None
+    texts = [bundler, *listed]
+    for libraries in listed.values():
+        for name, version, purl, digest in libraries:
+            texts += [name, version, purl]
+            if digest is not None and not (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
+                raise SbomError(f"{GEM_LIBRARIES} has a sha256 that is not a SHA-256")
+    if not all(isinstance(text, str) and text for text in texts) or not re.fullmatch(r"\d+(?:\.\d+)+", bundler):
+        raise SbomError(f"{GEM_LIBRARIES} has a pin this reader cannot read")
+    return bundler, listed
+
+
+def bundled_libraries(lock, gem_components, listed):
+    """One component per library compiled into a listed gem, for exactly the gems the SBOM lists."""
+    names = {c["bom-ref"].removeprefix(f"{lock}:"): c for c in gem_components if c["bom-ref"].startswith(f"{lock}:")}
+    components = []
+    for key, libraries in sorted(listed.items()):
+        if key not in names:
+            raise SbomError(f"{GEM_LIBRARIES} pins {key}, which is not a gem the workspace installs")
+        for name, version, purl, digest in libraries:
+            component = {
+                "bom-ref": f"{lock}:{key}/{re.sub(r'[^a-z0-9]+', '-', name.lower())}@{version}",
+                "type": "library",
+                "name": name,
+                "version": version,
+                "purl": purl,
+                "properties": [{"name": "leverage:pinned-in", "value": GEM_LIBRARIES},
+                               {"name": "leverage:bundled-in", "value": f"gem {key}"}],
+            }
+            if digest:
+                component["hashes"] = [{"alg": "SHA-256", "content": digest}]
+                component["properties"].append({"name": "leverage:digest-of", "value": "upstream source archive"})
+            components.append(component)
+    return components
 
 
 def ruby_sources(root):
@@ -463,7 +512,7 @@ def resolve(repo, revision):
 
 def archived(repo, commit):
     """The pinned files of one commit, extracted from `git archive` into a folder."""
-    paths = [GEMFILE, *LOCKS, RUBY_BUILD, PACKAGER, IMAGE_TOOLS, PACKAGE_SWIFT]
+    paths = [GEMFILE, *LOCKS, RUBY_BUILD, PACKAGER, IMAGE_TOOLS, GEM_LIBRARIES, PACKAGE_SWIFT]
     result = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit, *paths],
                             capture_output=True)
     if result.returncode:
@@ -493,8 +542,10 @@ def distribution(path):
 
 def build(root, version=None, commit=None, timestamp=None, image=None):
     components = []
+    bundler, listed = gem_libraries(root)
     for lock in LOCKS:
-        components += gems(root, lock)
+        installed = gems(root, lock, bundler)
+        components += installed + bundled_libraries(lock, installed, listed)
     components += ruby_sources(root)
     components.append(postgresql(root))
     components += image_tools(root)

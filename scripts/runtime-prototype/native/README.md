@@ -75,6 +75,10 @@ Kerberos and PostgreSQL 18 (the libpq inside the pg gem) notices.
 `gem-notices.rb` writes `Notices/production-gems.json`: each production
 gem's declared licenses, archive digest from `Gemfile.lock` and the notice
 files shipped in the bundle. It fails when a gem has no license text.
+`gem-libraries.rb` checks the bundle against `gem-libraries.json`, which
+the release SBOM reads. It checks the Bundler Ruby ships, which gems have
+compiled code, and the version of each library compiled into them. A
+mismatch fails the build.
 PostgreSQL 17.12 carries its own notices in `postgres/notices`.
 
 Test the runtime and the lease clock with the built Ruby:

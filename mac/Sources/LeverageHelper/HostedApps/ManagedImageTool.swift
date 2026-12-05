@@ -88,7 +88,7 @@ struct ManagedImageTool: HostedImageTool {
     func push(taskID: UUID, digest: String, grant: PushGrant, configParent: URL) async throws -> String {
         let repository = grant.repository.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
         guard DockerTool.bareDigest(digest) == digest, grant.imageDigest == digest,
-              Self.validRegistry(grant.registry), repository.count == 2,
+              Self.acceptsRegistry(grant.registry), repository.count == 2,
               repository[0] == grant.registry, !repository[1].isEmpty,
               repository[1].utf8.allSatisfy(Self.isRepositoryByte)
         else { throw Failure.invalidGrant }
@@ -181,6 +181,15 @@ struct ManagedImageTool: HostedImageTool {
         var info = stat()
         return lstat(path.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
             && FileManager.default.isExecutableFile(atPath: path.path)
+    }
+
+    /// Whether the pusher may send a grant's credential to `host`. A public
+    /// build accepts only the hosting service's HTTPS registry
+    /// (`HostedEndpoints.isPublicRegistry`), so crane never gets a host it
+    /// would reach over plain HTTP; a private rehearsal build also accepts a
+    /// stand-in `host[:port]`.
+    static func acceptsRegistry(_ host: String, publicRelease: Bool = HostedEndpoints.isPublicRelease) -> Bool {
+        publicRelease ? HostedEndpoints.isPublicRegistry(host) : validRegistry(host)
     }
 
     private static func validRegistry(_ host: String) -> Bool {

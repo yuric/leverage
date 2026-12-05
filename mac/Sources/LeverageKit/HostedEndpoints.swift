@@ -63,6 +63,26 @@ public enum HostedEndpoints {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// The region of the hosting service in a public build, the one in
+    /// `publicHostingOrigin`'s host. Its apps account's Amazon ECR registry
+    /// in this region is the only registry a public build pushes to.
+    public static let publicRegistryRegion = "us-east-1"
+
+    /// Whether `host` is the hosting service's image registry for a public
+    /// build: `<12-digit account>.dkr.ecr.<publicRegistryRegion>.amazonaws.com`,
+    /// with no port, scheme, path or credentials. The registry client reaches
+    /// such a host only over HTTPS; a loopback, `.local`, private-address or
+    /// ported host, to which it may fall back to plain HTTP, is never one.
+    /// The account is not compiled in: the grant that names it comes over
+    /// HTTPS from `publicHostingOrigin`.
+    public static func isPublicRegistry(_ host: String) -> Bool {
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count == 6, labels[0].count == 12, labels[0].utf8.allSatisfy({ (48...57).contains($0) }) else {
+            return false
+        }
+        return labels[1...].joined(separator: ".") == "dkr.ecr.\(publicRegistryRegion).amazonaws.com"
+    }
+
     /// The control API's address: in a public build `publicHostingOrigin`;
     /// otherwise `LEVERAGE_HOSTING_URL` when it is HTTPS or loopback, and
     /// nil when it is unset or anything else.

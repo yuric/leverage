@@ -103,6 +103,14 @@ IMAGE_TOOLS = json.dumps({"build_id": TOOLS_BUILD, "crane_version": "0.22.1", "s
     "Helpers/Leverage Image Builder.app/Contents/MacOS/ImageBuilder": BUILDER_SHA,
     "Resources/crane-LICENSE": HEX}}, indent=2)
 NATIVE = "scripts/runtime-prototype/native"
+GEM_LIBRARIES = {"bundler": "2.6.0", "native_gems": {
+    "nokogiri@1.19.7-arm64-darwin": [
+        {"name": "libxml2", "version": "2.13.9", "purl": "pkg:generic/libxml2@2.13.9", "sha256": HEX},
+        {"name": "libgumbo", "version": "1.0.0-nokogiri", "purl": "pkg:generic/libgumbo@1.0.0-nokogiri"}],
+    "pg@1.7.0": [
+        {"name": "libpq", "version": "18.6", "purl": "pkg:generic/postgresql@18.6"},
+        {"name": "MIT Kerberos", "version": "1.22.2", "purl": "pkg:generic/krb5@1.22.2"}],
+    "racc@1.8.1": []}}
 SPARKLE = f'''    .package(url: "https://github.com/sparkle-project/Sparkle",
              revision: "{REV}") // 9.9.9'''
 
@@ -138,6 +146,7 @@ class Tree:
         self.write(f"{NATIVE}/build-ruby.sh", RUBY_BUILD)
         self.write(f"{NATIVE}/package.py", PACKAGER)
         self.write(f"{NATIVE}/helper-input.json", IMAGE_TOOLS)
+        self.write(f"{NATIVE}/gem-libraries.json", json.dumps(GEM_LIBRARIES))
         self.write("mac/Package.swift", package(SPARKLE))
         return self
 
@@ -237,15 +246,56 @@ class MakeSbomTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, gemfile)
                 self.assertIn(b"api/Gemfile", result.stderr)
 
-    def test_bundler_is_the_version_the_lock_file_was_bundled_with(self):
+    def test_bundler_is_the_one_ruby_ships_and_must_be_the_one_the_lock_names(self):
         with Tree() as tree:
             tree.write("api/Gemfile.lock", LOCK.replace("   2.6.0\n", "  4.0.20\n"))
-            gems = [c["purl"] for c in bom_of(tree.sbom())["components"] if c["name"] == "bundler"]
-            self.assertEqual(gems, ["pkg:gem/bundler@4.0.20"])
+            tree.write(f"{NATIVE}/gem-libraries.json", json.dumps({**GEM_LIBRARIES, "bundler": "4.0.20"}))
+            bundler = [c for c in bom_of(tree.sbom())["components"] if c["name"] == "bundler"]
+            self.assertEqual([c["purl"] for c in bundler], ["pkg:gem/bundler@4.0.20"])
+            self.assertIn({"name": "leverage:ships-as", "value": "Ruby's default gem"}, bundler[0]["properties"])
+            # Ruby ships another Bundler than the lock file was bundled with: the pins disagree.
+            tree.write("api/Gemfile.lock", LOCK)
+            result = tree.sbom()
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"gem-libraries.json pins Bundler 4.0.20", result.stderr)
             tree.write("api/Gemfile.lock", LOCK.replace("BUNDLED WITH\n   2.6.0\n", ""))
             result = tree.sbom()
             self.assertEqual(result.returncode, 2)
             self.assertIn(b"BUNDLED WITH", result.stderr)
+
+    def test_libraries_compiled_into_gems_are_listed_with_the_gem_they_ship_in(self):
+        with Tree() as tree:
+            bom = bom_of(tree.sbom())
+        bundled = {c["bom-ref"]: c for c in bom["components"] if "/" in c["bom-ref"].split(":", 1)[1].split("@")[1]}
+        self.assertEqual(sorted(bundled), [
+            "api/Gemfile.lock:nokogiri@1.19.7-arm64-darwin/libgumbo@1.0.0-nokogiri",
+            "api/Gemfile.lock:nokogiri@1.19.7-arm64-darwin/libxml2@2.13.9",
+            "api/Gemfile.lock:pg@1.7.0/libpq@18.6",
+            "api/Gemfile.lock:pg@1.7.0/mit-kerberos@1.22.2",
+        ])
+        libxml = bundled["api/Gemfile.lock:nokogiri@1.19.7-arm64-darwin/libxml2@2.13.9"]
+        self.assertEqual(libxml["hashes"], [{"alg": "SHA-256", "content": HEX}])
+        self.assertIn({"name": "leverage:bundled-in", "value": "gem nokogiri@1.19.7-arm64-darwin"}, libxml["properties"])
+        self.assertNotIn("hashes", bundled["api/Gemfile.lock:pg@1.7.0/libpq@18.6"])
+        self.assertEqual(bundled["api/Gemfile.lock:pg@1.7.0/libpq@18.6"]["purl"], "pkg:generic/postgresql@18.6")
+
+    def test_a_library_pin_for_a_gem_the_workspace_does_not_install_is_refused(self):
+        for key in ("nokogiri@1.19.7", "pg@1.7.0-arm64-darwin", "rubocop@1.0.0"):
+            pins = {**GEM_LIBRARIES, "native_gems": {**GEM_LIBRARIES["native_gems"], key: []}}
+            with self.subTest(key=key), Tree() as tree:
+                tree.write(f"{NATIVE}/gem-libraries.json", json.dumps(pins))
+                result = tree.sbom()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(key.encode(), result.stderr)
+        for pins in ({"bundler": "2.6.0"}, {**GEM_LIBRARIES, "bundler": ""},
+                     {**GEM_LIBRARIES, "native_gems": {"pg@1.7.0": [{"name": "libpq", "version": "18.6"}]}},
+                     {**GEM_LIBRARIES, "native_gems": {"pg@1.7.0": [
+                         {"name": "libpq", "version": "18.6", "purl": "pkg:generic/postgresql@18.6", "sha256": "x"}]}}):
+            with self.subTest(pins=pins), Tree() as tree:
+                tree.write(f"{NATIVE}/gem-libraries.json", json.dumps(pins))
+                result = tree.sbom()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"gem-libraries.json", result.stderr)
 
     def test_each_native_pin_must_be_there_exactly_once(self):
         broken = {
@@ -274,6 +324,7 @@ class MakeSbomTests(unittest.TestCase):
             self.assertNotIn("mini_portile2", names)
             self.assertIn("racc", names)
             tree.write("api/Gemfile.lock", LOCK.replace("    nokogiri (1.19.7-arm64-darwin)\n      racc (~> 1.4)\n", ""))
+            tree.write(f"{NATIVE}/gem-libraries.json", json.dumps({"bundler": "2.6.0", "native_gems": {}}))
             names = [c["name"] for c in bom_of(tree.sbom())["components"]]
             self.assertIn("mini_portile2", names)
 
@@ -344,9 +395,10 @@ class MakeSbomTests(unittest.TestCase):
                "DEPENDENCIES\n  rack\n\nBUNDLED WITH\n   2.6.0\n"
         with Tree() as tree:
             tree.write("api/Gemfile.lock", lock)
+            tree.write(f"{NATIVE}/gem-libraries.json", json.dumps({"bundler": "2.6.0", "native_gems": {}}))
             bom = bom_of(tree.sbom())
         gems = [c["purl"] for c in bom["components"] if c["purl"].startswith("pkg:gem/")]
-        self.assertEqual(gems, ["pkg:gem/bundler@2.6.0", "pkg:gem/rack@3.1.0"])
+        self.assertEqual(sorted(gems), ["pkg:gem/bundler@2.6.0", "pkg:gem/rack@3.1.0"])
 
     def test_a_lock_that_cannot_install_on_apple_silicon_is_refused(self):
         with Tree() as tree:
@@ -544,6 +596,14 @@ class MakeSbomTests(unittest.TestCase):
         self.assertEqual(len(gems), len({c["name"] for c in gems}), "one variant per gem")
         self.assertFalse([c["purl"] for c in gems if "?" in c["purl"] and not c["purl"].endswith("=arm64-darwin")])
         self.assertEqual(by_name["pg"]["purl"].rpartition("=")[2], "arm64-darwin")
+        bundled = {c["bom-ref"].rpartition("/")[2] for c in bom["components"]
+                   if c["bom-ref"].startswith("api/Gemfile.lock:") and "/" in c["bom-ref"].split("@", 1)[1]}
+        for library in ("libpq@18.6", "openssl@3.6.5", "mit-kerberos@1.22.2", "libxml2@2.13.9", "libxslt@1.1.43",
+                        "libev@4.33"):
+            self.assertIn(library, bundled)
+        # The Bundler that ships is Ruby's default gem; gem-libraries.rb checks the build against both pins.
+        self.assertEqual(by_name["bundler"]["purl"], "pkg:gem/bundler@" + json.loads(
+            (REPO / NATIVE / "gem-libraries.json").read_text())["bundler"])
         for left_out in ("stripe", "mini_portile2", "tzinfo-data", "rubocop", "rubocop-rails-omakase", "debug"):
             self.assertNotIn(left_out, by_name)
         refs = [component["bom-ref"] for component in bom["components"]]
