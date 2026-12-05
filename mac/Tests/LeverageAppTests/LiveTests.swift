@@ -13,6 +13,11 @@ import Testing
 struct LiveTests {
     private let bundle = URL(fileURLWithPath: "/Applications/Made Up/Leverage.app", isDirectory: true)
     private let releaseID = "f53ee094-b71d-4216-9dd8-d365d1dc83e5"
+    #if LEVERAGE_NATIVE_CANDIDATE
+    private static let candidateFolder = "Library/Application Support/Leverage Native Candidate"
+    #elseif LEVERAGE_MANAGED_CANDIDATE
+    private static let candidateFolder = "Library/Application Support/Leverage Managed Candidate"
+    #endif
 
     private var resources: URL { bundle.appendingPathComponent("Contents/Resources", isDirectory: true) }
     private var executable: URL { bundle.appendingPathComponent("Contents/MacOS/LeverageApp") }
@@ -96,7 +101,7 @@ struct LiveTests {
         defer { folder.remove() }
         let ordinary = folder.path("Library/Application Support/leverage")
         try FileManager.default.createDirectory(at: ordinary, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let link = folder.path("Library/Application Support/Leverage Managed Candidate")
+        let link = folder.path(Self.candidateFolder)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: ordinary)
         let settings = LiveSettings(info: releaseInfo, resources: resources, executable: executable)
         #expect(throws: (any Error).self) { try Live.make(settings: settings, environment: [:], home: folder.url) }
@@ -326,7 +331,7 @@ struct LiveTests {
 
     private func stateFile(_ folder: TemporaryFolder, _ name: String) -> URL {
         #if LEVERAGE_MANAGED_CANDIDATE
-        return folder.path("Library/Application Support/Leverage Managed Candidate").appendingPathComponent(name)
+        return folder.path(Self.candidateFolder).appendingPathComponent(name)
         #elseif LEVERAGE_GUEST_REHEARSAL
         return folder.path("private-workspace-rehearsal").appendingPathComponent(name)
         #else

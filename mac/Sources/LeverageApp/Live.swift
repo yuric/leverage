@@ -161,7 +161,13 @@ enum Live {
         }
         #endif
         let log = appLog(environment: environment, home: home)
-        #if LEVERAGE_MANAGED_CANDIDATE
+        #if LEVERAGE_NATIVE_CANDIDATE
+        // The signed native runtime records its own build and lets a newer
+        // build migrate the workspace only after a verified backup.
+        let server = ManagedGuestServer(support: support, executable: settings.bundleURL.appendingPathComponent(
+            "Contents/Helpers/Leverage Native Workspace.app/Contents/MacOS/NativeWorkspace"), buildID: settings.buildID,
+            log: log, workspaceDirectoryName: "native", bindsWorkspaceToBuild: false)
+        #elseif LEVERAGE_MANAGED_CANDIDATE
         let server = ManagedGuestServer(support: support, executable: settings.bundleURL.appendingPathComponent(
             "Contents/Helpers/Leverage Workspace.app/Contents/MacOS/WorkspaceGuest"), buildID: settings.buildID, log: log)
         #elseif LEVERAGE_GUEST_REHEARSAL
@@ -254,7 +260,11 @@ enum Live {
 
     #if LEVERAGE_MANAGED_CANDIDATE
     private static func candidateSupport(home: URL) -> URL {
+        #if LEVERAGE_NATIVE_CANDIDATE
+        home.appendingPathComponent("Library/Application Support/Leverage Native Candidate", isDirectory: true)
+        #else
         home.appendingPathComponent("Library/Application Support/Leverage Managed Candidate", isDirectory: true)
+        #endif
     }
     #endif
 

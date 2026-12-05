@@ -304,6 +304,7 @@ research, and the following code and checks.
   [docs/DEPLOY.md](docs/DEPLOY.md)), `compose.test.yaml` (lets Docker pick
   the API's port in automated runs) and `.env.example`, whose three
   secrets are empty: `scripts/make_env.py` makes `.env` from it;
+- [`scripts/runtime-prototype/native/`](scripts/runtime-prototype/native/README.md): a private Finder install with native Ruby, Rails and PostgreSQL for a new workspace;
 - [`scripts/runtime-prototype/candidate/`](scripts/runtime-prototype/candidate/README.md): a signed staging app that opens a managed workspace guest from Finder;
 - `scripts/runtime-prototype/hosted/`: a private signed Mac app rehearsal
   for hosted sign-in and Task board on a guest workspace;

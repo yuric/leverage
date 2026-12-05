@@ -24,4 +24,19 @@ class ReleasePermitTest < ActiveSupport::TestCase
       refute check.call(100)
     end
   end
+
+  test "the release image and the native Mac candidate each read their own sealed identity and permit" do
+    paths = Leverage::ReleasePaths
+    stub_const(paths, :DARWIN, false) do
+      assert_equal "/etc/leverage-owner-auth", paths.marker("leverage-owner-auth")
+      assert_equal "/etc/leverage-release-build", paths.marker("leverage-release-build")
+      assert_equal "/run/leverage-release/status.json", paths.record
+    end
+    stub_const(paths, :DARWIN, true) do
+      assert_equal Rails.root.join("config/native-release/leverage-release-build").to_s,
+        paths.marker("leverage-release-build")
+      assert_equal File.join(Etc.getpwuid.dir,
+        "Library/Application Support/Leverage Native Candidate/server/release-status/status.json"), paths.record
+    end
+  end
 end
