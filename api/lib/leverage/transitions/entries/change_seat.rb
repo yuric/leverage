@@ -195,10 +195,12 @@ module Leverage
         end
 
         # Releases the Working task the seat holds and closes its seat-bound
-        # holds; queues stop_seat for a seat the app runs. Returns the
-        # HelperRequest, or nil.
+        # holds; fails the seat's unfinished starts and queues stop_seat for
+        # a seat the app runs, as stop_seat does. Returns the HelperRequest,
+        # or nil.
         def turn_off(ctx, changed)
           SeatRestarts.cancel(ctx, @seat)
+          SeatRuns.fail_unfinished_starts(ctx, @seat)
           released = SeatRuns.release_working_task(ctx, @seat, reason: "seat_disabled", cause: changed)
           if released
             task = Task.find(released.task_id)

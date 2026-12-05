@@ -422,6 +422,15 @@ class ChangeSeatTest < ActiveSupport::TestCase
     assert_equal "stop_seat", HelperRequest.where(seat_id: reviewer.id).sole.kind
   end
 
+  test "turning off fails the seat's starts still to be finished, as Stop does" do
+    start = queue_request("start_seat", seat: @builder, credential: @login, state: "picked_up")
+    outcome, = change(@builder, enabled: false)
+
+    assert_completed(outcome)
+    assert_equal [ "failed", Leverage::SeatRuns::STALE_RESULT ], start.reload.attributes.values_at("state", "result")
+    assert_equal "queued", HelperRequest.find_by!(seat_id: @builder.id, kind: "stop_seat").state
+  end
+
   test "turning off a seat that connects on its own queues nothing" do
     seat = own_seat
     outcome, events = change(seat, enabled: false)
