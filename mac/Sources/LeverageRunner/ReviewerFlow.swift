@@ -101,7 +101,9 @@ struct ReviewerFlow: Sendable {
 
     private func attempt(_ reviewID: UUID, _ response: BriefingResponse, acknowledge: Bool) async throws -> Step {
         let api = context.api
-        guard let folder = WorkFolder.reviewer(reference: response.workReference, places: context.places) else {
+        let taskID = response.briefing.contract.criteria.first?.taskID
+        guard let folder = WorkFolder.reviewer(reference: response.workReference, places: context.places,
+                                                taskID: taskID, snapshotHash: response.briefing.reviewSnapshotHash) else {
             context.log.warning(
                 "review \(reviewID.contractString): its work reference names no folder on this Mac a tool may be run in")
             return .end(try await release(reviewID))
@@ -118,7 +120,6 @@ struct ReviewerFlow: Sendable {
         // What the failed attempts of a token run paid for (FR-077); a
         // login's pay nothing.
         let paid = SpentTally()
-        let taskID = response.briefing.contract.criteria.first?.taskID
         switch try await context.interruption.run(for: .review(reviewID), {
             let run = try await driver.execute(prompt: prompt, in: folder, purpose: .review)
             if case .failed = run { paid.add(driver.spent(by: run)) }

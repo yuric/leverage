@@ -241,6 +241,12 @@ workspace timer (FR-173, FR-175, FR-180).
   production domains after the
   [homepage publish](https://github.com/yuric/leverage/actions/runs/47362219169).
   Monitoring remains a prerequisite for invitations.
+- **Hosted apps review on the Mac.** A signed beta.7 helper took read-only
+  static and web snapshots with spaces in their paths. The installed beta.6
+  and published beta.7 runners released both reviews before starting the
+  provider. With the corrected release runner, Claude read the frozen files
+  after the originals changed and the workspace recorded both verdicts. The
+  next installed beta still needs the same checks.
 - **Docker-free Mac runtime** is a separate milestone from beta onboarding.
   The [signed beta.6 round trip](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
   recovered a guest-side comment on a separate rollback volume. The owner’s
