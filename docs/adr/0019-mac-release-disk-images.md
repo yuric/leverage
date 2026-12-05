@@ -2,6 +2,11 @@
 
 Status: Accepted
 
+Amended by [ADR 0032](0032-evaluate-an-app-managed-linux-runtime.md): the
+app carries the signed native workspace instead of an API image archive
+(decision 2) and runs the server without Docker (decision 3), so a new
+installation needs no Docker. The rest of this decision stands.
+
 ## Context
 
 [ADR 0004](0004-one-app-bundle-for-the-first-run.md) packages Leverage for

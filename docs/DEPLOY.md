@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | One environment on the owner's Mac. The app starts the server's containers, with nine of the eleven shipped rules on by default. Credentials can add, check and manage API tokens. |
-| **Last updated** | 2026-11-25 |
+| **Status** | One environment on the owner's Mac. The public app runs the server natively, without Docker; a source build starts its containers. Nine of the eleven shipped rules are on by default. Credentials can add, check and manage API tokens. |
+| **Last updated** | 2026-12-05 |
 
 This document says how to run and operate Leverage: how to stand it up from
 scratch, check that it works, stop it, and what is not decided yet. It is
@@ -11,9 +11,12 @@ written so that someone who has never run Leverage can follow it without
 help.
 
 Leverage runs on the owner's Mac. The Mac app, `Leverage.app`, starts the
-server (the API, its timer sweep, its daily backup and PostgreSQL) in
-Docker containers, and after the owner signs in it starts the helper, which
-runs the agents on the owner's logins. How the parts are packaged is
+server (the API, its timer sweep, its daily backup and PostgreSQL), and
+after the owner signs in it starts the helper, which runs the agents on
+the owner's logins. The public download runs the server natively, with the
+signed Ruby, Rails and PostgreSQL inside the app, and needs no Docker
+([ADR 0032](adr/0032-evaluate-an-app-managed-linux-runtime.md)). A source
+build made with `scripts/build_app.sh` runs it in Docker containers. How the parts are packaged is
 [ADR 0004](adr/0004-one-app-bundle-for-the-first-run.md). Every command
 below was run on an Apple silicon Mac with the pinned versions in
 [ADR 0002](adr/0002-pinned-versions-test-tools-and-code-units.md), unless it
@@ -51,7 +54,9 @@ through a pull request to publish the previous contents.
 
 ## Prerequisites
 
-- To use the app: a Mac with macOS 14 or later and Docker Desktop
+- To use the public download: a Mac with Apple silicon and macOS 14 or
+  later. It needs no Docker, and no Ruby or PostgreSQL of the Mac's own.
+- To use a source build: a Mac with macOS 14 or later and Docker Desktop
   installed. The app starts Docker Desktop when it is not running, and says
   so when it is not installed. Ruby is never needed on the Mac.
 - To build the app, also: Xcode 26 or later (Swift 6.2 or later; check with
@@ -181,9 +186,22 @@ one, and it is never rolled back below it
 
 ## Packaging a Mac release
 
-Use a clean checkout and an Apple Silicon build Mac with Docker Desktop,
-Xcode and a Developer ID Application identity. Set
-`LEVERAGE_SIGNING_IDENTITY` to the identity name or fingerprint. For a
+Use a clean checkout and an Apple Silicon build Mac with Xcode and a
+Developer ID Application identity; the release needs no Docker. Set
+`LEVERAGE_SIGNING_IDENTITY` to the identity name or fingerprint, and
+`LEVERAGE_NATIVE_INPUTS` to the folder of the native workspace's verified
+inputs: the built Ruby, its gems and notices, the signed PostgreSQL 17.12
+disk image, the pinned image tools build and the hosting receipt public
+keys, laid out as the
+[native workspace README](../scripts/runtime-prototype/native/README.md#build-on-apple-silicon)
+says. `scripts/build_app.sh --native-release` then builds the app from
+`git archive` of the commit and adds
+`Contents/Helpers/Leverage Native Workspace.app` (Ruby, the commit's
+production Rails bundle and PostgreSQL, with the build UUID and hosted mode
+sealed in its API copy), the signed image builder and crane. The bundle
+has no compose file and no API image; `LeverageAPIImageTag` stays in
+`Info.plist` as `release-<build UUID>-arm64`, the build's identity.
+`scripts/check_release_bundle_access.sh` checks those settings. For a
 private rehearsal build, run `scripts/build_mac_release.sh --local-candidate`.
 Its filename identifies it as unnotarized.
 
@@ -326,7 +344,9 @@ release without its SBOM stops unchanged and is not promoted.
 the SBOM and the appcast only on a finalized draft, and requires each to
 keep its asset ID and digest across its reads.
 
-The SBOM lists only what the installer ships or builds from. It lists the
+The SBOM still describes the Docker API image the installer no longer
+ships, not the native workspace's Ruby, gems and PostgreSQL; until it is
+changed, it does not list what the installer runs. It lists the
 gems Bundler installs in the linux/arm64 API image: from the locked gems in
 `DEPENDENCIES`, the variant of each gem for that platform and the gems that
 variant depends on, with their checksums. Gemfile groups are not applied,
@@ -476,6 +496,13 @@ operator action. Known limits when it is done anyway:
   can announce one the later build already announced.
 
 ### Opening an existing workspace with a public build
+
+The public build opens the native workspace in
+`<support folder>/native`. It does not open a workspace an earlier beta
+kept in Docker, and this build has no import of one: leave such a
+workspace's support folder and Docker volume in place and keep the earlier
+beta's export. A workspace the native build created reopens in a later
+native build, which backs it up and verifies the backup before it migrates.
 
 Keep the existing support folder and database. After signing in to the
 Leverage account, enter the earlier local password in the app when asked.
@@ -755,7 +782,8 @@ folder under your home folder, are not refused.
 | --- | --- |
 | The support folder | `~/Library/Application Support/leverage` |
 | The server's compose file and its `.env` (database passwords, `SECRET_KEY_BASE`, port, image tag), made once | `<support folder>/server/`, folder mode 0700, files 0600 |
-| The containers | Docker Compose project `leverage-app`: services `db`, `api`, `sweep`, `backup` |
+| The containers (source builds) | Docker Compose project `leverage-app`: services `db`, `api`, `sweep`, `backup` |
+| The public build's workspace | `<support folder>/native/`: the PostgreSQL cluster in `postgres/`, `database-secrets.json` (mode 0600) and `runtime.lock`, which the runtime holds while it runs; `<support folder>/native-build` names the last build that started it |
 | The daily backups | `<support folder>/backups/leverage-<UTC time>.dump`, folder mode 0700, each file 0600 |
 | The last Needs you item the app announced | `<support folder>/inbox-cursor`, one number, mode 0600 |
 | Where the owner stands with first-run setup | `<support folder>/setup-progress`, one word, mode 0600 |
@@ -768,7 +796,7 @@ folder under your home folder, are not refused.
 | Where a provider's tool is looked for, and its `PATH` | `<support folder>/tools/<provider>/`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, then for Grok Build alone `~/.grok/bin`; the helper's own `PATH` is searched last but is not passed on. Only `LEVERAGE_TOOL_DIR` when it is set |
 | A task's folder when the task names none | `<support folder>/work/<task id>/` |
 | A run on an API token's own folder (FR-069) | `<support folder>/runs/<run id>/`, mode 0700, holding no secret; the runner removes it when the run ends and the helper empties `runs/` when it starts |
-| Logs | `<support folder>/logs/app.log` (the app: why the server or its services did not start), `logs/helper.log` (the helper) and `logs/seat-<id>.log` (each run); `docker compose -p leverage-app logs api sweep` for the server |
+| Logs | `<support folder>/logs/app.log` (the app: why the server or its services did not start), `logs/helper.log` (the helper) and `logs/seat-<id>.log` (each run); the public build's server writes `logs/native-workspace.log`, a source build's is read with `docker compose -p leverage-app logs api sweep` |
 | The owner's session | The login Keychain, service `leverage`, account `owner-session` |
 | What the API answered | Nowhere on the Mac: the app, the helper, the runner and the MCP server call the API with no URL cache and no cookies |
 | The appearance choice | The macOS preferences of the app bundle (`local.leverage.app`), key `appAppearance`; not under the support folder, so `LEVERAGE_SUPPORT_DIR` does not separate it |
