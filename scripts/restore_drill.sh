@@ -312,7 +312,7 @@ C run --rm --no-deps backup bin/restore "/backups/$old_dump" --replace ||
 # The live database was set aside while the restored copy took its name,
 # and dropped after; the staging database has that name now.
 beside=$(query postgres "SELECT coalesce(string_agg(datname, ' '), '') FROM pg_database \
-WHERE datname LIKE '${DATABASE}\_before\_restore\_%' OR datname LIKE '${DATABASE}\_restoring\_%'")
+WHERE datname LIKE '${DATABASE}\_before\_restore\_%' OR datname LIKE '${DATABASE}\_restore\_staging\_%'")
 [ -z "$beside" ] || fail "bin/restore --replace left databases beside $DATABASE: $beside"
 [ "$(versions)" = "$migrations" ] ||
   fail "the restored database does not record every migration, so the dump was not migrated forward: $(versions | tr '\n' ' ')"

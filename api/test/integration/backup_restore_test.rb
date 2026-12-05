@@ -1053,33 +1053,96 @@ class BackupRestoreTest < CommittingTestCase
   # A set-aside copy with no database under the live name (an earlier
   # build, or a copy renamed by hand) gets the live name back before
   # anything else, and a staging database left beside a live one is
-  # dropped. Without --replace the restore is then refused as usual.
+  # dropped. Without --replace the restore is then refused, and the
+  # refusal says what was done first.
   test "bin/restore gives a leftover set-aside copy the live name back and drops stale staging databases" do
     path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
     task = scratch_with_a_task
-    psql!("postgres", %(ALTER DATABASE "#{@scratch}" RENAME TO "#{@scratch}#{B::SET_ASIDE}0123abcd"))
-    create_database_from_schema("#{@scratch}#{B::STAGING}89abcdef")
+    aside = "#{@scratch}#{B::SET_ASIDE}0123abcd"
+    staged = "#{@scratch}#{B::STAGING}89abcdef"
+    psql!("postgres", %(ALTER DATABASE "#{@scratch}" RENAME TO "#{aside}"))
+    create_database_from_schema(staged)
 
-    _out, err = capture_io do
-      assert_raises(B::Refused) { B.restore(path, target: target(@scratch)) }
-    end
-    assert_match(/#{@scratch}#{B::SET_ASIDE}0123abcd/, err)
+    error = assert_raises(B::Refused) { B.restore(path, target: target(@scratch)) }
+    refute_match(/Nothing was changed/, error.message)
+    assert_match(/gave #{aside}, set aside by an interrupted restore, its name #{@scratch} back/, error.message)
+    assert_match(/dropped #{staged}/, error.message)
+    assert_match(/--replace/, error.message)
     assert_equal [ @scratch ], restoring_databases
     on_database(@scratch) { assert_equal "Changed after the dump", Task.find(task.id).title }
   end
 
-  # With no live database and no set-aside copy, a staging database may be
-  # the only copy an earlier build left (it dropped the live database
-  # before the rename): it is kept, and named.
-  test "with no live database, a staging database left by an earlier build is kept" do
+  # Review M1 (c): which of two set-aside copies is the database is for the
+  # maintainer to say. Neither is renamed, and neither is dropped.
+  test "with no live database and two set-aside copies, bin/restore stops, names both and renames neither" do
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    asides = [ "#{@scratch}#{B::SET_ASIDE}0123abcd", "#{@scratch}#{B::SET_ASIDE}89abcdef" ]
+    asides.each { |name| create_database_from_schema(name) }
+
+    error = assert_raises(B::Failed) { B.restore(path, target: target(@scratch), replace: true) }
+    asides.each { |name| assert_includes error.message, name }
+    assert_match(/None was renamed/, error.message)
+    refute database_exists?(@scratch)
+    assert_equal asides, restoring_databases.sort
+  end
+
+  # Review M1 (b): a staging copy that refuses connections is a runtime
+  # stage that RuntimeHandoff holds until the app enables it. An ordinary
+  # restore beside it leaves it alone.
+  test "a held runtime stage survives an ordinary restore" do
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    scratch_with_a_task
+    held = "#{@scratch}#{B::STAGING}0123abcd"
+    create_database_from_schema(held)
+    psql!("postgres", %(ALTER DATABASE "#{held}" ALLOW_CONNECTIONS false))
+
+    assert_raises(B::Refused) { B.restore(path, target: target(@scratch)) }
+    assert database_exists?(held), "the held stage is kept"
+  end
+
+  # Review L1: an earlier build dropped the database before the rename,
+  # so a copy with its staging name may be the only one left. It is kept
+  # whatever the next runs do (here one into an empty cluster, then one
+  # with --replace over the database that made), and named each time.
+  test "a staging copy left by an earlier build is kept by every later restore, and named" do
     walk = Walk.new(seed: 615).run
     path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
-    left = "#{@scratch}#{B::STAGING}89abcdef"
+    left = "#{@scratch}#{B::EARLIER_STAGING}89abcdef"
     create_database_from_schema(left)
 
-    _out, err = capture_io { B.restore(path, target: target(@scratch), workspace_id: walk.workspace_id) }
-    assert_includes err, left
-    assert_equal [ @scratch, left ], restoring_databases.sort
+    [ false, true ].each do |replace|
+      _out, err = capture_io do
+        B.restore(path, target: target(@scratch), replace: replace, workspace_id: walk.workspace_id)
+      end
+      assert_includes err, left, "replace: #{replace}"
+      assert_match(/may be the only copy/, err)
+      assert_equal [ @scratch, left ], restoring_databases.sort, "replace: #{replace}"
+    end
+  end
+
+  # Review M1 (a) and L3: a swap that cannot rename the database, here
+  # because a session is still connected to it, rolls back. The database
+  # is as it was, the restored copy is removed and named, and the message
+  # says to stop the services.
+  test "a restore with --replace whose swap fails while the database is in use keeps it and removes the restored copy" do
+    walk = Walk.new(seed: 616).run
+    path = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
+    task = scratch_with_a_task
+    session = PG.connect(host: config[:host], port: config[:port], user: config[:username],
+      password: config[:password], dbname: @scratch)
+    error = begin
+      assert_raises(B::Failed) do
+        B.restore(path, target: target(@scratch), replace: true, workspace_id: walk.workspace_id)
+      end
+    ensure
+      session.close
+    end
+
+    assert_match(/#{@scratch} is in use/, error.message)
+    assert_match(/Stop the API, the sweep and the backup/, error.message)
+    assert_match(/#{@scratch}#{B::STAGING}\h{8} was removed/, error.message)
+    assert_equal [ @scratch ], restoring_databases, "the restored copy is gone"
+    on_database(@scratch) { assert_equal "Changed after the dump", Task.find(task.id).title }
   end
 
   # A set-aside copy that cannot be dropped does not undo a restore that

@@ -112,11 +112,5 @@ milestone's plan HB-1 to HB-8.
 - After a restore, tokens issued after the dump no longer match: the app
   issues the helper a new token at its next start, and the owner verifies
   each account and signs in again where needed (HB-7).
-- The last step of decision 6 is made in one transaction: the database is
-  renamed `<name>_before_restore_<hex>` and the staging one takes its name,
-  and the set-aside copy is dropped only after that commits. A dropped
-  database followed by a rename left, between the two, no database under
-  the name. The next `bin/restore` clears up what a killed one left beside
-  the database ([Restoring](../DEPLOY.md#restoring)).
 - A restore is a terminal command for the maintainer; the owner cannot
   restore from inside the app.
