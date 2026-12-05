@@ -73,7 +73,7 @@ class StartSeatTest < ActiveSupport::TestCase
     fresh = HelperRequest.find(again.result.fetch("helper_request_id"))
     assert_not_equal first.id, fresh.id
     assert_equal "queued", fresh.state
-    assert_equal [ "failed", Leverage::Transitions::Entries::IssueHelperToken::FAILED_RESULT ],
+    assert_equal [ "failed", HelperRequest::INTERRUPTED_RESULT ],
       first.reload.attributes.values_at("state", "result")
     assert_equal fresh.id, Leverage::Reads::HelperNext.call(@scenario.workspace_id)&.id
   end
