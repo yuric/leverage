@@ -123,6 +123,28 @@ module Leverage
         assert ProviderRule.may_review_now?(own, task, at)
         refute ProviderRule.may_review_now?(built, task, at)
       end
+
+      # What claim-next reads for every open review at once (issue #369).
+      test "allowed_by_task answers as allowed? for each task, with the rule on and off" do
+        rules = rule_on
+        handed_off = task_built_by_handoff
+        own = scenario.task(state: "in_review", builder: scenario.seat(provider: "grok_api"))
+        unbuilt = scenario.task(state: "ready")
+        ids = [ handed_off.id, own.id, unbuilt.id, SecureRandom.uuid ]
+        rule = rules.find { |row| row.key == "different_provider_review" }
+
+        [ true, false ].each do |enabled|
+          rule.update!(enabled: enabled)
+          %w[claude codex gemini grok openrouter].each do |provider|
+            expected = ids.to_h { |id| [ id, ProviderRule.allowed?(id, provider) ] }
+            assert_equal expected, ProviderRule.allowed_by_task(ids, provider), "#{provider}, rule enabled: #{enabled}"
+          end
+        end
+        rule.update!(enabled: true)
+        refute ProviderRule.allowed_by_task([ own.id ], "grok").fetch(own.id), "a seat that connects on its own counts by its provider"
+        assert_equal({ handed_off.id => %w[anthropic openai], own.id => [ Leverage::Providers.group("grok_api") ] },
+          ProviderRecord.groups_by_task([ handed_off, own ]))
+      end
     end
   end
 end
