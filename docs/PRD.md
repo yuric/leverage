@@ -1284,19 +1284,22 @@ app applies them are in [docs/subscription/plan-features.md](subscription/plan-f
   Settings opened again draws it chosen, with no subscription call and no error"
   and "the owner turns a rule off with its switch and the Rules tab shows it
   off, with no error and no billing call".)
-- [x] Identity holds for the subscription: an ordinary owner and an admin, a native and a web bearer, and an expired, revoked or disabled session are each answered as FR-021 to FR-023 say, and two hosted accounts on one Mac never see each other's plan, card summary or notes.
+- [x] Identity holds for the subscription (proposed by the orchestrator under the owner's delegation, 2026-12-05; from ADR 0023 decision items 2 and 4, FR-023 and FR-089): the billing calls answer only a native session bearer of a verified, unlocked hosted account and act on that account alone, whether it is an ordinary account or an admin's; a browser session, an expired or signed-out session and a locked account are refused; and on one Mac the plan, payment method summary and notes kept for one hosted account are never shown to another.
   (Proven with Stripe stubbed. Ordinary and admin:
   `accounts/test/integration/subscriptions_test.rb` "an admin's native session
   is an ordinary owner of its own subscription and no one else's",
   `accounts/test/integration/admin_accounts_test.rb` "admin access requires a
   usable browser admin and preserves the account page policy" and
   `accounts/test/integration/admin_plan_pages_test.rb` "only a signed-in
-  admin's browser session reaches the pages". Native and web bearer, revoked
-  and disabled: `subscriptions_test.rb` "an unverified account, a revoked or
+  admin's browser session reaches the pages". Native and browser session,
+  revoked and locked: `subscriptions_test.rb` "an unverified account, a revoked or
   browser session and no credential are refused" and
   `admin_accounts_test.rb` "lock requires confirmation, revokes native grants
   and sessions, and unlock restores sign-in". Expired: `subscriptions_test.rb`
-  "an expired native session is refused by every billing call". Two accounts,
+  "an expired native session is refused by every billing call"; on the Mac,
+  `mac/Tests/LeverageAppTests/SubscriptionModelTests.swift` "a read the
+  service refuses as signed out hides the kept plan, keeps it on this Mac, and
+  says so once". Two accounts,
   at the service: `subscriptions_test.rb` "another owner's subscription is
   never read" and "another owner's calls never reach this owner's Customer,
   subscription or Checkout". Two accounts, on the Mac:

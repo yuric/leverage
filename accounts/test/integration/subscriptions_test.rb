@@ -270,6 +270,8 @@ class SubscriptionsTest < ActionDispatch::IntegrationTest
     get "/subscription", headers: auth(token)
     assert_response :success
     assert_equal({ "status" => "none" }, response.parsed_body.fetch("subscription"))
+    get "/subscription", params: { account: @user.id, user_id: @user.id }, headers: auth(token)
+    assert_equal({ "status" => "none" }, response.parsed_body.fetch("subscription"))
     get "/admin", headers: { "Authorization" => "Bearer #{token}" }
     assert_response :not_acceptable
     get "/subscription", headers: auth
