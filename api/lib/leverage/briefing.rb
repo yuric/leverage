@@ -58,6 +58,7 @@ module Leverage
       work_rules = Roles.work_rules(seat.role, review ? "reviewer" : "builder")
       {
         "hash" => parts_hash(task, seat, review, brief_version),
+        **(review&.snapshot_hash ? { "review_snapshot_hash" => review.snapshot_hash } : {}),
         **(review ? {} : builder_requests(task, seat)),
         "versions" => {
           "rule_version_ids" => rules.map { |rule| rule.fetch("rule_version_id") },

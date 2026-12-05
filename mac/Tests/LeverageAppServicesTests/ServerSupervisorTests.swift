@@ -282,6 +282,27 @@ struct ServerSupervisorTests {
             atPath: fake.supportFolder.appendingPathComponent("server/.env").path))
     }
 
+    @Test("a retired workspace's environment directory blocks startup even if volume inspection fails",
+          arguments: [true, false])
+    func retiredEnvironmentDeniesStart(volumePresent: Bool) async throws {
+        let fake = try FakeDocker()
+        fake.set("engine-running")
+        fake.set("image-present")
+        if volumePresent { fake.set("volume-present") }
+        let environment = fake.supportFolder.appendingPathComponent("server/.env", isDirectory: true)
+        try FileManager.default.createDirectory(at: environment, withIntermediateDirectories: true)
+        let server = supervisor(fake, healthy: { _ in true })
+        let state = await server.start()
+        if volumePresent {
+            #expect(state == .databasePasswordsMissing)
+        } else if case .failed = state {
+        } else {
+            Issue.record("the retired workspace must stay stopped when volume inspection fails")
+        }
+        #expect(!fake.dockerCalls().contains { $0.arguments.first == "compose" })
+        #expect(try FileManager.default.contentsOfDirectory(atPath: environment.path).isEmpty)
+    }
+
     @Test("a first start, with no database volume yet, writes the passwords and runs compose")
     func firstStartMakesPasswords() async throws {
         let fake = try FakeDocker()

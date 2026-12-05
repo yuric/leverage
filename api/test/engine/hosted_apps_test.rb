@@ -155,6 +155,16 @@ class HostedAppsTest < ActiveSupport::TestCase
     refute H.local_folder?(nil)
   end
 
+  test "only a frozen review briefing carries the helper's recorded snapshot digest" do
+    at(:snapshot)
+    review = Review.find_by!(task_id: @task.id)
+    reviewer = Seat.find_by!(workspace_id: @workspace_id, role: "reviewer")
+    assert_equal HASH, Leverage::Briefing.for(review, seat: reviewer).fetch("review_snapshot_hash")
+    assert_not Leverage::Briefing.for(@task, seat: @builder).key?("review_snapshot_hash")
+    review.snapshot_hash = nil
+    assert_not Leverage::Briefing.for(review, seat: reviewer).key?("review_snapshot_hash")
+  end
+
   test "a snapshot is recorded once a round, and only for the request asked" do
     at(:submitted)
     asked = request("snapshot_work")
@@ -193,6 +203,51 @@ class HostedAppsTest < ActiveSupport::TestCase
     snapshot = { "id" => @task.id, "helper_request_id" => asked.id, "snapshot_hash" => HASH, "snapshot_path" => "/tmp/t1" }
     assert apply("record_work_snapshot", @helper, snapshot).completed?
     assert_nil held("snapshot_failed")
+  end
+
+  { submitted: [ H::SNAPSHOT, "retry_snapshot" ], review_passed: [ H::BUILD, "retry_build" ],
+    approved: [ H::DEPLOY_APP, "retry_deploy" ], started: [ H::DEPLOY_APP, "retry_deploy" ] }.each do |point, (kind, retry_command)|
+    test "a helper restart leaves #{kind} at #{point} recoverable through the owner card" do
+      at(point)
+      interrupted = request(kind)
+      assert apply("issue_helper_token", @owner, { "name" => "Replacement helper" }).completed?
+      assert_equal "failed", interrupted.reload.state
+      @helper.update!(last_reported_at: Time.current)
+      assert_nil request(kind), "a restart must not dispatch outgoing work"
+      assert_empty timer.result.fetch("timed_out_request_ids"), "respect the normal silence period"
+      silent(interrupted)
+      assert_equal [ interrupted.id ], timer.result.fetch("timed_out_request_ids")
+      item = InboxItem.find_by!(hold_id: held(H::HOLD_OF.fetch(kind)).id)
+      assert_equal "no_helper_running", item.facts["cause"]
+      assert_nil request(kind), "the timer offers an owner choice"
+      assert_empty timer.result.fetch("timed_out_request_ids")
+      id = kind == H::SNAPSHOT ? @task.id : @action.id
+      assert apply(retry_command, @owner, { "id" => id }).completed?
+      assert_not held(H::HOLD_OF.fetch(kind))
+      assert_not_equal interrupted.id, request(kind).id
+      assert_equal @action.image_digest, request(kind).params["image_digest"] if kind == H::DEPLOY_APP
+      assert_empty timer.result.fetch("timed_out_request_ids"), "a fresh retry supersedes the interruption"
+    end
+  end
+
+  test "failed snapshots with other results are not interrupted work" do
+    at(:submitted)
+    asked = request(H::SNAPSHOT)
+    [ nil, { "outcome" => "failed", "cause" => "copy_failed" } ].each do |result|
+      asked.update!(state: "failed", finished_at: Time.current, result: result)
+      silent(asked)
+      assert_empty timer.result.fetch("timed_out_request_ids")
+    end
+  end
+
+  test "an interrupted snapshot never holds a cancelled task" do
+    at(:submitted)
+    interrupted = request(H::SNAPSHOT)
+    assert apply("issue_helper_token", @owner, { "name" => "Replacement helper" }).completed?
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    silent(interrupted)
+    assert_empty timer.result.fetch("timed_out_request_ids")
+    assert_not held("snapshot_failed")
   end
 
   test "the helper's snapshot failure names its request, once, and Waive lets the review go on" do

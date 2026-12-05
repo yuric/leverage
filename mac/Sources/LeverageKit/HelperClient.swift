@@ -34,7 +34,9 @@ public struct HelperClient: HelperAPI {
 
     public func reportRequestResult(requestID: UUID, _ result: HelperRequestResult, key: IdempotencyKey)
         async throws -> PlainOutcome {
-        try await transport.command(
+        // The request loop retries under this key. It must see a lost reply
+        // even when the next send receives a definitive HTTP refusal.
+        try await transport.retryingTransientRequests(.none).command(
             .reportRequestResult, path: ["id": requestID.contractString],
             body: ReportRequestResultRequest(result: result), key: key)
     }

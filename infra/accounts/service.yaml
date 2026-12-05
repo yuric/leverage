@@ -307,6 +307,7 @@ Resources:
             - {Name: DATABASE_URL, Value: 'postgresql:///leverage_accounts'}
             - {Name: ACCOUNTS_MAIL_TRANSPORT, Value: ses_v2}
             - {Name: ACCOUNTS_MAIL_FROM, Value: accounts@ageoflever.com}
+            - {Name: ACCOUNTS_MAIL_CONFIGURATION_SET, Value: !Ref AccountMailConfiguration}
             - {Name: HOSTING_ADMIN_URL, Value: !Ref HostingAdminUrl}
             - {Name: BILLING_PURCHASE_ACCOUNTS, Value: !Ref BillingPurchaseAccounts}
           Secrets:
@@ -580,6 +581,82 @@ Resources:
       Threshold: 1
       ComparisonOperator: LessThanThreshold
       TreatMissingData: breaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  AccountMailConfiguration:
+    Type: AWS::SES::ConfigurationSet
+    Properties: {Name: leverage-accounts}
+  MailFeedbackDestination:
+    Type: AWS::SES::ConfigurationSetEventDestination
+    Properties:
+      ConfigurationSetName: !Ref AccountMailConfiguration
+      EventDestination:
+        Name: leverage-accounts-feedback
+        Enabled: true
+        MatchingEventTypes: [bounce, complaint]
+        CloudWatchDestination:
+          DimensionConfigurations:
+            - DimensionName: ses:configuration-set
+              DimensionValueSource: messageTag
+              DefaultDimensionValue: !Ref AccountMailConfiguration
+  SignupThrottleMetric:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref Logs
+      FilterName: leverage-accounts-signup-throttles
+      FilterPattern: '"Signup throttled"'
+      MetricTransformations:
+        - MetricNamespace: Leverage/Accounts
+          MetricName: SignupThrottles
+          MetricValue: '1'
+          Unit: Count
+  SignupThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-accounts-signup-throttled
+      AlarmDescription: A signup request was throttled. See infra/accounts/README.md, Alarms.
+      Namespace: Leverage/Accounts
+      MetricName: SignupThrottles
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  MailBounceAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-accounts-mail-bounced
+      AlarmDescription: SES reported a bounce for account mail. See infra/accounts/README.md, Alarms.
+      Namespace: AWS/SES
+      MetricName: Bounce
+      Dimensions:
+        - {Name: ses:configuration-set, Value: !Ref AccountMailConfiguration}
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+      OKActions: [!Ref AlarmTopic]
+  MailComplaintAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: leverage-accounts-mail-complaint
+      AlarmDescription: SES reported a complaint for account mail. See infra/accounts/README.md, Alarms.
+      Namespace: AWS/SES
+      MetricName: Complaint
+      Dimensions:
+        - {Name: ses:configuration-set, Value: !Ref AccountMailConfiguration}
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
       AlarmActions: [!Ref AlarmTopic]
       OKActions: [!Ref AlarmTopic]
   # AccountMailRequest.attempt logs "Account mail delivery failed (<error

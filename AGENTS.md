@@ -158,7 +158,8 @@ descriptor says `has_image_tool` (Codex and Antigravity, one real run
 each); an agent that connects by HTTP calls declares it itself. A gallery
 task can carry a deploy
 action (Hosted apps, FR-170 to FR-188): at Submit the helper snapshots its
-local folder, after review it builds an arm64 image, and after the owner
+local folder. The reviewer checks the frozen files against their recorded hash.
+After review the helper builds an arm64 image, and after the owner
 approves that exact digest it pushes and deploys it through the hosting
 service and records a signed receipt; the task page's Live app card shows
 the app, Share and Remove app. Everything is tested against stand-ins,
@@ -237,7 +238,8 @@ research, and the following code and checks.
   Prices are set. The public Mac build calls it.
 - `infra/accounts/`: the CloudFormation templates and operator checks for
   the [production account service](infra/accounts/README.md), including
-  its alarms to the operator and the HTTP to HTTPS redirect, checked in CI
+  its signup throttle, account mail feedback and availability alarms to the
+  operator and the HTTP to HTTPS redirect, checked in CI
   by `test_templates.py`.
 - `hosting/`: the hosting service of Hosted apps, Ruby for Lambda, with
   its Minitest tests on in-memory fakes and stubbed AWS clients (run by
@@ -284,7 +286,8 @@ research, and the following code and checks.
   counts as not meeting the bar until rerun (`EvalFrameTests`,
   `scripts/check_evals.py`, `scripts/eval_rule.sh`);
 - `scripts/runtime-prototype/builder/`: a signed, offline static-site builder
-  rehearsal with a separate local approval and registry check;
+  rehearsal with a separate local approval and registry check, and an on-demand
+  signed image worker under `worker/` that takes a filtered snapshot;
 - `compose.yaml` (the API, the sweep, the daily backup and PostgreSQL in
   Docker containers on the owner's Mac, the one environment in
   [docs/DEPLOY.md](docs/DEPLOY.md)), `compose.test.yaml` (lets Docker pick
@@ -317,6 +320,8 @@ research, and the following code and checks.
   `refresh_models.py` (the maintainer rewrites a token provider's model
   snapshot from its listing; it refuses under CI),
   `restore_drill.sh` (a backup restored into an emptied cluster),
+  `beta_runtime_cutover.py` (fences and exports an installed Compose workspace
+  for same-schema candidate staging, with recovery before handoff),
   `made_up_provider_check.py` (adds a made-up token provider to a copy of the
   contract by the provider guide's data steps alone, regenerates, builds the
   runner and runs the conformance suites and a stand-in run of it; FR-076),
@@ -329,7 +334,8 @@ research, and the following code and checks.
   `real_rule_check.sh`, `real_mcp_run.sh` and `real_approval_check.sh`;
 - `.github/workflows/private-workspace.yml` compiles the private guest app
   and tests its runtime composition and retained checkpoint when the Mac or
-  rehearsal sources change;
+  rehearsal sources change, compiles the on-demand image builder and tests its
+  output reader and packager input checks;
 - `.github/workflows/ci.yml`: the API and Swift test suites, the
   migrations-from-zero check, the import check, the home folder check, the image secret
   check, the reply-file check, the capture self-test, the complete-run check of each
@@ -507,6 +513,7 @@ python3 -I scripts/check_model_catalog.py            # model catalog and its use
 python3 -I scripts/test_check_model_catalog.py       # self-test of the catalog check
 python3 -I scripts/test_made_up_provider_check.py    # the data-only claim, quick (copy, add a provider, regenerate, check)
 python3 -I scripts/test_refresh_models.py            # self-test of the maintainer's snapshot refresh
+python3 -I scripts/test_beta_runtime_cutover.py       # crash recovery and fencing for an installed beta
 python3 -I scripts/test_app_compose.py               # self-test of the bundle's compose file
 python3 -I scripts/test_secret_scan.py               # self-test of the secret scan
 python3 -I scripts/test_make_env.py                  # the .env generator, and the example's empty secrets

@@ -69,6 +69,11 @@ class HostedReviewReferenceTest < ActionDispatch::IntegrationTest
     call("get_review_briefing", token: token, ids: { "id" => claim.fetch("review").fetch("id") })
     assert_response :ok
     assert_response_matches_contract
+    bound = Review.find_by!(task_id: task.id).snapshot_hash
+    [ claim, response.parsed_body ].each do |reply|
+      assert_equal bound, reply.fetch("briefing").fetch("review_snapshot_hash") if bound
+      assert_not reply.fetch("briefing").key?("review_snapshot_hash") unless bound
+    end
     if claim.fetch("work_reference") != task.work_reference
       [ claim, response.parsed_body ].each do |reply|
         refute_includes reply.fetch("briefing").to_json, task.work_reference

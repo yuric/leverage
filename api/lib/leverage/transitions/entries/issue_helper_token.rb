@@ -23,11 +23,6 @@ module Leverage
       class IssueHelperToken < Entry
         UNFINISHED = %w[queued picked_up].freeze
 
-        # The result of a request failed by a new helper token: no check ran
-        # under the new helper and nothing was reported.
-        FAILED_RESULT = { "outcome" => "failed", "checks" => [], "tool_version" => nil, "plan" => nil,
-                          "account_email" => nil }.freeze
-
         def load(ctx)
           @name = ctx.request.params["name"]
           raise Invalid, "The helper needs a name" unless @name.is_a?(String) && !@name.empty?
@@ -40,7 +35,7 @@ module Leverage
           helper = issue(ctx, token)
           fail_unfinished_requests(ctx)
           # The earlier helper's token has ended: it makes no more changes.
-          HostedApps.acknowledge_changes(ctx, FAILED_RESULT)
+          HostedApps.acknowledge_changes(ctx, ::HelperRequest::INTERRUPTED_RESULT)
           SeatRuns.reconcile(ctx)
           @result = { "helper_id" => helper.id }
           @once = { "helper_token" => token }
@@ -63,7 +58,7 @@ module Leverage
             next if SeatRestarts.requeue(ctx, request)
             next requeue_removal(ctx, request) if request.kind == HostedApps::REMOVE_APP
 
-            request.update!(state: "failed", finished_at: ctx.at, result: FAILED_RESULT, updated_at: ctx.at)
+            request.update!(state: "failed", finished_at: ctx.at, result: ::HelperRequest::INTERRUPTED_RESULT, updated_at: ctx.at)
             # FR-187: a Share the earlier helper did not finish is a
             # change that failed, and says so in Needs you.
             next HostedApps.record_change(ctx, request, finished: false) if request.kind == HostedApps::SET_SHARE

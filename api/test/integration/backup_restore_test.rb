@@ -456,6 +456,77 @@ class BackupRestoreTest < CommittingTestCase
     on_database(@scratch) { assert_empty Leverage::Replay.diff(walk.workspace_id) }
   end
 
+  test "installed cutover verifies the archive and all frozen workspace watermarks before publishing" do
+    source = "#{@scratch}_source"
+    create_database_from_schema(source)
+    file, marks = on_database(source) do
+      workspaces = [ 718, 719 ].map { |seed| Walk.new(seed: seed).run.workspace_id }.sort
+      marks = workspaces.map do |id|
+        events = Event.where(workspace_id: id)
+        { "id" => id, "count" => events.count, "last" => events.maximum(:seq) }
+      end
+      [ File.join(@folder, B.run!(folder: @folder, keep: 14).file_name), marks ]
+    end
+    checkpoint = File.join(@folder, "state.json")
+    receipt = File.join(@folder, "receipt.json")
+    profile_json, err, status = bin_restore(@scratch, "--target-profile")
+    assert status.success?, err
+    proof = { version: 1, phase: "fenced", generation: SecureRandom.hex(32), target: JSON.parse(profile_json),
+              sha256: Digest::SHA256.file(file).hexdigest, workspaces: marks }
+    stage = [ file, "--stage-runtime", "--source-checkpoint", checkpoint, "--stage-receipt", receipt ]
+    _out, err, status = bin_restore(@scratch, *stage)
+    refute status.success?
+    assert_match(/could not be read/, err)
+    _out, err, status = bin_restore(@scratch, file, "--source-checkpoint", checkpoint)
+    refute status.success?
+    assert_match(/Usage:/, err)
+    [ [ { sha256: "0" * 64 }, /archive digest/ ],
+      [ { phase: "exported" }, /source fence/ ],
+      [ { target: proof[:target].merge("schema" => "0" * 64) }, /same schema/ ],
+      [ { target: proof[:target].merge("build" => "another-build") }, /another destination/ ],
+      [ { workspaces: [] }, /watermarks/ ],
+      [ { workspaces: marks.drop(1) }, /watermarks/ ],
+      [ { workspaces: marks + [ marks.last.merge("id" => SecureRandom.uuid) ] }, /watermarks/ ],
+      [ { workspaces: [ marks.first.merge("last" => marks.first["last"] - 1) ] }, /watermarks/ ] ].each do |change, message|
+      File.write(checkpoint, JSON.generate(proof.merge(change)))
+      _out, err, status = bin_restore(@scratch, *stage)
+      refute status.success?
+      assert_match message, err
+      refute database_exists?(@scratch)
+      refute_path_exists receipt
+      assert_equal [ source ], restoring_databases
+    end
+    File.write(checkpoint, JSON.generate(proof))
+    _out, err, status = bin_restore(@scratch, *stage)
+    assert status.success?, err
+    destination = JSON.parse(File.read(receipt))
+    assert_equal proof[:sha256], destination["sha256"]
+    assert_equal proof[:generation], destination["generation"]
+    assert_equal @scratch, destination["database"]
+    File.unlink(receipt) # Publication completed, the operator never received the result.
+    _out, err, status = bin_restore(@scratch, *stage)
+    assert status.success?, err
+    assert_equal destination, JSON.parse(File.read(receipt))
+    enable = [ "--enable-handoff", checkpoint ]
+    [ proof, proof.merge(phase: "cancelled"),
+      proof.merge(phase: "handed-off", generation: SecureRandom.hex(32), destination: destination),
+      *%w[system_identifier database build stage_id].map { |field|
+        proof.merge(phase: "handed-off", destination: destination.merge(field => "another-target"))
+      } ].each do |invalid|
+      File.write(checkpoint, JSON.generate(invalid))
+      _out, _err, status = bin_restore(@scratch, *enable)
+      refute status.success?
+      assert_raises(PG::ConnectionBad) { PG.connect(host: config[:host], port: config[:port], user: config[:username],
+        password: config[:password], dbname: @scratch) }
+    end
+    File.write(checkpoint, JSON.generate(proof.merge(phase: "handed-off", destination: destination)))
+    2.times do
+      _out, err, status = bin_restore(@scratch, *enable)
+      assert status.success?, err
+    end
+    on_database(@scratch) { marks.each { |row| assert_empty Leverage::Replay.diff(row["id"]) } }
+  end
+
   test "a long runtime destination is never visible while its dump is being staged" do
     walk = Walk.new(seed: 609).run
     file = File.join(@folder, B.run!(folder: @folder, keep: 14).file_name)
