@@ -253,7 +253,8 @@ class OpenapiTest < Minitest::Test
     assert_equal PROVISIONAL_READS.sort, provisional.sort
     stable = owner_reads - provisional
     assert_equal %w[get_analytics get_imaginarium_catalog get_owner_command get_owner_identity get_setup_state get_workspace_export
-      get_workspace_settings list_events list_inbox get_agent_floor search_workspace get_owner_chat list_labels list_views get_view_tasks get_inbox_navigation].sort, stable.sort
+      get_workspace_settings list_events list_inbox get_agent_floor search_workspace get_owner_chat list_labels list_views get_view_tasks get_inbox_navigation
+      get_owner_task_run_transcript].sort, stable.sort
   end
 
   def test_health_is_infrastructure_outside_the_agent_calls

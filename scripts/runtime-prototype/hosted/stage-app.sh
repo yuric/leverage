@@ -8,7 +8,7 @@ if [[ "$#" != 2 || ! -d "$1" || -e "$2" ]]; then
 fi
 : "${LEVERAGE_SIGNING_IDENTITY:?Select a Developer ID Application identity}"
 : "${LEVERAGE_SIGNING_TEAM:?Select the matching Apple signing team ID}"
-[[ "$LEVERAGE_SIGNING_TEAM" =~ ^[A-Z0-9]{10}$ ]]
+[[ "$LEVERAGE_SIGNING_TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo "Invalid Developer ID signing team" >&2; exit 1; }
 requirement="anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$LEVERAGE_SIGNING_TEAM\""
 codesign --verify --strict --deep -R="$requirement" "$1"
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -57,7 +57,8 @@ for component in MacOS/WorkspaceProbe Resources/runtime.iso Resources/base.raw.g
   esac
   plutil -insert "$key" -string "$(shasum -a 256 < "$1/Contents/$component" | cut -d ' ' -f 1)" "$plist"
 done
-[[ -z "$(git -C "$root" status --porcelain --untracked-files=all)" ]]
+changes=$(git -C "$root" status --porcelain --untracked-files=all)
+[[ -z "$changes" ]] || { echo "The checkout changed during packaging" >&2; exit 1; }
 codesign --force --timestamp --options runtime --sign "$LEVERAGE_SIGNING_IDENTITY" "$app"
 codesign --verify --strict --deep -R="$requirement" "$app"
 printf 'Private signed rehearsal app: %s\n' "$app"

@@ -107,6 +107,8 @@ module Leverage
     def item_choices(needs_you, facts)
       needs_you.fetch("choices").filter_map do |choice|
         case choice["when"]
+        when "approved_image_available" then next if facts["cause"] == HostedApps::IMAGE_UNAVAILABLE
+        when "approved_image_unavailable" then next unless facts["cause"] == HostedApps::IMAGE_UNAVAILABLE
         when "no_action_started" then next if facts["any_action_started"]
         when "stopped_by_check" then next unless facts["rule_check_id"]
         end

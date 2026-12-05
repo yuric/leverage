@@ -1386,6 +1386,88 @@ Only the recovery project opens that restored database. The original
 beta project stays fenced. The [beta.6 data rehearsal](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
 used the released image's stock restore. Beta.6 predates the staging flag.
 
+## Preparing an installed beta workspace for a candidate runtime
+
+This operator procedure requires the source checkout and Python on the
+Mac. Keep the installed beta's original Docker engine and volume available
+through cancellation or handoff. Quit the installed app. Start only
+PostgreSQL on the destination, with a new volume and separate backup
+folder. Set the candidate restore service's explicit, unused database
+name as in the staging procedure above. Obtain its profile and save the
+output as `target.json` on the Mac.
+
+```bash
+bin/restore --target-profile
+```
+
+The profile names the cluster, database, build and required migration
+fingerprint. Use the original support folder and Compose project. The
+standard installation uses the values below.
+
+```bash
+support="$HOME/Library/Application Support/leverage"
+project=leverage-app
+cutover() {
+  python3 -I scripts/beta_runtime_cutover.py "$@" --support "$support" --project "$project"
+}
+cutover prepare --target-profile target.json
+```
+
+Prepare takes the app's lock and checks the local engine, project,
+mounted volume, connected containers, installed images and source schema
+before stopping writers. For a beta.6 workspace and a 43-migration
+candidate, open beta.7 normally to verify its pre-upgrade backup and
+migrate the original volume first. After stopping the writers, the
+command runs replay and audit and makes a PostgreSQL custom dump. It
+checks each workspace's event count and last sequence. It parks the
+original environment in the private `runtime-cutover` folder and leaves
+a directory at `server/.env`. Older beta apps report missing database
+passwords. Leave the fence in place. The source command removes the
+database container and retains the volume and all existing backups.
+
+After an interruption, repeat `prepare` with the same profile before
+opening the beta. A source that could have reopened requires a fresh
+export. If Docker is unavailable, restart the original engine and retry.
+A dated backup permits read-only inspection. Keep the operator journal,
+`source.dump` and the parked `original.env` in place. Before handoff,
+`cutover cancel` restores the environment. The old beta can then reopen
+its original volume. A cancelled generation cannot enable its target.
+
+Copy **only** `source.dump` and the fenced `state.json` to a read-only
+mount for the destination. Keep `original.env` on the Mac. Give the
+restore service a separate writable folder to return its receipt.
+
+```bash
+bin/restore /migration/source.dump --stage-runtime \
+  --source-checkpoint /migration/state.json --stage-receipt /out/receipt.json
+```
+
+After replay, audit, digest and watermark checks, the candidate stores a
+unique stage ID on the database and closes it to every PostgreSQL
+connection before publishing its name. The returned receipt binds the
+archive and export generation to this database, cluster and build.
+If receipt delivery fails, rerun the same stage to recover the held
+database's receipt. Return the receipt to the Mac and run the handoff.
+
+```bash
+cutover handoff --stage-receipt receipt.json
+```
+
+This rechecks the original source fence, stores the verified destination
+and disables cancellation. Copy the **updated** `state.json` to the
+destination. The only step that opens the staged database is:
+
+```bash
+bin/restore --enable-handoff /migration/state.json
+```
+
+A lost handoff or enablement response can be retried with the same
+receipt or checkpoint. Once enabled, start the destination services.
+After handoff, recover using a fresh export of the target with its
+writers stopped and a verified reverse restore on a separate compatible
+volume. Preserve all original volumes. The public app does not yet
+perform this handoff or reverse restore.
+
 ## Running the server without the app
 
 This is the developer's path, from the repository root. The API and the

@@ -20,7 +20,8 @@ module V1
       def briefing
         review = Review.where(id: uuid_param!(:id), workspace_id: current_seat.workspace_id, reviewer_seat_id: current_seat.id,
           verdict: nil).where(Leverage::Reads::NextItem::LIVE).take || raise(NotFound, "No such review")
-        render json: { briefing: Leverage::Briefing.build(review, current_seat), work_reference: Task.find(review.task_id).work_reference,
+        render json: { briefing: Leverage::Briefing.build(review, current_seat),
+                       work_reference: Leverage::Briefing.work_reference(Task.find(review.task_id), review: review),
                        review_notes: [] }
       end
     end

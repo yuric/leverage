@@ -206,6 +206,7 @@ struct MentionIsolationCheckTests {
         var promptOnStandardInput: Bool { standIn.promptOnStandardInput }
         var testedToolVersions: [String] { [] }
         var rules: [DetectorRule] { [] }
+        func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript { .unreadable }
         func arguments(_ input: TranslationInput) -> [String] { standIn.arguments(input) }
         func isolatedArguments(_ input: TranslationInput) -> [String] { standIn.isolatedArguments(input) }
         func isolatedEnvironment(_ input: TranslationInput, tool: ToolSettings) -> [String: String] {
@@ -223,6 +224,7 @@ struct MentionIsolationCheckTests {
         let promptOnStandardInput = true
         let testedToolVersions: [String] = []
         let rules: [DetectorRule] = []
+        func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript { .unreadable }
 
         func arguments(_ input: TranslationInput) -> [String] {
             Issue.record("the diagnostic used ordinary tool arguments")

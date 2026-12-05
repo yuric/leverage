@@ -397,14 +397,15 @@
       "prd_item": "Deploy failed",
       "about": "task",
       "hold_reason": "deploy_failed",
-      "prd_choices": "Try the deploy again, which deploys the same digest under the same approval, or waive the action, which takes down only what that deploy created. It names the step that failed and why. Other adds a task comment.",
+      "prd_choices": "Try the deploy again, which deploys the same digest under the same approval, or waive the action, which takes down only what that deploy created. If the approved image is missing or corrupt, return the task for rework and approve its replacement after review. The existing live app stays in place. It names the step that failed and why. Other adds a task comment.",
       "choices": [
-        {"choice": "try_again", "operation_id": "retry_deploy", "when": null, "solution": "Retry deploying the approved image.", "values": []},
-        {"choice": "waive", "operation_id": "waive_action", "when": null, "solution": "Waive this deploy and take down what it created.", "values": []},
+        {"choice": "try_again", "operation_id": "retry_deploy", "when": "approved_image_available", "solution": "Retry deploying the approved image.", "values": []},
+        {"choice": "waive", "operation_id": "waive_action", "when": "approved_image_available", "solution": "Waive this deploy and take down what it created.", "values": []},
+        {"choice": "return_for_rework", "operation_id": "return_for_rework", "when": "approved_image_unavailable", "solution": "Review replacement files on this task.", "values": ["criterion_ids"]},
         {"choice": "other", "operation_id": "add_task_comment", "when": null, "solution": "Other", "values": ["text"]}
       ],
-      "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "cause": {"type": "string", "enum": ["push_failed", "health_check_failed", "hosting_unreachable", "receipt_invalid", "no_helper_running"]}}, "required": ["action_id", "cause"]},
-      "closes": "Try again and Waive close it, and so does a valid receipt recorded for the action (FR-178, FR-180).",
+      "facts": {"type": "object", "additionalProperties": false, "properties": {"action_id": {"type": "string", "format": "uuid"}, "cause": {"type": "string", "enum": ["approved_image_unavailable", "push_failed", "health_check_failed", "hosting_unreachable", "receipt_invalid", "no_helper_running"]}}, "required": ["action_id", "cause"]},
+      "closes": "Return for rework, Try again and Waive close it, and so does a valid receipt recorded for the action (FR-178, FR-180).",
       "initial_revision": 1,
       "revision_bumped_by": ["add_comment", "delete_content", "submit_job_result"]
     },

@@ -54,6 +54,7 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
   FAMILY = {
     "claim_next_task" => :claim, "claim_next_review" => :claim, "claim_next_job" => :claim,
     "get_task_briefing" => :briefing, "get_review_briefing" => :briefing,
+    "get_task_runs" => :briefing, "get_task_run_transcript" => :briefing, "record_transcript" => :task,
     "acknowledge_task_briefing" => :task, "heartbeat_task" => :task, "start_criterion" => :task, "pass_criterion" => :task,
     "ask_question" => :task, "request_access" => :task, "report_cost" => :task, "submit_task" => :task, "release_task" => :task,
     "add_comment" => :task, "resolve_tag" => :task, "downgrade_tag" => :task,
@@ -194,8 +195,11 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     case FAMILY.fetch(operation_id)
     when :claim then claim_work(operation_id, holder)
     when :briefing
-      if operation_id == "get_task_briefing"
+      if %w[get_task_briefing get_task_runs].include?(operation_id)
         Target.new(ids: { "id" => working_task(holder).id })
+      elsif operation_id == "get_task_run_transcript"
+        task = working_task(holder)
+        Target.new(ids: { "id" => task.id, "rid" => TaskRun.find_by!(task_id: task.id).id })
       else
         Target.new(ids: { "id" => open_review_of(scenario.task(state: "in_review"), holder).id })
       end
@@ -270,6 +274,7 @@ class RolesMatrixTest < ActionDispatch::IntegrationTest
     when "request_access" then { "description" => "Open the sample folder." }
     when "report_cost" then { "tokens" => 10, "spend" => 0 }.merge(job ? { "job_id" => job.id } : {})
     when "add_comment" then { "text" => "A made-up comment." }
+    when "record_transcript" then { "entries" => [] }
     end
     Target.new(ids: ids, body: body)
   end

@@ -501,6 +501,7 @@ struct MentionFlowTests {
         let promptOnStandardInput = true
         let testedToolVersions: [String] = []
         let rules: [DetectorRule] = []
+        func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript { .unreadable }
 
         func arguments(_ input: TranslationInput) -> [String] {
             Issue.record("The process used the ordinary harness arguments")

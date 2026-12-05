@@ -10,9 +10,9 @@ module Leverage
       # reserved app's removal there too. In Finishing, waiving a deploy also closes its
       # build_unavailable or deploy_failed hold and fails its unfinished
       # requests; waiving a started one asks the helper to take down only
-      # what that deploy created (remove_app, scope deploy, its last grant),
-      # and waiving one that never started asks it to remove the app whose
-      # place a push grant may hold (scope app; HostedApps.teardown_of).
+      # what that deploy created, scoped to its recorded grant even after
+      # rework. Without a recorded grant it removes only a reservation
+      # for which the helper took up the deploy request (FR-180).
       class WaiveAction < Entry
         HOLDS = (%w[action_stopped action_unconfirmed] + HostedApps::HOLD_REASONS).freeze
 
@@ -29,6 +29,9 @@ module Leverage
         def refusals(_ctx)
           return [ state_refusal(@task.state, in_review_guards) ].compact if @task.state == "in_review"
 
+          if HostedApps.deploy?(@action) && HostedApps.replacing_image?(HostedApps.open_hold(@task, "deploy_failed"))
+            return [ state_refusal(@task.state, [ "approved_image_unavailable" ]) ].compact
+          end
           guards = if Actions.owner_approval_holds(@action).any?
             [ "held_owner_approval" ]
           elsif waivable?
@@ -36,7 +39,7 @@ module Leverage
           else
             []
           end
-          [ state_refusal(@task.state, guards) ].compact
+          [ state_refusal(@task.state, guards + [ "approved_image_available" ]) ].compact
         end
 
         def perform(ctx)
@@ -64,7 +67,7 @@ module Leverage
         end
 
         # A deploy returned for rework after the helper took up its
-        # deploy_app request may hold a reserved app (teardown_of).
+        # deploy_app request may hold a reservation or a prior grant (teardown_of).
         def waive_in_review(ctx)
           teardown = HostedApps.teardown_of(@task, @action)
           HostedApps.withdraw(ctx, @task, HostedApps::SNAPSHOT)

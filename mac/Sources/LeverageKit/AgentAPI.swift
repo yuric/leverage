@@ -51,6 +51,18 @@ public protocol AgentAPI: Sendable {
 
     func releaseTask(taskID: UUID, reason: ReleaseReason, key: IdempotencyKey) async throws -> PlainOutcome
 
+    // Run transcripts (FR-199 to FR-203).
+
+    /// `get_task_runs`: the task's runs, oldest first, with their
+    /// transcript paths.
+    func taskRuns(taskID: UUID) async throws -> TaskRunsResponse
+    /// `get_task_run_transcript`: one run's transcript.
+    func taskRunTranscript(taskID: UUID, runID: UUID) async throws -> TaskRunTranscript
+    /// `record_transcript`: adds entries to the transcript of the seat's
+    /// current run on the task.
+    func recordTranscript(taskID: UUID, _ request: RecordTranscriptRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<RecordTranscriptResult>
+
     // Reviewing.
 
     /// `claim_next_review`.
@@ -133,6 +145,19 @@ extension AgentAPI {
 
     public func getAccessResponse(taskID: UUID, requestID: UUID) async throws -> AccessRequest {
         throw LeverageClientError.unsupportedOperation(.getAccessResponse)
+    }
+
+    public func taskRuns(taskID: UUID) async throws -> TaskRunsResponse {
+        throw LeverageClientError.unsupportedOperation(.getTaskRuns)
+    }
+
+    public func taskRunTranscript(taskID: UUID, runID: UUID) async throws -> TaskRunTranscript {
+        throw LeverageClientError.unsupportedOperation(.getTaskRunTranscript)
+    }
+
+    public func recordTranscript(taskID: UUID, _ request: RecordTranscriptRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<RecordTranscriptResult> {
+        throw LeverageClientError.unsupportedOperation(.recordTranscript)
     }
 
     public func declareCapabilities(_ request: CapabilityDeclaration, key: IdempotencyKey) async throws -> PlainOutcome {

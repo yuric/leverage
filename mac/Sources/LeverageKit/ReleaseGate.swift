@@ -131,6 +131,7 @@ public final class ReleaseGate {
     private enum Failure: Error { case temporary, invalid }
     private let buildID: String
     private let folder: URL
+    private let stagedManifest: Bool
     private let now: @MainActor () -> Date
     private let elapsed: @MainActor () -> TimeInterval
     private let boot: UUID
@@ -153,12 +154,22 @@ public final class ReleaseGate {
         self.init(buildID: buildID, folder: folder, now: Date.init, fetch: Self.fetchManifest)
     }
 
+    #if LEVERAGE_MANAGED_CANDIDATE
+    #if LEVERAGE_PUBLIC_RELEASE || LEVERAGE_GUEST_REHEARSAL
+    #error("An installed staging candidate cannot be a public release or a driven rehearsal.")
+    #endif
+    public nonisolated convenience init(stagedBuildID: String, folder: URL, manifest: URL) {
+        self.init(buildID: stagedBuildID, folder: folder, stagedManifest: true, fetch: { try Data(contentsOf: manifest) })
+    }
+    #endif
+
     nonisolated init(buildID: String, folder: URL, now: @escaping @MainActor () -> Date = Date.init,
                      elapsed: @escaping @MainActor () -> TimeInterval = HostedLeaseClock.elapsed,
-                     boot: UUID = HostedLeaseClock.bootID,
+                     boot: UUID = HostedLeaseClock.bootID, stagedManifest: Bool = false,
                      fetch: @escaping @MainActor () async throws -> Data) {
         self.buildID = buildID
         self.folder = folder
+        self.stagedManifest = stagedManifest
         self.now = now
         self.elapsed = elapsed
         self.boot = boot
@@ -226,10 +237,20 @@ public final class ReleaseGate {
                               (old.status != .withdrawn || next.status == .withdrawn)
                       }) else { throw Failure.invalid }
             }
+            var allowedUntil = current + Self.lifetime
+            #if LEVERAGE_MANAGED_CANDIDATE
+            // The private candidate ships its own signed, short-lived manifest.
+            // Bound the API record as well as the Mac's decision to that expiry.
+            if stagedManifest {
+                guard let staged = try JSONSerialization.jsonObject(with: result.get()) as? [String: Any],
+                      let expiry = staged["staging_expires_at"] as? Double, current < expiry else { throw Failure.invalid }
+                allowedUntil = min(allowedUntil, expiry)
+            }
+            #endif
             let decision = manifest.decision(for: buildID)
             try save(Record(manifest: manifest, build_id: buildID, verified_at: current,
                             clock: clock, remaining: Self.lifetime,
-                            permit_until: decision == .allowed ? current + Self.lifetime : 0,
+                            permit_until: decision == .allowed ? allowedUntil : 0,
                             usable_offline: decision == .allowed))
             if decision == .allowed, let target = response.approvedUpdate,
                let installed = manifest.builds.first(where: { $0.id == buildID }), installed.sequence < target.sequence {
@@ -282,7 +303,19 @@ public final class ReleaseGate {
 
     private func save(_ record: Record) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #if LEVERAGE_MANAGED_CANDIDATE
+        if stagedManifest {
+            // The guest sees only this directory, read-only. Its unprivileged
+            // Rails UID must be able to read it even under a private host umask.
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        }
+        #endif
         try JSONEncoder().encode(record).write(to: recordURL, options: .atomic)
+        #if LEVERAGE_MANAGED_CANDIDATE
+        if stagedManifest {
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: recordURL.path)
+        }
+        #endif
         deadline = record.permit_until > 0 ? Date(timeIntervalSince1970: record.permit_until) : nil
     }
 

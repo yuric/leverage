@@ -116,7 +116,12 @@ enum ShellCopy: OwnerFacingCopy {
         case .tryAgain: "Try again"
 
         case .startingTitle: "Starting Leverage"
-        case .startingBody: "Getting the server ready on this Mac. This takes a few seconds."
+        case .startingBody:
+            #if LEVERAGE_MANAGED_CANDIDATE
+            "Preparing your workspace on this Mac. The first launch can take a few minutes."
+            #else
+            "Getting the server ready on this Mac. This takes a few seconds."
+            #endif
         case .dockerMissingTitle: "Leverage needs Docker Desktop"
         case .dockerMissingBody:
             "Leverage keeps your work in a small server that runs in Docker Desktop on this Mac. Install Docker Desktop, open it once, then check again."
@@ -143,7 +148,11 @@ enum ShellCopy: OwnerFacingCopy {
         case .newerSchemaBody: "This build cannot open the database on this Mac. Install a compatible release from Finder. Your workspace has been preserved."
         case .serverFailedTitle: "Leverage could not start"
         case .serverFailedBody:
+            #if LEVERAGE_MANAGED_CANDIDATE
+            "The workspace could not start. Try again. Details are in logs/app.log in the Leverage Managed Candidate support folder."
+            #else
             "Something stopped the server from starting. Check that Docker Desktop is running, then try again. The reason is in logs/app.log in Leverage's support folder."
+            #endif
         case .databasePasswordsMissingTitle: "Leverage's database needs its password back"
         case .databasePasswordsMissingBody:
             "Your work is still in Docker on this Mac, but the file in Leverage's support folder that held the database's passwords is gone. Leverage changed nothing. DEPLOY.md, under \"If the server folder was lost\", says how to get it back; then try again."

@@ -91,6 +91,10 @@ class HostedAppsTest < ActiveSupport::TestCase
     actions = Action.where(task_id: @task.id).order(:position).map { |action| { "kind" => action.kind, "description" => action.description } }
     assert with_hosting_key { apply("complete_contract", @owner, edit_params(actions)) }.completed?
     assert apply("claim", @builder).completed?
+    pass_current_review
+  end
+
+  def submit_current_round
     briefing = Leverage::Briefing.hash_for(@task.reload, seat: @builder)
     assert apply("acknowledge_briefing", @builder, { "id" => @task.id, "briefing_hash" => briefing }).completed?
     Criterion.where(task_id: @task.id, kind: "build", removed_at: nil).pluck(:id).each do |id|
@@ -98,11 +102,19 @@ class HostedAppsTest < ActiveSupport::TestCase
       assert apply("pass_criterion", @builder, { "id" => @task.id, "cid" => id, "evidence" => evidence }).completed?
     end
     assert submit.completed?
+  end
+
+  def pass_current_review(snapshot_hash: HASH)
+    submit_current_round
     # A waived deploy asks for no snapshot.
     if (asked = request("snapshot_work"))
-      snapshot = { "id" => @task.id, "helper_request_id" => asked.id, "snapshot_hash" => HASH, "snapshot_path" => "/tmp/t2" }
+      snapshot = { "id" => @task.id, "helper_request_id" => asked.id, "snapshot_hash" => snapshot_hash, "snapshot_path" => "/tmp/t2" }
       assert apply("record_work_snapshot", @helper, snapshot).completed?
     end
+    pass_submitted_review
+  end
+
+  def pass_submitted_review
     reviewer = Seat.find_by!(workspace_id: @workspace_id, role: "reviewer")
     assert apply("claim_review", reviewer).completed?
     review = Review.where(task_id: @task.id).order(:round).last
@@ -110,6 +122,331 @@ class HostedAppsTest < ActiveSupport::TestCase
     assert apply("acknowledge_review_briefing", reviewer, { "id" => review.id, "briefing_hash" => hash }).completed?
     verdict = { "id" => review.id, "verdict" => "passed", "failed_criteria" => [], "notes" => "Fine.", "tokens" => 1, "spend" => 0 }
     assert apply("pass_review", reviewer, verdict).completed?
+  end
+
+  test "a missing approved image can be reviewed again on its started task" do
+    at(:started)
+    previous = @action.reload.grant_id
+    fixture_audit = Leverage::LogAudit.call(@workspace_id)
+    before = @task.round
+    original_item = InboxItem.where(workspace_id: @workspace_id, kind: "approval").order(:opened_at).last!
+    previous_approval = { "item_id" => original_item.id, "revision" => original_item.revision, "choice" => "approve", "shown_values" => { "image_digest" => @action.image_digest } }
+    assert apply("report_deploy_failed", @helper, { "id" => @action.id, "helper_request_id" => request(H::DEPLOY_APP).id,
+      "cause" => "approved_image_unavailable" }).completed?
+    item = InboxItem.find_by!(hold_id: held("deploy_failed").id, state: "open")
+    assert_equal %w[return_for_rework other], item.choices
+    assert_equal "invalid_state", refused(apply("retry_deploy", @owner, { "id" => @action.id }))
+    assert_equal false, card[:remove_offered]
+    assert_equal "invalid_state", refused(apply("remove_app", @owner, { "id" => @action.id }))
+    assert_equal "invalid_state", refused(apply("waive_action", @owner, { "id" => @action.id }))
+    assert_nil request(H::REMOVE_APP), "a stale client cannot remove the running app from image recovery"
+    criteria = Criterion.where(task_id: @task.id, kind: "build", removed_at: nil).pluck(:id)
+    choice = Leverage::InboxSolutions.options(item).find { |option| option.fetch(:choice) == "return_for_rework" }
+    assert choice
+    binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "return_for_rework", "shown_values" => choice.fetch(:shown_values) }
+    assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => criteria, "binding" => binding }).completed?
+    assert_equal before + 1, @task.reload.round
+    assert_equal "contracted", @action.reload.state
+    assert_nil @action.approved_by_kind
+    assert_equal "resolved", item.reload.state
+    assert_equal "return_for_rework", Event.where(subject_id: item.id, type: "inbox.resolved").last.payload["choice"]
+    assert_nil request(H::REMOVE_APP)
+    assert_nil request(H::DEPLOY_APP)
+    assert_equal "receipt_stale", H.receipt_guard(@action, @task, { "grant_id" => previous }, at: Time.current)
+
+    assert apply("claim", @builder).completed? if @task.state == "ready"
+    pass_current_review(snapshot_hash: "b" * 64)
+    built = request(H::BUILD)
+    assert_equal "b" * 64, built.params.fetch("snapshot_hash")
+    replacement_digest = "f" * 64
+    assert apply("record_image_digest", @helper, { "id" => @action.id, "helper_request_id" => built.id,
+      "image_digest" => replacement_digest, "snapshot_hash" => built.params.fetch("snapshot_hash") }).completed?
+    assert_equal "requested", @action.reload.state
+    assert_nil request(H::DEPLOY_APP)
+    assert_not apply("approve_action", @owner, { "id" => @action.id, "binding" => previous_approval }).completed?
+    assert_nil request(H::DEPLOY_APP)
+    assert approve_deploy.completed?
+    deploy = request(H::DEPLOY_APP)
+    assert_equal replacement_digest, deploy.params.fetch("image_digest")
+    assert apply("start_action", @helper, { "id" => @action.id, "grant_id" => "grant-replacement", "helper_request_id" => deploy.id }).completed?
+    with_hosting_key do
+      assert_equal "invalid_state", refused(apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: previous) }))
+      assert apply("record_deploy_receipt", @helper, { "id" => @action.id, "receipt" => receipt(grant: "grant-replacement", digest: replacement_digest) }).completed?
+    end
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_equal fixture_audit, Leverage::LogAudit.call(@workspace_id), "the new events have no audit findings"
+    assert_equal "done", @task.reload.state
+    assert_nil request(H::REMOVE_APP)
+  end
+
+  # The hosting service may still be serving the first grant, whose
+  # receipt never reached the workspace. Only the second grant can be
+  # removed, even after its action re-enters a new round.
+  %w[cancel snapshot_failed build_unavailable stopped].each do |ending|
+    test "image recovery #{ending} limits teardown to the interrupted grant" do
+      removal_offered_for_an_unrecorded_app
+      assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
+      second = Leverage::Transitions::MarkRead.helper_request(request(H::DEPLOY_APP))
+      assert_equal "picked_up", second.state
+      assert apply("report_request_progress", @helper, { "id" => second.id, "step" => "upload" }).completed?
+      assert apply("start_action", @helper, { "id" => @action.id, "grant_id" => "second-grant", "helper_request_id" => second.id }).completed?
+      assert apply("report_deploy_failed", @helper, { "id" => @action.id, "helper_request_id" => second.id,
+        "cause" => "approved_image_unavailable" }).completed?
+      assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => [] }).completed?
+      assert_nil request(H::REMOVE_APP)
+      if ending == "cancel"
+        assert apply("cancel", @owner, { "id" => @task.id }).completed?
+      else
+        assert apply("claim", @builder).completed? if @task.reload.state == "ready"
+        if ending == "snapshot_failed"
+          submit_current_round
+          assert apply("report_snapshot_failed", @helper, { "id" => @task.id,
+            "helper_request_id" => request(H::SNAPSHOT).id, "cause" => "copy_failed" }).completed?
+        else
+          pass_current_review
+          image = { "id" => @action.id, "helper_request_id" => request(H::BUILD).id }
+          if ending == "build_unavailable"
+            assert apply("report_build_unavailable", @helper, image.merge("cause" => "docker_not_running")).completed?
+          else
+            assert apply("record_image_digest", @helper, image.merge("image_digest" => "f" * 64, "snapshot_hash" => HASH)).completed?
+            assert apply("stop_action", @owner, { "id" => @action.id, "binding" => stop_binding }).completed?
+          end
+        end
+        assert apply("waive_action", @owner, { "id" => @action.id }).completed?
+      end
+      assert_equal [ [ "deploy", "second-grant" ] ],
+        H.unfinished(@task, H::REMOVE_APP, action: @action).map { |r| r.params.values_at("scope", "grant_id") }
+    end
+  end
+
+  test "a missing approved image before Start offers rework without a grant" do
+    at(:approved)
+    asked = request(H::DEPLOY_APP)
+    assert apply("report_deploy_failed", @helper, { "id" => @action.id, "helper_request_id" => asked.id,
+      "cause" => "approved_image_unavailable" }).completed?
+    assert_equal %w[return_for_rework other], InboxItem.find_by!(hold_id: held("deploy_failed").id).choices
+    assert_nil @action.reload.grant_id
+    assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => [] }).completed?
+    assert_equal "contracted", @action.reload.state
+    assert_nil request(H::REMOVE_APP)
+  end
+
+  test "the same-digest retry detects a lost image after the old helper timed out" do
+    at(:started)
+    interrupted = request(H::DEPLOY_APP)
+    silent(interrupted)
+    assert_equal [ interrupted.id ], timer.result.fetch("timed_out_request_ids")
+    assert apply("retry_deploy", @owner, { "id" => @action.id }).completed?
+    retry_request = request(H::DEPLOY_APP)
+    assert_not_equal interrupted.id, retry_request.id
+    assert apply("report_deploy_failed", @helper, { "id" => @action.id, "helper_request_id" => retry_request.id,
+      "cause" => "approved_image_unavailable" }).completed?
+    assert_equal %w[return_for_rework other], InboxItem.find_by!(hold_id: held("deploy_failed").id).choices
+    assert_equal 1, H.starts(@action).count
+    assert_nil request(H::REMOVE_APP)
+  end
+
+  test "image recovery waits for an existing unconfirmed outward action" do
+    at(:started)
+    other = Action.create!(workspace_id: @workspace_id, task_id: @task.id, position: 2, kind: "send",
+      state: "started", description: "Send the notice.")
+    assert apply("report_deploy_failed", @helper, { "id" => @action.id, "helper_request_id" => request(H::DEPLOY_APP).id,
+      "cause" => "approved_image_unavailable" }).completed?
+    hold = Hold.create!(workspace_id: @workspace_id, task_id: @task.id, project_id: @task.project_id, reason: "action_unconfirmed",
+      action_id: other.id, opened_at: Time.current, opened_by_kind: "app")
+    item = InboxItem.find_by!(hold_id: held("deploy_failed").id)
+    assert_not_includes Leverage::InboxSolutions.options(item).pluck(:choice), "return_for_rework"
+    params = { "id" => @task.id, "criterion_ids" => [] }
+    assert_equal "invalid_state", refused(apply("return_for_rework", @owner, params))
+    assert_nil hold.reload.closed_at
+    assert apply("mark_action_done", @owner, { "id" => other.id }).completed?
+    assert_includes Leverage::InboxSolutions.options(item).pluck(:choice), "return_for_rework"
+    assert apply("return_for_rework", @owner, params).completed?
+    assert_equal "done", other.reload.state
+    assert_equal "invalid_state", refused(edit_deploy([ { "kind" => "deploy", "description" => @action.description } ]))
+    assert_equal "done", other.reload.state
+  end
+
+  def fail_image_with_started_actions(start_publish: true)
+    at(:image)
+    @replacement = @runner.scenario.seat(role: "builder", credential: Credential.find(@builder.credential_id))
+    orchestrator = @runner.scenario.seat(role: "orchestrator", credential: Credential.find(@builder.credential_id))
+    @runner.scenario.rule(key: "orchestrator_approves_actions", origin: "shipped")
+    @audit_before_recovery = Leverage::LogAudit.call(@workspace_id)
+    assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => [] }).completed?
+    edit = edit_deploy([ { "kind" => "send", "description" => "Send the notice." },
+      { "kind" => "publish", "description" => "Publish the report." },
+      { "kind" => "deploy", "description" => @action.description } ])
+    assert edit.completed?, edit.refusal.inspect
+    @action = Action.find_by!(task_id: @task.id, kind: "deploy")
+    pass_review_again
+    sent = Action.find_by!(task_id: @task.id, kind: "send")
+    published = Action.find_by!(task_id: @task.id, kind: "publish")
+    build = request(H::BUILD)
+    assert apply("record_image_digest", @helper, { "id" => @action.id, "helper_request_id" => build.id,
+      "image_digest" => DIGEST, "snapshot_hash" => HASH }).completed?
+    2.times do
+      assert apply("claim_job", orchestrator).completed?
+      job = Job.find_by!(task_id: @task.id, kind: "approval", claimed_by_seat_id: orchestrator.id, state: "claimed")
+      result = { "decision" => "approve", "reason" => "The action matches the task." }
+      assert apply("submit_job_result", orchestrator, { "id" => job.id, "result" => result, "tokens" => 1, "spend" => 0 }).completed?
+    end
+    assert_equal [ orchestrator.id, orchestrator.id ], [ sent.reload.approved_by_id, published.reload.approved_by_id ]
+    assert approve_deploy.completed?
+    hash = Leverage::Briefing.hash_for(@task.reload, seat: @builder)
+    assert apply("acknowledge_briefing", @builder, { "id" => @task.id, "briefing_hash" => hash }).completed?
+    started = start_publish ? [ sent, published ] : [ sent ]
+    started.each do |action|
+      assert apply("start_action", @builder, { "id" => @task.id, "aid" => action.id }).completed?
+    end
+    yield sent, published if block_given?
+    deploy = request(H::DEPLOY_APP)
+    assert apply("start_action", @helper, { "id" => @action.id, "helper_request_id" => deploy.id, "grant_id" => "first-grant" }).completed?
+    assert apply("report_deploy_failed", @helper, { "id" => @action.id, "helper_request_id" => deploy.id,
+      "cause" => "approved_image_unavailable" }).completed?
+    [ sent, published ]
+  end
+
+  def pass_replacement_review(sent, published)
+    started = [ sent, published ].select { |action| action.reload.state == "started" }
+    assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => [] }).completed?
+    assert_equal "started", sent.reload.state
+    # A contract edit in the replacement round cannot forget that Send
+    # and Publish have already started and create fresh copies.
+    assert_equal "invalid_state", refused(edit_deploy([ { "kind" => "deploy", "description" => @action.description } ]))
+    assert started.all? { |action| action.reload.state == "started" }
+    first = @builder
+    if @task.reload.state == "working"
+      assert apply("release", first, { "id" => @task.id, "reason" => "stopping" }).completed?
+    end
+    @builder = @replacement
+    assert apply("claim", @builder).completed?
+    pass_current_review(snapshot_hash: "e" * 64)
+    assert_equal @builder.id, @task.reload.builder_seat_id
+  end
+
+  def unconfirmed_actions = Hold.where(task_id: @task.id, reason: "action_unconfirmed", closed_at: nil)
+
+  def approve_replacement_deploy
+    build = request(H::BUILD)
+    assert apply("record_image_digest", @helper, { "id" => @action.id, "helper_request_id" => build.id,
+      "image_digest" => "f" * 64, "snapshot_hash" => build.params.fetch("snapshot_hash") }).completed?
+    assert approve_deploy.completed?
+  end
+
+  def assert_recovery_audit
+    assert_empty Leverage::Replay.diff(@workspace_id)
+    assert_equal @audit_before_recovery, Leverage::LogAudit.call(@workspace_id)
+  end
+
+  test "a replacement builder cannot repeat an outward action the previous builder started" do
+    sent, published = fail_image_with_started_actions
+    pass_replacement_review(sent, published)
+    holds = unconfirmed_actions
+    assert_equal [ sent.id, published.id ].sort, holds.pluck(:action_id).sort
+    items = InboxItem.where(hold_id: holds.select(:id)).index_by { |item| item.facts.fetch("action_ids").sole }
+    assert items.values.all? { |item| item.facts.fetch("builder_announced_start") }
+    assert_not apply("report_action_done", @builder, { "id" => @task.id, "aid" => sent.id }).completed?
+    approve_replacement_deploy
+    assert_equal "invalid_state", refused(apply("offer_task_again", @owner, { "id" => @task.id }))
+    # Settle the second action first. Its decision cannot also release Send.
+    assert apply("mark_action_done", @owner, { "id" => published.id }).completed?
+    assert_equal "done", published.reload.state
+    assert_equal [ sent.id ], holds.pluck(:action_id)
+    # Even a recorded report is invalid in this round until the owner
+    # explicitly offers this particular action again.
+    Event.transaction(requires_new: true) do
+      early = @runner.scenario.append("action.reported_done", task: @task, subject: sent)
+      findings = Leverage::LogAudit.action_findings(@workspace_id, early.seq - 1)
+      assert findings.any? { |line| line.include?("no earlier action.approved") }, findings.inspect
+      raise ActiveRecord::Rollback
+    end
+    item = items.fetch(sent.id)
+    pick = Leverage::InboxSolutions.options(item).find { |option| option[:choice] == "offer_again" }
+    assert pick
+    binding = { "item_id" => item.id, "revision" => item.revision, "choice" => "offer_again", "shown_values" => pick[:shown_values] }
+    assert apply("offer_task_again", @owner, { "id" => @task.id, "binding" => binding }).completed?
+    assert_empty holds
+    hash = Leverage::Briefing.hash_for(@task.reload, seat: @builder)
+    assert apply("acknowledge_briefing", @builder, { "id" => @task.id, "briefing_hash" => hash }).completed?
+    assert_equal "invalid_state", refused(apply("start_action", @builder, { "id" => @task.id, "aid" => sent.id })),
+      "the replacement builder may report the previous Start only"
+    assert apply("report_action_done", @builder, { "id" => @task.id, "aid" => sent.id }).completed?
+    assert_equal "done", sent.reload.state
+    assert_equal 1, Event.where(task_id: @task.id, subject_id: sent.id, type: "action.started").count
+    assert_recovery_audit
+  end
+
+  test "a stale unbound Offer cannot resolve the only remaining carried action" do
+    sent, published = fail_image_with_started_actions
+    pass_replacement_review(sent, published)
+    approve_replacement_deploy
+    assert apply("mark_action_done", @owner, { "id" => published.id }).completed?
+    assert_equal [ sent.id ], unconfirmed_actions.pluck(:action_id)
+    assert_equal "invalid_state", refused(apply("offer_task_again", @owner, { "id" => @task.id }))
+    assert_equal [ sent.id ], unconfirmed_actions.pluck(:action_id)
+    assert_recovery_audit
+  end
+
+  [ :before_rework, :after_review ].each do |when_overturned|
+    test "overturning the started Send #{when_overturned} leaves it stopped and refuses rework" do
+      sent, published = fail_image_with_started_actions(start_publish: false)
+      pass_replacement_review(sent, published) if when_overturned == :after_review
+      assert apply("overturn_approval", @owner, { "id" => sent.id }).completed?
+      stopped = held("action_stopped")
+      assert_equal sent.id, stopped.action_id
+      held_item = InboxItem.find_by!(hold_id: stopped.id, state: "open")
+      affected = when_overturned == :before_rework ? held("deploy_failed") : unconfirmed_actions.find_by!(action_id: sent.id)
+      assert affected
+      options = Leverage::InboxSolutions.options(held_item).pluck(:choice)
+      if when_overturned == :before_rework
+        recovery_item = InboxItem.find_by!(hold_id: affected.id, state: "open")
+        options += Leverage::InboxSolutions.options(recovery_item).pluck(:choice)
+      end
+
+      outcome = apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => [] })
+      assert_equal [ false, "invalid_state" ], [ options.include?("return_for_rework"), refused(outcome) ]
+      assert_equal "stopped", sent.reload.state
+      assert_nil stopped.reload.closed_at
+      assert_nil affected.reload.closed_at
+      assert_equal 1, Event.where(task_id: @task.id, subject_id: sent.id, type: "action.started").count
+      assert_recovery_audit
+
+      assert apply("waive_action", @owner, { "id" => sent.id }).completed?
+      assert stopped.reload.closed_at
+      if when_overturned == :before_rework
+        assert_includes Leverage::InboxSolutions.options(recovery_item).pluck(:choice), "return_for_rework"
+        assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => [] }).completed?
+      else
+        assert affected.reload.closed_at
+      end
+      assert_equal "waived", sent.reload.state
+      assert_recovery_audit
+    end
+  end
+
+  test "replacement review completes the task when its other actions are done and Deploy was waived after snapshot failure" do
+    sent, published = fail_image_with_started_actions do |*actions|
+      actions.each do |action|
+        assert apply("report_action_done", @builder, { "id" => @task.id, "aid" => action.id }).completed?
+      end
+    end
+    previous_round = @task.reload.round
+    assert apply("return_for_rework", @owner, { "id" => @task.id, "criterion_ids" => [] }).completed?
+    assert_equal previous_round + 1, @task.reload.round
+    assert apply("claim", @builder).completed? if @task.state == "ready"
+    submit_current_round
+    snapshot = request(H::SNAPSHOT)
+    assert apply("report_snapshot_failed", @helper, { "id" => @task.id, "helper_request_id" => snapshot.id,
+      "cause" => "copy_failed" }).completed?
+    assert apply("waive_action", @owner, { "id" => @action.id }).completed?
+    assert_equal %w[done done waived], [ sent.reload.state, published.reload.state, @action.reload.state ]
+
+    pass_submitted_review
+    assert_equal "done", @task.reload.state, "the review finished with no outward action left to perform"
+    assert_nil request(H::BUILD)
+    assert_nil request(H::DEPLOY_APP)
+    assert_recovery_audit
   end
 
   # --- the snapshot ---------------------------------------------------------
@@ -155,6 +492,16 @@ class HostedAppsTest < ActiveSupport::TestCase
     refute H.local_folder?(nil)
   end
 
+  test "only a frozen review briefing carries the helper's recorded snapshot digest" do
+    at(:snapshot)
+    review = Review.find_by!(task_id: @task.id)
+    reviewer = Seat.find_by!(workspace_id: @workspace_id, role: "reviewer")
+    assert_equal HASH, Leverage::Briefing.for(review, seat: reviewer).fetch("review_snapshot_hash")
+    assert_not Leverage::Briefing.for(@task, seat: @builder).key?("review_snapshot_hash")
+    review.snapshot_hash = nil
+    assert_not Leverage::Briefing.for(review, seat: reviewer).key?("review_snapshot_hash")
+  end
+
   test "a snapshot is recorded once a round, and only for the request asked" do
     at(:submitted)
     asked = request("snapshot_work")
@@ -193,6 +540,51 @@ class HostedAppsTest < ActiveSupport::TestCase
     snapshot = { "id" => @task.id, "helper_request_id" => asked.id, "snapshot_hash" => HASH, "snapshot_path" => "/tmp/t1" }
     assert apply("record_work_snapshot", @helper, snapshot).completed?
     assert_nil held("snapshot_failed")
+  end
+
+  { submitted: [ H::SNAPSHOT, "retry_snapshot" ], review_passed: [ H::BUILD, "retry_build" ],
+    approved: [ H::DEPLOY_APP, "retry_deploy" ], started: [ H::DEPLOY_APP, "retry_deploy" ] }.each do |point, (kind, retry_command)|
+    test "a helper restart leaves #{kind} at #{point} recoverable through the owner card" do
+      at(point)
+      interrupted = request(kind)
+      assert apply("issue_helper_token", @owner, { "name" => "Replacement helper" }).completed?
+      assert_equal "failed", interrupted.reload.state
+      @helper.update!(last_reported_at: Time.current)
+      assert_nil request(kind), "a restart must not dispatch outgoing work"
+      assert_empty timer.result.fetch("timed_out_request_ids"), "respect the normal silence period"
+      silent(interrupted)
+      assert_equal [ interrupted.id ], timer.result.fetch("timed_out_request_ids")
+      item = InboxItem.find_by!(hold_id: held(H::HOLD_OF.fetch(kind)).id)
+      assert_equal "no_helper_running", item.facts["cause"]
+      assert_nil request(kind), "the timer offers an owner choice"
+      assert_empty timer.result.fetch("timed_out_request_ids")
+      id = kind == H::SNAPSHOT ? @task.id : @action.id
+      assert apply(retry_command, @owner, { "id" => id }).completed?
+      assert_not held(H::HOLD_OF.fetch(kind))
+      assert_not_equal interrupted.id, request(kind).id
+      assert_equal @action.image_digest, request(kind).params["image_digest"] if kind == H::DEPLOY_APP
+      assert_empty timer.result.fetch("timed_out_request_ids"), "a fresh retry supersedes the interruption"
+    end
+  end
+
+  test "failed snapshots with other results are not interrupted work" do
+    at(:submitted)
+    asked = request(H::SNAPSHOT)
+    [ nil, { "outcome" => "failed", "cause" => "copy_failed" } ].each do |result|
+      asked.update!(state: "failed", finished_at: Time.current, result: result)
+      silent(asked)
+      assert_empty timer.result.fetch("timed_out_request_ids")
+    end
+  end
+
+  test "an interrupted snapshot never holds a cancelled task" do
+    at(:submitted)
+    interrupted = request(H::SNAPSHOT)
+    assert apply("issue_helper_token", @owner, { "name" => "Replacement helper" }).completed?
+    assert apply("cancel", @owner, { "id" => @task.id }).completed?
+    silent(interrupted)
+    assert_empty timer.result.fetch("timed_out_request_ids")
+    assert_not held("snapshot_failed")
   end
 
   test "the helper's snapshot failure names its request, once, and Waive lets the review go on" do

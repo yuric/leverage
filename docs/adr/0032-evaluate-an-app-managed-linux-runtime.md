@@ -112,10 +112,12 @@ local workspace refused a premature helper start. The fixture created
 its registry password before approval. Whether hosting will issue a
 grant before approval remains untested. The [December 4 scoped push](../beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
 used a standalone client to obtain a production grant after workspace
-approval and verified the static-site ECR manifest. Production grant
-refusal before approval and cross-repository denial remain untested.
-The rehearsal established the workspace approval check. Approval evidence
-at the hosting boundary is an open design question. A [separate private web-app build](../beta-setup/runtime-evaluation.md#private-offline-web-app-build-december-4-2026)
+approval and verified the static-site ECR manifest. On December 4 the owner chose to keep approval on the Mac. The workspace
+records the decision, then the helper requests upload access for that digest.
+Hosting enforces the grant, repository scope and digest. Release checks
+must establish that before approval the workspace issues no deploy request
+and the shipping helper makes no grant or upload request. The cross-repository
+refusal remains unverified. A [separate private web-app build](../beta-setup/runtime-evaluation.md#private-offline-web-app-build-december-4-2026)
 also returned a verified image after its isolated health check. [Developer observations](../beta-setup/runtime-evaluation.md)
 
 The private diagnostic has a two-launch rehearsal for a retained disk and
@@ -125,7 +127,8 @@ task write on reopen. Hosted sign-in stays in memory for each launch.
 
 Prototype a durable workspace data disk and external backups. Keep pending
 OCI layouts and their digests in private, atomically written host storage.
-Require a fresh approval if the retained artifact is lost.
+If the retained artifact is lost, the owner can start a fresh review and
+approval in the same task, even after deployment started (FR-180).
 
 The [developer staging command](../DEPLOY.md#staging-a-runtime-change-in-a-developer-rehearsal) requires an unused destination
 and matching applied migrations, then publishes by rename after replay.

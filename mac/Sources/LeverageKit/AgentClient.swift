@@ -151,6 +151,20 @@ extension AgentClient {
         try await transport.command(.declareCapabilities, body: request, key: key)
     }
 
+    public func taskRuns(taskID: UUID) async throws -> TaskRunsResponse {
+        try await transport.read(.getTaskRuns, path: ["id": taskID.contractString])
+    }
+
+    public func taskRunTranscript(taskID: UUID, runID: UUID) async throws -> TaskRunTranscript {
+        try await transport.read(
+            .getTaskRunTranscript, path: ["id": taskID.contractString, "rid": runID.contractString])
+    }
+
+    public func recordTranscript(taskID: UUID, _ request: RecordTranscriptRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<RecordTranscriptResult> {
+        try await transport.command(.recordTranscript, path: ["id": taskID.contractString], body: request, key: key)
+    }
+
     public func requestAccess(taskID: UUID, _ request: RequestAccessRequest, key: IdempotencyKey) async throws
         -> CommandOutcome<AccessRequested> {
         try await transport.command(.requestAccess, path: ["id": taskID.contractString], body: request, key: key)

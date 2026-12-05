@@ -57,7 +57,11 @@ let loop = RunnerLoop(
     driver: driver, workRoot: configuration.workRoot, home: configuration.run.home,
     supportFolder: configuration.run.supportFolder,
     interruption: .runner(run: configuration.run, credentialID: configuration.credentialID, log: log),
-    continuing: configuration.continuing, seatID: configuration.seatID, log: log)
+    continuing: configuration.continuing, seatID: configuration.seatID,
+    // A builder's transcript never holds the seat's token or the run's API
+    // token (FR-200).
+    redaction: TranscriptRedaction(seatToken: configuration.seatToken, providerToken: configuration.run.providerToken),
+    log: log)
 
 let stopSignals = loop.stopOnSignals([SIGTERM, SIGINT])
 let parentWatch = RunnerParent.watch { [loop] in

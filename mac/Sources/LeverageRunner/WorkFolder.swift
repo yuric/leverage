@@ -106,9 +106,16 @@ enum WorkFolder {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    static func reviewer(reference: String?, places: Places) -> URL? {
+    static func reviewer(reference: String?, places: Places, taskID: UUID? = nil, snapshotHash: String? = nil) -> URL? {
         let given = reference?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return given.isEmpty ? nil : existingFolder(given, places: places)
+        let snapshots = URL(fileURLWithPath: places.supportFolder, isDirectory: true)
+            .appendingPathComponent("snapshots", isDirectory: true)
+        if let snapshotHash {
+            guard let taskID else { return nil }
+            return ReviewSnapshot.folder(reference: given, snapshots: snapshots, taskID: taskID, digest: snapshotHash)
+        }
+        guard !given.isEmpty, !given.hasPrefix(snapshots.path + "/") else { return nil }
+        return existingFolder(given, places: places)
     }
 
     /// The folder an absolute path, a `~` path or a `file:` address names,

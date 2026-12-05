@@ -203,7 +203,8 @@ for test in "${tests[@]}"; do
   U exec -T db sh -c 'pg_dump --data-only --no-owner -U "$POSTGRES_USER" leverage_production' \
     >"$folder/dump.sql" 2>"$folder/dump.err"
   U exec -T backup ls -l /backups >"$folder/backups.txt"
-  scan=(python3 -I scripts/secret_scan.py --replies "$replies" --credentials-dump "$folder/dump.sql")
+  # A run transcript may keep what a tool showed (FR-200, ADR 0036).
+  scan=(python3 -I scripts/secret_scan.py --replies "$replies" --transcripts --credentials-dump "$folder/dump.sql")
   # The offline, draft and give-back cases add only Codex and/or Gemini logins.
   case "$test" in
     OrchestratorOfflineEndToEndTests/*|DraftContractEndToEndTests/*|GiveBackEndToEndTests/*) ;;

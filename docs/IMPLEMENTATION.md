@@ -221,6 +221,26 @@ rule of a token provider, and every opencode reply file, is `invented`
 
 ### In flight
 
+The owner approved fresh review and approval on the same task after the
+Mac loses an approved deploy image. The workspace and Mac recovery flow is
+on `codex/live-app-image-recovery` (FR-180). The owner confirmed that approval
+stays on the Mac. Hosting continues to bind a scoped grant to the digest
+submitted by the approved helper flow. The replacement round preserves
+started and finished actions and asks the owner about each action still
+underway at the passing review. A later stop preserves that action’s
+recorded start until the owner settles it.
+
+The Docker-free runtime rehearsal also exercises a helper restart while a
+live-app request is queued. The interrupted request can open its usual owner retry through the
+workspace timer (FR-173, FR-175, FR-180).
+
+- **Run transcripts** (FR-199 to FR-204,
+  [ADR 0036](adr/0036-run-transcripts-kept-by-leverage.md)) in
+  [#318](https://github.com/yuric/leverage/pull/318). The owner accepted
+  ADR 0036 on 2026-12-04. The end-to-end runs pass with stand-in tools;
+  no real provider run has been made, and whether Codex, Antigravity and
+  Grok can read the earlier transcripts' folder is not verified.
+
 - Subscription management covers customer renewal, per-user billing activity,
   revocation and the admin Settings cards. See the
   [subscription changes](admin/subscription-changes.md). Live billing deployment
@@ -237,6 +257,12 @@ rule of a token provider, and every opencode reply file, is `invented`
   production domains after the
   [homepage publish](https://github.com/yuric/leverage/actions/runs/47362219169).
   Monitoring remains a prerequisite for invitations.
+- **Hosted apps review on the Mac.** A signed beta.7 helper took read-only
+  static and web snapshots with spaces in their paths. The installed beta.6
+  and published beta.7 runners released both reviews before starting the
+  provider. With the corrected release runner, Claude read the frozen files
+  after the originals changed and the workspace recorded both verdicts. The
+  next installed beta still needs the same checks.
 - **Docker-free Mac runtime** is a separate milestone from beta onboarding.
   The [signed beta.6 round trip](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
   recovered a guest-side comment on a separate rollback volume. The owner’s
@@ -252,15 +278,24 @@ rule of a token provider, and every opencode reply file, is `invented`
   and audited the original 16 events. The [same-schema migration rehearsal](../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)
   restored a synthetic workspace with two saved tasks and verified a third
   task written through the target API. Rollback reopened the original
-  volume before target writes. Public packaging and installed-beta cutover
-  remain open. A [production static-site push](beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
+  volume before target writes. The [installed beta source
+  command](DEPLOY.md#preparing-an-installed-beta-workspace-for-a-candidate-runtime)
+  prepares a fenced archive and allows cancellation before handoff. The
+  candidate blocks database connections until its build and cluster
+  receive the source acknowledgement for that staged database. A [signed beta.6 to beta.7
+  upgrade](beta-setup/runtime-evaluation.md#installed-beta-source-handoff-december-4-2026)
+  retained 18 events before handoff and recovered a new comment on a
+  separate Compose volume. Public target enablement and post-write recovery
+  integration remain open. A [production static-site push](beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
   used a separate Mac client to verify the approved manifest in ECR.
   Shipping-helper integration and hosting-side refusal checks remain open. A separate offline web-app
   build passed its health and artifact checks. The owner’s read of
   [#317](https://github.com/yuric/leverage/pull/317) is pending. The [separate signed builder](beta-setup/runtime-evaluation.md#separate-signed-static-site-builder-december-3-2026)
   returned a verified static-site archive to the Mac. The repository approval fixture
   pushed both retained masked-build artifacts (44.80 s and 47.89 s)
-  after the builder had stopped.
+  after the builder had stopped. The [on-demand worker](../scripts/runtime-prototype/builder/worker/README.md)
+  built separate static and offline web snapshots supplied after signing.
+  The Mac verified the returned OCI layouts after each guest stopped.
   The owner’s read of #177 and
   [#181](https://github.com/yuric/leverage/pull/181) is pending.
   A [signed diagnostic](beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
@@ -268,6 +303,8 @@ rule of a token provider, and every opencode reply file, is `invented`
   without a permit, accepted the record the Mac ReleaseGate wrote from
   a local test manifest for one synthetic build and
   served a health request to the Mac over virtio.
+  The [installed staging candidate](../scripts/runtime-prototype/candidate/README.md)
+  uses the normal app entry point and a separate support folder.
   A [private Mac app rehearsal](beta-setup/runtime-evaluation.md#mac-task-board-with-the-managed-linux-guest-december-3-2026)
   then used an authorized disposable account to sign in to a hosted
   variant of that guest and open Task board. The Mac app revoked its

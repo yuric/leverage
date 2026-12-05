@@ -56,6 +56,7 @@ module Leverage
       criteria = Criterion.where(scope).select(:id)
       Evidence.where(workspace_id: task.workspace_id, criterion_id: criteria).update_all(value: nil)
       Comment.with_content.where(scope).update_all(text: nil, content_deleted_at: ctx.at)
+      TaskRuns.delete_content(ctx, task)
       TaskTag.where(scope).where(content_deleted_at: nil)
         .update_all(statement: nil, downgrade_reason: nil, resolution_evidence: nil, content_deleted_at: ctx.at)
       requests = AccessRequest.where(scope).select(:id)

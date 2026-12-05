@@ -62,6 +62,9 @@ struct RunnerTiming: Sendable {
     /// runner gives an attempt from the start's answer, whatever the Mac's
     /// clock says.
     var mentionAttemptLength: Duration = .seconds(600)
+    /// How long one send of a run's transcript, or one read of an earlier
+    /// run's, may take: recording never holds up the build (FR-200).
+    var transcriptSendLimit: Duration = TranscriptRecorder.standardSendLimit
 
     static let standard = RunnerTiming(
         nextWait: 30, errorPause: .seconds(1), idlePause: .seconds(1), heartbeatInterval: thirdOfWhatIsLeft)
@@ -102,7 +105,8 @@ final class RunnerLoop: @unchecked Sendable {
     init(
         role: SeatRole, api: any AgentAPI, driver: any ToolDriver, workRoot: URL, home: String,
         supportFolder: String, timing: RunnerTiming = .standard, interruption: Interruption? = nil, continuing: WorkToContinue? = nil,
-        seatID: UUID? = nil, providerTables: ProviderTables = .generated, isolatedRoot: URL? = nil, log: Log
+        seatID: UUID? = nil, providerTables: ProviderTables = .generated, isolatedRoot: URL? = nil,
+        redaction: TranscriptRedaction = .none, transcriptRoot: URL? = nil, log: Log
     ) {
         self.seatID = seatID
         self.providerTables = providerTables
@@ -112,7 +116,8 @@ final class RunnerLoop: @unchecked Sendable {
             api: api, driver: driver, timing: timing, log: log, state: RunnerState(), workRoot: workRoot, home: home,
             supportFolder: supportFolder,
             interruption: interruption ?? Interruption(provider: .claude, hasCredential: false),
-            isolatedRoot: isolatedRoot ?? FileManager.default.temporaryDirectory)
+            isolatedRoot: isolatedRoot ?? FileManager.default.temporaryDirectory,
+            redaction: redaction, transcriptRoot: transcriptRoot ?? FileManager.default.temporaryDirectory)
     }
 
     /// The report of the account that stopped, when `run()` returned 5.
@@ -348,8 +353,10 @@ final class RunnerLoop: @unchecked Sendable {
             case .nothing:
                 return
             case .task(let id):
-                _ = try await context.command("release_task") {
-                    try await api.releaseTask(taskID: id, reason: .stopping, key: $0)
+                _ = try await context.handingOver(id) {
+                    try await context.command("release_task") {
+                        try await api.releaseTask(taskID: id, reason: .stopping, key: $0)
+                    }
                 }
             case .review(let id):
                 _ = try await context.command("release_review") { try await api.releaseReview(reviewID: id, key: $0) }

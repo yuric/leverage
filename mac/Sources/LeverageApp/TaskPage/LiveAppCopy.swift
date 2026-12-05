@@ -18,7 +18,7 @@ enum LiveAppCopy: OwnerFacingCopy {
     case snapshotFailure
     case snapshotNoHelper, snapshotNotAFolder, snapshotCopyFailed
     case stopManifest, stopBuildFailed, stopSnapshotChanged, stopGrantRefused
-    case failPush, failHealthCheck, failHostingUnreachable, failReceipt, failNoHelper
+    case failPush, failHealthCheck, failHostingUnreachable, failReceipt, failNoHelper, failApprovedImageUnavailable
 
     // Build not possible: what to start.
     case buildDockerNotRunning, buildDockerNotInstalled, buildDockerUnsupported, buildNoHelper, buildUnknown
@@ -81,6 +81,7 @@ enum LiveAppCopy: OwnerFacingCopy {
         case .failHostingUnreachable: "Leverage's hosting couldn't be reached"
         case .failReceipt: "the confirmation from Leverage's hosting didn't check out"
         case .failNoHelper: "Leverage stopped on this Mac before it finished"
+        case .failApprovedImageUnavailable: "the approved build is missing or damaged on this Mac"
 
         case .buildDockerNotRunning: "Open Docker to build this app."
         case .buildDockerNotInstalled: "Install Docker Desktop, then open it, to build this app."

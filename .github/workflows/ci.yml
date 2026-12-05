@@ -319,6 +319,9 @@ jobs:
       - name: Self-test of the bundle's compose file
         working-directory: .
         run: python3 -I scripts/test_app_compose.py
+      - name: Check installed beta cutover recovery
+        working-directory: .
+        run: python3 -I scripts/test_beta_runtime_cutover.py
       - name: Build the app bundle
         working-directory: .
         env:
@@ -346,6 +349,29 @@ jobs:
           python3 -I scripts/swift_test_complete.py --package-path mac
           --no-parallel -Xswiftc -DLEVERAGE_GUEST_REHEARSAL -Xswiftc -enable-testing
           --filter 'LiveTests|RehearsalCheckpointTests'
+      - name: Compile the installed candidate and test its release gate and composition
+        env:
+          LEVERAGE_TEST_PATIENCE: "4"
+        run: |
+          python3 -I scripts/runtime-prototype/candidate/test-package.py
+          python3 -I scripts/runtime-prototype/candidate/tests/test_clock.py
+          python3 -I scripts/runtime-prototype/candidate/tests/test_bridge.py
+          python3 -I scripts/runtime-prototype/candidate/tests/test_stopped_services.py
+          xcrun swiftc -DLEVERAGE_MANAGED_CANDIDATE -framework Virtualization scripts/runtime-prototype/hosted/RehearsalBridge.swift \
+            scripts/runtime-prototype/candidate/tests/main.swift -o "$RUNNER_TEMP/test-workspace-relay"
+          "$RUNNER_TEMP/test-workspace-relay"
+          xcrun swiftc -typecheck -target arm64-apple-macos14.0 -framework Virtualization \
+            -DLEVERAGE_GUEST_REHEARSAL -DLEVERAGE_MANAGED_CANDIDATE \
+            scripts/runtime-prototype/signed/main.swift scripts/runtime-prototype/hosted/RehearsalBridge.swift
+          python3 -I scripts/swift_test_complete.py --package-path mac \
+            --no-parallel -Xswiftc -DLEVERAGE_MANAGED_CANDIDATE --filter 'LiveTests|ReleaseGateTests'
+      - name: Compile the on-demand image worker and test its untrusted output reader
+        run: |
+          worker=scripts/runtime-prototype/builder/worker
+          xcrun swiftc -target arm64-apple-macos14.0 -framework Virtualization \
+            "$worker/main.swift" "$worker/WorkerExport.swift" -o "$RUNNER_TEMP/ImageBuilder"
+          python3 -I "$worker/test_export.py"
+          python3 -I "$worker/test_package.py"
 
   # The Linux build of the end-to-end lane, kit and runner lane tests,
   # and script self-tests. The end-to-end job builds what it needs on its own.

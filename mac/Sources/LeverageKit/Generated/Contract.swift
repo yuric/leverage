@@ -44,6 +44,7 @@ public enum CommandName: String, Codable, CaseIterable, Sendable {
     case cancel
     case askQuestion = "ask_question"
     case addComment = "add_comment"
+    case recordTranscript = "record_transcript"
     case requestAccess = "request_access"
     case answerQuestion = "answer_question"
     case overturnAnswer = "overturn_answer"
@@ -612,6 +613,7 @@ public enum DelegateClearingReason: String, Codable, CaseIterable, Sendable {
 
 /// registry.json `lists.deploy_failure_causes`.
 public enum DeployFailureCause: String, Codable, CaseIterable, Sendable {
+    case approvedImageUnavailable = "approved_image_unavailable"
     case pushFailed = "push_failed"
     case healthCheckFailed = "health_check_failed"
     case hostingUnreachable = "hosting_unreachable"
@@ -1140,6 +1142,9 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case heartbeatTask = "heartbeat_task"
     case startCriterion = "start_criterion"
     case passCriterion = "pass_criterion"
+    case getTaskRuns = "get_task_runs"
+    case getTaskRunTranscript = "get_task_run_transcript"
+    case recordTranscript = "record_transcript"
     case addComment = "add_comment"
     case askQuestion = "ask_question"
     case getQuestion = "get_question"
@@ -1197,6 +1202,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
     case offerTaskAgain = "offer_task_again"
     case grantAccess = "grant_access"
     case deleteTaskContent = "delete_task_content"
+    case getOwnerTaskRunTranscript = "get_owner_task_run_transcript"
     case addTaskComment = "add_task_comment"
     case answerQuestion = "answer_question"
     case overturnAnswer = "overturn_answer"
@@ -1314,6 +1320,9 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .heartbeatTask: return (.post, "/v1/tasks/{id}/heartbeat", .holder, .agent)
         case .startCriterion: return (.post, "/v1/tasks/{id}/criteria/{cid}/start", .builder, .agent)
         case .passCriterion: return (.post, "/v1/tasks/{id}/criteria/{cid}/pass", .builder, .agent)
+        case .getTaskRuns: return (.get, "/v1/tasks/{id}/runs", .holder, .agent)
+        case .getTaskRunTranscript: return (.get, "/v1/tasks/{id}/runs/{rid}/transcript", .holder, .agent)
+        case .recordTranscript: return (.post, "/v1/tasks/{id}/runs/current/transcript", .holder, .agent)
         case .addComment: return (.post, "/v1/tasks/{id}/comments", .worker, .agent)
         case .askQuestion: return (.post, "/v1/tasks/{id}/questions", .holder, .agent)
         case .getQuestion: return (.get, "/v1/tasks/{id}/questions/{qid}", .holder, .agent)
@@ -1371,6 +1380,7 @@ public enum ContractOperation: String, CaseIterable, Sendable {
         case .offerTaskAgain: return (.post, "/v1/owner/tasks/{id}/offer-again", .owner, .owner)
         case .grantAccess: return (.post, "/v1/owner/tasks/{id}/grant-access", .owner, .owner)
         case .deleteTaskContent: return (.post, "/v1/owner/tasks/{id}/delete-content", .owner, .owner)
+        case .getOwnerTaskRunTranscript: return (.get, "/v1/owner/tasks/{id}/runs/{rid}/transcript", .owner, .owner)
         case .addTaskComment: return (.post, "/v1/owner/tasks/{id}/comments", .owner, .owner)
         case .answerQuestion: return (.post, "/v1/owner/questions/{id}/answer", .owner, .owner)
         case .overturnAnswer: return (.post, "/v1/owner/questions/{id}/overturn", .owner, .owner)

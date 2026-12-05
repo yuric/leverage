@@ -64,6 +64,81 @@ struct CodexTranslation: IsolatedHarnessTranslation {
         return ToolAnswer(text: text, usage: usage)
     }
 
+    /// The transcript of a run (FR-200), from its JSON lines:
+    /// `thread.started`'s `thread_id`, and each `item.completed`: an
+    /// `agent_message`'s text, a `command_execution`'s command and its
+    /// `aggregated_output`, a `file_change`'s paths, an `mcp_tool_call` and
+    /// its result, a `web_search`'s query, and an `error` item as a note.
+    /// `turn.failed`'s message is a note too. The `error` lines Codex prints
+    /// for each reconnect attempt are not kept, nor its reasoning or to-do
+    /// items. With no agent message, the answer file, when there is one, is
+    /// the agent's text.
+    func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript {
+        var transcript = HarnessTranscript()
+        var read = false
+        var answered = false
+        for line in standardOutput.split(separator: UInt8(ascii: "\n")) {
+            guard let event = HarnessTranslations.object(Data(line)) else { continue }
+            read = true
+            switch event["type"] as? String {
+            case "thread.started":
+                transcript.threadID = transcript.threadID ?? HarnessTranslations.string(event["thread_id"])
+            case "turn.failed":
+                if let message = HarnessTranslations.string((event["error"] as? [String: Any])?["message"]) {
+                    transcript.entries.append(.init(.note, "The tool reported an error: \(message)"))
+                }
+            case "item.completed":
+                guard let item = event["item"] as? [String: Any] else { continue }
+                let entries = Self.entries(of: item)
+                answered = answered || entries.contains { $0.kind == .agent }
+                transcript.entries += entries
+            default:
+                continue
+            }
+        }
+        if !answered, let outputFile, let text = String(data: outputFile, encoding: .utf8),
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            transcript.entries.append(.init(.agent, text))
+            read = true
+        }
+        return read ? transcript : .unreadable
+    }
+
+    /// The entries one completed item shows.
+    private static func entries(of item: [String: Any]) -> [HarnessTranscript.Entry] {
+        let text = HarnessTranslations.text
+        switch item["type"] as? String {
+        case "agent_message":
+            return HarnessTranslations.string(item["text"]).map { [.init(.agent, $0)] } ?? []
+        case "command_execution":
+            var entries: [HarnessTranscript.Entry] = []
+            if let command = text(item["command"]) { entries.append(.init(.toolCall, "Command: \(command)")) }
+            var result = text(item["aggregated_output"]) ?? ""
+            if let code = text(item["exit_code"]) { result += (result.isEmpty ? "" : "\n") + "Exit code: \(code)" }
+            if !result.isEmpty { entries.append(.init(.toolResult, result)) }
+            return entries
+        case "file_change":
+            let changes = (item["changes"] as? [[String: Any]] ?? []).map { change in
+                [text(change["kind"]), text(change["path"])].compactMap { $0 }.joined(separator: " ")
+            }
+            return changes.isEmpty ? [] : [.init(.toolCall, "File change: " + changes.joined(separator: "; "))]
+        case "mcp_tool_call":
+            let name = [text(item["server"]), text(item["tool"])].compactMap { $0 }.joined(separator: ".")
+            var entries: [HarnessTranscript.Entry] = [
+                .init(.toolCall, "Tool \(name)" + (text(item["arguments"]).map { ": \($0)" } ?? "")),
+            ]
+            if let result = text(item["result"]) ?? text(item["error"]) { entries.append(.init(.toolResult, result)) }
+            return entries
+        case "web_search":
+            return text(item["query"]).map { [.init(.toolCall, "Web search: \($0)")] } ?? []
+        case "error":
+            return HarnessTranslations.string(item["message"])
+                .map { [.init(.note, "The tool reported an error: \($0)")] } ?? []
+        default:
+            return []
+        }
+    }
+
     // MARK: Limit and sign-out
 
     var testedToolVersions: [String] { ["0.169.0"] }

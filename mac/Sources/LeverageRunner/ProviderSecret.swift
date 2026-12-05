@@ -29,6 +29,12 @@ struct ProviderSecret: Sendable, Equatable, HidesToken {
     /// variable (`ToolSettings.keyEnvironment`).
     fileprivate var revealed: String { value }
 
+    /// `text` with every copy of the token replaced by `mark`: a run's
+    /// transcript never holds it (FR-200). The value itself stays here.
+    func redacting(_ text: String, with mark: String) -> String {
+        value.isEmpty ? text : text.replacingOccurrences(of: value, with: mark)
+    }
+
     /// Why no token was read. None names a byte of what was read.
     enum ReadFailure: Error, Equatable, CustomStringConvertible {
         /// End of input before a whole line, or an empty line.

@@ -55,6 +55,24 @@ struct AgyTranslation: IsolatedHarnessTranslation {
         return ToolAnswer(text: text, usage: HarnessTranslations.usage(result["usage"]))
     }
 
+    /// The transcript of a run (FR-200): the one object `--output-format
+    /// json` prints, whose `conversation_id` is the thread id and whose
+    /// `response` is the agent's answer; a run that did not succeed keeps
+    /// its `error` as a note. The tool calls are not in that output.
+    func transcript(standardOutput: Data, outputFile: Data?) -> HarnessTranscript {
+        guard let reply = ReplyReading.jsonObjects(in: String(decoding: standardOutput, as: UTF8.self)).last else {
+            return .unreadable
+        }
+        var transcript = HarnessTranscript(threadID: HarnessTranslations.string(reply["conversation_id"]))
+        if let response = HarnessTranslations.string(reply["response"]) {
+            transcript.entries.append(.init(.agent, response))
+        }
+        if reply["status"] as? String != "SUCCESS", let error = HarnessTranslations.string(reply["error"]) {
+            transcript.entries.append(.init(.note, "The tool reported an error: \(error)"))
+        }
+        return transcript
+    }
+
     // MARK: Limit and sign-out
 
     var testedToolVersions: [String] { [] }

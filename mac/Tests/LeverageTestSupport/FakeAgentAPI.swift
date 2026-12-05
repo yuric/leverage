@@ -104,6 +104,18 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
         public var reportActionDone: @Sendable (UUID, UUID, IdempotencyKey) async throws -> PlainOutcome = {
             _, _, _ in throw FakeAPIError.notScripted(.reportActionDone)
         }
+        public var taskRuns: @Sendable (UUID) async throws -> TaskRunsResponse = { _ in
+            throw FakeAPIError.notScripted(.getTaskRuns)
+        }
+        public var taskRunTranscript: @Sendable (UUID, UUID) async throws -> TaskRunTranscript = { _, _ in
+            throw FakeAPIError.notScripted(.getTaskRunTranscript)
+        }
+        /// Takes every batch by default, as the server does: a builder's
+        /// runner records its transcript as it goes (FR-200).
+        public var recordTranscript: @Sendable (UUID, RecordTranscriptRequest, IdempotencyKey) async throws
+            -> CommandOutcome<RecordTranscriptResult> = { _, _, key in
+                .completed(nil, key: key.value, command: .recordTranscript)
+            }
 
         public init() {}
     }
@@ -286,6 +298,21 @@ public final class FakeAgentAPI: AgentAPI, @unchecked Sendable {
     public func startAction(taskID: UUID, actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {
         try await record(.startAction, ["id": taskID.contractString, "aid": actionID.contractString], key: key)
             .startAction(taskID, actionID, key)
+    }
+
+    public func taskRuns(taskID: UUID) async throws -> TaskRunsResponse {
+        try await record(.getTaskRuns, Self.id(taskID)).taskRuns(taskID)
+    }
+
+    public func taskRunTranscript(taskID: UUID, runID: UUID) async throws -> TaskRunTranscript {
+        try await record(.getTaskRunTranscript, ["id": taskID.contractString, "rid": runID.contractString])
+            .taskRunTranscript(taskID, runID)
+    }
+
+    public func recordTranscript(taskID: UUID, _ request: RecordTranscriptRequest, key: IdempotencyKey) async throws
+        -> CommandOutcome<RecordTranscriptResult> {
+        try await record(.recordTranscript, Self.id(taskID), key: key, body: request)
+            .recordTranscript(taskID, request, key)
     }
 
     public func reportActionDone(taskID: UUID, actionID: UUID, key: IdempotencyKey) async throws -> PlainOutcome {

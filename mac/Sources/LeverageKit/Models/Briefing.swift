@@ -114,6 +114,8 @@ public struct BriefingContract: Codable, Equatable, Sendable {
 
 /// `Briefing`: what a seat reads and acknowledges before it works.
 public struct Briefing: Codable, Equatable, Sendable {
+    /// The authenticated digest recorded for this review's frozen files (FR-173).
+    public let reviewSnapshotHash: String?
     public let hash: String
     public let versions: BriefingVersions
     public let rules: [BriefingRule]
@@ -129,13 +131,20 @@ public struct Briefing: Codable, Equatable, Sendable {
     public var tags: [BriefingTag]
     /// The task's comments, oldest first. They do not change the briefing hash.
     public let comments: [TaskComment]
+    /// A builder's briefing: the task's earlier runs, oldest first, each
+    /// with the path of its transcript (FR-201). The transcripts are not in
+    /// the briefing, and the list does not change the briefing hash. Empty
+    /// when the server sends none.
+    public let previousRuns: [TaskRun]
 
     public init(
         hash: String, versions: BriefingVersions, rules: [BriefingRule] = [], brief: [BriefEntry] = [],
         roleFile: String?, contract: BriefingContract, answers: [AnsweredQuestion] = [], workRules: [String]? = nil,
         builderQuestions: [String: UUID] = [:], builderTagAccess: [String] = [],
-        comments: [TaskComment] = [], tags: [BriefingTag] = []
+        comments: [TaskComment] = [], tags: [BriefingTag] = [], reviewSnapshotHash: String? = nil,
+        previousRuns: [TaskRun] = []
     ) {
+        self.reviewSnapshotHash = reviewSnapshotHash
         self.hash = hash
         self.versions = versions
         self.rules = rules
@@ -148,12 +157,15 @@ public struct Briefing: Codable, Equatable, Sendable {
         self.builderQuestions = builderQuestions
         self.builderTagAccess = builderTagAccess
         self.comments = comments
+        self.previousRuns = previousRuns
     }
 
     enum CodingKeys: String, CodingKey {
         case hash, versions, rules, brief, contract, answers, comments, tags
+        case previousRuns = "previous_runs"
         case roleFile = "role_file"
         case workRules = "work_rules"
+        case reviewSnapshotHash = "review_snapshot_hash"
         case builderTagAccess = "builder_tag_access"
         case builderQuestions = "builder_questions"
     }
@@ -161,6 +173,7 @@ public struct Briefing: Codable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         hash = try container.decode(String.self, forKey: .hash)
+        reviewSnapshotHash = try container.decodeIfPresent(String.self, forKey: .reviewSnapshotHash)
         versions = try container.decode(BriefingVersions.self, forKey: .versions)
         rules = try container.decode([BriefingRule].self, forKey: .rules)
         brief = try container.decode([BriefEntry].self, forKey: .brief)
@@ -172,11 +185,13 @@ public struct Briefing: Codable, Equatable, Sendable {
         builderQuestions = try container.decodeIfPresent([String: UUID].self, forKey: .builderQuestions) ?? [:]
         tags = try container.decodeIfPresent([BriefingTag].self, forKey: .tags) ?? []
         comments = try container.decodeIfPresent([TaskComment].self, forKey: .comments) ?? []
+        previousRuns = try container.decodeIfPresent([TaskRun].self, forKey: .previousRuns) ?? []
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(hash, forKey: .hash)
+        try container.encodeIfPresent(reviewSnapshotHash, forKey: .reviewSnapshotHash)
         try container.encode(versions, forKey: .versions)
         try container.encode(rules, forKey: .rules)
         try container.encode(brief, forKey: .brief)
@@ -190,6 +205,7 @@ public struct Briefing: Codable, Equatable, Sendable {
         }
         try container.encode(tags, forKey: .tags)
         try container.encode(comments, forKey: .comments)
+        if !previousRuns.isEmpty { try container.encode(previousRuns, forKey: .previousRuns) }
     }
 }
 

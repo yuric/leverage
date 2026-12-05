@@ -18,7 +18,7 @@ module Leverage
         end
 
         def refusals(_ctx)
-          held = @hold && %w[approved started].include?(@action.state)
+          held = @hold && !HostedApps.replacing_image?(@hold) && %w[approved started].include?(@action.state)
           [ state_refusal(@task.state, [ held ? "held_deploy_failed" : "not_held_deploy_failed" ]) ].compact
         end
 

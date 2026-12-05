@@ -57,6 +57,24 @@ Docker CLI and Docker Engine absent. Verify that pushing before approval is refu
 manifest digest matches the digest the owner approved, and a different
 digest is refused on the disposable rehearsal target. Include this result in the runtime decision.
 
+The Mac workspace records the owner's approval. Before approval it issues
+no deploy request, and the helper must not request upload access. After
+approval the helper requests a scoped grant for the approved digest.
+Hosting binds the grant and the deploy to that digest. Verify both the
+absence of an early upload request and the final registry digest.
+
+If the Mac loses the approved image, Leverage keeps any live version
+serving. The owner can return the same task for rework, including after
+deployment has started. The replacement files go through a new snapshot,
+review and build. The owner approves the new image digest before the
+helper requests a push grant. Earlier approvals cannot authorize it.
+Contract edits retain actions that already started or finished. If another
+outward action was still underway, the owner decides whether it finished,
+can be waived or should be offered again before the builder continues.
+If its approval was overturned after it started, its Stopped item must be
+settled first. The passing review finishes the task when every other action
+is already done and Deploy was waived.
+
 ## 2. Create the Leverage account inside the public Mac app
 
 **Problem.** Create an account opens a website. The account service already

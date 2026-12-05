@@ -93,6 +93,13 @@ struct TaskPageContent: View {
             }
         }
         .spotlightSheet(
+            isPresented: Binding(get: { model.transcript != nil }, set: { if !$0 { model.closeTranscript() } })
+        ) {
+            if let sheet = model.transcript {
+                RunTranscriptSheet(model: sheet, close: { model.closeTranscript() })
+            }
+        }
+        .spotlightSheet(
             isPresented: Binding(get: { model.settings != nil }, set: { if !$0 { model.endChangingSettings() } })
         ) {
             if let settings = model.settings {
@@ -437,7 +444,11 @@ struct TaskPageBody: View {
 
             switch model.selectedHistory {
             case .comments: TaskCommentsSection(model: model)
-            case .activity: log
+            case .activity:
+                if !model.runRows.isEmpty {
+                    TaskRunsSection(rows: model.runRows, open: { model.openTranscript($0) })
+                }
+                log
             }
         }
     }
@@ -457,6 +468,9 @@ struct TaskPageBody: View {
                                 .foregroundStyle(Tokens.Palette.text2)
                                 .frame(width: 170, alignment: .leading)
                             Text(verbatim: entry.text).font(.system(size: Tokens.FontSize.body))
+                            if let run = entry.run {
+                                TranscriptButton(run: run, open: { model.openTranscript($0) })
+                            }
                         }
                     }
                 }
