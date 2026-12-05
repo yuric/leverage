@@ -85,8 +85,13 @@ struct HostedApps: Sendable {
 
     var snapshots: WorkSnapshot { WorkSnapshot(supportFolder: settings.supportFolder, limits: snapshotLimits) }
 
-    var docker: DockerTool {
-        DockerTool(program: DockerTool.locate(settings: settings), home: settings.home, timings: timings)
+    var imageTool: any HostedImageTool {
+        #if LEVERAGE_MANAGED_IMAGE_REHEARSAL
+        if let tools = settings.managedImageToolsFolder {
+            return ManagedImageTool(tools: tools, supportFolder: settings.supportFolder, timings: timings)
+        }
+        #endif
+        return DockerTool(program: DockerTool.locate(settings: settings), home: settings.home, timings: timings)
     }
 
     /// Does the request; nil for the three that answer themselves.
@@ -279,8 +284,8 @@ struct HostedApps: Sendable {
 
     // MARK: - build_image (FR-174, FR-175)
 
-    /// `<support folder>/hosted`: the build's scratch folders and each
-    /// push's Docker configuration folder, each removed when it ends.
+    /// `<support folder>/hosted`: temporary folders for builds and pushes
+    /// and local storage for the private image backend.
     var hostedFolder: URL { settings.supportFolder.appendingPathComponent("hosted", isDirectory: true) }
 
     func build(_ request: HelperRequest) async -> Bool {
@@ -290,8 +295,8 @@ struct HostedApps: Sendable {
             return false
         }
         await progress(request, .build)
-        let docker = docker
-        if let cause = await docker.unavailable() {
+        let tool = imageTool
+        if let cause = await tool.unavailable() {
             log.warning("the image of task \(taskID.contractString) cannot be built: \(cause.rawValue)")
             await send("report_build_unavailable") { key in
                 try await api.reportBuildUnavailable(
@@ -301,15 +306,15 @@ struct HostedApps: Sendable {
             return false
         }
         // The image is made in the task's turn, so a removal's clean-up
-        // never runs while it is loaded and tagged.
+        // never runs while the image is being built and retained.
         try? await withHeartbeat(request, .build) { await tasks.begin(taskID) }
-        let built = await buildInTurn(request, actionID: actionID, taskID: taskID, recorded: recorded, docker: docker)
+        let built = await buildInTurn(request, actionID: actionID, taskID: taskID, recorded: recorded, tool: tool)
         await tasks.end(taskID)
         return built
     }
 
     private func buildInTurn(
-        _ request: HelperRequest, actionID: UUID, taskID: UUID, recorded: String, docker: DockerTool
+        _ request: HelperRequest, actionID: UUID, taskID: UUID, recorded: String, tool: any HostedImageTool
     ) async -> Bool {
         if await tasks.wasRemoved(action: actionID) {
             log.warning("the app of task \(taskID.contractString) was removed; no image is built")
@@ -335,7 +340,7 @@ struct HostedApps: Sendable {
         do {
             let scratch = hostedFolder.appendingPathComponent("build-\(request.id.contractString)", isDirectory: true)
             digest = try await withHeartbeat(request, .build) {
-                try await docker.build(
+                try await tool.build(
                     snapshot: snapshot, dockerfile: AppManifest.dockerfile(for: manifest),
                     dockerignore: AppManifest.dockerignore(for: manifest), taskID: taskID, scratch: scratch)
             }
@@ -400,7 +405,7 @@ struct HostedApps: Sendable {
         // After Start action every failure is Report deploy failed (FR-180).
         do {
             let pushed = try await withHeartbeat(request, .upload) {
-                try await docker.push(taskID: taskID, digest: digest, grant: grant, configParent: hostedFolder)
+                try await imageTool.push(taskID: taskID, digest: digest, grant: grant, configParent: hostedFolder)
             }
             guard pushed == digest else {
                 log.warning("the registry reported another digest for task \(taskID.contractString)")

@@ -67,14 +67,15 @@ run made them.
 
 ### Automated checks
 
-Each pull request runs the documentation checks below and the code checks
-in CI, and all of them must pass before it can be merged. The code checks
-are the marketing page tests, the API's tests and RuboCop, the Swift build
-and tests with the app bundle, the end-to-end runs with stand-in tools and
-the restore drill, the eval suites' checks, and the import directions;
-their commands are in AGENTS.md under [Checks](AGENTS.md#checks) and
-[Build, test, and run](AGENTS.md#build-test-and-run). The documentation
-checks are:
+Pull requests run the documentation checks below and basic Linux checks
+for marketing and release tooling, accounts, hosting, the subscription
+preview, evals and imports. The five required checks are Markdown lint,
+Internal links, PRD requirement IDs, PR title and Rules compliance.
+For a change that needs integration testing before merge, run
+`gh workflow run ci.yml --ref <branch>`. Every push to `main` runs
+the full suite. Deployment uses the CI and Docs push results for the exact
+commit being released. The commands are in
+[AGENTS.md](AGENTS.md#build-test-and-run).
 
 | Check | What it verifies | Run it locally |
 |-------|------------------|----------------|

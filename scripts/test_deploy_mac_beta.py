@@ -187,6 +187,11 @@ class MacBetaReleaseTest(unittest.TestCase):
                 self.assertIn(number, (97, 98), "only an empty starter is ever deleted")
                 assets[:] = [item for item in assets if item["id"] != number]
                 event = "clear-sbom-starter" if number == 97 else "clear-starter"
+            elif "scripts/require_main_ci.py" in args:
+                self.assertEqual(args[-1], SHA)
+                if stop != "release-ci":
+                    return
+                event = "release-ci"
             elif "scripts/make_sbom.py" in args:
                 self.assertEqual(SHA, args[args.index("--from-commit") + 1])
                 if "--distribution" not in args:
@@ -516,6 +521,18 @@ class MacBetaReleaseTest(unittest.TestCase):
                                                      main_revision=Mock(return_value=fixed))):
                 self.assertEqual(fixed, select())
 
+    def test_wait_for_checks_retries_pending_and_stops_on_api_error_or_failure(self):
+        wait = release["wait_for_checks"]
+        for codes, expected in (([3, 0], None), ([1], release["ChecksFailed"]),
+                                ([2], subprocess.CalledProcessError)):
+            results = [subprocess.CompletedProcess(["gh"], code) for code in codes]
+            with self.subTest(codes=codes), patch.object(subprocess, "run", side_effect=results) as check, \
+                    patch.dict(wait.__globals__, require_main=Mock(), time=Mock(monotonic=Mock(return_value=0))):
+                with self.assertRaises(expected) if expected else contextlib.nullcontext():
+                    wait(SHA)
+                self.assertEqual(check.call_count, len(codes))
+                self.assertEqual(check.call_args.args[0][-1], SHA)
+
     def test_source_on_checked_main_survives_subsequent_merges(self):
         require = release["require_main"]
         with patch.dict(require.__globals__, dict(main_revision=Mock(return_value="b"*40),
@@ -527,6 +544,12 @@ class MacBetaReleaseTest(unittest.TestCase):
     def test_artifact_mismatch_or_caio_failure_stops_before_publish(self):
         self.assertEqual(["migration-history", "sbom-preflight", "init", "status", "download"], self.exercise(wrong_bytes=True))
         self.assertNotIn("publish", self.exercise(stop="CAIO-stage"))
+
+    def test_ci_rechecked_before_publishing_draft(self):
+        events = self.exercise(stop="release-ci")
+        self.assertIn("release-ci", events)
+        self.assertNotIn("publish", events)
+        self.assertNotIn("promote", events)
 
     def test_anonymous_mismatch_stops_before_promotion(self):
         self.assertNotIn("promote", self.exercise(stop="anonymous"))

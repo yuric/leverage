@@ -30,7 +30,7 @@ extension HostedApps {
     /// What one pending clean-up still has to remove: the names in the
     /// task's snapshot folder and the local image tags, as they were when
     /// the task's app went, less those already deleted. `snapshots` is nil
-    /// until the folder could be read, `images` until Docker could list
+    /// until the folder could be read, `images` until the backend could list
     /// them; either is then listed at the first chance, less
     /// `keptSnapshots` and `keptImages`: what a later deploy of the task
     /// made since, which is never removed.
@@ -217,8 +217,9 @@ extension HostedApps {
             let isKept = CleanUpList.matchesAny(list.keptSnapshots ?? [])
             list.snapshots = names.filter { !isKept($0) }
         }
-        // The images are listed once, the first time Docker answers.
-        if list.images == nil, let tags = await docker.listImages(taskID: taskID) {
+        // The images are listed once, the first time the backend answers.
+        let tool = imageTool
+        if list.images == nil, let tags = await tool.listImages(taskID: taskID) {
             list.images = tags.filter { !(list.keptImages ?? []).contains($0) }
         }
         guard list.isValid else {
@@ -231,9 +232,9 @@ extension HostedApps {
         if let owned = list.snapshots {
             list.snapshots = snapshots.remove(names: owned, taskID: taskID)
         }
-        if let owned = list.images, !owned.isEmpty, let present = await docker.listImages(taskID: taskID) {
+        if let owned = list.images, !owned.isEmpty, let present = await tool.listImages(taskID: taskID) {
             let left = present.filter(owned.contains)
-            list.images = await docker.removeImages(tags: left) ? [] : left
+            list.images = await tool.removeImages(tags: left, taskID: taskID) ? [] : left
         }
         guard list.isDone else {
             // What is deleted is no longer listed: a snapshot or image of

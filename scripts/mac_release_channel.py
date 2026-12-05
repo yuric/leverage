@@ -159,6 +159,17 @@ class Storage:
         file.write_bytes(content)
         return self.put(CATALOG, file, etag, "application/json", hashlib.sha256(content).hexdigest())
 
+    def require_checked_build(self, key, tag, digest):
+        # The notarization receipt binds the staged bytes to the commit behind the public tag.
+        commit = subprocess.check_output(
+            ["gh", "api", "--hostname", "github.com", f"repos/yuric/leverage/commits/{tag}", "--jq", ".sha"], text=True).strip()
+        receipt = json.loads(subprocess.check_output(
+            ["gh", "release", "download", tag, "-R", "github.com/yuric/leverage", "--pattern", "build.json", "--output", "-"],
+            text=True))
+        if (receipt["source_commit"], receipt["tag"], receipt["id"], receipt["sha256"]) != (commit, tag, key, digest):
+            raise ValueError("The public build receipt does not match the tagged commit and installer.")
+        subprocess.run([sys.executable, "-I", Path(__file__).with_name("require_main_ci.py"), commit], check=True)
+
     def artifact(self, row):
         file = self.folder / ASSET
         if row:
@@ -362,6 +373,8 @@ def run(store, action, key=None, tag=None, sha=None, replacement=None, source_re
     if pending and any(pending.get(k) != value for k, value in change.items()):
         raise ValueError(f"Resume the pending {pending['action']} of {pending['build_id']} first")
 
+    if action == "promote" and target != active:
+        store.require_checked_build(key, tag, sha)
     if pending:
         return finish_switch(store, pending)
 

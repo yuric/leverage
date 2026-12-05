@@ -7,9 +7,17 @@ set -euo pipefail
 state_key=.well-known/deployed-marketing-revision
 # These keys are owned by the release channel, including during sync --delete.
 release_keys=(--exclude '.well-known/leverage-releases.json' --exclude 'download/mac')
-site_path=marketing-page
 origin="s3://$MARKETING_BUCKET/"
-tree=$(git rev-parse "HEAD:$site_path")
+revision=$(git --no-replace-objects rev-parse --verify 'HEAD^{commit}')
+python3 -I "$(dirname -- "${BASH_SOURCE[0]}")/require_main_ci.py" "$revision"
+tree=$(git --no-replace-objects rev-parse --verify "$revision:marketing-page")
+
+# Use the same committed tree for the upload, sync and public probes.
+deployment=$(mktemp -d)
+trap 'rm -rf -- "$deployment"' EXIT
+site_path="$deployment/marketing-page"
+mkdir -- "$site_path"
+git --no-replace-objects archive --format=tar "$tree" | tar -xf - -C "$site_path"
 if [[ ! -f "$site_path/index.html" || -e "$site_path/$state_key" ||
       -e "$site_path/.well-known/leverage-releases.json" || -e "$site_path/download/mac" ||
       -n $(find "$site_path" -type l -print -quit) ]]; then
@@ -17,9 +25,8 @@ if [[ ! -f "$site_path/index.html" || -e "$site_path/$state_key" ||
   exit 1
 fi
 
-state_file=$(mktemp)
-error_file=$(mktemp)
-trap 'rm -- "$state_file" "$error_file"' EXIT
+state_file="$deployment/state"
+error_file="$deployment/error"
 
 if aws s3api get-object --bucket "$MARKETING_BUCKET" --key "$state_key" "$state_file" \
   >/dev/null 2>"$error_file"; then

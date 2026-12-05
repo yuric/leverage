@@ -5,6 +5,7 @@ const path = require("node:path");
 
 const progress = JSON.parse(fs.readFileSync(path.join(__dirname, "progress.json"), "utf8"));
 const verified = new Set(progress.verified);
+const inProgress = new Set(progress.inProgress);
 const source = fs.readFileSync(path.join(__dirname, "PRD.md"), "utf8");
 const viewPath = path.join(__dirname, "index.html");
 const template = fs.readFileSync(viewPath, "utf8");
@@ -20,7 +21,14 @@ function checkbox(id, label) {
     if (items.has(id)) throw new Error("Duplicate checklist item " + id);
     items.add(id);
     return '<input type="checkbox" disabled data-item="' + id + '" aria-label="' + label
-        + '"' + (verified.has(id) ? ' checked' : '') + '>';
+        + '"' + (inProgress.has(id) ? ' aria-describedby="progress-' + id + '"' : '')
+        + (verified.has(id) ? ' checked' : '') + '>';
+}
+
+function progressLabel(id, inNavigation = false) {
+    if (!inProgress.has(id)) return "";
+    const attribute = inNavigation ? "" : ' id="progress-' + id + '"';
+    return '<span class="in-progress"' + attribute + '>In progress</span>';
 }
 
 const article = rendered.split(/(?=<h2>)/).map(section => {
@@ -31,16 +39,20 @@ const article = rendered.split(/(?=<h2>)/).map(section => {
     }
     const title = heading[1];
     const id = title.replace(/^\d+\. /, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "");
-    links.push('<a href="#' + id + '">' + title + '</a>');
     const key = title.match(/^(\d+)\. /)?.[1];
+    const navStatus = inProgress.has(key) ? ' ' + progressLabel(key, true) : "";
+    links.push('<a href="#' + id + '">' + title + navStatus + '</a>');
     const label = title.replaceAll('"', "&quot;");
-    const contents = section.replace("<h2>", '<h2 id="' + id + '">' + (key ? checkbox(key, label) : ""));
+    const headingText = inProgress.has(key) ? '<span>' + title + ' ' + progressLabel(key) + '</span>' : title;
+    const contents = section.replace(heading[0], () => '<h2 id="' + id + '">'
+        + (key ? checkbox(key, label) : "") + headingText + '</h2>');
     if (!key) return contents;
     let subtask = 0;
     const cards = contents.replace(/(<h3>Subtasks<\/h3>\s*<ol>)([\s\S]*?)(<\/ol>)/, (_, open, list, close) =>
         open + list.replace(/<li>/g, () => {
             subtask++;
-            return "<li>" + checkbox(key + "." + subtask, "Task " + key + ", subtask " + subtask);
+            const subtaskID = key + "." + subtask;
+            return "<li>" + checkbox(subtaskID, "Task " + key + ", subtask " + subtask) + progressLabel(subtaskID);
         }) + close);
     if (subtask !== 3 || !progress.status[key]) throw new Error("Incomplete task " + key);
     const status = '<p class="status">' + escapeText(progress.status[key]) + '</p>';
@@ -48,6 +60,8 @@ const article = rendered.split(/(?=<h2>)/).map(section => {
 }).join("\n");
 
 if (items.size !== 28 || verified.size !== progress.verified.length ||
+    inProgress.size !== progress.inProgress.length ||
+    [...inProgress].some(id => !items.has(id) || verified.has(id)) ||
     [...verified].some(id => !items.has(id))) throw new Error("Invalid checklist IDs");
 for (let task = 1; task <= 7; task++) {
     if (!items.has(String(task))) throw new Error("Missing task " + task);

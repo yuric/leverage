@@ -548,7 +548,7 @@ struct WorkSnapshot: Sendable {
     /// Opens the regular file `name` of the folder for reading, never
     /// through a link; non-blocking, so a pipe put in its place cannot
     /// stall the read, and is refused as no regular file.
-    private static func openFile(_ name: String, in folder: OpenFolder) throws(Failure) -> (Int32, stat) {
+    static func openFile(_ name: String, in folder: OpenFolder) throws(Failure) -> (Int32, stat) {
         let descriptor = openat(folder.descriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw .copyFailed }
         var info = stat()

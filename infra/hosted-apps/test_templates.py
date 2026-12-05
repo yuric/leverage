@@ -53,6 +53,188 @@ def resources_of_type(text, resource_type):
             if any(line.strip() == f"Type: {resource_type}" for line in block)]
 
 
+class ServiceReleaseTest(unittest.TestCase):
+    def test_every_service_function_pins_the_released_object_version(self):
+        template = (HERE / "service.yaml").read_text()
+        functions = resources_of_type(template, "AWS::Lambda::Function")
+        self.assertTrue(functions)
+        for function in functions:
+            with self.subTest(function=function[0].strip()):
+                self.assertIn("        S3ObjectVersion: !If [PinArtifactVersion, !Ref ArtifactObjectVersion, !Ref 'AWS::NoValue']",
+                              function)
+
+    def run_release(self, gate="0", bucket_status="Enabled", version="artifact-version-1", checksum="match",
+                    create=False, stage=False, old_template=False):
+        import json
+        import os
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            script = root / "infra/hosted-apps/release_service.py"
+            script.parent.mkdir(parents=True)
+            shutil.copy(HERE / "release_service.py", script)
+            template = script.with_name("service.yaml")
+            shutil.copy(HERE / "service.yaml", template)
+            if old_template:
+                template.write_text("AWSTemplateFormatVersion: '2010-09-09'\n")
+            (root / "hosting/lib").mkdir(parents=True)
+            (root / "hosting/handlers.rb").write_text("checked handler")
+            (root / "hosting/lib/service.rb").write_text("checked service")
+            (root / "hosting/lib/executable.rb").touch(mode=0o755)
+            for name in ("Gemfile", "Gemfile.lock"):
+                (root / "hosting" / name).touch()
+            (root / "scripts").mkdir()
+            (root / "scripts/require_main_ci.py").write_text(
+                "import os,sys\nassert sys.argv[1:] == [os.environ['RELEASE_TEST_SHA']]\n"
+                "sys.exit(int(os.environ['RELEASE_TEST_GATE']))\n")
+            for args in (("init", "-q"), ("add", "."), ("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                                                          "commit", "-qm", "fixture")):
+                subprocess.run(["git", *args], cwd=root, check=True)
+            sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            (root / "hosting/handlers.rb").write_text("dirty handler")
+            (root / "hosting/untracked.rb").write_text("untracked file")
+            template.write_text("dirty template")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for name in ("aws", "docker"):
+                tool = bin_dir / name
+                tool.write_text(f"#!{sys.executable}\n" + RELEASE_STAND_IN)
+                tool.chmod(0o755)
+            events = root / "events.jsonl"
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", AWS_PROFILE="made-up-profile",
+                       RELEASE_TEST_EVENTS=str(events), RELEASE_TEST_SHA=sha, RELEASE_TEST_GATE=gate,
+                       RELEASE_TEST_BUCKET_STATUS=bucket_status, RELEASE_TEST_VERSION=version,
+                       RELEASE_TEST_CHECKSUM=checksum, RELEASE_TEST_CHANGE_TYPE="CREATE" if create else "UPDATE")
+            parameters = root / "parameters.json"
+            parameters.write_text(json.dumps([{"ParameterKey": "Publish", "ParameterValue": "true"}]))
+            staged = root / "staged"
+            options = ["--stage-artifact", str(staged)] if stage else ["--parameters", str(parameters)]
+            result = subprocess.run(["bash", "-c", 'umask 077; exec "$@"', "release", sys.executable, "-I", str(script),
+                                     sha, "--artifact-bucket", "made-up-artifacts",
+                                     "--role-arn", "arn:aws:iam::123456789012:role/made-up-role",
+                                     *options, *(["--create"] if create else [])], env=env, cwd=root,
+                                    capture_output=True, text=True)
+            if stage and result.returncode == 0:
+                self.assertEqual((HERE / "service.yaml").read_bytes(), (staged / "service.yaml").read_bytes())
+                artifact = json.loads((staged / "artifact.json").read_text())
+                self.assertEqual(artifact["ArtifactObjectVersion"], version)
+                self.assertTrue(artifact["ArtifactKey"].startswith(f"hosting/{sha}/"))
+            return result, [json.loads(line) for line in events.read_text().splitlines()] if events.exists() else []
+
+    def test_failed_ci_stops_before_building_or_calling_aws(self):
+        result, events = self.run_release(gate="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(events, [])
+
+    def test_the_change_set_binds_the_checked_source_template_and_zip_version(self):
+        result, events = self.run_release()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(events, ["sts get-caller-identity", "s3api get-bucket-versioning",
+                                  "cloudformation describe-stacks", "docker", "s3api put-object",
+                                  "cloudformation create-change-set", "cloudformation wait"])
+
+    def test_a_bucket_without_versioning_cannot_receive_the_release(self):
+        result, events = self.run_release(bucket_status="Suspended")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("versioning", result.stderr)
+        self.assertNotIn("s3api put-object", events)
+
+    def test_an_upload_without_a_version_cannot_create_a_change_set(self):
+        result, events = self.run_release(version="null")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("object version", result.stderr)
+        self.assertNotIn("cloudformation create-change-set", events)
+
+    def test_an_upload_with_a_different_checksum_cannot_create_a_change_set(self):
+        result, events = self.run_release(checksum="different")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("checksum", result.stderr)
+        self.assertNotIn("cloudformation create-change-set", events)
+
+    def test_the_first_release_creates_a_change_set_without_a_previous_stack(self):
+        result, events = self.run_release(create=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cloudformation create-change-set", events)
+        self.assertNotIn("cloudformation describe-stacks", events)
+
+    def test_the_slot_migration_can_stage_the_checked_package_and_template(self):
+        result, events = self.run_release(stage=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("s3api put-object", events)
+        self.assertNotIn("cloudformation create-change-set", events)
+
+    def test_a_source_before_the_version_pinned_template_stops_before_aws(self):
+        result, events = self.run_release(old_template=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("predates the version-pinned service template", result.stderr)
+        self.assertEqual(events, [])
+
+
+RELEASE_STAND_IN = '''
+import base64, hashlib, json, os, pathlib, sys, zipfile
+args = sys.argv[1:]
+tool = pathlib.Path(sys.argv[0]).name
+operation = " ".join(args[4:6]) if tool == "aws" else tool
+with open(os.environ["RELEASE_TEST_EVENTS"], "a") as events:
+    print(json.dumps(operation), file=events)
+
+def arg(flag):
+    return args[args.index(flag) + 1]
+
+if tool == "docker":
+    assert arg("--platform") == "linux/arm64"
+    path = pathlib.Path(arg("--volume").split(":", 1)[0])
+    assert (path / "handlers.rb").read_text() == "checked handler"
+    assert not (path / "untracked.rb").exists()
+    (path / "vendor/bundle").mkdir(parents=True)
+    (path / "vendor/bundle/test.gem").write_text("native bundle stand-in")
+elif operation == "sts get-caller-identity":
+    print(json.dumps({"Account": "123456789012"}))
+elif operation == "s3api get-bucket-versioning":
+    assert arg("--expected-bucket-owner") == "123456789012"
+    print(json.dumps({"Status": os.environ["RELEASE_TEST_BUCKET_STATUS"]}))
+elif operation == "cloudformation describe-stacks":
+    print(json.dumps({"Stacks": [{"Parameters": [{"ParameterKey": "ArtifactKey"},
+           {"ParameterKey": "Publish"}, {"ParameterKey": "AppsDomain"},
+           {"ParameterKey": "OriginSecret", "ParameterValue": "****"}]}]}))
+elif operation == "s3api put-object":
+    path = pathlib.Path(arg("--body"))
+    digest = hashlib.sha256(path.read_bytes())
+    assert arg("--checksum-sha256") == base64.b64encode(digest.digest()).decode()
+    assert arg("--key") == f"hosting/{os.environ['RELEASE_TEST_SHA']}/{digest.hexdigest()}.zip"
+    with zipfile.ZipFile(path) as package:
+        assert package.read("handlers.rb") == b"checked handler"
+        assert package.read("lib/service.rb") == b"checked service"
+        assert package.read("vendor/bundle/test.gem") == b"native bundle stand-in"
+        for path, mode in (("handlers.rb", 0o644), ("lib/", 0o755), ("lib/executable.rb", 0o755),
+                           ("vendor/bundle/test.gem", 0o644)):
+            assert (package.getinfo(path).external_attr >> 16) & 0o777 == mode, path
+    checksum = arg("--checksum-sha256") if os.environ["RELEASE_TEST_CHECKSUM"] == "match" else "different"
+    print(json.dumps({"VersionId": os.environ["RELEASE_TEST_VERSION"], "ChecksumSHA256": checksum}))
+elif operation == "cloudformation create-change-set":
+    change_type = os.environ["RELEASE_TEST_CHANGE_TYPE"]
+    assert arg("--change-set-type") == change_type
+    assert pathlib.Path(arg("--template-body").removeprefix("file://")).read_text().startswith("AWSTemplateFormatVersion:")
+    params = {item["ParameterKey"]: item for item in json.loads(pathlib.Path(arg("--parameters").removeprefix("file://")).read_text())}
+    if change_type == "UPDATE":
+        assert params["AppsDomain"]["UsePreviousValue"] is True
+        assert params["OriginSecret"] == {"ParameterKey": "OriginSecret", "UsePreviousValue": True}
+    else:
+        assert "AppsDomain" not in params
+    assert params["Publish"]["ParameterValue"] == "true"
+    assert params["ArtifactBucket"]["ParameterValue"] == "made-up-artifacts"
+    assert params["ArtifactKey"]["ParameterValue"].startswith(f"hosting/{os.environ['RELEASE_TEST_SHA']}/")
+    assert params["ArtifactObjectVersion"]["ParameterValue"] == os.environ["RELEASE_TEST_VERSION"]
+    print(json.dumps({"Id": "example-change-set-id"}))
+elif operation != "cloudformation wait":
+    raise SystemExit(f"unexpected operation {operation}")
+'''
+
+
 class RulesTest(unittest.TestCase):
     def test_rules_use_only_the_functions_cloudformation_allows_there(self):
         for template in TEMPLATES:
@@ -1185,6 +1367,7 @@ if call == "cloudformation describe-stacks":
         done("stand-in aws: unexpected output", 252)
     done(json.dumps({"Stacks": [{
         "StackStatus": state["status"],
+        "RoleARN": "arn:aws:iam::123456789012:role/test-hosting",
         "Parameters": [{"ParameterKey": k, "ParameterValue": "****" if k == "OriginSecret" else v}
                        for k, v in state["parameters"].items()],
         "Outputs": [{"OutputKey": k, "OutputValue": v} for k, v in state["outputs"].items()]}]}))
@@ -1197,6 +1380,8 @@ if call == "cloudformation create-change-set":
         import re
         text = read_file(body)
         state["templates"].append(body)
+        assert text.endswith("# staged template from the checked commit\n")
+        assert given["OriginSecret"] == {"ParameterKey": "OriginSecret", "UsePreviousValue": True}
         if "RouterKeySlot" in given:
             done("stand-in aws: Parameters: [RouterKeySlot] do not exist in the template", 254)
         # A parameter of the new template with no default needs a value:
@@ -1262,6 +1447,28 @@ WRITES = ("secretsmanager put-secret-value", "secretsmanager update-secret-versi
           "cloudformation create-change-set", "cloudformation execute-change-set")
 LEGACY_ARTIFACT = "hosting/legacy.zip"
 NEW_ARTIFACT = "hosting/pinned.zip"
+RELEASE_SHA = "e" * 40
+ARTIFACT_VERSION = "staged-version"
+
+ROUTER_STAGE_STAND_IN = '''
+import json, os, pathlib, sys
+
+state_path = pathlib.Path(os.environ["STAND_IN_AWS_STATE"])
+state = json.loads(state_path.read_text())
+args = sys.argv[1:]
+assert args[:-1] == ["e" * 40, "--artifact-bucket", "made-up-artifacts", "--role-arn",
+                    "arn:aws:iam::123456789012:role/test-hosting", "--stage-artifact"]
+state["commands"].append("release stage")
+state_path.write_text(json.dumps(state))
+if state.get("reject_release"):
+    sys.exit("source CI failed")
+output = pathlib.Path(args[-1])
+output.mkdir()
+template = pathlib.Path(__file__).with_name("checked-service.yaml").read_text()
+(output / "service.yaml").write_text(template + "# staged template from the checked commit\\n")
+(output / "artifact.json").write_text(json.dumps({"ArtifactBucket": "made-up-artifacts",
+    "ArtifactKey": "hosting/pinned.zip", "ArtifactObjectVersion": "staged-version", "Runtime": "ruby3.4"}))
+'''
 
 
 def keep_label(version):
@@ -1291,6 +1498,7 @@ class RouterKeyChangeTest(unittest.TestCase):
     SCRIPT = HERE / "change-router-key.sh"
 
     def setUp(self):
+        import shutil
         import tempfile
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
@@ -1300,6 +1508,10 @@ class RouterKeyChangeTest(unittest.TestCase):
         (self.root / "bin" / "aws").chmod(0o755)
         (self.root / "tmp").mkdir()
         self.state_file = self.root / "state.json"
+        self.script = self.root / self.SCRIPT.name
+        shutil.copy(self.SCRIPT, self.script)
+        shutil.copy(HERE / "service.yaml", self.root / "checked-service.yaml")
+        (self.root / "release_service.py").write_text(ROUTER_STAGE_STAND_IN)
 
     def state(self, parameters=None, **changes):
         state = {
@@ -1328,7 +1540,7 @@ class RouterKeyChangeTest(unittest.TestCase):
         env = {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "STAND_IN_AWS_STATE": str(self.state_file),
                "AWS_PROFILE": "apps", "TMPDIR": str(self.root / "tmp")}
         env.update(environment or {})
-        run = subprocess.run(["bash", str(script or self.SCRIPT), *arguments], env=env, capture_output=True, text=True,
+        run = subprocess.run(["bash", str(script or self.script), *arguments], env=env, capture_output=True, text=True,
                              check=False)
         return run, json.loads(self.state_file.read_text())
 
@@ -1509,15 +1721,19 @@ class RouterKeyChangeTest(unittest.TestCase):
             with self.subTest(slot=slot):
                 start = self.legacy(slot)
                 self.matches(start)
-                run, after = self.run_script(start, "--migrate", "--artifact-key", NEW_ARTIFACT,
+                run, after = self.run_script(start, "--migrate", "--source-sha", RELEASE_SHA,
                                              "--concurrency-quota", "1000")
                 self.assertEqual(0, run.returncode, run.stderr)
                 [update] = after["updates"]
                 self.assertEqual(NEW_ARTIFACT, update["ArtifactKey"], "the package that reads RouterKeyVersion")
+                self.assertEqual(ARTIFACT_VERSION, update["ArtifactObjectVersion"])
                 self.assertEqual("1000", update["ConcurrencyQuota"], "the service stack's new required parameter")
                 self.assertNotIn("RouterKeySlot", update)
                 self.assertEqual(origin_of(key), update["OriginSecret"])
-                self.assertEqual(str(HERE / "service.yaml"), after["templates"][0][len("file://"):])
+                [template] = after["templates"]
+                self.assertTrue(template.endswith("/release/service.yaml"), template)
+                commands = after["commands"]
+                self.assertLess(commands.index("release stage"), min(commands.index(call) for call in WRITES if call in commands))
                 router = after["secrets"]["leverage-hosting/router"]
                 pinned = update["RouterKeyVersion"]
                 self.assertEqual(key, router["versions"][pinned])
@@ -1541,32 +1757,43 @@ class RouterKeyChangeTest(unittest.TestCase):
     def test_migrate_needs_the_quota_when_the_stack_has_none(self):
         for extra in ([], ["--concurrency-quota", "many"], ["--concurrency-quota", "0"]):
             with self.subTest(extra=extra):
-                run, after = self.run_script(self.legacy("b"), "--migrate", "--artifact-key", NEW_ARTIFACT, *extra)
+                run, after = self.run_script(self.legacy("b"), "--migrate", "--source-sha", RELEASE_SHA, *extra)
                 self.assertNotEqual(0, run.returncode)
                 self.assertFalse(set(WRITES) & set(after["commands"]), run.stderr)
                 self.assertEqual([], after["updates"])
+                self.assertNotIn("release stage", after["commands"])
 
     # A stack that has it keeps its value when none is given.
     def test_migrate_keeps_a_quota_the_stack_has(self):
         state = self.legacy("a")
         state["parameters"]["ConcurrencyQuota"] = "2200"
-        run, after = self.run_script(state, "--migrate", "--artifact-key", NEW_ARTIFACT)
+        run, after = self.run_script(state, "--migrate", "--source-sha", RELEASE_SHA)
         self.assertEqual(0, run.returncode, run.stderr)
         self.assertEqual("2200", after["updates"][0]["ConcurrencyQuota"])
 
     def test_migrate_needs_the_new_package(self):
-        for arguments in (["--migrate"], ["--migrate", "--artifact-key", ""], ["--migrate", "--artifact-key"]):
+        for arguments in (["--migrate"], ["--migrate", "--source-sha", ""], ["--migrate", "--source-sha"],
+                          ["--migrate", "--artifact-key", NEW_ARTIFACT]):
             run, after = self.run_script(self.legacy("b"), *arguments)
             self.assertEqual(2, run.returncode, arguments)
             self.assertEqual([], after["commands"], arguments)
 
     def test_migrate_refuses_a_pinned_stack_and_a_change_refuses_a_slotted_one(self):
-        run, after = self.run_script(self.state(), "--migrate", "--artifact-key", NEW_ARTIFACT)
+        run, after = self.run_script(self.state(), "--migrate", "--source-sha", RELEASE_SHA)
         self.assertNotEqual(0, run.returncode)
         self.assertFalse(set(WRITES) & set(after["commands"]))
         run, after = self.run_script(self.legacy("b"))
         self.assertNotEqual(0, run.returncode)
         self.assertIn("--migrate", run.stderr)
+        self.assertFalse(set(WRITES) & set(after["commands"]))
+
+    def test_migrate_refuses_unchecked_source_before_writing_secrets(self):
+        state = self.legacy("b")
+        state["reject_release"] = True
+        run, after = self.run_script(state, "--migrate", "--source-sha", RELEASE_SHA, "--concurrency-quota", "1000")
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("source CI failed", run.stderr)
+        self.assertIn("release stage", after["commands"])
         self.assertFalse(set(WRITES) & set(after["commands"]))
 
 

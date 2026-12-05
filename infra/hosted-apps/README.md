@@ -7,8 +7,7 @@ and in it the network, database, keys, data and the hosting service, as
 [ADR 0030](../../docs/adr/0030-host-apps-on-lambda-and-aurora-in-a-shared-apps-account.md)
 and [its amendment of 2026-12-02][amendment] decide. The hosting
 service's HTTP interface is in
-[the hosting API](../../docs/hosted-apps/hosting-api.md). Nothing here has
-been deployed yet.
+[the hosting API](../../docs/hosted-apps/hosting-api.md).
 
 ## Provisioning order
 
@@ -130,18 +129,20 @@ fixed, so the roles stack can name them before they exist.
    policy fails under the infrastructure role. That is also why the
    template sets `BypassPolicyLockoutSafetyCheck`
    ([Design choices](#design-choices-the-adr-leaves-open)).
-10. Build the hosting service's zip package (`handlers.rb` at its root,
-    module `Hosting::Handlers`) for arm64, upload it to an artifact bucket
-    in the apps account under a key of its own, and read the router key's
-    version and compute the origin header as in [Router key](#router-key).
-11. Deploy the service stack with `Publish=false`, `CurrentReceiptKey=1`,
+10. Read the router key's version and compute the origin header as in
+    [Router key](#router-key). Enable versioning on the release artifact
+    bucket in the apps account.
+11. Deploy the service stack using
+    [Publishing a service release](#publishing-a-service-release)
+    with `--create`, `Publish=false`, `CurrentReceiptKey=1`,
     `NextReceiptKey=2`, the certificate ARN, the abuse address of HA-27,
     `HostingTokenKeys` (the account service's hosting token public key
     entry, from `bin/rails hosting_tokens:generate_key`, see
     [infra/accounts/README.md](../accounts/README.md#hosting-tokens)),
     `ConcurrencyQuota` (the quota granted in step 4),
     `RouterKeyVersion` and the origin header, from a parameters file in the
-    folder [Router key](#router-key) makes; remove the folder afterwards.
+    folder [Router key](#router-key) makes. Review and execute the change
+    set and remove the folder afterwards.
     Test an app host through the distribution's
     `cloudfront.net` name with a `Host` header, then update with
     `Publish=true` and `HostedZoneId`. Before the account service or any
@@ -237,6 +238,45 @@ fixed, so the roles stack can name them before they exist.
 17. Point the Mac's configuration at the service stack's `ControlUrl`
     output; there is no control host alias yet. The account service has
     the admin URL since step 11.
+
+## Publishing a service release
+
+Use the release script from the current operator checkout to create the
+change set. It needs Docker and GitHub CLI access to the repository.
+Supply the full SHA of the release commit on `main`.
+
+```bash
+AWS_PROFILE=<apps-profile> python3 -I infra/hosted-apps/release_service.py \
+  <source-sha> --artifact-bucket <versioned-artifact-bucket> \
+  --role-arn <cloudformation-role-arn>
+```
+
+Use `--parameters <file>` to change stack settings. The file is a JSON
+array of `ParameterKey` and `ParameterValue` pairs. An update carries
+forward the other settings. For the first deployment, add `--create`
+and pass the initial stack settings in the file. The script sets
+`ArtifactBucket`, `ArtifactKey`, `ArtifactObjectVersion` and `Runtime`.
+
+The script checks the source commit with
+[`require_main_ci.py`](../../scripts/require_main_ci.py) before it builds
+or contacts AWS. It reads both the Lambda code and the service template
+from that commit. Docker installs the locked gems and loads the Ruby
+handlers in the pinned AWS SAM Ruby 3.4 build image for arm64 Linux. The
+script uploads the ZIP to a key containing the source SHA and the ZIP's
+SHA-256 digest, checks the checksum S3 returns and pins the returned
+object version in all service functions. Keep released object versions
+available for rollback. The AWS profile and CloudFormation role must
+belong to the apps account. The profile needs access to upload to the
+versioned bucket, and the CloudFormation role needs access to read its
+object versions.
+
+Choose a commit with `ArtifactObjectVersion` in its service template.
+Use the [rollback procedure](#rollback-and-teardown) to return to an
+earlier deployed release.
+
+Review the printed change set in CloudFormation and execute it when
+approved. After it completes, run the figures and control revision
+checks from step 11 of [Provisioning order](#provisioning-order).
 
 ## Router key
 
@@ -390,16 +430,15 @@ with the key the router uses now, whichever slot holds it:
 
 ```sh
 AWS_PROFILE=<apps account profile> infra/hosted-apps/change-router-key.sh \
-  --migrate --artifact-key <key of the package built from this commit> \
+  --migrate --source-sha <full checked main SHA> \
   --concurrency-quota <the granted quota of step 4>
 ```
 
-First build the hosting service's package from the same commit as the
-script and upload it to the artifact bucket under a new key, as in step
-10 of the first deploy. The earlier router reads its slot's secret at
-its current version and does not know `RouterKeyVersion`, so the move
-must also replace the router's code: `--migrate` refuses to run without
-`--artifact-key`, and never keeps the stack's earlier `ArtifactKey`.
+The earlier router reads its slot's secret at its current version. The
+move replaces the router's code so it can use `RouterKeyVersion`.
+Before writing the key, `--migrate` runs the same source check, package
+build and versioned upload as [a service release](#publishing-a-service-release).
+It uses the artifact bucket and CloudFormation role from the stack.
 `service.yaml` requires `ConcurrencyQuota` ([Web app places](#web-app-places)):
 a stack that does not have it yet stops the run, before anything is
 written, unless `--concurrency-quota` gives it; a stack that has it keeps
@@ -413,10 +452,10 @@ its value when the option is left out.
    environment that starts during the update finds the key CloudFront's
    header is made from, whichever code and secret it has at that moment.
 2. It gives that version its retention label, then updates the service
-   stack with the `service.yaml` beside the script and the new
-   `ArtifactKey`, with `RouterKeyVersion` set to that version,
-   `RouterKeySlot` dropped and every other parameter, `OriginSecret`
-   among them, unchanged.
+   stack with the checked commit's `service.yaml` and the package's
+   `ArtifactKey` and `ArtifactObjectVersion`. It sets `RouterKeyVersion`
+   to the router key version, drops `RouterKeySlot` and preserves the
+   other stack settings, including `OriginSecret`.
 3. Then update the roles stack, whose router role no longer reads
    `leverage-hosting/router-b`, and the data stack, which no longer
    exports it. The service stack must be moved first: while it still
@@ -426,9 +465,7 @@ its value when the option is left out.
 
 The move uses the change set check of a change of key. A stack that
 already has `RouterKeyVersion` is refused, and a change of key on a
-stack with `RouterKeySlot` stops and asks for `--migrate`. Use a checkout
-whose `service.yaml` is the one you mean to deploy, with no other new
-parameter.
+stack with `RouterKeySlot` stops and asks for `--migrate`.
 
 ## The DNS Firewall's names
 
@@ -1496,9 +1533,11 @@ The router goes on serving live apps throughout.
 
 ## Rollback and teardown
 
-- Roll back the service by updating it with the previous `ArtifactKey`,
-  never one from before ADR 0035
+- Roll back the service by updating it with the previous release's
+  `ArtifactBucket`, `ArtifactKey` and `ArtifactObjectVersion`. Roll back
+  to a deployed release, never one from before ADR 0035
   ([The first release and rollback](#the-first-release-and-rollback)).
+  Use an empty `ArtifactObjectVersion` for an earlier unversioned artifact.
   A failed service stack update rolls back on its own. Either way the
   control function gets a new revision, and that alone closes admission
   of new web apps until the running revision has recounted the count,

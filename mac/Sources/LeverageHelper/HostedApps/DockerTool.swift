@@ -5,7 +5,7 @@ import LeverageKit
 /// engine check, the ARM64 build, the tag, the registry login and the push.
 /// The grant's registry password goes on `docker login`'s standard input
 /// only, never in an argument, a log or a file of the helper's.
-struct DockerTool: Sendable {
+struct DockerTool: HostedImageTool {
     enum Failure: Error, Equatable, Sendable {
         case notInstalled
         case notRunning
@@ -252,7 +252,7 @@ struct DockerTool: Sendable {
     /// Removes these local tags, which frees the images no other tag names.
     /// True when there were none or they are removed; false when Docker is
     /// missing, stopped, or refused.
-    func removeImages(tags: [String]) async -> Bool {
+    func removeImages(tags: [String], taskID _: UUID) async -> Bool {
         guard !tags.isEmpty else { return true }
         guard let removed = try? await run(["image", "rm"] + tags, limit: timings.dockerCheck) else { return false }
         return removed.succeeded
