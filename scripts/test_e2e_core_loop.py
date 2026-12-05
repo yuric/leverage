@@ -539,33 +539,190 @@ def braced_body(text, start):
     raise ValueError("unbalanced braces")
 
 
-def swift_tests_setting_the_ceiling(folder):
-    """Every Swift Testing function in `folder` that calls setOwnerCeiling,
-    itself or through a function of its own type, named as swift test
-    --filter and e2e_handoff.sh's tests array name it: "Type/function"."""
-    found = set()
+def strip_swift(text):
+    """`text` with comments dropped and every string literal emptied to "",
+    so that only code is read: a brace, a `//` or a call in a message or a
+    comment never counts, and a `//` inside a string never cuts the line."""
+    out, i, n = [], 0, len(text)
+
+    def skip_string(start):
+        """The index after the string literal that opens at `start`."""
+        hashes = 0
+        while text[start + hashes] == "#":
+            hashes += 1
+        quote = start + hashes
+        multi = text.startswith('"""', quote)
+        close = ('"""' if multi else '"') + "#" * hashes
+        j = quote + (3 if multi else 1)
+        while j < n:
+            if text.startswith("\\" + "#" * hashes + "(", j):
+                depth, j = 1, j + 2 + hashes
+                while j < n and depth:
+                    if text[j] in '"#' and (text[j] == '"' or text.startswith('#"', j)):
+                        j = skip_string(j)
+                        continue
+                    depth += {"(": 1, ")": -1}.get(text[j], 0)
+                    j += 1
+            elif text[j] == "\\" and not hashes:
+                j += 2
+            elif text.startswith(close, j):
+                return j + len(close)
+            elif text[j] == "\n" and not multi:
+                return j  # unterminated: stop at the line's end
+            else:
+                j += 1
+        return n
+
+    while i < n:
+        if text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                i += 1
+        elif text.startswith("/*", i):
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("*/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+            out.append(" ")
+        elif text[i] == '"' or (text[i] == "#" and re.match(r'#+"', text[i:i + 40])):
+            i = skip_string(i)
+            out.append('""')
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def match_close(text, opening, pair="{}"):
+    """The index of the bracket closing the one at `opening`, or -1."""
+    depth = 0
+    for index in range(opening, len(text)):
+        if text[index] == pair[0]:
+            depth += 1
+        elif text[index] == pair[1]:
+            depth -= 1
+            if depth == 0:
+                return index
+    return -1
+
+
+SWIFT_MODIFIERS = {"private", "fileprivate", "internal", "public", "open", "static", "final",
+                   "class", "override", "nonisolated", "mutating", "nonmutating", "indirect"}
+
+
+def swift_attributes(text, start):
+    """The names of the attributes (`Test` for `@Test(...)`) and modifiers
+    written before the declaration keyword at `start`, read backwards."""
+    names, i = set(), start
+    while True:
+        while i > 0 and text[i - 1].isspace():
+            i -= 1
+        if i > 0 and text[i - 1] == ")":
+            depth, j = 0, i - 1
+            while j >= 0:
+                depth += {")": 1, "(": -1}.get(text[j], 0)
+                if depth == 0:
+                    break
+                j -= 1
+            word = re.search(r"@(\w+)\s*$", text[:j])
+            if j < 0 or not word:
+                return names
+            names.add(word.group(1))
+            i = word.start()
+            continue
+        word = re.search(r"(@?)(\w+)$", text[:i])
+        if not word:
+            return names
+        if word.group(1):
+            names.add(word.group(2))
+        elif word.group(2) in SWIFT_MODIFIERS:
+            names.add(word.group(2))
+        else:
+            return names
+        i = word.start()
+
+
+def swift_ceiling_scan(folder):
+    """Read every Swift file in `folder` for calls of setOwnerCeiling.
+    Returns (tests, problems): `tests` holds each Swift Testing function that
+    calls it, itself or through a function of its own type or a top-level
+    one, named as swift test --filter and e2e_handoff.sh's tests array name
+    it: "Type/function" (a suite nested in an extension is named by the
+    suite). `problems` lists what the scan cannot vouch for: a call whose
+    `seconds:` is not ownerCeilingSeconds, and a call inside code that no
+    @Test function reaches (a shape the scan failed to read, or dead code)."""
+    types, funcs, texts = [], [], []
     for path in sorted(folder.glob("*.swift")):
-        # Comments and string literals out, so that only code is read and
-        # a brace in a message never counts.
-        text = re.sub(r"//[^\n]*", "", path.read_text(encoding="utf-8"))
-        text = re.sub(r'"(?:\\.|[^"\\\n])*"', '""', text)
-        for kind in re.finditer(r"^(?:\w+ )*struct (\w+)", text, re.M):
-            body = braced_body(text, kind.end())
-            functions, tests = {}, set()
-            for function in re.finditer(r"(@Test\b[^\n]*\n\s*)?(?:\w+ )*func (\w+)", body):
-                functions[function.group(2)] = braced_body(body, function.end())
-                if function.group(1):
-                    tests.add(function.group(2))
+        text = strip_swift(path.read_text(encoding="utf-8"))
+        texts.append(text)  # (file, offset) pairs below index this list
+        file = len(texts) - 1
+        for kind in re.finditer(r"\b(?:struct|class|enum|actor|extension)\s+(\w+)[^{;]*\{", text):
+            types.append((file, kind.end() - 1, match_close(text, kind.end() - 1), kind.group(1)))
+        for function in re.finditer(r"\bfunc\s+(\w+)", text):
+            params = text.find("(", function.end())
+            end = match_close(text, params, "()") if params >= 0 else -1
+            body = re.compile(r"[^{};=]*\{").match(text, end + 1) if end >= 0 else None
+            if not body:
+                continue
+            opening = body.end() - 1
+            funcs.append({"file": file, "name": function.group(1), "start": function.start(),
+                          "open": opening, "close": match_close(text, opening),
+                          "test": "Test" in swift_attributes(text, function.start())})
+    for function in funcs:
+        enclosing = [t for t in types if t[0] == function["file"] and t[1] < function["start"] < t[2]]
+        function["type"] = max(enclosing, key=lambda t: t[1])[3] if enclosing else None
+        function["code"] = texts[function["file"]][function["open"]:function["close"]]
+    nodes = {}
+    for function in funcs:
+        nodes.setdefault((function["type"], function["name"]), []).append(function)
 
-            def sets(name, seen=()):
-                code = functions[name]
-                if re.search(r"\bsetOwnerCeiling\(", code):
-                    return True
-                return any(re.search(rf"\b{other}\(", code) and sets(other, (*seen, name))
-                           for other in functions if other != name and other not in seen)
+    def callees(key):
+        code = "\n".join(f["code"] for f in nodes[key])
+        return {other for other in nodes
+                if other != key and other[0] in (key[0], None)
+                and re.search(rf"\b{other[1]}\(", code)}
 
-            found.update(f"{kind.group(1)}/{name}" for name in tests if sets(name))
-    return found
+    def reach(key):
+        seen, todo = set(), [key]
+        while todo:
+            current = todo.pop()
+            if current not in seen:
+                seen.add(current)
+                todo.extend(callees(current))
+        return seen
+
+    def calls(key):
+        return any(re.search(r"\bsetOwnerCeiling\(", f["code"]) for f in nodes[key])
+
+    tests = {key for key, group in nodes.items() if any(f["test"] for f in group)}
+    reached = set().union(*(reach(key) for key in tests)) if tests else set()
+    label = lambda key: f"{key[0]}/{key[1]}" if key[0] else key[1]
+    found = {label(key) for key in tests if any(calls(other) for other in reach(key))}
+
+    problems = []
+    for file, text in enumerate(texts):
+        for call in re.finditer(r"(?<!func )\bsetOwnerCeiling\(", text):
+            if re.search(r"\bfunc\s+$", text[:call.start()]):
+                continue  # its own definition
+            inside = [f for f in funcs if f["file"] == file and f["open"] < call.start() < f["close"]]
+            owner = max(inside, key=lambda f: f["open"]) if inside else None
+            where = label((owner["type"], owner["name"])) if owner else "no function"
+            arguments = text[call.end():match_close(text, call.end() - 1, "()")]
+            seconds = re.search(r"\bseconds:\s*([^,)]*)", arguments)
+            if seconds and seconds.group(1).strip() != "ownerCeilingSeconds":
+                problems.append(f"{where} calls setOwnerCeiling with seconds: {seconds.group(1).strip()}, "
+                                "not ownerCeilingSeconds, which e2e_handoff.sh's bar assumes")
+            if not owner or (owner["type"], owner["name"]) not in reached:
+                problems.append(f"{where} calls setOwnerCeiling, but no @Test function reaches it: "
+                                "the scan cannot name the test, or the call is dead")
+    return found, problems
+
+
+def swift_tests_setting_the_ceiling(folder):
+    return swift_ceiling_scan(folder)[0]
 
 
 class HandoffCeilingListTests(unittest.TestCase):
@@ -601,6 +758,104 @@ class HandoffCeilingListTests(unittest.TestCase):
                 encoding="utf-8")
             self.assertEqual(swift_tests_setting_the_ceiling(Path(folder)),
                              {"MadeUpTests/testDirect", "MadeUpTests/testHelper"})
+
+    def scan(self, **files):
+        """Scan made-up Swift files: ({"Type/function"}, [problems])."""
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in files.items():
+                Path(folder, f"{name}.swift").write_text(text, encoding="utf-8")
+            return swift_ceiling_scan(Path(folder))
+
+    def test_the_scan_reads_a_one_line_test(self):
+        found, problems = self.scan(One=(
+            "struct OneLineTests {\n"
+            "    @Test func testOne() async throws { _ = try await setOwnerCeiling(world) }\n}\n"))
+        self.assertEqual((found, problems), ({"OneLineTests/testOne"}, []))
+
+    def test_the_scan_reads_a_multi_line_test_attribute(self):
+        found, problems = self.scan(Many=(
+            "struct ManyTests {\n"
+            "    @Test(\"reply, with ) and { in text\",\n"
+            "          arguments: cases)\n"
+            "    func reply(_ test: Case) async throws {\n"
+            "        _ = try await setOwnerCeiling(world)\n    }\n}\n"))
+        self.assertEqual((found, problems), ({"ManyTests/reply"}, []))
+
+    def test_the_scan_reads_a_test_with_other_attributes_and_modifiers(self):
+        found, problems = self.scan(Attr=(
+            "struct AttrTests {\n"
+            "    @Test(\"one\")\n    @MainActor\n    func first() async throws { _ = try await setOwnerCeiling(world) }\n"
+            "    @MainActor @Test\n    private func second() async throws { _ = try await setOwnerCeiling(world) }\n"
+            "    @Test @available(macOS 14, *) static func third() async throws { _ = try await setOwnerCeiling(world) }\n}\n"))
+        self.assertEqual((found, problems),
+                         ({"AttrTests/first", "AttrTests/second", "AttrTests/third"}, []))
+
+    def test_the_scan_reads_a_suite_inside_an_extension(self):
+        found, problems = self.scan(Nested=(
+            "extension Outer {\n"
+            "    @Suite(.enabled(if: on))\n"
+            "    struct InnerTests {\n"
+            "        @Test func testInner() async throws { _ = try await setOwnerCeiling(world) }\n"
+            "        @Test func testNone() async throws { }\n"
+            "    }\n}\n"))
+        self.assertEqual((found, problems), ({"InnerTests/testInner"}, []))
+
+    def test_the_scan_follows_a_top_level_and_an_extension_helper(self):
+        found, problems = self.scan(
+            Helpers=(
+                "func setUpCeiling() async throws { _ = try await setOwnerCeiling(world) }\n"
+                "struct HelperTests {\n"
+                "    @Test func viaTopLevel() async throws { try await setUpCeiling() }\n"
+                "    @Test func viaExtension() async throws { try await later() }\n}\n"
+                "extension HelperTests {\n"
+                "    func later() async throws { _ = try await setOwnerCeiling(world) }\n}\n"),
+            Other="struct OtherTests {\n    @Test func plain() async throws { }\n}\n")
+        self.assertEqual((found, problems),
+                         ({"HelperTests/viaTopLevel", "HelperTests/viaExtension"}, []))
+
+    def test_the_scan_ignores_a_block_comment(self):
+        found, problems = self.scan(Block=(
+            "struct BlockTests {\n"
+            "    /* a block { comment\n       setOwnerCeiling(world)\n       /* nested */ */\n"
+            "    @Test func testNone() async throws { }\n}\n"))
+        self.assertEqual((found, problems), (set(), []))
+
+    def test_the_scan_keeps_code_after_a_url_in_a_string(self):
+        found, problems = self.scan(Url=(
+            "struct UrlTests {\n"
+            "    @Test func testUrl() async throws {\n"
+            "        let url = \"https://example.com/{\"; _ = try await setOwnerCeiling(world)\n"
+            "        let raw = #\"a \"quoted\" // b\"#\n    }\n}\n"))
+        self.assertEqual((found, problems), ({"UrlTests/testUrl"}, []))
+
+    def test_the_scan_flags_a_call_that_sets_another_ceiling(self):
+        found, problems = self.scan(Secs=(
+            "struct SecsTests {\n"
+            "    @Test func fine() async throws {\n"
+            "        _ = try await setOwnerCeiling(world, seconds: ownerCeilingSeconds)\n"
+            "        _ = try await setOwnerCeiling(world)\n    }\n"
+            "    @Test func other() async throws { _ = try await setOwnerCeiling(world, seconds: 30) }\n}\n"))
+        self.assertEqual(found, {"SecsTests/fine", "SecsTests/other"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("seconds", problems[0])
+        self.assertIn("SecsTests/other", problems[0])
+
+    def test_the_scan_flags_a_call_no_test_reaches(self):
+        found, problems = self.scan(Orphan=(
+            "func setOwnerCeiling(_ world: World, seconds: Int = ownerCeilingSeconds) async throws -> Int { 1 }\n"
+            "struct OrphanTests {\n"
+            "    func unused() async throws { _ = try await setOwnerCeiling(world) }\n"
+            "    var broken: Int { get async throws { try await setOwnerCeiling(world) } }\n"
+            "    @Test func listed() async throws { _ = try await setOwnerCeiling(world) }\n}\n"))
+        self.assertEqual(found, {"OrphanTests/listed"})
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(all("no @Test function reaches" in problem for problem in problems), problems)
+        self.assertIn("OrphanTests/unused", problems[0])
+
+    def test_the_real_tests_have_no_scan_problem_and_some_calls(self):
+        found, problems = swift_ceiling_scan(self.TESTS)
+        self.assertEqual(problems, [])
+        self.assertTrue(found, "no test sets the ceiling: the scan reads nothing")
 
     def test_the_script_and_the_tests_agree_on_the_ceiling(self):
         swift = (self.TESTS / "HandoffOrderNoticeCeilingEndToEndTests.swift").read_text(encoding="utf-8")
