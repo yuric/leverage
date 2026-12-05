@@ -37,8 +37,8 @@ module Leverage
 
         def refusals(_ctx)
           codes = Eligibility.review_refusals(@review, @seat)
-          # An action waived In review (FR-173) does not count.
-          outward = Actions.for_task(@task).where.not(state: "waived").exists?
+          # Waived actions and work completed before image recovery need no further action.
+          outward = Actions.for_task(@task).where.not(state: Actions::RESOLVED).exists?
           codes << state_refusal(@task.state, [ outward ? "has_outward_action" : "no_outward_action" ])
           codes << "on_hold" if Eligibility.on_hold?(@task)
           codes << { missing: "briefing_not_acknowledged", changed: "briefing_changed" }[

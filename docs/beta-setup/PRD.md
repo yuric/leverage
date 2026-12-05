@@ -71,6 +71,9 @@ helper requests a push grant. Earlier approvals cannot authorize it.
 Contract edits retain actions that already started or finished. If another
 outward action was still underway, the owner decides whether it finished,
 can be waived or should be offered again before the builder continues.
+If its approval was overturned after it started, its Stopped item must be
+settled first. The passing review finishes the task when every other action
+is already done and Deploy was waived.
 
 ## 2. Create the Leverage account inside the public Mac app
 

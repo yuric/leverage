@@ -16,7 +16,7 @@ module Leverage
           @hold = if item_id
             selected = InboxItem.find_by(id: item_id, workspace_id: @task.workspace_id, state: "open")
             holds.find { |hold| hold.id == selected&.hold_id }
-          elsif holds.one?
+          elsif holds.one? && holds.first.action_id.nil?
             holds.first
           end
         end

@@ -24,8 +24,8 @@ module Leverage
         end
 
         def refusals(ctx)
-          if @replacement_id && HostedApps.open_hold(@task, "action_unconfirmed")
-            return [ Refusal.new(code: "invalid_state", reason: "Resolve the unconfirmed outward action in Needs you, then return this task for rework.") ]
+          if @replacement_id && HostedApps.image_rework_blockers(@task.workspace_id, @task.id).exists?
+            return [ Refusal.new(code: "invalid_state", reason: "Resolve the outstanding outward action in Needs you, then return this task for rework.") ]
           end
 
           guards = if @replacement_id || !Actions.any_started?(@task)

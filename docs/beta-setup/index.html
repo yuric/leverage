@@ -99,7 +99,10 @@ review and build. The owner approves the new image digest before the
 helper requests a push grant. Earlier approvals cannot authorize it.
 Contract edits retain actions that already started or finished. If another
 outward action was still underway, the owner decides whether it finished,
-can be waived or should be offered again before the builder continues.</p>
+can be waived or should be offered again before the builder continues.
+If its approval was overturned after it started, its Stopped item must be
+settled first. The passing review finishes the task when every other action
+is already done and Deploy was waived.</p>
 </section>
 <section class="task" aria-labelledby="create-the-leverage-account-inside-the-public-mac-app"><h2 id="create-the-leverage-account-inside-the-public-mac-app"><input type="checkbox" disabled data-item="2" aria-label="2. Create the Leverage account inside the public Mac app" checked>2. Create the Leverage account inside the public Mac app</h2><p class="status">The owner approved testing signed beta.6 on the development Mac (Apple M3 Ultra, macOS 26.5.1 build 25F80) in place of CAIO. Rehearsals used disposable workspaces and isolated account data. The Mac already had system tools. A fresh native registration received verification mail within four seconds. Sign-in before confirmation was refused. A script submitted the emailed hosted form. The same account then opened the board and kept a saved task through Quit and reopen. All 19 events passed replay and audit. Sign-out and local cleanup passed. The hosted test account was retained. Reviewed tests also cover resend and offline launch. The existing owner also signed in from the welcome screen during the separate item 7 rehearsal (#167).</p>
 <p><strong>Problem.</strong> Create an account opens a website. The account service already

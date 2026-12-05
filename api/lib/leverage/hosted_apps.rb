@@ -119,10 +119,20 @@ module Leverage
     # A replacement contract keeps actions whose outward effect may already
     # have happened. Actions.create_for retains their rows by position.
     def changes_started_action?(task, inputs)
-      Actions.for_task(task).where(state: %w[started done]).where.not(kind: DEPLOY).any? do |action|
+      actions = Actions.for_task(task).where.not(kind: DEPLOY)
+      stopped = Actions.stopped_after_start(task.workspace_id, task.id).select(:id)
+      actions.where(state: %w[started done]).or(actions.where(id: stopped)).any? do |action|
         input = Array(inputs)[action.position - 1]
         !input.is_a?(Hash) || input["kind"] != action.kind || input["description"] != action.description
       end
+    end
+
+    # Image recovery cannot answer an owner decision on work another
+    # action may have performed, even if its approval has been overturned.
+    def image_rework_blockers(workspace_id, task_ids)
+      holds = Hold.where(workspace_id: workspace_id, task_id: task_ids, closed_at: nil)
+      stopped_ids = Actions.stopped_after_start(workspace_id, task_ids).select(:id)
+      holds.where(reason: "action_unconfirmed").or(holds.where(reason: "action_stopped", action_id: stopped_ids))
     end
 
     # Whether the hosting service is known to hold a binding of the task:
@@ -566,13 +576,9 @@ module Leverage
       (scopes.uniq - queued).each { |scope| queue_removal(ctx, task, action, **scope) }
     end
 
-    # The removal a deploy that ends now needs, or nil. A started one: only
-    # what that deploy created, by its grant. One that never started but
-    # whose deploy_app request the helper took up, in any round, may have
-    # been granted a push, which holds the app's place on the hosting
-    # service before any start is recorded (hosting-api.md, push grants):
-    # the whole app, which has never been live. Return for rework keeps the
-    # action, and with it that place, for its next approval.
+    # A recorded Start limits teardown to its grant, including after a
+    # replacement round begins. Without a recorded Start, a picked-up
+    # request may still hold the app's reservation.
     def teardown_of(task, action)
       return if !deploy?(action) || ENDED.include?(action.state)
       # Start action records this grant. It still owns the teardown after

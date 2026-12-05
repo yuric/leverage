@@ -1967,7 +1967,9 @@ final adversarial review of the pull request (its items 3 to 6).
   `app_unrecorded` and treats the interrupted round's grant as stale.
   Each other action still started at the next passing review opens its own
   Unconfirmed action item. The owner's Offer task again lets the next
-  builder report the earlier approved start complete. A
+  builder report the earlier approved start complete. A stopped action that
+  already started must be settled before rework, including in a later
+  round. The numbered Offer task again binds its exact item. A
   receipt for an action that is not an open deploy (`deploy_not_open`:
   waived, revoked, done, or another kind) is refused `invalid_state` and
   opens no hold.
