@@ -15,6 +15,30 @@ module Hosting
     GUARD_PASSES = 4
     GUARD_PAUSE = 14
     GUARD_BUDGET = 45
+    # Every statement the guard sends counts as activity, so a guard that
+    # ran whenever the cluster was awake kept it from ever pausing. It
+    # touches the database only when an app may have a session there,
+    # decided without a statement (guard_path):
+    # - App code ran in the last GUARD_ACTIVE_SECONDS: the router was
+    #   invoked (CloudWatch), or the hosting service ran the app itself, a
+    #   deploy's migrate or health check event or the weekly warm invoke
+    #   (Store#app_activity_at). An app's idle session ends after 60
+    #   seconds and its statements after 25 unless it turned them off; the
+    #   rest is CloudWatch's delay in publishing the invocations.
+    # - Once app code has been quiet for GUARD_DRAIN_SECONDS, the cluster
+    #   held a connection in each minute of the last GUARD_HELD_SECONDS
+    #   (a session the app kept open, or a statement it let run on),
+    #   counting only minutes from GUARD_LINGER_SECONDS after the guard
+    #   last sent statements: the cluster has been seen holding a
+    #   connection about four minutes after its last work (2 December
+    #   2026), and the guard's own connection must not keep it running.
+    #   So on this path it runs at most once in about 7 minutes, and
+    #   leaves the cluster more than its 300 idle seconds in between.
+    # A minute with no CloudWatch datapoint counts as quiet.
+    GUARD_ACTIVE_SECONDS = 180
+    GUARD_DRAIN_SECONDS = 720
+    GUARD_HELD_SECONDS = 180
+    GUARD_LINGER_SECONDS = 300
 
     # The ISO week a visitor key's salt belongs to.
     def self.week(time)
@@ -30,6 +54,7 @@ module Hosting
     # event never reaches the database (HA-2), so the cluster stays paused.
     def warm
       apps = @store.all_apps.select { |app| app["state"] == "live" && app["stack"] == "web_app" && app["live_version"] }
+      @store.record_app_activity(@deps.now) unless apps.empty?
       apps.each do |app|
         @deps.functions.invoke_async(Deployer.function_name(app["app_id"]), AppEvents::WARM, qualifier: app["live_version"])
       end
@@ -45,8 +70,8 @@ module Hosting
       end
     end
 
-    # Ends app statements past the timeout, only while the cluster is awake,
-    # in several passes a minute: the schedule's finest rate is one minute,
+    # Ends app statements past the timeout, only while the cluster is awake
+    # and an app may be using it (guard_path), in several passes a minute: the schedule's finest rate is one minute,
     # and the login can turn its statement timeout off for its own session.
     # The first pass also closes any database over the size cap, so a full
     # one is closed within a minute rather than at the next hourly figures,
@@ -57,6 +82,19 @@ module Hosting
       # counts against the run's budget too.
       started = @deps.now
       return 0 unless awake?
+      path = guard_path
+      @deps.log.call({ "event" => "database_guard", "path" => path })
+      return 0 unless %w[app_requests connections_held].include?(path)
+
+      begin
+        guard_passes(started)
+      ensure
+        @store.record_guard_sent(@deps.now)
+      end
+    end
+
+    # The passes themselves, after guard_path allowed them.
+    def guard_passes(started)
       ended = 0
       database = AppDatabase.new(@deps.database, log: @deps.log)
       GUARD_PASSES.times do |pass|
@@ -440,6 +478,26 @@ module Hosting
 
     def awake?
       @deps.metrics.database_state == :awake
+    end
+
+    # Why the guard may touch the awake cluster this minute, or why not
+    # (GUARD_ACTIVE_SECONDS): "app_requests", "draining", "backing_off",
+    # "connections_held" or "quiet".
+    def guard_path
+      return "app_requests" if app_code_within?(GUARD_ACTIVE_SECONDS)
+      return "draining" if app_code_within?(GUARD_DRAIN_SECONDS)
+
+      now = @deps.now
+      sent = @store.guard_sent_at
+      since = [now - GUARD_HELD_SECONDS, sent && (sent + GUARD_LINGER_SECONDS)].compact.max
+      return "backing_off" if now - since < 60
+
+      @deps.metrics.connections_held_since?(since) ? "connections_held" : "quiet"
+    end
+
+    def app_code_within?(seconds)
+      activity = @store.app_activity_at
+      (activity && @deps.now - activity <= seconds) || @deps.metrics.router_requests_within?(seconds)
     end
   end
 end
