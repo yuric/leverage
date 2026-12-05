@@ -34,34 +34,56 @@ to require Docker Desktop.
   A second spot sample was within 0.2 MiB total and the empty stack
   DB used 70,096 KiB. These samples exclude the host application,
   other containers and VM-wide overhead. They are neither peak nor
-  steady idle measurements. No clean download or hosted-sign-in
-  startup was timed.
+  steady idle measurements. That development run did not time a clean
+  download or hosted sign-in.
 
 ## Signed beta.7 and managed candidate, December 4, 2026
 
-The stock beta.7 build was `03fa8a16-50ce-4279-bd89-059f417766e6`.
-The private candidate was `b77323b3-2533-4857-92dd-9f6cdab232c7`,
-built from `13756e54`, with DMG SHA-256
+Stock beta.7 (build 295, source `3a970979`, ID
+`03fa8a16-50ce-4279-bd89-059f417766e6`) had a stapled notarization
+ticket. Its DMG SHA-256 was
+`81b5c9aebbec3f98c6a555676b93531a9aac6fc396fac401da3faa041c1ef288`.
+The private candidate (ID `b77323b3-2533-4857-92dd-9f6cdab232c7`)
+was Developer ID signed by the same team. It was packaged without
+notarization. Its DMG SHA-256 was
 `1920ed467684be907d979bf13d4e5e4ae9563a0acdbd13670fe7923addb7843e`.
-Both opened through LaunchServices with fresh support folders on the same
-96 GiB M3 Ultra (Mac15,14), macOS 26.5.1 (25F80). The candidate needed
-no launch environment. The beta used Docker Desktop 4.85.0 with its images
-already present. Each run used the same verified hosted account and ended
-with sign-out and Quit. [Candidate build and verification](https://github.com/yuric/leverage/pull/324)
+[Candidate source](https://github.com/yuric/leverage/commit/13756e54603c3ea6d81fdd2c3628652a5b36d125)
+
+On a 96 GiB M3 Ultra (Mac15,14), macOS 26.5.1 (25F80), LaunchServices
+opened the candidate first, with a fresh support folder and no launcher
+environment. Beta.7 used its own fresh support folder, Compose project
+and subnet. Docker Desktop 4.85.0 and Engine were running throughout,
+with the beta images present. Neither engine start nor image loading was
+timed. Both builds used the same verified hosted account and ended with
+sign-out and Quit. Page-cache and launch-time quarantine states were
+unrecorded. Host load was shared throughout.
 
 | Measurement | Stock beta.7 | Private candidate |
 | --- | ---: | ---: |
-| Signed download, bytes | 171,608,551 | 996,084,131 |
+| Signed app download, bytes | 171,608,551 | 996,084,131 |
 | Installed app, allocated KiB | 219,804 | 1,064,596 |
 | Cold open to sign-in form | 11.542 s | 41.015 s |
 | Sign in click to interactive board | 3.420 s | 3.273 s |
 | Cold open to interactive board, including form entry | 16.965 s | 46.448 s |
 | Warm open after ordinary Quit to interactive board | 4.957 s | 13.350 s |
 
-The observer waited for Task board and Add task, choosing Set up later
-when offered. The beta keeps its Compose services running after Quit.
-The candidate restarts its guest. A separate run of the same candidate
-took 76.915 s to reach the form and 13.332 s to reopen the board.
+Each timing is one observation per build. Cold open included 2.003 s
+(beta) and 2.160 s (candidate) between observing the form and pressing
+Sign in. The observer waited for Task board and Add task, choosing Set up
+later when offered. Its appearance per run was unrecorded. A separate
+launch of the identical candidate took **76.915 s to the form** and
+13.332 s to the warm board. Its cold board time was unmeasured. After
+Quit the beta's four services stay up. The candidate stops and reboots
+its workspace VM. Quit-to-exit time was unmeasured for both.
+
+A new beta user also needs Docker Desktop. The vendor returned a range
+response identifying the 4.85.0 arm64 DMG as 573,592,444 bytes, bringing
+the two downloads to 745,200,995 bytes before image transfers. No clean
+transfer was timed. Installed Desktop added 2,202,852 KiB excluding
+`Docker.raw`, for 2,422,656 KiB in the two app bundles. The candidate
+download was 250,883,136 bytes larger than both beta downloads combined.
+Its app used 1,358,060 KiB less than both installed bundles.
+[Docker Desktop build 235549](https://desktop.docker.com/mac/main/arm64/235549/Docker.dmg)
 
 After an eight-second settle, 46 samples over 30 seconds on each board
 gave the following medians. The Mac measured process trees with `ps`
@@ -73,24 +95,53 @@ and identified each VM by its open disk. One logical core is 100% CPU.
 | Four beta containers, nine Docker samples | 516.0 MiB working set | 4.57% |
 | Whole shared Docker VM during the beta run | 40.35 GiB RSS | 135.35% |
 | Docker Desktop host processes and privileged helper | 1.45 GiB RSS | 10.30% |
-| Candidate app and its dedicated workspace VM, combined per sample | 2,835.0 MiB RSS | 25.50% |
+| Candidate app and descendants | 192.5 MiB RSS | 13.50% |
+| Dedicated workspace VM | 2.581 GiB RSS | 11.15% |
+| Candidate app and VM, combined per sample | 2,835.0 MiB RSS | 25.50% |
 
-The Docker VM served 39–42 other running containers during the beta run.
-Its RSS already includes the container memory. An exclusive beta peak and
-idle overhead require a dedicated host. Docker Desktop itself occupied
-2.10 GiB on disk. Summed process RSS can count shared pages twice.
+The Docker VM served 39–42 other containers. Its RSS includes the beta
+containers. Shared pages can appear in multiple processes' RSS.
+Exclusive beta idle and peak costs remain unknown. Cold open to the
+board peaked at 2,815.9 MiB RSS and 181.5% CPU for the candidate, and
+162.1 MiB RSS and 30.7% CPU for the beta app alone. Memory pressure,
+compression and swap were unmeasured.
 
-During cold open to the board, the candidate reached 2,815.9 MiB RSS and
-181.5% CPU. Its 8 GiB sparse disk grew from 0.637 GiB first observed
-allocated to 1.967 GiB after Quit. The beta PostgreSQL data directory
-occupied 70,432 KiB at the board. Both builds wrote a daily backup.
-Building the `web_app` fixture while the candidate board stayed open took
-54.07 s through local OCI layout verification. The arm64 image runs
-`node /leverage/events.mjs` with the Lambda Web Adapter. Its manifest
-digest was `sha256:e42a1ddfe6bbeded40912ce559811d212c2ee1ad4c24cd977f586f25edecdfc0`. Across 81 samples,
-the app, worker and both VMs together reached 4.608 GiB RSS. The bundle
-included the 569.52 MiB workspace and 390.10 MiB on-demand builder.
-Both launchers require Apple's virtualization entitlement.
+The candidate's new 8 GiB sparse disk allocated 1.891 GiB by the form,
+1.957 GiB after the board hold and 1.967 GiB after warm reopen and
+Quit. The closed support folder used 2,063,856 KiB (3,128,452 KiB with
+the app). The beta used 1,120 KiB in its host support folder and 70,432
+KiB in the PostgreSQL directory inside the VM at the board. Its images
+also occupy shared layers in `Docker.raw`, which grew from 111.115 to
+111.188 GiB across all jobs during the beta run. The beta's exclusive
+first-run allocation and long-term growth for both builds are unknown.
+Both workspaces wrote their daily backup.
+
+The signed workspace and builder used 569.52 and 390.10 MiB allocated
+inside the candidate. Each VM was configured for two vCPUs and 2 GiB
+RAM. The GUI and both virtualized launchers target macOS 14.0, crane
+12.0. The child apps package separate compressed bases (SHA-256 prefixes
+`a55c14fe` and `a925dfb3` respectively). Their CDHashes were
+`2f4342fe6b682fa4d0fab3339a9fbb28587f5cfb` and
+`beca6a2d895ca5b72ff8ff63b1983184b8f0783b`. The beta and candidate
+API arm64 manifests differ (`55c89630` and `7c2c5bfa`). Beta pins the
+PostgreSQL index `97fb5337`, the candidate the arm64 manifest `e6bb6bb7`.
+
+With the board open, the signed builder received only PATH in its
+environment. Its guest has no network device. From launching the worker
+through exit and local OCI verification took 54.07 s. The `web_app`
+fixture runs `node /leverage/events.mjs` with the Lambda Web Adapter.
+Its manifest `sha256:e42a1ddfe6bbeded40912ce559811d212c2ee1ad4c24cd977f586f25edecdfc0`
+references ten layers. Across 81 simultaneous samples the app, worker
+and both VMs peaked at 4.608 GiB RSS, including 1,840.3 MiB in the
+worker VM. The retained export occupied 79,676 KiB. Peak temporary disk
+and the beta's build peak were unmeasured.
+
+The private measurement archive identifies the timing and resource
+summary as `comparison.json`, SHA-256
+`85ce31108c3b0568d4cc9f6e84f18ce60ab80c3a07dfc9b9ee573bcf51c26d8c`.
+It includes the per-build timings and samples, the concurrent worker
+sample and the timing harness (`measure.py`, SHA-256 prefix `7b7a438a`,
+and `measure-ui.swift`, `83d1742a`).
 
 ## Native PostgreSQL component
 
@@ -584,19 +635,19 @@ customer Mac package remain outside this result.
 
 ## Next measurements
 
-Measure the exact beta on the same idle comparison hardware. If the
-forced-stop SSH failure recurs, save host and guest boot, network and
-SSH evidence before retrying. The separate workspace rehearsal already
-retained acknowledged writes after a forced stop. Measure fresh and warm launch to the
-interactive board, peak and steady memory/CPU, download, installed
-size and disk growth with all host and guest processes included.
+Repeat the signed beta and candidate on an idle dedicated Mac to include
+the beta's full Desktop overhead. Time first launch after a Mac restart
+with both backends stopped, first image load, hosted sign-in to the board,
+warm reopen and Quit to exit. Record all host and guest processes, peak
+and steady CPU and memory, physical footprint, memory pressure, swap and
+compression. Measure first-run and longer-term disk growth and builder
+temporary storage. The signed native workspace comparison also remains open.
 
-Prototype the shared builder and trusted pusher before comparing signed
-workspace candidates. Stop the guest workspace work if VM recovery
-cannot preserve acknowledged commits. Record a host budget overrun for
-owner review.
-Stop either path on a boundary leak, failed scoped push, unsafe cutover,
-or unsupported minimum Mac. These component probes have no comparable full-run budgets.
+Exercise the public candidate on clean macOS 14.x and 26.5.1 with Docker
+absent, including a physical 8 GB M1 and a live-app build with the board
+open. Preserve acknowledged writes through forced stops. Stop on a
+boundary leak, failed scoped push, unsafe cutover or unsupported minimum
+Mac. Bring observed budget overruns to the owner.
 [Decision and acceptance gates](../adr/0032-evaluate-an-app-managed-linux-runtime.md)
 
 ## Remaining rehearsal cases
