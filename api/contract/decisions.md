@@ -2289,6 +2289,31 @@ deploy". Each contract file is widened in place.
   an approval after the override passes it. No approval job is queued
   (FR-176).
 
+### An older Share never lands after a newer one
+
+- **A Share carries its change sequence (FR-187).** `[shape]` Two
+  `set_share` requests of one app can reach the hosting service out of
+  order: one the timer ended, or a new helper token replaced, may still be
+  in flight when the next is made. Set app share therefore gives its
+  `set_share` request a `share_sequence` (`HelperRequestParams`): the
+  request's time in microseconds, or one more than the largest sequence
+  of the action's `set_share` requests in the database when that is not
+  smaller, read under the workspace lock. So each is greater than every
+  sequence the database has given the action, also after a clock that
+  stepped back. After a restore from an older backup, a new sequence
+  passes those given since the backup only once the clock has passed
+  them, which holds when they were their requests' times. The helper sends
+  it to Set share. The hosting service writes the app and its name entry
+  together, each with the sequence, while neither holds a higher one, so
+  the helper's retry with the same sequence writes again; one lower than
+  the last applied changes nothing and answers `200` with the app as it
+  is ([hosting-api.md](../../docs/hosted-apps/hosting-api.md#set-share)).
+  The helper reads the app back as before, so such a Share is reported
+  failed when the app shows the other value. A request queued before the
+  field existed, and a Mac build that sends none, are applied as before.
+  The request is not in the log, so replay is unchanged and no event
+  changes version.
+
 ## Run transcripts
 
 - **RT-1** `[reading]` Record transcript (FR-200, FR-203) is a command

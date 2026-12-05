@@ -580,7 +580,7 @@ def doc_figures(data):
         "all_day_cap_month": f"{all_day_cap:.2f}",
         "idle_awake": f"{idle_awake:.2f}",
         "idle_awake_floor": f"{idle_awake_floor:.2f}",
-        "idle_daily_connection": f"{with_(idle_awake_hours=3.5)[0]:.2f}",
+        "idle_daily_wake": f"{with_(idle_awake_hours=6.6)[0]:.2f}",
         "longest_pause_minutes": f"{LONGEST_PAUSE_MINUTES:g}",
         "longest_pause_change": f"{abs(longest_pause - month):.2f}",
         "swing_dollars": f"{SWING_DOLLARS:g}", "swing_percent": f"{SWING_SHARE * 100:g}",

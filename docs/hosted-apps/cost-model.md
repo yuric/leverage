@@ -158,6 +158,7 @@ adapters in `aws/`, is priced or has a stated reason:
 | Figures, on drift only: `DescribeKeyValueStore`, `PutKey`, `DeleteKey` | Not priced: none while the edge matches the name table |
 | Warm, weekly: an asynchronous invoke of each app | Lambda requests and a cold start |
 | Salt, weekly: two puts | Not priced: two small writes a week |
+| Wake, daily: one Data API statement, waiting up to 150 seconds for a resume | The awake time it causes is priced apart, in [What would change the answer](#what-would-change-the-answer); the statement and the function's seconds are not priced: about 30 statements and at most 1,140 GB-seconds of a 0.25 GB function a month |
 
 ## Where the inputs come from
 
@@ -228,9 +229,15 @@ $50<!-- fig:former_bar --> one, or $75.55<!-- fig:idle_awake_floor --> at
 first and over<!-- cmp:idle_awake_floor_former --> the second. The guard
 issues Data API statements on each run while the cluster is awake; the
 spike saw Data API statements leave the cluster to pause, but never ran
-the guard. If the wake after more than 24 hours needs ADR 0030's daily
-connection, the idle month is $25.93<!-- fig:idle_daily_connection -->
-(`--set idle_awake_hours=3.5`).
+the guard. ADR 0030's daily wake, which the hosting service runs because
+the wake after more than 24 hours missed its bar, is left out of the table:
+it wakes the idle cluster once a day, and the deployed service was seen to
+pause about 13 minutes after its last request (5 December 2026). After the
+wake the database guard may run once more and back off, so the cluster
+stays awake about 9 to 17 minutes, more if it finds a connection held
+again (not measured); at 13 a day, about 6.6 hours a month,
+the idle month is
+$26.24<!-- fig:idle_daily_wake --> (`--set idle_awake_hours=6.6`).
 
 The measured inputs can move too: whether ECR bills layers that images in
 different repositories share once is not known, so the ECR line may be

@@ -429,6 +429,188 @@ class RestoreDrillProjectTests(unittest.TestCase):
                             if arguments.startswith("compose")), calls)
 
 
+FAKE_DOCKER_HANDOFF = """#!/bin/sh
+printf '%s|%s|%s\\n' "${API_IMAGE_TAG:-}" "${COMPOSE_PROJECT_NAME:-}" "$*" >>"$FAKE_LOG"
+case "$*" in
+  *" port api 3000"*) echo "127.0.0.1:40001"; exit 0 ;;
+  *"leverage:recovery_times"*)
+    if [ -n "$FAKE_BAR" ]; then
+      echo "recovery_times: workspace made-up: 1 recovery times; bar $FAKE_BAR"
+    fi
+    echo "recovery_times: pass"
+    exit 0 ;;
+  # The restore drill of form C's run stops at once: no event to restore.
+  *"FROM backup_runs"*) echo 1; exit 0 ;;
+  *"FROM events"*) echo "0 0 none"; exit 0 ;;
+  *"pg_dump"*)
+    printf '%s\\n' 'COPY public.credentials (id, plan, account_email) FROM stdin;'
+    printf '1\\t\\\\N\\t%s\\n' 'standin.owner@example.invalid'
+    printf '%s\\n' '\\.'
+    exit 0 ;;
+esac
+exit 0
+"""
+
+# Writes what one handoff test leaves (its secrets and the helper's log) and
+# the event stream of a finished run, so that scripts/swift_test_complete.py counts it as run.
+FAKE_SWIFT_HANDOFF = """#!/bin/sh
+[ "$1" = test ] || exit 0
+mkdir -p "$LEVERAGE_E2E_DIR/made-up/support/logs"
+echo "helper info: nothing to see" >"$LEVERAGE_E2E_DIR/made-up/support/logs/helper.log"
+printf '%s\\n' "$FAKE_SECRET" >"$LEVERAGE_E2E_DIR/made-up/secrets.txt"
+while [ $# -gt 0 ]; do
+  if [ "$1" = --event-stream-output-path ]; then
+    printf '%s\\n' '{"kind": "event", "payload": {"kind": "runEnded", "messages": []}}' >"$2"
+  fi
+  shift
+done
+exit 0
+"""
+
+
+class HandoffRecoveryTimesTests(unittest.TestCase):
+    """V59: each of the four interrupted runs of the release line on
+    recovery times (docs/PRD.md) is checked against the ceiling the owner
+    set, so e2e_handoff.sh refuses a recovery-time table that shows the
+    default bar for any run that sets the ceiling, captured or not. A run
+    that sets no ceiling may still be checked against the default bar."""
+
+    def handoff(self, test, bar):
+        run = Run()
+        self.addCleanup(run.close)
+        for name, text in (("docker", FAKE_DOCKER_HANDOFF), ("swift", FAKE_SWIFT_HANDOFF)):
+            (run.bin / name).write_text(text, encoding="utf-8")
+        # The secret scan reads every reply file's marker.
+        shutil.copytree(ROOT / "mac" / "Tests" / "StandIns" / "replies", run.repo / "mac" / "Tests" / "StandIns" / "replies")
+        return run.run(script="e2e_handoff.sh", API_IMAGE_TAG="made-up-tag", LEVERAGE_E2E_ONLY=test,
+                       FAKE_BAR=bar)
+
+    def test_a_run_of_the_four_that_sets_the_ceiling_refuses_the_default_bar(self):
+        for test in ("LimitHandoffEndToEndTests/testOtherProvider",
+                     "LimitThenSignedOutEndToEndTests/testHeldUntilTheNextSignsIn"):
+            with self.subTest(test=test):
+                code, output = self.handoff(test, "900 s (default)")
+                self.assertNotEqual(code, 0, output)
+                # The assertion that counts: the stand-in restore drill of the
+                # L904 run (drill_test) exits non-zero on its own, so a
+                # non-zero status alone would pass it even with no refusal.
+                self.assertIn("checked against the default bar, not the ceiling the owner set", output)
+
+    def test_a_run_that_sets_the_ceiling_needs_the_owners_bar_line(self):
+        for bar in ("", "700 s", "6000 s"):
+            with self.subTest(bar=bar):
+                code, output = self.handoff("LimitHandoffEndToEndTests/testOtherProvider", bar)
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("shows no bar of the owner's ceiling, 600 s", output)
+
+    def test_a_run_of_the_four_passes_against_the_owners_ceiling(self):
+        code, output = self.handoff("LimitHandoffEndToEndTests/testOtherProvider", "600 s")
+        self.assertEqual(code, 0, output)
+        self.assertIn("1 of 10 tests passed", output)
+
+    def test_a_run_that_sets_no_ceiling_keeps_the_default_bar(self):
+        code, output = self.handoff("LimitWaitEndToEndTests/testWaitsForTheReset", "900 s (default)")
+        self.assertEqual(code, 0, output)
+
+
+def bash_array(text, name):
+    """The quoted items of the bash array `name=( ... )` in `text`, with
+    `"${other[@]}"` expanded from the arrays defined above it."""
+    body = re.search(rf"^{name}=\(\n(.*?)^\)", text, re.M | re.S)
+    assert body, f"no array {name}"
+    items = []
+    for item in re.findall(r'"([^"]+)"', body.group(1)):
+        spread = re.fullmatch(r"\$\{(\w+)\[@\]\}", item)
+        items.extend(bash_array(text, spread.group(1)) if spread else [item])
+    return items
+
+
+def braced_body(text, start):
+    """The text between the `{` at or after `start` and its closing `}`."""
+    opening = text.index("{", start)
+    depth = 0
+    for index in range(opening, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[opening + 1:index]
+    raise ValueError("unbalanced braces")
+
+
+def swift_tests_setting_the_ceiling(folder):
+    """Every Swift Testing function in `folder` that calls setOwnerCeiling,
+    itself or through a function of its own type, named as swift test
+    --filter and e2e_handoff.sh's tests array name it: "Type/function"."""
+    found = set()
+    for path in sorted(folder.glob("*.swift")):
+        # Comments and string literals out, so that only code is read and
+        # a brace in a message never counts.
+        text = re.sub(r"//[^\n]*", "", path.read_text(encoding="utf-8"))
+        text = re.sub(r'"(?:\\.|[^"\\\n])*"', '""', text)
+        for kind in re.finditer(r"^(?:\w+ )*struct (\w+)", text, re.M):
+            body = braced_body(text, kind.end())
+            functions, tests = {}, set()
+            for function in re.finditer(r"(@Test\b[^\n]*\n\s*)?(?:\w+ )*func (\w+)", body):
+                functions[function.group(2)] = braced_body(body, function.end())
+                if function.group(1):
+                    tests.add(function.group(2))
+
+            def sets(name, seen=()):
+                code = functions[name]
+                if re.search(r"\bsetOwnerCeiling\(", code):
+                    return True
+                return any(re.search(rf"\b{other}\(", code) and sets(other, (*seen, name))
+                           for other in functions if other != name and other not in seen)
+
+            found.update(f"{kind.group(1)}/{name}" for name in tests if sets(name))
+    return found
+
+
+class HandoffCeilingListTests(unittest.TestCase):
+    """e2e_handoff.sh's ceiling_tests is written by hand. It must name
+    exactly the end-to-end tests that set the owner's ceiling: a test
+    missing from it would pass on the default bar, and a name in it that
+    sets no ceiling would fail every run."""
+
+    SCRIPT = ROOT / "scripts" / "e2e_handoff.sh"
+    TESTS = ROOT / "mac" / "Tests" / "LeverageEndToEndTests"
+
+    def test_ceiling_tests_names_exactly_the_tests_that_set_the_ceiling(self):
+        listed = bash_array(self.SCRIPT.read_text(encoding="utf-8"), "ceiling_tests")
+        self.assertEqual(len(listed), len(set(listed)), f"a name twice in ceiling_tests: {listed}")
+        found = swift_tests_setting_the_ceiling(self.TESTS)
+        self.assertEqual(set(listed) - found, set(), "in ceiling_tests, but setting no ceiling")
+        self.assertEqual(found - set(listed), set(), "setting the ceiling, but not in ceiling_tests")
+
+    def test_every_ceiling_test_is_one_the_script_runs(self):
+        text = self.SCRIPT.read_text(encoding="utf-8")
+        self.assertLessEqual(set(bash_array(text, "ceiling_tests")), set(bash_array(text, "tests")))
+
+    def test_the_scan_finds_a_test_through_a_helper_of_its_own_type(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "Made.swift").write_text(
+                '@Suite("made up")\nstruct MadeUpTests {\n'
+                '    @Test("direct, with { in a string")\n    func testDirect() async throws {\n'
+                '        let ceiling = try await setOwnerCeiling(world)\n    }\n'
+                '    @Test("through a helper")\n    func testHelper() async throws { try await run() }\n'
+                '    @Test("none")\n    func testNone() async throws {\n'
+                '        // setOwnerCeiling(world) in a comment\n    }\n'
+                '    private func run() async throws { _ = try await setOwnerCeiling(world) }\n}\n',
+                encoding="utf-8")
+            self.assertEqual(swift_tests_setting_the_ceiling(Path(folder)),
+                             {"MadeUpTests/testDirect", "MadeUpTests/testHelper"})
+
+    def test_the_script_and_the_tests_agree_on_the_ceiling(self):
+        swift = (self.TESTS / "HandoffOrderNoticeCeilingEndToEndTests.swift").read_text(encoding="utf-8")
+        seconds = re.search(r"^let ownerCeilingSeconds = (\d+)$", swift, re.M)
+        script = re.search(r"^owner_ceiling_seconds=(\d+)$", self.SCRIPT.read_text(encoding="utf-8"), re.M)
+        self.assertIsNotNone(seconds)
+        self.assertIsNotNone(script, "e2e_handoff.sh names no owner_ceiling_seconds")
+        self.assertEqual(script.group(1), seconds.group(1))
+
+
 class ContinuousIntegrationTests(unittest.TestCase):
     def test_no_step_is_skipped_because_its_script_is_missing(self):
         guards = CI.read_text(encoding="utf-8").count("hashFiles(")

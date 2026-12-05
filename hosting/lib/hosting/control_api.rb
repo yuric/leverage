@@ -356,10 +356,11 @@ module Hosting
         app = @store.app_for_task(account_id, workspace_id, task_id) or raise Error.new(404, "not_found")
         Http.json(200, { "app" => view(app) })
       when ["PUT", "/share"]
-        fields = Http.body!(request, %w[action_id shared])
+        fields = Http.body!(request, %w[action_id shared share_sequence])
         account_id = account_for!(request)
+        sequence = fields["share_sequence"].nil? ? nil : Check.sequence(fields, "share_sequence")
         app = bound_app!(account_id, workspace_id, task_id, Check.uuid(fields, "action_id"))
-        set_share(app, Check.boolean(fields, "shared"))
+        set_share(app, Check.boolean(fields, "shared"), sequence)
       when ["POST", "/remove"]
         fields = Http.body!(request, %w[action_id grant_id])
         account_id = account_for_read!(request)
@@ -379,33 +380,82 @@ module Hosting
       app
     end
 
+    # Share writes the app and its name entry in one transaction
+    # (Store#write_share), so the two never disagree on Share: a write
+    # that fails, or meets another, leaves both as they were, and the
+    # helper's retry makes it.
+    #
     # An admin's Make private holds until an admin clears it (AD-7): the
     # app's flag, or its account's hold, which covers every app of the
-    # account, a new one included. Share on writes the app, then the name
-    # entry, each only while no admin flag is on it; the app's write is one
-    # transaction with a check that the account is not held. So a Make
-    # private of this app or of another app of the account that lands after
-    # the first check still wins. Share off writes the name entry first,
-    # which is what the router and the edge read.
-    def set_share(app, shared)
+    # account, a new one included. Share on writes only while neither
+    # record is flagged and the account is not held, so a Make private of
+    # this app or of another app of the account that lands after Share read
+    # the app still wins, with 409 admin_private.
+    #
+    # sequence: the Leverage API's change sequence of this Share (FR-187),
+    # or nil from a Mac build that sends none, which is applied as before
+    # and leaves the last applied sequence as it is. A Share whose sequence
+    # is lower than the last applied (SHARE_SEQUENCE) on either record, or
+    # equal to it with the other value, changes nothing and answers 200
+    # with the app as it is, so an older Share that arrives after a newer
+    # one never lands. A sequenced Share writes both records with its
+    # sequence, also when the value is already theirs, only while each
+    # holds a lower one or this same Share: its own retry, with the same
+    # sequence and value, writes again and mends what an earlier failure
+    # left.
+    #
+    # Share off of a shared static site withdraws it from the edge, and a
+    # withdrawal that fails fails the call (EdgeSites): the records are
+    # written and the name entry marked, so the retry, with a sequence or
+    # without, writes again and withdraws it.
+    def set_share(app, shared, sequence = nil)
       raise Error.new(409, "app_not_live") unless app["state"] == "live"
+      entry = @store.name(app["name"])
+      # The app as read may predate the newer Share its name entry shows.
+      return Http.json(200, { "app" => view(@store.app(app["app_id"])) }) if superseded?(app, entry, sequence, shared)
       raise Error.new(409, "admin_private") if shared && (app["admin_private"] == true || @store.admin_hold?(app["account_id"]))
-      unless app["shared"] == shared
+      if sequence || app["shared"] != shared || entry.nil? || entry["shared"] != shared || entry[EdgeSites::STALE] == true
+        stamp = sequence ? { SHARE_SEQUENCE => sequence } : {}
+        condition = sequence ? { older: { SHARE_SEQUENCE => [sequence, { "shared" => shared }] } } : {}
+        app_set = { "shared" => shared }.merge(stamp)
         if shared
-          unflagged = { not_in: { "admin_private" => [true] } }
-          app = @store.update_app_unless_held(app, set: { "shared" => true, "shared_at" => Time3339.format(@deps.now) },
-                                                   condition: unflagged)
-          @store.update_name(app["name"], set: { "shared" => true }, condition: unflagged)
+          condition = condition.merge(not_in: { "admin_private" => [true] })
+          app_set["shared_at"] = Time3339.format(@deps.now) unless app["shared"] == true
         else
-          @store.update_name(app["name"], set: { "shared" => false })
-          app = @store.update_app(app["app_id"], set: { "shared" => false, "shared_at" => nil })
+          app_set["shared_at"] = nil
         end
+        app = @store.write_share(app, entry, app_set: app_set, name_set: { "shared" => shared }.merge(stamp),
+                                             condition: condition, check_hold: shared)
       end
       Http.json(200, { "app" => view(app) })
     rescue ConditionFailed
-      raise Error.new(409, "admin_private")
+      # Nothing was written. A newer Share wrote first, the app or its
+      # name entry went, or, for Share on, an admin's Make private or hold
+      # landed.
+      current = @store.app(app["app_id"])
+      now = @store.name(app["name"])
+      raise Error.new(404, "not_found") if current.nil? || now.nil?
+      raise Error.new(409, "app_removed") if %w[removing removed].include?(current["state"])
+      return Http.json(200, { "app" => view(current) }) if superseded?(current, now, sequence, shared)
+      raise Error.new(409, "admin_private") if shared
+      raise Error.new(503, "unavailable", "the app changed while Share ran", headers: { "retry-after" => BUSY_RETRY })
     rescue Busy
       raise Error.new(503, "unavailable", "another write of the app ran at once", headers: { "retry-after" => BUSY_RETRY })
+    end
+
+    # The attribute of the app and of its name entry that holds the
+    # sequence of the last sequenced Share written to it.
+    SHARE_SEQUENCE = "share_sequence".freeze
+
+    # Whether the app or its name entry has had a Share with a higher
+    # sequence than this one written to it, or one with this sequence and
+    # the other value.
+    def superseded?(app, entry, sequence, shared)
+      return false if sequence.nil?
+      [app, entry].any? do |item|
+        applied = item && item[SHARE_SEQUENCE]
+        applied.is_a?(Numeric) && (applied > sequence || (applied == sequence && item["shared"] != shared))
+      end
     end
 
     def view(app)

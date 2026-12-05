@@ -201,6 +201,17 @@ paused more than 24 hours can be in "a deeper sleep" taking "30 seconds or
 longer" ([Aurora auto-pause][aurora-pause]). If the spike's deep wake misses
 the 30-second bar, the hosting service connects to the cluster once a day,
 about $1 a month (unverified until the spike shows how long a wake lasts).
+It missed it: the database took about 75 seconds to answer after 24.1
+hours paused in the spike (3 December 2026), where the app's first request
+failed when its own connect gave up at 18 seconds, and 113 seconds after
+about 30 hours on the deployed service (5 December 2026). So the daily
+connection is built: `leverage-hosting-wake-database` sends one Data API
+statement at 04:00 UTC each day and logs how long the answer took. A pause
+therefore lasts less than a day, though the one after the wake itself ends
+only minutes short of a day. It shortens no ordinary resume, and an app that answers an
+error while the cluster resumes still shows that error: HA-17 covers only
+a request the app has not answered. Whether every wake is then under 30
+seconds is not measured.
 
 A VPC function idle long enough becomes Inactive; its next invocation fails
 and it can take minutes to come back ([Lambda VPC][lambda-vpc], [function

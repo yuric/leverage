@@ -321,6 +321,10 @@ The plans were fixed in the service's code and in the app before. Now:
    configured when the Stripe secrets are set and every offered plan has
    a Price.
 
+The choice of an admin-edited table over a shared fact file or Stripe is
+recorded in
+[ADR 0037](0037-subscription-plans-in-an-admin-edited-table.md).
+
 ## Addendum: plan features
 
 Added on 2026-12-02 at the owner's decision that each plan unlocks a

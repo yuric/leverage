@@ -310,7 +310,10 @@ public protocol HostingAPI: Sendable {
     func startDeploy(grantID: String, imageDigest: String) async throws -> HostedDeploy
     func readDeploy(_ deployID: String) async throws -> HostedDeploy
     func readApp(workspaceID: UUID, taskID: UUID) async throws -> HostedApp
-    func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool) async throws -> HostedApp
+    /// `sequence`: the request's change sequence, which the service holds
+    /// later Shares to; nil sends none (hosting-api.md, Set share).
+    func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool, sequence: Int?) async throws
+        -> HostedApp
     func removeApp(workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?) async throws -> HostedRemoval
     /// This API with every request it starts bound to `gate`, one
     /// signed-in session's (`SessionGate`).
@@ -413,10 +416,11 @@ public struct HostingClient: HostingAPI {
         return answer.app
     }
 
-    public func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool) async throws -> HostedApp {
+    public func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool, sequence: Int?) async throws
+        -> HostedApp {
         let answer: AppAnswer = try await send(
             "PUT", Self.appPath(workspaceID, taskID) + "/share",
-            body: ShareBody(actionID: actionID.contractString, shared: shared))
+            body: ShareBody(actionID: actionID.contractString, shared: shared, shareSequence: sequence))
         return answer.app
     }
 
@@ -433,12 +437,15 @@ public struct HostingClient: HostingAPI {
 
     private struct AppAnswer: Decodable { let app: HostedApp }
 
+    /// A nil `shareSequence` is left out of the body.
     private struct ShareBody: Encodable {
         let actionID: String
         let shared: Bool
+        let shareSequence: Int?
         enum CodingKeys: String, CodingKey {
             case shared
             case actionID = "action_id"
+            case shareSequence = "share_sequence"
         }
     }
 

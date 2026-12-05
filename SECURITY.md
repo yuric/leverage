@@ -8,7 +8,8 @@ to it with **Update App** or the download on the
 
 | Version | Status | Security fixes |
 | --- | --- | --- |
-| v0.1.0-beta.8 | Approved, newest | Yes |
+| v0.1.0-beta.9 | Approved, newest | Yes |
+| v0.1.0-beta.8 | Approved, superseded | No: update to the newest beta |
 | v0.1.0-beta.7 | Approved, superseded | No: update to the newest beta |
 | v0.1.0-beta.6 | Approved, superseded | No: update to the newest beta |
 | v0.1.0-beta.5 | Withdrawn, never approved | No |

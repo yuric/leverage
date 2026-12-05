@@ -335,6 +335,12 @@ class HostedAppsContractTest < Minitest::Test
     assert_equal [ "POST", "/v1/owner/actions/{id}/share", "owner", [ "set_app_share" ] ], by_id.fetch("set_app_share").values_at("method", "path", "caller", "commands")
     assert_equal [ "POST", "/v1/owner/actions/{id}/remove-app", "owner", [ "remove_app" ] ], by_id.fetch("remove_app").values_at("method", "path", "caller", "commands")
     assert validator("SetAppShareRequest").valid?({ "shared" => true })
+    # D138: a set_share request carries its change sequence.
+    share = { "task_id" => "00000000-0000-4000-8000-000000000001", "action_id" => "00000000-0000-4000-8000-000000000002",
+              "workspace_id" => "00000000-0000-4000-8000-000000000003", "shared" => true }
+    assert validator("HelperRequestParams").valid?(share.merge("share_sequence" => 1_764_000_000_000_000))
+    refute validator("HelperRequestParams").valid?(share.merge("share_sequence" => 0))
+    refute validator("HelperRequestParams").valid?(share.merge("share_sequence" => 2**53))
     %w[set_app_share remove_app].each do |command|
       assert(rows_of(command).any? { |row| row["guard"] == [ "not_deploy_action" ] && row["refusal"] == "invalid_state" }, command)
     end

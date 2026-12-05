@@ -511,13 +511,22 @@ Tests run the generated front under Node against a passing, a failing and a
 throwing migration.
 
 What the spike has shown, and what must pass before a customer's app runs.
-This section records the defects the spike found. The measurements it took
-are recorded with the cost model (PR #212), not here, and the boxes of the
+This section records the defects the spike found. Its measurements are
+recorded in the operator guide: those of 2 December 2026 under
+[Timeouts](../infra/hosted-apps/README.md#timeouts) (the cost model,
+PR #212, takes its inputs from them), and those of 5 December 2026 on the
+deployed service under
+[Results of 5 December 2026](../infra/hosted-apps/README.md#results-of-5-december-2026).
+The boxes of the
 [operator checklist](../infra/hosted-apps/README.md#the-spike-as-an-operator-checklist)
-are not ticked from them: that checklist and the Unverified list are the
-record of what is still open. The Ruby hosting service in `hosting/` was
-deployed on 4 December 2026, but no verification deployment or customer
-app has run on it; its tests use in-memory fakes and stubbed clients.
+are ticked only from a result recorded there: that checklist and the
+Unverified list are the record of what is still open. The Ruby hosting
+service in `hosting/` was deployed on 4 December 2026, and the test apps
+of its verification deployment ran on it on 5 December 2026; its tests
+use in-memory fakes and stubbed clients. One static site, deployed on 4
+December 2026 from an account that is not a test account, is live; static
+sites are served by CloudFront from the sites bucket and never wake the
+app runtime. No other app has been deployed.
 
 The build order's bar is not met by a measurement of the stand-ins alone.
 Before any customer's app is deployed, the first step of the
@@ -528,7 +537,10 @@ are conditions, not assumptions; nothing below permits a deploy for a
 customer while one is open:
 
 - the wake after more than 24 hours (Done when 3, checklist item 2), and an
-  app with reserved concurrency of 2 waking as HA-17 says;
+  app with reserved concurrency of 2 waking as HA-17 says. Still open; the
+  database alone took 113 seconds to resume after about 30 hours paused,
+  and that resume was accepted for launch on 5 December 2026
+  ([what waits for the owner](#hosted-apps-what-waits-for-the-owner));
 - the cluster pausing within the checklist's bound with the database guard
   running. The pause (checklist item 3) must be measured with the scheduled
   guard enabled, since it makes up to four passes of Data API statements
@@ -541,6 +553,17 @@ customer while one is open:
 
 PR #212 records measurements of the pause, among them one that exceeded
 the checklist's 10-minute bound, so checklist item 3 is not met by them.
+On 5 December 2026, with the guard fix of #341 and #344 deployed, the
+cluster paused about 13 minutes after the last request with the guard
+running, also past that bound (question 41). Checklist item 1 passed the
+same day: five cold wakes answered in 19.2 to 26.5 seconds, with the data
+intact.
+
+The wake after more than 24 hours missed the bar (about 75 seconds after
+24.1 hours paused in the spike, 113 seconds after about 30 hours on the
+deployed service). ADR 0030's fallback for that case, a connection to the cluster
+once a day, is built (`leverage-hosting-wake-database`), so no pause lasts
+a day; whether every wake is then under 30 seconds is not measured.
 
 A disposable deployment, with no customer's app, can collect that evidence.
 It also shows what the hosting service's tests only assume of AWS: the
@@ -1662,6 +1685,48 @@ nearest-rank percentiles; the per-command rows are not kept.
 - **The lock wait is short** (1.03 ms at p95); earlier runs' 158 to 347 ms
   came from seats all ticking at once, not the engine. The 27 to 35 ms
   tail (12 holds over 30 ms of 3582) was not traced.
+
+### Directing agents reads at 10,000 tasks
+
+`api/test/performance/directing_reads.rb` (FR-124, FR-146, FR-149), 100
+in-process HTTP requests each, 50 agents, 10,000 tasks, seed 146, in the
+`api` container on an Apple M3 Ultra Mac, 2026-12-05, commit 0a0a7044. The
+95th percentile in milliseconds, two consecutive runs. Other agents' compose
+projects were running on the Mac, with a load average of 76 at the start of
+the first run and 30 at the start of the second.
+
+| Read | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| `get_agent_floor` | 47.27 | 86.31 |
+| `search_workspace` | 12.92 | 13.75 |
+| `get_board` (full board, no bar) | 1488.76 | 1061.01 |
+
+### Measured again on main, 2026-12-05
+
+`scripts/speed_run.sh` on commit 8d5f0eed, 50 seats for 120 seconds,
+shipped rules on and "specific details" off, on the owner's Mac (Apple
+M3 Ultra, 20 CPUs and 96 GiB, macOS 26.5.1, Docker with 20 CPUs and 47 GiB).
+This Mac was not quiet: other sessions ran 45 to 57 containers and builds.
+Load averages (1 minute) were 28.4 at the start of run 1 and 19.3 at the
+start of run 3, and the Docker virtual machine took over ten cores. Milliseconds,
+nearest-rank percentiles, over all commands. The runs' full output is kept
+by the maintainer, not in the repository.
+
+| Target | Run 1 | Run 3 | Met |
+| --- | ---: | ---: | --- |
+| App-run checks add at most 50 ms at p95 (time in the gate) | 2.423 | 2.612 | Yes |
+| Event and step writes at most 20 ms at p95 (commands that wrote events) | 6.604 | 6.605 | Yes |
+
+- **Worse of the two** is used. 3833 and 3823 commands. One run between
+  them (run 2) is not counted: the Mac's load rose to 90, the API answered
+  500 to three calls, the driver exited 1, and event and step writes read
+  40.0 ms. Run 2 shows what a heavily loaded Mac does, not the engine. Run
+  1's first try failed to start, Docker having no network address pool left.
+- **Not a target, and changed.** Lock wait at p95 was 0.91 to 0.99 s and
+  the whole transition 0.95 to 1.05 s, against 1.2 ms and 12.3 ms on
+  2026-11-19. The cause was not traced. The Docker virtual machine was
+  saturated by other work, which would give this; a change in main since
+  is not ruled out. A run on a quiet Mac would tell the two apart.
 
 ### Recovery times in the Handoff milestone's runs
 
@@ -2972,6 +3037,11 @@ skeleton's pull request description, as rule AR-004 asks.
     4 seconds, and no setting of ours sets when the cluster pauses.
     Decide whether HA-17's 5 seconds is the router's wait or what the
     visitor sees, and whether one pause past 10 minutes is acceptable.
+    On the deployed service on 5 December 2026 "Waking up" reached the
+    client 13.0 to 13.9 seconds after the request, and the cluster paused
+    about 13 minutes after the last request with the database guard
+    running
+    ([results](../infra/hosted-apps/README.md#results-of-5-december-2026)).
 
 42. **The old live apps per account value.** Plan features replaced the
     one setting with the Plan features grid, and nothing reads the old
@@ -3454,6 +3524,7 @@ run is also listed here until the owner has read it.
 | [A failed mention reply ends at once (#203)](https://github.com/yuric/leverage/pull/203) | Merged; [question 45](#questions-for-the-owner) was answered yes on 2026-12-04. Merging it is one-way for any database that then writes a `failed` ending. |
 | [ADR 0035](adr/0035-one-fenced-lease-per-app-database.md), Accepted | Claude proposed one fenced lease per app database for Hosted apps, after four rounds of ownership fixes (#269, #285, #291, #295), and revised it after three reviews of #299: each finding is closed by one of its numbered invariants, and the service's first deployment is this release or later, never rolled back below it (infra/hosted-apps/README.md). The owner delegated accepting it on 2026-12-04, and it was accepted on the owner's behalf that day; the owner may reverse it. After the fifth review of #299, the same day, its item 5 was rewritten in place and its item 9 extended, by the managing agent's decision under that delegation: once an app has been live a Waive never drops its database or login, and once two deploys have been live on it no removal of one takes the whole app, so what a failed deploy made on such an app stays until the app is removed (the removal of the only deploy an app was live through still takes the app, after the sixth review), and a rollback across a later change of the record format is an operator procedure. Both wait for the owner to read. Its fence, sealed databases and change of owner are unproven on Aurora until item 4 of the spike runs. |
 | Questions 53 to 59, decided on the owner's behalf | On 2026-12-04 the owner delegated [questions 53 to 59](#questions-for-the-owner) and asked for them to be decided on the built or recommended option. Each was decided as built; the owner confirms or reverses each one. The sentences proposed in questions 53, 56, 57 and 58 are now in HA-18, FR-023, FR-180 and FR-192. |
+| [ADR 0037](adr/0037-subscription-plans-in-an-admin-edited-table.md), Accepted | Claude, as the Master Orchestration Thread, recorded on 2026-12-05 under the owner's delegation the already built decision of #142 (the owner's decision of 2026-12-02): subscription plans live in an admin-edited `plans` table of the account service and the Mac reads `GET /subscription/plans`, not a shared fact file or Stripe as the source. The owner may reverse it and reads it. |
 | [ADR 0033](adr/0033-best-effort-isolation-for-app-run-replies.md) | Claude wrote down the owner's "Allow best-effort" decision of 2026-12-03 (question 31, Q10). Read the ADR and the per-harness flags in each descriptor's `best_effort_isolation` note: on for all five; no flag at all on Antigravity, which replies with full tools, and Grok's plan mode answered a plain prompt in one maintainer run on 2026-12-03, grok 1.0.100 (question 38, answered). No harness's isolation is verified. |
 | A real opencode run on a real token | The maintainer's developer check: add a Claude API, OpenAI API, Gemini API, Grok API or OpenRouter token in the app with a small per-run ceiling (Add credential offers to install opencode when it is missing), connect an agent on it and take one task to Done. No script runs this check yet: a `scripts/real_opencode_run.sh` like `scripts/real_provider_run.sh` would need its own path for the token, and was left out of the switch-on. Record any limit or sign-out reply a real run meets (ADR 0009) |
 | The recovery time ceiling | The owner chose 15 minutes on 2026-12-03, and sets it in Rules > Workspace settings. The setting is still empty. Handoff stays not called done until it is set, and may be called done at 900 seconds once it is. The six scripted cases used a verification bar of 900 seconds. |
@@ -3521,6 +3592,20 @@ changes they need are separate pull requests.
 - **The spike.** "run the Hosted apps spike in the apps member account".
   The operator signs in as a "New operator IAM user (Recommended)" of that
   account.
+- **The wake after a long sleep.** "accepted as built", 5 December 2026:
+  the database's 113-second resume after about 30 hours paused was
+  accepted for launch by the master orchestration thread under the
+  owner's delegation. Checklist item 2, an app's wake after more than 24
+  hours paused, is still open
+  ([results](../infra/hosted-apps/README.md#results-of-5-december-2026)).
+- **The database guard.** On 5 December 2026 the guard fix,
+  [#341](https://github.com/yuric/leverage/pull/341) and
+  [#344](https://github.com/yuric/leverage/pull/344), was accepted as
+  stopping the guard from holding the cluster awake; on a clean cycle the
+  cluster paused about 13 minutes after the last request.
+- **The verification apps.** The test apps and the two disposable test
+  accounts of the 5 December 2026 runs were deleted that day at the
+  owner's request.
 - **The abuse address.** `info@ageoflever.com` (item 4).
 - **IAM narrowing.** "Leave it for now."
 
@@ -3582,11 +3667,16 @@ changes they need are separate pull requests.
    so a successful migration would have counted as `migration_failed`.
    [#162](https://github.com/yuric/leverage/pull/162) (`f21f6064`) made
    the front answer with that body.
-   The measurements that the
+   On 5 December 2026 the spike's wake and pause items were run on the
+   deployed service with two disposable test accounts and four test apps,
+   which were deleted that day at the owner's request; the results are in
+   [Results of 5 December 2026](../infra/hosted-apps/README.md#results-of-5-december-2026).
+   Item 1 passed (19.2 to 26.5 seconds), item 3 paused about 13 minutes
+   after the last request, and item 2 stays open. The measurements that
+   the
    [gates before the first deploy](#gates-before-the-first-hosted-apps-deploy)
-   need are still listed as
-   [unverified](../infra/hosted-apps/README.md#unverified). The deploy
-   waits for them.
+   still need are listed as
+   [unverified](../infra/hosted-apps/README.md#unverified).
 7. **The AWS sign-in.** The owner chose a new operator IAM user of the
    apps account (the Hosted apps list above). This repository does not
    record how the spike's operator signed in.

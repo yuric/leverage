@@ -945,6 +945,8 @@ class FailureAlarmsTest(unittest.TestCase):
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
         "database_guard": "not a failure: the minute guard's path, whether it runs (jobs.rb, guard_path)",
+        "database_wake": "not a failure: the daily wake's seconds to an answer (jobs.rb, wake_database); a wake "
+                         "that never answered raises, which leverage-hosting-wake-database-errors counts",
         "web_places_reconciled": "not a failure: the hourly mend's changes to the web app places' count",
         "web_place_mend_skipped": "the figures invocation then logs web_places_reconcile_failed, which is alarmed, "
                                   "and fails (jobs.rb, reconcile_web_places)",
@@ -2236,6 +2238,58 @@ class UnpackerTimeoutTest(unittest.TestCase):
         self.assertGreaterEqual(patience, unpacker + margin)
         self.assertLess(patience, self.timeout("Teardown"))
         self.assertLess(patience, self.timeout("Deploy"))
+
+
+class DailyWakeTest(unittest.TestCase):
+    """ADR 0030, Waking and warm invokes: the cluster is woken once a day,
+    so a pause never lasts a day, and the function outlasts the job's wait
+    for a resume (hosting/lib/hosting/jobs.rb, WAKE_WAIT)."""
+
+    def setUp(self):
+        self.service = (HERE / "service.yaml").read_text()
+
+    def test_the_wake_runs_every_day(self):
+        schedule = "\n".join(resource_block(self.service, "WakeDatabaseSchedule"))
+        self.assertIn("ScheduleExpression: cron(0 4 * * ? *)", schedule)
+        self.assertIn("Arn: !GetAtt WakeDatabase.Arn", schedule)
+        self.assertIn("role/leverage-hosting-schedule-wake-database", schedule)
+
+    def test_the_function_outlasts_the_wait(self):
+        jobs = (HERE.parent.parent / "hosting" / "lib" / "hosting" / "jobs.rb").read_text()
+        wait = int(re.search(r"^\s+WAKE_WAIT = (\d+)$", jobs, re.MULTILINE).group(1))
+        function = resource_block(self.service, "WakeDatabase")
+        [timeout] = [int(line.split(":")[1]) for line in function if line.startswith("      Timeout: ")]
+        self.assertGreater(wait, 113, "longer than the longest resume seen")
+        self.assertGreater(timeout, wait)
+        self.assertIn("      Handler: handlers.Hosting::Handlers.wake_database", function)
+
+    # A wake that never runs (its schedule or role gone, the function
+    # never invoked) raises no Errors: a day with no invocation, or no
+    # data at all, alarms, like the guard's -silent alarm.
+    def test_a_wake_that_never_runs_alarms(self):
+        alarms = block_text((HERE / "alarms.yaml").read_text(), "AWS::CloudWatch::Alarm")
+        [alarm] = [a for a in alarms if "AlarmName: leverage-hosting-wake-database-silent" in a]
+        for line in ("MetricName: Invocations", "Namespace: AWS/Lambda",
+                     "Dimensions: [{Name: FunctionName, Value: leverage-hosting-wake-database}]",
+                     "Statistic: Sum", "Period: 86400", "EvaluationPeriods: 1", "Threshold: 1",
+                     "ComparisonOperator: LessThanThreshold", "TreatMissingData: breaching",
+                     "AlarmActions: [!Ref Topic]"):
+            self.assertIn(line, alarm)
+
+    # Lambda retries a failed asynchronous invoke; the wake is retried
+    # once, so one failure does not wait for the next day.
+    def test_a_failed_wake_is_retried_once(self):
+        config = "\n".join(resource_block(self.service, "WakeDatabaseRetries"))
+        self.assertIn("Type: AWS::Lambda::EventInvokeConfig", config)
+        self.assertIn("FunctionName: !Ref WakeDatabase", config)
+        self.assertIn("MaximumRetryAttempts: 1", config)
+
+    def test_only_its_schedule_may_invoke_it(self):
+        roles = (HERE / "roles.yaml").read_text()
+        role = "\n".join(resource_block(roles, "WakeDatabaseScheduleRole"))
+        self.assertIn("function:leverage-hosting-wake-database'", role)
+        self.assertIn("Principal: {Service: scheduler.amazonaws.com}", role)
+        self.assertIn("log-group:/aws/lambda/leverage-hosting-wake-database:log-stream:*", roles)
 
 
 class SpendAlertsReachEmailAndSmsTest(unittest.TestCase):
