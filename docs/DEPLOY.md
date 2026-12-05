@@ -1572,7 +1572,8 @@ CI runs the same containers with a `.env` made by `scripts/make_env.py`,
 and, on every push to `main`, the whole loop with stand-in tools on
 Linux; see `.github/workflows/ci.yml`.
 
-The move to a server the owner controls is not decided in detail: _TBD_.
+No move to a server the owner controls is planned; this section changes
+if one is.
 
 ## Verifying a deployment
 
@@ -2272,8 +2273,9 @@ side's logs are under
 did not start, `helper.log` and one log per run. The app also writes its
 lines to standard error, which a terminal shows when the app is opened
 from one. The daily backup is under
-[Backups and restore](#backups-and-restore). Metrics, alerts and routine
-maintenance are _TBD_.
+[Backups and restore](#backups-and-restore). For the app on the Mac,
+routine maintenance is the daily backup and updating with **Update
+App**; problems show in these logs and in the health line.
 
 Every image the build pulls is named with a digest: the Ruby base image in
 `api/Dockerfile`, which names no separate build frontend, and the
