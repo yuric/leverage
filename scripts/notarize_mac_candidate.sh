@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Only called on the ephemeral GitHub macOS runner. Writes the three final
-# release files to an empty output directory. Never executes candidate code.
+# release files to an empty output directory and Apple's notary log to its own
+# path outside it. Never executes candidate code.
 set -euo pipefail
 set +x
 umask 077
 input=${1:?signed DMG required}
 output=${2:?empty output directory required}
+notary_log=${3:?notary log path required}
 : "${TAG:?release tag}" "${SOURCE_COMMIT:?tagged source commit}" "${CANDIDATE_SHA256:?expected signed input digest}"
 : "${LEVERAGE_NOTARY_APPLE_ID:?Apple account}" "${LEVERAGE_NOTARY_TEAM_ID:?Apple team}" "${LEVERAGE_NOTARY_PASSWORD:?Apple app password}"
 apple_id=$LEVERAGE_NOTARY_APPLE_ID
@@ -50,10 +52,17 @@ dmg="$output/Leverage-macOS-arm64.dmg"
 cp "$input" "$dmg"
 xcrun notarytool submit "$dmg" --apple-id "$apple_id" --team-id "$team" --password "$password" \
   --wait --output-format json > "$tmp/submission.json"
-unset password apple_id
 submission=$(jq -er '.id' "$tmp/submission.json")
+# Kept for every outcome: the log explains a rejection as well as an acceptance.
+xcrun notarytool log "$submission" --apple-id "$apple_id" --team-id "$team" --password "$password" "$notary_log"
+unset password apple_id
 if ! jq -e '.status == "Accepted"' "$tmp/submission.json" >/dev/null; then
   echo "Apple did not accept submission $submission." >&2; exit 1
+fi
+# Apple can accept a submission and still list issues; a release ships with none.
+if ! jq -e --arg id "$submission" '.jobId == $id and .status == "Accepted" and ((.issues // []) | length == 0)' \
+  "$notary_log" >/dev/null; then
+  echo "The notary log of submission $submission lists issues or does not match it." >&2; exit 1
 fi
 xcrun stapler staple "$dmg"
 xcrun stapler validate "$dmg"

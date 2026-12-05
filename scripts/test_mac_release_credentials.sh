@@ -51,6 +51,10 @@ case "$1 $2" in
     [[ -z ${LEVERAGE_NOTARY_PASSWORD:-} && $* == *'--password fixture'* ]] || exit 1
     touch "$PROOF"
     printf '{"id":"submission-123","status":"%s"}\n' "${APPLE_STATUS:-Accepted}" ;;
+  'notarytool log')
+    [[ -z ${LEVERAGE_NOTARY_PASSWORD:-} && $3 == submission-123 && $* == *'--password fixture'* ]] || exit 1
+    [[ -n ${LOG_ISSUES:-} ]] && issues=$LOG_ISSUES || issues=null
+    printf '{"jobId":"%s","status":"%s","issues":%s}\n' "${LOG_ID:-submission-123}" "${LOG_STATUS:-${APPLE_STATUS:-Accepted}}" "$issues" >"${@: -1}" ;;
   'stapler staple') printf 'stapled\n' >>"$3" ;;
   'stapler validate') exit "${STAPLER_STATUS:-0}" ;;
   *) exit 2 ;;
@@ -63,7 +67,7 @@ STUB
 chmod +x "$fixture/bin/"*
 reject() {
   rm -f "$PROOF"
-  if env "$@" "$script" "$input" "$fixture/rejected"; then echo 'Expected a failed release check.' >&2; exit 1; fi
+  if env "$@" "$script" "$input" "$fixture/rejected" "$fixture/log.json"; then echo 'Expected a failed release check.' >&2; exit 1; fi
   [[ ! -e "$fixture/rejected/build.json" && -z $(ls -A "$TMPDIR") ]] || exit 1
   rm -rf "$fixture/rejected"
 }
@@ -77,9 +81,15 @@ reject TAG=v0.2.0-beta.1
 [[ ! -f $PROOF ]] || exit 1
 reject APPLE_STATUS=Invalid
 [[ -f $PROOF ]] || exit 1
+jq -e '.status == "Invalid"' "$fixture/log.json" >/dev/null || exit 1
+reject LOG_ISSUES='[{"severity":"warning","path":"Leverage.app/x","message":"fixture"}]'
+reject LOG_ID=another-submission
+reject LOG_STATUS=Invalid
 reject STAPLER_STATUS=1
 reject ASSESS_STATUS=1
-"$script" "$input" "$fixture/final"
+LOG_ISSUES='[]' "$script" "$input" "$fixture/final" "$fixture/log.json"
+"$script" "$input" "$fixture/final2" "$fixture/log.json"
+[[ $(ls "$fixture/final") == $(ls "$fixture/final2") ]] || exit 1
 (cd "$fixture/final" && shasum -a 256 -c SHA256SUMS)
 final=$(shasum -a 256 "$fixture/final/Leverage-macOS-arm64.dmg" | cut -d' ' -f1)
 [[ $final != "$CANDIDATE_SHA256" ]] || exit 1
@@ -87,4 +97,4 @@ jq -e --arg id "$UUID" --arg tag "$TAG" --arg revision "$SOURCE_COMMIT" --arg sh
   '.id==$id and .tag==$tag and .source_commit==$revision and .sha256==$sha and .notarization_id=="submission-123" and .version=="0.1.0"' \
   "$fixture/final/build.json" >/dev/null
 [[ -z $(ls -A "$TMPDIR") ]] || exit 1
-echo 'Candidate identity, signed source, Apple acceptance and stapled checksum verified.'
+echo 'Candidate identity, signed source, Apple acceptance with a clean notary log and stapled checksum verified.'

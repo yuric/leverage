@@ -231,9 +231,11 @@ The build Mac reads the identity name from the GitHub environment variable
 Configure `LEVERAGE_NOTARY_APPLE_ID`, `LEVERAGE_NOTARY_TEAM_ID` and
 `LEVERAGE_NOTARY_PASSWORD` once as environment secrets. The protected
 `leverage-mac-release` environment supplies the Apple notarization
-credentials to an ephemeral GitHub-hosted macOS job. The job staples the
-ticket and stores the signed DMG, final checksum and build metadata in a
-GitHub draft. Rotate expired or revoked credentials in the release
+credentials to an ephemeral GitHub-hosted macOS job. The job keeps Apple's
+notary log as a workflow artifact and stops unless Apple accepted the
+submission and the log lists no issues. It then staples the ticket and
+stores the signed DMG, final checksum and build metadata in a GitHub draft.
+Rotate expired or revoked credentials in the release
 environment. Routine deployments reuse the stored authorization. Use the
 trusted build Mac only for reviewed, checked main code when signing.
 The existing **Deploy Age of Lever** workflow refreshes the two CloudFront
