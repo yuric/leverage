@@ -127,7 +127,7 @@ candidate's app plus workspace VM, and 162.1 MiB RSS and 30.7% CPU for
 the beta app alone. These are phase maxima, not session peaks. The board
 hold's maximum for the candidate was 2,837.1 MiB and 93.1%, and the beta
 app's was 164.6 MiB. The candidate's highest summed app-plus-workspace-VM
-sample in any phase was 2,840.4 MiB, during the web-app build. The only
+sample in any phase was 2,840.6 MiB, during the web-app build. The only
 memory data are summed RSS on this 96 GiB Mac. Memory pressure,
 compression and swap were unmeasured.
 
@@ -180,9 +180,8 @@ both VMs peaked at 4.608 GiB RSS (4,831,472 KiB). At that sample the
 worker VM was 1,884,448 KiB (1,840.3 MiB), the workspace VM 2,710,688
 KiB and host processes 236,336 KiB. The worker VM's own maximum was not
 separately recorded. The retained export directory for that digest
-measured 79,680 KiB allocated by `du -sk` (81,550,190 bytes of files)
-when checked afterward. An earlier figure of 79,676 KiB is not in any
-retained receipt and was removed. Peak temporary disk and the beta's
+measured 79,676 KiB allocated by `du -sk` (81,549,601 bytes of files)
+when checked afterward. Peak temporary disk and the beta's
 build peak were unmeasured.
 
 The private measurement archive identifies the timing and resource
@@ -733,6 +732,27 @@ This was a private development build on the same Mac. The production
 push above used the static-site image. Web-app deployment, database
 migration at the hosting service, external npm dependencies and the
 customer Mac package remain outside this result.
+
+## Installed managed candidate task, December 5, 2026
+
+An installed private signed managed candidate (build
+`d325c28b-cd6c-423c-8702-0f78a90f5b6d`) took one task through Mac
+approval, build and push. Docker was installed on the Mac but denied to
+the app. The receipt is `combined-installed-task.json` in the December 4
+signed-workspace release folder.
+
+- The owner approved image digest `2e028abc…4b4a92` from the Mac.
+- Before approval the receipt records no account token mints and no
+  registry writes.
+- The push grant and the deploy request both carried the approved digest.
+  The registry manifest had the same digest, and the task reached Done.
+- The registry was a loopback registry and hosting was a stand-in. There
+  was no production deployment.
+- The receipt labels the guest and worker "signed native" without further
+  detail.
+
+The run did not exercise refusal of an early push or of a different
+digest.
 
 ## Next measurements
 
