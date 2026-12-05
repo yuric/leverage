@@ -663,7 +663,31 @@ request in 4 of 5 cycles, and after 10.2 minutes in one (item 3).
   unavailable`, not `401 session_invalid`, so a missing setting never
   signs a Mac out.
 - The database guard runs each minute, the schedule's finest rate, and
-  returns at once while the cluster is asleep. Awake, it makes four passes
+  returns at once while the cluster is asleep. Awake, it first decides,
+  without a statement, whether an app may be using the cluster, because
+  every statement it sends restarts the cluster's 300-second idle time: a
+  guard that always ran kept the cluster awake with no app traffic
+  (measured 5 December 2026). It runs when:
+  - app code ran in the last 3 minutes: the router was invoked
+    (CloudWatch's `Invocations`), or the hosting service ran the app
+    itself, outside the router: a deploy's migrate and health check
+    events and the weekly warm invoke, which record the time in the
+    records table (`GUARD`/`APP_ACTIVITY`). A statement started by app
+    code is therefore guarded for at least 3 minutes after the last
+    request or event; one an app started with its timeout turned off and
+    left running is ended only on the next path, up to about 13 minutes
+    after app code last ran.
+  - once app code has been quiet for 12 minutes, the cluster held a
+    connection in each minute of the last 3 (`DatabaseConnections`
+    Minimum), counting only minutes from 5 minutes after the guard's own
+    last statements (`GUARD`/`SENT`), since the cluster has been seen
+    holding a connection about 4 minutes after its last work. On this
+    path the guard runs at most once in about 7 minutes, leaving the
+    cluster more than its idle time in between.
+  A minute with no CloudWatch datapoint counts as no request and no
+  connection. Otherwise the guard sends nothing. Each awake run logs
+  `{"event":"database_guard","path":…}`: `app_requests`, `draining`,
+  `backing_off`, `connections_held` or `quiet`. When it runs, it makes four passes
   14 seconds apart in one invocation, ending statements past 30 seconds
   (the 25-second timeout, which the login can turn off for its session,
   and a margin). Its first pass also closes any app database over 1 GB, as
@@ -767,8 +791,8 @@ admin, site unpacker, warm, figures, database guard and salt functions.
 each minute with no retry, ran fewer than 3 times in 5 minutes twice
 running. No alarm sees a guard that runs but leaves the cluster alone
 because CloudWatch's capacity reading was missing or more than 3 minutes
-old: the guard logs nothing on that path, nor on the path that runs its
-statements (checklist item 3).
+old: the guard logs nothing on that path. An awake run logs the path it
+took, `database_guard`, and that line is not alarmed (checklist item 3).
 
 The router's 502 for an app's own failure is not a `router_error` and
 raises no alarm: an app's errors are the app's, shown on its admin page.
@@ -1183,16 +1207,24 @@ customer app, run on the disposable verification deployment
   the functions are still warm, with the scheduled database guard
   enabled: the guard runs each minute and, while the cluster is awake,
   makes up to four passes through the Data API in each invocation
-  (`Jobs#database_guard`), which may itself keep the cluster awake.
+  (`Jobs#database_guard`), which may itself keep the cluster awake. It
+  did, on 5 December 2026, before the guard asked first whether an app
+  may be using the cluster; rerun this item on that release. The guard
+  still runs for about 4 minutes after the last request (3 minutes, plus
+  CloudWatch's delay in publishing the router's invocations, or 3 minutes
+  after a deploy's last event or a warm invoke), and the
+  cluster has been seen holding a connection about 4 minutes after its
+  last work (2 December 2026; not yet shown to be the Data API's), so
+  the pause may come near 13 minutes after the last request rather
+  than 10.
   Record the minutes, and the cluster's `ServerlessDatabaseCapacity` over
   the whole awake interval and whether it reached 0, paused; record the
   guard's `Invocations` and `Errors` over the same interval. This shows
   that the cluster paused with the guard scheduled, not that the guard's
-  statements ran: the guard logs nothing, and when CloudWatch's capacity
-  reading is missing or more than 3 minutes old it returns without any
-  statement, which no figure here tells apart from a pass that ran. Until
-  the guard logs which path it took, this item cannot prove the pause
-  under the guard's own traffic, and the record must say so.
+  statements ran: when CloudWatch's capacity reading is missing or more
+  than 3 minutes old the guard returns without any statement. Its log
+  line names the path each awake run took (`database_guard`, above);
+  record them over the interval.
 - [ ] 4. The grant script as the hosting service runs it
   (`Hosting::AppDatabase`), each statement through the Data API
   (`aws rds-data execute-statement`, database `postgres`) as the

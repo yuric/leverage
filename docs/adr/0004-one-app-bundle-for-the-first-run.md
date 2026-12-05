@@ -3,7 +3,10 @@
 Status: Accepted
 
 Amended by [ADR 0034](0034-each-source-build-tags-its-own-api-image.md)
-(the image tag of a source build). The rest of this decision stands.
+(the image tag of a source build) and by
+[ADR 0032](0032-evaluate-an-app-managed-linux-runtime.md): the public
+release runs the server natively, without Docker. The rest of this
+decision stands for source builds.
 
 ## Context
 

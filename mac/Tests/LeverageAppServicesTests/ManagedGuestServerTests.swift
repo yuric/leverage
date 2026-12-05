@@ -1,4 +1,4 @@
-#if LEVERAGE_MANAGED_CANDIDATE && os(macOS)
+#if (LEVERAGE_MANAGED_CANDIDATE || LEVERAGE_PUBLIC_RELEASE) && os(macOS)
 import Foundation
 import LeverageKit
 import LeverageTestSupport

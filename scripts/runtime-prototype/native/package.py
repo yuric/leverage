@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Compose one private signed native workspace from the verified Ruby, PostgreSQL and helper inputs."""
+"""Add the signed native workspace and the live-app image tools to an assembled Leverage.app.
+
+scripts/build_app.sh runs this for a public release, before it signs the
+app itself: Ruby, the production Rails bundle of this checkout and
+PostgreSQL go into Contents/Helpers/Leverage Native Workspace.app, signed
+with the hardened runtime; the pinned signed image builder and crane come
+from the image tools build named in helper-input.json."""
 import argparse
 import hashlib
 import json
@@ -11,7 +17,6 @@ import shutil
 import struct
 import subprocess
 import tempfile
-import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -40,11 +45,12 @@ def checked_copy(source, target, expected):
         raise ValueError(f"SHA-256 mismatch for {target.name}")
 
 
-def plist(bundle, identifier, name, program, build):
+def plist(bundle, app_info, identifier, name, program):
     info = plistlib.loads((REPO / "mac/Packaging/Info.plist").read_bytes())
     info.update(CFBundleIdentifier=identifier, CFBundleName=name, CFBundleDisplayName=name,
-                CFBundleExecutable=program, CFBundleShortVersionString="1.0", CFBundleVersion="1",
-                LeverageBuildID=build, LeverageAPIImageTag=f"release-{build}-arm64")
+                CFBundleExecutable=program, LeverageBuildID=app_info["LeverageBuildID"],
+                CFBundleShortVersionString=app_info["CFBundleShortVersionString"],
+                CFBundleVersion=app_info["CFBundleVersion"])
     info.pop("CFBundleIconFile", None)
     (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
 
@@ -67,41 +73,42 @@ def runtime_code(tree):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    for name in ("ruby", "gems", "notices", "api", "pg", "helper_app", "receipt_keys", "gui", "out"):
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("app", "ruby", "gems", "notices", "pg", "image_tools", "receipt_keys"):
         parser.add_argument("--" + name.replace("_", "-"), type=Path, required=True)
+    parser.add_argument("--signing-identity", required=True)
     args = parser.parse_args()
-    out = args.out.resolve()
-    out.mkdir(mode=0o700)
-    identity = os.environ["LEVERAGE_SIGNING_IDENTITY"]
-    sign = lambda path: run("codesign", "--force", "--options", "runtime", "--timestamp=none", "--sign", identity, path)
-    run("codesign", "--verify", "--strict", "--deep", "-R=" + REQUIREMENT, args.helper_app)
-    app = out / "stage/Leverage Native Candidate.app"
-    child = app / "Contents/Helpers/Leverage Native Workspace.app"
-    res = child / "Contents/Resources"
-    for bundle in (app, child):
-        for folder in ("Contents/MacOS", "Contents/Resources"):
-            (bundle / folder).mkdir(parents=True)
-    build = str(uuid.uuid4())
-    plist(app, "local.leverage.native-candidate", "Leverage Native Candidate", "LeverageApp", build)
-    plist(child, "local.leverage.native-candidate.workspace", "Leverage Native Workspace", "NativeWorkspace", build)
-    resources = app / "Contents/Resources"
-    (resources / "staging-manifest.json").write_text(json.dumps(dict(format=1, revision=1, minimum_safe_sequence=1,
-        latest_approved=None, builds=[dict(id=build, version="native-candidate", sequence=1, status="candidate")],
-        staging_expires_at=int(time.time()) + 7 * 24 * 3600)))
-    helper = json.loads((HERE / "helper-input.json").read_text())
-    helper_info = plistlib.loads((args.helper_app / "Contents/Info.plist").read_bytes())
-    if helper_info.get("LeverageBuildID") != helper["build_id"]:
-        raise ValueError("Unexpected release helper build")
-    shutil.copy2(args.gui, app / "Contents/MacOS/LeverageApp")
-    for name in ("LeverageHelper", "LeverageRunner", "LeverageMCP", "crane"):
-        run("ditto", args.helper_app / "Contents/MacOS" / name, app / "Contents/MacOS" / name)
-    run("ditto", args.helper_app / "Contents/Helpers/Leverage Image Builder.app", app / "Contents/Helpers/Leverage Image Builder.app")
-    shutil.copy2(args.helper_app / "Contents/Resources/crane-LICENSE", resources / "crane-LICENSE")
+    app = args.app.resolve()
+    signing = ["codesign", "--force", "--options", "runtime", "--timestamp", "--sign", args.signing_identity]
+    if os.environ.get("LEVERAGE_SIGNING_KEYCHAIN"):
+        signing += ["--keychain", os.environ["LEVERAGE_SIGNING_KEYCHAIN"]]
+    sign = lambda path: run(*signing, path)
+    app_info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    build = app_info["LeverageBuildID"]
+    if str(uuid.UUID(build)) != build:
+        raise ValueError("The app has no release build ID")
 
+    # The live-app image builder and registry client, from the pinned signed build.
+    tools = args.image_tools
+    run("codesign", "--verify", "--strict", "--deep", "-R=" + REQUIREMENT, tools)
+    helper = json.loads((HERE / "helper-input.json").read_text())
+    if plistlib.loads((tools / "Contents/Info.plist").read_bytes()).get("LeverageBuildID") != helper["build_id"]:
+        raise ValueError("Unexpected image tools build")
+    run("ditto", tools / "Contents/MacOS/crane", app / "Contents/MacOS/crane")
+    run("ditto", tools / "Contents/Helpers/Leverage Image Builder.app",
+        app / "Contents/Helpers/Leverage Image Builder.app")
+    shutil.copy2(tools / "Contents/Resources/crane-LICENSE", app / "Contents/Resources/crane-LICENSE")
     for relative, expected in helper["sha256"].items():
         if checksum(app / "Contents" / relative) != expected:
             raise ValueError(f"Unexpected signed release component: {relative}")
+
+    # The workspace: Ruby, the production Rails bundle and PostgreSQL.
+    child = app / "Contents/Helpers/Leverage Native Workspace.app"
+    res = child / "Contents/Resources"
+    for folder in ("Contents/MacOS", "Contents/Resources"):
+        (child / folder).mkdir(parents=True)
+    plist(child, app_info, app_info["CFBundleIdentifier"] + ".native-workspace", "Leverage Native Workspace",
+          "NativeWorkspace")
     notices = res / "Notices"
     notices.mkdir()
     for name in ("Ruby-COPYING", "Ruby-BSDL", "Ruby-LEGAL", "OpenSSL-LICENSE.txt", "LibYAML-License"):
@@ -117,28 +124,25 @@ def main():
     api = res / "api"
     api.mkdir()
     for name in ("app", "bin", "config", "contract", "db", "lib", "public", "Gemfile", "Gemfile.lock", "Rakefile", "config.ru", ".ruby-version"):
-        src = args.api / name
+        src = REPO / "api" / name
         if src.is_dir():
             shutil.copytree(src, api / name)
         elif src.is_file():
             shutil.copy2(src, api / name)
         elif name != "public":
             raise FileNotFoundError(src)
-    inventory = subprocess.check_output([args.ruby / "bin/ruby", HERE / "gem-notices.rb", notices / "Ruby-LEGAL"],
-        env={"HOME": str(out), "PATH": "/usr/bin:/bin", "BUNDLE_GEMFILE": str(api / "Gemfile"),
-             "BUNDLE_PATH": str(args.gems.resolve()), "BUNDLE_FROZEN": "true", "BUNDLE_WITHOUT": "development:test",
-             "BUNDLE_DISABLE_SHARED_GEMS": "true"}, text=True)
+    with tempfile.TemporaryDirectory() as home:
+        inventory = subprocess.check_output([args.ruby / "bin/ruby", HERE / "gem-notices.rb", notices / "Ruby-LEGAL"],
+            env={"HOME": home, "PATH": "/usr/bin:/bin", "BUNDLE_GEMFILE": str(api / "Gemfile"),
+                 "BUNDLE_PATH": str(args.gems.resolve()), "BUNDLE_FROZEN": "true", "BUNDLE_WITHOUT": "development:test",
+                 "BUNDLE_DISABLE_SHARED_GEMS": "true"}, text=True)
     (notices / "production-gems.json").write_text(inventory)
-    # Stage exactly the native platform adapters from this checkout. The
-    # integrated API and helper must otherwise use matching contracts.
-    for name in ("release_paths", "hosted_account", "release_permit", "lease_clock_source", "tokens"):
-        shutil.copy2(REPO / f"api/lib/leverage/{name}.rb", api / "lib/leverage")
     config = api / "config/native-release"
     config.mkdir()
     (config / "leverage-owner-auth").write_text("hosted\n")
     (config / "leverage-release-build").write_text(build + "\n")
     checked_copy(args.receipt_keys, config / "receipt-keys.json", KEY_SHA)
-    with tempfile.TemporaryDirectory(dir=out) as tmp:
+    with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "postgres.dmg"
         checked_copy(args.pg, copy, PG_SHA)
         mount = Path(tmp) / "mount"
@@ -151,7 +155,6 @@ def main():
     shutil.copy2(HERE / "runtime.rb", res / "runtime.rb")
     run("xcrun", "clang", "-target", "arm64-apple-macos14.0", "-O2", "-Wall", "-Werror", HERE / "launcher.c",
         "-o", child / "Contents/MacOS/NativeWorkspace")
-    signed = []
     for directory in ("ruby", "gems"):
         for binary in runtime_code(res / directory):
             meta = run("xcrun", "vtool", "-arch", "arm64", "-show-build", binary)
@@ -162,22 +165,12 @@ def main():
             if not all(x.startswith(("@", "/usr/lib/", "/System/Library/")) for x in deps):
                 raise ValueError(f"External library in {binary}")
             sign(binary)
-            signed.append(str(binary.relative_to(res)))
-    for p in app.rglob("*"):
+    for p in child.rglob("*"):
         if not p.is_symlink():
             p.chmod(0o755 if p.is_dir() or p.stat().st_mode & 0o100 else 0o644)
     sign(child)
-    sign(app)
-    run("codesign", "--verify", "--strict", "--deep", "-R=" + REQUIREMENT, app)
-    dmg = out / "Leverage-Native-Candidate-arm64.dmg"
-    (app.parent / "Applications").symlink_to("/Applications")
-    run("hdiutil", "create", "-quiet", "-format", "UDZO", "-volname", "Leverage Native Candidate", "-srcfolder", app.parent, dmg)
-    sign(dmg)
-    run("codesign", "--verify", "--strict", "-R=" + REQUIREMENT, dmg)
-    receipt = dict(build_id=build, dmg_sha256=checksum(dmg), dmg_bytes=dmg.stat().st_size, ruby_gem_macho=signed,
-                   receipt_key_sha256=KEY_SHA, postgres_dmg_sha256=PG_SHA)
-    (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    print(f"{dmg}: {dmg.stat().st_size} bytes, SHA-256 {receipt['dmg_sha256']}", flush=True)
+    run("codesign", "--verify", "--strict", "--deep", child)
+    print(f"{child}: build {build}", flush=True)
 
 
 if __name__ == "__main__":

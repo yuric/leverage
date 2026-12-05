@@ -127,8 +127,12 @@ class NativeWorkspace
     @api = File.join(@root, "api")
     @ruby = File.join(@root, "ruby/bin/ruby")
     @pg = File.join(@root, "postgres/bin")
-    @support = File.join(Etc.getpwuid.dir, "Library/Application Support/Leverage Native Candidate")
-    raise "unexpected workspace" unless @state == File.join(@support, "native") &&
+    # The app passes paths inside its own support folder, which only this
+    # user may write.
+    @support = File.dirname(@state.to_s)
+    @permit = permit
+    raise "unexpected workspace" unless @support.start_with?("/") && File.basename(@state) == "native" &&
+      File.directory?(@support) && File.stat(@support).owned? && File.stat(@support).mode & 0o022 == 0 &&
       permit == File.join(@support, "server/release-status") && File.dirname(@control) == @support &&
       /\Aboot-[a-f0-9-]+\z/i.match?(File.basename(@control)) && %w[seed reopen].include?(mode)
     raise "unexpected workspace ports" unless [low, high] == %w[47130 47139]
@@ -187,7 +191,8 @@ class NativeWorkspace
       "BUNDLE_PATH" => File.join(@root, "gems"), "BUNDLE_APP_CONFIG" => File.join(@state, "bundler"),
       "BUNDLE_USER_HOME" => File.join(@state, "bundler"), "BUNDLE_DISABLE_SHARED_GEMS" => "true", "BUNDLE_FROZEN" => "true", "BUNDLE_WITHOUT" => "development:test",
       "BOOTSNAP_CACHE_DIR" => File.join(@state, "cache"), "SECRET_KEY_BASE" => @secrets["secret"],
-      "BACKUP_DIR" => File.join(@support, "backups"), "RAILS_MAX_THREADS" => "64", "DB_POOL" => "32"
+      "BACKUP_DIR" => File.join(@support, "backups"), "RAILS_MAX_THREADS" => "64", "DB_POOL" => "32",
+      "LEVERAGE_RELEASE_RECORD" => File.join(@permit, "status.json")
     }
     @base["LEVERAGE_HOSTING_KEYS"] = File.read(File.join(native_config, "receipt-keys.json"))
     FileUtils.mkdir_p(@base.fetch("BACKUP_DIR"), mode: 0o700)

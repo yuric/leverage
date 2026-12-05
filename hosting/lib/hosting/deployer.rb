@@ -460,8 +460,16 @@ module Hosting
       @manifest["stack"] == "static_site" ? unpack_site : publish_version
     end
 
+    # The migrate and health check events run app code outside the router:
+    # the database guard counts each as an app request (Jobs#guard_path),
+    # from before the event until it answered.
     def step_migrate
-      result = invoke(AppEvents::MIGRATE)
+      @store.record_app_activity(@deps.now)
+      result = begin
+        invoke(AppEvents::MIGRATE)
+      ensure
+        @store.record_app_activity(@deps.now)
+      end
       raise DeployFailure, "migration_failed" unless result && result[:function_error].nil? && AppEvents.migrated?(result[:payload])
     end
 
@@ -469,6 +477,9 @@ module Hosting
     # left of them (whole seconds, the invoke client's read timeout), and an
     # answer that still arrives after the deadline does not count.
     def step_health_check
+      # Before the deadline is set, so a slow write takes none of it; the
+      # whole check is within the guard's GUARD_ACTIVE_SECONDS of it.
+      @store.record_app_activity(@deps.now)
       deadline = @deps.now + HEALTH_CHECK_SECONDS
       loop do
         left = [TIMEOUT, (deadline - @deps.now).floor].min

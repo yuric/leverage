@@ -1,4 +1,4 @@
-#if LEVERAGE_MANAGED_CANDIDATE && os(macOS)
+#if (LEVERAGE_MANAGED_CANDIDATE || LEVERAGE_PUBLIC_RELEASE) && os(macOS)
 import Darwin
 import Foundation
 import LeverageKit
@@ -31,8 +31,10 @@ public struct BetaImportPrompts: Sendable {
 }
 #endif
 
-/// Owns the candidate VM for the lifetime of the app. Only a successful
-/// boot publishes the endpoint. Each start has its own control directory.
+/// Owns the workspace process for the lifetime of the app: the managed
+/// candidate's VM, or the public build's signed native runtime. Only a
+/// successful boot publishes the endpoint. Each start has its own control
+/// directory.
 public actor ManagedGuestServer: ServerSupervising {
     private let support: URL
     private let executable: URL
@@ -51,7 +53,7 @@ public actor ManagedGuestServer: ServerSupervising {
     /// The workspace lives in `support/<workspaceDirectoryName>`. When
     /// `bindsWorkspaceToBuild`, the first build to create it records itself
     /// in `<workspaceDirectoryName>-build` and no other build may open it.
-    /// The native candidate's signed runtime keeps its own build record and
+    /// The public build's signed native runtime keeps its own build record and
     /// lets a newer build open the workspace only after a verified backup.
     public init(support: URL, executable: URL, buildID: String, log: Log,
                 workspaceDirectoryName: String = "guest", bindsWorkspaceToBuild: Bool = true) {

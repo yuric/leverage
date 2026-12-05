@@ -1,7 +1,10 @@
 #!/bin/bash
-# Build a Developer ID signed disk image for Apple Silicon.
+# Build a Developer ID signed disk image for Apple Silicon. The app runs its
+# workspace natively, so neither this Mac nor the owner's needs Docker.
 # Usage: scripts/build_mac_release.sh [--local-candidate] [--scratch-path DIR]
 # Set LEVERAGE_SIGNING_IDENTITY to a Developer ID Application identity.
+# Set LEVERAGE_NATIVE_INPUTS to the native workspace's inputs folder
+# (scripts/runtime-prototype/native/README.md).
 # Set LEVERAGE_NOTARY_PROFILE for notarization and stapling.
 # Use --local-candidate to produce a signed, explicitly unnotarized disk image.
 set -euo pipefail
@@ -21,6 +24,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 : "${LEVERAGE_SIGNING_IDENTITY:?Set LEVERAGE_SIGNING_IDENTITY to a Developer ID Application identity}"
+: "${LEVERAGE_NATIVE_INPUTS:?Set LEVERAGE_NATIVE_INPUTS to the native workspace inputs folder}"
 if [ "$local_candidate" = 0 ]; then
   : "${LEVERAGE_NOTARY_PROFILE:?Set LEVERAGE_NOTARY_PROFILE or use --local-candidate}"
 fi
@@ -33,13 +37,14 @@ mkdir -p "$root/dist"
 work=$(mktemp -d "$root/dist/.mac-release.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 staging="$work/staging"
-"$root/scripts/build_app.sh" --bundle-image --output-dir "$staging" \
+"$root/scripts/build_app.sh" --native-release "$LEVERAGE_NATIVE_INPUTS" --output-dir "$staging" \
   --signing-identity "$LEVERAGE_SIGNING_IDENTITY" ${scratch[@]+"${scratch[@]}"}
 
 app="$staging/Leverage.app"
 "$root/scripts/check_release_bundle_access.sh" "$app"
-for product in LeverageApp LeverageHelper LeverageRunner LeverageMCP; do
-  if [ "$(lipo -archs "$app/Contents/MacOS/$product")" != arm64 ]; then
+for product in MacOS/LeverageApp MacOS/LeverageHelper MacOS/LeverageRunner MacOS/LeverageMCP MacOS/crane \
+  "Helpers/Leverage Native Workspace.app/Contents/MacOS/NativeWorkspace"; do
+  if [ "$(lipo -archs "$app/Contents/$product")" != arm64 ]; then
     echo "build_mac_release: $product is not Apple Silicon" >&2
     exit 1
   fi

@@ -191,7 +191,11 @@ def rehearsal_receipt(file, build, commit, digest):
                 "build_id": build, "source_commit": commit, "sha256": digest}
     if any(receipt.get(k) != value for k, value in expected.items()):
         raise ValueError("CAIO did not attest this exact build, signature and first launch.")
-    for key in ("macos", "docker_desktop", "docker_engine", "chip", "verified_at"):
+    checked = receipt.get("docker_checked")
+    if (receipt.get("docker") != "absent" or not isinstance(checked, list) or not checked
+            or not all(isinstance(item, str) and item.strip() for item in checked)):
+        raise ValueError("CAIO did not prove Docker is absent.")
+    for key in ("macos", "chip", "verified_at"):
         if not isinstance(receipt.get(key), str) or not receipt[key].strip():
             raise ValueError(f"CAIO receipt is missing {key}.")
     return receipt
@@ -570,7 +574,7 @@ def resume(tag, version, commit, info, channel):
             run("gh", "release", "edit", tag, "-R", REPO, "--draft=false", "--prerelease", "--latest=false",
                 "--verify-tag", "--title", f"Leverage {tag} for Apple Silicon",
                 "--notes", f"Developer ID signed and Apple-notarized installer beta. "
-                f"Tested on {rehearsal['chip']}, macOS {rehearsal['macos']}, Docker Desktop {rehearsal['docker_desktop']}. "
+                f"Tested on {rehearsal['chip']}, macOS {rehearsal['macos']}, without Docker. "
                 f"Hosted signup is pending.\n\nSHA-256: `{digest}`\n\n[Installation help](https://ageoflever.com/help.html)")
         run("scripts/verify_public_mac_download.sh", tag, digest)
         verify_entry_points(commit)

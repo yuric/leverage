@@ -50,6 +50,40 @@ class NativeRuntimeTest < Minitest::Test
     skip "requires a Darwin build" unless RUBY_PLATFORM.include?("darwin")
     root = File.expand_path("../../../api", __dir__)
     assert_equal File.join(root, "config/native-release/leverage-owner-auth"), Leverage::ReleasePaths.marker("leverage-owner-auth")
-    assert_equal File.join(Etc.getpwuid.dir, "Library/Application Support/Leverage Native Candidate/server/release-status/status.json"), Leverage::ReleasePaths.record
+    record = "/private/support/server/release-status/status.json"
+    previous = ENV["LEVERAGE_RELEASE_RECORD"]
+    ENV["LEVERAGE_RELEASE_RECORD"] = record
+    assert_equal record, Leverage::ReleasePaths.record
+    ENV.delete("LEVERAGE_RELEASE_RECORD")
+    assert_equal "", Leverage::ReleasePaths.record
+  ensure
+    previous ? ENV["LEVERAGE_RELEASE_RECORD"] = previous : ENV.delete("LEVERAGE_RELEASE_RECORD")
+  end
+
+  def test_workspace_paths_stay_in_a_support_folder_only_this_user_writes
+    Dir.mktmpdir do |dir|
+      support = File.join(File.realpath(dir), "Application Support", "leverage")
+      FileUtils.mkdir_p(support, mode: 0o700)
+      args = ->(root = support) do
+        [File.join(root, "native"), File.join(root, "server/release-status"), "47130", "47139",
+         File.join(root, "boot-0123abcd"), "seed"]
+      end
+      NativeWorkspace.new(args.call)
+      File.chmod(0o755, support)
+      NativeWorkspace.new(args.call)
+      File.chmod(0o775, support)
+      assert_raises(RuntimeError) { NativeWorkspace.new(args.call) }
+      File.chmod(0o700, support)
+      bad = args.call
+      bad[1] = File.join(dir, "server/release-status")
+      assert_raises(RuntimeError) { NativeWorkspace.new(bad) }
+      bad = args.call
+      bad[0] = File.join(support, "guest")
+      assert_raises(RuntimeError) { NativeWorkspace.new(bad) }
+      assert_raises(RuntimeError) { NativeWorkspace.new(args.call("relative/leverage")) }
+      bad = args.call
+      bad[3] = "47140"
+      assert_raises(RuntimeError) { NativeWorkspace.new(bad) }
+    end
   end
 end

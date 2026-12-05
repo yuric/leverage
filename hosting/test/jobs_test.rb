@@ -82,6 +82,116 @@ class JobsTest < Minitest::Test
     assert_equal 42, @w.time - started, "14 seconds apart, within the function's 55 seconds"
   end
 
+  # An awake cluster no app is using is left alone, so it can pause: every
+  # statement the guard sends is activity that restarts the cluster's idle
+  # timer. Measured on AWS on 5 December 2026: a guard that ran whenever
+  # the cluster was awake kept it awake with no app traffic.
+  def test_an_awake_cluster_no_app_is_using_is_left_to_pause
+    @w.metrics.database_state = :awake
+    start = @w.time
+    {
+      "quiet" => [nil, false],
+      "draining" => [Hosting::Jobs::GUARD_ACTIVE_SECONDS + 60, true]
+    }.each do |path, (age, held)|
+      @w.metrics.router_request_age = age
+      @w.metrics.connections_held = held
+      @w.lines.clear
+      assert_equal 0, @jobs.database_guard, path
+      assert_empty @w.database.statements, "#{path}: no statement reaches the cluster"
+      assert_equal start, @w.time, "#{path}: no pause between passes"
+      assert_equal [{ "event" => "database_guard", "path" => path }], @w.lines, path
+    end
+  end
+
+  # An app request within the active window, or a connection the cluster
+  # still holds long after the router went quiet (a statement the login
+  # let run on), still gets every pass.
+  def test_the_guard_runs_while_an_app_may_hold_a_session
+    @w.metrics.database_state = :awake
+    {
+      "app_requests" => [Hosting::Jobs::GUARD_ACTIVE_SECONDS, false],
+      "connections_held" => [nil, true]
+    }.each do |path, (age, held)|
+      @w.time += 600 # past the back-off from the previous run's statements
+      @w.metrics.router_request_age = age
+      @w.metrics.connections_held = held
+      @w.lines.clear
+      @w.database.statements.clear
+      @jobs.database_guard
+      assert_equal({ "event" => "database_guard", "path" => path }, @w.lines.first, path)
+      passes = @w.database.statements.grep(/pg_terminate_backend/)
+      assert_equal 4, passes.length, "#{path}: four passes in the minute"
+    end
+  end
+
+  # H1: on the connections_held path the guard's own Data API connection
+  # outlives its run, so a guard that read the count again a minute later
+  # would see itself and run forever. It counts only minutes from
+  # GUARD_LINGER_SECONDS after its last statements, so it backs off and
+  # leaves the cluster more than its 300 idle seconds between runs.
+  def test_a_guard_seeing_held_connections_backs_off_so_the_cluster_can_pause
+    @w.metrics.database_state = :awake
+    @w.metrics.router_request_age = nil
+    @w.metrics.connections_held = true
+    start = @w.time
+    paths = []
+    sent = []
+    13.times do |minute|
+      @w.time = start + (60 * minute)
+      @w.lines.clear
+      @w.database.statements.clear
+      @jobs.database_guard
+      paths << @w.lines.first["path"]
+      sent << [minute, @w.time] unless @w.database.statements.empty?
+    end
+    assert_equal %w[connections_held backing_off backing_off backing_off backing_off backing_off backing_off
+                    connections_held backing_off backing_off backing_off backing_off backing_off], paths
+    sent.each_cons(2) do |(_, ended), (minute, _)|
+      assert_operator start + (60 * minute) - ended, :>, 300, "the cluster's idle time can run out between runs"
+    end
+  end
+
+  # CloudWatch counts whole minutes from a start time it rounds down, so
+  # the guard asks from the first whole minute that starts no earlier than
+  # GUARD_LINGER_SECONDS after its last statement: a minute holding its own
+  # lingering connection is never counted.
+  def test_a_guard_counts_held_connections_only_from_whole_minutes_after_its_linger
+    @w.metrics.database_state = :awake
+    @w.metrics.router_request_age = nil
+    @w.metrics.connections_held = true
+    @w.time = Time.at((@w.time.to_i / 60 * 60) + 2).utc
+    @jobs.database_guard
+    sent = @w.store.guard_sent_at
+    @w.metrics.held_since_asked.clear
+    @w.time = sent + Hosting::Jobs::GUARD_LINGER_SECONDS + 300
+    @jobs.database_guard
+    since = @w.metrics.held_since_asked.last
+    refute_nil since, "the guard asked about held connections"
+    assert_equal 0, since.to_i % 60, "the guard asks from a whole minute"
+    assert_operator since, :>=, sent + Hosting::Jobs::GUARD_LINGER_SECONDS
+  end
+
+  # H2: the hosting service runs app code itself, outside the router: a
+  # deploy's migrate and health check events, and the weekly warm invoke.
+  # Each counts as an app request and starts the same draining clock.
+  def test_a_deploys_migrate_event_counts_as_an_app_request
+    @w.metrics.router_request_age = nil
+    @w.deploy!
+    ran = @w.store.app_activity_at
+    refute_nil ran, "the deploy recorded running the app"
+    assert_guard_paths_from(ran)
+  end
+
+  def test_the_weekly_warm_invoke_counts_as_an_app_request
+    @w.deploy!
+    @w.metrics.router_request_age = nil
+    @w.time += 3600
+    assert_operator @w.time - @w.store.app_activity_at, :>, Hosting::Jobs::GUARD_DRAIN_SECONDS
+    assert_equal 1, @jobs.warm
+    assert_equal @w.time, @w.store.app_activity_at
+    assert_guard_paths_from(@w.time)
+  end
+
   # Gate 4: the guard ends statements past the 25-second timeout plus a
   # margin, which the login may have turned off for its session.
   def test_the_guard_ends_statements_past_the_timeout_the_login_could_override
@@ -522,5 +632,23 @@ class JobsTest < Minitest::Test
     assert_equal 1, @w.store.days(first).length
     refute_nil @w.store.app(first)["figures"]
     assert_operator @w.time - started, :>, 0, "it paused before trying again"
+  end
+
+  private
+
+  # With the router quiet: app_requests for GUARD_ACTIVE_SECONDS after
+  # app code ran, then draining, then quiet.
+  def assert_guard_paths_from(ran)
+    @w.metrics.database_state = :awake
+    {
+      Hosting::Jobs::GUARD_ACTIVE_SECONDS => "app_requests",
+      Hosting::Jobs::GUARD_ACTIVE_SECONDS + 1 => "draining",
+      Hosting::Jobs::GUARD_DRAIN_SECONDS + 1 => "quiet"
+    }.each do |after, path|
+      @w.time = ran + after
+      @w.lines.clear
+      @jobs.database_guard
+      assert_equal({ "event" => "database_guard", "path" => path }, @w.lines.first, "#{after} seconds after")
+    end
   end
 end

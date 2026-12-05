@@ -16,6 +16,10 @@ module Hosting
     WEB_APP_PLACES = { "pk" => "WEB_APP_PLACES", "sk" => "WEB_APP_PLACES" }.freeze
     # The last date the hourly figures folded whole (figures_folded_through).
     FIGURES_FOLDED = { "pk" => "FIGURES", "sk" => "FOLDED" }.freeze
+    # When app code last ran outside the router, and when the database
+    # guard last sent statements (Jobs#guard_path).
+    APP_ACTIVITY = { "pk" => "GUARD", "sk" => "APP_ACTIVITY" }.freeze
+    GUARD_SENT = { "pk" => "GUARD", "sk" => "SENT" }.freeze
     # The app's attribute that says the app has been live: written true
     # by every switch, in the switch's own transaction (switch!), and
     # never removed, whatever happens to the deploy that switched (a
@@ -1557,6 +1561,28 @@ module Hosting
     # written after (put_day).
     def delete_figures(app_id)
       days(app_id, consistent: true).each { |item| @kv.delete(:figures, { "app_id" => app_id, "day" => item["day"] }) }
+    end
+
+    # --- The database guard's clocks (Jobs#guard_path) --------------------
+
+    # App code the hosting service runs itself, outside the router: a
+    # deploy's migrate and health check events and the weekly warm invoke.
+    def record_app_activity(time)
+      @kv.put(:records, APP_ACTIVITY.merge("at" => time.to_i))
+    end
+
+    def app_activity_at
+      at = @kv.get(:records, APP_ACTIVITY)&.fetch("at", nil)
+      at && Time.at(Integer(at)).utc
+    end
+
+    def record_guard_sent(time)
+      @kv.put(:records, GUARD_SENT.merge("at" => time.to_i))
+    end
+
+    def guard_sent_at
+      at = @kv.get(:records, GUARD_SENT)&.fetch("at", nil)
+      at && Time.at(Integer(at)).utc
     end
 
     # --- The weekly visitor salt -------------------------------------------

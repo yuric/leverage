@@ -733,6 +733,36 @@ class AdaptersTest < Minitest::Test
     assert_equal :unknown, state.call([{ timestamp: now - 60, maximum: nil }])
   end
 
+  # The guard's two other readings: the router's invocations (no datapoint
+  # for a minute without any) and the cluster's connections, held only
+  # when every minute read had one.
+  def test_the_guard_reads_router_requests_and_held_connections
+    now = Time.utc(2026, 12, 1, 10, 0, 0)
+    metrics = lambda do |points|
+      cw = Aws::CloudWatch::Client.new(stub_responses: true, region: "us-east-1")
+      cw.stub_responses(:get_metric_statistics, { datapoints: points })
+      [Hosting::AwsAdapters::Metrics.new(client: cw, cluster_id: "c", clock: -> { now }), cw]
+    end
+    requests = ->(points) { metrics.call(points).first.router_requests_within?(600) }
+    refute requests.call([])
+    refute requests.call([{ timestamp: now - 120, sum: 0.0 }])
+    assert requests.call([{ timestamp: now - 540, sum: 1.0 }])
+    m, cw = metrics.call([])
+    m.router_requests_within?(600)
+    asked = cw.api_requests.last[:params]
+    assert_equal ["AWS/Lambda", "Invocations", [{ name: "FunctionName", value: "leverage-hosting-router" }], now - 600],
+                 asked.values_at(:namespace, :metric_name, :dimensions, :start_time)
+    held = ->(points) { metrics.call(points).first.connections_held_since?(now - 180) }
+    refute held.call([]), "no reading is no connection"
+    refute held.call([{ timestamp: now - 120, minimum: 1.0 }, { timestamp: now - 60, minimum: 0.0 }])
+    assert held.call([{ timestamp: now - 120, minimum: 1.0 }, { timestamp: now - 60, minimum: 2.0 }])
+    m, cw = metrics.call([])
+    m.connections_held_since?(now - 300)
+    asked = cw.api_requests.last[:params]
+    assert_equal ["AWS/RDS", "DatabaseConnections", [{ name: "DBClusterIdentifier", value: "c" }], ["Minimum"], now - 300],
+                 asked.values_at(:namespace, :metric_name, :dimensions, :statistics, :start_time)
+  end
+
   def test_repositories_are_created_with_immutable_tags
     ecr = Aws::ECR::Client.new(stub_responses: true, region: "us-east-1")
     registry = Hosting::AwsAdapters::Registry.new(client: ecr, sts: nil, account_id: "123456789012", region: "us-east-1",

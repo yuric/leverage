@@ -944,6 +944,7 @@ class FailureAlarmsTest(unittest.TestCase):
         "database_close_failed": "counted by test_a_failed_database_close_is_counted_from_both_jobs",
         "budget_stop": "not a failure; leverage-hosting-budget-stopped alarms on the stop",
         "edge_reconciled": "not a failure: the hourly repair's changes",
+        "database_guard": "not a failure: the minute guard's path, whether it runs (jobs.rb, guard_path)",
         "web_places_reconciled": "not a failure: the hourly mend's changes to the web app places' count",
         "web_place_mend_skipped": "the figures invocation then logs web_places_reconcile_failed, which is alarmed, "
                                   "and fails (jobs.rb, reconcile_web_places)",
