@@ -56,11 +56,13 @@ module Leverage
       # Runs one command and returns its Outcome. Raises
       # Idempotency::KeyReused, NotFound, Invalid, Table::UnknownCommand,
       # EventLog::InvalidEvent or ActiveRecord::RecordNotFound (an unknown
-      # workspace); every one of them rolls the whole command back.
+      # workspace); every one of them rolls the whole command back. The
+      # rules engine's reads of the enabled rules are kept for the command
+      # (Rules::Catalog.caching), as it holds the workspace lock throughout.
       def apply(request)
         return stand_in.apply(request) if stand_in
 
-        run(request)
+        Rules::Catalog.caching { run(request) }
       end
 
       # Runs another command's entry inside ctx's transaction, as requester
