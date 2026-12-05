@@ -30,7 +30,8 @@ final class FakeHosting: HostingAPI, @unchecked Sendable {
         throw HostingError.notConfigured
     }
     func readDeploy(_ deployID: String) async throws -> HostedDeploy { throw HostingError.notConfigured }
-    func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool) async throws -> HostedApp {
+    func setShare(workspaceID: UUID, taskID: UUID, actionID: UUID, shared: Bool, sequence: Int?) async throws
+        -> HostedApp {
         throw HostingError.notConfigured
     }
     func removeApp(workspaceID: UUID, taskID: UUID, actionID: UUID, grantID: String?) async throws

@@ -26,6 +26,15 @@ module Hosting
       [true, false].include?(fields[name]) ? fields[name] : bad(name)
     end
 
+    # The largest whole number a JSON number carries exactly.
+    MAX_SEQUENCE = 2**53 - 1
+
+    # A change sequence: a whole number from 1 to MAX_SEQUENCE.
+    def sequence(fields, name)
+      value = fields[name]
+      value.is_a?(Integer) && value.between?(1, MAX_SEQUENCE) ? value : bad(name)
+    end
+
     def pattern(value, regex, name)
       value.is_a?(String) && regex.match?(value) ? value : bad(name)
     end

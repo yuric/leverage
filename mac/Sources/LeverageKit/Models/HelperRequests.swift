@@ -33,6 +33,10 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
     public let workspaceID: UUID?
     /// A set_share request's setting: true for Share on (FR-187).
     public let shared: Bool?
+    /// A set_share request's change sequence, greater than every earlier
+    /// Share of the action's, which the hosting service holds later Shares
+    /// to (FR-187). Nil from a server that queues none.
+    public let shareSequence: Int?
     /// A build_image or deploy_app request's Imaginarium catalog entry, or
     /// nil for a task not from the gallery (FR-174, FR-177, HA-26).
     public let catalogEntry: HostedCatalogEntry?
@@ -51,7 +55,7 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         harness: Harness? = nil, runSpendCeiling: String? = nil, actionID: UUID? = nil,
         snapshotHash: String? = nil, imageDigest: String? = nil, workspaceID: UUID? = nil, shared: Bool? = nil,
         catalogEntry: HostedCatalogEntry? = nil, grantID: String? = nil, scope: RemoveAppScope? = nil,
-        workReference: String? = nil
+        workReference: String? = nil, shareSequence: Int? = nil
     ) {
         self.provider = provider
         self.credentialKind = credentialKind
@@ -67,6 +71,7 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         self.imageDigest = imageDigest
         self.workspaceID = workspaceID
         self.shared = shared
+        self.shareSequence = shareSequence
         self.catalogEntry = catalogEntry
         self.grantID = grantID
         self.scope = scope
@@ -83,6 +88,7 @@ public struct HelperRequestParams: Codable, Equatable, Sendable {
         case grantID = "grant_id"
         case scope
         case workReference = "work_reference"
+        case shareSequence = "share_sequence"
         case taskID = "task_id"
         case reviewID = "review_id"
         case credentialKind = "credential_kind"
