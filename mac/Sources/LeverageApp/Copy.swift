@@ -41,6 +41,7 @@ enum CopyCatalogs {
         SetupChecklistCopy.self,
         SubscriptionCopy.self,
         ExportCopy.self,
+        BetaImportCopy.self,
         LiveAppCopy.self,
         AnalyticsCopy.self,
     ]

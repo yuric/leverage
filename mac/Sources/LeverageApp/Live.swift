@@ -164,9 +164,12 @@ enum Live {
         #if LEVERAGE_NATIVE_CANDIDATE
         // The signed native runtime records its own build and lets a newer
         // build migrate the workspace only after a verified backup.
+        // Before a new workspace starts, it offers to import the Docker beta's.
         let server = ManagedGuestServer(support: support, executable: settings.bundleURL.appendingPathComponent(
             "Contents/Helpers/Leverage Native Workspace.app/Contents/MacOS/NativeWorkspace"), buildID: settings.buildID,
-            log: log, workspaceDirectoryName: "native", bindsWorkspaceToBuild: false)
+            log: log, betaImport: BetaImportPrompts(
+                legacySupport: SupportFolder(environment: [:], home: home).url, home: home,
+                choose: BetaImportFlow.choose, resume: BetaImportFlow.resume, report: BetaImportFlow.report))
         #elseif LEVERAGE_MANAGED_CANDIDATE
         let server = ManagedGuestServer(support: support, executable: settings.bundleURL.appendingPathComponent(
             "Contents/Helpers/Leverage Workspace.app/Contents/MacOS/WorkspaceGuest"), buildID: settings.buildID, log: log)

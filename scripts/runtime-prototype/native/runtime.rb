@@ -42,6 +42,54 @@ module NativeRuntime
     raise Errno::EADDRINUSE, "No free workspace port"
   end
 
+  # The destination half of the Docker beta import. The app fences and
+  # exports the beta (mac/Sources/LeverageAppServices/InstalledBeta*.swift,
+  # compatible with scripts/beta_runtime_cutover.py) and writes input/; this
+  # runtime answers in reply/ through bin/restore's runtime handoff
+  # (api/lib/leverage/runtime_handoff.rb). Every step can be repeated after
+  # an interruption. Runs before the API, sweep or backup can open the database.
+  def import_beta(folder, restore:, wait:)
+    return unless File.directory?(folder)
+
+    input = File.join(folder, "input")
+    reply = File.join(folder, "reply")
+    enabled = File.join(reply, "enabled")
+    return if File.file?(enabled)
+
+    proof = File.join(input, "handed-off.json")
+    fenced = File.join(input, "fenced.json")
+    unless File.file?(proof)
+      publish(File.join(reply, "target.json")) do |path|
+        restore.call("--target-profile", out: path)
+        # Only the profile's JSON line; a logger may also write to stdout.
+        profile = File.readlines(path).map(&:strip).reverse.find { |line| line.start_with?("{") }
+        raise "invalid target profile" unless profile && JSON.parse(profile).is_a?(Hash)
+
+        File.write(path, profile + "\n")
+      end
+      wait.call until File.file?(fenced) || File.file?(proof)
+      unless File.file?(proof)
+        restore.call(File.join(input, "source.dump"), "--stage-runtime", "--source-checkpoint", fenced,
+          "--stage-receipt", File.join(reply, "receipt.json"))
+        wait.call until File.file?(proof)
+      end
+    end
+    restore.call("--enable-handoff", proof)
+    publish(enabled) { |path| File.write(path, "") }
+  end
+
+  def publish(path)
+    partial = "#{path}.partial"
+    File.unlink(partial) if File.exist?(partial)
+    File.open(partial, File::WRONLY | File::CREAT | File::EXCL, 0o600, &:close)
+    yield partial
+    File.open(partial) { |file| file.fsync }
+    File.rename(partial, path)
+    File.open(File.dirname(path)) { |dir| dir.fsync }
+  ensure
+    File.unlink(partial) if partial && File.exist?(partial)
+  end
+
   def credentials(folder)
     path = File.join(folder, "database-secrets.json")
     if File.symlink?(path) || File.exist?(path)
@@ -144,6 +192,8 @@ class NativeWorkspace
     server = start(@base.slice("LANG", "TZ"), [File.join(@pg, "postgres"), "-D", @data, "-h", "", "-k", @sock, "-p", "5432"])
     @services << server
     wait_until { File.socket?(File.join(@sock, ".s.PGSQL.5432")) && system(File.join(@pg, "pg_isready"), "-q", "-h", @sock, "-p", "5432", out: File::NULL, err: File::NULL) }
+    NativeRuntime.import_beta(File.join(@support, "runtime-import"), wait: -> { sleep 0.3; alive! },
+      restore: ->(*args, out: @log) { once(@owner_env, [@ruby, File.join(@api, "bin/restore"), *args], out: out, seconds: 6 * 3600) })
     rails(@owner_env, "runner", "Leverage::Backup.prepare_public_upgrade!(folder: ENV.fetch('BACKUP_DIR')); Leverage::Backup.require_public_schema!")
     rails(@owner_env, "db:prepare", "leverage:install_shipped_rules", "leverage:install_imaginarium_project", "leverage:install_default_views")
     endpoint = "tcp://127.0.0.1:#{@port}"
@@ -197,15 +247,15 @@ class NativeWorkspace
     once(env, [@ruby, File.join(@api, "bin/rails"), *args])
   end
 
-  def start(env, command, inherited = {})
+  def start(env, command, inherited = {}, out: @log)
     alive!
     Process.spawn(env, *command, { chdir: @api, unsetenv_others: true, close_others: true,
-      in: File::NULL, out: @log, err: @log }.merge(inherited))
+      in: File::NULL, out: out, err: @log }.merge(inherited))
   end
 
-  def once(env, command)
-    @transient = start(env, command)
-    wait_until(180) do
+  def once(env, command, out: @log, seconds: 180)
+    @transient = start(env, command, out: out.is_a?(String) ? [ out, "w", 0o600 ] : out)
+    wait_until(seconds) do
       _, status = Process.waitpid2(@transient, Process::WNOHANG)
       if status
         @transient = nil

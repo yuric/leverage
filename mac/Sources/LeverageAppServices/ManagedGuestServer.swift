@@ -3,6 +3,34 @@ import Darwin
 import Foundation
 import LeverageKit
 
+#if LEVERAGE_NATIVE_CANDIDATE
+/// How the native candidate asks the owner about a Docker beta workspace.
+public struct BetaImportPrompts: Sendable {
+    /// The Docker beta's standard support folder.
+    public let legacySupport: URL
+    public let home: URL
+    /// Where `docker` is looked for; the app's standard folders unless a test names others.
+    public let dockerFolders: [URL]
+    /// Returns the chosen beta folder, or nil for a new workspace.
+    public let choose: @MainActor @Sendable (URL) throws -> URL?
+    /// True to resume an unfinished import, false to reopen the beta.
+    public let resume: @MainActor @Sendable () throws -> Bool
+    /// Shows why the import stopped (for example, Docker is not running).
+    public let report: @MainActor @Sendable (String) -> Void
+
+    public init(legacySupport: URL, home: URL, choose: @escaping @MainActor @Sendable (URL) throws -> URL?,
+                resume: @escaping @MainActor @Sendable () throws -> Bool, report: @escaping @MainActor @Sendable (String) -> Void,
+                dockerFolders: [URL]? = nil) {
+        self.legacySupport = legacySupport
+        self.home = home
+        self.dockerFolders = dockerFolders ?? DockerLocator.applicationFolders(home: home)
+        self.choose = choose
+        self.resume = resume
+        self.report = report
+    }
+}
+#endif
+
 /// Owns the candidate VM for the lifetime of the app. Only a successful
 /// boot publishes the endpoint. Each start has its own control directory.
 public actor ManagedGuestServer: ServerSupervising {
@@ -16,6 +44,9 @@ public actor ManagedGuestServer: ServerSupervising {
     private var current: ServerState = .notStarted
     private var starting: Task<ServerState, Never>?
     private var stopping: Task<Void, Never>?
+    #if LEVERAGE_NATIVE_CANDIDATE
+    private let betaImport: BetaImportPrompts?
+    #endif
 
     /// The workspace lives in `support/<workspaceDirectoryName>`. When
     /// `bindsWorkspaceToBuild`, the first build to create it records itself
@@ -30,7 +61,24 @@ public actor ManagedGuestServer: ServerSupervising {
         self.executable = executable
         self.buildID = buildID
         self.log = log
+        #if LEVERAGE_NATIVE_CANDIDATE
+        betaImport = nil
+        #endif
     }
+
+    #if LEVERAGE_NATIVE_CANDIDATE
+    /// The native runtime's workspace. Before a new one starts, offers to
+    /// import a Docker beta workspace.
+    public init(support: URL, executable: URL, buildID: String, log: Log, betaImport: BetaImportPrompts) {
+        workspaceDirectoryName = "native"
+        bindsWorkspaceToBuild = false
+        self.support = support
+        self.executable = executable
+        self.buildID = buildID
+        self.log = log
+        self.betaImport = betaImport
+    }
+    #endif
 
     public func state() async -> ServerState {
         if case .running = current, boot?.process.isRunning != true {
@@ -59,6 +107,9 @@ public actor ManagedGuestServer: ServerSupervising {
             let disk = support.appendingPathComponent(workspaceDirectoryName, isDirectory: true)
             let control = support.appendingPathComponent("boot-" + UUID().uuidString, isDirectory: true)
             let permit = support.appendingPathComponent("server/release-status", isDirectory: true)
+            #if LEVERAGE_NATIVE_CANDIDATE
+            let migration = try await chooseImport(disk: disk)
+            #endif
             let reopen = fm.fileExists(atPath: disk.path)
             // The native runtime checks its own build record instead.
             if bindsWorkspaceToBuild {
@@ -80,6 +131,12 @@ public actor ManagedGuestServer: ServerSupervising {
             vm.environment = ["PATH": "/usr/bin:/bin"]
             try vm.run()
             boot = (vm, control)
+            #if LEVERAGE_NATIVE_CANDIDATE
+            if let migration, let betaImport {
+                try await migration.complete(buildID: buildID, docker: Self.docker(betaImport),
+                                             home: betaImport.home, runtimeRunning: { vm.isRunning })
+            }
+            #endif
             for _ in 0..<450 {
                 try Task.checkCancellation()
                 guard vm.isRunning else { throw POSIXError(.ESRCH) }
@@ -99,9 +156,46 @@ public actor ManagedGuestServer: ServerSupervising {
             log.error("The managed workspace could not start: \(error)")
             await stopGuest()
             current = .failed(reason: "The workspace could not start.")
+            #if LEVERAGE_NATIVE_CANDIDATE
+            if let betaImport, !(error is CancellationError), (error as? CocoaError)?.code != .userCancelled {
+                let reason: String? = switch error {
+                case let failure as ImportFailure: failure.localizedDescription
+                case AppLockError.heldByAnotherCopy: "Quit the beta Leverage app, then try again to import its workspace."
+                default: nil
+                }
+                if let reason { await betaImport.report(reason) }
+            }
+            #endif
             return current
         }
     }
+
+    #if LEVERAGE_NATIVE_CANDIDATE
+    private static func docker(_ prompts: BetaImportPrompts) -> URL? {
+        DockerLocator(folders: prompts.dockerFolders).locate()
+    }
+
+    /// Before a new native workspace starts, the owner may choose the Docker
+    /// beta's workspace. An unfinished import resumes, or reopens the beta
+    /// as it was. Returns the import the runtime must finish on this start.
+    private func chooseImport(disk: URL) async throws -> InstalledBetaImport? {
+        guard let betaImport else { return nil }
+        try InstalledBetaImport.finishParking(support: support, workspace: disk)
+        let compose = betaImport.legacySupport.appendingPathComponent("server/compose.yaml")
+        guard let migration = try InstalledBetaImport.existing(support: support) else {
+            guard !FileManager.default.fileExists(atPath: disk.path), InstalledBetaImport.regular(compose),
+                  let source = try await betaImport.choose(betaImport.legacySupport) else { return nil }
+            return try InstalledBetaImport.select(source: source, support: support, workspace: disk)
+        }
+        if FileManager.default.fileExists(atPath: disk.path), !InstalledBetaImport.regular(migration.enabledProof),
+           try await !betaImport.resume() {
+            try migration.cancelBeforeWrites(docker: Self.docker(betaImport), home: betaImport.home,
+                                             support: support, workspace: disk)
+            throw ImportFailure("The beta workspace is ready to reopen. Open the beta app to use it. The unfinished import was kept in this Mac's support folder.")
+        }
+        return migration
+    }
+    #endif
 
     public func pauseForRelease() async {
         if let stopping { await stopping.value; return }
