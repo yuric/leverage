@@ -246,6 +246,115 @@ smaller; and a pause after
 spike saw, adds<!-- cmp:longest_pause -->
 $0.16<!-- fig:longest_pause_change --> to the month with 10 in use.
 
+## Measured
+
+This section records what the apps account has measured so far against
+the model's inputs. It is not the 7-day sample of
+[Done when 7](PRD.md#done-when), and no input in
+[cost-inputs.json](cost-inputs.json) comes from it: every table above
+still prices the inputs as the file holds them.
+
+**The 7-day sample is not complete, and it has not started.** The hosting
+service was deployed on 4 December 2026; its database guard first ran at
+09:05 UTC. Done when 7 needs 20 idle apps deployed for 7 days with cost
+allocation tags, and 10 apps given scripted visits 12 hours a day for 7
+days. No app is deployed now: the four test apps of the verification
+deployment were deleted on 5 December
+([results](../../infra/hosted-apps/README.md#results-of-5-december-2026)).
+Seven full days of the service alone end at 09:05 UTC on 11 December 2026.
+If both groups of apps are deployed on 6 December, their 7 full days end
+with 12 December 2026, the earliest date the sample can be complete, and
+Cost Explorer shows a day's costs up to about a day later. Done when 7
+stays unticked until then.
+
+### How it was read
+
+On 5 December 2026 at about 22:45 UTC, read only, in the apps account:
+one Cost Explorer `GetCostAndUsage` call, daily, grouped by service and
+usage type, from 1 to 5 December; and CloudWatch `GetMetricData` reads at
+1-minute and 1-hour periods from 4 December 00:00 UTC of the hosting
+functions' `Invocations` and `Duration`, the cluster's
+`ServerlessDatabaseCapacity`, the distribution's `Requests` and
+`BytesDownloaded`, and the three tables' consumed read and write units;
+and `DescribeAlarms`. The period holds the verification deployment's
+work on 5 December from about 02:50 to 09:20 UTC, with up to four test
+apps, and otherwise no app in use.
+
+### Inputs measured against the model
+
+| Input | Model | Measured | Measured ÷ model | What was measured |
+| --- | ---: | ---: | ---: | --- |
+| `guard_runs_per_hour` | 60 | 60.0 | 1.0 | 1,365 guard runs from 00:00 to 22:44 UTC on 5 December |
+| `guard_awake_seconds` | 42 | 42.6 | 1.01 | Mean of the 214 runs while the cluster was awake |
+| `guard_asleep_seconds` | 0.3 | 0.098 | 0.33 | Mean of the 2,046 runs while it was paused |
+| `idle_awake_hours` | 0 | 0 | — | The cluster stayed paused for about 31 hours with no app in use: 4 December 09:05 to 5 December 02:53 UTC, and 5 December 09:20 to 22:44 UTC, the guard running each minute. The daily wake at 04:00 UTC has not yet been seen apart from other work: on 4 December it came before the deploy, and on 5 December inside the verification work |
+| `acu_awake` | 0.75 | 1.07 | 1.43 | Mean `ServerlessDatabaseCapacity` in the 329 awake minutes on 5 December, at most 2.0, the cap; deploys, teardowns and cold wakes, not scripted visits |
+| `pause_delay_minutes` | 6.9 | 14 to 26 | 2.0 to 3.8 | Minutes from the last invocation of any hosting function to the first reading of 0, in the six awake spells after the guard fix was released at 06:03 UTC: 14 in three, 24 to 26 in three. Statements run outside the hosting functions, such as the operator's Data API checks, are not in these metrics, so the longer spells may not be the service's own (unverified) |
+| `alarm_metrics` | 23 | 49 | 2.13 | `DescribeAlarms`: 39 alarms, 34 on one metric and 5 metric math alarms on 15 metrics. Cost Explorer's alarm usage, about 0.067 alarm-months an hour, agrees |
+| `request_seconds` + `router_overhead_seconds` | 0.61 | 0.18 | 0.30 | The router's mean duration in its 184 invocations from 03:00 to 04:00 UTC on 5 December, the busiest hour; it includes the app's answer |
+| `response_kb` | 30 | 0.6 | 0.02 | 152,725 bytes in 246 distribution requests on 5 December: test visits, many of them gate and "Waking up" answers |
+| Figures job, seconds a run with no app | 0 | 5.5 | not in the model | Hourly mean durations from 09:00 to 22:00 UTC on 5 December, 5.1 to 6.3 seconds; the model prices `figures_seconds_per_app` times the apps only, so this fixed time is unpriced |
+
+`edge_list_calls_per_run` agrees within Cost Explorer's partial days: 17
+and 19 key value store API operations on 4 and 5 December, about 1.2 and
+1.7 an hour, which include the test deploys' puts and deletes. None of
+these values is entered in the inputs file as "measured in the 7-day
+sample", because that sample has not been made.
+
+### Inputs more than twice off
+
+Priced with `--set`, in US dollars a month, against the committed 25.59
+for 1,000 idle apps and 65.89 for 10 of them in use 12 hours a day:
+
+| Input, measured value | 1,000 idle apps | 10 of 1,000 in use 12 h a day | Direction |
+| --- | ---: | ---: | --- |
+| `alarm_metrics=49` | 28.19 | 68.49 | Higher by 2.60 in both: the input is stale against today's `alarms.yaml`, which has 41 alarms |
+| `pause_delay_minutes=14` | 25.59 | 66.24 | Higher by 0.35 |
+| `pause_delay_minutes=26` | 25.59 | 66.84 | Higher by 0.95 |
+| `guard_asleep_seconds=0.0985` | 25.56 | 65.87 | Lower by 0.03 and 0.02 |
+| `request_seconds=0.13` | 25.59 | 64.63 | Lower by 1.26; one busy test hour |
+| `response_kb=0.6` | 25.59 | 65.37 | Lower by 0.52; test visits, not an app's pages |
+
+`acu_awake` is within twice the model but moves the most: at 1.07 ACU the
+month with 10 apps in use is 80.04, higher by 14.15. With the measured
+`acu_awake`, `alarm_metrics`, `guard_asleep_seconds` and the longest
+pause, 26 minutes, the two cases are 28.16 and 83.95; with a 14-minute
+pause, 28.16 and 83.12. Both stay far below the bar of HA-21. These
+replace no input: the ACU and the pauses come from verification work,
+not from scripted visits, and the alarm count waits for its own change
+to the inputs file.
+
+### Daily cost by service
+
+From Cost Explorer, unblended, US dollars, before tax. Neither day is
+whole: 4 December holds about 14.5 hours after the deploy, and 5
+December, as Cost Explorer showed it at 22:45 UTC, about 11 hours, by
+the WAF's and the alarms' hourly usage. Services with no cost on either
+day (CloudFormation, Certificate Manager, SNS, EventBridge Scheduler) are
+left out.
+
+| Service | 4 December | 5 December, partial |
+| --- | ---: | ---: |
+| WAF | 0.1204 | 0.0888 |
+| CloudWatch | 0.0000 | 0.0790 |
+| KMS | 0.0645 | 0.0364 |
+| Lambda | 0.0014 | 0.0354 |
+| CloudFront | 0.0170 | 0.0190 |
+| RDS (Aurora storage and I/O) | 0.0002 | 0.0165 |
+| Secrets Manager | 0.0221 | 0.0156 |
+| DynamoDB | 0.0001 | 0.0008 |
+| ECR | 0.0002 | 0.0002 |
+| Route 53 | 0.0000 | 0.0001 |
+| S3 | 0.0001 | 0.0001 |
+| **Total** | **0.2261** | **0.2919** |
+
+CloudWatch's alarms were inside the Organization's free allowance on 4
+December and billed on 5 December. Aurora compute is not yet in Cost
+Explorer for either day: CloudWatch shows 5.88 ACU-hours on 5 December,
+0.71 at the published 0.12 an ACU-hour, and none on 4 December. The
+spike's costs on 2 and 3 December come before the deploy and are left
+out.
+
 ## What remains unproven
 
 Nothing has been deployed for users, and nothing here has been checked
