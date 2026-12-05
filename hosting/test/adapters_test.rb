@@ -89,6 +89,15 @@ class AdaptersTest < Minitest::Test
     assert_equal({ "#c1" => "name" }, absent[:expression_attribute_names])
   end
 
+  # A sequenced Share's condition (#366, review L-a): below the sequence,
+  # or at it with the same value.
+  def test_an_older_condition_admits_a_lower_number_or_the_same_one_with_the_same_values
+    expression = Hosting::AwsAdapters::Dynamo.condition_expression({ older: { "share_sequence" => [5, { "shared" => true }] } }, %w[name])
+    assert_equal "(attribute_not_exists(#c1) OR #c1 < :c2 OR (#c1 = :c2 AND #c3 = :c4))", expression[:condition_expression]
+    assert_equal({ "#c1" => "share_sequence", "#c3" => "shared" }, expression[:expression_attribute_names])
+    assert_equal({ ":c2" => 5, ":c4" => true }, expression[:expression_attribute_values])
+  end
+
   def test_a_failed_condition_is_condition_failed_and_numbers_are_integers
     client = Aws::DynamoDB::Client.new(stub_responses: true, region: "us-east-1")
     kv = Hosting::AwsAdapters::Dynamo.new(client: client, tables: { names: "n", records: "r", figures: "f" })

@@ -226,6 +226,290 @@ class ControlApiTest < Minitest::Test
     assert_equal ["not_found", 404], refusal(@w.call("GET", app_path, token: World::OTHER_TOKEN))
   end
 
+  # D138 (FR-187): two Share changes can reach the service out of order.
+  # Each carries the change sequence the Leverage API gave it, and the
+  # service refuses, with 200 and the app as it is, one whose sequence is
+  # lower than the last it applied, whether or not it would change the
+  # value. Repeating the last one (the helper's retry) writes the same
+  # value again, so it is safe and mends what a failed attempt left.
+  def test_an_older_share_change_is_refused_quietly
+    deploy = @w.deploy!
+    share = ->(on, sequence) { @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => on, "share_sequence" => sequence }) }
+    assert_equal [200, true], share.call(true, 5).then { |status, body| [status, body["app"]["shared"]] }
+    status, body = share.call(false, 4)
+    assert_equal [200, true], [status, body["app"]["shared"]], "the older Share off changed nothing"
+    assert @w.store.name(deploy["app"]["name"])["shared"]
+    assert_equal 5, @w.store.app(deploy["app"]["app_id"])["share_sequence"]
+
+    assert_equal [200, false], share.call(false, 7).then { |status, body| [status, body["app"]["shared"]] }
+    # The newer value was already the app's: its sequence is still kept,
+    # so the Share on between them, arriving last, is refused.
+    assert_equal [200, false], share.call(false, 9).then { |status, body| [status, body["app"]["shared"]] }
+    assert_equal [200, false], share.call(true, 8).then { |status, body| [status, body["app"]["shared"]] }
+    assert_equal [200, false], share.call(false, 9).then { |status, body| [status, body["app"]["shared"]] }, "a repeat is harmless"
+    refute @w.store.name(deploy["app"]["name"])["shared"]
+    assert_equal 9, @w.store.app(deploy["app"]["app_id"])["share_sequence"]
+    assert_equal 9, @w.store.name(deploy["app"]["name"])["share_sequence"]
+
+    assert_equal [200, true], share.call(true, 10).then { |status, body| [status, body["app"]["shared"]] }
+    assert @w.store.name(deploy["app"]["name"])["shared"]
+  end
+
+  # A Mac build from before D138 sends no sequence: its Share is applied
+  # as before, and leaves the last applied sequence as it was.
+  def test_a_share_with_no_sequence_is_applied_as_before
+    deploy = @w.deploy!
+    path = app_path("/share")
+    assert_equal 200, @w.call("PUT", path, { "action_id" => World::ACTION, "shared" => true, "share_sequence" => 3 }).first
+    status, body = @w.call("PUT", path, { "action_id" => World::ACTION, "shared" => false })
+    assert_equal [200, false], [status, body["app"]["shared"]]
+    refute @w.store.name(deploy["app"]["name"])["shared"]
+    assert_equal 3, @w.store.app(deploy["app"]["app_id"])["share_sequence"]
+    assert_equal [200, false], @w.call("PUT", path, { "action_id" => World::ACTION, "shared" => true, "share_sequence" => 2 })
+      .then { |status, body| [status, body["app"]["shared"]] }
+    # null counts as absent.
+    assert_equal [200, true], @w.call("PUT", path, { "action_id" => World::ACTION, "shared" => true, "share_sequence" => nil })
+      .then { |status, body| [status, body["app"]["shared"]] }
+    assert_equal 3, @w.store.name(deploy["app"]["name"])["share_sequence"]
+  end
+
+  def test_a_share_sequence_must_be_a_positive_whole_number
+    @w.deploy!
+    [0, -1, 1.5, "4", true, 2**53].each do |bad|
+      assert_equal ["invalid_request", 400],
+                   refusal(@w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => true, "share_sequence" => bad })),
+                   bad.inspect
+    end
+  end
+
+  # Review L-a of #366: a Share with the sequence last applied but the
+  # other value changes nothing and answers 200 with the app as it is; only
+  # a repeat of that Share writes again.
+  def test_an_equal_sequence_with_the_other_value_changes_nothing
+    deploy = @w.deploy!
+    share = ->(on, sequence) { @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => on, "share_sequence" => sequence }) }
+    assert_equal [200, true], share.call(true, 5).then { |status, body| [status, body["app"]["shared"]] }
+    assert_equal [200, true], share.call(false, 5).then { |status, body| [status, body["app"]["shared"]] }
+    assert @w.store.name(deploy["app"]["name"])["shared"]
+    assert @w.store.app(deploy["app"]["app_id"])["shared"]
+    # Also when it reaches the write: the app as read predates Share on 5.
+    @w.store.update_app(deploy["app"]["app_id"], set: { "shared" => false, "share_sequence" => 4 })
+    @w.store.update_name(deploy["app"]["name"], set: { "share_sequence" => 5 })
+    status, body = share.call(false, 5)
+    assert_equal 200, status
+    assert @w.store.name(deploy["app"]["name"])["shared"], "the name entry keeps Share on 5"
+    assert_equal 4, @w.store.app(deploy["app"]["app_id"])["share_sequence"]
+    refute body["app"]["shared"]
+  end
+
+  # Review N2 of #366: Share on writes only while neither the app nor its
+  # name entry carries an admin flag, also when the account is not held,
+  # so the per-record condition, not the hold, refuses it: the flag is on
+  # the name entry alone, or lands on the app after Share read it.
+  def test_share_on_of_an_app_made_private_in_an_account_not_held_is_refused
+    [nil, 5].each do |sequence|
+      %i[name app].each do |item|
+        @w = World.new
+        deploy = @w.deploy!
+        app_id = deploy["app"]["app_id"]
+        names = deploy["app"]["name"]
+        store = @w.store
+        if item == :name
+          store.update_name(names, set: { "admin_private" => true })
+        else
+          real = store.method(:app)
+          store.define_singleton_method(:app) do |id|
+            read = real.call(id)
+            update_app(id, set: { "admin_private" => true })
+            singleton_class.send(:remove_method, :app)
+            read
+          end
+        end
+        body = { "action_id" => World::ACTION, "shared" => true }
+        body["share_sequence"] = sequence if sequence
+        assert_equal ["admin_private", 409], refusal(@w.call("PUT", app_path("/share"), body)), [item, sequence].inspect
+        refute store.admin_hold?(store.app(app_id)["account_id"]), "the account is not held"
+        refute store.name(names)["shared"]
+        refute store.app(app_id)["shared"]
+      end
+    end
+  end
+
+  # Review L-b of #366: a Share whose app or name entry went after Share
+  # read the app answers the not-found refusal, not admin_private or 503.
+  [true, false].each do |on|
+    define_method("test_a_share_#{on ? "on" : "off"}_whose_name_entry_went_answers_not_found") do
+      deploy = @w.deploy!
+      assert_equal 200, @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => !on, "share_sequence" => 4 }).first
+      store = @w.store
+      real = store.method(:app)
+      store.define_singleton_method(:app) do |id|
+        read = real.call(id)
+        kv.delete(:names, { "name" => read["name"] })
+        singleton_class.send(:remove_method, :app)
+        read
+      end
+      assert_equal ["not_found", 404],
+                   refusal(@w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => on, "share_sequence" => 5 }))
+      assert_equal [!on, 4], real.call(deploy["app"]["app_id"]).values_at("shared", "share_sequence"), "nothing written"
+    end
+  end
+
+  # Two Share changes at once: the newer one's writes landed between the
+  # older one's read of the app and its writes. Each item keeps the value
+  # of the highest sequence that wrote it, so the older one changes
+  # neither and answers 200 with the app as it is.
+  def test_an_older_share_racing_a_newer_one_changes_nothing
+    deploy = @w.deploy!
+    app_id = deploy["app"]["app_id"]
+    store = @w.store
+    real = store.method(:app)
+    raced = false
+    store.define_singleton_method(:app) do |id|
+      read = real.call(id)
+      unless raced
+        raced = true
+        update_name(read["name"], set: { "shared" => true, "share_sequence" => 6 })
+        update_app(id, set: { "shared" => true, "share_sequence" => 6 })
+      end
+      read
+    end
+    status, body = @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => false, "share_sequence" => 5 })
+    assert_equal [200, true], [status, body["app"]["shared"]]
+    assert store.name(deploy["app"]["name"])["shared"]
+    assert real.call(app_id)["shared"]
+  end
+
+  # Review H1 of #366: the app and its name entry are written together or
+  # not at all. A Share whose write fails leaves both as they were and
+  # answers 503, and the helper's retry with the same sequence makes it.
+  [true, false].each do |on|
+    define_method("test_a_failed_share_#{on ? "on" : "off"}_changes_neither_record_and_its_retry_makes_it") do
+      deploy = @w.deploy!
+      names = deploy["app"]["name"]
+      path = app_path("/share")
+      assert_equal 200, @w.call("PUT", path, { "action_id" => World::ACTION, "shared" => !on, "share_sequence" => 4 }).first
+      kv = @w.store.kv
+      real = kv.method(:write_all)
+      failed = false
+      kv.define_singleton_method(:write_all) do |writes, **options|
+        next real.call(writes, **options) if failed
+        failed = true
+        raise Hosting::Busy
+      end
+      status, = @w.call("PUT", path, { "action_id" => World::ACTION, "shared" => on, "share_sequence" => 5 })
+      assert_equal 503, status
+      assert_equal [!on, 4], @w.store.name(names).values_at("shared", "share_sequence")
+      assert_equal [!on, 4], @w.store.app(deploy["app"]["app_id"]).values_at("shared", "share_sequence")
+      status, body = @w.call("PUT", path, { "action_id" => World::ACTION, "shared" => on, "share_sequence" => 5 })
+      assert_equal [200, on], [status, body["app"]["shared"]]
+      assert_equal [on, 5], @w.store.name(names).values_at("shared", "share_sequence")
+      assert_equal [on, 5], @w.store.app(deploy["app"]["app_id"]).values_at("shared", "share_sequence")
+    end
+
+    # Records an earlier release left half written (one item with the
+    # Share's sequence, the other without its value) are mended by a
+    # retry with the same sequence, not taken for a newer Share.
+    define_method("test_a_half_written_share_#{on ? "on" : "off"}_is_mended_by_its_retry") do
+      deploy = @w.deploy!
+      app_id = deploy["app"]["app_id"]
+      names = deploy["app"]["name"]
+      assert_equal 200, @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => !on, "share_sequence" => 4 }).first
+      if on
+        @w.store.update_app(app_id, set: { "shared" => true, "share_sequence" => 5 })
+      else
+        @w.store.update_name(names, set: { "shared" => false, "share_sequence" => 5 })
+      end
+      status, body = @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => on, "share_sequence" => 5 })
+      assert_equal [200, on], [status, body["app"]["shared"]]
+      assert_equal [on, 5], @w.store.name(names).values_at("shared", "share_sequence")
+      assert_equal [on, 5], @w.store.app(app_id).values_at("shared", "share_sequence")
+    end
+  end
+
+  # Review H1 (c): an admin's Make private that lands after Share on read
+  # the app, and before its write, wins: Share on answers 409
+  # admin_private and neither record is shared.
+  def test_make_private_after_share_on_read_the_app_answers_admin_private
+    deploy = @w.deploy!
+    app_id = deploy["app"]["app_id"]
+    names = deploy["app"]["name"]
+    store = @w.store
+    real = store.method(:app)
+    store.define_singleton_method(:app) do |id|
+      read = real.call(id)
+      update_name(read["name"], set: { "shared" => false, "admin_private" => true }, add: { "gate_generation" => 1 })
+      update_app(id, set: { "shared" => false, "shared_at" => nil, "admin_private" => true })
+      set_admin_hold(read["account_id"], true)
+      singleton_class.send(:remove_method, :app)
+      read
+    end
+    assert_equal ["admin_private", 409],
+                 refusal(@w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => true, "share_sequence" => 5 }))
+    refute store.name(names)["shared"]
+    refute real.call(app_id)["shared"]
+  end
+
+  # D139: a removal that lands after Share read the app, and before its
+  # write, wins: Share answers 409 app_removed and neither record is shared.
+  def test_a_removal_that_lands_while_share_runs_wins
+    [{}, { "share_sequence" => 5 }].each do |sequence|
+      @w = World.new
+      deploy = @w.deploy!
+      app_id = deploy["app"]["app_id"]
+      names = deploy["app"]["name"]
+      store = @w.store
+      original = store.method(:write_share)
+      raced = false
+      store.define_singleton_method(:write_share) do |*args, **options|
+        unless raced
+          raced = true
+          update_app(app_id, set: { "state" => "removing" })
+          update_name(names, set: { "state" => "removed" })
+        end
+        original.call(*args, **options)
+      end
+      status, body = @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => true }.merge(sequence))
+      assert_equal [409, "app_removed"], [status, body.dig("error", "code")], sequence.inspect
+      refute store.name(names)["shared"], sequence.inspect
+      refute store.app(app_id)["shared"], sequence.inspect
+    end
+  end
+
+  # Review H1 (c), the other order: Make private right after Share on's
+  # first write. Share on writes both records at once, so nothing is left
+  # between them for Make private to land in: it lands after, and both
+  # records, and the answer, say private.
+  def test_make_private_after_share_on_wrote_leaves_both_records_private
+    deploy = @w.deploy!
+    app_id = deploy["app"]["app_id"]
+    names = deploy["app"]["name"]
+    store = @w.store
+    kv = store.kv
+    made_private = false
+    make_private = lambda do
+      next if made_private
+      made_private = true
+      app = store.app(app_id)
+      store.update_name(app["name"], set: { "shared" => false, "admin_private" => true }, add: { "gate_generation" => 1 })
+      store.update_app(app_id, set: { "shared" => false, "shared_at" => nil, "admin_private" => true })
+      store.set_admin_hold(app["account_id"], true)
+    end
+    %i[write_all update_checked].each do |name|
+      real = kv.method(name)
+      kv.define_singleton_method(name) do |*args, **options|
+        result = real.call(*args, **options)
+        make_private.call
+        result
+      end
+    end
+    status, body = @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => true, "share_sequence" => 5 })
+    assert made_private
+    refute store.name(names)["shared"]
+    refute store.app(app_id)["shared"]
+    assert_equal [200, false, true], [status, body["app"]["shared"], body["app"]["admin_private"]]
+  end
+
   def test_keys_are_published
     status, body = @w.call("GET", "/v1/keys", token: nil)
     assert_equal 200, status
@@ -319,7 +603,7 @@ class ControlApiTest < Minitest::Test
   # is shared.
   def test_a_share_whose_transaction_conflicts_is_unavailable
     deploy = @w.deploy!
-    @w.store.kv.define_singleton_method(:update_checked) { |*_args, **_options| raise Hosting::Busy }
+    @w.store.kv.define_singleton_method(:write_all) { |*_args, **_options| raise Hosting::Busy }
     response = @w.control.call(@w.request("PUT", "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share",
                                           { "action_id" => World::ACTION, "shared" => true }))
     assert_equal [503, "unavailable"], [response.status, JSON.parse(response.body).dig("error", "code")]

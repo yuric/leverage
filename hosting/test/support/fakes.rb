@@ -136,6 +136,12 @@ module Fakes
         # number passes.
         when :below then arg.all? { |attr, n| item.nil? || !item.key?(attr) || (!item[attr].nil? && item[attr] < n) }
         when :not_in then arg.all? { |attr, values| item.nil? || !values.include?(item[attr]) }
+        # Below n, or at n with every value given.
+        when :older
+          arg.all? do |attr, (n, values)|
+            item.nil? || !item.key?(attr) || (!item[attr].nil? && item[attr] < n) ||
+              (item[attr] == n && values.all? { |other, value| item[other] == value })
+          end
         else raise ArgumentError, kind.to_s
         end
       end

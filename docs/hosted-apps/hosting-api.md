@@ -642,25 +642,48 @@ Request:
 ```json
 {
   "action_id": "00000000-0000-4000-8000-000000000301",
-  "shared": true
+  "shared": true,
+  "share_sequence": 1764583200000000
 }
 ```
 
+`share_sequence` is optional: the change sequence the Leverage API gave
+this Share, a whole number from 1 to 2^53 − 1, greater than that of every
+earlier Share of the app (FR-187). `null` counts as absent. The service
+keeps the last it applied on the app and on its name entry. A Share whose
+`share_sequence` is lower than the last applied on either, or equal to it
+with the other `shared` value, changes nothing and answers `200` with the
+app as it is, so an older Share that arrives after a newer one never
+lands. A sequenced Share writes both with its sequence, also when the
+value is already theirs, while each holds a lower one or this same Share:
+a retry with the same sequence and value writes again. A Share with no
+`share_sequence`, as Mac builds from before it send, is applied as before
+and leaves the last applied sequence as it is.
+
 Response `200 OK`: `{"app": <the app object>}`.
 
-Refusals, besides the session's: `404 not_found` when the task has no app;
+Share writes the app and its name entry in one transaction: both or
+neither, so they never disagree on Share. When that transaction meets
+another write of the same items it answers `503 unavailable` with
+`Retry-After: 1`, and nothing changed. Share off of a shared static site
+whose withdrawal from the edge fails answers `500`, with Share written;
+the retry, with the same sequence or none, withdraws it.
+
+Refusals, besides the session's: `404 not_found` when the task has no app,
+or when the app or its name entry is gone by the time Share writes;
 `409 binding_mismatch`; `409 app_not_live` while the app is `reserved` or
 `removing`; `409 app_removed`; `409 admin_private` for `shared: true` while
 an admin's Make private holds (`admin_private` in the app object). Share
-on writes the app and its name entry each only while no admin flag is on
-it, so a Make private that lands while Share runs still wins and Share
-answers `409 admin_private`. Share off is never refused for that. Share
-on writes the app in one transaction with a check that the account is
-not held; when that transaction meets another write of the same items it
-answers `503 unavailable` with `Retry-After: 1`, and nothing changed.
+on writes only while neither the app nor its name entry carries an admin
+flag and the account is not held, so a Make private that lands while
+Share runs still wins and Share answers `409 admin_private`. Share writes
+only while the app is not `removing` or `removed`, so a removal that lands
+while Share runs wins and Share answers `409 app_removed`. Share off is
+never refused for that. A `share_sequence` that is not a whole number
+from 1 to 2^53 − 1 (and not `null`) is refused `400 invalid_request`.
 
 Idempotency: sets the value; setting the value the app already has
-changes nothing and answers `200`.
+changes nothing and answers `200`, as does repeating a sequenced Share.
 
 ### Remove app
 
@@ -792,7 +815,8 @@ Response `202 Accepted` while the removal runs, `200 OK` once it is done:
 scope `deploy` the app object shows the app as it is left, `live`,
 `reserved` (its route withdrawn) or `removed`.
 
-Refusals, besides the session's: `404 not_found` when the task has no app;
+Refusals, besides the session's: `404 not_found` when the task has no app,
+or when the app or its name entry is gone by the time Share writes;
 `404 grant_not_found` when the task has an app but `grant_id` names no
 grant of it; `409 binding_mismatch`. A grant is kept from its issue as
 long as the record of its app, so a Waive finds it however late, also one

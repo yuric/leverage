@@ -253,6 +253,14 @@ module Hosting
             end
           when :below
             arg.each { |attr, v| ref = name.call(attr); parts << "(attribute_not_exists(#{ref}) OR #{ref} < #{value.call(v)})" }
+          # attr below n, or at n with every value given.
+          when :older
+            arg.each do |attr, (n, others)|
+              ref = name.call(attr)
+              at = value.call(n)
+              same = others.map { |other, v| "#{name.call(other)} = #{value.call(v)}" }
+              parts << "(attribute_not_exists(#{ref}) OR #{ref} < #{at} OR (#{([ "#{ref} = #{at}" ] + same).join(" AND ")}))"
+            end
           when :not_in
             arg.each do |attr, list|
               ref = name.call(attr)
