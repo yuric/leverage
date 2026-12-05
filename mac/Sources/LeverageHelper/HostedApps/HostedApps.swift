@@ -397,20 +397,23 @@ struct HostedApps: Sendable {
         // The push grant reserves the app's place: it and Start action take
         // the task's turn, so a removal never runs between them.
         try? await withHeartbeat(request, .upload) { await tasks.begin(taskID) }
+        let tool = imageTool
         let granted = await grantAndStart(request, actionID: actionID, taskID: taskID, workspaceID: workspaceID,
-                                          digest: digest)
+                                          digest: digest, tool: tool)
         await tasks.end(taskID)
         guard let hosting, let grant = granted else { return false }
 
         // After Start action every failure is Report deploy failed (FR-180).
         do {
             let pushed = try await withHeartbeat(request, .upload) {
-                try await imageTool.push(taskID: taskID, digest: digest, grant: grant, configParent: hostedFolder)
+                try await tool.push(taskID: taskID, digest: digest, grant: grant, configParent: hostedFolder)
             }
             guard pushed == digest else {
                 log.warning("the registry reported another digest for task \(taskID.contractString)")
                 return await failed(request, actionID, .pushFailed)
             }
+        } catch HostedImageError.approvedImageUnavailable {
+            return await failed(request, actionID, .approvedImageUnavailable)
         } catch {
             log.warning("the image of task \(taskID.contractString) was not pushed")
             return await failed(request, actionID, .pushFailed)
@@ -468,7 +471,8 @@ struct HostedApps: Sendable {
     /// approved manifest, the push grant and Start action, the heartbeat
     /// covering the first two. The started grant, or nil.
     private func grantAndStart(
-        _ request: HelperRequest, actionID: UUID, taskID: UUID, workspaceID: UUID, digest: String
+        _ request: HelperRequest, actionID: UUID, taskID: UUID, workspaceID: UUID, digest: String,
+        tool: any HostedImageTool
     ) async -> PushGrant? {
         let params = request.params
         if await tasks.wasRemoved(action: actionID) {
@@ -476,8 +480,18 @@ struct HostedApps: Sendable {
             return nil
         }
         let manifest: HostedManifest
-        let approved = (try? await withHeartbeat(request, .upload) { approvedManifest(request, taskID: taskID) })
-            ?? .refused(.manifestInvalid)
+        let approved: ApprovedManifest
+        do {
+            approved = try await withHeartbeat(request, .upload) {
+                try tool.verifyApprovedImage(taskID: taskID, digest: digest)
+                return approvedManifest(request, taskID: taskID)
+            }
+        } catch HostedImageError.approvedImageUnavailable {
+            _ = await failed(request, actionID, .approvedImageUnavailable)
+            return nil
+        } catch {
+            return nil
+        }
         switch approved {
         case .read(let read): manifest = read
         case .refused(let cause):
