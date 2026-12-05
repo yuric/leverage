@@ -45,8 +45,8 @@ module Leverage
     US_PER_SECOND = 1_000_000
     CHECKPOINT_US = 60 * US_PER_SECOND
     MAX_LEASE_US = HostedAccount::SESSION_LIFETIME.to_i * US_PER_SECOND
-    BOOT_ID = -> { File.read("/proc/sys/kernel/random/boot_id").strip }
-    ELAPSED_US = -> { Process.clock_gettime(Process::CLOCK_BOOTTIME, :microsecond) }
+    BOOT_ID = -> { LeaseClockSource.boot_id }
+    ELAPSED_US = -> { LeaseClockSource.elapsed_us }
     LeaseClock = Data.define(:wall_at, :boot_id, :elapsed_us) do
       def spent(session)
         wall_delta = ((wall_at.to_r - session.lease_wall_at.to_r) * US_PER_SECOND).to_i

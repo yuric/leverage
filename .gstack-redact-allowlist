@@ -4,3 +4,6 @@ postgres://leverage_api:$api@127.0.0.1:5432
 # The signed diagnostic writes its two independently generated guest passwords.
 postgres://leverage:$db_password@127.0.0.1:5432
 postgres://leverage_api:$role_password@127.0.0.1:5432
+# The native runtime builds these from its generated per-workspace secrets and free port.
+postgresql://#{role}:#{password}@localhost
+http://127.0.0.1:#{@port}")

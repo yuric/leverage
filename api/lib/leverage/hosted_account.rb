@@ -7,7 +7,7 @@ module Leverage
   # sign-in mode are fixed in the API image; neither comes from the request.
   module HostedAccount
     def self.image_mode
-      File.read("/etc/leverage-owner-auth").strip
+      File.read(ReleasePaths.marker("leverage-owner-auth")).strip
     rescue Errno::ENOENT
       raise unless Rails.env.development? || Rails.env.test?
 

@@ -4,8 +4,8 @@ module Leverage
   module ReleasePermit
     # Packaged images always carry a fixed, valid UUID. A missing build
     # marker in such an image must fail during boot, before db:prepare.
-    BUILD = HostedAccount.image_mode == "hosted" ? File.read("/etc/leverage-release-build").strip : nil
-    RECORD = "/run/leverage-release/status.json"
+    BUILD = HostedAccount.image_mode == "hosted" ? File.read(ReleasePaths.marker("leverage-release-build")).strip : nil
+    RECORD = ReleasePaths.record
     WEEK = 7 * 24 * 3600
 
     class Denied < StandardError; end

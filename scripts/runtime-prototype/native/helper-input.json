@@ -1,0 +1,12 @@
+{
+  "build_id": "381a2b1e-8198-4e04-b78e-e65ddc9577f8",
+  "sha256": {
+    "MacOS/LeverageHelper": "763ff730e604cbdd5fe0f3a5b1da4bc7ce803d3c37a16b464a7c7667882e4206",
+    "MacOS/LeverageRunner": "43b5d09d46010540b14c262c37091d77a0f08ad1e7f4c40f5be500fa7d342820",
+    "MacOS/LeverageMCP": "dcc502521817f13629c6c63d4f4b75c74c345aff4c8d6c569710fba248914a20",
+    "MacOS/crane": "42d619fc2c701642259e1576586723557098d536a66d94dec5de081bf0011cc7",
+    "Helpers/Leverage Image Builder.app/Contents/MacOS/ImageBuilder": "ff426d7b42dd574ea8de1e80ad7de6169cd704ae467d2c43bb778a2da954f5ac",
+    "Helpers/Leverage Image Builder.app/Contents/_CodeSignature/CodeResources": "31a0029976bcb1dcd82185bc42ce494ee40e5718ade8825eda825ca0a0c96e5f",
+    "Resources/crane-LICENSE": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+  }
+}

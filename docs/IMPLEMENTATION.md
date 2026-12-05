@@ -311,6 +311,12 @@ workspace timer (FR-173, FR-175, FR-180).
   served a health request to the Mac over virtio.
   The [installed staging candidate](../scripts/runtime-prototype/candidate/README.md)
   uses the normal app entry point and a separate support folder.
+  The [native workspace candidate](../scripts/runtime-prototype/native/README.md)
+  runs signed Darwin Ruby, Rails and PostgreSQL behind the same entry
+  point, with no Linux guest. A signed build opened a fresh workspace
+  through hosted sign-in on macOS 26.5.1. On a copy of a beta export, a
+  later build verified a pre-upgrade backup before its one pending
+  migration. A clean macOS 14 run and a beta workspace import remain open.
   A [private Mac app rehearsal](beta-setup/runtime-evaluation.md#mac-task-board-with-the-managed-linux-guest-december-3-2026)
   then used an authorized disposable account to sign in to a hosted
   variant of that guest and open Task board. The Mac app revoked its

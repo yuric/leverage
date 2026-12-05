@@ -8,6 +8,8 @@ import LeverageKit
 public actor ManagedGuestServer: ServerSupervising {
     private let support: URL
     private let executable: URL
+    private let workspaceDirectoryName: String
+    private let bindsWorkspaceToBuild: Bool
     private let buildID: String
     private let log: Log
     private var boot: (process: Process, control: URL)?
@@ -15,7 +17,15 @@ public actor ManagedGuestServer: ServerSupervising {
     private var starting: Task<ServerState, Never>?
     private var stopping: Task<Void, Never>?
 
-    public init(support: URL, executable: URL, buildID: String, log: Log) {
+    /// The workspace lives in `support/<workspaceDirectoryName>`. When
+    /// `bindsWorkspaceToBuild`, the first build to create it records itself
+    /// in `<workspaceDirectoryName>-build` and no other build may open it.
+    /// The native candidate's signed runtime keeps its own build record and
+    /// lets a newer build open the workspace only after a verified backup.
+    public init(support: URL, executable: URL, buildID: String, log: Log,
+                workspaceDirectoryName: String = "guest", bindsWorkspaceToBuild: Bool = true) {
+        self.workspaceDirectoryName = workspaceDirectoryName
+        self.bindsWorkspaceToBuild = bindsWorkspaceToBuild
         self.support = support
         self.executable = executable
         self.buildID = buildID
@@ -46,18 +56,21 @@ public actor ManagedGuestServer: ServerSupervising {
         do {
             try Task.checkCancellation()
             let fm = FileManager.default
-            let disk = support.appendingPathComponent("guest", isDirectory: true)
+            let disk = support.appendingPathComponent(workspaceDirectoryName, isDirectory: true)
             let control = support.appendingPathComponent("boot-" + UUID().uuidString, isDirectory: true)
             let permit = support.appendingPathComponent("server/release-status", isDirectory: true)
-            let marker = support.appendingPathComponent("guest-build")
             let reopen = fm.fileExists(atPath: disk.path)
-            if fm.fileExists(atPath: marker.path) {
-                guard try String(contentsOf: marker, encoding: .utf8) == buildID else {
-                    throw CocoaError(.fileReadCorruptFile)
+            // The native runtime checks its own build record instead.
+            if bindsWorkspaceToBuild {
+                let marker = support.appendingPathComponent(workspaceDirectoryName + "-build")
+                if fm.fileExists(atPath: marker.path) {
+                    guard try String(contentsOf: marker, encoding: .utf8) == buildID else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                } else {
+                    guard !reopen else { throw CocoaError(.fileReadCorruptFile) }
+                    try Data(buildID.utf8).write(to: marker, options: .withoutOverwriting)
                 }
-            } else {
-                guard !reopen else { throw CocoaError(.fileReadCorruptFile) }
-                try Data(buildID.utf8).write(to: marker, options: .withoutOverwriting)
             }
             guard mkdir(control.path, 0o700) == 0 else { throw POSIXError(.EIO) }
             let vm = Process()
