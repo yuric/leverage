@@ -77,6 +77,35 @@ class CatalogCacheTest < ActiveSupport::TestCase
     end
   end
 
+  # Two custom rules with the same created_at and ids in the opposite
+  # order: only their rule.created events put the first added first.
+  test "two custom rules added in the block are read in the order they were added" do
+    Catalog.caching do
+      before = keys(@scenario.workspace_id)
+      first = @scenario.rule(id: "ffffffff-ffff-4fff-bfff-ffffffffffff", name: "Added first")
+      second = @scenario.rule(id: "00000000-0000-4000-8000-000000000000", name: "Added second")
+      Rule.where(id: [ first.id, second.id ]).update_all(created_at: Time.current)
+
+      assert_equal before + [ first.key, second.key ], keys(@scenario.workspace_id)
+    end
+  end
+
+  test "a kept rule or version cannot be changed, saved or not" do
+    Catalog.caching do
+      entry = Catalog.enabled(@scenario.workspace_id).find { |each| each.rule.key == "different_provider_review" }
+
+      assert_raises(FrozenError) { entry.rule.enabled = false }
+      assert_raises(FrozenError) { entry.version.name = "Changed" }
+      assert_raises(FrozenError, ActiveRecord::ReadOnlyRecord) { entry.rule.update!(enabled: false) }
+      assert_raises(FrozenError) { Catalog.enabled(@scenario.workspace_id) << entry }
+
+      kept = Catalog.enabled(@scenario.workspace_id).find { |each| each.rule.key == "different_provider_review" }
+      assert kept.rule.enabled
+      assert_equal entry.version.name, kept.version.name
+      assert_equal Rule.find(kept.rule.id).attributes, kept.rule.attributes
+    end
+  end
+
   test "a write rolled back to its savepoint leaves the next read as before it" do
     Catalog.caching do
       assert_includes keys(@scenario.workspace_id), "different_provider_review"
