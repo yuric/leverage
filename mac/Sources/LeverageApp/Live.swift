@@ -165,9 +165,12 @@ enum Live {
         // The signed native runtime (Ruby, Rails and PostgreSQL on this Mac,
         // no Docker) records its own build and lets a newer build migrate
         // the workspace only after a verified backup.
+        // Before a workspace with data exists, it offers to move the Docker beta's.
         let server = ManagedGuestServer(support: support, executable: settings.bundleURL.appendingPathComponent(
             "Contents/Helpers/Leverage Native Workspace.app/Contents/MacOS/NativeWorkspace"), buildID: settings.buildID,
-            log: log, workspaceDirectoryName: "native", bindsWorkspaceToBuild: false)
+            log: log, betaImport: BetaImportPrompts(
+                home: home,
+                choose: BetaImportFlow.choose, resume: BetaImportFlow.resume, report: BetaImportFlow.report))
         #elseif LEVERAGE_MANAGED_CANDIDATE
         let server = ManagedGuestServer(support: support, executable: settings.bundleURL.appendingPathComponent(
             "Contents/Helpers/Leverage Workspace.app/Contents/MacOS/WorkspaceGuest"), buildID: settings.buildID, log: log)
@@ -200,10 +203,10 @@ enum Live {
         #elseif LEVERAGE_PUBLIC_RELEASE || LEVERAGE_MANAGED_CANDIDATE
         #if LEVERAGE_MANAGED_CANDIDATE
         let releaseGate: ReleaseGate? = ReleaseGate(stagedBuildID: settings.buildID,
-            folder: support.appendingPathComponent("server/release-status"),
+            folder: ManagedGuestServer.releaseRecordFolder(support: support),
             manifest: settings.bundleURL.appendingPathComponent("Contents/Resources/staging-manifest.json"))
         #else
-        let releaseGate: ReleaseGate? = ReleaseGate(buildID: settings.buildID, folder: support.appendingPathComponent("server/release-status"))
+        let releaseGate: ReleaseGate? = ReleaseGate(buildID: settings.buildID, folder: ManagedGuestServer.releaseRecordFolder(support: support))
         #endif
         let accountKey = SupportFolder(environment: environment, home: home).isolationSuffix ?? "owner"
         // The hosted session's item: the app alone reads it, and gives the

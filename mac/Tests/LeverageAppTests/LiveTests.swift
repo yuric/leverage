@@ -89,6 +89,9 @@ struct LiveTests {
         #endif
         #if LEVERAGE_PUBLIC_RELEASE
         #expect(runtime.releaseGate != nil)
+        // The Docker beta in this support folder reads server/release-status
+        // and refuses every request under another build's record.
+        #expect(runtime.releaseGate?.recordFolder.path == folder.url.appendingPathComponent("native-release-status").path)
         #expect(runtime.hostedAccount != nil)
         #else
         #expect(runtime.releaseGate == nil)

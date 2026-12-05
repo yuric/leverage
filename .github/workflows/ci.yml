@@ -174,6 +174,16 @@ jobs:
         run: python3 -I scripts/make_env.py
       - name: Build the API image
         run: docker compose build
+      # The public Mac app's native runtime starts the API with its own
+      # code (scripts/runtime-prototype/native/runtime.rb): Puma on the
+      # listener the runtime reserved, file descriptor 3, answering
+      # /v1/health. The signed native bundle is built only for a release;
+      # this image holds the Ruby, gems and Rails app that bundle packages.
+      - name: Start the native runtime's API on its inherited listener
+        run: >-
+          docker compose run --rm -e LEVERAGE_NATIVE_TEST_API=/rails
+          -v "$PWD/scripts/runtime-prototype/native:/native:ro"
+          api ruby /native/test_serve.rb
       # Measure authenticated reads without concurrent test workers competing for the database.
       - name: Measure agent floor and command menu search
         run: docker compose run --rm api bin/rails test test/performance/directing_reads.rb
@@ -293,14 +303,14 @@ jobs:
           python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel \
             --scratch-path "$RUNNER_TEMP/leverage-managed-helper" \
             -Xswiftc -DLEVERAGE_MANAGED_IMAGE_REHEARSAL --filter 'ManagedHostedImageTests|ManagedImageStorageTests'
-      - name: Test the public release access guard, native workspace and updater
+      - name: Test the public release access guard, native workspace, Docker beta import and updater
         working-directory: .
         env:
           LEVERAGE_PUBLIC_RELEASE: "1"
         run: |
           python3 -I scripts/swift_test_complete.py --package-path mac --no-parallel \
             --scratch-path "$RUNNER_TEMP/leverage-public" \
-            -Xswiftc -DLEVERAGE_PUBLIC_RELEASE --filter 'LiveTests|AppUpdateInstallerTests|SidebarUpdateTests|ManagedGuestServerTests|startupSentences|ManagedHostedImageTests|ManagedImageStorageTests|HostedRegistryTests|LiveAppCardTests'
+            -Xswiftc -DLEVERAGE_PUBLIC_RELEASE --filter 'LiveTests|AppUpdateInstallerTests|SidebarUpdateTests|ManagedGuestServerTests|InstalledBeta|startupSentences|ManagedHostedImageTests|ManagedImageStorageTests|HostedRegistryTests|LiveAppCardTests'
       - name: Build the app bundle with its embedded updater
         working-directory: .
         env:
@@ -374,6 +384,13 @@ jobs:
             scripts/runtime-prototype/signed/main.swift scripts/runtime-prototype/hosted/RehearsalBridge.swift
           python3 -I scripts/swift_test_complete.py --package-path mac \
             --no-parallel -Xswiftc -DLEVERAGE_MANAGED_CANDIDATE --filter 'LiveTests|ReleaseGateTests'
+      # The native runtime's half of the Docker beta import, with bin/restore
+      # played by the tests; the app's half runs in the public release step.
+      - name: Test the native runtime's Docker beta import and upgrade
+        run: |
+          ruby --version
+          ruby scripts/runtime-prototype/native/test_import.rb
+          ruby scripts/runtime-prototype/native/test_upgrade.rb
       - name: Compile the on-demand image worker and test its untrusted output reader
         run: |
           worker=scripts/runtime-prototype/builder/worker

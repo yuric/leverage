@@ -211,8 +211,9 @@ research, and the following code and checks.
   the owner's, the agents' and the helper's calls through one transition
   function (`api/lib/leverage/transitions.rb`), which asks the rules engine
   (`api/lib/leverage/rules/`), runs a timer sweep (`api/bin/sweep`) and a
-  daily backup (`api/bin/backup`, with `api/bin/restore` and its same-schema
-  `--stage-runtime` mode for an unused destination); `bin/rails
+  daily backup (`api/bin/backup`, with `api/bin/restore` and its
+  `--stage-runtime` mode for an unused destination, which migrates an
+  earlier build's dump forward and never back); `bin/rails
   leverage:verify_log` replays a workspace's log against its tables,
   `bin/rails leverage:recovery_times` prints each interrupted run's
   recovery time, `bin/rails leverage:rule_timing` each rule's runs and
@@ -361,9 +362,10 @@ research, and the following code and checks.
   tests the accounts and hosting services unless `ci_code_changed.py`
   finds the change only touches documentation that code does not read.
   Each push to `main` and each manual CI run adds the API tests and
-  RuboCop, migrations from zero, Swift build and tests, app bundles,
-  private guest workspace composition, Linux lanes and script self-tests,
-  end-to-end runs with stand-ins, restore drill and made-up provider check.
+  RuboCop, the native runtime's API start in the API image, migrations
+  from zero, Swift build and tests, app bundles, private guest workspace
+  composition, Linux lanes and script self-tests, end-to-end runs with
+  stand-ins, restore drill and made-up provider check.
   Each main push gets its own CI and Docs runs;
   `.github/workflows/docs.yml`: the Markdown, link, PRD, rules, changelog
   fragment and title checks, the provider and harness ID and provider host checks, and the comparison of the PRD's

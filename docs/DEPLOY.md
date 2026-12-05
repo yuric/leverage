@@ -524,10 +524,13 @@ operator action. Known limits when it is done anyway:
 
 The public build opens the native workspace in
 `<support folder>/native`. It does not open a workspace an earlier beta
-kept in Docker, and this build has no import of one: leave such a
-workspace's support folder and Docker volume in place and keep the earlier
-beta's export. A workspace the native build created reopens in a later
-native build, which backs it up and verifies the backup before it migrates.
+kept in Docker; before the native workspace has data, it offers to move
+that workspace into it, as
+[its README](../scripts/runtime-prototype/native/README.md#moving-a-docker-beta-workspace)
+describes. Leave the beta's support folder and Docker volume in place and
+keep the beta's export: the move keeps them as well. A workspace the
+native build created reopens in a later native build, which backs it up
+and verifies the backup before it migrates.
 
 Keep the existing support folder and database. After signing in to the
 Leverage account, enter the earlier local password in the app when asked.
@@ -808,7 +811,7 @@ folder under your home folder, are not refused.
 | The support folder | `~/Library/Application Support/leverage` |
 | The server's compose file and its `.env` (database passwords, `SECRET_KEY_BASE`, port, image tag), made once | `<support folder>/server/`, folder mode 0700, files 0600 |
 | The containers (source builds) | Docker Compose project `leverage-app`: services `db`, `api`, `sweep`, `backup` |
-| The public build's workspace | `<support folder>/native/`: the PostgreSQL cluster in `postgres/`, `database-secrets.json` (mode 0600) and `runtime.lock`, which the runtime holds while it runs; `<support folder>/native-build` names the last build that started it |
+| The public build's workspace | `<support folder>/native/`: the PostgreSQL cluster in `postgres/`, `database-secrets.json` (mode 0600) and `runtime.lock`, which the runtime holds while it runs; `<support folder>/native-build` names the last build that started it, and `<support folder>/native-release-status/status.json` is its release record, which its API reads. A Docker beta's own stays in `server/release-status`, which the public build never writes |
 | The daily backups | `<support folder>/backups/leverage-<UTC time>.dump`, folder mode 0700, each file 0600 |
 | The last Needs you item the app announced | `<support folder>/inbox-cursor`, one number, mode 0600 |
 | Where the owner stands with first-run setup | `<support folder>/setup-progress`, one word, mode 0600 |
@@ -934,6 +937,14 @@ nothing, and says that the database needs its password back. The log is
 then still in the volume, and may be its only copy if the backups folder
 went with the support folder: do not remove the volume to get the app
 going again.
+
+First check whether the workspace was moved. If `server/.env` is an empty
+folder, or `server/MOVED-TO-NATIVE.txt` or `runtime-cutover/state.json`
+exists, it was fenced for a runtime handoff. Do not follow the steps below.
+A new password would reopen an outdated copy beside the moved workspace.
+Use the native workspace, or, before handoff, its **Reopen Beta** or
+`cutover cancel` (see
+[Preparing an installed beta workspace for a candidate runtime](#preparing-an-installed-beta-workspace-for-a-candidate-runtime)).
 
 Put the old `server/.env` back from a copy of the Mac, if there is one,
 and choose Try again. Otherwise give the owner role a new password through
@@ -1402,7 +1413,10 @@ migration set. Set the backup service's `DATABASE_URL` to its connection
 in this new cluster, with the destination database name as the URL path.
 The standard production name is `leverage_production`. Verify that name
 is unused before running `bin/restore /backups/<file> --stage-runtime`.
-The command validates a temporary copy and publishes it by rename.
+The command validates a temporary copy and publishes it by rename. It
+runs there the migrations a dump of an earlier build lacks, and refuses
+a dump that names a migration the build does not have or lacks one of
+its earlier migrations.
 If another database takes the name, inspect both copies and keep the
 runtime stopped. On success check the event sequence and run
 `bin/rails leverage:verify_log` using the opening runtime's configuration.
@@ -1453,9 +1467,10 @@ output as `target.json` on the Mac.
 bin/restore --target-profile
 ```
 
-The profile names the cluster, database, build and required migration
-fingerprint. Use the original support folder and Compose project. The
-standard installation uses the values below.
+The profile names the cluster, database and build, and the build's
+migrations with their fingerprint, which this procedure requires the
+source to match. Use the original support folder and Compose project.
+The standard installation uses the values below.
 
 ```bash
 support="$HOME/Library/Application Support/leverage"
@@ -1518,8 +1533,10 @@ A lost handoff or enablement response can be retried with the same
 receipt or checkpoint. Once enabled, start the destination services.
 After handoff, recover using a fresh export of the target with its
 writers stopped and a verified reverse restore on a separate compatible
-volume. Preserve all original volumes. The public app does not yet
-perform this handoff or reverse restore.
+volume. Preserve all original volumes. The public app performs this
+handoff in place; see
+[its README](../scripts/runtime-prototype/native/README.md#moving-a-docker-beta-workspace).
+No app performs the reverse restore yet.
 
 ## Running the server without the app
 
