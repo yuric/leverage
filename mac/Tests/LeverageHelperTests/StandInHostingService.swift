@@ -25,7 +25,7 @@ import CryptoKit
 final class StandInHostingService: @unchecked Sendable {
     static let session = "lvh_madeUpHostedSessionForTestsOnly000"
     static let registryPassword = "madeUpRegistryPasswordForTestsOnly"
-    static let registry = "standin.registry.example"
+    static let registry = "123456789012.dkr.ecr.us-east-1.amazonaws.com"
 
     struct Seen: Sendable {
         let method: String

@@ -87,11 +87,13 @@ struct HostedApps: Sendable {
 
     var imageTool: any HostedImageTool {
         #if LEVERAGE_PUBLIC_RELEASE
-        // The public build never falls back to Docker: without its bundled
-        // builder and pusher it reports bundled_image_tools_unavailable.
-        let tools = settings.managedImageToolsFolder
-            ?? URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
-        return ManagedImageTool(tools: tools, supportFolder: settings.supportFolder, timings: timings)
+        // The public build never falls back to Docker: HelperConfiguration
+        // always names the bundled tools' folder, and without the builder
+        // and pusher there (or any folder, the empty `/var/empty`) the build
+        // reports bundled_image_tools_unavailable.
+        return ManagedImageTool(
+            tools: settings.managedImageToolsFolder ?? URL(fileURLWithPath: "/var/empty", isDirectory: true),
+            supportFolder: settings.supportFolder, timings: timings)
         #else
         #if LEVERAGE_MANAGED_IMAGE_REHEARSAL
         if let tools = settings.managedImageToolsFolder {

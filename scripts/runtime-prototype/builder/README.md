@@ -208,47 +208,60 @@ the task's verified image through the receipt. If it is lost, stop the
 rehearsal. After Start, use Waive and submit a new task for review and
 approval if a replacement is needed.
 
-The public release build now selects the managed backend. The following
-recovery cases have not yet passed through the helper and workspace API
-of a public build; verify them before a public release ships it.
+The public release build now selects the managed backend. The helper
+enforces the following, and `ManagedHostedImageTests`,
+`ManagedImageStorageTests` and `HostedAppsHardeningTests` check it with
+stand-ins for the workspace API, the hosting service, the builder and
+crane. CI runs the first two under `LEVERAGE_PUBLIC_RELEASE` too.
 
-- Remove the layout, and separately corrupt a layer, after approval and
-  before the first grant. Verify that no grant is requested and no Start
-  is recorded. Return for rework must allow a new build and approval.
-- Repeat after an action has started and the owner requests Retry deploy.
-  FR-180 binds Retry deploy to the same digest and approval and disallows
-  Return for rework after Start. Verify that recovery preserves any earlier
-  live app and requires fresh approval for replacement bytes. A helper
-  stop alone cannot implement this transition. The workspace must
-  distinguish an already-started action from one awaiting its first grant.
-- Interrupt publication of a newly verified layout, then rebuild an image
-  whose digest matches a corrupt retained copy. Verify either successful
-  recovery through fresh approval or a recoverable stop. A restart must
-  never publish unverified bytes or reuse approval for a replacement.
+- A missing or corrupt approved layout, before the first grant or on
+  Retry deploy after Start, reports `approved_image_unavailable`. It
+  requests no grant, records no Start, and leaves any earlier live app
+  as it was. Return for rework then needs a new build and approval
+  (FR-180).
+- A layout lost after Start is checked again at push, and no replacement
+  is uploaded. A rebuild of the task waits for a running push of its
+  retained image.
+- At start, the helper removes the `build-*`, `crane-config-*` and
+  `docker-config-*` folders a crashed helper left in `hosted/`, with any
+  registry credential in them. It keeps retained images.
+- A missing builder or crane holds the build with
+  `bundled_image_tools_unavailable`. The public build never falls back to
+  Docker.
+- A public build pushes only to the hosting service's registry: Amazon
+  ECR of a 12-digit account in the compiled-in hosting region, with no
+  port (`HostedEndpoints.isPublicRegistry`). It refuses a loopback,
+  `.local`, private-address or ported host, which crane could reach over
+  plain HTTP, before crane runs or a credential is written. After the
+  push, `crane digest` must report the approved digest.
+- `package.py` copies the signed builder and crane of the pinned image
+  tools build, checks their digests, the crane version and crane's
+  LICENSE. It refuses either without the hardened runtime and a secure
+  timestamp.
+- A build with both `LEVERAGE_MANAGED_IMAGE_REHEARSAL` and
+  `LEVERAGE_PUBLIC_RELEASE`, or with the managed installer and public
+  flags together, does not compile.
 
 The [runtime decision](../../../docs/adr/0032-evaluate-an-app-managed-linux-runtime.md)
 records the fresh-approval requirement.
 
-Also verify these cases before a public release ships this backend:
+Still open before a public release ships this backend:
 
-- After a crash, clean abandoned `crane-config-*`, `docker-config-*`,
-  `build-*` and `workers-*` directories before polling. Check that an
-  active helper retains its data and that registry credentials are gone.
-- Missing packaged tools or an unavailable worker need their own causes
-  and recovery messages. Exercise redacted build and push diagnostics
-  with output beyond the 1 MiB capture limit.
+- Interrupt publication of a newly verified layout, then rebuild an image
+  whose digest matches a corrupt retained copy. Verify either successful
+  recovery through fresh approval or a recoverable stop through the real
+  workspace API.
+- Give an unavailable or failing worker its own cause and recovery
+  message. Exercise redacted build and push diagnostics with output beyond
+  the 1 MiB capture limit.
 - Measure disk use for retained layouts and private push copies. Bound
   the space they consume and prune superseded, unreferenced images.
-  Preserve approved images and pending cleanups across a backend change.
 - Verify offline base pins, network policy for Dockerfile RUN steps,
-  worker cache cleanup, removal of task content and concurrent memory
-  use on the minimum Mac. Check Unix socket length wherever sockets
-  are used to reach a worker.
-- Restrict production pushes to the hosting service's HTTPS registry.
-  Check configured proxy behavior and the digest under that connection.
-- Verify upstream artifacts, sign the tools, include their LICENSE and
-  NOTICE files, and fail a public build containing the private rehearsal
-  flag.
+  worker cache cleanup, removal of task content and concurrent memory use
+  on the minimum Mac.
+- Check configured proxy behavior on the push to the hosting registry.
+- Notarize a public build with the bundled tools. Nothing has been
+  notarized yet.
 
 The next beta also requires the
 [frozen review reference checks](../../../docs/first-public-release.md#verify-frozen-review-references-before-the-next-beta).
