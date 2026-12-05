@@ -1,6 +1,6 @@
 # 0032. Evaluate an app-managed Linux runtime
 
-Status: Proposed
+Status: Accepted (December 4, 2026): the native workspace is the Docker-free default
 
 ## Context
 
@@ -12,14 +12,33 @@ workspace services and the helper builds and pushes the image the owner
 approves. The current release uses [ADR 0004](0004-one-app-bundle-for-the-first-run.md)
 and [ADR 0019](0019-mac-release-disk-images.md).
 
-## Proposed decision
+## Decision
+
+The Docker-free release runs the workspace natively. It bundles a signed
+Ruby/Rails/PostgreSQL runtime and starts no workspace VM. Live-app builds
+use the separate on-demand Linux builder and trusted pusher (#323). The
+managed Linux workspace guest stays a private fallback and is not
+shipped.
+
+The decision rests on measurements from one shared 96 GiB M3 Ultra. The
+native build opened sign-in in about 10 s, against 46 s for the managed
+guest. Its installer is 482 MB; the guest's is 996 MB. It holds no
+idle VM memory, which matters for the 8 GB M1 Macs the owner kept in
+support. It also has one fewer guest OS image to patch. The builder VM
+runs only while an image is built. Both runtimes passed the workspace
+rehearsal. Neither has passed the full release acceptance below.
+The default changes only when the native build does. An existing Docker
+beta workspace moves into the native runtime through the fenced handoff
+in [`runtime_handoff.rb`](../../api/lib/leverage/runtime_handoff.rb).
+
+## Options compared
 
 Compare a signed managed Linux workspace guest with a signed native
 Ruby/Rails/PostgreSQL workspace. Both candidates use a separate,
 on-demand Linux builder and a trusted pusher. Keep the OCI artifact
 through approval, isolate the builder from the workspace and keep
 backups outside the workspace guest. Neither candidate has passed the
-full criteria. The shipping default stays in place.
+full criteria. Until the native build passes, the shipping default stays in place.
 [Measurement record](../beta-setup/runtime-evaluation.md)
 
 The [signed diagnostic](../beta-setup/runtime-evaluation.md#signed-hosted-workspace-diagnostic-december-3-2026)
