@@ -7,8 +7,14 @@ require "test_helper"
 # longer as the workspace grows. With the shipped rules on, as in
 # scripts/speed_run.sh, claim_review reads the provider rule once for all
 # the open reviews, and submit stops looking for a reviewer at the first
-# that may take the review ("No reviewer is eligible", SM-42): neither asks
-# more of the database with more open reviews or more reviewers. The rules
+# that may take the review ("No reviewer is eligible", SM-42). When none
+# may, submit and change_seat ask every connected reviewer, but read the
+# task's builders and the provider rule once for the review
+# (Eligibility::ReviewFacts). So claim_review asks no more of the database
+# with more open reviews, and submit and change_seat no more with more
+# reviewers that connect on their own, whether one may take the review or
+# none. A reviewer the app runs still reads its own candidates
+# (Candidates.first_available), which these tests do not cover. The rules
 # engine reads the workspace's enabled rules once per command
 # (Rules::Catalog.caching), not once per question it asks of them.
 class LockHoldQueriesTest < ActiveSupport::TestCase
@@ -108,6 +114,69 @@ class LockHoldQueriesTest < ActiveSupport::TestCase
     assert_operator claim.size, :<=, 78, "claim sent #{claim.size} statements"
     assert_operator claim_review.size, :<=, 70, "claim_review sent #{claim_review.size} statements"
     assert_operator submit.size, :<=, 68, "submit sent #{submit.size} statements"
+  end
+
+  # A workspace where no reviewer is eligible ("No reviewer is eligible",
+  # SM-42): the builder and every reviewer are of one provider, so the
+  # provider rule refuses each of them and the item's check asks of every
+  # connected reviewer before it opens the item.
+  def no_reviewer_eligible(reviewers:)
+    scenario = Scenario.new
+    scenario.with_shipped_rules(off: [ "specific_details" ])
+    seats = Array.new(reviewers) { scenario.seat(role: "reviewer", provider: "claude") }
+    [ scenario, seats ]
+  end
+
+  def no_eligible_submit_statements(reviewers:)
+    scenario, = no_reviewer_eligible(reviewers: reviewers)
+    builder = scenario.seat(role: "builder", provider: "claude")
+    scenario.task(state: "ready")
+    claimed = seat_command(scenario, builder, "claim").result.deep_stringify_keys
+    id = claimed.dig("task", "id")
+    seat_command(scenario, builder, "acknowledge_briefing", { "id" => id, "briefing_hash" => claimed.dig("briefing", "hash") })
+    claimed.dig("briefing", "contract", "criteria").select { |criterion| criterion["kind"] == "build" }.each do |criterion|
+      ids = { "id" => id, "cid" => criterion.fetch("id") }
+      seat_command(scenario, builder, "start_criterion", ids)
+      seat_command(scenario, builder, "pass_criterion", ids.merge("evidence" => { "kind" => "link", "value" => "https://example.test/#{id}" }))
+    end
+    sent = statements do
+      seat_command(scenario, builder, "submit", { "id" => id, "handoff_note" => "Done.", "work_reference" => "made-up" })
+    end
+    assert_equal 1, open_no_reviewer_items(scenario), "submit opened no \"No reviewer is eligible\" item"
+    sent
+  end
+
+  # The owner renames a reviewer while a review waits that no reviewer may
+  # take: change_seat re-evaluates every waiting review (REEVALUATED_BY).
+  def no_eligible_change_seat_statements(reviewers:)
+    scenario, seats = no_reviewer_eligible(reviewers: reviewers)
+    scenario.task(state: "in_review", builder: scenario.seat(role: "builder", provider: "claude"))
+    params = { "id" => seats.first.id, "name" => "Renamed made-up reviewer" }
+    sent = statements do
+      outcome = T.apply(T::Request.new(command: "change_seat", workspace_id: scenario.workspace_id, caller_kind: "owner",
+        caller_id: scenario.owner.id, key: SecureRandom.uuid, request_hash: SecureRandom.hex, params: params))
+      assert_equal :completed, outcome.outcome, "change_seat: #{outcome.inspect}"
+    end
+    assert_equal 1, open_no_reviewer_items(scenario), "change_seat left no \"No reviewer is eligible\" item open"
+    sent
+  end
+
+  def open_no_reviewer_items(scenario)
+    InboxItem.where(workspace_id: scenario.workspace_id, kind: Leverage::ReviewerEligibility::ITEM, state: "open").count
+  end
+
+  test "submit asks no more of the database with more reviewers when none is eligible" do
+    few = no_eligible_submit_statements(reviewers: 2)
+    many = no_eligible_submit_statements(reviewers: 8)
+
+    assert_equal few.size, many.size, "submit sent #{few.size} statements with 2 ineligible reviewers and #{many.size} with 8"
+  end
+
+  test "change_seat asks no more of the database with more reviewers when none is eligible" do
+    few = no_eligible_change_seat_statements(reviewers: 2)
+    many = no_eligible_change_seat_statements(reviewers: 8)
+
+    assert_equal few.size, many.size, "change_seat sent #{few.size} statements with 2 ineligible reviewers and #{many.size} with 8"
   end
 
   test "the next command reads the enabled rules again" do

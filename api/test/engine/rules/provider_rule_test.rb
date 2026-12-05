@@ -145,6 +145,67 @@ module Leverage
         assert_equal({ handed_off.id => %w[anthropic openai], own.id => [ Leverage::Providers.group("grok_api") ] },
           ProviderRecord.groups_by_task([ handed_off, own ]))
       end
+
+      # The rule scoped to a project or to an outward action kind: a task
+      # out of its scope is allowed every provider, by both readings.
+      test "allowed_by_task answers as allowed? with the rule scoped to named projects or to action kinds" do
+        project = scenario.project
+        builder = scenario.seat(provider: "claude")
+        tasks = [
+          scenario.task(state: "in_review", builder: builder, project: project),
+          scenario.task(state: "in_review", builder: builder),
+          scenario.task(state: "in_review", builder: builder, actions: [ { kind: "publish", description: "Post it." } ]),
+          scenario.task(state: "in_review", builder: builder, project: project, actions: [ { kind: "pay", description: "Pay it." } ])
+        ]
+        ids = tasks.map(&:id) + [ SecureRandom.uuid ]
+        rule = scenario.rule(key: "different_provider_review", origin: "shipped")
+        scopes = { "named_projects" => [ project.id ], "action_kinds" => [ "publish" ] }
+
+        scopes.each do |kind, values|
+          rescope(rule, kind, values)
+          %w[claude codex].each do |provider|
+            expected = ids.to_h { |id| [ id, ProviderRule.allowed?(id, provider) ] }
+            assert_equal expected, ProviderRule.allowed_by_task(ids, provider), "#{provider}, scope #{kind}"
+          end
+        end
+        assert_equal [ true, true, false, true ], ProviderRule.allowed_by_task(tasks.map(&:id), "claude").values,
+          "action_kinds: only the task with publish is covered"
+        rescope(rule, "named_projects", [ project.id ])
+        assert_equal [ false, true, true, false ], ProviderRule.allowed_by_task(tasks.map(&:id), "claude").values,
+          "named_projects: only the project's tasks are covered"
+      end
+
+      # L1 of #378's review: an action-scoped rule reads the tasks' actions
+      # once, not once per task.
+      test "allowed_by_task reads an action-scoped rule's actions in a fixed number of statements" do
+        scenario.rule(key: "different_provider_review", origin: "shipped", scope_kind: "action_kinds", scope_values: [ "publish" ])
+        builder = scenario.seat(provider: "claude")
+        make = ->(count) { Array.new(count) { scenario.task(state: "in_review", builder: builder, actions: [ { kind: "publish", description: "Post it." } ]) }.map(&:id) }
+        few, many = make.call(2), make.call(8)
+
+        sent = ->(ids) { statements { assert_equal ids.to_h { |id| [ id, false ] }, ProviderRule.allowed_by_task(ids, "claude") } }
+        assert_equal sent.call(few).size, sent.call(many).size
+      end
+
+      # A new current version of the rule with another fixed scope
+      # (versions are never changed in place).
+      def rescope(rule, kind, values)
+        current = scenario.current_version(rule)
+        RuleVersion.create!(current.attributes.except("id", "created_at", "updated_at")
+          .merge("id" => SecureRandom.uuid, "version" => current.version + 1, "scope_kind" => kind, "scope_values" => values))
+        rule.update!(current_version: current.version + 1)
+      end
+
+      def statements
+        seen = []
+        subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+          seen << payload[:sql] unless %w[SCHEMA TRANSACTION].include?(payload[:name])
+        end
+        yield
+        seen
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+      end
     end
   end
 end

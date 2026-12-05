@@ -193,6 +193,24 @@ module GatingConformance
     assert gating.provider_allowed?(task_id: scenario[:task_id], provider: scenario[:other_provider])
   end
 
+  def test_conformance_with_the_provider_rule_off_the_answer_by_task_is_the_same
+    assert_provider_allowed_by_task(build_scenario(:provider_rule_off), :provider)
+  end
+
+  def test_conformance_with_the_provider_rule_on_the_answer_by_task_is_the_same
+    scenario = build_scenario(:provider_rule_on)
+    assert_provider_allowed_by_task(scenario, :built_provider)
+    assert_provider_allowed_by_task(scenario, :other_provider)
+  end
+
+  # provider_allowed_by_task answers as provider_allowed? for the task.
+  def assert_provider_allowed_by_task(scenario, key)
+    task_id = scenario[:task_id]
+    provider = scenario[key]
+    expected = { task_id => gating.provider_allowed?(task_id: task_id, provider: provider) }
+    assert_equal expected, gating.provider_allowed_by_task(task_ids: [ task_id ], provider: provider), key
+  end
+
   def test_conformance_the_claim_filter_skips_a_failed_task_but_not_an_overridden_one
     scenario = build_scenario(:claim_gate_failed_and_overridden)
     filter = gating.claimable_filter(seat_id: scenario[:seat_id], kind: :task)
@@ -224,6 +242,7 @@ module GatingConformance
     statements += writes_during do
       gating.provider_allowed?(task_id: scenario[:task_id], provider: scenario[:built_provider])
       gating.built_by_providers(task_id: scenario[:task_id])
+      gating.provider_allowed_by_task(task_ids: [ scenario[:task_id] ], provider: scenario[:built_provider])
     end
     scenario = build_scenario(:claim_gate_failed_and_overridden)
     statements += writes_during { gating.claimable_filter(seat_id: scenario[:seat_id], kind: :task) }

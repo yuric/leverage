@@ -135,6 +135,7 @@ class GatingTest < Minitest::Test
       briefing_rules: [ [ :keyreq, :task_id ], [ :keyreq, :seat_id ], [ :key, :review_id ] ],
       built_by_providers: [ [ :keyreq, :task_id ] ],
       provider_allowed?: [ [ :keyreq, :task_id ], [ :keyreq, :provider ] ],
+      provider_allowed_by_task: [ [ :keyreq, :task_ids ], [ :keyreq, :provider ] ],
       claimable_filter: [ [ :keyreq, :seat_id ], [ :keyreq, :kind ] ],
       "implementation=": [ [ :req, :impl ] ],
       implementation: []
