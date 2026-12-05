@@ -112,6 +112,7 @@ class JobsTest < Minitest::Test
       "app_requests" => [Hosting::Jobs::GUARD_ACTIVE_SECONDS, false],
       "connections_held" => [nil, true]
     }.each do |path, (age, held)|
+      @w.time += 600 # past the back-off from the previous run's statements
       @w.metrics.router_request_age = age
       @w.metrics.connections_held = held
       @w.lines.clear
@@ -121,6 +122,54 @@ class JobsTest < Minitest::Test
       passes = @w.database.statements.grep(/pg_terminate_backend/)
       assert_equal 4, passes.length, "#{path}: four passes in the minute"
     end
+  end
+
+  # H1: on the connections_held path the guard's own Data API connection
+  # outlives its run, so a guard that read the count again a minute later
+  # would see itself and run forever. It counts only minutes from
+  # GUARD_LINGER_SECONDS after its last statements, so it backs off and
+  # leaves the cluster more than its 300 idle seconds between runs.
+  def test_a_guard_seeing_held_connections_backs_off_so_the_cluster_can_pause
+    @w.metrics.database_state = :awake
+    @w.metrics.router_request_age = nil
+    @w.metrics.connections_held = true
+    start = @w.time
+    paths = []
+    sent = []
+    13.times do |minute|
+      @w.time = start + (60 * minute)
+      @w.lines.clear
+      @w.database.statements.clear
+      @jobs.database_guard
+      paths << @w.lines.first["path"]
+      sent << [minute, @w.time] unless @w.database.statements.empty?
+    end
+    assert_equal %w[connections_held backing_off backing_off backing_off backing_off backing_off backing_off
+                    connections_held backing_off backing_off backing_off backing_off backing_off], paths
+    sent.each_cons(2) do |(_, ended), (minute, _)|
+      assert_operator start + (60 * minute) - ended, :>, 300, "the cluster's idle time can run out between runs"
+    end
+  end
+
+  # H2: the hosting service runs app code itself, outside the router: a
+  # deploy's migrate and health check events, and the weekly warm invoke.
+  # Each counts as an app request and starts the same draining clock.
+  def test_a_deploys_migrate_event_counts_as_an_app_request
+    @w.metrics.router_request_age = nil
+    @w.deploy!
+    ran = @w.store.app_activity_at
+    refute_nil ran, "the deploy recorded running the app"
+    assert_guard_paths_from(ran)
+  end
+
+  def test_the_weekly_warm_invoke_counts_as_an_app_request
+    @w.deploy!
+    @w.metrics.router_request_age = nil
+    @w.time += 3600
+    assert_operator @w.time - @w.store.app_activity_at, :>, Hosting::Jobs::GUARD_DRAIN_SECONDS
+    assert_equal 1, @jobs.warm
+    assert_equal @w.time, @w.store.app_activity_at
+    assert_guard_paths_from(@w.time)
   end
 
   # Gate 4: the guard ends statements past the 25-second timeout plus a
@@ -563,5 +612,23 @@ class JobsTest < Minitest::Test
     assert_equal 1, @w.store.days(first).length
     refute_nil @w.store.app(first)["figures"]
     assert_operator @w.time - started, :>, 0, "it paused before trying again"
+  end
+
+  private
+
+  # With the router quiet: app_requests for GUARD_ACTIVE_SECONDS after
+  # app code ran, then draining, then quiet.
+  def assert_guard_paths_from(ran)
+    @w.metrics.database_state = :awake
+    {
+      Hosting::Jobs::GUARD_ACTIVE_SECONDS => "app_requests",
+      Hosting::Jobs::GUARD_ACTIVE_SECONDS + 1 => "draining",
+      Hosting::Jobs::GUARD_DRAIN_SECONDS + 1 => "quiet"
+    }.each do |after, path|
+      @w.time = ran + after
+      @w.lines.clear
+      @jobs.database_guard
+      assert_equal({ "event" => "database_guard", "path" => path }, @w.lines.first, "#{after} seconds after")
+    end
   end
 end

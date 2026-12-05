@@ -646,7 +646,7 @@ module Fakes
 
     def router_requests_within?(seconds) = !@router_request_age.nil? && @router_request_age <= seconds
 
-    def connections_held?(_seconds) = @connections_held
+    def connections_held_since?(_since) = @connections_held
   end
 
   # The CloudFront key value store the viewer function reads: name =>

@@ -752,15 +752,15 @@ class AdaptersTest < Minitest::Test
     asked = cw.api_requests.last[:params]
     assert_equal ["AWS/Lambda", "Invocations", [{ name: "FunctionName", value: "leverage-hosting-router" }], now - 600],
                  asked.values_at(:namespace, :metric_name, :dimensions, :start_time)
-    held = ->(points) { metrics.call(points).first.connections_held?(180) }
+    held = ->(points) { metrics.call(points).first.connections_held_since?(now - 180) }
     refute held.call([]), "no reading is no connection"
     refute held.call([{ timestamp: now - 120, minimum: 1.0 }, { timestamp: now - 60, minimum: 0.0 }])
     assert held.call([{ timestamp: now - 120, minimum: 1.0 }, { timestamp: now - 60, minimum: 2.0 }])
     m, cw = metrics.call([])
-    m.connections_held?(180)
+    m.connections_held_since?(now - 300)
     asked = cw.api_requests.last[:params]
-    assert_equal ["AWS/RDS", "DatabaseConnections", [{ name: "DBClusterIdentifier", value: "c" }], ["Minimum"]],
-                 asked.values_at(:namespace, :metric_name, :dimensions, :statistics)
+    assert_equal ["AWS/RDS", "DatabaseConnections", [{ name: "DBClusterIdentifier", value: "c" }], ["Minimum"], now - 300],
+                 asked.values_at(:namespace, :metric_name, :dimensions, :statistics, :start_time)
   end
 
   def test_repositories_are_created_with_immutable_tags

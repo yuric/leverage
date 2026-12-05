@@ -217,8 +217,9 @@ module Hosting
       end
 
       # Whether the router was invoked in the last `seconds`: every visit
-      # to an app goes through it. Lambda writes no datapoint for a minute
-      # without invocations.
+      # to an app goes through it, though the hosting service's own events
+      # do not (Store#app_activity_at). Lambda writes no datapoint for a
+      # minute without invocations.
       def router_requests_within?(seconds)
         now = @clock.call
         result = @client.get_metric_statistics(
@@ -229,14 +230,15 @@ module Hosting
         result.datapoints.any? { |point| point.sum.to_f.positive? }
       end
 
-      # Whether the cluster held at least one connection in every minute of
-      # the last `seconds` that has a datapoint, and there was one.
-      def connections_held?(seconds)
+      # Whether the cluster held at least one connection in every minute
+      # since `since` that has a datapoint, and there was one: a missing
+      # datapoint counts as no connection.
+      def connections_held_since?(since)
         now = @clock.call
         result = @client.get_metric_statistics(
           namespace: "AWS/RDS", metric_name: "DatabaseConnections",
           dimensions: [{ name: "DBClusterIdentifier", value: @cluster_id }],
-          start_time: now - seconds, end_time: now, period: 60, statistics: ["Minimum"]
+          start_time: since, end_time: now, period: 60, statistics: ["Minimum"]
         )
         points = result.datapoints
         points.any? && points.all? { |point| point.minimum.to_f >= 1 }
