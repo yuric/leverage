@@ -34,11 +34,14 @@ open.
 
 On December 4 the private signed candidate and stock beta.7 each
 completed one matched run on the shared 96 GiB M3 Ultra. The first-launch
-budget runs from public Sign in to the interactive board. The beta
-started with Docker Desktop and Engine running and images present.
+budget runs from opening the app in Finder to the interactive board.
+The managed candidate overran that baseline by **29.483 s cold** and
+**8.393 s on warm reopen**. Cold open to the form alone took 29.473 s
+longer in the matched run and 65.373 s longer in a separate run. The
+beta started with Docker Desktop and Engine running and images present.
 Desktop start and loading missing images are outside these timings.
 
-| Cost | Stock beta.7 | Additional Docker cost | Private candidate |
+| Cost | Stock beta.7 | Docker services and shared host measurements | Private candidate |
 | --- | --- | --- | --- |
 | Download, bytes | 171,608,551 | 573,592,444 for Desktop, before image transfers | 996,084,131 |
 | Installed apps, allocated KiB | 219,804 | 2,202,852 for Desktop | 1,064,596 |
@@ -47,23 +50,29 @@ Desktop start and loading missing images are outside these timings.
 | Cold open to board, including form entry | 16.965 s | Engine already up | 46.448 s matched, unmeasured in the separate run |
 | Sign in click to interactive board | 3.420 s | Included | 3.273 s |
 | Warm reopen to board | 4.957 s | Four services stayed up after Quit | 13.350 s, VM restarted |
-| Board median RSS and CPU | 164.5 MiB and 15.15% for app | Four containers 516.0 MiB working set and 4.57% CPU. Desktop host 1.45 GiB and 10.30%, shared VM 40.35 GiB and 135.35% | App plus workspace VM 2,835.0 MiB and 25.50% |
+| Board median memory and CPU | App 164.5 MiB RSS, 15.15% CPU. Four beta containers 516.0 MiB working set, 4.57% CPU (9 samples) | Shared Desktop host 1.45 GiB RSS, 10.30% CPU. Shared VM 40.35 GiB RSS, 135.35% CPU | App plus workspace VM 2,835.0 MiB and 25.50% |
 | Board plus web-app build, peak RSS | Unmeasured | Unmeasured | 4.608 GiB across app, worker and both VMs |
 
 For a user with Desktop, the candidate adds 786.28 MiB to the app
 download and 824.99 MiB to the installed app. For a user starting
-without Docker the candidate download adds 239.26 MiB over the two
-installers combined, while its installed app uses 1.30 GiB less than
-those two bundles. First-run total disk and all-process memory and CPU
+without Docker the candidate installer is 239.26 MiB larger than the two
+beta installers combined. Additional beta image downloads reduce that
+difference. Its installed app uses 1.30 GiB less than those two bundles
+before either workspace starts. First-run total disk and all-process memory and CPU
 differences remain undetermined. The shared Docker VM also served 39–42
 unrelated containers and its RSS includes the beta's working sets.
 [Exact builds, samples and inclusion boundaries](../beta-setup/runtime-evaluation.md#signed-beta7-and-managed-candidate-december-4-2026)
 
-The locally installed Homebrew PostgreSQL 17.10 and Ruby 4.0.9 target
-macOS 26 and link to Homebrew paths. A signed, relocatable native
-workspace for macOS 14 still needs its own packaging and measurements.
-Both workspace options would need the separate Linux builder.
-[Native component evidence](../beta-setup/runtime-evaluation.md#native-postgresql-component)
+A separate signed native installer (481,780,129 bytes) opened its
+hosted sign-in form in 9.980 s on the same Mac. Entering credentials
+through reaching the interactive board took 5.256 s. The clocks were
+separate, so its cold open-to-board time is unknown. Warm reopen to the
+board with the saved task visible took 6.678 s, 1.721 s longer than the
+beta's board-only endpoint. Its installed app used 664,304 KiB,
+444,500 KiB more than the beta app. The board run has no sustained idle
+or peak memory and CPU samples. The native workspace still needs the
+Linux builder for live apps.
+[Native build and timing endpoints](../beta-setup/runtime-evaluation.md#signed-native-workspace-with-hosted-sign-in)
 
 The earlier diagnostic runs below used different endpoints.
 
@@ -90,14 +99,14 @@ its open disposable guest disk and excluded other VMs. Summed RSS can
 count shared pages twice. These values, the beta's container working
 sets and whole-machine idle have different accounting boundaries.
 
-The table records the initial component probes, before the signed December 4
-comparison above and subsequent migration and registry rehearsals.
+The table describes the earlier component builds and identifies the
+subsequent migration rehearsal separately.
 
 | Option | Measured size | First launch | Peak | Idle | Runtimes and updates | Workspace / live-app rehearsal |
 | --- | --- | --- | --- | --- | --- | --- |
 | Shipping Compose or interim guided Docker download | App 208.6 MiB (0.1.0 build 138); Desktop 2.10 GiB excluding VM | Not measured; development health 9.67 s | Not measured | Not measured; containers sampled at 372.31 MiB | 1 runtime: Desktop supplies the workspace, builder and pusher. Docker maintains Desktop; Leverage pins its images | Docker-free gate does not apply; shipped live-app path uses Docker |
-| Native workspace with builder guest | PG 17.10 keg 78,480 KiB excluding dependency closure; measured PostgreSQL and Ruby binaries target macOS 26 | Not measured; cluster init 0.90 s, server start 0.12 s | Not measured | Not measured; postmaster alone 24,112 KiB RSS | 2 runtimes: native workspace and Linux builder. Maintain Ruby, gems and PostgreSQL plus guest, BuildKit, runc and pusher | PostgreSQL restore only; signed workspace and scoped live-app runs unattempted |
-| Managed Linux workspace and isolated builder | Earlier signed diagnostic DMG 577,213,146 bytes. An earlier signed guest allocated 3,680,384 KiB after densely unpacking the zero blocks. Earlier bare guest download 223,870,976 bytes, disk 610.3 MiB fresh and 769,812 KiB after build | Public first launch unmeasured. Signed diagnostic cold process through shutdown 179.20–226.90 s over seven runs on three packages (six with the Mac fixture, 196.51–226.90 s). This includes base expansion and guest provisioning. One passing guest spent 120.08 s waiting for a network. Earlier cold SSH 8.29–14.73 s. One-off direct VZ lifecycle 157.21 s from launch through checks and exit, with no stage timings | Not measured | Not measured; bare guest sampled at 231 MiB | 2 guest instances can share one pinned Linux base. Ubuntu superseded the pinned nftables build during rehearsal. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | A fresh guest using development sign-in retained a completed stand-in task through both restart types. Synthetic two-task restore and rollback before target writes. Target ran PostgreSQL and API with fresh secrets. Target sweep, backup and restoration of signed, sealed or hosted state untested. A [beta.6 reverse restore](https://github.com/yuric/leverage/pull/316) recovered a guest-side write. Public packaging, the shipping helper and hosting-side refusal checks remain open |
+| Native workspace with builder guest | PG 17.10 keg 78,480 KiB excluding dependency closure; measured PostgreSQL and Ruby binaries target macOS 26 | Not measured; cluster init 0.90 s, server start 0.12 s | Not measured | Not measured; postmaster alone 24,112 KiB RSS | 2 runtimes: native workspace and Linux builder. Maintain Ruby, gems and PostgreSQL plus guest, BuildKit, runc and pusher | PostgreSQL restore in this component probe; the later signed native workspace reached the board as described above |
+| Managed Linux workspace and isolated builder | Earlier signed diagnostic DMG 577,213,146 bytes. An earlier signed guest allocated 3,680,384 KiB after densely unpacking the zero blocks. Earlier bare guest download 223,870,976 bytes, disk 610.3 MiB fresh and 769,812 KiB after build | Public first launch unmeasured. Signed diagnostic cold process through shutdown 179.20–226.90 s over seven runs on three packages (six with the Mac fixture, 196.51–226.90 s). This includes base expansion and guest provisioning. One passing guest spent 120.08 s waiting for a network. Earlier cold SSH 8.29–14.73 s. One-off direct VZ lifecycle 157.21 s from launch through checks and exit, with no stage timings | Not measured | Not measured; bare guest sampled at 231 MiB | The measured signed package ships distinct workspace and builder bases. Ubuntu superseded the pinned nftables build during rehearsal. Maintain the guest/kernel, workspace OCI runner/images, BuildKit, runc and pusher | A fresh guest using development sign-in retained a completed stand-in task through both restart types. Synthetic two-task restore and rollback before target writes. Target ran PostgreSQL and API with fresh secrets. Target sweep, backup and restoration of signed, sealed or hosted state untested. A [beta.6 reverse restore](https://github.com/yuric/leverage/pull/316) recovered a guest-side write. Public packaging, the shipping helper and hosting-side refusal checks remain open |
 | Apple container tools | Not measured | Not measured | Not measured | Not measured | VM per container; count depends on service layout. Maintain the CLI, library, kernel and images | Desk evaluation; integration unattempted |
 | Hosted image building | Not measured | Not measured | Not measured | Not measured | At least 2 runtimes: local workspace and remote builder. Update both and the pusher | Desk evaluation; integration unattempted |
 
@@ -214,18 +223,14 @@ Docker CLI and Docker Engine absent. Verify that pushing before approval is refu
 manifest digest matches the digest the owner approved, and a different
 digest is refused on the disposable rehearsal target. Include this result in the runtime decision.
 
-Run the signed and notarized public build on clean Apple Silicon Macs
+Time a quarantined, notarized download opened from Finder on clean Apple Silicon Macs
 with macOS 14.x and macOS 26.5.1 (25F80). Record the exact 14.x build.
-The owner confirmed on December 4 that the public release must support
-an 8 GB M1 Mac. Verify the public candidate on that configuration.
-Hold the board open during the build. Record physical footprint, memory
-pressure, swap and compression. Existing measurements cover only 96 GiB
-on macOS 26.5.1 with Desktop running. Measure the exact beta and each
-signed candidate on the same idle hardware. Peak and steady idle include
-all host and guest processes, including Desktop VM overhead. Time launch
-after a Mac restart with the backends stopped, Sign in to the interactive
-board, warm reopen and shutdown. Record download, installed size and
-disk growth.
+The owner retained support for 8 GB M1 Macs and waived the physical
+8 GB M1 release check on December 4. Memory use on that hardware is
+unverified. Compare cold open from a restarted Mac, warm reopen and
+shutdown with all backend startup costs included. Keep the board open
+during the live-app build and record
+memory pressure, swap and compression on the test machine.
 
 Verify Docker Desktop, its CLI, engines, contexts and sockets are absent
 on a fresh machine. Use the [Docker call-site inventory](../beta-setup/runtime-evaluation.md#docker-call-site-inventory)

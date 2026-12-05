@@ -67,7 +67,10 @@ unrecorded. Host load was shared throughout.
 | Cold open to interactive board, including form entry | 16.965 s | 46.448 s |
 | Warm open after ordinary Quit to interactive board | 4.957 s | 13.350 s |
 
-Each timing is one observation per build. Cold open included 2.003 s
+The managed candidate exceeded the cold launch-to-board budget by
+29.483 s and the warm reopen budget by 8.393 s. Its Sign in click to
+board was 0.147 s faster. Each timing is one observation per build.
+Cold open included 2.003 s
 (beta) and 2.160 s (candidate) between observing the form and pressing
 Sign in. The observer waited for Task board and Add task, choosing Set up
 later when offered. Its appearance per run was unrecorded. A separate
@@ -143,6 +146,41 @@ It includes the per-build timings and samples, the concurrent worker
 sample and the timing harness (`measure.py`, SHA-256 prefix `7b7a438a`,
 and `measure-ui.swift`, `83d1742a`).
 
+## Signed native workspace with hosted sign-in
+
+On the same 96 GiB M3 Ultra, the final signed native build
+`2fb31ca7-bc75-4a38-9924-1a5d3cac0f7c` opened from an installed copy
+of its DMG, SHA-256
+`986bed80661ad128259dd9758c577acab76124eba4b959d6725954b53d66a13e`.
+The package contains the native workspace and the separate Linux image
+builder. The installer was 481,780,129 bytes. The installed app used
+664,304 KiB and its closed support folder used 70,584 KiB after the task
+and backup. These allocations describe one fresh workspace.
+
+| Native endpoint | Elapsed |
+| --- | ---: |
+| Open through LaunchServices to the hosted sign-in form | 9.980 s |
+| Begin entering credentials in the visible form to interactive Task board and Add task | 5.256 s |
+| Warm reopen to interactive board with the previously created task visible | 6.678 s |
+
+The sign-in timer started before form entry. The beta's 3.420 s timer
+started when the observer pressed Sign in. The native cold launch and
+form entry were separate observations with an untimed gap. The native
+warm endpoint included finding the saved task. On the preceding signed
+native build `f07fdd37`, the same observers measured 13.235 s to the
+form and 5.680 s from starting form entry to the board.
+
+The hosted account authenticated, the owner created an idea in the app
+and it appeared again after normal Quit and reopen. Quit closed
+PostgreSQL, and the scheduled backup wrote a 925,401-byte dump with
+mode 0600. A process-tree inspection found the helper and the native
+database open under the app. Docker remained installed on the test Mac.
+There were no idle or peak CPU or memory samples of this signed board.
+The separate development service-only probe sampled 12 processes 57
+times, with a median of 475,008 KiB RSS and 0.0% CPU. That scope excludes
+the signed GUI, helper and builder. The native run here did not measure
+a concurrent image build or verify the native bundle on macOS 14.
+
 ## Native PostgreSQL component
 
 - Existing Homebrew PostgreSQL 17.10 arm64 (78,480 KiB installation)
@@ -196,9 +234,9 @@ minimum macOS of 26.0 for both locally installed executables, PostgreSQL
 17.10 and Ruby 4.0.9. The public app targets macOS 14. `otool -L`
 reported absolute Homebrew paths for PostgreSQL and dependencies including
 gettext, zstd, lz4, OpenSSL, krb5 and ICU. Ruby also linked its Homebrew
-library by absolute path. These installed binaries cannot be copied into
-the supported app. A native candidate needs a relocatable build targeting
-the supported minimum, with its gems and library closure.
+library by absolute path. These Homebrew binaries cannot be copied into the supported app.
+The [signed native workspace](#signed-native-workspace-with-hosted-sign-in)
+packages its own runtime.
 
 ## App-managed Linux VM component
 
@@ -641,13 +679,15 @@ with both backends stopped, first image load, hosted sign-in to the board,
 warm reopen and Quit to exit. Record all host and guest processes, peak
 and steady CPU and memory, physical footprint, memory pressure, swap and
 compression. Measure first-run and longer-term disk growth and builder
-temporary storage. The signed native workspace comparison also remains open.
+temporary storage. The signed native build still needs a continuously
+timed cold open to board, idle and peak resource samples, and a concurrent
+live-app build.
 
 Exercise the public candidate on clean macOS 14.x and 26.5.1 with Docker
-absent, including a physical 8 GB M1 and a live-app build with the board
-open. Preserve acknowledged writes through forced stops. Stop on a
-boundary leak, failed scoped push, unsafe cutover or unsupported minimum
-Mac. Bring observed budget overruns to the owner.
+absent and build a live app with the board open. The owner waived the
+physical 8 GB M1 check. Stop on loss of an acknowledged write, a boundary
+leak, a failed scoped push or an unsafe cutover. Bring observed budget
+overruns to the owner. The supported 8 GB M1 memory floor is unchanged.
 [Decision and acceptance gates](../adr/0032-evaluate-an-app-managed-linux-runtime.md)
 
 ## Remaining rehearsal cases
