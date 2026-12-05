@@ -327,7 +327,8 @@ struct HostingClientTests {
         let host = newHost()
         let accounts = Accounts()
         let client = makeClient(accounts, hosting: host, session: { "madeUpSession" }, hostingAnswers: [appAnswer()])
-        let app = try await client.setShare(workspaceID: workspace, taskID: task, actionID: action, shared: true)
+        let app = try await client.setShare(
+            workspaceID: workspace, taskID: task, actionID: action, shared: true, sequence: nil)
         #expect(app.shared && app.state == .live && app.name == "pocket-to-do-7k2q")
         let minting = try #require(StubURLProtocol.requests(host: accounts.host).last)
         #expect(minting.method == "POST" && minting.url?.path == "/hosting_tokens")
@@ -344,6 +345,17 @@ struct HostingClientTests {
         }
         let body = try JSONDecoder().decode(JSONValue.self, from: try #require(seen.body))
         #expect(body == .object(["action_id": .string(action.contractString), "shared": .bool(true)]))
+    }
+
+    @Test("a Share's change sequence is sent as a whole number (FR-187)")
+    func shareSequenceInBody() async throws {
+        let host = newHost()
+        let client = makeClient(Accounts(), hosting: host, session: { "madeUpSession" }, hostingAnswers: [appAnswer()])
+        _ = try await client.setShare(
+            workspaceID: workspace, taskID: task, actionID: action, shared: false, sequence: 1_764_000_000_000_001)
+        let seen = try #require(StubURLProtocol.requests(host: host).last)
+        let text = String(decoding: try #require(seen.body), as: UTF8.self)
+        #expect(text.contains(#""share_sequence":1764000000000001"#))
     }
 
     @Test("two calls reuse one minted token")

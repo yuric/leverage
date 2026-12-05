@@ -642,9 +642,23 @@ Request:
 ```json
 {
   "action_id": "00000000-0000-4000-8000-000000000301",
-  "shared": true
+  "shared": true,
+  "share_sequence": 1764583200000000
 }
 ```
+
+`share_sequence` is optional: the change sequence the Leverage API gave
+this Share, a whole number from 1 to 2^53 − 1, greater than that of every
+earlier Share of the app (FR-187). The service keeps the last it applied
+on the app and on its name entry. A Share whose `share_sequence` is not
+greater than the last applied changes nothing and answers `200` with the
+app as it is, so an older Share that arrives after a newer one never
+lands. A sequenced Share writes both items with its sequence even when
+the value is already the app's, and each write holds only while the
+item's sequence is lower, so two Shares that run at once leave the value
+of the higher. A Share with no `share_sequence`, as Mac builds from
+before it send, is applied as before and leaves the last applied
+sequence as it is.
 
 Response `200 OK`: `{"app": <the app object>}`.
 
@@ -660,7 +674,10 @@ not held; when that transaction meets another write of the same items it
 answers `503 unavailable` with `Retry-After: 1`, and nothing changed.
 
 Idempotency: sets the value; setting the value the app already has
-changes nothing and answers `200`.
+changes nothing and answers `200`. Repeating a sequenced Share is a Share
+whose sequence is not greater, so it too changes nothing and answers
+`200`. A `share_sequence` that is not a whole number from 1 to 2^53 − 1
+is refused `400 invalid_request`.
 
 ### Remove app
 

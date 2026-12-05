@@ -226,6 +226,82 @@ class ControlApiTest < Minitest::Test
     assert_equal ["not_found", 404], refusal(@w.call("GET", app_path, token: World::OTHER_TOKEN))
   end
 
+  # D138 (FR-187): two Share changes can reach the service out of order.
+  # Each carries the change sequence the Leverage API gave it, and the
+  # service refuses, with 200 and the app as it is, one whose sequence is
+  # not greater than the last it applied, whether or not it would change
+  # the value. Repeating the last one is that refusal too, so it is safe.
+  def test_an_older_share_change_is_refused_quietly
+    deploy = @w.deploy!
+    share = ->(on, sequence) { @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => on, "share_sequence" => sequence }) }
+    assert_equal [200, true], share.call(true, 5).then { |status, body| [status, body["app"]["shared"]] }
+    status, body = share.call(false, 4)
+    assert_equal [200, true], [status, body["app"]["shared"]], "the older Share off changed nothing"
+    assert @w.store.name(deploy["app"]["name"])["shared"]
+    assert_equal 5, @w.store.app(deploy["app"]["app_id"])["share_sequence"]
+
+    assert_equal [200, false], share.call(false, 7).then { |status, body| [status, body["app"]["shared"]] }
+    # The newer value was already the app's: its sequence is still kept,
+    # so the Share on between them, arriving last, is refused.
+    assert_equal [200, false], share.call(false, 9).then { |status, body| [status, body["app"]["shared"]] }
+    assert_equal [200, false], share.call(true, 8).then { |status, body| [status, body["app"]["shared"]] }
+    assert_equal [200, false], share.call(true, 9).then { |status, body| [status, body["app"]["shared"]] }, "an equal sequence is refused"
+    refute @w.store.name(deploy["app"]["name"])["shared"]
+    assert_equal 9, @w.store.app(deploy["app"]["app_id"])["share_sequence"]
+    assert_equal 9, @w.store.name(deploy["app"]["name"])["share_sequence"]
+
+    assert_equal [200, true], share.call(true, 10).then { |status, body| [status, body["app"]["shared"]] }
+    assert @w.store.name(deploy["app"]["name"])["shared"]
+  end
+
+  # A Mac build from before D138 sends no sequence: its Share is applied
+  # as before, and leaves the last applied sequence as it was.
+  def test_a_share_with_no_sequence_is_applied_as_before
+    deploy = @w.deploy!
+    path = app_path("/share")
+    assert_equal 200, @w.call("PUT", path, { "action_id" => World::ACTION, "shared" => true, "share_sequence" => 3 }).first
+    status, body = @w.call("PUT", path, { "action_id" => World::ACTION, "shared" => false })
+    assert_equal [200, false], [status, body["app"]["shared"]]
+    refute @w.store.name(deploy["app"]["name"])["shared"]
+    assert_equal 3, @w.store.app(deploy["app"]["app_id"])["share_sequence"]
+    assert_equal [200, false], @w.call("PUT", path, { "action_id" => World::ACTION, "shared" => true, "share_sequence" => 2 })
+      .then { |status, body| [status, body["app"]["shared"]] }
+  end
+
+  def test_a_share_sequence_must_be_a_positive_whole_number
+    @w.deploy!
+    [0, -1, 1.5, "4", true, 2**53].each do |bad|
+      assert_equal ["invalid_request", 400],
+                   refusal(@w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => true, "share_sequence" => bad })),
+                   bad.inspect
+    end
+  end
+
+  # Two Share changes at once: the newer one's writes landed between the
+  # older one's read of the app and its writes. Each item keeps the value
+  # of the highest sequence that wrote it, so the older one changes
+  # neither and answers 200 with the app as it is.
+  def test_an_older_share_racing_a_newer_one_changes_nothing
+    deploy = @w.deploy!
+    app_id = deploy["app"]["app_id"]
+    store = @w.store
+    real = store.method(:app)
+    raced = false
+    store.define_singleton_method(:app) do |id|
+      read = real.call(id)
+      unless raced
+        raced = true
+        update_name(read["name"], set: { "shared" => true, "share_sequence" => 6 })
+        update_app(id, set: { "shared" => true, "share_sequence" => 6 })
+      end
+      read
+    end
+    status, body = @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => false, "share_sequence" => 5 })
+    assert_equal [200, true], [status, body["app"]["shared"]]
+    assert store.name(deploy["app"]["name"])["shared"]
+    assert real.call(app_id)["shared"]
+  end
+
   def test_keys_are_published
     status, body = @w.call("GET", "/v1/keys", token: nil)
     assert_equal 200, status

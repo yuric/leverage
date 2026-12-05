@@ -614,6 +614,11 @@ struct HostedApps: Sendable {
     /// end, so no other request of the task is worked in between. What the
     /// service then holds is read back, and a Share it does not show is
     /// reported failed: the card says the sharing is not confirmed.
+    ///
+    /// The request's change sequence goes with the call: the service
+    /// changes nothing for a Share whose sequence is not greater than the
+    /// last it applied, so one that reaches it after a newer one, however
+    /// it got past the server's word, never lands (FR-187).
     func setShare(_ request: HelperRequest) async -> Bool {
         let params = request.params
         guard let hosting, let actionID = params.actionID, let taskID = params.taskID,
@@ -625,7 +630,8 @@ struct HostedApps: Sendable {
                 _ = try await callHosting {
                     guard await stillWanted(request, .share) else { throw NoLongerWanted() }
                     return try await hosting.setShare(
-                        workspaceID: workspaceID, taskID: taskID, actionID: actionID, shared: shared)
+                        workspaceID: workspaceID, taskID: taskID, actionID: actionID, shared: shared,
+                        sequence: params.shareSequence)
                 }
                 let app = try await callHosting { try await hosting.readApp(workspaceID: workspaceID, taskID: taskID) }
                 return app.shared == shared

@@ -78,7 +78,7 @@ final class HostedRig: @unchecked Sendable {
 
     func request(
         _ kind: HelperRequestKind, snapshotHash: String? = nil, digest: String? = nil, shared: Bool? = nil,
-        scope: RemoveAppScope? = nil, grantID: String? = nil
+        scope: RemoveAppScope? = nil, grantID: String? = nil, shareSequence: Int? = nil
     ) -> HelperRequest {
         // A deploy names the approved snapshot, as the server sends it.
         let hash = snapshotHash
@@ -88,7 +88,7 @@ final class HostedRig: @unchecked Sendable {
             workspaceID: kind == .snapshotWork || kind == .buildImage ? nil : workspace, shared: shared,
             catalogEntry: kind == .buildImage || kind == .deployApp ? catalogEntry : nil,
             grantID: grantID, scope: kind == .removeApp ? (scope ?? .app) : nil,
-            workReference: kind == .snapshotWork ? work.path : nil))
+            workReference: kind == .snapshotWork ? work.path : nil, shareSequence: shareSequence))
     }
 
     /// The steps reported for a request, in order.
@@ -426,6 +426,20 @@ struct HostedDeployTests {
         #expect(!(await hosted.hosted.perform(hosted.request(.setShare, shared: true))))
         // A Share the hosting service refused answers failed, which opens Live app change failed (FR-187).
         #expect(await hosted.hosted.handle(hosted.request(.setShare, shared: true))?.outcome == .failed)
+    }
+
+    /// D138 (FR-187): the hosting service refuses a Share whose change
+    /// sequence is not greater than the last it applied, so the helper
+    /// sends the sequence the server gave the request, and none for a
+    /// request that carries none, as a server from before it queues.
+    @Test("set_share sends the request's change sequence to the hosting service")
+    func shareSequence() async throws {
+        let hosted = try HostedRig()
+        let (_, digest) = try await hosted.snapshotAndBuild()
+        #expect(await hosted.hosted.perform(hosted.request(.deployApp, digest: digest)))
+        #expect(await hosted.hosted.perform(hosted.request(.setShare, shared: true, shareSequence: 1_764_000_000_000_001)))
+        #expect(await hosted.hosted.perform(hosted.request(.setShare, shared: false)))
+        #expect(hosted.service.shareSequences == [.number(1_764_000_000_000_001), nil])
     }
 
     @Test("remove_app with scope app takes the whole app, asking again every look until it is done")
