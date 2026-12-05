@@ -1046,7 +1046,7 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
   is the invented Claude one, as in the line above.)
 - [x] A login found signed out during a run hands off like a limit. With no candidate available, the task is held with `credential_signed_out` until a login is verified.
 - [x] Removing a credential that a seat uses or that open work records is refused.
-- [ ] Refreshing usage spends no reset and changes no sign-in.
+- [x] Refreshing usage spends no reset and changes no sign-in.
   (Proven with stand-in tools:
   `mac/Tests/LeverageHelperTests/UsageRefreshReadsOnlyTests.swift` "a Codex
   refresh runs only the version, status and app-server reads, and leaves the
@@ -1054,7 +1054,7 @@ for Agent stopped repeatedly link to the work event through `cause_id`.
   catalogue URL and no body, and keeps the token";
   `mac/Tests/LeverageHelperTests/CodexAppServerTests.swift` "usage sends only
   the handshake and the two parameterless reads". No other login has a reader.)
-- [ ] The Handoff tab shows the fixed rules and the one order, and has no switch for any rule.
+- [x] The Handoff tab shows the fixed rules and the one order, and has no switch for any rule.
   (Proven: `mac/Tests/LeverageAppTests/HandoffTabNoSwitchTests.swift` "the tab's
   structure holds the order and the rules and no toggle, picker, menu or other
   choice", "drawn, the tab shows the order and each of the eight rules whole,
@@ -1131,7 +1131,7 @@ The owner chose how a token carries out a task: through a command-line harness t
 Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
 
 - [x] The contract tests fail when a registry provider has no provider file, or when a provider file or a harness's accepted list names no registry provider. The generator refuses an unknown schema version, and `scripts/generate_swift_contract.py --check` fails when a generated file disagrees with the contract.
-- [ ] `scripts/check_provider_ids.py` fails on a provider name in Ruby under `api/lib/` or `api/app/` outside `Leverage::Providers`, and on `== .gemini`, `oneForTheMac` or a comparison with a provider case in Swift outside the allowed paths. Its self-test proves both. The two ways the server treats an unknown provider's group, and its two review questions, keep their answers. The pull requests that moved provider facts into the descriptors, [#70](https://github.com/yuric/leverage/pull/70) and [#71](https://github.com/yuric/leverage/pull/71), changed no golden trace under `api/contract/traces/` and no `*Copy.swift` file of the app, which holds its Gemini copy: the diff of each against its parent shows it.
+- [x] `scripts/check_provider_ids.py` fails on a provider name in Ruby under `api/lib/` or `api/app/` outside `Leverage::Providers`, and on `== .gemini`, `oneForTheMac` or a comparison with a provider case in Swift outside the allowed paths. Its self-test proves both. The two ways the server treats an unknown provider's group, and its two review questions, keep their answers. The pull requests that moved provider facts into the descriptors, [#70](https://github.com/yuric/leverage/pull/70) and [#71](https://github.com/yuric/leverage/pull/71), changed no golden trace under `api/contract/traces/` and no `*Copy.swift` file of the app, which holds its Gemini copy: the diff of each against its parent shows it.
   (Proven: `scripts/test_check_provider_ids.py` `ProviderNamesInCodeTest`
   "ruby provider name fails", "swift equals gemini fails", "swift one for the
   mac fails" and "swift case pattern fails", with the allowed paths in
@@ -1153,7 +1153,7 @@ Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
 - [x] A stand-in run finds the token in no argument, not in the runner's environment, in no file and no log line, and in no child environment except the command-line harness's key variable. No settings folder made for a run remains after the run or the next helper start. The secret scan passes.
 - [x] `scripts/check_model_catalog.py` rejects a model with no evidence, no price or, where it is required, no tool support. The server refuses a model the snapshot does not list. `scripts/refresh_models.py` is run only by the maintainer, never in continuous integration.
 - [x] While every token provider says it does not carry out work, no token is an available candidate.
-- [ ] The Candidates tests cover a harness that cannot act and one that cannot run commands. Eligibility reads neither fact itself: it places a seat only on the first credential `Candidates.first_available` keeps for the task, which passes over such a harness.
+- [x] The Candidates tests cover a harness that cannot act and one that cannot run commands. Eligibility reads neither fact itself: it places a seat only on the first credential `Candidates.first_available` keeps for the task, which passes over such a harness.
   (Proven: `api/test/engine/entries/token_work_test.rb` "FR-072: a harness that
   cannot run commands is passed over for a build criterion still open, not for a
   review" and "FR-072: a harness that cannot act is passed over while the task
@@ -1178,7 +1178,7 @@ Criteria marked "Own loop" apply only if Leverage's own loop is chosen.
   other suites' traffic in continuous integration (the hosting and accounts
   tests, the end-to-end runs), and a request a Swift test sends by other means
   than the transport is not covered.)
-- [ ] The provider rule's tests cover the decided answer to the aggregator decision: an OpenRouter token counts as its own provider, so it may review work a Claude login built (FR-075).
+- [x] The provider rule's tests cover the decided answer to the aggregator decision: an OpenRouter token counts as its own provider, so it may review work a Claude login built (FR-075).
   (Proven: `api/test/engine/rules/provider_rule_test.rb` "a login and an API
   token of one vendor are one provider; OpenRouter is its own";
   `api/test/engine/providers_test.rb` "the real descriptors: logins carry out
@@ -1861,7 +1861,7 @@ Version 1 is done when every line below is shown to hold.
   its row names is found"; `api/test/integration/core_loop_test.rb` "trace 09
   runs over HTTP through the three interfaces, and its log replays and passes
   the audit".)
-- [ ] The task page shows steps that sum to the task's lifetime to within one second.
+- [x] The task page shows steps that sum to the task's lifetime to within one second.
   (Proven: `api/test/interfaces/task_page_test.rb` "the steps are the task's
   step rows in order, they touch end to end, the open one is measured to
   as_of, and they sum to the lifetime exactly";
@@ -1964,7 +1964,7 @@ Version 1 is done when every line below is shown to hold.
   that login (L904)", are checked against the 900-second working bar only.
   Not proven: any run on real providers' tools, and how the Activity looks
   on screen.)
-- [ ] With the acceptance-criteria rule on, no call can move a task with only the review criterion into Ready. With it off, the same call with only the review criterion succeeds.
+- [x] With the acceptance-criteria rule on, no call can move a task with only the review criterion into Ready. With it off, the same call with only the review criterion succeeds.
   (Proven for a contract with the review criterion and no build criterion,
   the case the shipped rule checks, moved by an ordinary Complete contract or
   planner draft with no override; an override is the line below's:
@@ -1973,11 +1973,11 @@ Version 1 is done when every line below is shown to hold.
   stays in Backlog; off, it is Ready" and "L907: with the acceptance-criteria
   rule on a planner's draft with no build criterion stays in Backlog; off, it
   is Ready".)
-- [ ] A model-checked rule blocks a submit. The reason reaches the builder and the check's attempts show queue time and run time.
+- [x] A model-checked rule blocks a submit. The reason reaches the builder and the check's attempts show queue time and run time.
   (Proven: `api/test/integration/blocked_check_timings_test.rb` "a failed
   model check of a submit shows each attempt's queue and run time, and its
   reason reaches the builder".)
-- [ ] Stopping the orchestrator seat the app runs, while no General seat counts for the orchestrator, opens one workspace-level Needs you item within 120 seconds. Starting it again queues the waiting checks without any click.
+- [x] Stopping the orchestrator seat the app runs, while no General seat counts for the orchestrator, opens one workspace-level Needs you item within 120 seconds. Starting it again queues the waiting checks without any click.
   (Proven:
   `mac/Tests/LeverageEndToEndTests/RuleChecksAgentsEndToEndTests.swift` "a
   stopped orchestrator opens one workspace item, and starting it again lets
@@ -1988,7 +1988,7 @@ Version 1 is done when every line below is shown to hold.
   `api/test/engine/check_error_item_test.rb` "the log attributes a retry to
   orchestrator recovery before an offline item opens", for the errored check
   queued again with `check.queued` and `job.queued`.)
-- [ ] An override on a failed check is recorded with who, when and why, and lets the task proceed: for a refused submit, claim or move to Ready, on the seat's next request.
+- [x] An override on a failed check is recorded with who, when and why, and lets the task proceed: for a refused submit, claim or move to Ready, on the seat's next request.
   (Proven: `api/test/integration/rule_checks_test.rb` "L910: an override of
   a failed acceptance-criteria check lets the next Complete contract move the
   task to Ready" and "trace 17 runs over HTTP: a submit refused, let through
@@ -1996,20 +1996,20 @@ Version 1 is done when every line below is shown to hold.
   `api/test/integration/override_claim_completion_test.rb` "L910: a claim a
   failed check refused is let through by the owner's override and completes
   on the seat's next request".)
-- [ ] Editing a rule creates a new version. Earlier checks still show the version they ran against.
+- [x] Editing a rule creates a new version. Earlier checks still show the version they ran against.
   (Proven: `api/test/integration/rule_version_checks_test.rb` "a check made
   before the owner saves a rule keeps version 1 on the task page, and the
   next check runs on version 2"; `api/test/engine/entries/save_rule_test.rb`
   "it writes rule.changed for version 2 and the earlier check keeps version 1
   (trace 17, command 16; L911)".)
-- [ ] A reviewer from any provider that has built the task is refused while the provider rule is on, including a provider the work reached by handoff.
+- [x] A reviewer from any provider that has built the task is refused while the provider rule is on, including a provider the work reached by handoff.
   (Proven: `api/test/engine/rules/provider_rule_test.rb` "a reviewer whose
   account is of a provider the work reached by handoff is not allowed
   (L912)"; `api/test/integration/rule_checks_test.rb` "trace 19 runs over
   HTTP: the provider rule's skips and no review offered (RD-12, L912), L913,
   offline and back", whose refused reviewer of the provider reached by
   handoff `api/test/contract/traces_test.rb` asserts.)
-- [ ] A reviewer whose credential hits a limit never continues on a credential of a provider that has built the task.
+- [x] A reviewer whose credential hits a limit never continues on a credential of a provider that has built the task.
   (Proven while the provider rule is on and covers the task, as Candidates
   states; with the rule off, a review may continue on such a credential:
   `api/test/engine/rules/provider_rule_test.rb` "a limited reviewer's
@@ -2019,7 +2019,7 @@ Version 1 is done when every line below is shown to hold.
   the review (L913)"; `api/test/integration/rule_checks_test.rb` "trace 19
   runs over HTTP: the provider rule's skips and no review offered (RD-12,
   L912), L913, offline and back".)
-- [ ] A command sent after a lease's due time is refused before the sweep runs. The steps show waiting in Ready from the due time.
+- [x] A command sent after a lease's due time is refused before the sweep runs. The steps show waiting in Ready from the due time.
   (Proven: `api/test/engine/golden_traces_test.rb` "trace
   10-leases-no-rules runs whole and writes exactly its events and steps";
   `api/test/engine/timers_test.rb` "test 7: a call after the due time is
@@ -2050,7 +2050,7 @@ Version 1 is done when every line below is shown to hold.
   `api/test/interfaces/decisions_read_test.rb` "the read
   lists only decisions and orchestrator approvals of its workspace, newest
   first".)
-- [ ] Cancelling a task with a pending check withdraws the check, and the holder's next call is refused with `task_cancelled`.
+- [x] Cancelling a task with a pending check withdraws the check, and the holder's next call is refused with `task_cancelled`.
   (Proven: `api/test/engine/cancelled_provisional_holder_test.rb`
   "cancelling a task under a provisional claim: the claim reads
   task_cancelled and the seat's next call is refused task_cancelled" and
@@ -2059,7 +2059,7 @@ Version 1 is done when every line below is shown to hold.
   `api/test/integration/rule_checks_test.rb` "trace 18 runs over HTTP: the
   claim gate, the done gate, and each ending's code read by its requester
   (rule 11, L919)", for a pending review verdict.)
-- [ ] Repeating each agent call with the same key writes no second event.
+- [x] Repeating each agent call with the same key writes no second event.
   (Proven for a repeat by the same caller while its key is kept, at least 7
   days as Idempotency states: `api/test/interfaces/idempotency_test.rb` "every
   served operation that changes something has a case, and the one exception
@@ -2067,7 +2067,7 @@ Version 1 is done when every line below is shown to hold.
   outcome and writes nothing"; `api/test/engine/entries/command_key_retention_test.rb`
   "commands and sweep runs older than 7 days go; younger ones stay; no event is
   written".)
-- [ ] No seat can read or change anything outside what the Roles table allows.
+- [x] No seat can read or change anything outside what the Roles table allows.
   (Proven: `api/test/interfaces/roles_matrix_test.rb`, whose generated cases
   refuse every agent operation a role does not list, and another seat's work
   for each scoped one it lists;
