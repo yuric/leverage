@@ -155,6 +155,16 @@ class HostedAppsTest < ActiveSupport::TestCase
     refute H.local_folder?(nil)
   end
 
+  test "only a frozen review briefing carries the helper's recorded snapshot digest" do
+    at(:snapshot)
+    review = Review.find_by!(task_id: @task.id)
+    reviewer = Seat.find_by!(workspace_id: @workspace_id, role: "reviewer")
+    assert_equal HASH, Leverage::Briefing.for(review, seat: reviewer).fetch("review_snapshot_hash")
+    assert_not Leverage::Briefing.for(@task, seat: @builder).key?("review_snapshot_hash")
+    review.snapshot_hash = nil
+    assert_not Leverage::Briefing.for(review, seat: reviewer).key?("review_snapshot_hash")
+  end
+
   test "a snapshot is recorded once a round, and only for the request asked" do
     at(:submitted)
     asked = request("snapshot_work")

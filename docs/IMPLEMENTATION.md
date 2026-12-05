@@ -248,6 +248,12 @@ workspace timer (FR-173, FR-175, FR-180).
   production domains after the
   [homepage publish](https://github.com/yuric/leverage/actions/runs/47362219169).
   Monitoring remains a prerequisite for invitations.
+- **Hosted apps review on the Mac.** A signed beta.7 helper took read-only
+  static and web snapshots with spaces in their paths. The installed beta.6
+  and published beta.7 runners released both reviews before starting the
+  provider. With the corrected release runner, Claude read the frozen files
+  after the originals changed and the workspace recorded both verdicts. The
+  next installed beta still needs the same checks.
 - **Docker-free Mac runtime** is a separate milestone from beta onboarding.
   The [signed beta.6 round trip](beta-setup/runtime-evaluation.md#signed-beta6-migration-and-reverse-restore-december-4-2026)
   recovered a guest-side comment on a separate rollback volume. The owner’s
@@ -263,8 +269,15 @@ workspace timer (FR-173, FR-175, FR-180).
   and audited the original 16 events. The [same-schema migration rehearsal](../scripts/runtime-prototype/README.md#rehearse-a-synthetic-docker-cutover)
   restored a synthetic workspace with two saved tasks and verified a third
   task written through the target API. Rollback reopened the original
-  volume before target writes. Public packaging and installed-beta cutover
-  remain open. A [production static-site push](beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
+  volume before target writes. The [installed beta source
+  command](DEPLOY.md#preparing-an-installed-beta-workspace-for-a-candidate-runtime)
+  prepares a fenced archive and allows cancellation before handoff. The
+  candidate blocks database connections until its build and cluster
+  receive the source acknowledgement for that staged database. A [signed beta.6 to beta.7
+  upgrade](beta-setup/runtime-evaluation.md#installed-beta-source-handoff-december-4-2026)
+  retained 18 events before handoff and recovered a new comment on a
+  separate Compose volume. Public target enablement and post-write recovery
+  integration remain open. A [production static-site push](beta-setup/runtime-evaluation.md#production-static-site-push-december-4-2026)
   used a separate Mac client to verify the approved manifest in ECR.
   Shipping-helper integration and hosting-side refusal checks remain open. A separate offline web-app
   build passed its health and artifact checks. The owner’s read of

@@ -114,6 +114,8 @@ public struct BriefingContract: Codable, Equatable, Sendable {
 
 /// `Briefing`: what a seat reads and acknowledges before it works.
 public struct Briefing: Codable, Equatable, Sendable {
+    /// The authenticated digest recorded for this review's frozen files (FR-173).
+    public let reviewSnapshotHash: String?
     public let hash: String
     public let versions: BriefingVersions
     public let rules: [BriefingRule]
@@ -139,8 +141,10 @@ public struct Briefing: Codable, Equatable, Sendable {
         hash: String, versions: BriefingVersions, rules: [BriefingRule] = [], brief: [BriefEntry] = [],
         roleFile: String?, contract: BriefingContract, answers: [AnsweredQuestion] = [], workRules: [String]? = nil,
         builderQuestions: [String: UUID] = [:], builderTagAccess: [String] = [],
-        comments: [TaskComment] = [], tags: [BriefingTag] = [], previousRuns: [TaskRun] = []
+        comments: [TaskComment] = [], tags: [BriefingTag] = [], reviewSnapshotHash: String? = nil,
+        previousRuns: [TaskRun] = []
     ) {
+        self.reviewSnapshotHash = reviewSnapshotHash
         self.hash = hash
         self.versions = versions
         self.rules = rules
@@ -161,6 +165,7 @@ public struct Briefing: Codable, Equatable, Sendable {
         case previousRuns = "previous_runs"
         case roleFile = "role_file"
         case workRules = "work_rules"
+        case reviewSnapshotHash = "review_snapshot_hash"
         case builderTagAccess = "builder_tag_access"
         case builderQuestions = "builder_questions"
     }
@@ -168,6 +173,7 @@ public struct Briefing: Codable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         hash = try container.decode(String.self, forKey: .hash)
+        reviewSnapshotHash = try container.decodeIfPresent(String.self, forKey: .reviewSnapshotHash)
         versions = try container.decode(BriefingVersions.self, forKey: .versions)
         rules = try container.decode([BriefingRule].self, forKey: .rules)
         brief = try container.decode([BriefEntry].self, forKey: .brief)
@@ -185,6 +191,7 @@ public struct Briefing: Codable, Equatable, Sendable {
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(hash, forKey: .hash)
+        try container.encodeIfPresent(reviewSnapshotHash, forKey: .reviewSnapshotHash)
         try container.encode(versions, forKey: .versions)
         try container.encode(rules, forKey: .rules)
         try container.encode(brief, forKey: .brief)

@@ -1544,8 +1544,8 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
   fetched. A work reference chooses the folder a build's tool may change,
   and a seat may write it, so the runner uses no reference that names the
   Mac's root, the home folder or a folder above it, Leverage's support
-  folder or anything in it other than a task's own folder under the work
-  root, or `~/Library` outside `CloudStorage` and `Mobile Documents`. It
+  folder or its contents except a task folder under the work root and the
+  assigned review snapshot, or `~/Library` outside `CloudStorage` and `Mobile Documents`. It
   compares folders by what they are on disk, so a link to one of them is
   refused too. The folder's path is never part of a prompt. An event
   payload holds only ids, numbers, digests and values
@@ -1564,6 +1564,10 @@ the server. Security review starts here; see [SECURITY.md](../SECURITY.md).
   one, and PostgreSQL text and bcrypt cannot take it. The key in the path
   of the two command outcome reads is looked up only when it has the form
   of an idempotency key.
+  For a Hosted apps review, claim and briefing refresh name the helper’s
+  read-only snapshot and carry its recorded digest. Before running the tool,
+  the reviewer verifies the exact task directory, read-only files, contained
+  links and canonical archive digest (FR-173).
 - **Task text reaches a checker only as material**
   ([ADR 0012](adr/0012-how-task-text-reaches-a-checker.md)). In a rule
   check, draft, question or approval prompt every piece of task text, the contract

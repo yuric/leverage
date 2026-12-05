@@ -59,6 +59,7 @@ module Leverage
       work_rules = Roles.work_rules(seat.role, review ? "reviewer" : "builder")
       {
         "hash" => parts_hash(task, seat, review, brief_version),
+        **(review&.snapshot_hash ? { "review_snapshot_hash" => review.snapshot_hash } : {}),
         **(review ? {} : builder_requests(task, seat)),
         "versions" => {
           "rule_version_ids" => rules.map { |rule| rule.fetch("rule_version_id") },
@@ -89,11 +90,13 @@ module Leverage
     def response(subject, positional_seat = nil, seat: positional_seat, review: nil)
       task, review = task_and_review(subject, review)
       notes = review ? [] : review_notes(task)
-      # A reviewer of a task with Deploy a live app reads the work snapshot
-      # (FR-173).
-      reference = review&.snapshot_path || task.work_reference
-      { "briefing" => self.for(task, seat: seat, review: review), "work_reference" => reference,
+      { "briefing" => self.for(task, seat: seat, review: review), "work_reference" => work_reference(task, review: review),
         "review_notes" => notes }
+    end
+
+    # A reviewer of a task with Deploy a live app reads the work snapshot (FR-173).
+    def work_reference(task, review: nil)
+      review&.snapshot_path || task.work_reference
     end
 
     # The notes of the task's failed reviews, oldest round first. A review

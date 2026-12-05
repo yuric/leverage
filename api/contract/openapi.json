@@ -15310,6 +15310,11 @@
             "items": { "type": "string" },
             "description": "Tag revisions for which this builder requested access during this lease, as tag-<tag UUID>-<revision>. Omitted when empty and from reviewer briefings. Outside the briefing hash."
           },
+          "review_snapshot_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The helper-recorded digest of this review's frozen snapshot. Omitted from ordinary reviews and builder briefings. Outside the briefing hash."
+          },
           "builder_questions": {
             "type": "object",
             "additionalProperties": {

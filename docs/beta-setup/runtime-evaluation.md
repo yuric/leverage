@@ -847,6 +847,45 @@ production mode in a disposable PostgreSQL cluster. It refused the beta.6
 dump with 42 migrations. An independent copy was upgraded to the current
 43 migrations and backed up. Staging that dump restored both comments and
 all 19 events, cleared the copied backup history and passed replay and
-audit. A second staging attempt refused the occupied destination. The installed
-app still needs automated writer fencing across crashes, cutover selection
-and a rehearsal through its normal launch path before public rollout.
+audit. A second staging attempt refused the occupied destination.
+
+## Installed beta source handoff, December 4, 2026
+
+The [operator command](../DEPLOY.md#preparing-an-installed-beta-workspace-for-a-candidate-runtime)
+was exercised on disposable support folders and Compose projects on the
+same Mac. A prepared beta.6 source with 18 events reopened on its original
+volume after cancellation. Direct staging from its 42 migrations into a
+candidate with 43 failed as required.
+
+A separate copy started all four beta.6 services. The unmodified signed
+beta.7 Mac app (build `03fa8a16-50ce-4279-bd89-059f417766e6`) opened
+the existing support folder, obtained its release permit, wrote the
+before-upgrade backup and upgraded the same volume to 43 migrations.
+All four services ran and the workspace retained 18 events. After the
+app quit, the source command fenced and exported that volume.
+The candidate's restore verified the archive and event high-water mark.
+In the receipt-based rehearsal, PostgreSQL refused connections from the
+database owner until the source named the exact verified destination.
+Wrong cluster, database and build receipts were refused for the same
+source export. Repeating staging after losing the receipt returned the
+same stage ID. Repeating enablement after handoff reopened the same
+database without restoring it again.
+
+This run used disposable Compose projects for the target and recovery
+databases. The target recorded a second comment through the transitions
+engine. Reverse restore recovered the comment and 19 events on a third
+volume, with replay and audit passing. While all four recovery services
+were active, the signed beta.6 and beta.7 apps each reopened the original
+support folder and refused to start the retired project. A separate interruption test used the 19-event recovery
+volume as its source. It killed the source command immediately after
+PostgreSQL stopped and before its container was removed. Retrying
+completed the fence. Cancellation restored the environment and that
+volume reopened with 19 events. The original 18-event volume stayed
+retired. An earlier Rails test used a mismatched, cached image and was
+repeated on the checkout-built image. The final project inventory in
+the earlier rehearsal was checked separately after correcting its
+project filter.
+
+Import through the signed managed guest launcher, a shared Docker engine
+restart, post-write recovery through the app and the clean-hardware gates
+remain open.
