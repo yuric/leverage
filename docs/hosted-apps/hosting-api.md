@@ -228,10 +228,12 @@ Request:
 ```
 
 - `catalog_entry` may be null. `short_name` matches
-  `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$`; the app's name is it, a
+  `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$` and holds no blocked word
+  ([The name check](#the-name-check)); the app's name is it, a
   hyphen and four random characters of `[a-z0-9]` (HA-26), or `app` and
   the four characters when `catalog_entry` is null. It is never one of
-  HA-26's reserved names. `id` is at most 128
+  HA-26's reserved names, and the four characters never complete a
+  blocked word: such a draw is drawn again. `id` is at most 128
   characters and `version` a positive integer; the admin page shows both.
 - `manifest.stack` is `web_app` or `static_site`. For `web_app`, `port` is
   an integer from 1024 to 65535, `health_check_path` starts with `/` and
@@ -709,35 +711,44 @@ Request:
 ```
 
 - `prefix` matches `^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$`, holds no
-  `--` and neither `leverage` nor `ageoflever`; anything else is refused
-  `400 invalid_name`.
+  `--` and no blocked word ([The name check](#the-name-check)); anything
+  else is refused `400 invalid_name`.
 - `rename_sequence` is required: the change sequence the Leverage API gave
   this rename, from the same sequence space as Share's `share_sequence`, a
   whole number from 1 to 2^53 − 1 (FR-187). The service keeps the last one
   it applied on the app. A rename whose sequence is not greater than it
   changes nothing and answers `200` with the app as it is, so a retry
   never draws a second name and an older rename that arrives after a newer
-  one never lands. Anything else than such a number is refused
-  `400 invalid_request`.
+  one never lands. The app keeps every rename's sequence with the name it
+  gave, so a sequence it applied, its last or an earlier one, sent again
+  with another prefix is no retry and is refused `409 rename_mismatch`.
+  Anything else than such a number is refused `400 invalid_request`.
 
 Response `200 OK`: `{"app": <the app object>}`, with the new `name` and
 `address`.
 
+Renaming is off until the service's `RENAMES_ENABLED` setting is
+`true`; until then this call and [Rename an app](#rename-an-app) answer
+`404 not_found`, as calls that do not exist.
+
 One transaction writes the new name entry, a copy of the old one, only if
 no entry has that name; retires the old entry; and changes the app, only
-while each is as the call read it. A Share, a Make private, a Lock, a
-deploy's switch or a withdrawal that lands first refuses it, and the
-rename is made again from the app as it then is, three times in all, and
-then answered `503 unavailable` with `Retry-After: 1`. A drawn name that
-is taken is drawn again.
+while each is as the call read it, the app still has the old name, the
+account is not locked or being deleted, and the old entry holds no lock
+or deletion either. A Share, a Make private, a Lock, a deploy's switch or
+a withdrawal that lands first refuses it, and so does an Unlock that has
+written the account but not yet the app's name; the rename is made again
+from the app as it then is, three times in all, and then answered
+`503 unavailable` with `Retry-After: 1`. A drawn name that is taken is
+drawn again.
 
 - **The old name is retired.** Its entry keeps its app and account and
   gets the state `renamed`, with `renamed_to`, `renamed_at` and
   `renamed_by` (`owner` or `admin`). It is never given out again. The
   router answers it `404`, as a host that names no app, whatever the app
-  is now, shared or made private by an admin: at once for a web app,
-  whose route the router reads before every call, and within 60 seconds
-  for a static site ([The router](#the-router)). It does not redirect.
+  is now, shared or made private by an admin, at once: the router reads
+  a live route again before every answer ([The router](#the-router)). It
+  does not redirect.
   [Find an app by host](#find-an-app-by-host) answers it `404`, so the
   gate never resolves it.
 - **What carries over.** Share, its last `share_sequence`, an admin's flag,
@@ -757,18 +768,35 @@ is taken is drawn again.
   account's state, Tear an account down) writes an entry only while it
   is not `renamed` and the app still has its name, or lists the account's
   names from its apps' records, so none leaves its change on a name the
-  app left.
+  app left. A Waive's restore or withdrawal refused because a rename
+  landed is made again on the app's new name. A deploy's switch runs only
+  while its deploy runs, when a rename is refused (`409 app_busy`).
 
-Refusals, besides the session's: `404 not_found` when the task has no app;
+Refusals, besides the session's: `404 not_found` when the task has no app
+or renaming is off;
 `409 binding_mismatch`; `409 app_removed`; `409 app_not_live` while the
 app is `reserved`; `409 app_busy` while a deploy of the app is queued or
-running; `409 rename_limit_reached` after 20 renames; `409 admin_private`
+running; `409 rename_limit_reached` after 20 renames; `409
+rename_mismatch` for a sequence applied with another prefix; `409 admin_private`
 while an admin's Make private holds for the app or its account; `403
 account_locked` and `403 account_deleted` for the account's state, also
 when it changes while the rename runs.
 
 The hosting service logs `app_renamed` with the app, the old and new
 names and who renamed it.
+
+### The name check
+
+A rename's prefix and a new app's `short_name` hold no blocked word
+(HA-26, HA-28). The name is read in lower case; `0`, `1`, `3` and `5`
+are read as `o`, `l`, `e` and `s`, before the hyphens and the other
+digits are dropped, so `paypa1` reads `paypal` and `lever-age` reads
+`leverage`. A name that then holds any of these words anywhere is
+refused: `leverage`, `ageoflever`, `login`, `signin`, `verify`,
+`account`, `secure`, `wallet`, `bank`, `paypal`, `apple`, `google`,
+`microsoft`, `amazon` and `stripe`. A rename's prefix is refused
+`400 invalid_name`, a push grant's `short_name` `400 invalid_request`. A
+full brand check is the owner's decision.
 
 ### Remove app
 
@@ -1354,9 +1382,10 @@ new name keeps the flag.
 ```
 
 `rename_id` is the account service's ID of this rename, a UUID in lower
-case: the app keeps its last admin rename's, and a call with the same one
-answers the app as it is, so a repeated submission never draws a second
-name.
+case: the app keeps every rename's ID with the name it gave, and a call
+with one of them, the last or an earlier one, answers the app as it is,
+so a repeated submission never draws a second name. The same ID with
+another prefix is no retry and is refused `409 rename_mismatch`.
 
 Response `200 OK`:
 `{"app_id": "...", "name": "birthday-sam-4x7m", "address": "https://birthday-sam-4x7m.apps.example", "previous_name": "pocket-to-do-7k2q"}`.
@@ -1364,6 +1393,7 @@ Response `200 OK`:
 Refusals: `400 invalid_name` for the prefix; `404 not_found` for an
 unknown or `removed` app; `409 app_removed` while it is `removing`;
 `409 app_not_live`; `409 app_busy`; `409 rename_limit_reached`;
+`409 rename_mismatch`; `404 not_found` while renaming is off;
 `403 account_locked` and `403 account_deleted` for the account's state;
 `503 unavailable` with `Retry-After: 1` when the app kept changing.
 
@@ -1579,14 +1609,15 @@ behind CloudFront (HA-13). This part is the interface browsers and the
 account service see.
 
 The router keeps an app's name entry for at most 60 seconds (HA-15),
-except a route to a version of the app's function: that it reads again,
-with a strongly consistent read, before every call. So once a route is
-withdrawn (a version found running another image, The deploy object),
-Share is turned off or the account is locked, no request that reads the
-entry afterwards calls that version or passes without the gate, whether
-or not the version's deletion went through. A request that read the
-entry just before may still reach it. A refusal and a static site's
-route are kept up to the 60 seconds.
+except a live route, a static site's or a version of the app's
+function: that it reads again, with a strongly consistent read, before
+every answer. So once a route is withdrawn (a version found running
+another image, The deploy object), Share is turned off, the account is
+locked or the app is renamed, no request that reads the entry afterwards
+calls that version, passes without the gate or reaches the app under the
+name it left, whether or not the version's deletion went through. A
+request that read the entry just before may still reach it. Only an
+answer of no app is kept up to the 60 seconds.
 
 ### The gate
 
@@ -1764,6 +1795,7 @@ ending in `/`.
 | 409 | `admin_private` | Share on, or the owner's rename, while an admin's Make private holds |
 | 409 | `app_busy` | A rename while a deploy of the app is queued or running (HA-28) |
 | 409 | `rename_limit_reached` | A rename of an app renamed 20 times (HA-28) |
+| 409 | `rename_mismatch` | A rename's `rename_sequence` or `rename_id` that the app already applied with another prefix (HA-28) |
 | 413 | `too_large` | The request body is over 16 KiB |
 | 429 | `rate_limited` | Too many calls from this address; retry after `Retry-After` seconds |
 | 500 | `internal` | An error in the hosting service; the message is hidden |
