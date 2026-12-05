@@ -179,8 +179,9 @@ what only the spike can prove
 The hosting service was deployed on 4 December 2026, and public Mac
 builds compile in its control origin. Its verification deployment (step 12
 of its runbook) was made on 5 December 2026 with two made-up accounts and
-its isolation and placement checks passed; no customer app has been
-deployed. Public Mac builds also compile in the hosting service's receipt
+its isolation and placement checks passed. One static site, deployed on
+4 December 2026 from an account that is not a test account, is live and
+served from the sites bucket; no other app has been deployed. Public Mac builds also compile in the hosting service's receipt
 public keys (`HostedEndpoints.publicReceiptKeys`) and write them to the
 server's `.env` as `LEVERAGE_HOSTING_KEYS`, which the API reads; a build
 without them refuses to add a deploy and warns at startup
