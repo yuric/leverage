@@ -282,6 +282,79 @@ class ControlApiTest < Minitest::Test
     end
   end
 
+  # Review L-a of #366: a Share with the sequence last applied but the
+  # other value changes nothing and answers 200 with the app as it is; only
+  # a repeat of that Share writes again.
+  def test_an_equal_sequence_with_the_other_value_changes_nothing
+    deploy = @w.deploy!
+    share = ->(on, sequence) { @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => on, "share_sequence" => sequence }) }
+    assert_equal [200, true], share.call(true, 5).then { |status, body| [status, body["app"]["shared"]] }
+    assert_equal [200, true], share.call(false, 5).then { |status, body| [status, body["app"]["shared"]] }
+    assert @w.store.name(deploy["app"]["name"])["shared"]
+    assert @w.store.app(deploy["app"]["app_id"])["shared"]
+    # Also when it reaches the write: the app as read predates Share on 5.
+    @w.store.update_app(deploy["app"]["app_id"], set: { "shared" => false, "share_sequence" => 4 })
+    @w.store.update_name(deploy["app"]["name"], set: { "share_sequence" => 5 })
+    status, body = share.call(false, 5)
+    assert_equal 200, status
+    assert @w.store.name(deploy["app"]["name"])["shared"], "the name entry keeps Share on 5"
+    assert_equal 4, @w.store.app(deploy["app"]["app_id"])["share_sequence"]
+    refute body["app"]["shared"]
+  end
+
+  # Review N2 of #366: Share on writes only while neither the app nor its
+  # name entry carries an admin flag, also when the account is not held,
+  # so the per-record condition, not the hold, refuses it: the flag is on
+  # the name entry alone, or lands on the app after Share read it.
+  def test_share_on_of_an_app_made_private_in_an_account_not_held_is_refused
+    [nil, 5].each do |sequence|
+      %i[name app].each do |item|
+        @w = World.new
+        deploy = @w.deploy!
+        app_id = deploy["app"]["app_id"]
+        names = deploy["app"]["name"]
+        store = @w.store
+        if item == :name
+          store.update_name(names, set: { "admin_private" => true })
+        else
+          real = store.method(:app)
+          store.define_singleton_method(:app) do |id|
+            read = real.call(id)
+            update_app(id, set: { "admin_private" => true })
+            singleton_class.send(:remove_method, :app)
+            read
+          end
+        end
+        body = { "action_id" => World::ACTION, "shared" => true }
+        body["share_sequence"] = sequence if sequence
+        assert_equal ["admin_private", 409], refusal(@w.call("PUT", app_path("/share"), body)), [item, sequence].inspect
+        refute store.admin_hold?(store.app(app_id)["account_id"]), "the account is not held"
+        refute store.name(names)["shared"]
+        refute store.app(app_id)["shared"]
+      end
+    end
+  end
+
+  # Review L-b of #366: a Share whose app or name entry went after Share
+  # read the app answers the not-found refusal, not admin_private or 503.
+  [true, false].each do |on|
+    define_method("test_a_share_#{on ? "on" : "off"}_whose_name_entry_went_answers_not_found") do
+      deploy = @w.deploy!
+      assert_equal 200, @w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => !on, "share_sequence" => 4 }).first
+      store = @w.store
+      real = store.method(:app)
+      store.define_singleton_method(:app) do |id|
+        read = real.call(id)
+        kv.delete(:names, { "name" => read["name"] })
+        singleton_class.send(:remove_method, :app)
+        read
+      end
+      assert_equal ["not_found", 404],
+                   refusal(@w.call("PUT", app_path("/share"), { "action_id" => World::ACTION, "shared" => on, "share_sequence" => 5 }))
+      assert_equal [!on, 4], real.call(deploy["app"]["app_id"]).values_at("shared", "share_sequence"), "nothing written"
+    end
+  end
+
   # Two Share changes at once: the newer one's writes landed between the
   # older one's read of the app and its writes. Each item keeps the value
   # of the highest sequence that wrote it, so the older one changes

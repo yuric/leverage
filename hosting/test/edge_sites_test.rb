@@ -112,6 +112,31 @@ class EdgeSitesTest < Minitest::Test
     assert_equal({ app["name"] => prefix_of(app) }, @w.edge.entries, "a missed publish is made good too")
   end
 
+  # Review N1 of #366: Share off of a shared static site whose withdrawal
+  # fails fails the call, as Make private does, so the helper tries it
+  # again and the retry withdraws it; answering 200 would leave CloudFront
+  # serving the site until the hourly mend. With a sequence the retry
+  # repeats it, and without one the app is already private, so the mark
+  # alone sends it to the edge again.
+  [5, nil].each do |sequence|
+    define_method("test_a_failed_withdrawal_fails_share_off_#{sequence ? "with" : "without"}_a_sequence_and_its_retry_withdraws_it") do
+      app = static_app
+      off = { "action_id" => World::ACTION, "shared" => false }
+      off["share_sequence"] = sequence if sequence
+      path = "/v1/workspaces/#{World::WORKSPACE}/tasks/#{World::TASK}/app/share"
+      assert_equal 200, share(true).first
+      @w.edge.down = true
+      assert_equal 500, @w.call("PUT", path, off).first
+      assert_equal true, @w.store.name(app["name"])[Hosting::EdgeSites::STALE]
+      @w.edge.down = false
+      assert_equal({ app["name"] => prefix_of(app) }, @w.edge.entries, "still published")
+      status, body = @w.call("PUT", path, off)
+      assert_equal [200, false], [status, body["app"]["shared"]]
+      assert_empty @w.edge.entries
+      refute @w.store.name(app["name"]).key?(Hosting::EdgeSites::STALE)
+    end
+  end
+
   # A Share on that publishes the live prefix can race a redeploy that
   # switches it: Share's write of the old prefix passed its fence, and the
   # redeploy published the new one before that write landed. The write

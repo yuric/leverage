@@ -979,7 +979,9 @@ module Hosting
     # are written or neither, so they never disagree on Share. old: the
     # name entry as read before, from which the edge is synced. Returns the
     # app as it now is; ConditionFailed (with the failed writes) or Busy
-    # otherwise, with nothing written.
+    # otherwise, with nothing written. The edge is synced as update_name
+    # syncs it: a withdrawal that fails marks the entry and raises, so
+    # Share off fails and its retry withdraws the site (EdgeSites).
     def write_share(app, old, app_set:, name_set:, condition:, check_hold:)
       guarded = { exists: true }.merge(condition || {})
       writes = [
@@ -988,7 +990,7 @@ module Hosting
       ]
       writes << { check: :records, key: account_key(app["account_id"]), condition: unheld(app["account_id"]).last } if check_hold
       @kv.write_all(writes)
-      sync_written(app["name"], old)
+      sync_edge(app["name"], old, name(app["name"])) if @edge
       app(app["app_id"])
     end
 

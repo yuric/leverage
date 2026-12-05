@@ -651,11 +651,12 @@ Request:
 this Share, a whole number from 1 to 2^53 − 1, greater than that of every
 earlier Share of the app (FR-187). `null` counts as absent. The service
 keeps the last it applied on the app and on its name entry. A Share whose
-`share_sequence` is lower than the last applied on either changes nothing
-and answers `200` with the app as it is, so an older Share that arrives
-after a newer one never lands. A sequenced Share writes both with its
-sequence, also when the value is already theirs, while neither holds a
-higher one: a retry with the same sequence writes again. A Share with no
+`share_sequence` is lower than the last applied on either, or equal to it
+with the other `shared` value, changes nothing and answers `200` with the
+app as it is, so an older Share that arrives after a newer one never
+lands. A sequenced Share writes both with its sequence, also when the
+value is already theirs, while each holds a lower one or this same Share:
+a retry with the same sequence and value writes again. A Share with no
 `share_sequence`, as Mac builds from before it send, is applied as before
 and leaves the last applied sequence as it is.
 
@@ -664,9 +665,12 @@ Response `200 OK`: `{"app": <the app object>}`.
 Share writes the app and its name entry in one transaction: both or
 neither, so they never disagree on Share. When that transaction meets
 another write of the same items it answers `503 unavailable` with
-`Retry-After: 1`, and nothing changed.
+`Retry-After: 1`, and nothing changed. Share off of a shared static site
+whose withdrawal from the edge fails answers `500`, with Share written;
+the retry, with the same sequence or none, withdraws it.
 
-Refusals, besides the session's: `404 not_found` when the task has no app;
+Refusals, besides the session's: `404 not_found` when the task has no app,
+or when the app or its name entry is gone by the time Share writes;
 `409 binding_mismatch`; `409 app_not_live` while the app is `reserved` or
 `removing`; `409 app_removed`; `409 admin_private` for `shared: true` while
 an admin's Make private holds (`admin_private` in the app object). Share
@@ -809,7 +813,8 @@ Response `202 Accepted` while the removal runs, `200 OK` once it is done:
 scope `deploy` the app object shows the app as it is left, `live`,
 `reserved` (its route withdrawn) or `removed`.
 
-Refusals, besides the session's: `404 not_found` when the task has no app;
+Refusals, besides the session's: `404 not_found` when the task has no app,
+or when the app or its name entry is gone by the time Share writes;
 `404 grant_not_found` when the task has an app but `grant_id` names no
 grant of it; `409 binding_mismatch`. A grant is kept from its issue as
 long as the record of its app, so a Waive finds it however late, also one
