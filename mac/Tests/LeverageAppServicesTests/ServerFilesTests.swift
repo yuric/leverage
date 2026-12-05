@@ -52,6 +52,36 @@ struct ServerFilesTests {
         #expect(try files.port() == 47130)
     }
 
+    @Test("writes the receipt keys it is given on one line, replaces them on the next start, and leaves them when given none")
+    func writesTheHostingKeys() throws {
+        let fake = try FakeDocker()
+        let files = ServerFiles(supportFolder: fake.supportFolder)
+        let env = fake.supportFolder.appendingPathComponent("server/.env")
+        let first = #"{"hosting-p256-1":"-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n"}"#
+        try files.prepare(composeSource: fake.composeSource, imageTag: "0.1.0", hostingKeys: first, isPortFree: { _ in true })
+        #expect(try values(in: env)["LEVERAGE_HOSTING_KEYS"] == first)
+        let password = try values(in: env)["POSTGRES_PASSWORD"]
+
+        let second = #"{"hosting-p256-2":"x"}"#
+        try files.prepare(composeSource: fake.composeSource, imageTag: "0.1.0", hostingKeys: second, isPortFree: { _ in true })
+        #expect(try values(in: env)["LEVERAGE_HOSTING_KEYS"] == second, "the keys follow the bundle")
+        #expect(try values(in: env)["POSTGRES_PASSWORD"] == password)
+
+        try files.prepare(composeSource: fake.composeSource, imageTag: "0.1.0", hostingKeys: nil, isPortFree: { _ in true })
+        #expect(try values(in: env)["LEVERAGE_HOSTING_KEYS"] == second)
+    }
+
+    @Test("a public build's .env carries the compiled receipt keys, which only a public build has")
+    func publicBuildKeys() throws {
+        let fake = try FakeDocker()
+        let files = ServerFiles(supportFolder: fake.supportFolder)
+        let keys = try #require(HostedEndpoints.receiptKeysEnvironment(publicRelease: true))
+        try files.prepare(composeSource: fake.composeSource, imageTag: "0.1.0", hostingKeys: keys, isPortFree: { _ in true })
+        let env = fake.supportFolder.appendingPathComponent("server/.env")
+        #expect(try values(in: env)["LEVERAGE_HOSTING_KEYS"] == keys)
+        #expect(HostedEndpoints.receiptKeysEnvironment(publicRelease: false) == nil)
+    }
+
     @Test("tells whether the server folder still holds the database password")
     func knowsThePassword() throws {
         let fake = try FakeDocker()

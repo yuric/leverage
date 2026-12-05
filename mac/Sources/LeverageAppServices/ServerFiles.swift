@@ -26,8 +26,8 @@ public struct ServerSettings: Equatable, Sendable {
 /// Writes `<support folder>/server/` (plan PK-2): the bundled compose file
 /// and a `.env` with generated database passwords, a generated
 /// `SECRET_KEY_BASE`, the image tag, the first free port from 47130 to
-/// 47139 and `LEVERAGE_BACKUP_DIR`, the `backups` folder beside it (mode
-/// 0700, HB-2). The server folder is mode 0700 and both files 0600.
+/// 47139, `LEVERAGE_BACKUP_DIR`, the `backups` folder beside it (mode
+/// 0700, HB-2), and in a public build `LEVERAGE_HOSTING_KEYS`. The server folder is mode 0700 and both files 0600.
 ///
 /// The generated values and the port are made once and kept: a later start
 /// reads them back (the port is by then the server's own, so it is not
@@ -57,9 +57,16 @@ public struct ServerFiles: Sendable {
     /// Makes the folder ready for `docker compose up` and returns what it
     /// holds. `isPortFree` is asked only when no port was chosen before.
     @discardableResult
+    ///
+    /// `hostingKeys` is `LEVERAGE_HOSTING_KEYS`, the hosting service's
+    /// receipt public keys the API checks a deploy receipt with (FR-178):
+    /// in a public build the keys it compiles in, written on every start so
+    /// they follow the bundle like the image tag. Nil leaves the file's
+    /// value as it is.
     public func prepare(
         composeSource: URL,
         imageTag: String,
+        hostingKeys: String? = HostedEndpoints.receiptKeysEnvironment(),
         isPortFree: (Int) -> Bool = ServerFiles.portIsFree
     ) throws -> ServerSettings {
         guard let compose = FileManager.default.contents(atPath: composeSource.path) else {
@@ -86,6 +93,7 @@ public struct ServerFiles: Sendable {
         values["API_IMAGE_TAG"] = imageTag
         // Follows the support folder, like the image tag follows the bundle.
         values["LEVERAGE_BACKUP_DIR"] = backupsFolder.path
+        if let hostingKeys { values["LEVERAGE_HOSTING_KEYS"] = hostingKeys }
 
         try makeFolder()
         try makeBackupsFolder()
@@ -135,6 +143,7 @@ public struct ServerFiles: Sendable {
     private static let order = [
         "POSTGRES_USER", "POSTGRES_PASSWORD", "LEVERAGE_API_DB_PASSWORD", "SECRET_KEY_BASE",
         "RAILS_ASSUME_SSL", "RAILS_FORCE_SSL", "API_PORT", "API_IMAGE_TAG", "LEVERAGE_BACKUP_DIR",
+        "LEVERAGE_HOSTING_KEYS",
     ]
 
     private static func envText(_ values: [String: String]) -> String {

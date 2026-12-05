@@ -176,10 +176,13 @@ what only the spike can prove
 ([docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md#gates-before-the-first-hosted-apps-deploy)).
 The hosting service was deployed on 4 December 2026, and public Mac
 builds compile in its control origin. Its verification deployment (step 12
-of its runbook) has not been made and no customer app has been deployed.
-The receipt public keys are in no public build: the API reads them only
-from `LEVERAGE_HOSTING_KEYS`, so until they are set the server refuses to
-add a deploy and warns at startup ([Deployment](docs/DEPLOY.md#hosted-apps)).
+of its runbook) was made on 5 December 2026 with two made-up accounts and
+its isolation and placement checks passed; no customer app has been
+deployed. Public Mac builds also compile in the hosting service's receipt
+public keys (`HostedEndpoints.publicReceiptKeys`) and write them to the
+server's `.env` as `LEVERAGE_HOSTING_KEYS`, which the API reads; a build
+without them refuses to add a deploy and warns at startup
+([Deployment](docs/DEPLOY.md#hosted-apps)).
 The private managed installer packaged with its bundled image tools
 supplies the verified public keys to its guest API.
 The Rules tab's Analytics section shows throughput, where task time goes,
