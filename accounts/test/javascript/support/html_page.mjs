@@ -251,7 +251,9 @@ export function parseHTML(html) {
       if (end < 0) throw new Error("unclosed comment");
       index = end + 3;
     } else if (html.startsWith("<!", index)) {
-      index = html.indexOf(">", index) + 1;
+      const end = html.indexOf(">", index);
+      if (end < 0) throw new Error(`unclosed <! at ${index}`);
+      index = end + 1;
     } else if (html.startsWith("</", index)) {
       const found = /^<\/([a-z][a-z0-9-]*)\s*>/i.exec(html.slice(index));
       if (!found) throw new Error(`cannot read the end tag at ${index}`);
