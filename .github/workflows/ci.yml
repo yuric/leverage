@@ -386,11 +386,12 @@ jobs:
             --no-parallel -Xswiftc -DLEVERAGE_MANAGED_CANDIDATE --filter 'LiveTests|ReleaseGateTests'
       # The native runtime's half of the Docker beta import, with bin/restore
       # played by the tests; the app's half runs in the public release step.
-      - name: Test the native runtime's Docker beta import and upgrade
+      - name: Test the native runtime's Docker beta import and upgrade, and what its package signs
         run: |
           ruby --version
           ruby scripts/runtime-prototype/native/test_import.rb
           ruby scripts/runtime-prototype/native/test_upgrade.rb
+          python3 -I scripts/runtime-prototype/native/test_package.py
       - name: Compile the on-demand image worker and test its untrusted output reader
         run: |
           worker=scripts/runtime-prototype/builder/worker
