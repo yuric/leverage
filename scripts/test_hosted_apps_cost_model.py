@@ -109,7 +109,7 @@ LITERAL_INPUTS = {
     "dns_firewall_domains": (3, "listed domains", TEMPLATES),
     "index_copies": (1, "index copies of an indexed item", TEMPLATES),
     "edge_list_calls_per_run": (1, "ListKeys calls per hourly run", CODE),
-    "figures_day_rows_per_app_in_use": (2.5, "daily rows put per app in use per hourly run", ASSUMED),
+    "figures_day_rows_per_app_in_use": (2, "daily rows put per app in use per hourly run", ASSUMED),
     "budgets": (5, "budgets", TEMPLATES),
     "image_bytes": (81784006, "bytes", SPIKE),
     "cluster_base_storage_gb": (0.1, "GB", SPIKE),
@@ -176,9 +176,9 @@ MEASURED_ALL_DAY = literal(measured_awake_hours_per_day=(24, SAMPLE), acu_awake=
 
 # Sampling ranges of inputs with a narrow domain, a little wider than it.
 RANGES = {"acu_awake": (0.4, 2.1), "pause_delay_minutes": (4, 30), "wakes_per_day": (0.8, 5),
-          "edge_list_calls_per_run": (0.8, 3), "figures_day_rows_per_app_in_use": (0.9, 3.1),
+          "edge_list_calls_per_run": (0.8, 3), "figures_day_rows_per_app_in_use": (0.95, 2.05),
           "guard_runs_per_hour": (0, 64), "idle_awake_hours": (0, 780),
-          "guard_asleep_seconds": (0, 30), "guard_awake_seconds": (0, 58)}
+          "guard_asleep_seconds": (0, 30), "guard_awake_seconds": (0, 58), "router_log_retention_days": (13.5, 60)}
 
 FIXTURES = tempfile.TemporaryDirectory()
 ESTIMATED_FILE = Path(FIXTURES.name) / "estimated.json"
@@ -389,9 +389,11 @@ class Arithmetic(unittest.TestCase):
         #     so 611, at half a unit = 305.5 units
         #   each app's days: 365 x 200 B = 73,000 B = 17.8, so 18 reads, half a unit = 9;
         #     x 1,000 apps = 9,000 units
-        #   reads 9,305.5 x 730 x $0.000000125 = $0.849126875
+        #   the fold's record: one consistent read unit
+        #   reads 9,306.5 x 730 x $0.000000125 = $0.849218125
         #   update of each app item: 1,500 B = 2 write units, x (1 + 1 index copy) x 1,000
-        #     = 4,000 units x 730 x $0.000000625 = $1.825; sum $2.674126875
+        #     = 4,000 units, and the fold's record one: 4,001 x 730 x $0.000000625
+        #     = $1.825456250; sum $2.674674375
         # Storage: ((1,500 + 300) x 2 + 1,000 + 365 x 200) B = 77,600 B an app, x 1,000
         #   = 77,600,000 B / 2^30 x $0.45
         v = zero(cluster_base_storage_gb=0.1, app_database_gb=0.01, aurora_storage_gb_month_usd=0.10,
@@ -400,13 +402,14 @@ class Arithmetic(unittest.TestCase):
                  dynamodb_write_unit_usd=0.000000625, dynamodb_storage_gb_month_usd=0.45)
         self.assertAlmostEqual(line(v, "Storage: cluster and one database per app", apps=1000), 1.01, places=9)
         self.assertAlmostEqual(line(v, "Hourly figures: records scan, each app's days, its writes", apps=1000),
-                               2.674126875, places=12)
+                               2.674674375, places=12)
         self.assertAlmostEqual(line(v, "Storage: items, their index copies and daily figures", apps=1000),
                                77_600_000 / 2 ** 30 * 0.45, places=12)
-        # Without the index copy the app item update costs half: $0.849126875 + $0.9125
+        # Without the index copy the app item update costs half:
+        # $0.849218125 + 2,001 x 730 x $0.000000625 ($0.912956250)
         v.index_copies = 0
         self.assertAlmostEqual(line(v, "Hourly figures: records scan, each app's days, its writes", apps=1000),
-                               1.761626875, places=12)
+                               1.762174375, places=12)
 
     def test_one_in_use_is_the_difference_from_idle(self):
         v = model.values(ESTIMATED)
@@ -417,11 +420,15 @@ class Arithmetic(unittest.TestCase):
         self.assertAlmostEqual(sum(row[2] for row in rows), idle, places=9)
 
     def test_the_fixtures_totals(self):
-        # The literal fixtures, priced: (1,000 idle, one app adds, 10 in use 12 h a day)
-        expected = {"estimated": (25.58579469993625, 36.68173830628937, 65.91088204087437),
-                    "measured 13 h": (25.58579469993625, 36.68173830628937, 68.56090892869875),
-                    "measured 13 h at 1 ACU": (25.58579469993625, 47.73667580628938, 80.42340892869878),
-                    "measured 24 h at 2 ACU": (25.58579469993625, 91.95642580628939, 210.99909623499047)}
+        # The literal fixtures, priced: (1,000 idle, one app adds, 10 in use 12 h a day).
+        # The fold's record adds 730 x ($0.000000125 + $0.000000625) = $0.0005475
+        # to every month, and two daily rows an app in use rather than 2.5 take
+        # 0.5 x 2 (transactional) x (1 + 2 units) x 730 x $0.000000625 = $0.00136875
+        # from each: one app adds $0.00136875 less, ten $0.01314 less in all.
+        expected = {"estimated": (25.58634219993625, 36.680369556289364, 65.89774204087438),
+                    "measured 13 h": (25.58634219993625, 36.680369556289364, 68.54776892869874),
+                    "measured 13 h at 1 ACU": (25.58634219993625, 47.73530705628937, 80.41026892869877),
+                    "measured 24 h at 2 ACU": (25.58634219993625, 91.95505705628939, 210.98595623499048)}
         for (name, figures), data in zip(expected.items(), (ESTIMATED, MEASURED, MEASURED_ACU, MEASURED_ALL_DAY)):
             _, idle, one, month = model.cases(model.values(data), 1000, 10, 12)
             for got, want in zip((idle, one, month), figures):
@@ -457,7 +464,7 @@ class Check(unittest.TestCase):
         result = run("--check")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(result.stdout.splitlines(),
-                         ["cost model: 1,000 idle apps 25.59 USD a month, 10 of them in use 12 hours a day 65.91; "
+                         ["cost model: 1,000 idle apps 25.59 USD a month, 10 of them in use 12 hours a day 65.90; "
                           "the bar is under 800 each",
                           "cost model: 1,000 idle apps are under ADR 0030's former $50 bar, which is not enforced"])
 
@@ -568,7 +575,7 @@ class Finding1TheBarIsTheScripts(unittest.TestCase):
             result = run("--check", inputs=write(folder, data))
         self.assertEqual(result.returncode, 1)
         self.assertEqual(stderr_lines(result),
-                         ["cost model: 10 of 1,000 apps in use 12 hours a day cost 3349.23 a month, "
+                         ["cost model: 10 of 1,000 apps in use 12 hours a day cost 3349.21 a month, "
                           "over the bar of 800 (HA-21, Done when 7)"])
 
     def test_the_bar_and_scenario_are_constants_of_the_script(self):
@@ -780,11 +787,12 @@ class Finding5ScheduledCalls(unittest.TestCase):
     def test_the_hourly_day_rows_of_apps_in_use_are_priced(self):
         # 10 apps x 730 h x 2 rows x 2 (a transaction prepares and commits)
         # x $0.000000625 = $0.01825; none while idle (a row of 200 B is one
-        # write unit, and the check of an app item of 0 B none)
+        # write unit, and the check of an app item of 0 B none). The fold's
+        # record is written each run, idle too: 730 x $0.000000625 = $0.00045625.
         v = zero(figures_day_rows_per_app_in_use=2, figure_row_bytes=200, dynamodb_write_unit_usd=0.000000625)
         label = "Hourly figures: records scan, each app's days, its writes"
-        self.assertAlmostEqual(line(v, label, apps=1000, in_use=10), 0.01825, places=12)
-        self.assertEqual(line(v, label, apps=1000), 0)
+        self.assertAlmostEqual(line(v, label, apps=1000, in_use=10), 0.01825 + 0.00045625, places=12)
+        self.assertAlmostEqual(line(v, label, apps=1000), 0.00045625, places=12)
         # The put's check of an app item of 1,500 B (two write units) adds
         # 10 x 730 x 2 rows x 2 x 2 units x $0.000000625 = $0.0365 to the rows
         v.app_item_bytes = 1500
@@ -825,20 +833,20 @@ class Finding7Document(unittest.TestCase):
     def test_the_fixtures_document_quotes_its_figures(self):
         text = doc_for(ESTIMATED)
         self.assertEqual(self.marked(text, "idle"), ["25.59"])
-        self.assertEqual(self.marked(text, "month"), ["65.91"])
+        self.assertEqual(self.marked(text, "month"), ["65.90"])
         self.assertEqual(self.marked(text, "one"), ["36.68"])
 
     def test_the_staggered_2_acu_month_combines_both_overrides(self):
-        # Awake 24 h a day at 2 ACU: 730 h x 2 x $0.12 = $175.20 of the 211.00
+        # Awake 24 h a day at 2 ACU: 730 h x 2 x $0.12 = $175.20 of the 210.99
         text = doc_for(ESTIMATED)
-        self.assertEqual(self.marked(text, "all_day_cap_month"), ["211.00"])
+        self.assertEqual(self.marked(text, "all_day_cap_month"), ["210.99"])
         self.assertIn("--set measured_awake_hours_per_day=24 --set acu_awake=2", text)
 
     def test_the_fixtures_tables_are_what_the_script_prints(self):
         text = doc_for(ESTIMATED)
         table = text.split("<!-- cost-model:table -->\n", 1)[1].split("<!-- /cost-model:table -->", 1)[0]
         self.assertEqual(table, run("--markdown").stdout)
-        self.assertIn("| **Total** | US dollars a month | **25.59** | **36.68** | **65.91** |", table)
+        self.assertIn("| **Total** | US dollars a month | **25.59** | **36.68** | **65.90** |", table)
         block = text.split("<!-- cost-model:sensitivity -->\n", 1)[1].split("<!-- /cost-model:sensitivity -->", 1)[0]
         self.assertEqual(block, run("--markdown", "--sensitivity").stdout)
 
@@ -885,8 +893,12 @@ class Review3Finding1LowerBounds(unittest.TestCase):
             "app_memory_gb": (0.1, "app_memory_gb: 0.1 is less than Lambda's smallest 0.125 GB"),
             "edge_list_calls_per_run": (0, "edge_list_calls_per_run: 0 is less than the one ListKeys each "
                                            "reconcile makes"),
-            "figures_day_rows_per_app_in_use": (0.5, "figures_day_rows_per_app_in_use: 0.5 is outside 1 to 3, the "
-                                                     "UTC dates the hourly figures' 48 hours can touch"),
+            "figures_day_rows_per_app_in_use": (0.5, "figures_day_rows_per_app_in_use: 0.5 is outside 1 to 2, the "
+                                                     "UTC dates a steady hourly figures run reads, yesterday and "
+                                                     "today"),
+            "router_log_retention_days": (13, "router_log_retention_days: 13 is less than the 14 days the hourly "
+                                              "figures read back after missed runs (13 dates before today, and "
+                                              "today)"),
             "figure_row_bytes": (50, "figure_row_bytes: 50 is less than DynamoDB's 100 bytes an item"),
         }
         for name, (value, reason) in cases.items():
@@ -916,9 +928,9 @@ class Review3Finding2MeasuredSample(unittest.TestCase):
             self.assertEqual((checked.returncode, checked.stderr), (0, ""))
             text = doc.read_text(encoding="utf-8")
             # 13 h measured: $35.5875 of cluster where the estimate's 12.115 h gave $33.16
-            self.assertIn("$68.56<!-- fig:month -->", text)
+            self.assertIn("$68.55<!-- fig:month -->", text)
             # Awake all day is still 24 hours a day, not the measured 13.
-            self.assertIn("$101.50<!-- fig:all_day_month -->", text)
+            self.assertIn("$101.49<!-- fig:all_day_month -->", text)
 
     def test_the_fixtures_pass_the_check(self):
         for data in (ESTIMATED, MEASURED, MEASURED_ACU, MEASURED_ALL_DAY):
@@ -929,11 +941,11 @@ class Review3Finding3AllDay(unittest.TestCase):
     """"Awake all day" prices 24 hours a day whatever the measurement says."""
 
     def test_the_all_day_figures_ignore_a_shorter_measurement(self):
-        # 24 h x 30.41666 days x 0.75 ACU x $0.12 = $65.70 of cluster: $101.50 in all;
-        # at 2 ACU $175.20 of cluster: $211.00. At a measured 1 ACU the first is $123.40.
-        for data, all_day in ((ESTIMATED, "101.50"), (MEASURED, "101.50"), (MEASURED_ACU, "123.40")):
+        # 24 h x 30.41666 days x 0.75 ACU x $0.12 = $65.70 of cluster: $101.49 in all;
+        # at 2 ACU $175.20 of cluster: $210.99. At a measured 1 ACU the first is $123.39.
+        for data, all_day in ((ESTIMATED, "101.49"), (MEASURED, "101.49"), (MEASURED_ACU, "123.39")):
             figures, _ = model.doc_figures(data)
-            self.assertEqual((figures["all_day_month"], figures["all_day_cap_month"]), (all_day, "211.00"))
+            self.assertEqual((figures["all_day_month"], figures["all_day_cap_month"]), (all_day, "210.99"))
 
 
 class Review3Finding4Comparisons(unittest.TestCase):
@@ -964,14 +976,14 @@ class Review3Finding5HourlyReads(unittest.TestCase):
 
     def test_reads_follow_the_rows_kept(self):
         # One app with 365 rows of 100 B: 36,500 B = 8.9, so 9 reads of 4 KB at half a unit = 4.5
-        # units; the records scan of an empty item reads the least, half a unit. Each hour
-        # 5 units x 730 h x $1 = $3,650.
+        # units; the records scan of an empty item reads the least, half a unit, and the
+        # fold's record one unit. Each hour 6 units x 730 h x $1 = $4,380.
         v = zero(figure_rows_per_app=365, figure_row_bytes=100, dynamodb_read_unit_usd=1)
         label = "Hourly figures: records scan, each app's days, its writes"
-        self.assertAlmostEqual(line(v, label, apps=1), 3650, places=9)
-        # A second year of rows: 73,000 B = 17.8, so 18 reads = 9 units, and 9.5 an hour: $6,935
+        self.assertAlmostEqual(line(v, label, apps=1), 4380, places=9)
+        # A second year of rows: 73,000 B = 17.8, so 18 reads = 9 units, and 10.5 an hour: $7,665
         v.figure_rows_per_app = 730
-        self.assertAlmostEqual(line(v, label, apps=1), 6935, places=9)
+        self.assertAlmostEqual(line(v, label, apps=1), 7665, places=9)
 
 
 class Review3Finding6BothChecks(unittest.TestCase):
@@ -1160,46 +1172,50 @@ class Review4Finding4MeasuredScenarioOnly(unittest.TestCase):
 
 
 def utc_dates_put(run_hour, first_view_hour=8, last_view_hour=20):
-    """Daily rows one hourly figures run puts for an app viewed every minute from 08:00 to 19:59 UTC daily.
+    """Daily rows one steady hourly figures run puts for an app viewed every minute from 08:00 to 19:59 UTC daily.
 
-    The run at `run_hour` on day 2 queries [now - 48 h, now], both ends
-    included, grouped by UTC date (hosting Jobs#figures, datefloor 1d),
-    and puts no row for the oldest date unless the window begins at its
-    midnight: that date is only partly in the window.
+    The run at `run_hour` on day 2 queries [midnight of day 1, now], both
+    ends included, grouped by UTC date (hosting Jobs#figures, datefloor
+    1d): in steady runs the window begins at midnight of yesterday, so
+    every date in it before today is read whole.
     """
     now = 2 * 24 * 60 + run_hour * 60
-    start = now - 48 * 60
-    first_whole = start // (24 * 60) + (0 if start % (24 * 60) == 0 else 1)
+    start = 1 * 24 * 60
     dates = set()
     for minute in range(start, now + 1):
-        if first_view_hour * 60 <= minute % (24 * 60) < last_view_hour * 60 and minute // (24 * 60) >= first_whole:
+        if first_view_hour * 60 <= minute % (24 * 60) < last_view_hour * 60:
             dates.add(minute // (24 * 60))
     return len(dates)
 
 
-class Review4Finding5ThreeDates(unittest.TestCase):
-    """48 hours grouped by UTC date can touch three dates, so a run puts one to three rows an app."""
+class Review4Finding5DatesPut(unittest.TestCase):
+    """A steady run reads from midnight of yesterday, two UTC dates, so it puts one or two rows an app."""
 
-    def test_an_app_used_08_to_20_utc_puts_two_rows_at_noon_and_41_24ths_on_average(self):
-        # The oldest date is put only when the window begins at its midnight (00:00 run).
+    def test_an_app_used_08_to_20_utc_puts_two_rows_at_noon_and_40_24ths_on_average(self):
+        # Yesterday always; today from the 08:00 run on.
         rows = [utc_dates_put(hour) for hour in range(24)]
-        self.assertEqual(rows, [2] + [1] * 7 + [2] * 16)
-        self.assertEqual(sum(rows), 41)
-        self.assertEqual(utc_dates_put(0, first_view_hour=0), 3)
+        self.assertEqual(rows, [1] * 8 + [2] * 16)
+        self.assertEqual(sum(rows), 40)
+        self.assertEqual(utc_dates_put(0, first_view_hour=0), 2)
 
-    def test_three_rows_are_in_the_domain_and_priced(self):
+    def test_two_rows_are_in_the_domain_and_priced(self):
         v = model.values(ESTIMATED)
-        v.figures_day_rows_per_app_in_use = 3
+        v.figures_day_rows_per_app_in_use = 2
         self.assertEqual(model.invalid(v, 10, 12), [])
-        v.figures_day_rows_per_app_in_use = 3.5
+        v.figures_day_rows_per_app_in_use = 2.5
         self.assertEqual(model.invalid(v, 10, 12),
-                         ["figures_day_rows_per_app_in_use: 3.5 is outside 1 to 3, the UTC dates the hourly "
-                          "figures' 48 hours can touch"])
-        # 10 apps x 730 h x 3 rows of 200 B (one write unit) x 2 (transactional)
-        # x $0.000000625 = $0.027375
-        v = zero(figures_day_rows_per_app_in_use=3, figure_row_bytes=200, dynamodb_write_unit_usd=0.000000625)
+                         ["figures_day_rows_per_app_in_use: 2.5 is outside 1 to 2, the UTC dates a steady hourly "
+                          "figures run reads, yesterday and today"])
+        # 10 apps x 730 h x 2 rows of 200 B (one write unit) x 2 (transactional)
+        # x $0.000000625 = $0.01825, and the fold's record, 730 x $0.000000625
+        v = zero(figures_day_rows_per_app_in_use=2, figure_row_bytes=200, dynamodb_write_unit_usd=0.000000625)
         self.assertAlmostEqual(line(v, "Hourly figures: records scan, each app's days, its writes",
-                                    apps=1000, in_use=10), 0.027375, places=12)
+                                    apps=1000, in_use=10), 0.01825 + 0.00045625, places=12)
+
+    def test_the_reach_is_inside_the_router_log_retention(self):
+        v = model.values(ESTIMATED)
+        self.assertEqual(model.FIGURE_REACH_DAYS + 1, v.router_log_retention_days)
+        self.assertEqual(model.invalid(v, 10, 12), [])
 
 
 class Review4Finding6Evidence(unittest.TestCase):
