@@ -288,6 +288,25 @@ struct HostedApps: Sendable {
     /// and local storage for the private image backend.
     var hostedFolder: URL { settings.supportFolder.appendingPathComponent("hosted", isDirectory: true) }
 
+    /// The prefixes of the folders a build or a push makes in `hosted/` and
+    /// removes when it ends. A push's folder holds the grant's registry
+    /// credential while it runs.
+    static let scratchPrefixes = ["build-", "crane-config-", "docker-config-"]
+
+    /// Removes the build and push folders a helper that crashed or was
+    /// killed left in `hosted/`, so that no registry credential outlives its
+    /// push. Called at start, before the first request is taken; retained
+    /// images and pending clean-ups are kept. Nothing is followed through a
+    /// link. Answers how many entries were removed.
+    @discardableResult
+    func removeLeftoverScratch() -> Int {
+        guard let support = WorkSnapshot.OpenFolder.openNotLink(settings.supportFolder),
+              let hosted = support.child("hosted"), let names = hosted.names() else { return 0 }
+        let leftovers = names.filter { name in Self.scratchPrefixes.contains { name.hasPrefix($0) } }
+        for name in leftovers { hosted.removeEntry(name) }
+        return leftovers.count
+    }
+
     func build(_ request: HelperRequest) async -> Bool {
         guard let actionID = request.params.actionID, let taskID = request.params.taskID,
               let recorded = request.params.snapshotHash else {
