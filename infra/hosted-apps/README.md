@@ -242,6 +242,29 @@ fixed, so the roles stack can name them before they exist.
     output; there is no control host alias yet. The account service has
     the admin URL since step 11.
 
+## Who deploys
+
+Only the operator deploys the hosting service, and only from a checkout of
+`main` at a commit whose CI and Docs runs have passed. No one deploys from
+a branch or a pull request: `release_service.py` takes a full commit SHA,
+and [`require_main_ci.py`](../../scripts/require_main_ci.py) refuses one
+that is not a `main` push with both workflows successful, before the script
+builds or contacts AWS. The operator signs in with a named AWS CLI profile
+whose identity is in the apps account (`OrganizationAccountAccessRole`,
+reached from the shared account's operator login), and checks it with
+`aws sts get-caller-identity` first. The script refuses a profile outside
+the account of `--role-arn`. The operator does not assume
+`leverage-hosting-infra`: that role is the CloudFormation service role
+passed as `--role-arn`, which only CloudFormation can assume, so the
+stack's changes run under it and not under the operator's own rights.
+
+The command is the one under [Publishing a service release](#publishing-a-service-release).
+The script creates a change set and does not execute it. The operator
+reviews it and executes it, then runs `check-guardrails.sh` and the figures
+and control revision checks of [Operator checks](#operator-checks) and
+step 11 of [Provisioning order](#provisioning-order). Other stacks are
+deployed by hand in the same way, each from reviewed `main`.
+
 ## Publishing a service release
 
 Use the release script from the current operator checkout to create the
