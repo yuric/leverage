@@ -39,6 +39,7 @@ ROOT = HERE.parent
 SCRIPT = HERE / "hosted_apps_cost_model.py"
 DOC = ROOT / "docs" / "hosted-apps" / "cost-model.md"
 COMMITTED = ROOT / "docs" / "hosted-apps" / "cost-inputs.json"
+ALARMS = ROOT / "infra" / "hosted-apps" / "alarms.yaml"
 
 sys.path.insert(0, str(HERE))
 import hosted_apps_cost_model as model  # noqa: E402
@@ -257,6 +258,19 @@ class Committed(unittest.TestCase):
         data = model.load()
         self.assertEqual({name: entry["unit"] for name, entry in data["inputs"].items()},
                          {name: unit for name, (_, unit, _) in LITERAL_INPUTS.items()})
+
+    @unittest.skipIf(INNER, "the swapped inputs are made up, and their copied tree has no templates")
+    def test_alarm_metrics_are_the_metrics_alarms_yaml_defines(self):
+        # CloudWatch bills each metric an alarm watches: one for an alarm on a
+        # metric, and one for each MetricStat of a metric math alarm (its
+        # expressions are not billed).
+        text = ALARMS.read_text(encoding="utf-8")
+        resources = text.split("\nResources:\n", 1)[1]
+        blocks = re.split(r"\n(?=  [A-Za-z0-9:]+:\n)", resources)
+        alarms = [block for block in blocks if "\n    Type: AWS::CloudWatch::Alarm\n" in block]
+        metrics = sum(block.count("MetricStat:") or 1 for block in alarms)
+        self.assertGreater(len(alarms), 0)
+        self.assertEqual(model.load()["inputs"]["alarm_metrics"]["value"], metrics)
 
     def test_every_input_is_used(self):
         source = SCRIPT.read_text(encoding="utf-8")
